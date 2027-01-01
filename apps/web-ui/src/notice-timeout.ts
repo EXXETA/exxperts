@@ -9,7 +9,7 @@ const STEP_MS = 250;
 export function noticeTimeout(gone: () => void, ms: number, end = Infinity): () => void {
 	let left = ms;
 	const timer = window.setInterval(() => {
-		if (Date.now() < end && (document.hidden || document.querySelector(".room-toast:is(:hover, :focus-within)"))) return;
+		if (Date.now() < end && (document.hidden || document.querySelector(":is(.room-toast, .room-asks-note.is-shown):is(:hover, :focus-within)"))) return;
 		left -= STEP_MS;
 		if (left > 0 && Date.now() < end) return;
 		window.clearInterval(timer);

@@ -30,19 +30,48 @@ export function foldedName(name: string): string {
 	return name.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD");
 }
 
+/** What the disk said in the look that runs now, by the path asked for: null where nothing is there. */
+let inThisLook: Map<string, string | null> | null = null;
+
+/**
+ * Reads places that hang together, each asked of the disk once: most of the closed ones don't exist, and each of them asked
+ * for its home again, over a hundred times a look. `read` never waits, so nothing else is answered from this look.
+ */
+export function inOneLook<T>(look: Map<string, string | null>, read: () => T): T {
+	const before = inThisLook;
+	inThisLook = look;
+	try {
+		return read();
+	} finally {
+		inThisLook = before;
+	}
+}
+
+/** The disk's own spelling of a path, or null where nothing is there or it can't be read. */
+function spelled(target: string): string | null {
+	const known = inThisLook?.get(target);
+	if (known !== undefined) return known;
+	let real: string | null;
+	try {
+		real = fs.realpathSync.native(target);
+	} catch {
+		real = null;
+	}
+	inThisLook?.set(target, real);
+	return real;
+}
+
 /** A path by the disk's own spelling where it exists, or by its closest real parent where it doesn't yet. */
 export function realPathOf(target: string): string {
 	let current = path.resolve(target);
 	const missing: string[] = [];
 	for (;;) {
-		try {
-			return path.join(fs.realpathSync.native(current), ...missing);
-		} catch {
-			const parent = path.dirname(current);
-			if (parent === current) return path.resolve(target);
-			missing.unshift(path.basename(current));
-			current = parent;
-		}
+		const real = spelled(current);
+		if (real !== null) return path.join(real, ...missing);
+		const parent = path.dirname(current);
+		if (parent === current) return path.resolve(target);
+		missing.unshift(path.basename(current));
+		current = parent;
 	}
 }
 
@@ -105,6 +134,9 @@ export function appDataPlaces(): string[] {
 	const agentFolder = realPathOf(agentFolderPath());
 	return listed.some((place) => isInside(agentFolder, place)) ? listed : [...listed, agentFolder];
 }
+
+/** The folder in the person's home that holds what each room makes until a folder is chosen for it (../room-own-folder.ts). */
+export const ROOMS_FOLDER = ".exxperts rooms";
 
 /** What a command in the box never reads, whatever else is open. The broad places come first; the box reopens the room inside them. `shared` names the computer's shared folders among them. */
 export function closedForReading(): { broad: string[]; always: string[]; shared: string[] } {

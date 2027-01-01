@@ -2,6 +2,7 @@
 import type { ImageResolver } from "@betteroffice/docx/layout/render";
 import type { YrsMediaSource } from "@betteroffice/docx/yrs";
 import { officeImageBitmap } from "./image-bitmap";
+import type { SharpPictures } from "./sharp-pictures";
 import type { VectorBitmap, VectorRequest } from "./vector-pictures";
 
 /** An embedded image's source, which names a part of the package the session reads. */
@@ -17,15 +18,19 @@ type Decoded = {
   /** The decoded image once it is one; the shared placeholder is never closed. */
   bitmap: ImageBitmap | undefined;
   /** An SVG picture, which the window rasterizes into `bitmap`; `failed` once it could not. */
-  vector: { readonly blob: Blob; failed: boolean } | undefined;
+  vector: { readonly blob: Blob; readonly only: boolean; failed: boolean } | undefined;
 };
 
 /**
  * Resolves the display list's images in a worker: `media:{n}` sources decode from the session's bytes, `data:` and
  * `blob:` ones in place, and nothing else, so painting never makes a request. Undecodable parts paint a grey box. SVG
  * pictures, which the engine converts WMF and EMF ones to, need the window: `vectors` lists them, `provide` takes them.
+ * One that the file keeps beside a small picture (`sharp`) shows as that one until then.
  */
-export function createBitmapImageResolver(media: (token: string) => YrsMediaSource | null) {
+export function createBitmapImageResolver(
+  media: (token: string) => YrsMediaSource | null,
+  sharp?: SharpPictures,
+) {
   const cache = new Map<string, Decoded>();
   const placeholder = greyBox();
   // The SVG pictures the paint since the last `vectors` drew.
@@ -41,17 +46,23 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
       ? Promise.resolve(new Blob([new Uint8Array(found.bytes)], { type: found.mimeType }))
       : fetch(source).then((response) => response.blob());
 
-    return blob.then((decoded) => {
+    return blob.then(async (decoded) => {
       if (decoded.type === "image/svg+xml") {
-        entry.vector = { blob: decoded, failed: false };
+        entry.vector = { blob: decoded, only: true, failed: false };
 
         return null;
       }
 
-      return officeImageBitmap(decoded).then(
-        (bitmap): CanvasImageSource => bitmap,
-        () => (token ? placeholder : null),
-      );
+      const drawing = found ? await sharp?.behind(found.bytes) : undefined;
+
+      return officeImageBitmap(decoded)
+        .then(
+          (bitmap): CanvasImageSource => bitmap,
+          () => (token ? placeholder : null),
+        )
+        .finally(() => {
+          if (drawing) entry.vector = { blob: drawing, only: false, failed: false };
+        });
     });
   };
 
@@ -102,7 +113,7 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
 
         if (entry.bitmap && (!size || covers(entry.bitmap, size))) return [];
 
-        return [{ asset: source, blob: entry.vector.blob, size }];
+        return [{ asset: source, blob: entry.vector.blob, size, only: entry.vector.only }];
       });
 
       drawn.clear();
@@ -120,7 +131,7 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
         }
 
         if (!bitmap) {
-          entry.vector.failed = !entry.bitmap;
+          entry.vector.failed = true;
           continue;
         }
 

@@ -40,7 +40,7 @@ function checkpointEditsKey(proposal: CheckpointProposalResponse): string {
 	return `${proposal.agentId}\n${proposal.conversationId}\n${proposal.proposedRecentContext}`;
 }
 
-function CheckpointPreviewShell({ chat, itemCount, rememberText, density, proposal, loading, progress, onCancelGenerate, error, notice, onChooseModel, onSignIn, approvalLoading, approvalError, approvalResult, quickRequested, skipsPreview, quickBlockedReasons, consultRunning, taskRunning, pendingConsultHandoffCount, pendingTaskHandoffCount, approvedFields, onFieldsChange, onRememberTextChange, onDensityChange, onGenerate, onApprove, onDiscard, onContinueAfterCheckpoint, onRestAfterCheckpoint, onMemorizeAfterCheckpoint, onClose }: { chat: NonNullable<PersistentChatConfig>; itemCount: number; rememberText: string; density: CheckpointDensity; proposal: CheckpointProposalResponse | null; loading: boolean; progress: { read: number; of: number; wait?: ModelWait } | null; onCancelGenerate: () => void; error: string | null; notice: ModelNotice | null; onChooseModel: () => void; onSignIn: (provider: string | undefined) => void; approvalLoading: boolean; approvalError: string | null; approvalResult: CheckpointApprovalResponse | null; quickRequested: boolean; skipsPreview: boolean; quickBlockedReasons: string[] | null; consultRunning: boolean; taskRunning: boolean; pendingConsultHandoffCount: number; pendingTaskHandoffCount: number; approvedFields: CheckpointApprovalEditFields; onFieldsChange: (fields: CheckpointApprovalEditFields) => void; onRememberTextChange: (text: string) => void; onDensityChange: (density: CheckpointDensity) => void; onGenerate: () => void; onApprove: (approvedFields: CheckpointApprovalEditFields) => void; onDiscard: () => void; onContinueAfterCheckpoint: () => void; onRestAfterCheckpoint: () => void; onMemorizeAfterCheckpoint: () => void; onClose: () => void }) {
+function CheckpointPreviewShell({ chat, itemCount, rememberText, density, proposal, loading, progress, onCancelGenerate, error, notice, onChooseModel, onSignIn, approvalLoading, approvalError, approvalResult, quickRequested, skipsPreview, quickBlockedReasons, consultRunning, pendingConsultHandoffCount, pendingTaskHandoffCount, approvedFields, onFieldsChange, onRememberTextChange, onDensityChange, onGenerate, onApprove, onDiscard, onContinueAfterCheckpoint, onRestAfterCheckpoint, onMemorizeAfterCheckpoint, onClose }: { chat: NonNullable<PersistentChatConfig>; itemCount: number; rememberText: string; density: CheckpointDensity; proposal: CheckpointProposalResponse | null; loading: boolean; progress: { read: number; of: number; wait?: ModelWait } | null; onCancelGenerate: () => void; error: string | null; notice: ModelNotice | null; onChooseModel: () => void; onSignIn: (provider: string | undefined) => void; approvalLoading: boolean; approvalError: string | null; approvalResult: CheckpointApprovalResponse | null; quickRequested: boolean; skipsPreview: boolean; quickBlockedReasons: string[] | null; consultRunning: boolean; pendingConsultHandoffCount: number; pendingTaskHandoffCount: number; approvedFields: CheckpointApprovalEditFields; onFieldsChange: (fields: CheckpointApprovalEditFields) => void; onRememberTextChange: (text: string) => void; onDensityChange: (density: CheckpointDensity) => void; onGenerate: () => void; onApprove: (approvedFields: CheckpointApprovalEditFields) => void; onDiscard: () => void; onContinueAfterCheckpoint: () => void; onRestAfterCheckpoint: () => void; onMemorizeAfterCheckpoint: () => void; onClose: () => void }) {
 	const roomFilled = roomFilledBy(approvalResult);
 	const [editing, setEditing] = useState(false);
 	const errorRef = useRef<HTMLDivElement>(null);
@@ -54,14 +54,15 @@ function CheckpointPreviewShell({ chat, itemCount, rememberText, density, propos
 	// the dialog opens; a failed estimate just leaves the line out.
 	const [readEstimate, setReadEstimate] = useState<RememberReadEstimate | null>(null);
 	// Saving moves the room to the fresh, empty conversation it creates, which has nothing to estimate.
-	const saving = approvalLoading || !!approvalResult;
+	// With an entry in hand, saved or not, nothing says the estimate any more: a save whose answer was lost shows no other sign.
+	const written = approvalLoading || !!approvalResult || !!proposal;
 	useEffect(() => {
-		if (saving) return;
+		if (written) return;
 		let cancelled = false;
 		setReadEstimate(null);
 		fetchRememberReadEstimate(chat.agentId, chat.conversationId).then((estimate) => { if (!cancelled) setReadEstimate(estimate); }, () => {});
 		return () => { cancelled = true; };
-	}, [chat.agentId, chat.conversationId, saving]);
+	}, [chat.agentId, chat.conversationId, written]);
 	// While the proposal generates, Escape does not close the dialog: Cancel
 	// does, and says what it does. Closing would leave a paid request running.
 	useEscapeKey(() => {
@@ -109,11 +110,7 @@ function CheckpointPreviewShell({ chat, itemCount, rememberText, density, propos
 	// they never block the checkpoint, they just tell the truth about consults.
 	const consultHonestyNotices: string[] = [];
 	if (consultRunning) consultHonestyNotices.push("A consult is still running; remembering will discard it.");
-	// Task parity (visuals V6): unlike a discarded consult, a task's files persist —
-	// the honest copy says what is and is not lost. The consult line below is the
-	// §2.3 locked verbatim string; the queue holds both block kinds, so each kind
-	// gets its own line.
-	if (taskRunning) consultHonestyNotices.push("A specialist task is still running; its result won't be part of what you remember (artifacts already written stay on disk).");
+	// The queue holds both block kinds, so each kind gets its own line.
 	if (pendingConsultHandoffCount > 0) consultHonestyNotices.push("A transferred consult hasn't entered memory yet. Send a message before you save, so it is part of this conversation.");
 	if (pendingTaskHandoffCount > 0) consultHonestyNotices.push("A transferred task result hasn't entered memory yet. Send a message before you save, so it is part of this conversation.");
 	const honestyNoticesNode = consultHonestyNotices.length > 0 ? (

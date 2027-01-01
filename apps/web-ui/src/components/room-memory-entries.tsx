@@ -4,24 +4,28 @@
 // would change its memory stays in its place, off, because the server refuses
 // those writes too.
 //
-// Changes, in the Memory tab's History: every change to the memory, one row per
+// All changes, behind its button at the Memory tab's foot: every change to the memory, one row per
 // note changed, newest first, each with its own Undo. The search runs on the
 // server, so a match many pages down is found. The notes, and the archive at
 // their end, are in memory-notes.tsx.
 
-import { memoryLineShown, onMemoryLines, revealMemoryLine } from "../memory-line-links";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memoryLineShown, memoryLineUndo, onMemoryLines, revealMemoryLine } from "../memory-line-links";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { EntryCard, MemoryEntriesTopicGroup, MemoryUndoResponse, PersistentAgentStatus, SavedSummary } from "../types";
-import { fetchMemoryHistory, onMemoryChanged, undoMemorySave, type MemoryChangesFilter } from "../memory-entries-api";
+import { fetchMemoryHistory, memoryChangedElsewhere, onMemoryChanged, undoMemorySave, type MemoryChangesFilter } from "../memory-entries-api";
 import { MEMORY_EDIT_BLOCKED_SENTENCE, noteBlocks, OPEN_CONVERSATION_KEEPS_MEMORY_SENTENCE } from "../memory-v2-copy";
 import { askUntilAnswered, SAVE_ANSWER_LOST_SENTENCE, saveAnswerLost } from "../memory-save-answer";
 import { changedAgainSentence, laterChangeOf } from "../../../web-server/src/memory-undo-refusal";
-import { ApiRequestError } from "../api";
+import { ApiRequestError, failedUnsaid } from "../api";
+import { isScaffoldText, noteInWords, withoutMarks } from "../../../web-server/src/memory-shown-words";
+import { forYou, fromYou } from "../notes-to-you-here";
+import { useNamesInNotes } from "../use-names-in-notes";
 import { useRoomReadOnly } from "../room-read-only";
 import { useRemoteClientContext } from "../remote-client-context";
 import {
 	CHANGES_EMPTY_SENTENCE,
 	CHANGES_LOADING_SENTENCE,
+	changeCameFrom,
 	changesDayHead,
 	changesNoMatchSentence,
 	fmtMemoryMoment,
@@ -40,9 +44,8 @@ import {
 	undoLeftLines,
 	undoLeftSentence,
 } from "../memory-surface-copy";
+import { said, t } from "../words";
 
-/** The topics first, then the open items, in one list: the order memory itself is written. */
-export const SECTION_ORDER: MemoryEntriesTopicGroup["section"][] = ["Active Items", "Deep Memory"];
 /** How long Changes waits after the last key before it asks the server. */
 const CHANGES_SEARCH_WAIT_MS = 250;
 
@@ -115,7 +118,7 @@ export function groupByTopic(entries: EntryCard[], order: { section: MemoryEntri
 export function matchesQuery(entry: EntryCard, query: string): boolean {
 	const needle = query.trim().toLowerCase();
 	if (!needle) return true;
-	return entry.text.toLowerCase().includes(needle) || memoryTopicName(entry.topic).toLowerCase().includes(needle);
+	return forYou(noteInWords(entry.text), typedByHand(entry)).toLowerCase().includes(needle) || noteInWords(entry.text).toLowerCase().includes(needle) || memoryTopicName(entry.topic).toLowerCase().includes(needle);
 }
 
 /** Words with each match of the search marked, ignoring case. */
@@ -143,7 +146,7 @@ export interface NotesRead {
 }
 
 export function notesReadOf(response: { topics: MemoryEntriesTopicGroup[]; summaries?: SavedSummary[] }): NotesRead {
-	return { summaries: response.summaries ?? [], entries: response.topics.flatMap((topic) => topic.entries), order: response.topics.map((topic) => ({ section: topic.section, title: topic.title })) };
+	return { summaries: response.summaries ?? [], entries: response.topics.flatMap((topic) => topic.entries).filter((entry) => !isScaffoldText(entry.text)), order: response.topics.map((topic) => ({ section: topic.section, title: topic.title })) };
 }
 
 /** What one Undo or Redo click names: one note's change in one save, or with no note the whole save; `key` is the row its answer is shown under. */
@@ -159,7 +162,7 @@ interface UndoTarget {
  */
 export function undoRefusalWords(error: unknown): string {
 	const later = error instanceof ApiRequestError && error.code === "memory_undo_changed_since" ? laterChangeOf(error.details) : null;
-	return later ? changedAgainSentence(fmtMemoryMoment(Date.parse(later.laterAt)), later.laterDeletedForGood === true) : (error as Error).message;
+	return later ? said(changedAgainSentence(fmtMemoryMoment(Date.parse(later.laterAt)), later.laterDeletedForGood === true)) : (error as Error).message;
 }
 
 /**
@@ -180,12 +183,31 @@ function ChangeWords({ words, askedIn, onToLine }: { words: string; askedIn?: st
 	return <button type="button" className="memory-change-words memory-change-to-line" onClick={() => { onToLine?.(); revealMemoryLine(askedIn); }}>{words}</button>;
 }
 
+/** Undo of a delete asked in the chat, as its line there does it: a refusal shows on that line. */
+function LineUndo({ askedIn, about, onToLine }: { askedIn: string; about: string; onToLine?: () => void }) {
+	const [, heard] = useState(0);
+	const [working, setWorking] = useState(false);
+	useEffect(() => onMemoryLines(() => heard((n) => n + 1)), []);
+	const undo = memoryLineUndo(askedIn);
+	if (!undo) return null;
+	return <button className="rs-text-btn" type="button" disabled={working} aria-label={`${HISTORY_UNDO_LABEL}: ${about}`} onClick={(event) => {
+		const row = event.currentTarget.closest("li");
+		setWorking(true);
+		void undo().finally(() => {
+			setWorking(false);
+			if (memoryLineUndo(askedIn)) { onToLine?.(); revealMemoryLine(askedIn); }
+			// The button goes with the Undo: the keyboard stays on its row.
+			else requestAnimationFrame(() => { if (document.activeElement === document.body) row?.querySelector<HTMLElement>("button")?.focus(); });
+		});
+	}}>{HISTORY_UNDO_LABEL}</button>;
+}
+
 export function RoomMemoryChangesSection({ status, answering, query, at, atCount, onToLine }: { /** Before a row brings its line in the chat into view: a phone closes the panel that covers the chat. */ onToLine?: () => void; status: PersistentAgentStatus; /** As Notes takes it. */ answering?: boolean; /** The words searched for, typed in the panel's head. */ query: string; /** A save to open Changes at (a learn's line's See): its rows in view, with Pin on each note it added. */ at?: string; /** Grows with each See, so one for the same save shows it alone again. */ atCount?: number }) {
 	const filter: MemoryChangesFilter = "all";
 	// The words the list was asked for: the box asks once typing pauses.
 	const [asked, setAsked] = useState("");
 	const [events, setEvents] = useState<MemorySaveEvent[] | null>(null);
-	const landedRow = useRef<HTMLLIElement | null>(null);
+	const landedGroup = useRef<HTMLElement | null>(null);
 	const [next, setNext] = useState<string | null>(null);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [unavailable, setUnavailable] = useState(false);
@@ -197,9 +219,10 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 	useEffect(() => {
 		problemRef.current?.scrollIntoView({ block: "nearest" });
 	}, [undoProblem]);
+	const listBox = useRef<HTMLDivElement>(null);
 	const [openConversationLine, setOpenConversationLine] = useState(false);
 	// The notes a whole save's Undo left as they are, changed again since: "Undone" alone would not be true for them.
-	const [undoLeft, setUndoLeft] = useState<MemoryUndoLeftNote[]>([]);
+	const [undoLeft, setUndoLeft] = useState<{ key: string; notes: MemoryUndoLeftNote[] } | null>(null);
 	const [undoingKey, setUndoingKey] = useState<string | null>(null);
 	const written = useArchiveWrites(status.id);
 
@@ -251,20 +274,28 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 		if (reading === listRead.current) showPages(history, after);
 	}
 
-	const [seeAll, setSeeAll] = useState(false);
 	const lastAt = useRef({ at, atCount });
 	const lastWritten = useRef(written);
+	// An Undo here has read the list again itself: the word it then gives the page's other screens asks for no second read.
+	const ownWrite = useRef(false);
 	useEffect(() => {
 		let cancelled = false;
 		// Another See while the list is up, of this save too: it changes in place, and is read again only when it doesn't
 		// hold that save yet.
 		const again = lastAt.current.at !== at || lastAt.current.atCount !== atCount;
 		lastAt.current = { at, atCount };
-		if (again) { setSeeAll(false); setAsked(""); }
+		if (again) setAsked("");
 		if (again && lastWritten.current === written && at && events?.some((event) => event.saveId === at)) return;
+		if (ownWrite.current && lastWritten.current !== written) {
+			ownWrite.current = false;
+			lastWritten.current = written;
+			return;
+		}
 		listRead.current += 1;
 		// A change made here reads the list again in place, so a note just pinned keeps saying so.
 		if (!again && lastWritten.current === written) setEvents(null);
+		// Read again in place it goes down as far as it showed: the older changes she opened stay.
+		const keeps = !again && lastWritten.current !== written ? savesShown.current : 0;
 		lastWritten.current = written;
 		setNext(null);
 		setUnavailable(false);
@@ -278,6 +309,12 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 				// See names a save newer changes pushed further back: read on until the list holds it or the changes end. Only
 				// the whole list, unsearched, is sure to hold it. A later page that can't be read leaves the list as far as it got.
 				try {
+					while (after && history.length < keeps) {
+						const more = await page(after);
+						if (cancelled) return;
+						history.push(...(more.history ?? []));
+						after = more.next ?? null;
+					}
 					while (at && after && ask.current.filter === "all" && !ask.current.q && !history.some((event) => event.saveId === at)) {
 						const more = await page(after);
 						if (cancelled) return;
@@ -297,15 +334,12 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 		// `page` reads the filter and the words asked, both listed here; a write in the archive is a change of its own.
 	}, [status.id, filter, asked, written, at, atCount]);
 
-	const rows = useMemo(() => memoryChangeListRows(events ?? []), [events]);
-	const landedKeys = at ? new Set(rows.filter((row) => row.saveId === at).map((row) => row.key)) : null;
-	// See shows its save alone, as "what the room learned then"; Show all changes is the way to the rest.
-	const alone = !seeAll && landedKeys !== null && landedKeys.size > 0 ? notesFirst(rows.filter((row) => landedKeys.has(row.key))) : null;
-	const firstLanded = landedKeys ? rows.find((row) => landedKeys.has(row.key))?.key ?? null : null;
-	// See lands on its save once the list holds it.
+	const groups = useMemo(() => changeGroups(events ?? []), [events]);
+	// A line in the chat leads to its save: its group comes into view, marked for a moment, once the list holds it.
+	const landed = at !== undefined && groups.some((group) => group.saveIds.has(at)) ? `${at} ${atCount}` : null;
 	useEffect(() => {
-		if (firstLanded && seeAll) landedRow.current?.scrollIntoView({ block: "center" });
-	}, [firstLanded, seeAll]);
+		if (landed) landedGroup.current?.scrollIntoView({ block: "center" });
+	}, [landed]);
 	// A device let in to look only is refused every Undo, so it is offered none, nor is a reader of the room.
 	const viewOnly = useMemoryViewOnly();
 	const off = answering ?? memoryEditingBlocked(status) ? OFF_WHILE_ANSWERING : undefined;
@@ -327,14 +361,21 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 		}
 	}
 
+	const keyboardAfter = useRef<{ key: string; pressed: Element | null; theirs: boolean } | null>(null);
+
 	async function undo(target: UndoTarget): Promise<void> {
 		if (undoingKey) return;
+		const after = { key: target.key, pressed: document.activeElement, theirs: false };
+		// While a slow Undo is on its way window-focus.ts gives the keyboard a place: only a press or a key makes it the person's own.
+		const moved = () => { after.theirs = true; };
+		document.addEventListener("pointerdown", moved, true);
+		document.addEventListener("keydown", moved, true);
 		// One id for this click: the same Undo sent again finds its first answer.
 		const requestId = newRequestId();
 		setUndoingKey(target.key);
 		setUndoProblem(null);
 		setOpenConversationLine(false);
-		setUndoLeft([]);
+		setUndoLeft(null);
 		const send = () => undoMemorySave(status.id, target.saveId, { ...(target.note ? { note: target.note } : {}), requestId });
 		try {
 			let undone: MemoryUndoResponse;
@@ -351,14 +392,35 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 				setUndoProblem(null);
 			}
 			setOpenConversationLine(undone.openConversationKeepsMemory === true);
-			setUndoLeft(undone.left ?? []);
-			await readAgain().catch((error) => setLoadError((error as Error).message));
+			setUndoLeft(undone.left?.length ? { key: target.key, notes: undone.left } : null);
+			ownWrite.current = await readAgain().then(() => true, (error) => { setLoadError((error as Error).message); return false; });
+			// The panel's notes and the chat's learned lines say what it left at once, also where this page's live connection is down.
+			memoryChangedElsewhere(status.id);
 		} catch (e) {
 			setUndoProblem({ key: target.key, message: undoRefusalWords(e) });
 		} finally {
+			document.removeEventListener("pointerdown", moved, true);
+			document.removeEventListener("keydown", moved, true);
+			keyboardAfter.current = after;
 			setUndoingKey(null);
 		}
 	}
+
+	/**
+	 * Undo becomes Redo under the keyboard, or goes with its row: the keyboard goes to what the row offers now, else to the
+	 * next row's, else to the list, never to nothing. A place she went to meanwhile is hers.
+	 */
+	useEffect(() => {
+		const after = keyboardAfter.current;
+		// Only once the row's buttons can be pressed again: on a slow computer a frame comes before that, and the keyboard then left the row.
+		if (undoingKey !== null || !after) return;
+		keyboardAfter.current = null;
+		const now = document.activeElement;
+		if (after.theirs && now !== null && now !== document.body && now !== after.pressed) return;
+		const box = listBox.current;
+		const row = box?.querySelector(`[data-change="${CSS.escape(after.key)}"]`);
+		(row?.querySelector<HTMLElement>("button:enabled") ?? row?.nextElementSibling?.querySelector<HTMLElement>("button:enabled") ?? box?.querySelector<HTMLElement>(`[data-group="${CSS.escape(after.key)}"] button:enabled`) ?? box)?.focus();
+	}, [undoingKey]);
 
 	function undoAnswer(key: string) {
 		return undoProblem?.key === key ? <p className="memory-history-line-problem" role="alert" ref={problemRef}>{undoProblem.message}</p> : null;
@@ -380,50 +442,64 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 				</>
 			);
 		}
-		return row.undo && !viewOnly ? button({ key: row.key, ...row.undo }, HISTORY_UNDO_LABEL) : null;
+		if (row.undo && !viewOnly) return button({ key: row.key, ...row.undo }, HISTORY_UNDO_LABEL);
+		return row.askedIn && !viewOnly ? <LineUndo askedIn={row.askedIn} about={row.words} onToLine={onToLine} /> : null;
 	}
 
 	if (unavailable) return null;
 
 	const emptyWords = asked ? changesNoMatchSentence(asked) : CHANGES_EMPTY_SENTENCE;
-	// A save shown alone is taken back whole from its head, as one click took back a learn in the chat.
-	const allKey = `all ${at}`;
-	const undoAll = alone && at && !viewOnly && alone.some((row) => row.undo && !row.undone) ? undoButton({ key: allKey, saveId: at }, HISTORY_UNDO_ALL_LABEL) : null;
 	let day: string | null = null;
 	return (
-		<div className="memory-changes">
-			{alone && <div className="memory-see-head"><span>{`${changesDayHead(alone[0]!.ts)}, ${fmtMemoryTime(alone[0]!.ts)}`}</span><span className="memory-see-acts">{undoAll}<button type="button" className="rs-text-btn" onClick={() => setSeeAll(true)}>Show all changes</button></span></div>}
-			{alone && undoAnswer(allKey)}
-			{alone && undoLeft.length > 0 && (
-				<div className="memory-history-status" role="status">
-					<p>{undoLeftSentence(undoLeft.length)}</p>
-					<ul>{undoLeftLines(undoLeft).map((said, place) => <li key={place}>{said}</li>)}</ul>
-				</div>
-			)}
+		<div className="memory-changes" ref={listBox} tabIndex={-1}>
 			{loadError && <div className="room-maintenance-error">{loadError}</div>}
 			{events === null && !loadError && <p className="memory-tab-line">{CHANGES_LOADING_SENTENCE}</p>}
-			{events !== null && rows.length === 0 && <p className="memory-tab-empty">{emptyWords}</p>}
-			<ul className="memory-change-rows">
-				{(alone ?? rows).map((row) => {
-					const head = changesDayHead(row.ts);
-					const newDay = head !== day;
-					day = head;
-					return (
-						<li className={`memory-change${row.undone ? " memory-change-undone-row" : ""}`} key={row.key} ref={row.key === firstLanded ? landedRow : undefined}>
-							{newDay && !alone && <p className="memory-change-day">{head}</p>}
-							<div className="memory-change-line">
-								<div className="memory-change-said">
-									<ChangeWords words={row.said?.note ?? row.words} askedIn={row.askedIn} onToLine={onToLine} />
-									{row.said?.was && <span className="memory-change-was">{row.said.was}</span>}
-									<span className="memory-change-time">{[row.said?.act, alone ? "" : fmtMemoryTime(row.ts)].filter(Boolean).join(" · ")}</span>
+			{events !== null && groups.length === 0 && <p className="memory-tab-empty">{emptyWords}</p>}
+			{groups.map((group) => {
+				const head = changesDayHead(group.ts);
+				const newDay = head !== day;
+				day = head;
+				const isLanded = at !== undefined && group.saveIds.has(at);
+				// What one answer taught goes back in one press; each note alone has its own.
+				const whole = !viewOnly && group.saveIds.size === 1 && group.rows.filter((row) => row.undo && !row.undone).length > 1 ? { key: group.key, saveId: [...group.saveIds][0]! } : null;
+				return (
+					<Fragment key={group.key}>
+						{newDay && <h3 className="memory-change-day">{head}</h3>}
+						<section className={`memory-change-group${isLanded ? " is-landed" : ""}`} data-group={group.key} aria-label={`${group.from}, ${head}, ${fmtMemoryTime(group.ts)}`} ref={isLanded ? landedGroup : undefined}>
+							<header>
+								<span>{group.from}</span><time>{fmtMemoryTime(group.ts)}</time>
+								{whole && undoButton(whole, HISTORY_UNDO_ALL_LABEL)}
+							</header>
+							{undoAnswer(group.key)}
+							{undoLeft?.key === group.key && (
+								<div className="memory-history-status" role="status">
+									<p>{undoLeftSentence(undoLeft.notes.length)}</p>
+									<ul>{undoLeftLines(undoLeft.notes).map((words, place) => <li key={place}>{words}</li>)}</ul>
 								</div>
-								<span className="memory-change-acts">{rowActions(row)}</span>
-							</div>
-							{undoAnswer(row.key)}
-						</li>
-					);
-				})}
-			</ul>
+							)}
+							<ul className="memory-change-rows">
+								{group.rows.map((row) => {
+									// Nearly every change is a new note: only what is something else says so.
+									const act = row.said && row.said.act !== t("Added") ? row.said.act : null;
+									return (
+										<li className={`memory-change${row.undone ? " memory-change-undone-row" : ""}`} key={row.key} data-change={row.key}>
+											<div className="memory-change-line">
+												<div className="memory-change-said">
+													<ChangeWords words={row.said?.note ?? row.words} askedIn={row.askedIn} onToLine={onToLine} />
+													{row.said?.was && <span className="memory-change-was">{row.said.was}</span>}
+													{act && <span className="memory-change-act">{act}</span>}
+												</div>
+												<span className="memory-change-acts">{rowActions(row)}</span>
+											</div>
+											{undoAnswer(row.key)}
+										</li>
+									);
+								})}
+							</ul>
+						</section>
+					</Fragment>
+				);
+			})}
 			{next && (
 				<button className="rs-btn rs-btn-quiet rs-btn-sm" type="button" disabled={loadingOlder} onClick={() => void showOlder()}>
 					{loadingOlder ? "Reading…" : HISTORY_OLDER_LABEL}
@@ -434,23 +510,48 @@ export function RoomMemoryChangesSection({ status, answering, query, at, atCount
 	);
 }
 
-/** A save's rows as See shows them: the notes, without a row for each conversation they came from. */
-function notesFirst(rows: readonly MemoryChangeListRow[]): readonly MemoryChangeListRow[] {
-	const notes = rows.filter((row) => row.said !== null);
-	return notes.length > 0 ? notes : rows;
+/** Changes that belong together: what one answer taught, or what the person changed in one go. */
+interface ChangeGroup { key: string; ts: number; from: string; saveIds: Set<string>; rows: MemoryChangeListRow[] }
+
+/** Changes made by hand this close together stand as one: each is a save of its own. */
+const ONE_GO_MS = 10 * 60_000;
+
+function changeGroups(events: readonly MemorySaveEvent[]): ChangeGroup[] {
+	const groups: Array<ChangeGroup & { byHand: boolean; last: number }> = [];
+	const saves = new Map(events.flatMap((event) => (event.saveId ? [[event.saveId, event] as const] : [])));
+	for (const row of memoryChangeListRows(events)) {
+		const event = row.saveId ? saves.get(row.saveId) : undefined;
+		const byHand = event?.kind === "user_edit" && event.operation !== "import" && event.operation !== "put_right" && event.operation !== "nothing_said";
+		const before = groups.at(-1);
+		const same = before && ((row.saveId !== null && before.saveIds.has(row.saveId)) || (byHand && before.byHand && before.last - row.ts < ONE_GO_MS && changesDayHead(before.ts) === changesDayHead(row.ts)));
+		if (same) {
+			before.rows.push(row);
+			before.last = row.ts;
+			if (row.saveId) before.saveIds.add(row.saveId);
+		} else groups.push({ key: `group ${row.key}`, ts: row.ts, last: row.ts, byHand, from: changeCameFrom(event), saveIds: new Set(row.saveId ? [row.saveId] : []), rows: [row] });
+	}
+	return groups;
 }
 
 /** A one-point note's own dash: the list draws the note without it, so its editor does too. */
 export const notePoint = (text: string): string => (text.includes("\n") ? "" : /^[-*]\s+/.exec(text)?.[0] ?? "");
 
-/** Why a list could not be read. Where no answer came, the browser's own words say nothing to a person. */
-export const readFailed = (error: unknown): string => (error instanceof TypeError ? "Memory can't be shown right now." : (error as Error).message);
+/** Whether the person wrote these words into the list themselves: they stand as typed. A note they changed reads like the others. */
+export const typedByHand = (note: Pick<EntryCard, "origin" | "edited">): boolean => note.origin === "you" && note.edited !== true;
+/** A note's words as its field opens with them: without its dash and Markdown's marks, as the row shows them. */
+export const fieldWords = (text: string, typed = false): string => forYou(text.slice(notePoint(text).length).split("\n").map(withoutMarks).join("\n"), typed);
+/** The field's words as they are kept: left as they opened, the note keeps its own, marks, name, days and all. */
+export const keptWords = (text: string, words: string, typed = false): string => (words.trim() === fieldWords(text, typed).trim() ? text.slice(notePoint(text).length) : fromYou(text.slice(notePoint(text).length), words, typed));
 
-/** A note: its lines as written, its points as a list, with the search's matches marked. */
-export function NoteText({ text, query = "" }: { text: string; query?: string }) {
+/** Why a list could not be read. Where no answer came, or none that says why, the panel says it in its own words. */
+export const readFailed = (error: unknown): string => (failedUnsaid(error) ? "Memory can't be shown right now." : (error as Error).message);
+
+/** A note: its lines as the person reads them (notes-to-you.ts), its points as a list, with the search's matches marked. `typed`: exactly as written. */
+export function NoteText({ text, query = "", typed = false }: { text: string; query?: string; typed?: boolean }) {
+	useNamesInNotes();
 	return (
 		<div className="memory-entry-text">
-			{noteBlocks(text).map((block, index) => "points" in block
+			{noteBlocks(forYou(text, typed)).map((block, index) => "points" in block
 				? <ul key={index}>{block.points.map((line, point) => <li key={point}><Marked text={line} query={query} /></li>)}</ul>
 				: "gap" in block ? <div key={index} className="memory-entry-gap" aria-hidden="true" /> : <p key={index}><Marked text={block.line} query={query} /></p>)}
 		</div>

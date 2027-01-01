@@ -61,10 +61,11 @@ same(filterSkillPicks(pool, "zzz"), [], "nothing fits: no list");
 console.log("  ok  it filters by name, ignoring case, starts-with first");
 
 // 4. A pick: the first word becomes "/name ", the rest stays, the caret after the space.
-same(draftAfterSkillPick("/pd", "pdf"), { draft: "/pdf ", caret: 5 }, "a pick on a bare word");
-same(draftAfterSkillPick("/pd fill the form", "pdf"), { draft: "/pdf fill the form", caret: 5 }, "the rest stays, one space between");
-same(draftAfterSkillPick("/   fill it", "letters"), { draft: "/letters fill it", caret: 9 }, "the spaces after the word go");
-same(draftAfterSkillPick("/x\nsecond line", "pdf"), { draft: "/pdf \nsecond line", caret: 5 }, "a line break after the word stays");
+same(draftAfterSkillPick("/pd", 3, "pdf"), { draft: "/pdf ", caret: 5 }, "a pick on a bare word");
+same(draftAfterSkillPick("/pd fill the form", 3, "pdf"), { draft: "/pdf fill the form", caret: 5 }, "the rest stays, one space between");
+same(draftAfterSkillPick("/   fill it", 1, "letters"), { draft: "/letters fill it", caret: 9 }, "the spaces after the word go");
+same(draftAfterSkillPick("/x\nsecond line", 2, "pdf"), { draft: "/pdf \nsecond line", caret: 5 }, "a line break after the word stays");
+same(draftAfterSkillPick("/pdFill the form", 3, "pdf"), { draft: "/pdf Fill the form", caret: 5 }, "a word the slash was put right in front of stays whole");
 console.log("  ok  a pick puts '/name ' first and keeps the rest");
 
 console.log("skill-pick-list smoke: all rows passed");

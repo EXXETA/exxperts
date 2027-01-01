@@ -1,7 +1,7 @@
 import type { AgentTool } from "@exxeta/exxperts-core";
 import { fauxAssistantMessage, fauxThinking, fauxToolCall } from "@exxeta/exxperts-ai";
 import { Type } from "typebox";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarness, type Harness } from "./harness.js";
 
 function normalizeEventOrder(events: Harness["events"]): string[] {
@@ -163,6 +163,42 @@ describe("AgentSession retry and event characterization", () => {
 		expect(harness.session.isRetrying).toBe(false);
 		expect(harness.eventsOfType("auto_retry_end").map((event) => event.finalError)).toContain("Retry cancelled");
 		expect(harness.faux.state.callCount).toBe(1);
+	});
+
+	it.each([
+		["a failed answer", fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" })],
+		["an empty answer", { ...fauxAssistantMessage("", { stopReason: "stop" }), content: [] }],
+	])("a Stop in the instant before %s is asked for again: no request goes out after it", async (_what, first) => {
+		const harness = await createHarness({ settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } } });
+		harnesses.push(harness);
+		let begun = false;
+		harness.session.subscribe((event) => {
+			if (event.type === "auto_retry_start") begun = true;
+		});
+		harness.setResponses([first, fauxAssistantMessage("asked again")]);
+		const wait = globalThis.setTimeout;
+		const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+			// The request's own instant: the wait is over, or there was none, and it goes out in the next step.
+			if (begun && ms === 0) {
+				begun = false;
+				queueMicrotask(() => void harness.session.abort());
+			}
+			return wait(run, ms, ...rest);
+		}) as typeof setTimeout);
+		try {
+			await harness.session.prompt("test");
+			await new Promise((resolve) => wait(resolve, 30));
+		} finally {
+			spy.mockRestore();
+		}
+
+		expect(begun).toBe(false);
+		expect(harness.faux.state.callCount).toBe(1);
+		expect(harness.eventsOfType("auto_retry_end").map((event) => event.success)).toEqual([false]);
+		expect(harness.session.isRetrying).toBe(false);
+		harness.setResponses([fauxAssistantMessage("the next one")]);
+		await harness.session.prompt("another");
+		expect(harness.faux.state.callCount).toBe(2);
 	});
 
 	it("waits for the full loop when retry recovery produces tool calls", async () => {

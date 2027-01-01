@@ -5,6 +5,7 @@ import type {
 	PersistentRoomBackgroundRunsResponse,
 	PersistentRoomBackgroundRunStatus,
 } from "./types";
+import { t } from "./words";
 
 export interface PersistentRoomBackgroundRunsQuery {
 	limit?: number;
@@ -45,6 +46,6 @@ export async function fetchPersistentRoomBackgroundRuns(
 	return fetchJson<PersistentRoomBackgroundRunsResponse>(
 		persistentRoomBackgroundRunsUrl(agentId, query),
 		undefined,
-		"Failed to load recent scheduled runs.",
+		t("Failed to load recent scheduled runs."),
 	);
 }

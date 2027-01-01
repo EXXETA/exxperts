@@ -143,6 +143,15 @@ export type WhatsNewSections = { major: WhatsNewRelease[]; minor: WhatsNewReleas
 
 export type WhatsNewPayload = { version: string; sections: WhatsNewSections | null; show: boolean };
 
+/** The big releases oldest first, the small ones newest first. */
+function inSections(releases: readonly WhatsNewRelease[]): WhatsNewSections {
+	const isMajor = (release: WhatsNewRelease): boolean => minorBase(release.version) === release.version;
+	return {
+		major: releases.filter(isMajor).sort((a, b) => compareVersions(a.version, b.version)),
+		minor: releases.filter((release) => !isMajor(release)).sort((a, b) => compareVersions(b.version, a.version)),
+	};
+}
+
 /**
  * Reading can write: a fresh install, or an update with nothing to show,
  * records the running version so the next update counts from here.
@@ -171,15 +180,16 @@ export function resolveWhatsNew(packageRoot: string = PACKAGE_ROOT): WhatsNewPay
 		recordAcknowledgedVersion(version);
 		return { version, sections: null, show: false };
 	}
-	const isMajor = (release: WhatsNewRelease): boolean => minorBase(release.version) === release.version;
-	return {
-		version,
-		sections: {
-			major: releases.filter(isMajor).sort((a, b) => compareVersions(a.version, b.version)),
-			minor: releases.filter((release) => !isMajor(release)).sort((a, b) => compareVersions(b.version, a.version)),
-		},
-		show: true,
-	};
+	return { version, sections: inSections(releases), show: true };
+}
+
+/** What the running line brought, for whoever asks again (How it works): the newest release there is and the others since its x.y.0. Records nothing. */
+export function newsAgain(packageRoot: string = PACKAGE_ROOT): WhatsNewPayload {
+	const version = readAppVersion(packageRoot) ?? "";
+	const releases = parseChangelogReleases(readChangelog(packageRoot) ?? "")
+		.filter((release) => release.entries.length > 0 && compareVersions(release.version, version) <= 0);
+	const newest = releases.reduce<string | null>((latest, { version: each }) => latest === null || compareVersions(each, latest) > 0 ? each : latest, null);
+	return { version, show: false, sections: newest === null ? null : inSections(releases.filter((release) => compareVersions(release.version, minorBase(newest)) >= 0)) };
 }
 
 /** The seen POST: recording the current version again is a no-op by shape. */

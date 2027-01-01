@@ -6,9 +6,8 @@
 //
 // Against a real spawned server and a local OpenAI-compatible stand-in whose
 // every error body carries MARKER, a made-up key:
-//   1. "auto-compaction failed": the summary call refused by a content filter;
-//      the words still reach the page: its Details shows them and the
-//      conversation it saves keeps them (in Chromium, skipped without it);
+//   1. a full chat's summary refused by a content filter: the app shortens the
+//      chat itself (summary-writers.ts), and nothing shows as failed;
 //   2. "the provider refused the consulted room's model": a consult on
 //      a model the provider no longer serves;
 //   3. "memory ask failed": HiveMind's question refused with a 400;
@@ -22,11 +21,9 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
-import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
-import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
 
@@ -51,8 +48,7 @@ const tempHome = path.join(tempRoot, "home");
 const agentsRoot = path.join(tempHome, ".exxperts", "app", "personalized-agents");
 const agentDir = path.join(tempHome, ".exxperts", "agent");
 const appDir = path.join(tempHome, ".exxperts", "app");
-const threadCwd = path.join(tempRoot, "cwd");
-for (const dir of [agentsRoot, agentDir, threadCwd]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+for (const dir of [agentsRoot, agentDir]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
@@ -222,6 +218,7 @@ try {
 	// The runtime condenses a conversation outside one chat (a shared server's, or a desktop room's before its update): in
 	// one chat the room's own shortening cuts it, with no summary call. The condensing's rooms leave one chat.
 	const { setOneChat } = await import("../src/one-chat-switch.js");
+	const { BRIEF_HEADING } = await import("../src/summary-writers.js");
 	function roomWithMemory(displayName: string, picks: { conversation: typeof NARROW; memory?: typeof NARROW }): string {
 		const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 		roomModels.writeRoomModels(agentId, picks);
@@ -234,19 +231,6 @@ try {
 	}
 	const consultedRoom = roomWithMemory("Consulted Room", { conversation: GONE });
 	const askedRoom = roomWithMemory("Asked Room", { conversation: NARROW, memory: ASK });
-	// A room with one earlier exchange, for the page to resume.
-	const PAGE_ROOM = "Shortening Room";
-	const pageConversation = "c_shortening";
-	const pageRoom = (() => {
-		const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: PAGE_ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
-		roomModels.writeRoomModels(agentId, { conversation: NARROW, memory: NARROW });
-		setOneChat(agentId, false);
-		agents.writePersistentAgentThread(agentId, pageConversation, { state: "standby", origin: "home", model: NARROW, items: [{ kind: "user", id: "u1", text: "Earlier question." }, { kind: "assistant", id: "a1", text: "Earlier answer." }] }, {
-			createRuntime: ({ model }) => agents.createPersistentAgentPiSessionJsonlThreadRuntime({ agentId, threadId: pageConversation, model, cwd: threadCwd }),
-		});
-		return agentId;
-	})();
-
 	server = startSmokeServer({
 		// The warn lines are the assertion; the launcher's production default keeps them.
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, LOG_LEVEL: "warn", ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined }) as NodeJS.ProcessEnv,
@@ -273,12 +257,13 @@ try {
 	await waitUntil(() => room.frames.some((frame) => frame.type === "event" && frame.event?.type === "agent_end"), "the first answer", 25_000);
 	await settled();
 	room.send({ type: "prompt", text: SHORTEN });
-	await waitUntil(() => room.frames.some((frame) => frame.type === "ui_request" && frame.kind === "notify" && frame.level === "error"), "the condensing's failure notice", 25_000);
-	const notice = room.frames.find((frame) => frame.type === "ui_request" && frame.kind === "notify" && frame.level === "error");
+	await waitUntil(() => room.frames.some((frame) => frame.type === "event" && frame.event?.type === "compaction_end"), "the condensing ends", 25_000);
+	const { event } = room.frames.find((frame) => frame.type === "event" && frame.event?.type === "compaction_end")!;
 	// The runtime hands the summary's failure up as words alone: the codes are read from them.
-	await codesOnly("auto-compaction failed", { reason: "threshold", cause: "refused", status: 400 });
-	assert(notice.failure === "refused" && String(notice.words ?? "").includes(MARKER), `the page still gets the provider's words for Details, got ${JSON.stringify(notice)}`);
-	pass("a refused condensing logs its codes, never the provider's words; the notice keeps them for the page");
+	await codesOnly("a shortening's summary failed; the next in line writes it", { cause: "refused", status: 400 });
+	assert(!event.errorMessage && String(event.result?.summary ?? "").includes(BRIEF_HEADING) && !JSON.stringify(event).includes(MARKER), `the app shortens the chat itself, got ${JSON.stringify(event).slice(0, 400)}`);
+	assert(!room.frames.some((frame) => frame.type === "ui_request" && frame.kind === "notify" && frame.level === "error"), "nothing shows as failed");
+	pass("a refused condensing logs its codes, never the provider's words; the app shortens the chat itself");
 	await settled();
 
 	// --- 2. A consult on a model the provider no longer serves ----------------------
@@ -295,47 +280,6 @@ try {
 	assert(asked.body?.ok === false && asked.body?.reason === "error" && !JSON.stringify(asked.body).includes(MARKER), `HiveMind answers with its own line, got ${asked.status} ${JSON.stringify(asked.body)}`);
 	await codesOnly("memory ask failed", { cause: "other", status: 400, errorType: "invalid_request_error" });
 	pass("a refused HiveMind question logs its codes, never the provider's words");
-
-	// --- 1, in the page: Details shows the words, and the saved conversation keeps them ---
-	const chromiumPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
-	if (!chromiumPath || !fs.existsSync(chromiumPath)) {
-		console.log("  skip  the page's Details and saved conversation (Chromium not installed)");
-	} else {
-		const browser = await chromium.launch();
-		try {
-			const ui = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-			await openAppHome(ui, baseUrl);
-			await ui.locator(".persistent-agent-card").filter({ hasText: PAGE_ROOM }).getByRole("link").click();
-			await ui.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
-			// One exchange in this visit first: the condensing has it to shorten.
-			await ui.locator("textarea").first().fill("Say something short.");
-			await sendFromBox(ui);
-			await waitUntil(async () => (await ui.getByText("Short answer.").count()) === 1, "the first answer shows", 25_000);
-			await waitUntil(async () => (await api(`/api/persistent-agents/${pageRoom}/status`)).body?.activeThread?.inFlight === false, "the first turn settles", 20_000);
-			await ui.locator("textarea").first().fill(SHORTEN);
-			await sendFromBox(ui);
-			const line = ui.locator(".failure-line:not(.is-folded)").last();
-			await line.waitFor({ timeout: 30_000 }).catch(async () => {
-				throw new Error(`the failure line never showed: ${logLines("auto-compaction failed").length} log lines, the page says ${JSON.stringify((await ui.locator("body").innerText()).slice(-800))}`);
-			});
-			await waitUntil(() => logLines("auto-compaction failed").length === 2, "the page room's \"auto-compaction failed\" line", 20_000);
-			assert(!logLines("auto-compaction failed").some((logged) => logged.raw.includes(MARKER)), "the page room's line keeps the provider's words out of the log");
-			assert(!(await line.innerText()).includes(MARKER), `the line itself never shows the provider's words, got ${JSON.stringify(await line.innerText())}`);
-			await line.getByRole("button", { name: "Show details" }).click();
-			await waitUntil(async () => (await line.innerText()).includes(MARKER), "Details shows the provider's words", 10_000);
-			const savedDetails = async () => {
-				const thread = (await api(`/api/persistent-agents/${pageRoom}/threads/${pageConversation}`)).body;
-				const items: any[] = thread?.thread?.items ?? thread?.items ?? [];
-				return items.filter((item) => item?.kind === "system" && item?.level === "error").map((item) => String(item.details ?? ""));
-			};
-			await waitUntil(async () => (await savedDetails()).some((details) => details.includes(MARKER)), "the saved conversation keeps the words with the line", 15_000).catch(async () => {
-				throw new Error(`the saved conversation keeps ${JSON.stringify(await savedDetails())}`);
-			});
-			pass("in the page, a refused condensing's Details shows the provider's words and the saved conversation keeps them");
-		} finally {
-			await browser.close();
-		}
-	}
 
 	console.log(`provider-words-log-smoke: ${passes} checks passed`);
 } catch (error) {

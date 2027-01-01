@@ -8,8 +8,7 @@
    read-only picker is where a person reads the model. Its words keep the
    row's text edge, the fill hanging past it by the small inset, as far as
    the soft box's side (16 px, 12 px at 760 px and less:
-   23-room-settings.css) leaves the 4 px focus ring whole.
-   buttons-look-ui-smoke.ts holds this look. */
+   23-room-settings.css) leaves the 4 px focus ring whole. */
 .room-model-picker {
 	position: relative;
 }
@@ -26,7 +25,7 @@
 	background: none;
 	color: var(--fg);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	white-space: nowrap;
 	cursor: pointer;
 	transition: background-color 120ms ease, color 120ms ease;
@@ -62,8 +61,13 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* Where both don't fit, the model's name stays whole and its account gives way. */
 .room-model-pick-provider {
+	flex: 0 1000 auto;
+	min-width: 0;
+	overflow: hidden;
 	color: var(--pick-muted);
+	text-overflow: ellipsis;
 }
 .room-model-pick-provider::before {
 	content: "· ";
@@ -76,11 +80,6 @@
 	max-height: min(420px, 60vh, var(--room-model-menu-room, 420px));
 	overflow-y: auto;
 	padding: 6px 0;
-	/* The page's own paper, as the message box's model panel. */
-	background: var(--panel);
-	border: 1px solid var(--border-soft);
-	border-radius: var(--exx-radius-card);
-	box-shadow: var(--exx-shadow-popover);
 	white-space: normal;
 }
 .room-model-menu-group + .room-model-menu-group {
@@ -90,23 +89,22 @@
 	margin: 0;
 	padding: 8px 14px 4px;
 	color: var(--muted);
-	font-size: 11px;
+	font-size: var(--size-meta);
 }
 .room-model-menu-empty {
 	margin: 0;
 	padding: 10px 14px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 /* The muted words inside a model row, in both model menus: a touch of the
    text colour keeps them at 4.5:1 on a focused or hovered row's wash too. */
 .model-pick-row,
-.model-pick-effort-model,
 .room-model-option {
 	--row-muted: color-mix(in srgb, var(--muted) 85%, var(--fg));
 }
 /* A row as the message box's models list draws it: a check on the chosen,
-   the name with "Recommended" after it, the context window at the right.
+   the name with "Recommended" after it.
    The tag's look is shared with that list (16-composer.css). */
 .room-model-option {
 	display: flex;
@@ -118,7 +116,7 @@
 	background: none;
 	color: var(--fg);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	text-align: left;
 	cursor: pointer;
 }
@@ -128,19 +126,13 @@
 	outline: none;
 }
 .room-model-option.selected .room-model-option-name {
-	font-weight: 600;
+	font-weight: 500;
 }
 .room-model-option-check {
 	display: inline-flex;
 	flex: 0 0 auto;
 	width: 16px;
 	color: var(--exx-plan-shape);
-}
-.room-model-option-tag {
-	flex: 0 0 auto;
-	color: var(--exx-plan);
-	font-size: 12px;
-	font-weight: 600;
 }
 .room-model-option-main {
 	display: flex;
@@ -155,14 +147,6 @@
 	gap: 8px;
 	min-width: 0;
 }
-.room-model-option-context {
-	flex: 0 0 auto;
-	margin-left: auto;
-	padding-left: 4px;
-	color: var(--row-muted);
-	font-size: 12px;
-	font-variant-numeric: tabular-nums;
-}
 .room-model-option.unpickable {
 	cursor: default;
 }
@@ -171,7 +155,7 @@
 }
 .room-model-option-reason {
 	color: var(--row-muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 /* A provider whose saved key was refused: its models muted, the mark amber. */
 .room-model-option.marked .room-model-option-name {
@@ -186,7 +170,7 @@
 	margin: 4px 0 0;
 	padding: 8px 14px 10px;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.45;
 }
 .room-model-sheet-backdrop {
@@ -207,7 +191,7 @@
 	align-items: center;
 	gap: 6px 10px;
 	color: var(--warning);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.45;
 }
 .room-model-refused-actions {
@@ -219,13 +203,13 @@
 .room-model-damaged {
 	margin: 0 0 10px;
 	color: var(--warning);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.45;
 }
 .room-model-error {
 	margin: 10px 0 0;
 	color: var(--error);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.45;
 }
 @media (max-width: 720px) {
@@ -265,11 +249,11 @@
 		bottom: 0 !important;
 		width: auto;
 		max-height: 70vh;
-		border-radius: 14px 14px 0 0;
+		border-radius: 12px 12px 0 0;
 		padding: 8px 0 max(12px, env(safe-area-inset-bottom));
 	}
 	.room-model-option {
-		padding: 12px 18px 12px 14px;
+		padding: 12px 18px;
 		font-size: 15px;
 	}
 	.room-model-menu-kicker {
@@ -278,17 +262,24 @@
 }
 
 .memory-entry-move-label {
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
 
-/* A room opening from its address: one calm line instead of Home on the way. */
+/* A room opening from its address: its door, once it is known, and one calm line instead of All rooms on the way. */
 .app-opening-room {
+	display: grid;
+	align-content: center;
+	justify-items: center;
+	gap: 18px;
+	min-height: min(60vh, 480px);
 	padding: 48px 24px;
 	text-align: center;
-	font-size: 14px;
-	color: var(--muted);
+	font-size: var(--size-body);
+	line-height: 22px;
+	color: var(--exx-text-muted);
 }
+.app-opening-room p { margin: 0; }
 
 /* A room the server refused: its sentence, and the way back. */
 .room-refused {
@@ -303,7 +294,7 @@
 }
 .room-refused p {
 	margin: 0;
-	font-size: 15px;
+	font-size: var(--size-body);
 	line-height: 1.5;
 	color: var(--fg);
 }

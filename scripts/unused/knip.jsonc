@@ -1,0 +1,39 @@
+// Finds files, functions and types in our own code that nothing uses: `npm run check:unused`, in the root.
+// What is found gets deleted. Only something this check can't see goes on a list here: a file started or bundled by its
+// path, below, or a function that only a program built on the app calls, in apps/web-server/scripts/used-from-outside.ts.
+{
+  "include": ["files", "exports", "types"],
+  "ignoreExportsUsedInFile": true,
+  "ignore": ["runtime/**"],
+  "workspaces": {
+    ".": {
+      "entry": ["bin/**/*.cjs", "scripts/*.{mjs,ts}"],
+      "project": ["bin/**/*.cjs", "scripts/*.{mjs,ts}"]
+    },
+    "apps/web-server": {
+      "entry": [
+        "scripts/**/*.{ts,mts,mjs}",
+        "src/connector-protocol.ts", // the connector adapter, patched in scripts/patch-mcp-adapter.mjs
+        "src/everyday-apps/mail-files.mjs", // imported by the mail programs, beside a mail-files.ts
+        "src/room-box/{box-worker,file-worker}.mjs", // programs of their own in a protected room
+        "src/room-box/linux/linux-box-start.mjs"
+      ],
+      "project": ["src/**/*.{ts,mjs}", "scripts/**/*.{ts,mts,mjs}"]
+    },
+    "apps/web-ui": {
+      "entry": [
+        "src/desktop/ask-main.tsx", // ask.html
+        "src/code-highlight-engine.ts" // loaded when a room shows code
+      ],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
+    "apps/desktop": {
+      "entry": ["src/{main,preload,pointing-preload,desk-door-preload,sight-process}.ts", "scripts/**/*.{ts,mts,mjs}"],
+      "project": ["src/**/*.{ts,mjs}", "scripts/**/*.{ts,mts,mjs}"]
+    },
+    "pi-package": {
+      "entry": ["extensions/**/*.ts"],
+      "project": ["extensions/**/*.ts"]
+    }
+  }
+}

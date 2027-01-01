@@ -1,0 +1,171 @@
+/* THE PANEL BESIDE THE CHAT: one row with its places by name and the button that closes it, one flat list under it,
+   and what can be added at its foot (room-panel.tsx, side-button.tsx, attachments-panel.tsx, memory-tab.tsx). */
+.attachments-panel { border-left-color: var(--calm-edge); }
+
+/* The one button that opens and closes it: in the chat's bar and in the panel's head at the same spot. */
+.side-button {
+	position: relative;
+	display: grid;
+	flex: none;
+	place-items: center;
+	box-sizing: border-box;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	outline: 1px solid var(--calm-edge);
+	background: var(--calm-raised);
+	color: var(--exx-text-soft);
+	cursor: pointer;
+	transition: background-color var(--move-small), color var(--move-small);
+	&:is(:hover, .is-pointed) { background: color-mix(in srgb, var(--exx-text) 6%, var(--calm-raised)); color: var(--exx-text); }
+	/* The other one at the same spot (open-close.ts) has its colour at once, or the button under the pointer would go dark and light again. */
+	&.is-pointed { transition: none; }
+	&:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+	.att-head & { margin-left: auto; }
+}
+@media (hover: none) { .side-button::after { content: ""; position: absolute; inset: -4px; } }
+
+/* The places by name. */
+.att-head > .panel-tabs { display: contents; }
+.panel-tabs-row { display: flex; gap: 2px; min-width: 0; }
+.panel-tab {
+	position: relative;
+	min-width: 0;
+	height: 32px;
+	padding: 0 13px;
+	border: 0;
+	border-radius: 999px;
+	background: none;
+	color: var(--exx-text-muted);
+	font: 500 var(--size-small)/20px var(--exx-font-sans);
+	cursor: pointer;
+	&:hover { background: var(--calm-raised); color: var(--exx-text); }
+	&:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+	&.panel-tab-on { flex: none; outline: 1px solid var(--calm-edge); outline-offset: -1px; background: color-mix(in srgb, var(--exx-text) 9%, var(--bg)); color: var(--exx-text); font-weight: 700; }
+}
+.panel-tab-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Each word has its chosen width all the time, so none moves as another is chosen. */
+.panel-tab-label::after { content: attr(data-words); display: block; height: 0; overflow: hidden; font-weight: 700; visibility: hidden; }
+@media (forced-colors: active) { .panel-tab-on { outline: 2px solid Highlight; } }
+@media (hover: none) { .panel-tab::after { content: ""; position: absolute; inset: -6px 0; } }
+/* A narrow panel, or longer words: they stand closer, and give way before the button does. */
+@container panel-head (max-width: 290px) { .panel-tab { padding: 0 9px; font-size: 13px; } }
+@media (min-width: 761px) {
+	/* As tall as the chat's bar beside it: in the Mac app that is the row of the window's buttons. */
+	.attachments-panel .att-head { position: relative; height: var(--mac-row-height, 60px); min-height: var(--mac-row-height, 60px); padding: 0 12px; border-bottom: 0; }
+	.attachments-panel .att-head:has(> .panel-tabs) { gap: 8px; padding-left: var(--panel-edge); }
+	.pane-resizer::before { display: none; }
+}
+
+/* A part of the list: its name, then its lines with nothing round them and one soft ground under the pointer.
+   What a line is stands before it as a small sign, all of them in one column 24px wide. */
+.note-topic > h3,
+.attachments-panel :is(.att-section-title, .ff-back, .pc-heading) { min-height: 24px; margin: 0 0 4px; padding: 0; color: var(--exx-text); font: 700 15px/24px var(--exx-font-sans); }
+.attachments-panel .att-grid.att-grid-rows { padding-top: 8px; }
+.attachments-panel .att-section-empty, .place-empty > p { margin: 0; padding: 0; color: var(--exx-text-muted); font: var(--type-body); text-align: left; text-wrap: pretty; }
+
+/* A place that holds nothing yet: a sign of what will stand there. */
+.place-empty > .place-sign { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 12px; border-radius: 13px; background: color-mix(in oklab, var(--exx-on) 14%, var(--calm-page)); color: var(--room-ink); }
+.ff-group > .place-empty { margin-top: 12px; }
+.place-empty > h3 { margin: 0 0 4px; color: var(--exx-text); font: 700 16px/24px var(--exx-font-sans); }
+
+/* Files. */
+.attachments-panel :is(.ff-level, .att-rows, .ff-deleted, .ff-group > .ff-file) { margin-inline: -8px; }
+.ff-level .ff-note { padding-left: 8px; }
+.attachments-panel .ff-file { border-radius: 10px; }
+.attachments-panel .ff-file > .ff-row { gap: 8px; min-height: 42px; padding: 4px 8px; }
+/* The folders first, then after a small space the files. */
+/* One family of signs, all as large and as heavy: a sheet in its kind's colour, a folder in the room's, a picture as it is. */
+.file-sign {
+	--kind: var(--exx-text-muted);
+	flex: none;
+	width: 24px;
+	height: 24px;
+	&.is-word { --kind: var(--exx-kind-blue); }
+	&.is-excel { --kind: var(--exx-success); }
+	&.is-slides { --kind: var(--exx-input-needed); }
+	&.is-pdf { --kind: var(--exx-danger); }
+	&.is-folder { --kind: var(--room-ink); }
+	& > svg { display: block; fill: none; stroke: var(--kind); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+	& canvas { display: block; box-sizing: border-box; width: 22px; height: 22px; margin: 1px; border-radius: 5px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--exx-text) 12%, transparent); object-fit: cover; }
+}
+.file-sign-sheet { fill: color-mix(in srgb, var(--kind) 9%, transparent); }
+.ff-deleted .file-sign { opacity: .6; }
+/* The name, whose end stays where it is cut, and at the line's end when it came; ⋯ takes that place under the pointer. */
+.attachments-panel :is(.ff-words, .att-row-words) { flex-flow: row wrap; align-items: baseline; gap: 0 10px; }
+.attachments-panel :is(.ff-name, .att-row-name) { flex: 1; min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.name-cut { display: flex; & > span { white-space: pre; } & > span:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } & > span:last-child { flex: none; } }
+.attachments-panel :is(.att-row-when, .ff-words > .file-line) { flex: none; }
+.attachments-panel :is(.att-row-why, .ff-deleted .ff-words > *) { flex: 1 0 100%; }
+@media (hover: hover) and (min-width: 761px) {
+	.ff-file:has(> .ff-more-holder):is(:hover, :focus-within, :has(> .ff-more-holder > [aria-expanded="true"])) :is(.att-row-when, .ff-words > .file-line) { opacity: 0; }
+}
+@media (hover: none), (max-width: 760px) { .attachments-panel .ff-file > .ff-folder:last-child { padding-right: 58px; } }
+.ff-title { margin-bottom: 4px; padding-inline: 8px; &:hover { background: none; } & > :is(h3, .ff-back) { flex: 0 1 auto; min-width: 0; margin: 0; } }
+/* The room's folder by its name, as every heading here, and where it lies. */
+.attachments-panel :is(.ff-room, .ff-back) > .ff-name { font-weight: inherit; }
+.attachments-panel .ff-room { display: flex; align-items: center; gap: 6px; min-width: 0; & > .ff-name { flex: 0 1 auto; } }
+.ff-head { display: flex; align-items: center; gap: 8px; & > .ff-room { flex: 1 1 auto; margin-block: 0; } }
+.ff-order { position: relative; flex: none; margin-left: auto; margin-right: -8px; }
+:root:root .ff-order > .room-menu.rights-menu { width: max-content; min-width: 184px; }
+/* In a folder its name is the way back. */
+.attachments-panel .ff-back { display: flex; align-items: center; gap: 6px; margin-left: -8px; padding: 4px 12px 4px 8px; border: 0; border-radius: 999px; background: none; cursor: pointer; &:hover { background: color-mix(in srgb, var(--exx-text) 6%, transparent); } & > svg { flex: none; } }
+.ff-path { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--exx-text-muted); font-size: var(--size-small); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+/* One folder at a time, and an empty room's one sentence: what else the list holds waits. */
+.att-grid:has(.ff-inside, .place-empty) > .att-chat { display: none; }
+
+/* A finger gets 44 px of height. */
+@media (hover: none), (max-width: 760px) { .attachments-panel :is(.ff-file > .ff-row, .ff-back, .browser-rows button) { min-height: 48px; } }
+
+/* The foot: the one thing to add, at the same place in Memory and Files. */
+.side-foot { position: relative; display: flex; flex: none; align-items: center; box-sizing: content-box; gap: 2px; min-height: 44px; }
+/* What scrolls goes under a fine line. */
+:is(.side-foot, .memory-foot)::before { content: ""; position: absolute; inset: 0 var(--panel-edge) auto; height: 1px; background: var(--exx-divider); }
+.memory-foot { position: relative; & .side-foot::before { display: none; } }
+footer.side-foot { padding: 8px var(--panel-edge) calc(8px + env(safe-area-inset-bottom)); }
+.side-foot .rs-btn { --btn-h: 36px; --btn-bg: transparent; --btn-bg-hover: color-mix(in srgb, var(--exx-text) 6%, transparent); --btn-fg: var(--exx-text-soft); --btn-radius: 999px; }
+.side-foot .rs-btn-icon { width: 36px; }
+@media (hover: none), (max-width: 760px) { .side-foot { min-height: 48px; } .side-foot .rs-btn { --btn-h: 44px; } .side-foot .rs-btn-icon { width: 44px; } }
+.side-foot :is(.memory-add, .att-add) { --btn-pad: 14px; --btn-bg: var(--calm-raised); --btn-bg-hover: color-mix(in srgb, var(--exx-text) 6%, var(--calm-raised)); }
+.side-foot .memory-more > .topic-pick-menu { top: auto; right: 0; bottom: calc(100% + 4px); }
+
+/* The Browser with no page open: its rows under those of the other two. */
+.browser-rest { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; padding: 12px var(--panel-edge) 32px; background: var(--calm-page); }
+.browser-bar[data-rest] { padding: 4px 12px 8px var(--panel-edge); & > .browser-where { margin-left: 0; } }
+.browser-rows button {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	box-sizing: border-box;
+	width: calc(100% + 16px);
+	min-height: 42px;
+	margin-inline: -8px;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: 10px;
+	background: none;
+	color: var(--exx-text);
+	font: var(--type-body);
+	font-weight: 500;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color var(--move-small) var(--move-ease);
+	&:not(:disabled):hover { background: var(--calm-raised); }
+	&:not(:disabled):active { background: var(--exx-row-press); }
+	&:disabled { cursor: default; }
+	& > span { flex: 1; min-width: 0; & > * { display: block; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; } & > small { color: var(--exx-text-muted); font: var(--type-small); } }
+	& > time { flex: none; color: var(--exx-text-muted); font: var(--type-meta); }
+}
+.browser-sign { display: grid; flex: none; place-items: center; width: 24px; height: 20px; color: var(--room-ink); }
+/* Where the room was: the last page with a clock, the ones before it on one thread. */
+.browser-visits button {
+	align-items: flex-start;
+	padding-block: 9px;
+	& > time { padding-top: 2px; }
+	&:first-child > time { color: var(--room-ink); font-weight: 700; }
+	&:not(:first-child) > .browser-sign::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--exx-text) 50%, var(--calm-page)); }
+	&:not(:last-child)::after { content: ""; position: absolute; top: 28px; bottom: -10px; left: 19.5px; width: 1px; background: var(--exx-divider); }
+}

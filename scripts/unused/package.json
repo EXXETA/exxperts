@@ -1,0 +1,10 @@
+{
+  "name": "unused-code-check",
+  "private": true,
+  "description": "What `npm run check:unused` needs, apart from the app's own packages",
+  "devDependencies": {
+    "knip": "5.88.1",
+    "typescript": "5.9.3",
+    "@types/node": "20.19.25"
+  }
+}

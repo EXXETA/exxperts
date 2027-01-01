@@ -24,8 +24,6 @@ import { isSharedServer, serverHooks } from "./server-hooks.js";
 /** A linked room's id: the prefix, then 32 lowercase hex characters. */
 const LINKED_ROOM_ID = /^linked-[0-9a-f]{32}$/;
 
-export const LINKED_ROOM_ID_PREFIX = "linked-";
-
 /** Whether this id names a linked room. Only a shared server has them. */
 export function isLinkedRoomId(roomId: string): boolean {
 	return LINKED_ROOM_ID.test(roomId) && isSharedServer();

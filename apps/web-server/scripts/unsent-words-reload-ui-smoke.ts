@@ -1,7 +1,8 @@
 // What a person typed and didn't send is still in the box after a reload, in
 // the room they were in and in one they had left. Words sent or cleared don't
-// come back. On a shared server the words come back only to the person who
-// typed them, and not once Forget closed the conversation they were typed in.
+// come back. On the person's own computer or phone they outlive the window too. On a
+// shared server the words come back only to the person who typed them, and not
+// once Forget closed the conversation they were typed in.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -62,8 +63,9 @@ try {
 	const agentId = makeRoom("Draft Room");
 	const otherId = makeRoom("Other Room");
 	await startServer();
+	const temporaryId = String((await (await authedFetch(`${baseUrl}/api/persistent-agents`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ displayName: "Temporary chat", userName: "Synthetic User", temporary: true }) })).json()).agent.agentId);
 
-	const browser = await chromium.launch();
+	const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP exxperts-lan.test 127.0.0.1"] });
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
@@ -77,11 +79,13 @@ try {
 		const openRoom = async (id: string) => {
 			await page.goto(`${baseUrl}/#/room/${id}`);
 			await page.waitForURL(`**/#/room/${id}`);
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+			// Its frame hands the keys and the words over to the room: a box emptied by this check between the two was empty anyway, and got its words after.
+			await page.locator(".room-frame").waitFor({ state: "detached" });
 		};
 		const reload = async () => {
 			await page.reload();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		};
 		const boxHas = async (text: string, what: string) => {
 			let seen = "";
@@ -102,7 +106,7 @@ try {
 		await page.goto(`${baseUrl}/#/rooms`);
 		for (let i = 0; i < 2; i++) {
 			await page.reload();
-			await page.getByRole("heading", { level: 1, name: /^(All rooms|Welcome to exxperts)$/ }).waitFor({ timeout: 30_000 });
+			await page.getByRole("heading", { level: 1, name: /^(All rooms|Welcome to exxperts|What should we do first\?)$/ }).waitFor({ timeout: 30_000 });
 		}
 		await openRoom(agentId);
 		await boxHas("Half a message to the team", "the room left before the reloads still has its words");
@@ -123,6 +127,197 @@ try {
 		assert(leaveAsked === 0, "a reload with words the tab can keep asks nothing");
 		await ctx.close();
 
+		// The window is closed, or the app ended without a word: another one has the words again, in both rooms. While a
+		// window is open they are its own, and words sent or cleared stay away.
+		// The same where a phone opens exxperts over plain http, which has neither locks nor random ids.
+		const lan = await browser.newPage();
+		await lan.goto(`http://exxperts-lan.test:${port}`);
+		assert(await lan.evaluate(() => navigator.locks === undefined && crypto.randomUUID === undefined && typeof BroadcastChannel === "function"), "what plain http takes away, and what it leaves");
+		await lan.close();
+		for (const plainHttp of [false, true]) {
+			const own = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+			// Values, not getters: tsx wraps a function here in a helper the page does not have.
+			if (plainHttp) await own.addInitScript(() => { Object.defineProperty(Navigator.prototype, "locks", { value: undefined }); Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined }); });
+			const at = async (id: string, first = false) => {
+				const window = await own.newPage();
+				if (first) await openAppHome(window, baseUrl);
+				await window.goto(`${baseUrl}/#/room/${id}`);
+				await window.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+				return window;
+			};
+			const words = (window: typeof page) => window.locator(".workbench:not(.room-frame) textarea").first();
+			const holds = (window: typeof page, text: string, what: string) => waitUntil(async () => await words(window).inputValue() === text, what, 5_000);
+			const one = await at(agentId, true);
+			await words(one).fill("Begun before the window closed");
+			await one.goto(`${baseUrl}/#/room/${otherId}`);
+			await one.locator(".topbar").getByText("Other Room", { exact: true }).first().waitFor();
+			await words(one).fill("And in the other room");
+			// Longer than the page takes to keep what is typed: it has no last moment of its own here.
+			await one.waitForTimeout(3_000);
+			const beside = await at(otherId);
+			await beside.waitForTimeout(500);
+			assert(await words(beside).inputValue() === "", "a second window doesn't take the words of one still open");
+			await beside.close();
+			await one.close({ runBeforeUnload: false });
+			const two = await at(otherId);
+			await holds(two, "And in the other room", "the words are there again in a new window");
+			await two.goto(`${baseUrl}/#/room/${agentId}`);
+			await holds(two, "Begun before the window closed", "so are the ones in a room left before");
+			await words(two).fill("");
+			await two.waitForTimeout(3_000);
+			await two.close();
+			const three = await at(agentId);
+			await three.waitForTimeout(500);
+			assert(await words(three).inputValue() === "", "cleared words don't come back in a new window");
+			await three.goto(`${baseUrl}/#/room/${otherId}`);
+			await holds(three, "And in the other room", "the others wait on");
+			// Two messages to one room, begun in two windows, both closed since: neither is lost.
+			await words(three).fill("approve");
+			await three.waitForTimeout(3_000);
+			const four = await at(otherId);
+			await words(four).fill("Do not approve");
+			await four.waitForTimeout(3_000);
+			await three.close();
+			await four.close();
+			const five = await at(otherId);
+			await holds(five, "approve\n\nDo not approve", "both are in the box, also where one's words stand inside the other's");
+			// A temporary chat goes as exxperts closes: its words outlive a reload, and stand nowhere once the window is closed.
+			await five.goto(`${baseUrl}/#/room/${temporaryId}`);
+			await five.locator(".topbar").getByText("Temporary chat", { exact: true }).first().waitFor();
+			await words(five).fill("My secret is a vixen");
+			await five.waitForTimeout(3_000);
+			assert(!await five.evaluate(() => JSON.stringify({ ...localStorage }).includes("vixen")), "the words of a temporary chat aren't kept for the next window");
+			await five.reload();
+			await holds(five, "My secret is a vixen", "they are there after a reload");
+			await words(five).fill("");
+			await own.close();
+		}
+
+		// Sent during an answer on a connection that carries nothing any more, as another window takes the room: once this
+		// window has the room back, the message still waits there and the room holds it.
+		const takenFrom = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		const first = await takenFrom.newPage();
+		let lineDead = false;
+		let tellTaken = () => {}, cutLine = () => {}, linesOpened = 0;
+		await first.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			const toServer = ws.connectToServer();
+			ws.onMessage((frame) => { if (!lineDead) toServer.send(frame); });
+			toServer.onMessage((frame) => ws.send(frame));
+			linesOpened += 1;
+			cutLine = () => { void toServer.close(); void ws.close(); };
+			tellTaken = () => { ws.send(JSON.stringify({ type: "error", code: "room_displaced", message: "This room is now open in another window." })); void toServer.close(); void ws.close(); };
+		});
+		await openAppHome(first, baseUrl);
+		await first.goto(`${baseUrl}/#/room/${otherId}`);
+		await first.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+		const heldFiles = () => fs.readdirSync(tempRoot, { recursive: true, encoding: "utf-8" }).filter((name) => /held-messages.*\.json$/.test(name)).map((name) => fs.readFileSync(path.join(tempRoot, name), "utf-8")).join("");
+		// The same when they leave the room instead, and come back to it later.
+		for (const [text, way] of [["Written while it answers", "Open here"], ["Written before leaving", "leaving"]] as const) {
+			let answerNow = () => {};
+			gateway.answers = new Promise<void>((resolve) => { answerNow = resolve; });
+			const askedBefore = gateway.asked;
+			await first.locator("textarea").first().fill(`A question that takes a while (${way})`);
+			await sendFromBox(first);
+			await waitUntil(() => gateway.asked > askedBefore, "the answer runs");
+			lineDead = true;
+			await first.locator("textarea").first().fill(text);
+			await sendFromBox(first);
+			const waits = first.locator("[data-queued-id]", { hasText: text });
+			await waits.waitFor({ timeout: 10_000 });
+			tellTaken();
+			const openHere = first.getByRole("button", { name: "Open here" });
+			await openHere.waitFor({ timeout: 30_000 });
+			lineDead = false;
+			if (way === "Open here") await openHere.click();
+			else {
+				await first.locator(".sidebar-home-btn").click();
+				await openHere.waitFor({ state: "detached", timeout: 30_000 });
+				await first.evaluate((id) => { window.location.hash = `#/room/${id}`; }, otherId);
+			}
+			await openHere.waitFor({ state: "detached", timeout: 30_000 });
+			await waitUntil(() => heldFiles().includes(text), `the room holds the message the connection never carried (${way})`, 10_000);
+			await waits.waitFor({ timeout: 10_000 });
+			assert(await waits.count() === 1, `the message still waits in the window that wrote it (${way})`);
+			answerNow();
+			gateway.answers = Promise.resolve();
+			await waitForTurnSettled(requestJson, otherId, "the slow answer has ended");
+			await waits.hover();
+			await waits.getByRole("button", { name: "Remove" }).click();
+			await waitUntil(() => !heldFiles().includes(text), "removed, the room holds it no more");
+		}
+		// Typed on while Open here brings the room back, or as a lost connection comes back by itself, each key is still
+		// there: the box is drawn anew in the step that reads it, also where the page is slow to draw (its scheduler's steps
+		// come late here).
+		for (const way of ["Open here", "a lost connection"]) {
+			const words = first.locator("textarea").first(), typed = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(4);
+			const openHere = first.getByRole("button", { name: "Open here" });
+			await words.fill("");
+			const before = linesOpened;
+			if (way === "Open here") { tellTaken(); await openHere.waitFor({ timeout: 30_000 }); }
+			await first.evaluate(() => {
+				const post = MessagePort.prototype.postMessage;
+				MessagePort.prototype.postMessage = function (this: MessagePort, ...step: unknown[]) { setTimeout(() => Reflect.apply(post, this, step), 150); };
+			});
+			if (way === "Open here") await openHere.click(); else cutLine();
+			await words.focus();
+			await first.keyboard.type(typed, { delay: 25 });
+			await waitUntil(() => linesOpened > before, `the room is connected again (${way})`, 30_000);
+			await first.waitForTimeout(700);
+			assert(await words.inputValue() === typed, `every key typed as the room opens stays in its box (${way}), got ${JSON.stringify(await words.inputValue())}`);
+			await words.fill("");
+			await first.reload();
+			await first.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+		}
+		await takenFrom.close();
+
+		// Sent just before a reload or as the window closes, a message may never reach the room: the next page shows it
+		// not sent, once, and Try again sends it. One the room took is never shown again as not sent.
+		const leaving = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		let carries = true;
+		await leaving.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			const toServer = ws.connectToServer();
+			ws.onMessage((frame) => { if (carries) toServer.send(frame); });
+			toServer.onMessage((frame) => ws.send(frame));
+		});
+		const roomIn = async (window: typeof page) => window.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+		const shownAs = (window: typeof page, text: string) => ({ sent: window.locator(".bubble-row.user:not(.queued)", { hasText: text }), not: window.locator("[data-queued-id][data-not-sent]", { hasText: text }) });
+		let leaver = await leaving.newPage();
+		await openAppHome(leaver, baseUrl);
+		await leaver.goto(`${baseUrl}/#/room/${agentId}`);
+		await roomIn(leaver);
+		for (const [text, away] of [["Sent as the page reloads", "a reload"], ["Sent as the window closes", "a closed window"]] as const) {
+			carries = false;
+			await leaver.locator("textarea").first().fill(text);
+			await sendFromBox(leaver);
+			await shownAs(leaver, text).sent.waitFor({ timeout: 10_000 });
+			// Longer than the page takes to keep what it has.
+			await leaver.waitForTimeout(3_000);
+			carries = true;
+			if (away === "a reload") await leaver.reload();
+			else {
+				const next = await leaving.newPage();
+				await leaver.close({ runBeforeUnload: false });
+				leaver = next;
+				await openAppHome(leaver, baseUrl);
+				await leaver.goto(`${baseUrl}/#/room/${agentId}`);
+			}
+			await roomIn(leaver);
+			const shown = shownAs(leaver, text);
+			await shown.not.waitFor({ timeout: 10_000 }).catch(async (error) => { throw new Error(`after ${away} the message shows as not sent; the room reads: ${(await leaver.locator("main").innerText()).slice(-400)}`, { cause: error }); });
+			assert(await shown.not.count() === 1 && await shown.sent.count() === 0, `after ${away} the message shows once, not as sent`);
+			await waitUntil(() => heldFiles().includes(text), `the room holds it after ${away}`);
+			const askedThen = gateway.asked;
+			await shown.not.getByRole("button", { name: "Try again" }).click();
+			await waitUntil(() => gateway.asked > askedThen, "Try again sends it");
+			await waitForTurnSettled(requestJson, agentId, "its answer has ended");
+			await leaver.reload();
+			await roomIn(leaver);
+			await shown.sent.waitFor({ timeout: 10_000 });
+			await leaver.waitForTimeout(500);
+			assert(await shown.sent.count() === 1 && await shown.not.count() === 0, "sent and answered, it stands there once after a reload");
+		}
+		await leaving.close();
+
 		// Words too many for the tab to keep: the browser asks before the page goes, and they are still in the box for
 		// the person who stays.
 		const crowded = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -135,7 +330,7 @@ try {
 		const fullBox = full.locator("textarea").first();
 		await openAppHome(full, baseUrl);
 		await full.goto(`${baseUrl}/#/room/${otherId}`);
-		await full.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await full.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		const many = "word ".repeat(1_100_000);
 		await fullBox.fill(many);
 		await full.reload({ timeout: 5_000 }).catch(() => {});
@@ -153,7 +348,7 @@ try {
 		});
 		await openAppHome(appPage, baseUrl);
 		await appPage.goto(`${baseUrl}/#/room/${otherId}`);
-		await appPage.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await appPage.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		await appPage.locator("textarea").first().fill(many);
 		await appPage.reload({ timeout: 10_000 }).catch(() => {});
 		assert(appAsked.length === 0, "the desktop app asks nothing before a reload, even with words the tab can't keep");
@@ -181,7 +376,7 @@ try {
 		});
 		await openAppHome(unknown, baseUrl);
 		await unknown.goto(`${baseUrl}/#/room/${otherId}`);
-		await unknown.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await unknown.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		await unknown.locator("textarea").first().fill("Nobody's words");
 		await unknown.reload({ timeout: 5_000 }).catch(() => {});
 		assert(unknownAsked.includes("beforeunload"), "the browser asks before a reload that would lose words a page that doesn't know its person can't keep");
@@ -213,16 +408,18 @@ try {
 		await tabBox.waitFor({ timeout: 30_000 });
 		assert(await tabBox.inputValue() === "", "the words are gone once another person has been there");
 
-		// Forget pressed elsewhere closes the conversation the words were typed in, while this page is reloaded on Home.
+		// Forget pressed elsewhere closes the conversation the words were typed in, while this page is reloaded on All rooms.
 		const home = async () => {
 			await tab.goto(`${baseUrl}/#/rooms`);
 			await tab.reload();
-			await tab.getByRole("heading", { level: 1, name: /^(All rooms|Welcome to exxperts)$/ }).waitFor({ timeout: 30_000 });
+			await tab.getByRole("heading", { level: 1, name: /^(All rooms|Welcome to exxperts|What should we do first\?)$/ }).waitFor({ timeout: 30_000 });
 		};
 		const reopened = async () => {
 			await tab.goto(`${baseUrl}/#/room/${agentId}`);
-			await tabBox.waitFor({ timeout: 30_000 });
-			return tabBox.inputValue();
+			// The room's own box, not its frame's while it opens.
+			const box = tab.locator(".workbench:not(.room-frame) textarea").first();
+			await box.waitFor({ timeout: 30_000 });
+			return box.inputValue();
 		};
 		await home();
 		await reopened();
@@ -241,6 +438,7 @@ try {
 		await shared.route("**/api/session/sign-out", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true }) }));
 		await tabBox.fill("Words at the sign-out");
 		await tab.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+		assert(await tab.evaluate(() => Object.keys(localStorage).every((key) => !key.startsWith("exxperts-left-words"))), "on a shared server no copy outlives the tab");
 		assert((await kept())?.includes("Words at the sign-out"), "the words are kept as the page goes away");
 		await tab.goto(`${baseUrl}/#/rooms`);
 		await tab.getByRole("button", { name: "Sign out", exact: true }).click();

@@ -1,7 +1,10 @@
-import { Fragment, useEffect, useRef, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { chooseKey, giveBack, isOwn, type OwnKeyAct, ownKeyWords, useOwnKeys } from "../own-keys";
 import { historyKeyWords } from "../history-arrows";
+import { inSmallWindow, shell } from "../desktop/shell";
 import { CloseIcon } from "./icons";
-import { chordHeld, chordWords, isMacPlatform, isTouchScreen } from "../platform";
+import { roomKeyWords } from "../sidebar-room-keys";
+import { chordEnter, chordHeld, chordWords, isMacPlatform, isTouchScreen } from "../platform";
 
 /**
  * Every key the app has, as this computer writes it: ⌘ on a Mac, Ctrl
@@ -10,19 +13,34 @@ import { chordHeld, chordWords, isMacPlatform, isTouchScreen } from "../platform
  * alternatives ("or"), keys for different actions are listed in the order the
  * row names the actions.
  */
-type KeyRow = { what: string; keys: string[]; or?: boolean };
+type KeyRow = { what: string; keys: string[]; or?: boolean; /** The person may give it other keys (own-keys.ts). */ own?: OwnKeyAct };
+const own = (what: string, act: OwnKeyAct): KeyRow => ({ what, keys: [ownKeyWords(act)], own: act });
 /** The keys in headed sections: those that work on every screen, then those inside a room. */
 function keySections(): Array<{ heading: string; rows: KeyRow[] }> {
 	const enter = isMacPlatform() ? "↵" : "Enter";
-	const sendNow = isMacPlatform() ? "⌘↵" : "Ctrl+Enter";
+	const sendNow = chordEnter();
 	const historyKeys = historyKeyWords();
+	const roomKeys = roomKeyWords();
+	// A window of one room has no sidebar and no other place to go to.
+	const inApp = (...rows: KeyRow[]) => (inSmallWindow() ? [] : rows);
 	return [
 		{
 			heading: "General",
 			rows: [
-				{ what: "Shortcuts", keys: [chordWords("/")] },
+				own("Find a room, a note or a message", "find"),
+				own("New room", "newRoom"),
+				...inApp(
+					own("Show the sidebar, or hide it", "sidebar"),
+					{ what: "Room above, room below", keys: roomKeys.neighbours },
+					{ what: "A room by its number, shown while you hold the key", keys: roomKeys.numbers },
+					{ what: "Move a room up or down, from its row", keys: isMacPlatform() ? ["⌥⇧↑", "⌥⇧↓"] : ["Alt+Shift+Up", "Alt+Shift+Down"] },
+				),
+				own("To the message box", "chat"),
 				{ what: "Settings", keys: [chordWords(",")] },
-				...(historyKeys ? [{ what: "Back, Forward", keys: historyKeys }] : []),
+				{ what: "Shortcuts", keys: [chordWords("/")] },
+				...(historyKeys ? inApp({ what: "Back, Forward", keys: historyKeys }) : []),
+				...(shell() ? [{ what: "The room in a window of its own, and back", keys: [chordWords("N", true)] }] : []),
+				...(shell() && document.documentElement.classList.contains("desktop-app-win") ? [{ what: "Menus", keys: ["Alt"] }] : []),
 			],
 		},
 		{
@@ -30,13 +48,25 @@ function keySections(): Array<{ heading: string; rows: KeyRow[] }> {
 			rows: [
 				{ what: "Send, or queue it while the room answers", keys: [enter] },
 				{ what: "New line", keys: [isMacPlatform() ? "⇧↵" : "Shift+Enter"] },
+				own("Reply to the marked words, or to the last answer", "reply"),
+				own("Ask on the side, about the marked words or the chat", "side"),
 				{ what: "Send now, stopping the answer", keys: [sendNow] },
 				{ what: "Stop the answer", keys: ["Esc"] },
-				{ what: "Allow a waiting step", keys: [enter] },
 				{ what: "Say yes to the room's question", keys: [sendNow] },
-				{ what: "Say no to a step or a question", keys: ["Esc"] },
+				{ what: "Say no to the room's question", keys: ["Esc"] },
+				own("Show the panel beside the chat, or hide it", "panel"),
+				{ what: "To the web page in the browser, and out of it again", keys: [chordWords(".")] },
 				{ what: "This room's settings", keys: [chordWords(",", true)] },
 				{ what: "In a diagram: zoom in, zoom out, actual size, fit", keys: ["+", "−", "0", "F"] },
+			],
+		},
+		{
+			heading: "Writing in a file",
+			rows: [
+				{ what: "Bold, italic, a link", keys: [chordWords("B"), chordWords("I"), chordWords("K", true)] },
+				{ what: "Bullets, numbers, a checklist", keys: [chordWords("8", true), chordWords("7", true), chordWords("9", true)] },
+				{ what: "Save", keys: [chordWords("S")] },
+				{ what: "Done", keys: ["Esc"] },
 			],
 		},
 	];
@@ -45,17 +75,19 @@ function keySections(): Array<{ heading: string; rows: KeyRow[] }> {
 // Windows with keys of their own: a confirm dialog's Enter, a list's arrows,
 // a popover or a menu with its own keys (Reasoning effort, the room order),
 // the diagram viewer's letters. The chord does not open the list over them.
-// Over anything else (the gear menu, Settings, a full screen) it opens, and
+// Over anything else (Settings, a full screen) it opens, and
 // the window takes every Esc before what is behind it (KeysList).
-const TAKES_KEYS = [
+export const TAKES_KEYS = [
 	'[role="alertdialog"]',
 	'[role="listbox"]',
 	'[role="dialog"]:not([aria-modal="true"])',
-	'[role="menu"]:not(.sidebar-config-menu, .sidebar-config-menu *)',
+	'[role="menu"]',
 	".mermaid-viewer-overlay",
 ].join(", ");
 
-// One window for the whole page: Help › Shortcuts and the chord both open it.
+// While a row waits for its new keys, Esc leaves them as they are and the window stays.
+let takesNewKeys = false;
+// One window for the whole page: Shortcuts in Settings and the chord both open it.
 let shown = false;
 // A key from a hardware keyboard has been pressed since the page loaded: on a touch screen, Help offers Shortcuts from then on.
 let keyboardUsed = false;
@@ -77,7 +109,7 @@ const isKeyboardUsed = () => keyboardUsed;
 
 // Keys an on-screen keyboard does not send: Esc, the arrows, and Shift, Alt,
 // Ctrl or ⌘ pressed alone (as before a capital letter on a hardware keyboard).
-const HARDWARE_ONLY_KEYS = new Set(["Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Shift", "Alt", "Control", "Meta"]);
+const HARDWARE_ONLY_KEYS = new Set(["Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Shift", "Alt", "Control", "Meta"]); // not shown
 
 /**
  * Whether a key press came from a hardware keyboard. An on-screen keyboard
@@ -102,7 +134,7 @@ export function useShortcutsOffered(): boolean {
 	return used || !isTouchScreen();
 }
 
-/** Opens the Shortcuts window (Help › Shortcuts in the gear menu). */
+/** Opens the Shortcuts window (Help › Shortcuts in the sidebar's small menu). */
 export function openShortcuts(): void {
 	setShown(true);
 }
@@ -124,6 +156,29 @@ export function KeysList() {
 	const open = useSyncExternalStore(subscribe, isShown, isShown);
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const dialogRef = useRef<HTMLDivElement>(null);
+	const listRef = useRef<HTMLTableElement>(null);
+	useOwnKeys();
+	// The row whose new keys are waited for, and what was wrong with the last ones pressed.
+	const [asks, setAsks] = useState<{ act: OwnKeyAct; says?: string } | null>(null);
+	const asked = open ? asks?.act : undefined;
+	useEffect(() => {
+		if (!asked) return;
+		const rows = keySections().flatMap((section) => section.rows);
+		// On the window, before every other listener and before the window's own Esc: what is pressed now is an answer here.
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Tab") { setAsks(null); return; }
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			if (event.repeat || event.isComposing) return;
+			if (event.key === "Escape") { setAsks(null); return; }
+			const says = chooseKey(asked, event, (act) => rows.find((row) => row.own === act)?.what ?? "");
+			if (says !== null) setAsks(says === undefined ? null : { act: asked, says });
+		};
+		takesNewKeys = true;
+		window.addEventListener("keydown", onKey, true);
+		return () => { takesNewKeys = false; window.removeEventListener("keydown", onKey, true); };
+	}, [asked]);
+	useEffect(() => { if (!open) setAsks(null); }, [open]);
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (!chordHeld(event) || event.altKey || event.key !== "/" || event.repeat || event.isComposing) return;
@@ -147,24 +202,25 @@ export function KeysList() {
 	useEffect(() => {
 		if (!open) return;
 		const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		dialogRef.current?.focus();
+		// The part that scrolls, so the arrows, Page Down and End work from the start.
+		listRef.current?.focus();
 		const inConfirm = (target: EventTarget | null) => target instanceof Element && !!target.closest('[role="alertdialog"]');
 		const ownEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || inConfirm(event.target)) return;
+			if (event.key !== "Escape" || takesNewKeys || inConfirm(event.target)) return;
 			event.preventDefault();
 			event.stopImmediatePropagation();
 			setShown(false);
 		};
 		const keepFocus = (event: FocusEvent) => {
 			if (inConfirm(event.target) || dialogRef.current?.contains(event.target as Node)) return;
-			dialogRef.current?.focus();
+			listRef.current?.focus();
 		};
 		window.addEventListener("keydown", ownEscape, true);
 		document.addEventListener("focusin", keepFocus);
 		return () => {
 			window.removeEventListener("keydown", ownEscape, true);
 			document.removeEventListener("focusin", keepFocus);
-			// Opened from the gear's menu, which has closed since: back to the gear.
+			// What it was opened from has gone since: back to Settings in the sidebar.
 			(before?.isConnected ? before : document.querySelector<HTMLElement>(".sidebar-config-gear"))?.focus();
 		};
 	}, [open]);
@@ -176,14 +232,26 @@ export function KeysList() {
 					<h2>Shortcuts</h2>
 					<button ref={closeRef} className="rs-btn rs-btn-icon" onClick={() => setShown(false)} aria-label="Close"><CloseIcon size={16} /></button>
 				</div>
-				<table className="keys-list-table">
+				<p className="keys-list-line">Press the keys in a row to change them. Enter and Esc stay as they are.</p>
+				<table ref={listRef} tabIndex={-1} className="keys-list-table">
 					{/* One row group per section; its heading cell names the rows under it for a screen reader. */}
 					{keySections().map(({ heading, rows }) => (
 						<tbody key={heading}>
 							<tr className="keys-list-section">
 								<th scope="rowgroup" colSpan={2}>{heading}</th>
 							</tr>
-							{rows.map(({ what, keys, or }) => (
+							{rows.map(({ what, keys, or, own: act }) => (act ? (
+								<tr key={what}>
+									<td>
+										{what}
+										{asks?.act === act && <small role="status">{asks.says ?? "Press the new keys. Esc leaves them as they are."}</small>}
+									</td>
+									<td>
+										{isOwn(act) && asks?.act !== act && <button type="button" className="keys-list-back" aria-label={`Give “${what}” its first keys back`} onClick={() => giveBack(act)}>Set back</button>}
+										<button type="button" className="keys-list-own" aria-label={`Change the keys for “${what}”, now ${keys[0]}`} aria-pressed={asks?.act === act} title="Change" onClick={() => setAsks(asks?.act === act ? null : { act })} onBlur={() => setAsks((now) => (now?.act === act ? null : now))}><kbd>{asks?.act === act ? "…" : keys[0]}</kbd></button>
+									</td>
+								</tr>
+							) : (
 								<tr key={what}>
 									<td>{what}</td>
 									<td>
@@ -199,7 +267,7 @@ export function KeysList() {
 										))}
 									</td>
 								</tr>
-							))}
+							)))}
 						</tbody>
 					))}
 				</table>

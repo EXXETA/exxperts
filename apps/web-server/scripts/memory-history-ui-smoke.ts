@@ -6,7 +6,7 @@
 // - a list read again after an Undo, answering after a newer reading (a search), is dropped;
 // - an Undo refused because the note changed since names that later change by its day and time;
 // - a lost Undo is not sent again once the panel it was clicked in is closed, nor when it is lost after that;
-// - an undone change reads "Undone" with Redo, and Redo sends the undo's own row through the same undo route;
+// - an undone change reads "Undone" with Put back, which sends the undo's own row through the same undo route;
 // - the search is asked of the server, so a match on a page not yet loaded is found, and each empty list says why;
 // - each of the fifteen kinds of change has its line, newest first under day heads;
 // - a member of the shared room, and a device let in to look only, read the changes with no Undo on them;
@@ -14,14 +14,14 @@
 // - a note forgotten from another device leaves the open Notes, and the open Changes shows the Forget, unasked;
 // - a Forget that took a repeat too, as an older History row shows it, counts both in Changes, naming none of them.
 // Changes and Undo are answered by the smoke (45 saves over two pages, as the server pages them, and as the server
-// reads them for Changes: an undo's own save left out, an undone change with its Redo); the rest of the page is the
+// reads them for Changes: an undo's own save left out, an undone change with its Put back); the rest of the page is the
 // real server's, and the Delete and Forget rows read the real server's Changes in a room of their own.
 import fs from "node:fs";
 import { chromium, type Browser, type Page, type Route } from "playwright";
 import { assert, baseUrl, openRoom, requestJson, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { closeRoomPanel, openAppHome, openRoomPanel, withPanelClosed } from "./smoke-open-app.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
-import { OPEN_EVERY_TOPIC, changeWords, noteRow, searchBox, toMemory, toView } from "./memory-panel-smoke-parts.js";
+import { changeWords, noteRow, searchBox, toMemory, toView } from "./memory-panel-smoke-parts.js";
 import { archiveDeleteCopy, archiveDeleteWords, CHANGES_EMPTY_SENTENCE, changesNoMatchSentence, FORGOTTEN_NOTE_HISTORY_LINE, forgottenHistoryLine, HISTORY_OLDER_LABEL } from "../../web-ui/src/memory-surface-copy.js";
 import { SAVE_ANSWER_RETRY_MS } from "../../web-ui/src/memory-save-answer.js";
 
@@ -99,11 +99,14 @@ async function openChanges(browser: Browser, answer: (page: Page) => Promise<voi
 	await answer(page);
 	await openAppHome(page, baseUrl);
 	await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
-	// A device that may only look can't go into a room: its door opens the room's notes to read, on their own.
-	const alone = page.locator(".memory-panel-alone");
-	await page.locator(".attachments-entry").or(alone).first().waitFor({ timeout: 15_000 });
-	if (!(await alone.isVisible())) {
-		await page.locator(".attachments-entry").click();
+	// A device that may only look can't go into a room: its door opens the room to read, with its notes behind Memory.
+	const looking = page.locator(".look-room");
+	await page.locator(".topbar .side-button").or(looking).first().waitFor({ timeout: 15_000 });
+	if (await looking.isVisible()) {
+		await looking.getByRole("button", { name: "Memory" }).click();
+		await page.locator(".memory-panel-alone").waitFor({ timeout: 15_000 });
+	} else {
+		await openRoomPanel(page, "Files");
 		await page.locator(".attachments-browser").first().waitFor({ timeout: 15_000 });
 		await toMemory(page);
 	}
@@ -116,7 +119,7 @@ const changes = (page: Page) => page.locator(".memory-panel .memory-changes");
 /** Save n's change row. */
 const rowOf = (page: Page, n: number) => changes(page).locator(".memory-change").filter({ has: page.locator(".memory-change-words", { hasText: new RegExp(`^Note ${n} new\\.$`) }) });
 const undoOf = (page: Page, n: number) => rowOf(page, n).getByRole("button", { name: /^Undo: / });
-const redoOf = (page: Page, n: number) => rowOf(page, n).getByRole("button", { name: /^Redo: / });
+const redoOf = (page: Page, n: number) => rowOf(page, n).getByRole("button", { name: /^Put back: / });
 const older = (page: Page) => changes(page).getByRole("button", { name: HISTORY_OLDER_LABEL, exact: true });
 /** The same button while it reads the next page. */
 const olderOrReading = (page: Page) => changes(page).getByRole("button", { name: new RegExp(`^(${HISTORY_OLDER_LABEL}|Reading…)$`) });
@@ -202,7 +205,7 @@ async function checkLostUndoStopsWhenClosed(browser: Browser): Promise<void> {
 	});
 	await undoOf(page, 2).click();
 	await waitUntil(() => sent.length === 2, "the lost Undo is sent again once at once");
-	await page.locator(".memory-panel").getByRole("button", { name: "Close memory" }).click();
+	await closeRoomPanel(page);
 	// Past the pause before the next ask: nothing more is sent once the panel is closed.
 	await page.waitForTimeout(SAVE_ANSWER_RETRY_MS + 1_500);
 	assert(sent.length === 2, `no Undo is sent after the panel closed, got ${sent.length} sends`);
@@ -225,7 +228,7 @@ async function checkLostAfterCloseNotSent(browser: Browser): Promise<void> {
 	});
 	await undoOf(page, 2).click();
 	await waitUntil(() => first !== null, "the Undo is sent");
-	await page.locator(".memory-panel").getByRole("button", { name: "Close memory" }).click();
+	await closeRoomPanel(page);
 	await (first as Route | null)!.abort("connectionreset");
 	// Past the pause a resend would wait: nothing is sent from the closed panel.
 	await page.waitForTimeout(SAVE_ANSWER_RETRY_MS + 1_500);
@@ -235,7 +238,7 @@ async function checkLostAfterCloseNotSent(browser: Browser): Promise<void> {
 }
 
 async function checkMemberSeesNoUndo(browser: Browser): Promise<void> {
-	// A member of the shared room reads every change with no Undo and no Redo; the room's owner beside has them.
+	// A member of the shared room reads every change with no Undo and no Put back; the room's owner beside has them.
 	for (const role of ["member", "owner"] as const) {
 		const saves = historyOf();
 		// One change already undone, so a Redo a member must not get is there to be offered.
@@ -248,13 +251,13 @@ async function checkMemberSeesNoUndo(browser: Browser): Promise<void> {
 			await page.route(/\/api\/persistent-agents\/[^/]+\/status$/, async (route) => json(route, as(await (await route.fetch()).json() as { displayName?: string })));
 		});
 		await undoneOn(page, 2).waitFor({ timeout: 10_000 });
-		const actions = changes(page).getByRole("button", { name: /^(Undo|Redo)/ });
+		const actions = changes(page).getByRole("button", { name: /^(Undo|Put back)/ });
 		const undos = await actions.count();
-		const redos = await changes(page).getByRole("button", { name: /^Redo/ }).count();
+		const redos = await changes(page).getByRole("button", { name: /^Put back/ }).count();
 		assert(role === "member" ? undos === 0 : undos > 0 && redos === 1, `the room's ${role} reads the changes with ${undos} Undo and Redo buttons, ${redos} of them Redo`);
 		await closeContext(page.context());
 	}
-	console.log("  ok  a member of the shared room reads the changes with no Undo or Redo on them, and the owner has them");
+	console.log("  ok  a member of the shared room reads the changes with no Undo or Put back on them, and the owner has them");
 }
 
 async function checkViewOnlyDeviceSeesNoUndo(browser: Browser): Promise<void> {
@@ -267,12 +270,12 @@ async function checkViewOnlyDeviceSeesNoUndo(browser: Browser): Promise<void> {
 			await page.route(/\/api\/remote\/client-context$/, (route) => json(route, { remote: true, capability, sharedServer: false }));
 		});
 		await undoneOn(page, 2).waitFor({ timeout: 10_000 });
-		const undos = await changes(page).getByRole("button", { name: /^(Undo|Redo)/ }).count();
-		const redos = await changes(page).getByRole("button", { name: /^Redo/ }).count();
-		assert(capability === "read-only" ? undos === 0 : undos > 0 && redos === 1, `a ${capability} device ${capability === "read-only" ? "has no Undo or Redo" : "has its Undo and Redo buttons"} in Changes, got ${undos}, ${redos} of them Redo`);
+		const undos = await changes(page).getByRole("button", { name: /^(Undo|Put back)/ }).count();
+		const redos = await changes(page).getByRole("button", { name: /^Put back/ }).count();
+		assert(capability === "read-only" ? undos === 0 : undos > 0 && redos === 1, `a ${capability} device ${capability === "read-only" ? "has no Undo or Put back" : "has its Undo and Redo buttons"} in Changes, got ${undos}, ${redos} of them Redo`);
 		await closeContext(page.context());
 	}
-	console.log("  ok  a device that may only look reads the changes with no Undo or Redo, and one with full access has them");
+	console.log("  ok  a device that may only look reads the changes with no Undo or Put back, and one with full access has them");
 }
 
 async function checkRefusalNamesTheLaterChange(browser: Browser): Promise<void> {
@@ -287,8 +290,10 @@ async function checkRefusalNamesTheLaterChange(browser: Browser): Promise<void> 
 	const problem = rowOf(page, 3).locator(".memory-history-line-problem");
 	await problem.waitFor({ timeout: 15_000 });
 	const laterRow = rowOf(page, 1);
-	const day = (await laterRow.locator(".memory-change-day").innerText()).trim();
-	const time = (await laterRow.locator(".memory-change-time").innerText()).split(" · ").at(-1)!.trim();
+	// Its card says when: the day over it, the time in its head.
+	const card = laterRow.locator("xpath=ancestor::section[1]");
+	const day = (await card.locator("xpath=preceding-sibling::h3[1]").innerText()).trim();
+	const time = (await card.locator("header time").innerText()).trim();
 	assert(day !== "" && time !== "" && (await problem.innerText()) === `This note changed again on ${day}, ${time}. Undo that change first.`, `the refusal names the later change by the day and time Changes shows (${day}, ${time}), got ${JSON.stringify(await problem.innerText())}`);
 	assert(await undoOf(page, 3).count() === 1 && await undoneOn(page, 3).count() === 0, "a refused Undo leaves the change as it was, its Undo still there");
 	await closeContext(page.context());
@@ -383,13 +388,13 @@ async function checkUndoneAndRedo(browser: Browser): Promise<void> {
 	});
 	await undoOf(page, 2).click();
 	await undoneOn(page, 2).waitFor({ timeout: 10_000 });
-	assert((await undoneOn(page, 2).innerText()).trim() === "Undone" && await undoOf(page, 2).count() === 0 && await redoOf(page, 2).count() === 1, "an undone change reads Undone, with Redo in place of Undo");
+	assert((await undoneOn(page, 2).innerText()).trim() === "Undone" && await undoOf(page, 2).count() === 0 && await redoOf(page, 2).count() === 1, "an undone change reads Undone, with Put back in place of Undo");
 	await redoOf(page, 2).click();
 	await undoOf(page, 2).waitFor({ timeout: 10_000 });
-	assert(await undoneOn(page, 2).count() === 0, "after Redo the change is in force again, with its Undo");
+	assert(await undoneOn(page, 2).count() === 0, "after Put back the change is in force again, with its Undo");
 	assert(JSON.stringify(sent) === JSON.stringify([{ saveId: "s2", note: "m-2" }, { saveId: "u1", note: "m-2" }]), `Undo sends that note's row, Redo the undo's own row for it, through the same route, got ${JSON.stringify(sent)}`);
 	await closeContext(page.context());
-	console.log("  ok  an undone change reads Undone with Redo, and Redo takes the undo's own row back through the undo route");
+	console.log("  ok  an undone change reads Undone with Put back, and Put back takes the undo's own row back through the undo route");
 }
 
 async function checkSearchOnTheServer(browser: Browser): Promise<void> {
@@ -424,7 +429,7 @@ async function checkEveryKindHasItsLine(browser: Browser): Promise<void> {
 	const one =(saveId: string, ts: number, kind: string, change: Change): SaveEvent => ({ saveId, ts, kind, changes: [change] });
 	const events: SaveEvent[] = [
 		one("k1", at(0), "user_edit", { change: "added", note: "m-1", after: "- Pallets ship on Tuesdays.", topic: "Shipping" }),
-		one("k2", at(0) - 60_000, "user_edit", { change: "restored", note: "m-2", after: "- The gate code is 4411.", topic: "Site" }),
+		one("k2", at(0) - 60_000, "user_edit", { change: "restored", note: "m-2", after: "- The rack code is 4411.", topic: "Site" }),
 		one("k3", at(0) - 120_000, "user_edit", { change: "changed", note: "m-3", before: "- Offer ends 1 July.", after: "- Offer ends 1 August.", topic: "Prices" }),
 		one("k4", at(1), "user_edit", { change: "moved", note: "m-4", after: "- Jonas signs off.", topic: "Sign-off", fromTopic: "Prices" }),
 		one("k5", at(1) - 60_000, "user_edit", { change: "pinned", note: "m-5", after: "- Copy Jonas on prices.", topic: "Prices" }),
@@ -432,7 +437,7 @@ async function checkEveryKindHasItsLine(browser: Browser): Promise<void> {
 		one("k7", at(2), "user_edit", { change: "finished", note: "m-7", after: "- Ask for the certificate.", topic: "Open items" }),
 		one("k8", at(2) - 60_000, "user_edit", { change: "reopened", note: "m-8", after: "- Ask for the certificate.", topic: "Open items" }),
 		one("k9", at(2) - 120_000, "user_edit", { change: "archived", note: "m-9", before: "- Old depot hours.", topic: "Site" }),
-		one("k10", at(3), "learn", { change: "removed", note: "m-10", before: "- A repeat of the gate code.", topic: "Site" }),
+		one("k10", at(3), "learn", { change: "removed", note: "m-10", before: "- A repeat of the rack code.", topic: "Site" }),
 		one("k11", at(3) - 60_000, "learn", { change: "kept", note: null, after: "- Offer ends 1 July.", topic: "Prices" }),
 		one("k12", at(3) - 120_000, "user_edit", { change: "deleted", note: null, before: "- Old depot hours.", topic: "Site" }),
 		one("k13", at(4), "checkpoint", { change: "remembered", note: null, after: "Harbour visit" }),
@@ -444,16 +449,16 @@ async function checkEveryKindHasItsLine(browser: Browser): Promise<void> {
 	await waitUntil(async () => (await rows.count()) === 15, "the fifteen changes shown");
 	const words = await changeWords(rows);
 	const expected = [
-		`Added: "Pallets ship on Tuesdays."`,
-		`Brought back from the archive: "The gate code is 4411."`,
+		"Pallets ship on Tuesdays.",
+		`Put back: "The rack code is 4411."`,
 		`Changed: "Offer ends 1 August.", was "Offer ends 1 July."`,
 		`Moved to Sign-off from Prices: "Jonas signs off."`,
 		`Pinned: "Copy Jonas on prices."`,
 		`Unpinned: "Copy Jonas on prices."`,
 		`Marked done: "Ask for the certificate."`,
 		`Open again: "Ask for the certificate."`,
-		`Moved to the archive: "Old depot hours."`,
-		`Removed: "A repeat of the gate code."`,
+		`Forgotten: "Old depot hours."`,
+		`Removed: "A repeat of the rack code."`,
 		`Earlier words kept in the archive: "Offer ends 1 July."`,
 		`Deleted from the archive: "Old depot hours."`,
 		`Remembered the conversation "Harbour visit"`,
@@ -493,11 +498,10 @@ async function forgetElsewhere(noteId: string, requestId: string): Promise<void>
 /** The Forget room's Memory tab, on Notes, each topic opened. */
 async function openForgetNotes(browser: Browser): Promise<Page> {
 	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-	await context.addInitScript(OPEN_EVERY_TOPIC);
 	const page = await context.newPage();
 	await openAppHome(page, baseUrl);
 	await page.locator(".persistent-agent-card").filter({ hasText: FORGET_ROOM }).getByRole("link").click();
-	await page.locator(".attachments-entry").click();
+	await openRoomPanel(page, "Files");
 	await page.locator(".attachments-browser").first().waitFor({ timeout: 15_000 });
 	await toMemory(page);
 	await toView(page, "notes");
@@ -514,6 +518,7 @@ async function checkDeleteForGoodShowsInChanges(browser: Browser): Promise<void>
 	const fold = page.locator(".memory-panel .note-archive-fold");
 	await fold.getByRole("button", { name: /^Archived notes/ }).click();
 	const row = fold.locator(`[data-archived="${noteId}"]`);
+	await row.hover();
 	await row.getByRole("button", { name: archiveDeleteCopy(false).label, exact: true }).click();
 	await row.locator(".note-sure").getByRole("button", { name: "Delete", exact: true }).click();
 	await row.waitFor({ state: "detached", timeout: 10_000 });
@@ -570,7 +575,7 @@ try {
 	await openRoom(ROOM);
 	forgetRoom = await openRoom(FORGET_ROOM);
 
-	const browser = await chromium.launch();
+	const browser = withPanelClosed(await chromium.launch());
 	try {
 		const failed: string[] = [];
 		for (const row of [checkUndoOnAnOlderPage, checkStaleOlderPageDropped, checkLostUndoSentAgain, checkUndoOnAPageEnd, checkStaleReadAgainDropped, checkUndoAnsweredAfterASearch, checkRefusalNamesTheLaterChange, checkLostUndoStopsWhenClosed, checkLostAfterCloseNotSent, checkUndoneAndRedo, checkSearchOnTheServer, checkEveryKindHasItsLine, checkMemberSeesNoUndo, checkViewOnlyDeviceSeesNoUndo, checkDeleteForGoodShowsInChanges, checkForgetElsewhereReadAgain, checkForgetCountsInChanges]) {

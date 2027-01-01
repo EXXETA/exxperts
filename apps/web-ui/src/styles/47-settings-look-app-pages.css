@@ -1,8 +1,6 @@
-/* The settings windows' new look: Settings' Web search, Appearance, Remote
-   access and Profiles pages ----------------------------------------------
-   Loaded after 44-settings-look.css, and built while the switch is off as it
-   is: every rule starts with .settings-dialog.settings-look-next, so with the
-   switch off nothing here applies. */
+/* The settings windows' look: Settings' Web search, Appearance, Remote access
+   and Profiles pages -----------------------------------------------------
+   Loaded after 44-settings-look.css, and every rule starts as there. */
 
 .settings-dialog.settings-look-next {
 	/* Tiles and inset strips: 5 % of the text colour on the page, one step
@@ -30,7 +28,7 @@
 	border-radius: 12px;
 	background: var(--look-tile);
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	overflow-wrap: anywhere;
 }
@@ -63,7 +61,7 @@
 	display: block;
 	padding-left: 18px;
 	color: var(--fg-soft);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next :is(.remote-hint-degraded, .web-search-searxng-status.failed, .remote-device-armed, .state-profiles .room-danger-armed)::before {
@@ -112,7 +110,7 @@
 }
 .settings-dialog.settings-look-next .web-search-env-note {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 /* SearXNG's address under the radio card: "Address" over the field with Save
@@ -138,7 +136,7 @@
 }
 .settings-dialog.settings-look-next .web-search-searxng-status {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
@@ -148,25 +146,6 @@
    pairing panel, which keeps its own layout. */
 .settings-dialog.settings-look-next .remote-pairing-panel + :is(.settings-rows, .settings-empty) {
 	margin-top: 12px;
-}
-/* Room names in the text colour, also while remote access is off: the
-   choices work either way. */
-.settings-dialog.settings-look-next .remote-rooms-off .settings-row-label {
-	color: var(--fg);
-}
-/* One-line room rows are 48; once any room carries its second line, every
-   row takes 64, so the list keeps one height. The height is the row's own,
-   the divider above it on top, as the look's other rows. */
-.settings-dialog.settings-look-next .remote-rooms .settings-row {
-	box-sizing: content-box;
-	min-height: 32px;
-	padding-block: 8px;
-}
-.settings-dialog.settings-look-next .remote-rooms .settings-rows:has(.settings-row-sub) > .settings-row {
-	min-height: 48px;
-}
-.settings-dialog.settings-look-next .remote-rooms .settings-row-label {
-	overflow-wrap: anywhere;
 }
 /* A device's access in the segmented choice's look. */
 .settings-dialog.settings-look-next .remote-capability-seg {
@@ -185,8 +164,8 @@
 	border-radius: 6px;
 	background: none;
 	color: var(--exx-segment-words);
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 	font-weight: 500;
 	transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), color 100ms ease;
 }
@@ -231,6 +210,9 @@
 }
 .settings-dialog.settings-look-next .remote-device-row .settings-row-sub:not(.remote-device-armed) {
 	grid-area: 2 / 1;
+}
+.remote-device-app {
+	display: block;
 }
 .settings-dialog.settings-look-next .remote-device-row .remote-capability-seg {
 	grid-area: 1 / 2 / 3;
@@ -303,10 +285,6 @@
 		margin-top: 10px;
 	}
 }
-.settings-dialog.settings-look-next .remote-pending-name {
-	font-weight: 500;
-	overflow-wrap: anywhere;
-}
 @media (prefers-reduced-motion: reduce) {
 	.settings-dialog.settings-look-next .remote-capability-seg button {
 		transition: none;
@@ -327,61 +305,6 @@
 .settings-dialog.settings-look-next .state-profiles :is(.settings-row-label, .settings-row-sub) {
 	overflow-wrap: anywhere;
 }
-/* The words hold their place beside the field when a reason makes the row taller. */
-.settings-dialog.settings-look-next .state-profiles .state-profile-new > .settings-row-main {
-	align-self: flex-start;
-}
-.settings-dialog.settings-look-next .state-profiles .state-profile-new > .settings-row-value {
-	flex: 0 0 auto;
-	display: grid;
-	grid-template-columns: 160px auto;
-	gap: 6px 8px;
-	/* The grid's columns, so a long reason wraps under them and never widens the field's side. */
-	max-width: max-content;
-	/* Centred on the words (the name, 2, two lines of help) and held there when a reason comes under it. */
-	align-self: flex-start;
-	margin-top: calc((58px - var(--exx-btn-h)) / 2);
-}
-.settings-dialog.settings-look-next .state-profiles .state-profile-new .launcher-path-input {
-	width: 160px;
-}
-.settings-dialog.settings-look-next .state-profiles .state-profile-new .workspaces-error {
-	grid-column: 1 / -1;
-	width: 0;
-	min-width: 100%;
-	box-sizing: border-box;
-	/* A value is one line; a reason is not. */
-	white-space: normal;
-}
-/* At 390 the field, a refused name's reason and Create profile each take a
-   line under the words, in that order. */
-@media (max-width: 760px) {
-	.settings-dialog.settings-look-next .state-profiles .state-profile-new {
-		flex-wrap: wrap;
-	}
-	.settings-dialog.settings-look-next .state-profiles .state-profile-new > .settings-row-main {
-		flex: 1 0 100%;
-	}
-	.settings-dialog.settings-look-next .state-profiles .state-profile-new > .settings-row-value {
-		flex: 1 0 100%;
-		grid-template-columns: minmax(0, 1fr);
-		max-width: none;
-		margin: 0;
-	}
-	.settings-dialog.settings-look-next .state-profiles .state-profile-new .launcher-path-input {
-		width: 100%;
-	}
-	.settings-dialog.settings-look-next .state-profiles .state-profile-new .rs-btn {
-		order: 1;
-		justify-self: start;
-	}
-}
-/* Delete asked: the question with a red dot, and no tint on the row; the red
-   stays on the confirming Delete. */
-.settings-dialog.settings-look-next .state-profiles .settings-row.settings-row-armed {
-	padding-inline: 0;
-	background: none;
-}
 
 /* The data folder: a row whose name is the path, in the code face on one
    line, cut in the middle with its last two parts whole. A row with nothing at
@@ -389,64 +312,14 @@
 .settings-dialog.settings-look-next .state-profiles .settings-row > .settings-row-value:empty {
 	display: none;
 }
-.settings-dialog.settings-look-next .state-profiles .settings-row-label:has(> .settings-chip) {
-	display: block;
-	min-width: 0;
-}
-.settings-dialog.settings-look-next .state-profiles .settings-chip {
-	display: flex;
-	max-width: 100%;
-	min-width: 0;
-	padding: 0;
-	border-radius: 0;
-	background: none;
-	color: var(--fg);
-	font-size: 13px;
-	line-height: 20px;
-	user-select: all;
-}
-/* The head gives way; the tail keeps its width, up to the line's, and only
-   a tail wider than the line is cut, with its own "…". The halves' words are drawn from their data-text and the path
-   selects as one, so a selection takes the whole path from the hidden copy. */
-.settings-dialog.settings-look-next .state-profiles :is(.state-profile-path-head, .state-profile-path-tail) {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.settings-dialog.settings-look-next .state-profiles :is(.state-profile-path-head, .state-profile-path-tail)::before {
-	content: attr(data-text);
-}
-.settings-dialog.settings-look-next .state-profiles .state-profile-path-head {
-	flex: 0 1 auto;
-}
-.settings-dialog.settings-look-next .state-profiles .state-profile-path-tail {
-	flex: 0 0 auto;
-	max-width: 100%;
-}
 .settings-dialog.settings-look-next .state-profiles.settings-group .settings-row-value {
 	gap: 8px;
-}
-/* Move asked: the path and its help keep their width, and the question's
-   two buttons take a line of their own under it, ending on the padding; at
-   390 they start on it, as the page's other questions' do. */
-.settings-dialog.settings-look-next .state-profiles.settings-group .settings-row:has(.state-profile-asking) {
-	flex-wrap: wrap;
-	row-gap: 12px;
-}
-.settings-dialog.settings-look-next .state-profiles.settings-group .settings-row:has(.state-profile-asking) > .settings-row-value {
-	flex: 1 0 100%;
-	justify-content: flex-end;
-}
-@media (max-width: 760px) {
-	.settings-dialog.settings-look-next .state-profiles.settings-group .settings-row:has(.state-profile-asking) > .settings-row-value {
-		justify-content: flex-start;
-	}
 }
 
 :root:root .settings-dialog.settings-look-next {
 	/* PROFILES: who is in use, and the others. */
 	& .profile-rows { --profile-field-h: 36px; }
-	& .profile-rows .settings-row { display: flex; flex-flow: row nowrap; align-items: center; gap: 14px; min-height: 64px; padding: 10px 0; }
+	& .profile-rows .settings-row { display: flex; flex-flow: row nowrap; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; }
 	& .profile-rows .settings-row-main { flex: 1 1 0; min-width: 0; }
 	/* A new profile's row keeps its field and buttons where they stand when a reason opens under the field. */
 	& .profile-rows .settings-row:has(> .settings-row-main > .launcher-path-input) { align-items: flex-start; padding: 14px 0; }
@@ -462,44 +335,19 @@
 		/* The name field at a finger's 44 px. */
 		& .profile-rows { --profile-field-h: 44px; }
 	}
-	& .profile-rows .launcher-path-input { width: 100%; height: var(--profile-field-h); margin: 0; padding: 0 12px; border-radius: 10px; font-family: inherit; font-size: 14px; box-sizing: border-box; }
-	& .profile-initial { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--exx-text) 9%, transparent); color: var(--exx-text-muted); font-size: 15px; font-weight: 600; }
-	& .profile-initial.is-on { background: var(--exx-plan-shape); color: #16182b; }
+	& .profile-rows .launcher-path-input { width: 100%; height: var(--profile-field-h); margin: 0; padding: 0 12px; border-radius: 8px; font-family: inherit; font-size: var(--size-body); box-sizing: border-box; }
+	& .profile-initial { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--exx-text) 9%, transparent); color: var(--exx-text-muted); font-size: var(--size-body); font-weight: 500; }
 	& .profile-more-slot { flex: none; width: 28px; }
 	& .profile-rows .ai-profile-menu-btn { flex: none; width: 28px; margin: 0; }
-	& .profile-in-use { color: var(--exx-text-muted); font-size: 13.5px; }
-	& .profile-folder { display: flex; align-items: center; gap: 12px; min-height: 32px; margin-top: 4px; padding: 0 21px; color: var(--exx-text-muted); font-size: 13.5px; }
+	& .profile-in-use { color: var(--exx-text-muted); font-size: var(--size-small); }
+	& .profile-folder { display: flex; align-items: center; gap: 12px; min-height: 32px; margin-top: 4px; padding: 0 21px; color: var(--exx-text-muted); font-size: var(--size-small); }
 	/* Why the data folder has no Move button. */
-	& .profile-folder-reason { margin: 0; padding: 0 21px; color: var(--exx-text-muted); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+	& .profile-folder-reason { margin: 0; padding: 0 21px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; overflow-wrap: anywhere; }
 	& .profile-folder-name { flex: 1; min-width: 0; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
-	& .profile-folder .launcher-path-input { flex: 1; min-width: 0; height: 36px; margin: 0; padding: 0 12px; border-radius: 10px; font-family: inherit; font-size: 14px; }
-
-	/* Theme: three small windows to pick from. */
-	& .theme-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 18px 0 14px; }
-	& .theme-tile {
-		display: grid; gap: 9px; justify-items: center; padding: 0 0 4px; border: 0; border-radius: 16px; background: none;
-		color: var(--exx-text-muted); font: inherit; font-size: 13px; line-height: 18px; cursor: pointer;
-		&:hover { color: var(--exx-text); }
-		&[aria-pressed="true"] { color: var(--exx-text); font-weight: 500; }
-		&:focus-visible { outline: 0; }
-		&[aria-pressed="true"] .theme-tile-picture { border-color: transparent; box-shadow: 0 0 0 2px var(--exx-plan-shape); }
-		&:focus-visible .theme-tile-picture { outline: 2px solid var(--exx-focus); outline-offset: 4px; }
-	}
-	& .theme-tile-picture { display: flex; width: 100%; height: 108px; border: 1px solid var(--exx-settings-line); border-radius: 14px; overflow: hidden; }
-	& .theme-tile-app {
-		--app: #f7f7f7; --app-side: #e6e5e6; --app-ink: #cbcbcb;
-		position: relative; flex: 1; background: linear-gradient(90deg, var(--app-side) 26%, var(--app) 26%);
-		&.is-dark { --app: #161616; --app-side: #171717; --app-ink: #474747; }
-		& i { position: absolute; left: 36%; height: 5px; border-radius: 3px; background: var(--app-ink); }
-		& i:nth-of-type(1) { top: 24px; width: 34%; }
-		& i:nth-of-type(2) { top: 37px; width: 48%; }
-		& i:nth-of-type(3) { top: 50px; width: 26%; }
-		& b { position: absolute; right: 10%; bottom: 14px; left: 36%; height: 16px; border-radius: 6px; background: color-mix(in srgb, var(--app-ink) 45%, var(--app)); }
-		& b::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 3px; background: var(--exx-plan-shape); }
-	}
+	& .profile-folder .launcher-path-input { flex: 1; min-width: 0; height: 36px; margin: 0; padding: 0 12px; border-radius: 8px; font-family: inherit; font-size: var(--size-body); }
 
 	/* Phone access: the rooms the phone shows, under their row. */
-	& .remote-rooms-count { margin-left: auto; color: var(--exx-text-muted); font-size: 13.5px; }
+	& .remote-rooms-count { margin-left: auto; color: var(--exx-text-muted); font-size: var(--size-small); }
 	& label.remote-room-row { min-height: 52px; padding: 9px 0 9px 16px; }
 }
 :root:root:root .settings-dialog.settings-look-next {
@@ -507,17 +355,10 @@
 	& .profile-rows .settings-row-main.settings-row-label { display: block; }
 
 	/* WEB SEARCH of your own: its address and its start, one card under the choice. */
-	& .web-search-searxng { margin-top: 4px; scroll-margin-bottom: 32px; padding: 16px 20px 18px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
-	& .web-search-env-note { margin: 0 0 12px; font-size: 13.5px; line-height: 20px; }
+	& .web-search-searxng { margin-top: 8px; scroll-margin-bottom: 32px; padding: 0; border: 0; background: none; }
+	& .web-search-env-note { margin: 0 0 12px; font-size: var(--size-small); line-height: 18px; }
 
-	/* PHONE ACCESS: the code to scan is a card like the rest, and a phone that asks is a row in it. */
-	& .remote-pairing-panel { margin: 0; padding: 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	/* PHONE ACCESS: the code to scan is a card like the rest. */
+	& .remote-pairing-panel { margin: 0; padding: 20px; border: 1px solid var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); }
 	& .remote-pairing-panel ~ .settings-rows { margin-top: 16px; }
-	& .remote-pending-row { margin: 14px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--exx-settings-hair); border-radius: 0; background: none; }
-}
-@media (max-width: 760px) {
-	:root:root .settings-dialog.settings-look-next {
-		& .theme-tiles { gap: 10px; }
-		& .theme-tile-picture { height: 78px; }
-	}
 }

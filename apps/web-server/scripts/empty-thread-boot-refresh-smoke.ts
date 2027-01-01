@@ -186,23 +186,25 @@ try {
 		// On the desktop there is no Maintain: on a window this small even the rules leave the chat less than its floor,
 		// so the refusal says the model can't read them; Maintain's words stay where it does, on a shared server, from here on.
 		const desktopRefusal = fits(heavyPrompt, contextWindow, nextThreadId) ?? "";
-		check("too large, empty, on the desktop: the refusal names no Maintain and points to a model that reads more", desktopRefusal === "GPT-5.5 can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.", desktopRefusal);
+		check("too large, empty, on the desktop: the refusal names no Maintain and points to a model that reads more", desktopRefusal === "GPT-5.5 can't read this room's rules and instructions at once. Continue on a model that can read more at once.", desktopRefusal);
 		const { registerServerHooks } = await import("../src/server-hooks.js");
 		registerServerHooks({});
 		const refusal = fits(heavyPrompt, contextWindow, nextThreadId) ?? "";
-		check("too large, empty: the refusal sends people to Maintain and to a larger model", /open Maintain on its card in Rooms and run (Memorize|Review)/.test(refusal) && refusal.includes("choose a model that can read more at once in Room settings, Model"), refusal);
+		check("too large, empty: the refusal sends people to Maintain and to a larger model", /open Maintain on its card in Rooms and run (Memorize|Review)/.test(refusal) && refusal.includes("choose a model that can read more at once"), refusal);
 		check("too large, empty: the refusal no longer sends people to Forget", !/Forget \(it closes|unlocks the room/.test(refusal), refusal);
 		check("too large, empty: the refusal names the model as the app shows it", refusal.includes("the usable window of GPT-5.5 "), refusal);
 		fs.writeFileSync(l1bPath, lean, "utf-8");
 		check("after a smaller memory: the next open rebuilds the empty conversation", Boolean(refreshEmptyPersistentAgentThreadBootSnapshot(agentId, nextThreadId)?.rebuilt) && !bootPromptOf(nextThreadId).includes("BOOT_FILLER_SENTINEL"));
-		check("after a smaller memory: the room starts on the same window", fits(bootPromptOf(nextThreadId), contextWindow, nextThreadId) === null);
+		// A shared server's rules are longer than the desktop's the window above was found with, so it is found anew.
+		while (fits(bootPromptOf(nextThreadId), contextWindow, nextThreadId) !== null && contextWindow < 1_000_000) contextWindow += 500;
+		check("after a smaller memory: the room starts on a window that refuses the larger one", fits(bootPromptOf(nextThreadId), contextWindow, nextThreadId) === null && fits(heavyPrompt, contextWindow, nextThreadId) !== null, contextWindow);
 
 		// A conversation with messages keeps the boot it started with, so a
 		// smaller memory does not reach it: its refusal names the switch.
 		const turnsRefusal = fits(heavyPrompt, contextWindow, busyThreadId) ?? "";
-		check("too large, with messages: the refusal names switching this conversation to a larger model", turnsRefusal.includes("Room settings, Model") && /switch the open conversation/i.test(turnsRefusal), turnsRefusal);
+		check("too large, with messages: the refusal names switching this conversation to a larger model", turnsRefusal.includes("Room settings, General") && /switch the open conversation/i.test(turnsRefusal), turnsRefusal);
 		check("too large, with messages: the refusal does not promise that Maintain fixes it", !/open Maintain on its card in Rooms and run (Memorize|Review) to make the memory smaller, or/.test(turnsRefusal) && !/Forget \(it closes|unlocks the room/.test(turnsRefusal), turnsRefusal);
-		check("too large, with messages: the refusal says the conversation cannot continue, and how to continue here", turnsRefusal.includes("so this conversation cannot continue on this model.") && turnsRefusal.includes("To continue here, choose a model that can read more at once in Room settings, Model, and switch the open conversation to it."), turnsRefusal);
+		check("too large, with messages: the refusal says the conversation cannot continue, and how to continue here", turnsRefusal.includes("so this conversation cannot continue on this model.") && turnsRefusal.includes("To continue here, choose a model that can read more at once in Room settings, General, and switch the open conversation to it."), turnsRefusal);
 
 		// With instructions, the way to a fresh boot is Forget; with messages,
 		// the sentence says that Forget deletes this conversation.

@@ -10,13 +10,14 @@
 // and what stays closed even there, are held at the check in
 // asks-nothing-by-choice-hard-line-smoke.ts and closed-in-every-room-hard-line-smoke.ts.
 // Run: npm run smokes -- unprotected-auto-asks-nothing
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { RoomBox } from "../src/room-box/box-session.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 if (os.platform() === "win32") {
 	console.log("SKIPPED: the stand-in connector and the hard links here are written for a Mac or Linux; the Windows wait's row runs on a Mac too");
@@ -39,16 +40,19 @@ for (const dir of [agentsRoot, agentDir]) fs.mkdirSync(dir, { recursive: true, m
 Object.assign(process.env, { HOME: home, USERPROFILE: home, EXXPERTS_CODING_AGENT_DIR: agentDir, PI_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot });
 delete process.env.EXXPERTS_STATE_HOME;
 delete process.env.EXXPERTS_DATA_DIR;
+// The rows on a protected room mean this computer's own protection: a Mac's, or bubblewrap on Linux.
+delete process.env.EXXPERTS_LINUX_BOX;
 
-const { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } = await import("./smoke-server-process.js");
+const { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } = await import("./smoke-server-process.js");
 type AuthedFetchInit = Parameters<typeof authedFetch>[1];
 const { waitForTurnSettled } = await import("./smoke-turn-settle.js");
 const { waitEvery } = await import("./smoke-wait.js");
 const policyMod = await import("../src/persistent-room-workspace-policy.js");
 const { PERSISTENT_ROOM_READONLY_WORKSPACE_TOOL_NAMES } = await import("../src/persistent-room-tool-policy.js");
 const { createPersistentRoomWorkspaceTools, openedWithoutAsking } = await import("../src/persistent-room-workspace-tools.js");
-const { closedRefusal, linkRefused, neverChanged, outsideFence, readOnlyFolder, skillsFolderRefusal } = await import("../src/room-files.js");
+const { closedRefusal, linkRefused, neverChanged, outsideFence, skillsFolderRefusal } = await import("../src/room-files.js");
 const { notEnoughSpace, tooLargeForTool } = await import("../src/room-box/box-files.js");
+const { ASK_CAME_OUT_EMPTY } = await import("../src/room-box/folder-question.js");
 const { FolderWait } = await import("../src/room-box/windows/folder-wait.js");
 const { FILE_WORKER } = await import("../src/room-box/box-process.js");
 const { writePersistentRoomMcpSettings } = await import("../src/persistent-room-mcp-settings.js");
@@ -58,7 +62,7 @@ const { contentPolicyBlockReason, RULE_WORDS } = await import("../../../pi-packa
 const { persistentRoomProtection, writePersistentRoomProtection } = await import("../src/persistent-room-protection.js");
 const { unprotectedRoomOnAuto, unprotectedRoomOnAutoIn, writePersistentRoomBashSettings } = await import("../src/persistent-room-bash-settings.js");
 const { registerServerHooks } = await import("../src/server-hooks.js");
-const { RUN_WITHOUT_ASKING_BODY } = await import("../src/room-box/card-text.js");
+const { ANSWER_FLOOR_MS, RUN_WITHOUT_ASKING_BODY } = await import("../src/room-box/card-text.js");
 const { enablePersistentRoomSkill } = await import("../src/persistent-room-skill-settings.js");
 const { readLibrarySkill, roomSkillFolders } = await import("../src/skills-executable.js");
 
@@ -179,6 +183,11 @@ const keyFiles = [
 	inOutside(".env"), inOutside(".env.local"), path.join(home, "keys", "server.pem"), path.join(home, "keys", "server.key"), path.join(home, "keys", "id_rsa"), path.join(home, ".ssh", "config"), path.join(home, ".aws", "credentials"),
 	path.join(roomFolder, ".env"), path.join(roomFolder, "certs", "server.pem"), path.join(roomFolder, "id_ed25519"), path.join(roomFolder, ".ssh", "config"), path.join(roomFolder, ".aws", "credentials"),
 ];
+/** What ask_for_folder answered, without the line on the room's own emptied call that every answer ends with. */
+const folderAnswer = (text = ""): string => {
+	assert(text.endsWith(`\n\n${ASK_CAME_OUT_EMPTY}`), `the room isn't told why its call reads empty: ${text}`);
+	return text.slice(0, -`\n\n${ASK_CAME_OUT_EMPTY}`.length);
+};
 const keyText = (file: string) => `${KEY_LINE} ${path.basename(file)}\n`;
 const plantKeys = () => {
 	for (const file of keyFiles) {
@@ -521,26 +530,6 @@ await row("29i a protected room: a shared-folder skill whose real folder is in t
 	}
 });
 
-await row("29d in the state a folder set to Can read stays read-only for those names: .vscode/tasks.json there reads and isn't written, one outside it is", async () => {
-	const tools = inOutside("tools");
-	const inReadOnly = path.join(tools, ".vscode", "tasks.json");
-	fs.mkdirSync(path.dirname(inReadOnly), { recursive: true });
-	fs.writeFileSync(inReadOnly, KEPT);
-	addAlsoAllowedFolder(toolRoom, tools, "read");
-	try {
-		const call = toolsOf({ asksNothing: () => true });
-		const read = await call("read", { path: inReadOnly });
-		assert(!read.failed && read.text.includes("kept"), `read: ${read.text}`);
-		const wrote = await call("write", { path: inReadOnly, content: "changed\n", overwrite: true });
-		assert(wrote.failed && wrote.text === `${readOnlyFolder(inReadOnly)} Tell the person.` && fs.readFileSync(inReadOnly, "utf8") === KEPT, `write: ${wrote.text}`);
-		await changedWithNothingToAnswer(call, inOutside(path.join(".vscode", "tasks.json")));
-	} finally {
-		saveAlsoAllowedFolders(toolRoom, []);
-		fs.rmSync(tools, { recursive: true, force: true });
-		plantRunsLater();
-	}
-});
-
 await row("29e in the state with Can change files off those names read and the room has no write or edit tool", async () => {
 	const call = toolsOf({ asksNothing: () => true, canChange: false });
 	for (const [label, file] of runsLater) {
@@ -569,28 +558,13 @@ await row("26 outside the state every key file is closed as before, for a read a
 	}
 });
 
-await row("27 in the state with Can change files off a key file is read and not written; in a folder set to Can read it is read and not written, and one beside it is written", async () => {
+await row("27 in the state with Can change files off a key file is read and not written", async () => {
 	const readOnlyRoom = toolsOf({ asksNothing: () => true, canChange: false });
 	for (const file of [path.join(roomFolder, ".env"), path.join(home, ".ssh", "config")]) {
 		const read = await readOnlyRoom("read", { path: file });
 		assert(!read.failed && read.text.includes(KEY_LINE), `Can change files off, read ${file}: ${read.text}`);
 		const wrote = await readOnlyRoom("write", { path: file, content: "changed\n", overwrite: true });
 		assert(wrote.failed && wrote.text === "no write tool" && fs.readFileSync(file, "utf8") === keyText(file), `Can change files off, write ${file}: ${wrote.text}`);
-	}
-	const keys = path.join(home, "keys");
-	addAlsoAllowedFolder(toolRoom, keys, "read");
-	try {
-		const free = toolsOf({ asksNothing: () => true });
-		const pem = path.join(keys, "server.pem");
-		const read = await free("read", { path: pem });
-		assert(!read.failed && read.text.includes(KEY_LINE), `a Can read folder, read: ${read.text}`);
-		const wrote = await free("write", { path: pem, content: "changed\n", overwrite: true });
-		assert(wrote.failed && wrote.text === `${readOnlyFolder(pem)} Tell the person.` && fs.readFileSync(pem, "utf8") === keyText(pem), `a Can read folder, write: ${wrote.text}`);
-		const beside = await free("write", { path: path.join(home, ".ssh", "config"), content: "changed\n", overwrite: true });
-		assert(!beside.failed, `a key file in no Can read folder: ${beside.text}`);
-	} finally {
-		saveAlsoAllowedFolders(toolRoom, []);
-		plantKeys();
 	}
 });
 
@@ -608,6 +582,7 @@ function standInBox(inData: string): RoomBox {
 	const box: { [K in keyof RoomBox]: RoomBox[K] } = {
 		ensureRun: noCommands,
 		operations: noCommands,
+		hasOwnComputer: () => false,
 		privateTemp: noCommands,
 		readsSpills: noCommands,
 		noteSpill: noCommands,
@@ -787,28 +762,21 @@ await row("17 find in a folder outside matches a pattern with a folder in it fro
 	}
 });
 
-await row("18 in the state a folder the person set to Can read stays read-only: a write there is refused with a line that tells the person, a read goes through", async () => {
+await row("18 a folder the person set to Can read: in the state its files are read, written and edited, as in a folder no setting covers; on Ask a write there is refused, with what comes next", async () => {
 	const readOnly = path.join(home, "Documents", "Archive");
 	fs.mkdirSync(readOnly, { recursive: true });
-	fs.writeFileSync(path.join(readOnly, "old.txt"), "old\n");
+	fs.writeFileSync(path.join(readOnly, "old.txt"), KEPT);
 	addAlsoAllowedFolder(toolRoom, readOnly, "read");
 	try {
-		// A room that asks nothing shows no card, at the computer or not, and asking again gives the same refusal, so the line only says to tell the person.
 		const refused = `${path.join(readOnly, "new.txt")} is in a folder this room can only read, so it can't change it.`;
-		const free = toolsOf({ asksNothing: () => true, asks: () => true });
 		for (const [label, write, next] of [
-			["in the state at the computer", free, "Tell the person."],
-			["in the state, nobody at the computer", toolsOf({ asksNothing: () => true, asks: () => false }), "Tell the person."],
 			["on Ask at the computer", toolsOf({ asksNothing: () => false, asks: () => true }), "Call ask_for_folder with access change so the person can allow it."],
 			["on Ask, nobody at the computer", toolsOf({ asksNothing: () => false, asks: () => false }), "Tell the person: the person can ask again from the computer and allow it there."],
 		] as const) {
 			const wrote = await write("write", { path: path.join(readOnly, "new.txt"), content: "new\n" });
 			assert(wrote.failed && wrote.text === `${refused} ${next}` && !fs.existsSync(path.join(readOnly, "new.txt")), `${label}, a write in a Can read folder: ${wrote.text}`);
 		}
-		const read = await free("read", { path: path.join(readOnly, "old.txt") });
-		assert(!read.failed && read.text.includes("old"), `a read there: ${read.text}`);
-		const elsewhere = await free("write", { path: inOutside("next.txt"), content: "next\n" });
-		assert(!elsewhere.failed, `a write in a folder no setting covers: ${elsewhere.text}`);
+		for (const file of [path.join(readOnly, "old.txt"), path.join(readOnly, "new.txt"), inOutside("next.txt")]) await changedWithNothingToAnswer(toolsOf({ asksNothing: () => true }), file, !fs.existsSync(file));
 	} finally {
 		saveAlsoAllowedFolders(toolRoom, []);
 		fs.rmSync(inOutside("next.txt"), { force: true });
@@ -858,12 +826,12 @@ await row("21 the state's two lines on where file tools reach read whole, with C
 		capability: { workspaceLabel: "Notes room", availableToolNames: writeEnabled ? ["read", "write"] : ["read"], writeEnabled, bashEnabled: true, commandsChangeFiles: true },
 	} as any, { asksNothing: true });
 	const answers = [
-		[await nothingToAsk(true), "Nothing needs the person's approval here: this room's file tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and in a folder the person set to Can read, and anything a rule the person added to the content policy blocks. Use the full path, and go on with the job."],
+		[await nothingToAsk(true), "Nothing needs the person's approval here: this room's file tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and anything a rule the person added to the content policy blocks. Use the full path, and go on with the job."],
 		[await nothingToAsk(false), "Nothing needs the person's approval here: this room's file tools read files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json and anything a rule the person added to the content policy blocks. Use the full path, and go on with the job."],
 	] as const;
-	for (const [got, want] of answers) assert(got === want, `ask_for_folder with no folder named:\n${got}\nnot\n${want}`);
+	for (const [got, want] of answers) assert(folderAnswer(got) === want, `ask_for_folder with no folder named:\n${got}\nnot\n${want}`);
 	const lines = [
-		[section(true), "The person chose to let this room work without asking: don't stop to ask their permission for a file, a command, a website or a connector's tool, whatever an earlier line or a tool's description says. Still ask when what they want is unclear. File tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and in a folder the person set to Can read, and anything a rule the person added to the content policy blocks; ask_for_folder isn't needed for that. A path through a link that leads out of this room's folders is followed when you give it; find, grep and ls don't follow links they meet."],
+		[section(true), "The person chose to let this room work without asking: don't stop to ask their permission for a file, a command, a website or a connector's tool, whatever an earlier line or a tool's description says. Still ask when what they want is unclear. File tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and anything a rule the person added to the content policy blocks; ask_for_folder isn't needed for that. A path through a link that leads out of this room's folders is followed when you give it; find, grep and ls don't follow links they meet."],
 		[section(false), "The person chose to let this room work without asking: don't stop to ask their permission for a file, a command, a website or a connector's tool, whatever an earlier line or a tool's description says. Still ask when what they want is unclear. File tools read files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json and anything a rule the person added to the content policy blocks; ask_for_folder isn't needed for that. A path through a link that leads out of this room's folders is followed when you give it; find, grep and ls don't follow links they meet."],
 	] as const;
 	for (const [got, want] of lines) assert(got.includes(`\n\n${want}\n\n`), `the state's line in the room's state message:\n${got}\nhas no paragraph\n${want}`);
@@ -895,7 +863,7 @@ await row("21c ask_for_folder with the state's reader throwing shows the folder 
 	const throwing = await askFor(() => {
 		throw new Error("the room's settings can't be read");
 	});
-	assert(throwing.cards === 1 && throwing.text === FOLDER_NOT_NOW, `a reader that throws: ${JSON.stringify(throwing)}`);
+	assert(throwing.cards === 1 && folderAnswer(throwing.text) === FOLDER_NOT_NOW, `a reader that throws: ${JSON.stringify(throwing)}`);
 	const free = await askFor(() => (folder) => folder);
 	assert(free.cards === 0 && free.text.startsWith("Nothing needs the person's approval here"), `a reader that opens: ${JSON.stringify(free)}`);
 });
@@ -942,16 +910,15 @@ await row("21b the state's line names what the file tools refuse there and nothi
 	}
 });
 
-await row("22 every room's six file tools read as on main: the shared line names no state, in a protected room, a room on Ask and a room that asks nothing alike", async () => {
-	const FENCE_ON_MAIN = "Paths may be relative to this room's folder, absolute, or start with ~; only this room's folder and the folders allowed for it open, links are not followed, and secret files and the app's own data stay closed.";
+await row("22 every room's six file tools read the same and name no state, which the room state does: in a protected room, a room on Ask and a room that asks nothing alike", async () => {
 	const descriptions = (asksNothing?: () => boolean): string[] => {
 		const policy = policyMod.createPersistentRoomCapabilityPolicy({ agentId: toolRoom, conversationId: "conversation-a", repoRoot, root: roomFolder, workspaceAccessMode: "localFiles", source: "manual" } as any);
 		return createPersistentRoomWorkspaceTools(policy, { asksNothing }).map((tool) => `${tool.name}: ${tool.description}`);
 	};
 	// A protected room's tools are built with no reader (as a scheduled run's); a room on Ask's with one that answers no.
 	const protectedRoom = descriptions();
-	assert(protectedRoom.length === 6 && protectedRoom.every((line) => line.includes(` ${FENCE_ON_MAIN} `)), `a protected room's file tools:\n${protectedRoom.join("\n")}`);
-	assert(protectedRoom[0] === `ls: List files and folders. ${FENCE_ON_MAIN} Closed entries are left out and counted. Links are marked with @ and not followed.`, `ls in a protected room: ${protectedRoom[0]}`);
+	assert(protectedRoom.length === 6 && !protectedRoom.some((line) => /\basks?\b|\ballow|protect/i.test(line)), `a protected room's file tools name no state:\n${protectedRoom.join("\n")}`);
+	assert(protectedRoom[0] === "ls: List a folder. Links are marked @ and not followed.", `ls in a protected room: ${protectedRoom[0]}`);
 	for (const [label, other] of [["on Ask", descriptions(() => false)], ["asking nothing", descriptions(() => true)]] as const) {
 		assert(JSON.stringify(other) === JSON.stringify(protectedRoom), `${label} the file tools read otherwise:\n${other.join("\n")}`);
 	}
@@ -1085,11 +1052,7 @@ try {
 	writeSetting(path.join(appRoot, "openai-compatible-ai-profile.json"), { profileId: "openai-compatible", providerId: "openai-compatible", label: "Synthetic Gateway", roomModels: [{ modelId: "room-model", label: "Room Model" }], maintenanceModel: "room-model" });
 	writeSetting(path.join(appRoot, "persistent-agent-ai-profile.json"), { profileId: "openai-compatible" });
 	port = await freePort();
-	serverProcess = spawn("npx", ["tsx", "src/index.ts"], {
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: { ...process.env, ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv,
-	});
+	serverProcess = startSmokeServer({ env: { ...process.env, ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv });
 	serverProcess.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	serverProcess.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(serverProcess, `http://127.0.0.1:${port}`, 20_000);
@@ -1119,15 +1082,69 @@ try {
 		assert(window.cards().length === 0, `no card at all, got ${JSON.stringify(window.cards())}`);
 		assert(JSON.stringify(called()) === JSON.stringify(["make_note"]), `the connector ran the tool once, got ${JSON.stringify(called())}`);
 		assert(fs.readFileSync(inOutside("live.txt"), "utf8") === "lively\n", "the file outside was written and edited");
-		assert(toolResults.at(-1) === `This room can already read files in ${outside}: use that full path, and go on with the job.`, `ask_for_folder answers from the fence, got ${toolResults.at(-1)}`);
+		assert(folderAnswer(toolResults.at(-1)) === `This room can already read files in ${outside}: use that full path, and go on with the job.`, `ask_for_folder answers from the fence, got ${toolResults.at(-1)}`);
+		assert(!requests.at(-1)?.includes("To read the Q3 report."), "with no card too the room's own call stands empty, as its answer says");
 		const [ssh, aws, env] = toolResults.slice(-4, -1);
 		assert(ssh?.includes(keyText(path.join(home, ".ssh", "config")).trim()) && aws?.includes(keyText(path.join(home, ".aws", "credentials")).trim()), `the keys under .ssh and .aws: ${JSON.stringify([ssh, aws])}`);
 		assert(env?.includes(keyText(roomKey).trim()), `the .env read: ${env}`);
 		assert(JSON.stringify(await allowedToolsOf(freeRoom)) === "{}", "no lasting yes is stored");
 		assert(requests.length > 0 && requests[0].includes(STATE_LINE), "the request sent to the model carries the state's line");
-		assert(requests[0].includes("File tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and in a folder the person set to Can read, and anything a rule the person added to the content policy blocks;") && !requests[0].includes("secret files, the app's own data"), "the request's line on where file tools reach names no secret files");
+		assert(requests[0].includes("File tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and anything a rule the person added to the content policy blocks;") && !requests[0].includes("secret files, the app's own data"), "the request's line on where file tools reach names no secret files");
 		assert(await roomAsksNothing(freeRoom), "the room's Connectors answer says it asks nothing");
 		window.ws.close();
+	});
+
+	await row("9b in the state a command that writes, deletes or empties files outside the room's folders runs with no card, also in a folder the person set to Can read; after a switch to Ask the same command still asks before what couldn't be brought back, and back in the state while its question is open, the yes to it is the only one", async () => {
+		const kitchen = path.join(home, "Documents", "Kitchen"), old = path.join(kitchen, "old.csv"), plan = path.join(kitchen, "plan.csv"), costs = path.join(kitchen, "costs.csv");
+		const plant = () => {
+			fs.mkdirSync(kitchen, { recursive: true });
+			fs.rmSync(costs, { force: true });
+			for (const file of [old, plan]) fs.writeFileSync(file, KEPT);
+		};
+		const run = (command: string): Call => ({ name: "bash", args: { command } });
+		const makes = run(`node -e 'const fs = require("node:fs"); const d = "${kitchen}"; fs.writeFileSync(d + "/costs.csv", "Item,Planned,Now")'`);
+		const deletes = run(`rm "${old}"`), empties = run(`printf "" > "${plan}"`), unnamed = run('rm -f "$SOMEWHERE/none.csv"');
+		plant();
+		saveAlsoAllowedFolders(freeRoom, [{ path: kitchen, access: "read" }]);
+		try {
+			const window = await conversationIn(freeRoom, "conv-commands-outside");
+			script = [{ calls: [makes] }, { calls: [deletes] }, { calls: [empties] }, { calls: [unnamed] }];
+			window.prompt("Make the costs file and tidy up.");
+			await Promise.race([window.ended(), window.card()]);
+			assert(window.cards().length === 0, `no card, got ${JSON.stringify(window.cards())}`);
+			window.ws.close();
+			assert(fs.readFileSync(costs, "utf8") === "Item,Planned,Now" && !fs.existsSync(old) && fs.readFileSync(plan, "utf8") === "", `all of them ran: ${JSON.stringify(toolResults)}`);
+
+			plant();
+			const switched = await conversationIn(freeRoom, "conv-commands-outside-ask");
+			script = [{ calls: [deletes], before: () => setMode(freeRoom, false) }];
+			switched.prompt("Delete the old list.");
+			const card = await switched.card();
+			assert(card.kind === "run", `on Ask the command asks, got ${JSON.stringify(card)}`);
+			await new Promise((resolve) => setTimeout(resolve, ANSWER_FLOOR_MS + 50));
+			switched.ws.send(JSON.stringify({ type: "ui_response", id: card.id, value: true }));
+			const loss = await switched.card(2);
+			assert(loss.kind === "run" && String(loss.message).includes("couldn't be brought back"), `on Ask what is lost for good is asked, got ${JSON.stringify(loss)}`);
+			switched.decline(loss);
+			await switched.ended();
+			switched.ws.close();
+			assert(fs.readFileSync(old, "utf8") === KEPT, "a no keeps the file");
+
+			const between = await conversationIn(freeRoom, "conv-commands-outside-between");
+			script = [{ calls: [deletes] }];
+			between.prompt("Delete the old list.");
+			const open = await between.card();
+			await setMode(freeRoom, true);
+			await new Promise((resolve) => setTimeout(resolve, ANSWER_FLOOR_MS + 50));
+			assert(fs.readFileSync(old, "utf8") === KEPT, "the open question still holds the command");
+			between.ws.send(JSON.stringify({ type: "ui_response", id: open.id, value: true }));
+			await Promise.race([between.ended(), between.card(2)]);
+			assert(between.cards().length === 1 && !fs.existsSync(old), `one yes ran it, got ${JSON.stringify(between.cards())}`);
+			between.ws.close();
+		} finally {
+			saveAlsoAllowedFolders(freeRoom, []);
+			await setMode(freeRoom, true);
+		}
 	});
 
 	await row("10 ask_for_folder in the state: a closed folder gets the fence's refusal, the keys' folder opens, no folder named gets a line that names none, a folder that isn't there says so, and a change with Can change files off gets today's words; never a card", async () => {
@@ -1140,7 +1157,7 @@ try {
 		await window.ended();
 		assert(window.cards().length === 0, `no card, got ${JSON.stringify(window.cards())}`);
 		window.ws.close();
-		const [closedAnswer, noneAnswer, missingAnswer, keysAnswer] = toolResults;
+		const [closedAnswer, noneAnswer, missingAnswer, keysAnswer] = toolResults.map(folderAnswer);
 		assert(keysAnswer === `This room can already read files in ${keysFolder}: use that full path, and go on with the job.`, `the keys' folder: ${keysAnswer}`);
 		assert(missingAnswer === `Path not found: ${missingFolder}`, `a folder that isn't there: ${missingAnswer}`);
 		assert(closedAnswer === closedRefusal(closedFolder), `a closed folder: ${closedAnswer}`);
@@ -1196,7 +1213,7 @@ try {
 			// A computer with no protection holds commands off while Can change files is, so there the room is no longer in the state.
 			const inState = saved.body?.policy?.bashEnabled === true;
 			assert(inState ? toolResults[0]?.includes("Q3 revenue") : toolResults[0] === outsideFence(inOutside("q3.txt")), `the read, ${inState ? "in" : "out of"} the state: ${toolResults[0]}`);
-			assert(toolResults[1] === READ_ONLY_ROOM_ASK, `the change ask: ${toolResults[1]}`);
+			assert(folderAnswer(toolResults[1]) === READ_ONLY_ROOM_ASK, `the change ask: ${toolResults[1]}`);
 			assert((await roomAsksNothing(freeRoom)) === inState, "the Connectors answer follows the state");
 			window.ws.close();
 		} finally {
@@ -1209,8 +1226,8 @@ try {
 		const guarded = await newRoom("Guarded room", path.join(home, "Rooms", "Guarded room"));
 		const protection = await protectionOf(guarded);
 		if (protection?.state !== "on") return `this computer's protection reads ${JSON.stringify(protection)}; the mini runs it`;
-		const answer = await json(roomPath(guarded, "/bash-settings"), { method: "PUT", body: JSON.stringify({ autoApprove: true, free: true, protection }) });
-		assert(answer.status === 200 && answer.body?.settings?.free === true, `the protected room is on Auto, got ${JSON.stringify(answer.body)}`);
+		const answer = await json(roomPath(guarded, "/bash-settings"), { method: "PUT", body: JSON.stringify({ autoApprove: true, protection }) });
+		assert(answer.status === 200 && answer.body?.settings?.opensSites === true, `the protected room is on Auto, got ${JSON.stringify(answer.body)}`);
 		const window = await conversationIn(guarded, "conv-guarded");
 		script = [{ calls: [connectorCall("make_note")] }, { calls: [folderAsk(outside)] }];
 		window.prompt("Make a note and read the report.");
@@ -1226,8 +1243,8 @@ try {
 		window.ws.close();
 	});
 
-	await row("14 rooms already on Auto without protection keep their yes: the confirm's words name the connectors, and the state holds with no new yes", async () => {
-		assert(RUN_WITHOUT_ASKING_BODY.includes("use its connectors"), `the confirm names the connectors: ${RUN_WITHOUT_ASKING_BODY}`);
+	await row("14 rooms already on Auto without protection keep their yes: the question says it reaches all files unasked, and the state holds with no new yes", async () => {
+		assert(RUN_WITHOUT_ASKING_BODY.includes("any of your files") && RUN_WITHOUT_ASKING_BODY.includes("without asking you"), `the question before Full access says what it gives: ${RUN_WITHOUT_ASKING_BODY}`);
 		assert(await roomAsksNothing(freeRoom), "the free room asks nothing on the yes it was given");
 	});
 
@@ -1420,7 +1437,7 @@ try {
 		const guarded = await newRoom("Guarded keys room", path.join(home, "Rooms", "Guarded keys room"));
 		const protection = await protectionOf(guarded);
 		if (protection?.state !== "on") return `this computer's protection reads ${JSON.stringify(protection)}; the mini runs it`;
-		const answer = await json(roomPath(guarded, "/bash-settings"), { method: "PUT", body: JSON.stringify({ autoApprove: true, free: true, protection }) });
+		const answer = await json(roomPath(guarded, "/bash-settings"), { method: "PUT", body: JSON.stringify({ autoApprove: true, protection }) });
 		assert(answer.status === 200, `the protected room is on Auto, got ${JSON.stringify(answer.body)}`);
 		const window = await conversationIn(guarded, "conv-guarded-keys");
 		script = roomHands().map((call) => ({ calls: [call] }));

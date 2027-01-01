@@ -163,7 +163,8 @@ try {
 			continue;
 		}
 		for (const line of lines) {
-			const writes = /^\s*(?:delete process\.env\.EXXETA_PERSISTENT_ROOM_\w+;|process\.env\.EXXETA_PERSISTENT_ROOM_\w+ = )/.test(line);
+			// A write may hang on a plain yes or no, which reads nothing of the settings itself.
+			const writes = /^\s*(?:if \(\w+\) |else )?(?:delete process\.env\.EXXETA_PERSISTENT_ROOM_\w+;|process\.env\.EXXETA_PERSISTENT_ROOM_\w+ = )/.test(line);
 			assert(writes, `${path.basename(file)} only writes the settings, but has: ${line.trim()}`);
 		}
 	}

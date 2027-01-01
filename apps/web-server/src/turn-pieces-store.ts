@@ -22,6 +22,10 @@
 //   landing is withdrawn when it offered their message (withdrawKeptWordsOf);
 //   the offer then ends without holding anything.
 //
+// - asked: the question the running answer waits with, for the person who opens
+//   exxperts after it closed on that question (stopped-question.ts);
+// - forgot: the notes the running answer deleted from memory at the person's ask, which its step's result holds for
+//   their Undo: an answer a kill ended has none (killed-turn-line.ts);
 // - deleted: the ids of the screen items a delete of messages took out, every one,
 //   for as long as the conversation is kept: no save or landing brings one
 //   back, however old the window that sends it (forget-messages.ts).
@@ -33,8 +37,8 @@
 // leaves the last whole file and at most a temporary one beside it, which no
 // reader opens; deleteWordsOf removes one that names a person whose words go. A file that is missing, torn or of another shape reads as no
 // piece, but for `deleted` and `stretches`, which a delete keeps for good: only a missing one reads as none, and a torn
-// or other-shaped one throws (readKeptPiece). The running turn, the note and the kept landing hold the
-// conversation's words, so
+// or other-shaped one throws (readKeptPiece). The running turn, the note, the question, the deleted notes and the kept
+// landing hold the conversation's words, so
 // Forget and a conversation's delete erase every piece (`turnPieceFiles`).
 
 import { createHash } from "node:crypto";
@@ -43,9 +47,10 @@ import path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import type { AnswerNote } from "./cut-answer-note.js";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
+import { onlyLooking, savedJsonOrThrow } from "./saved-text.js";
 import { type MessageAuthor, readMessageAuthor, readTurnKey, type ThreadItem } from "./thread-items-by-id.js";
 
-type TurnPiece = "running" | "items" | "taken" | "transfers" | "note" | "kept" | "deleted" | "stretches";
+type TurnPiece = "running" | "items" | "taken" | "transfers" | "note" | "kept" | "asked" | "forgot" | "deleted" | "stretches";
 
 const TURN_PIECES_DIR = "turn-pieces";
 const SCHEMA_VERSION = 1;
@@ -57,15 +62,13 @@ function turnPiecePath(agentId: string, conversationId: string, piece: TurnPiece
 }
 
 /** The piece's value as written, or null: no file, a torn one, or another shape. Each piece's reader below takes its fields leniently. */
-function readTurnPiece(agentId: string, conversationId: string, piece: TurnPiece): unknown {
+const readTurnPiece = (agentId: string, conversationId: string, piece: TurnPiece): unknown => onlyLooking(() => turnPieceOrThrow(agentId, conversationId, piece), null);
+/** The same, but it throws where the file is there and the disk doesn't give it just now: for who removes it afterwards. */
+function turnPieceOrThrow(agentId: string, conversationId: string, piece: TurnPiece): unknown {
 	const file = turnPiecePath(agentId, conversationId, piece);
 	if (!file) return null;
-	try {
-		const parsed = JSON.parse(fs.readFileSync(file, "utf-8")) as { schemaVersion?: unknown; value?: unknown } | null;
-		return parsed?.schemaVersion === SCHEMA_VERSION && parsed.value !== undefined ? parsed.value : null;
-	} catch {
-		return null;
-	}
+	const parsed = savedJsonOrThrow(file) as { schemaVersion?: unknown; value?: unknown } | null;
+	return parsed?.schemaVersion === SCHEMA_VERSION && parsed.value !== undefined ? parsed.value : null;
 }
 
 function writeTurnPiece(agentId: string, conversationId: string, piece: TurnPiece, value: unknown): void {
@@ -92,9 +95,10 @@ const ownItems = (value: unknown): ThreadItem[] => (Array.isArray(value) ? value
  * `landTurnItems`): its question as the bubble showed it, which the page may not have saved yet, and on a shared server
  * each message it took (`steered`), with who sent it. `untaken`: on a shared server, the messages sent into it that it has
  * not taken yet, with who sent each, which a kill hands back to their senders as held (killed-turn-line.ts). Never part of
- * what the turn lands or what a page is served.
+ * what the turn lands or what a page is served. `finished`: every item the turn lands, once its answer has ended whole and
+ * while the runtime's work after it (a shortening asks a model) still keeps it from landing; a kill lands these.
  */
-export interface RunningTurn { turnId: string; key: string; startedAt: number; continued: boolean; startAnchorId?: string; own: ThreadItem[]; untaken?: UntakenMessage[] }
+export interface RunningTurn { turnId: string; key: string; startedAt: number; continued: boolean; startAnchorId?: string; own: ThreadItem[]; finished?: ThreadItem[]; untaken?: UntakenMessage[] }
 /** `memoryOff`: sent with Memory off; an entry written before the mark was kept reads as off, since nothing shows it was not. */
 export interface UntakenMessage { id: string; text: string; author: MessageAuthor; memoryOff: boolean }
 /** A sender's own message a record names, sent again now under its id as a turn's message (a Try again). */
@@ -109,12 +113,15 @@ const untakenOf = (value: unknown): UntakenMessage[] => (Array.isArray(value) ? 
 	return one && isText(one.id) && isText(one.text) && author ? [{ id: one.id, text: one.text, author, memoryOff: one.memoryOff !== false }] : [];
 }) : []);
 
-export function readRunningTurn(agentId: string, conversationId: string): RunningTurn | null {
-	const raw = readTurnPiece(agentId, conversationId, "running") as Partial<RunningTurn> | null;
+export const readRunningTurn = (agentId: string, conversationId: string): RunningTurn | null => onlyLooking(() => runningTurnOrThrow(agentId, conversationId), null);
+/** For who removes it afterwards: throws where the disk doesn't give it just now. */
+export function runningTurnOrThrow(agentId: string, conversationId: string): RunningTurn | null {
+	const raw = turnPieceOrThrow(agentId, conversationId, "running") as Partial<RunningTurn> | null;
 	const key = readTurnKey(raw?.key);
 	if (!raw || !isText(raw.turnId) || !key || typeof raw.startedAt !== "number") return null;
 	const untaken = untakenOf(raw.untaken);
-	return { turnId: raw.turnId, key, startedAt: raw.startedAt, continued: raw.continued === true, ...(isText(raw.startAnchorId) ? { startAnchorId: raw.startAnchorId } : {}), own: ownItems(raw.own), ...(untaken.length ? { untaken } : {}) };
+	const finished = ownItems(raw.finished);
+	return { turnId: raw.turnId, key, startedAt: raw.startedAt, continued: raw.continued === true, ...(isText(raw.startAnchorId) ? { startAnchorId: raw.startAnchorId } : {}), own: ownItems(raw.own), ...(finished.length ? { finished } : {}), ...(untaken.length ? { untaken } : {}) };
 }
 
 /** The conversations of a room with a running-turn file: one folder read, none when the folder is missing. */
@@ -233,6 +240,11 @@ export function deletedItemsOf(agentId: string, conversationId: string): string[
 	}
 }
 
+/** Where a conversation's deleted ids are kept: for a reader that keeps what it worked out from them, as a list row and the finder do. */
+export function deletedItemsFile(agentId: string, conversationId: string): string | null {
+	return turnPiecePath(agentId, conversationId, "deleted");
+}
+
 /** Adds ids, each once; run twice, it writes the same file. */
 export function addDeletedItemIds(agentId: string, conversationId: string, ids: readonly string[]): void {
 	const known = readDeletedItemIds(agentId, conversationId);
@@ -266,7 +278,7 @@ export function addFinishedStretch(agentId: string, conversationId: string, stre
 
 // --- taken -----------------------------------------------------------------
 
-/** A message the last turn took in, or one the person took back out of it (`withdrawn`). */
+/** A message an answer took in while it ran, or one the person took back out of the last one (`withdrawn`). */
 export interface TakenSteer { id: string; withdrawn?: true }
 
 export function readTakenSteers(agentId: string, conversationId: string): TakenSteer[] {
@@ -274,12 +286,22 @@ export function readTakenSteers(agentId: string, conversationId: string): TakenS
 	return Array.isArray(raw) ? raw.flatMap((entry: any) => (isText(entry?.id) ? [{ id: entry.id, ...(entry.withdrawn === true ? { withdrawn: true as const } : {}) }] : [])) : [];
 }
 
-/** The newest `kept` only: it bounds what one conversation holds. */
+/** The newest `kept` only: it bounds what one conversation holds. One taken back out and taken later is taken. */
 export function addTakenSteer(agentId: string, conversationId: string, steer: TakenSteer, kept: number): void {
-	writeTurnPiece(agentId, conversationId, "taken", [...readTakenSteers(agentId, conversationId), steer].slice(-kept));
+	writeTurnPiece(agentId, conversationId, "taken", [...readTakenSteers(agentId, conversationId).filter((known) => known.id !== steer.id), steer].slice(-kept));
 }
 
-export const dropTakenSteers = (agentId: string, conversationId: string): void => dropTurnPiece(agentId, conversationId, "taken");
+/**
+ * The next answer begins: messages taken back out of the last one are named no more, those it took stay named. A window
+ * away for longer than one answer still learns that its message went in, and never holds it to be sent a second time.
+ * One the room holds now (`held`) is no longer taken.
+ */
+export function endTakenSteers(agentId: string, conversationId: string, held: readonly string[]): void {
+	const steers = readTakenSteers(agentId, conversationId);
+	const kept = steers.filter((steer) => !steer.withdrawn && !held.includes(steer.id));
+	if (!kept.length) dropTurnPiece(agentId, conversationId, "taken");
+	else if (kept.length !== steers.length) writeTurnPiece(agentId, conversationId, "taken", kept);
+}
 
 // --- transfers -------------------------------------------------------------
 
@@ -302,7 +324,9 @@ export function addTakenTransfers(agentId: string, conversationId: string, block
 
 export function readAnswerNote(agentId: string, conversationId: string): AnswerNote | undefined {
 	const raw = readTurnPiece(agentId, conversationId, "note") as Partial<AnswerNote> | null;
-	return raw && (raw.kind === "cut" || raw.kind === "stop" || raw.kind === "server-stop") && isText(raw.shown) ? { kind: raw.kind, shown: raw.shown } : undefined;
+	if (!raw || typeof raw.shown !== "string") return undefined;
+	const known = raw.kind === "cut" || raw.kind === "stop" || raw.kind === "server-stop" || raw.kind === "broke-off";
+	return known && (raw.shown || raw.kind === "stop") ? { kind: raw.kind!, shown: raw.shown } : undefined;
 }
 
 /** The note the next message carries; none drops it. */
@@ -310,6 +334,37 @@ export function keepAnswerNoteFor(agentId: string, conversationId: string, note:
 	if (note) writeTurnPiece(agentId, conversationId, "note", note);
 	else dropTurnPiece(agentId, conversationId, "note");
 }
+
+// --- asked -----------------------------------------------------------------
+
+/** An open question of the running answer (stopped-question.ts); `run` names the process that asked. */
+export interface AskedQuestion { run: string; asked: string; waits: "ok" | "answer"; askedAt: number; message?: string; dismissed?: true }
+
+export function readAskedQuestion(agentId: string, conversationId: string): AskedQuestion | null {
+	const raw = readTurnPiece(agentId, conversationId, "asked") as Partial<AskedQuestion> | null;
+	if (!raw || !isText(raw.run) || !isText(raw.asked) || typeof raw.askedAt !== "number") return null;
+	return { run: raw.run, asked: raw.asked, waits: raw.waits === "answer" ? "answer" : "ok", askedAt: raw.askedAt, ...(isText(raw.message) ? { message: raw.message } : {}), ...(raw.dismissed === true ? { dismissed: true as const } : {}) };
+}
+
+export const writeAskedQuestion = (agentId: string, conversationId: string, question: AskedQuestion): void => writeTurnPiece(agentId, conversationId, "asked", question);
+export const dropAskedQuestion = (agentId: string, conversationId: string): void => dropTurnPiece(agentId, conversationId, "asked");
+
+// --- forgot ----------------------------------------------------------------
+
+/** What one step of the running answer deleted from memory: the step's call and its notes, as its result holds them (forget-note.ts DeletedNote). */
+export interface ForgotInChat { callId: string; notes: unknown[] }
+
+export function readForgotInChat(agentId: string, conversationId: string): ForgotInChat[] {
+	const raw = readTurnPiece(agentId, conversationId, "forgot");
+	return (Array.isArray(raw) ? raw : []).filter((step): step is ForgotInChat => isText(step?.callId) && Array.isArray(step.notes) && step.notes.length > 0);
+}
+
+/** Throws what the disk throws: the caller then deletes nothing. */
+export function addForgotInChat(agentId: string, conversationId: string, step: ForgotInChat): void {
+	writeTurnPiece(agentId, conversationId, "forgot", [...readForgotInChat(agentId, conversationId).filter(({ callId }) => callId !== step.callId), step]);
+}
+
+export const dropForgotInChat = (agentId: string, conversationId: string): void => dropTurnPiece(agentId, conversationId, "forgot");
 
 // --- kept ------------------------------------------------------------------
 

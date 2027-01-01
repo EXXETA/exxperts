@@ -40,4 +40,41 @@ function equalSplitPaneWidth(hostWidth?: number) {
 	return getDefaultKnowledgePaneWidth();
 }
 
-export { KNOWLEDGE_PANE_WIDTH_STORAGE_KEY, clampRightPaneWidth, equalSplitPaneWidth, getDefaultKnowledgePaneWidth };
+/** The width the person gave the room's panel, on Memory or Files. An open file has the wider one above. */
+const SIDE_PANEL_WIDTH_STORAGE_KEY = "exxperts.sidePanel.width";
+/** A column of short notes, with the panel's tabs and marks in its head whole. */
+const SIDE_PANEL_WIDTH = 348;
+const SIDE_PANEL_MIN_WIDTH = 300;
+/** On a big screen the panel starts wider, so its notes don't stand in a thin strip beside an almost empty chat. */
+const SIDE_PANEL_MAX_START_WIDTH = 460;
+const startWidth = (): number => Math.round(Math.max(SIDE_PANEL_WIDTH, Math.min(SIDE_PANEL_MAX_START_WIDTH, window.innerWidth * 0.19)));
+
+function clampSidePanelWidth(width: number, hostWidth?: number) {
+	return Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(Math.max(SIDE_PANEL_MIN_WIDTH, getRightPaneMaxWidth(hostWidth)), Math.round(width)));
+}
+
+function readSidePanelWidth(): number {
+	try {
+		return Number(localStorage.getItem(SIDE_PANEL_WIDTH_STORAGE_KEY)) || startWidth();
+	} catch {
+		return startWidth();
+	}
+}
+
+function keepSidePanelWidth(width: number): void {
+	try { localStorage.setItem(SIDE_PANEL_WIDTH_STORAGE_KEY, String(width)); } catch { /* not kept: the usual width next time */ }
+}
+
+/** The width the person gave the panel with the browser in it. */
+const BROWSER_PANE_WIDTH_STORAGE_KEY = "exxperts.browserPane.width";
+// The chat beside a page that is watched: still wide enough to read and answer in.
+const CHAT_BESIDE_BROWSER_WIDTH = 460;
+
+/** The browser opens with all the room the chat can spare, and never less than half. */
+function browserPaneDefaultWidth(hostWidth?: number) {
+	const host = typeof hostWidth === "number" && hostWidth > 0 ? hostWidth : typeof window === "undefined" ? 1280 : window.innerWidth;
+	return Math.max(equalSplitPaneWidth(hostWidth), host - RIGHT_PANE_RESIZER_WIDTH - CHAT_BESIDE_BROWSER_WIDTH);
+}
+
+export { clampSidePanelWidth, keepSidePanelWidth, readSidePanelWidth };
+export { BROWSER_PANE_WIDTH_STORAGE_KEY, browserPaneDefaultWidth, KNOWLEDGE_PANE_WIDTH_STORAGE_KEY, clampRightPaneWidth, equalSplitPaneWidth, getDefaultKnowledgePaneWidth };

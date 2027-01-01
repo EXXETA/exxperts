@@ -1,0 +1,12 @@
+/* A QUESTION EXXPERTS CLOSED ON (stopped-question.tsx): what wasn't done, at the end of the chat, with its two ways on. */
+.stopped-question { display: grid; align-self: center; box-sizing: border-box; gap: 4px; width: 100%; max-width: var(--chat-rail-width); margin: 12px 0 0; padding: 14px 16px 16px; border-radius: 20px; background: var(--calm-raised); color: var(--exx-text); overflow-wrap: anywhere; }
+.stopped-question > p { margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.stopped-question > strong { font-size: var(--size-body); font-weight: 500; line-height: 20px; }
+.stopped-question-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.stopped-question-foot > small { flex: 1 1 200px; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+/* Set aside, it is a line about the past. */
+p.stopped-question.is-dismissed { padding: 0; border: 0; background: none; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+/* On a narrow page the buttons stay side by side. */
+@media (max-width: 760px) {
+	.stopped-question-foot > small { flex-basis: 100%; }
+}

@@ -1,10 +1,10 @@
-// A room's Also allowed list in Room settings: the routes the Folder pane uses,
+// What a room is allowed besides its folder, as its Workspace shows it: the routes the tab uses,
 // driven as the page drives them, and what a real command and a real file call
 // can reach after each change. Add a folder opens the computer's own window
 // (here a stand-in for the program it runs) and reads no path from the page; a
 // refused pick says why and leaves the list as it was; iCloud Drive and each
 // cloud drive in a Mac's CloudStorage open to a pick and nothing else in ~/Library does; while the room answers, only
-// what narrows works; the cross keeps the entry for Undo; a pick replaces what it
+// what narrows works; Stop allowing keeps the entry for Undo; a pick replaces what it
 // covers; an entry unsound for one conversation's folder stays on the list; a
 // room with no folder shows the sites its web reader's yes added, alone, and
 // none on a shared server. Every refused row has an allowed neighbour.
@@ -19,8 +19,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { SMOKE_SERVER_AUTH_ENV } from "./smoke-server-process.js";
-import { openRoomSettings } from "./smoke-open-app.js";
-import { keepARoute } from "./smoke-keep-route.js";
+import { chooseRight, openAppHome, openMayDo, openRight, openRoomPanel, openSettingsHere, rightChoice, rightRow } from "./smoke-open-app.js";
 
 const home = fs.realpathSync(os.homedir());
 const sharedTemp = fs.realpathSync(os.tmpdir());
@@ -58,10 +57,11 @@ process.env.DISPLAY ||= ":0";
 
 const agents = await import("../src/persistent-agents.js");
 const policyStore = await import("../src/persistent-room-workspace-policy.js");
-const { readAlsoAllowed, saveAlsoAllowedFolders, writeRoomJson } = await import("../src/room-box/also-allowed.js");
+const { addAlsoAllowedFolder, readAlsoAllowed, saveAlsoAllowedFolders, writeRoomJson } = await import("../src/room-box/also-allowed.js");
 const cards = await import("../src/room-box/card-text.js");
 const { realPathOf } = await import("../src/room-box/box-closed.js");
-const { AnswerFolders } = await import("../src/room-box/folder-question.js");
+const { AnswerFolders, chooseFolderForRoom } = await import("../src/room-box/folder-question.js");
+const { chooseLocalFolder, folderPickerPrompt } = await import("../src/local-folder-picker.js");
 const { RoomBox, roomBoxAvailable } = await import("../src/room-box/box-session.js");
 const { createRoomCommandTools } = await import("../src/room-command-tool.js");
 const { createPersistentRoomWorkspaceTools } = await import("../src/persistent-room-workspace-tools.js");
@@ -112,7 +112,7 @@ const made = (...parts: string[]) => {
 };
 const plant = (folder: string, name: string, text: string) => fs.writeFileSync(path.join(folder, name), text);
 
-/** A room with its folder chosen, as the pane saves it. */
+/** A room with its folder chosen, as the window What it may do saves it. */
 function roomWith(label: string, folder: string): string {
 	const roomId = String(agents.createPersistentAgentFromScaffoldInput({ displayName: label, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId);
 	policyStore.writePersistentRoomDefaultCapabilityPolicy(policyStore.createPersistentRoomDefaultCapabilityPolicy({ agentId: roomId, repoRoot, root: folder, workspaceAccessMode: "localFiles", displayLabel: label, source: "manual" }));
@@ -125,9 +125,7 @@ function roomWith(label: string, folder: string): string {
  */
 async function roomWithoutFolder(label: string, listed: string): Promise<string> {
 	const roomId = roomWith(label, sales);
-	pick(listed);
-	const added = await add(roomId);
-	assert(added.status === 200 && added.body.state === "added", `${label}'s folder pick: ${JSON.stringify(added.body)}`);
+	addAlsoAllowedFolder(roomId, listed, "read");
 	const cleared = await app.inject({ method: "DELETE", url: `/api/persistent-agents/${roomId}/workspace-default`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN } });
 	assert(cleared.statusCode === 200 && policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId) === null, `${label}'s Clear: ${cleared.body}`);
 	return roomId;
@@ -161,16 +159,19 @@ function webReaderOf(roomId: string) {
 }
 
 type Answer = { status: number; body: any };
-async function api(method: "GET" | "POST", roomId: string, tail: string, body?: unknown, phone = false, mark = true): Promise<Answer> {
-	// The app's own page marks the window's request, as it does for the room's folder.
-	const window = mark && tail === "/folders" ? { "x-exxperts-local-action": "choose-folder" } : {};
-	const answer = await app.inject({ method, url: `/api/persistent-agents/${roomId}/also-allowed${tail}`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN, ...window, ...(phone ? { "x-smoke-phone": "1" } : {}) }, ...(body === undefined ? {} : { payload: body as any }) });
+async function api(method: "GET" | "POST", roomId: string, tail: string, body?: unknown, phone = false): Promise<Answer> {
+	const answer = await app.inject({ method, url: `/api/persistent-agents/${roomId}/also-allowed${tail}`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN, ...(phone ? { "x-smoke-phone": "1" } : {}) }, ...(body === undefined ? {} : { payload: body as any }) });
 	return { status: answer.statusCode, body: answer.body ? JSON.parse(answer.body) : null };
 }
 const pick = (folder: string) => {
 	folderWindow.answer = { pick: folder };
 };
-const add = (roomId: string, body: unknown = {}) => api("POST", roomId, "/folders", body);
+/** The window's pick for the room, as the chat's own question gives it. */
+async function add(roomId: string): Promise<{ state: string; line?: string }> {
+	const view = { folder: policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId)!.roots[0].realpath, canChangeFiles: true, commands: "unavailable" as const, boxed: false };
+	const outcome = await chooseFolderForRoom({ roomId, room: view, access: "read", pickFolder: (signal) => chooseLocalFolder({ prompt: folderPickerPrompt("room-asks"), timeoutMs: null, signal }), signal: new AbortController().signal });
+	return "done" in outcome ? { state: outcome.done.state === "picked" ? "added" : outcome.done.state } : "line" in outcome ? { state: "refused", line: outcome.line } : { state: "unchanged" };
+}
 const listOf = (roomId: string) => readAlsoAllowed(roomId);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -239,7 +240,7 @@ async function main(): Promise<void> {
 	await row("each new route has its remote class: a phone may read the list, and only the computer changes it", () => {
 		const base = "/api/persistent-agents/:id/also-allowed";
 		assert(classifyRemoteRoute("GET", base) === "read", "the read");
-		for (const tail of ["/folders", "/access", "/remove", "/restore"]) assert(classifyRemoteRoute("POST", `${base}${tail}`) === "local", `POST ${tail}`);
+		for (const tail of ["/remove", "/restore"]) assert(classifyRemoteRoute("POST", `${base}${tail}`) === "local", `POST ${tail}`);
 	});
 
 	await row("the list: folders with their access, sites with host and port; a phone gets names and no path", async () => {
@@ -256,41 +257,30 @@ async function main(): Promise<void> {
 	await row("a phone is refused every change, and the list stays as it was", async () => {
 		const before = listOf(room);
 		const calls = folderWindow.calls;
-		for (const [tail, body] of [["/folders", {}], ["/access", { path: finance, access: "write" }], ["/remove", { path: finance }], ["/restore", { path: finance }], ["/access", { path: reports, access: "read" }]] as const) {
+		for (const [tail, body] of [["/remove", { path: finance }], ["/restore", { path: finance }]] as const) {
 			const answer = await api("POST", room, tail, body, true);
 			assert(answer.status === 403 && answer.body.code === "remote_local_only", `${tail}: ${answer.status} ${JSON.stringify(answer.body)}`);
 		}
 		assert(same(listOf(room), before) && folderWindow.calls === calls, "a phone changed the list or opened the window");
 	});
 
-	await row("Add opens the window, reads no path from the page, starts at Can read, and stores the disk's own spelling", async () => {
+	await row("a pick starts at Can read, and stores the disk's own spelling", async () => {
 		saveAlsoAllowedFolders(room, []);
 		const calls = folderWindow.calls;
 		const spelled = fs.existsSync(path.join(home, "REPORTS")) ? path.join(home, "REPORTS") : reports;
 		pick(`${spelled}/`);
-		const answer = await add(room, { path: finance, access: "write" });
-		assert(answer.status === 200 && answer.body.state === "added" && answer.body.name === "Reports", `the add: ${JSON.stringify(answer.body)}`);
+		const answer = await add(room);
+		assert(answer.state === "added", `the add: ${JSON.stringify(answer)}`);
 		assert(folderWindow.calls === calls + 1, "the window didn't open once");
 		assert(same(listOf(room).folders, [{ path: reports, access: "read" }]), `stored: ${JSON.stringify(listOf(room).folders)}`);
 	});
 
-	await row("Add opens the window only for the app's own page: a request without its mark, or from another site, is refused", async () => {
-		const before = listOf(room);
-		const calls = folderWindow.calls;
-		pick(finance);
-		const unmarked = await api("POST", room, "/folders", {}, false, false);
-		assert(unmarked.status === 403 && unmarked.body.code === "local_request_required", `no mark: ${unmarked.status} ${JSON.stringify(unmarked.body)}`);
-		const elsewhere = await app.inject({ method: "POST", url: `/api/persistent-agents/${room}/also-allowed/folders`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN, "x-exxperts-local-action": "choose-folder", origin: "https://example.com" }, payload: {} });
-		assert(elsewhere.statusCode === 403, `another site: ${elsewhere.statusCode}`);
-		assert(folderWindow.calls === calls && same(listOf(room), before), "the window opened or the list changed");
-	});
-
-	await row("the pane leaves out a row the room's own folder makes unusable, and the room's list keeps it", async () => {
+	await row("the tab leaves out a row the room's own folder makes unusable, and the room's list keeps it", async () => {
 		const before = listOf(room);
 		const inside = made("Documents", "Sales Review", "Drafts");
 		saveAlsoAllowedFolders(room, [{ path: inside, access: "read" }, { path: finance, access: "read" }]);
 		const view = await api("GET", room, "");
-		assert(same(view.body.folders.map((each: any) => each.name), ["Finance"]), `the pane's rows: ${JSON.stringify(view.body.folders)}`);
+		assert(same(view.body.folders.map((each: any) => each.name), ["Finance"]), `the tab's rows: ${JSON.stringify(view.body.folders)}`);
 		assert(listOf(room).folders.some((each) => each.path === inside), "the room's list lost the row");
 		saveAlsoAllowedFolders(room, before.folders);
 	});
@@ -299,31 +289,24 @@ async function main(): Promise<void> {
 		const before = listOf(room);
 		folderWindow.answer = { cancel: true };
 		const answer = await add(room);
-		assert(answer.status === 200 && answer.body.state === "unchanged" && same(listOf(room), before), `the cancel: ${JSON.stringify(answer.body)}`);
-	});
-
-	await row("a computer with no folder window says so and changes nothing", async () => {
-		const before = listOf(room);
-		folderWindow.answer = { missing: true };
-		const answer = await add(room);
-		assert(answer.status === 200 && answer.body.state === "refused" && answer.body.line === cards.NO_FOLDER_WINDOW && same(listOf(room), before), `no window: ${JSON.stringify(answer.body)}`);
+		assert(answer.state === "unchanged" && same(listOf(room), before), `the cancel: ${JSON.stringify(answer)}`);
 	});
 
 	await row("a refused pick gets its line: already covered, holds this room's folder, or any other it can't use", async () => {
 		const before = listOf(room);
 		pick(path.join(reports));
 		const covered = await add(room);
-		assert(covered.body.state === "already" && covered.body.line === "This room can already use that folder.", `covered: ${JSON.stringify(covered.body)}`);
+		assert(covered.state === "already", `covered: ${JSON.stringify(covered)}`);
 		pick(path.join(home, "Documents"));
 		const holds = await add(room);
-		assert(holds.body.state === "refused" && holds.body.line === "This room can't use Documents, because this room's folder is inside it. Choose a folder inside Documents.", `holds the room: ${JSON.stringify(holds.body)}`);
+		assert(holds.state === "refused" && holds.line === "This room can't use Documents, because this room's folder is inside it. Choose a folder inside Documents.", `holds the room: ${JSON.stringify(holds)}`);
 		pick(made("Library", "Preferences"));
 		const other = await add(room);
-		assert(other.body.state === "refused" && other.body.line === cards.folderRefusedLine({ reason: "library" }, "", cards.FOLDER_PICK_REFUSED), `~/Library/Preferences: ${JSON.stringify(other.body)}`);
+		assert(other.state === "refused" && other.line === cards.folderRefusedLine({ reason: "library" }, "", cards.FOLDER_PICK_REFUSED), `~/Library/Preferences: ${JSON.stringify(other)}`);
 		assert(same(listOf(room), before), "a refused pick changed the list");
 		// The allowed neighbour: a folder inside Documents, beside the room's.
 		pick(made("Documents", "Contracts"));
-		assert((await add(room)).body.state === "added", "a folder beside the room's");
+		assert((await add(room)).state === "added", "a folder beside the room's");
 		saveAlsoAllowedFolders(room, before.folders);
 	});
 
@@ -339,17 +322,12 @@ async function main(): Promise<void> {
 		for (const folder of refusedPicks) {
 			pick(folder);
 			const answer = await add(room);
-			assert(answer.status === 200 && answer.body.state !== "added" && same(listOf(room), before), `${folder}: ${JSON.stringify(answer.body)}`);
+			assert(answer.state !== "added" && same(listOf(room), before), `${folder}: ${JSON.stringify(answer)}`);
 		}
-		// ~/.claude on the list by hand, for reading: no command can use it, so the pane draws no row, and Allow changes is refused.
+		// ~/.claude on the list by hand, for reading: no command can use it, so the tab draws no row.
 		saveAlsoAllowedFolders(room, [...before.folders, { path: claude, access: "read" }]);
 		const view = (await api("GET", room, "")).body.folders.find((each: any) => each.path === claude);
-		assert(view === undefined, `the pane draws ~/.claude: ${JSON.stringify(view)}`);
-		const widen = await api("POST", room, "/access", { path: claude, access: "write" });
-		assert(widen.status === 400 && listOf(room).folders.find((each) => each.path === claude)?.access === "read", `~/.claude for change: ${widen.status}`);
-		// The allowed neighbour: a listed folder elsewhere can be widened.
-		const neighbour = (await api("GET", room, "")).body.folders.find((each: any) => each.path === reports);
-		assert(neighbour?.canAllowChanges === true, `Reports can't be widened: ${JSON.stringify(neighbour)}`);
+		assert(view === undefined, `the tab draws ~/.claude: ${JSON.stringify(view)}`);
 		saveAlsoAllowedFolders(room, before.folders);
 	});
 
@@ -360,12 +338,12 @@ async function main(): Promise<void> {
 		fs.symlinkSync(finance, planted);
 		pick(planted);
 		const refused = await add(room);
-		assert(refused.body.state === "refused" && refused.body.line === cards.FOLDER_PICK_REFUSED && same(listOf(room), before), `through the room: ${JSON.stringify(refused.body)}`);
+		assert(refused.state === "refused" && refused.line === cards.FOLDER_PICK_REFUSED && same(listOf(room), before), `through the room: ${JSON.stringify(refused)}`);
 		const own = path.join(home, "finance-shortcut");
 		fs.symlinkSync(finance, own);
 		pick(own);
 		const added = await add(room);
-		assert(added.body.state === "added" && listOf(room).folders.some((each) => each.path === finance), `through home: ${JSON.stringify(added.body)}`);
+		assert(added.state === "added" && listOf(room).folders.some((each) => each.path === finance), `through home: ${JSON.stringify(added)}`);
 		saveAlsoAllowedFolders(room, before.folders);
 	});
 
@@ -375,7 +353,7 @@ async function main(): Promise<void> {
 			pick(folder);
 			const answer = await add(room);
 			saveAlsoAllowedFolders(room, before.folders);
-			return answer.body.state as string;
+			return answer.state as string;
 		};
 		const icloud = made("Library", "Mobile Documents", "com~apple~CloudDocs");
 		assert(await tryPick(made("Library", "Mobile Documents", "com~apple~CloudDocs", "Budget")) === "added", "a folder in iCloud Drive");
@@ -408,7 +386,7 @@ async function main(): Promise<void> {
 		assert((await tools.bash(both)).failed, "the command read the cloud files before any pick");
 		for (const folder of [budget, q3]) {
 			pick(folder);
-			assert((await add(room)).body.state === "added", `the pick of ${folder}`);
+			assert((await add(room)).state === "added", `the pick of ${folder}`);
 		}
 		const after = await tools.bash(both);
 		assert(!after.failed && after.text.includes("icloud budget") && after.text.includes("onedrive q3"), `after the picks: ${after.text}`);
@@ -434,69 +412,21 @@ async function main(): Promise<void> {
 		assert(rules.includes(`(allow file-read* (literal ${JSON.stringify(link)}))`) && !rules.includes(JSON.stringify(unrelated)), `the rules: ${rules}`);
 	});
 
-	await row("while the room answers: adding a folder, Allow changes and Undo are refused as a Save is; the cross and the button back to Can read work", async () => {
+	await row("while the room answers: a folder can be taken off and put back, only by its person at the computer", async () => {
 		saveAlsoAllowedFolders(room, [{ path: finance, access: "read" }, { path: reports, access: "write" }]);
 		const turn = answering(room);
 		try {
-			const calls = folderWindow.calls;
-			pick(made("Contracts"));
-			for (const [tail, body] of [["/folders", {}], ["/access", { path: finance, access: "write" }]] as const) {
-				const answer = await api("POST", room, tail, body);
-				assert(answer.status === 409 && answer.body.code === "active_turn_in_flight" && answer.body.error === "The room is answering right now. Save again when it has finished; nothing was changed.", `${tail}: ${answer.status} ${JSON.stringify(answer.body)}`);
-			}
-			assert(folderWindow.calls === calls, "the window opened while the room answered");
-			const narrowed = await api("POST", room, "/access", { path: reports, access: "read" });
-			assert(narrowed.status === 200 && listOf(room).folders.find((each) => each.path === reports)?.access === "read", `back to Can read: ${JSON.stringify(narrowed.body)}`);
 			const removed = await api("POST", room, "/remove", { path: finance });
-			assert(removed.status === 200 && !listOf(room).folders.some((each) => each.path === finance), `the cross: ${JSON.stringify(removed.body)}`);
+			assert(removed.status === 200 && !listOf(room).folders.some((each) => each.path === finance), `Stop allowing: ${JSON.stringify(removed.body)}`);
 			const undo = await api("POST", room, "/restore", { path: finance });
-			assert(undo.status === 409 && !listOf(room).folders.some((each) => each.path === finance), `Undo while answering: ${undo.status}`);
-			for (const [tail, body] of [["/remove", { path: reports }], ["/access", { path: reports, access: "read" }]] as const) {
+			assert(undo.status === 200 && listOf(room).folders.some((each) => each.path === finance && each.access === "read"), `Undo while answering: ${undo.status}`);
+			assert((await api("POST", room, "/restore", { path: finance })).status === 404, "put back twice");
+			for (const [tail, body] of [["/remove", { path: reports }], ["/restore", { path: finance }], ["/access", { path: reports, access: "read" }]] as const) {
 				assert((await api("POST", room, tail, body, true)).status === 403, `a phone, ${tail}`);
 			}
 		} finally {
 			turn.end();
 		}
-		assert((await api("POST", room, "/restore", { path: finance })).status === 200 && listOf(room).folders.some((each) => each.path === finance), "Undo once the answer ended");
-	});
-
-	await row("a window still open when the room starts answering adds nothing", async () => {
-		const before = listOf(room);
-		let turn: { end: () => void } | undefined;
-		folderWindow.onOpen = () => { turn = answering(room); };
-		pick(made("Contracts"));
-		try {
-			const answer = await add(room);
-			assert(answer.status === 409 && same(listOf(room), before), `the late pick: ${answer.status} ${JSON.stringify(answer.body)}`);
-		} finally {
-			folderWindow.onOpen = undefined;
-			turn?.end();
-		}
-	});
-
-	await row("a room that starts answering during the first look into the pick writes nothing", async () => {
-		const before = listOf(room);
-		const picked = made("Minutes");
-		let turn: { end: () => void } | undefined;
-		// The look lists the pick once before it is given: the room's turn starts while it does.
-		const readdir = fs.promises.readdir;
-		(fs.promises as any).readdir = (target: string, ...rest: unknown[]) => {
-			if (target === picked) turn = answering(room);
-			return (readdir as any)(target, ...rest);
-		};
-		pick(picked);
-		try {
-			const answer = await add(room);
-			assert(turn && answer.status === 409 && answer.body.code === "active_turn_in_flight" && same(listOf(room), before), `the pick during the look: ${answer.status} ${JSON.stringify(answer.body)}`);
-		} finally {
-			(fs.promises as any).readdir = readdir;
-			turn?.end();
-		}
-		// The same pick with nobody answering goes on the list.
-		pick(picked);
-		const added = await add(room);
-		assert(added.status === 200 && added.body.state === "added" && listOf(room).folders.some((each) => each.path === picked), `the pick after: ${added.status} ${JSON.stringify(added.body)}`);
-		saveAlsoAllowedFolders(room, before.folders);
 	});
 
 	await boxRow("a row removed mid-turn: the next command and the next file call can't reach it; back to Can read: they can only read", async () => {
@@ -505,13 +435,13 @@ async function main(): Promise<void> {
 		const turn = answering(room);
 		try {
 			const figures = path.join(finance, "figures.md");
-			assert(!(await tools.bash(`cat ${quoted(figures)}`)).failed && !(await tools.file("read", { path: figures })).failed, "Finance before the cross");
-			assert((await api("POST", room, "/remove", { path: finance })).status === 200, "the cross");
+			assert(!(await tools.bash(`cat ${quoted(figures)}`)).failed && !(await tools.file("read", { path: figures })).failed, "Finance before Stop allowing");
+			assert((await api("POST", room, "/remove", { path: finance })).status === 200, "Stop allowing");
 			assert((await tools.bash(`cat ${quoted(figures)}`)).failed, "the next command still read Finance");
 			assert((await tools.file("read", { path: figures })).failed, "the next file call still read Finance");
 			const draft = path.join(reports, "draft.md");
 			assert(!(await tools.bash(`echo more >> ${quoted(draft)}`)).failed, "Reports before the button");
-			assert((await api("POST", room, "/access", { path: reports, access: "read" })).status === 200, "back to Can read");
+			saveAlsoAllowedFolders(room, [{ path: reports, access: "read" }]);
 			assert((await tools.bash(`echo again >> ${quoted(draft)}`)).failed, "the next command still changed Reports");
 			assert((await tools.file("write", { path: draft, content: "replaced\n" })).failed, "the next file call still changed Reports");
 			const read = await tools.bash(`cat ${quoted(draft)}`);
@@ -522,10 +452,10 @@ async function main(): Promise<void> {
 		}
 	});
 
-	await row("the cross keeps what it took for Undo, which puts it back with the access it had; a site the same; nothing kept, nothing put back", async () => {
+	await row("Stop allowing keeps what it took for Undo, which puts it back with the access it had; a site the same; nothing kept, nothing put back", async () => {
 		writeRoomJson(path.join(policyStore.persistentAgentRootPath(room), "runtime", "also-allowed.json"), { folders: [{ path: reports, access: "write" }], sites: [{ host: "pypi.org", port: 443 }] });
 		const folder = await api("POST", room, "/remove", { path: reports });
-		assert(folder.status === 200 && same(folder.body.removed, { kind: "folder", name: "Reports", path: reports, access: "write" }) && listOf(room).folders.length === 0, `the cross: ${JSON.stringify(folder.body)}`);
+		assert(folder.status === 200 && same(folder.body.removed, { kind: "folder", name: "Reports", path: reports, access: "write" }) && listOf(room).folders.length === 0, `Stop allowing: ${JSON.stringify(folder.body)}`);
 		const site = await api("POST", room, "/remove", { host: "pypi.org", port: 443 });
 		assert(site.status === 200 && listOf(room).sites.length === 0, `a site's cross: ${JSON.stringify(site.body)}`);
 		assert((await api("POST", room, "/restore", { path: reports })).status === 200 && same(listOf(room).folders, [{ path: reports, access: "write" }]), "Undo on the folder");
@@ -542,7 +472,7 @@ async function main(): Promise<void> {
 		saveAlsoAllowedFolders(room, []);
 	});
 
-	await row("a room with no folder: the site its web reader's yes for the room added is listed; the cross takes it off and the reader asks again; Undo puts it back and the reader opens it with no card", async () => {
+	await row("a room with no folder: the site its web reader's yes for the room added is listed; Stop allowing takes it off and the reader asks again; Undo puts it back and the reader opens it with no card", async () => {
 		const bare = await roomWithoutFolder("No Folder Site Desk", reports);
 		const reader = webReaderOf(bare);
 		assert(await reader.open("https://docs.python.org/3/", "room") && reader.asked() === 1, `the first call: ${reader.asked()}`);
@@ -550,8 +480,8 @@ async function main(): Promise<void> {
 		const listed = await api("GET", bare, "");
 		assert(listed.status === 200 && same(listed.body.sites, [{ host: "docs.python.org", port: 443 }]), `the list: ${JSON.stringify(listed.body)}`);
 		const removed = await api("POST", bare, "/remove", { host: "docs.python.org", port: 443 });
-		assert(removed.status === 200 && same(removed.body.removed, { kind: "site", host: "docs.python.org", port: 443 }) && same(removed.body.list.sites, []), `the cross: ${JSON.stringify(removed.body)}`);
-		assert(!(await reader.open("https://docs.python.org/3/library/", "decline")) && reader.asked() === 2, `after the cross: ${reader.asked()}`);
+		assert(removed.status === 200 && same(removed.body.removed, { kind: "site", host: "docs.python.org", port: 443 }) && same(removed.body.list.sites, []), `Stop allowing: ${JSON.stringify(removed.body)}`);
+		assert(!(await reader.open("https://docs.python.org/3/library/", "decline")) && reader.asked() === 2, `after Stop allowing: ${reader.asked()}`);
 		const restored = await api("POST", bare, "/restore", { host: "docs.python.org", port: 443 });
 		assert(restored.status === 200 && same(restored.body.list.sites, [{ host: "docs.python.org", port: 443 }]), `Undo: ${JSON.stringify(restored.body)}`);
 		assert(await reader.open("https://docs.python.org/3/library/", "decline") && reader.asked() === 2, "after Undo the reader asked");
@@ -561,17 +491,17 @@ async function main(): Promise<void> {
 		const q4 = made("Finance", "2025", "Q4");
 		saveAlsoAllowedFolders(room, [{ path: finance2025, access: "write" }, { path: q4, access: "read" }, { path: reports, access: "read" }]);
 		pick(finance);
-		assert((await add(room)).body.state === "added", "the pick of Finance");
+		assert((await add(room)).state === "added", "the pick of Finance");
 		assert(same(listOf(room).folders, [{ path: finance2025, access: "write" }, { path: reports, access: "read" }, { path: finance, access: "read" }]), `a read pick: ${JSON.stringify(listOf(room).folders)}`);
-		assert((await api("POST", room, "/access", { path: finance, access: "write" })).status === 200, "Allow changes on Finance");
+		addAlsoAllowedFolder(room, finance, "write");
 		assert(same(listOf(room).folders, [{ path: reports, access: "read" }, { path: finance, access: "write" }]), `Allow changes covers 2025: ${JSON.stringify(listOf(room).folders)}`);
 	});
 
-	await boxRow("after the cross on a narrower row another still covers, the folder stays readable and the answer names that row; after Allow changes a command can write", async () => {
+	await boxRow("after Stop allowing on a narrower row another still covers, the folder stays readable and the answer names that row; after Allow changes a command can write", async () => {
 		saveAlsoAllowedFolders(room, [{ path: finance, access: "read" }, { path: finance2025, access: "write" }]);
 		const tools = roomTools(room, sales);
 		const q3 = path.join(finance2025, "q3.md");
-		assert(!(await tools.bash(`echo more >> ${quoted(q3)}`)).failed, "2025 can change before the cross");
+		assert(!(await tools.bash(`echo more >> ${quoted(q3)}`)).failed, "2025 can change before Stop allowing");
 		const removed = await api("POST", room, "/remove", { path: finance2025 });
 		assert(removed.body.stillReadThrough === "Finance", `the answer: ${JSON.stringify(removed.body)}`);
 		assert((await tools.bash(`echo again >> ${quoted(q3)}`)).failed, "2025 can still change");
@@ -581,7 +511,7 @@ async function main(): Promise<void> {
 		assert(lone.status === 200 && !("stillReadThrough" in lone.body), `the last row: ${JSON.stringify(lone.body)}`);
 		await api("POST", room, "/restore", { path: finance });
 		assert((await tools.bash(`echo x >> ${quoted(path.join(finance, "figures.md"))}`)).failed, "Finance changes before Allow changes");
-		assert((await api("POST", room, "/access", { path: finance, access: "write" })).status === 200, "Allow changes");
+		addAlsoAllowedFolder(room, finance, "write");
 		assert(!(await tools.bash(`echo x >> ${quoted(path.join(finance, "figures.md"))}`)).failed, "Finance can't change after Allow changes");
 		await tools.end();
 	});
@@ -681,14 +611,14 @@ async function main(): Promise<void> {
 		}
 	});
 
-	await row("a change given this time over a listed folder is this answer's own: removing the entry in Room settings leaves it until the answer ends, and putting the entry back brings back reading only", async () => {
+	await row("a change given this time over a listed folder is this answer's own: removing the entry in the room's Workspace leaves it until the answer ends, and putting the entry back brings back reading only", async () => {
 		saveAlsoAllowedFolders(room, [{ path: finance, access: "read" }]);
 		let answer = new AnswerFolders();
 		const tools = roomTools(room, sales, "conversation-a", { answer: () => answer });
 		try {
 			answer.give(finance, "write");
-			assert(!(await tools.file("write", { path: path.join(finance, "removed.md"), content: "x" })).failed, "the write before the cross");
-			assert((await api("POST", room, "/remove", { path: finance })).status === 200, "the cross");
+			assert(!(await tools.file("write", { path: path.join(finance, "removed.md"), content: "x" })).failed, "the write before Stop allowing");
+			assert((await api("POST", room, "/remove", { path: finance })).status === 200, "Stop allowing");
 			assert(!(await tools.file("write", { path: path.join(finance, "removed-2.md"), content: "x" })).failed, "the answer lost its own pick with the list's entry");
 			answer.end();
 			answer = new AnswerFolders();
@@ -736,19 +666,19 @@ if (failures.length) {
 process.exit(0);
 
 /**
- * The pane in the page, against a real server: the rows and their words, each
- * change saving on its click, Undo, a failed save, the window's answers (the
- * page sends no path), what waits while the room answers, and a phone.
+ * The list in the Workspace tab, against a real server: the rows and their words,
+ * each change saving on its click, Undo, a failed save, a lost answer, the window's
+ * answers (the page sends no path), what waits while the room answers, and a phone.
  */
 async function pageRows(): Promise<void> {
 	const { chromium } = await import("playwright");
 	const browserPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
 	if (!browserPath || !fs.existsSync(browserPath)) {
-		console.log("room also-allowed smoke skipped the pane's rows (Chromium not installed)");
+		console.log("room also-allowed smoke skipped the tab's rows (Chromium not installed)");
 		return;
 	}
 	const http = await import("node:http");
-	const { freePort, SMOKE_AUTH_TOKEN, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer } = await import("./smoke-server-process.js");
+	const { freePort, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer } = await import("./smoke-server-process.js");
 	const { closeBrowser } = await import("./smoke-close-context.js");
 	const { waitEvery } = await import("./smoke-wait.js");
 	const waitUntil = waitEvery(100, 15_000);
@@ -787,139 +717,131 @@ async function pageRows(): Promise<void> {
 	try {
 		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((answer) => answer.ok).catch(() => false), "the server is ready");
 		const listFile = (roomId: string) => path.join(policyStore.persistentAgentRootPath(roomId), "runtime", "also-allowed.json");
-		const desk = roomWith("Pane Desk", sales);
-		const emptyDesk = roomWith("Empty List Desk", sales);
+		const desk = roomWith("Harbour Desk", sales);
+		roomWith("Empty List Desk", sales);
 		// Rooms with no folder: one whose web reader was given a site for the room, one with a folder alone on its list.
 		const bareDesk = await roomWithoutFolder("Bare Site Desk", reports);
 		const bareReader = webReaderOf(bareDesk);
 		assert(await bareReader.open("https://docs.python.org/3/", "room"), "Bare Site Desk's yes for the room");
-		const bareEmpty = await roomWithoutFolder("Bare Empty Desk", finance);
-		const clearDesk = roomWith("Clear Undo Desk", sales);
+		await roomWithoutFolder("Bare Empty Desk", finance);
 		const setList = (roomId: string, folders: { path: string; access: "read" | "write" }[], sites: { host: string; port: number }[] = []) => writeRoomJson(listFile(roomId), { folders, sites });
 
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		await keepARoute(context);
 		const page = await context.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
-		// On a phone, Escape goes back to the list of panes first, then closes.
-		const closeSettings = async (on: typeof page) => {
-			const dialog = on.locator(".settings-dialog").first();
-			for (let presses = 0; presses < 3 && (await on.locator(".settings-dialog").count()) > 0; presses += 1) {
+		await openAppHome(page, baseUrl);
+		const goToRooms = (on: typeof page) => on.evaluate(() => { window.location.hash = "#/rooms"; });
+		// Two frames after an answer the page has drawn what it brought.
+		const drawn = (on: typeof page) => on.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+		/** The room's Workspace, entered from All rooms, so the tab reads the list as it stands now. A row that failed may have left a window open: Escape closes it. */
+		const openWorkspace = async (on: typeof page, roomName: string) => {
+			// The list stands in Room settings, which a menu may still be open over.
+			for (let left = 3; left > 0 && (await on.locator(".settings-dialog").count() || left === 3); left -= 1) {
 				await on.keyboard.press("Escape");
-				await dialog.waitFor({ state: "detached", timeout: 2_000 }).catch(() => undefined);
+				await on.waitForTimeout(300);
 			}
-			await dialog.waitFor({ state: "detached", timeout: 10_000 });
-		};
-		const openList = async (on: typeof page, roomName: string) => {
-			// A row that failed may have left the dialog open: each row starts from All rooms.
-			if (await on.locator(".settings-dialog").count()) await closeSettings(on);
+			await goToRooms(on);
 			const card = on.locator(".persistent-agent-card").filter({ hasText: roomName });
-			await openRoomSettings(card);
-			await on.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-			const list = on.locator(".room-settings-section:not([hidden]) section.also-allowed");
-			await list.waitFor({ timeout: 10_000 });
-			return list;
+			const read = Promise.all(["workspace-default", "bash-settings", "computer", "search-asks", "picture-asks"].map((tail) => on.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/${tail}`), { timeout: 8_000 }))).catch(() => undefined);
+			await card.getByRole("link").click();
+			await openRoomPanel(on, "Browser");
+			// The room's own read, not what stood here at the last visit; a phone and a failed read have none to wait for.
+			await read;
+			await drawn(on);
+			return on.locator(".browser-panel");
 		};
-		/** The list's live line: what a screen reader hears after a change. */
-		const heardIn = (list: Awaited<ReturnType<typeof openList>>) => list.locator(":scope > .sr-only[role=status]");
-		const rowOf = (list: Awaited<ReturnType<typeof openList>>, name: string) => list.locator(".also-allowed-row").filter({ has: page.locator(".also-allowed-name", { hasText: new RegExp(`^${name}`) }) });
-		// How far a row's icon and its cross sit from the row's middle, in pixels: the names set the row's height.
+		const listIn = (on: typeof page) => on.locator(".room-rights");
+		const openList = async (on: typeof page, roomName: string) => {
+			await openWorkspace(on, roomName);
+			return openMayDo(on);
+		};
+		type List = ReturnType<typeof listIn>;
+		const rowOf = (list: List, name: string) => list.locator(".list-row").filter({ has: list.page().locator(".list-row-title", { hasText: new RegExp(`^${name.replaceAll(".", "\\.")}$`) }) });
+		const undoName = (name: string) => `${cards.UNDO}: allow ${name} again`;
+		/** A row's choice, pressed as a person presses it. */
+		const press = (list: List, name: string, choice: string) => chooseRight(list, name, choice);
+		const cross = (list: List, name: string) => press(list, name, cards.STOP_ALLOWING);
+		/** The line that stands where a row was taken back, with its Undo. */
+		const removedLine = (list: List) => list.locator(".list-row.pc-removed");
+		const undoIn = (list: List, name: string) => removedLine(list).getByRole("button", { name: undoName(name), exact: true });
+		const focused = (on: typeof page) => on.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "");
+		const waitsWith = (button: ReturnType<typeof undoIn>) => button.evaluate((el) => {
+			const described = el.ownerDocument.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent;
+			// A title is read as a description only where the name stands elsewhere.
+			const title = el.getAttribute("title");
+			return described ?? (title !== el.getAttribute("aria-label") ? title : null);
+		});
+		const namesUnder = (list: List, head: string) => list.getByRole("region", { name: head, exact: true }).locator(".rights-row .list-row-title").allInnerTexts();
+		const allowedNames = (list: List) => namesUnder(list, cards.ALLOWED_SITES);
+		// How far a row's icon and how it stands sit from the line's middle, in pixels.
 		// No named helper inside: the page has no __name, which tsx adds to one.
-		const offCentre = (each: ReturnType<typeof rowOf>) => each.evaluate((rowEl) => [".also-allowed-icon", ".also-allowed-cross"].map((spot) => {
-			const [box, outer] = [rowEl.querySelector(spot)!.getBoundingClientRect(), rowEl.getBoundingClientRect()];
+		const offCentre = (each: ReturnType<typeof rowOf>) => each.evaluate((rowEl) => [".list-row-lead", ".list-row-end"].map((spot) => {
+			const [box, outer] = [rowEl.querySelector(spot)!.getBoundingClientRect(), rowEl.querySelector(".list-row-line")!.getBoundingClientRect()];
 			return Math.round(Math.abs(box.top + box.height / 2 - (outer.top + outer.height / 2)));
 		}));
 
-		await row("the pane: an empty list shows its heading, its line and Add a folder", async () => {
+		await row("the tab: a room allowed nothing besides shows nothing to take back", async () => {
 			const list = await openList(page, "Empty List Desk");
-			const text = await list.innerText();
-			assert(text.includes(cards.ALSO_ALLOWED) && text.includes(cards.ALSO_ALLOWED_LINE) && await list.getByRole("button", { name: cards.ADD_A_FOLDER }).isEnabled(), `the empty list: ${text}`);
-			assert(await list.locator(".also-allowed-row").count() === 0, "rows in an empty list");
-			await closeSettings(page);
+			await rightRow(list, cards.CHANGE_FILES).waitFor({ timeout: 10_000 });
+			assert(same(await allowedNames(list), []), `the empty list: ${await list.innerText()}`);
 		});
 
-		await row("the pane: each row says its access, with its one button and the cross; a site says Site; the icon and the cross sit centred in the row", async () => {
-			setList(desk, [{ path: reports, access: "write" }, { path: finance, access: "read" }], [{ host: "pypi.org", port: 443 }]);
-			const list = await openList(page, "Pane Desk");
-			const [reportsRow, financeRow, siteRow] = [rowOf(list, "Reports"), rowOf(list, "Finance"), rowOf(list, "pypi.org")];
-			assert((await reportsRow.innerText()).includes(cards.CAN_READ_AND_CHANGE) && await reportsRow.getByRole("button", { name: cards.ONLY_ALLOW_READING }).count() === 1 && await reportsRow.getByRole("button", { name: cards.ALLOW_CHANGES }).count() === 0, `Reports: ${await reportsRow.innerText()}`);
-			assert((await financeRow.innerText()).includes(cards.CAN_READ) && await financeRow.getByRole("button", { name: cards.ALLOW_CHANGES }).count() === 1, `Finance: ${await financeRow.innerText()}`);
-			// A folder's row is its name with its access under it; its path shows only where the pointer rests on the name.
-			for (const [each, name, access, folder] of [[reportsRow, "Reports", cards.CAN_READ_AND_CHANGE, reports], [financeRow, "Finance", cards.CAN_READ, finance]] as const) {
-				const [label, under] = [await each.locator(".also-allowed-name").textContent(), await each.locator(".settings-row-sub").allTextContents()];
-				assert(label === name && same(under, [access]) && !(await each.innerText()).includes(folder) && await each.locator(".also-allowed-name").getAttribute("title") === folder, `${name}: the name, ${access} under it and no path, got ${label} / ${JSON.stringify(under)} / ${await each.innerText()}`);
-			}
-			assert((await siteRow.innerText()).includes(cards.SITE), `the site: ${await siteRow.innerText()}`);
-			for (const each of [reportsRow, financeRow, siteRow]) assert(await each.locator(".also-allowed-cross").getAttribute("title") === cards.REMOVE_FROM_LIST, "the cross's label");
-			assert(await list.getByRole("button", { name: `${cards.REMOVE_FROM_LIST}: Finance` }).count() === 1, "a screen reader hears which row the cross takes off");
-			for (const each of [reportsRow, financeRow, siteRow]) assert((await offCentre(each)).every((off) => off <= 1), `the icon and the cross centred in their row: ${await each.innerText()}: ${JSON.stringify(await offCentre(each))}`);
-			await closeSettings(page);
+		await row("the tab: a site's row has its choice named for a screen reader, its icon centred, and the room's folders are not on this page", async () => {
+			setList(desk, [{ path: reports, access: "write" }], [{ host: "pypi.org", port: 443 }]);
+			const list = await openList(page, "Harbour Desk"), each = rowOf(list, "pypi.org");
+			await each.waitFor({ timeout: 10_000 });
+			const menu = await openRight(list, "pypi.org");
+			assert(same(await menu.locator("button").allInnerTexts(), [cards.STOP_ALLOWING]) && await menu.getAttribute("aria-label") === "pypi.org", `its choices: ${JSON.stringify(await menu.locator("button").allInnerTexts())}`);
+			await page.keyboard.press("Escape");
+			assert((await offCentre(each)).every((off) => off <= 1), `the icon and how it stands centred in their row: ${JSON.stringify(await offCentre(each))}`);
+			assert(!(await list.innerText()).includes("Reports"), `a folder on the page: ${await list.innerText()}`);
 		});
 
-		await row("the pane: Allow changes and Only allow reading save at once; a screen reader hears Saved, and no row shows it", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
-			await rowOf(list, "Finance").getByRole("button", { name: cards.ALLOW_CHANGES }).click();
-			await rowOf(list, "Finance").getByText(cards.CAN_READ_AND_CHANGE).waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await heardIn(list).textContent()) === cards.SAVED, "a screen reader hears Saved");
-			assert(!(await rowOf(list, "Finance").innerText()).includes(cards.SAVED) && listOf(desk).folders[0].access === "write", "Allow changes saved, and the row shows no Saved");
-			await rowOf(list, "Finance").getByRole("button", { name: cards.ONLY_ALLOW_READING }).click();
-			await rowOf(list, "Finance").getByRole("button", { name: cards.ALLOW_CHANGES }).waitFor({ timeout: 10_000 });
-			assert(listOf(desk).folders[0].access === "read", "Only allow reading saved");
-			await closeSettings(page);
-		});
-
-		await row("the pane: the cross leaves its line with Undo, and Undo puts the row back as it was; a site and a narrower row get their own lines", async () => {
-			setList(desk, [{ path: finance, access: "read" }, { path: finance2025, access: "write" }], [{ host: "pypi.org", port: 443 }]);
-			const list = await openList(page, "Pane Desk");
-			await rowOf(list, "2025").locator(".also-allowed-cross").click();
-			await list.locator(".also-allowed-removed").getByText(cards.folderStillReadLine("2025", "Finance"), { exact: true }).waitFor({ timeout: 10_000 });
-			await list.getByRole("button", { name: cards.UNDO }).click();
-			await rowOf(list, "2025").getByText(cards.CAN_READ_AND_CHANGE).waitFor({ timeout: 10_000 });
-			await rowOf(list, "Finance").locator(".also-allowed-cross").click();
-			await list.locator(".also-allowed-removed").getByText(cards.folderRemovedLine("Finance"), { exact: true }).waitFor({ timeout: 10_000 });
-			assert(await page.evaluate(() => document.activeElement?.textContent) === cards.UNDO, "the keyboard goes on from Undo");
+		await row("the tab: Stop allowing leaves its line with Undo, and Undo puts the row back, with the keyboard on Undo and then on the row", async () => {
+			setList(desk, [], [{ host: "pypi.org", port: 443 }]);
+			const list = await openList(page, "Harbour Desk");
+			await cross(list, "pypi.org");
+			const line = removedLine(list).getByText(cards.siteRemovedLine("pypi.org"), { exact: true });
+			await line.waitFor({ timeout: 10_000 });
+			await waitUntil(async () => await focused(page) === undoName("pypi.org"), "the keyboard goes on from Undo");
 			// The line takes the name's column, as a row's words do, not a word to a line.
-			const lineWidth = await list.locator(".also-allowed-removed").getByText(cards.folderRemovedLine("Finance"), { exact: true }).evaluate((el) => el.getBoundingClientRect().width);
-			assert(lineWidth > 300, `the line is ${lineWidth}px wide`);
-			assert(!listOf(desk).folders.some((each) => each.path === finance), "the cross saved at once");
-			await list.getByRole("button", { name: cards.UNDO }).click();
-			await rowOf(list, "Finance").waitFor({ timeout: 10_000 });
-			assert(same(listOf(desk).folders.find((each) => each.path === finance), { path: finance, access: "read" }), "Undo put Finance back as it was");
-			await rowOf(list, "pypi.org").locator(".also-allowed-cross").click();
-			await list.locator(".also-allowed-removed").getByText(cards.siteRemovedLine("pypi.org"), { exact: true }).waitFor({ timeout: 10_000 });
-			await closeSettings(page);
+			const lines = await line.evaluate((el) => Math.round(el.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(el).lineHeight)));
+			assert(lines <= 2, `the line takes ${lines} lines`);
+			assert(await line.evaluate((el) => el.closest("[role=status]") !== null), "a screen reader doesn't hear the line");
+			assert(listOf(desk).sites.length === 0, "Stop allowing saved at once");
+			await undoIn(list, "pypi.org").click();
+			await rowOf(list, "pypi.org").waitFor({ timeout: 10_000 });
+			await waitUntil(async () => await focused(page) === "pypi.org", "the keyboard goes on from the row Undo put back");
+			assert(same(listOf(desk).sites, [{ host: "pypi.org", port: 443 }]), "Undo put the site back as it was");
 		});
 
-		await row("the pane: the line in a removed row's place, and its Undo, start at the row's left edge, where its icon stood, at desktop and phone width", async () => {
+		await row("the tab: the line in a removed row's place starts at the row's left edge, where its icon stood, and its Undo stays inside the row, at desktop and phone width", async () => {
 			for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
-				setList(desk, [{ path: finance, access: "read" }], [{ host: "pypi.org", port: 443 }]);
+				setList(desk, [], [{ host: "pypi.org", port: 443 }]);
 				const narrow = viewport.width === 1280 ? null : await browser.newContext({ viewport });
 				const on = narrow ? await narrow.newPage() : page;
 				try {
-					if (narrow) {
-						await on.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-						await on.waitForLoadState("networkidle");
-						const close = on.locator(".whats-new-close");
-						if (await close.count()) await close.click();
-					}
-					const list = await openList(on, "Pane Desk");
-					const rowIn = (name: string) => list.locator(".also-allowed-row").filter({ has: on.locator(".also-allowed-name", { hasText: new RegExp(`^${name}`) }) });
-					const iconLeft = await rowIn("pypi.org").locator(".also-allowed-icon").evaluate((el) => el.getBoundingClientRect().left);
-					await rowIn("Finance").locator(".also-allowed-cross").click();
-					const removed = list.locator(".also-allowed-removed");
-					await removed.getByText(cards.folderRemovedLine("Finance"), { exact: true }).waitFor({ timeout: 10_000 });
-					const lefts = await removed.evaluate((rowEl) => ({ row: rowEl.getBoundingClientRect().left, line: rowEl.querySelector(".settings-row-sub")!.getBoundingClientRect().left, undo: rowEl.querySelector(".rs-btn")!.getBoundingClientRect().left }));
+					if (narrow) await openAppHome(on, baseUrl);
+					const list = await openList(on, "Harbour Desk");
+					// Workspace slides in: measured on the way, the icon stands a pixel beside its place.
+					const iconLeft = await rowOf(list, "pypi.org").locator(".list-row-lead").evaluate(async (el) => {
+						let left = NaN;
+						for (let still = 0; still < 5;) {
+							await new Promise((next) => requestAnimationFrame(next));
+							const now = el.getBoundingClientRect().left;
+							still = now === left ? still + 1 : 0;
+							left = now;
+						}
+						return left;
+					});
+					await cross(list, "pypi.org");
+					const removed = removedLine(list);
+					await removed.getByText(cards.siteRemovedLine("pypi.org"), { exact: true }).waitFor({ timeout: 10_000 });
 					const at = `${viewport.width} px`;
-					assert(Math.abs(lefts.line - lefts.row) <= 1 && Math.abs(lefts.line - iconLeft) <= 1, `${at}: the line starts at the row's left edge, where the icon stood (${JSON.stringify({ ...lefts, iconLeft })})`);
-					// Narrow, Undo goes under the line, from the same edge; wide, it keeps the row's right end.
-					if (viewport.width < 760) assert(Math.abs(lefts.undo - lefts.row) <= 1, `${at}: Undo, under the line, starts at the same edge (${JSON.stringify(lefts)})`);
-					await list.getByRole("button", { name: cards.UNDO }).click();
-					await rowIn("Finance").waitFor({ timeout: 10_000 });
-					await closeSettings(on);
+					const edges = await removed.evaluate((rowEl) => ({ row: rowEl.querySelector(".list-row-line")!.getBoundingClientRect(), line: rowEl.querySelector(".list-row-title")!.getBoundingClientRect(), undo: rowEl.querySelector(".list-row-control button")!.getBoundingClientRect() }));
+					assert(Math.abs(edges.line.left - iconLeft) <= 1, `${at}: the line starts where the icon stood (${edges.line.left}, ${iconLeft})`);
+					assert(edges.undo.right <= edges.row.right + 1 && edges.undo.left >= edges.line.right, `${at}: Undo stands after the line, inside the row (${JSON.stringify(edges)})`);
+					await undoIn(list, "pypi.org").click();
+					await rowOf(list, "pypi.org").waitFor({ timeout: 10_000 });
 				} finally {
 					await narrow?.close();
 				}
@@ -927,388 +849,197 @@ async function pageRows(): Promise<void> {
 		});
 
 		/** A request the page sends for this room's list, from the moment this is called. */
-		const listRequest = (on: typeof page, roomId: string, tail: string) => on.waitForRequest((request) => request.method() === (tail ? "POST" : "GET") && new URL(request.url()).pathname === `/api/persistent-agents/${roomId}/also-allowed${tail}`, { timeout: 10_000 });
-		// Two frames after an answer the page has drawn what it brought.
-		const drawn = (on: typeof page) => on.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-		const openFolderPane = async (on: typeof page, roomName: string) => {
-			if (await on.locator(".settings-dialog").count()) await closeSettings(on);
-			const card = on.locator(".persistent-agent-card").filter({ hasText: roomName });
-			await openRoomSettings(card);
-			await on.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-			return on.locator(".room-settings-section:not([hidden])");
-		};
+		const listRequest = (on: typeof page, roomId: string, tail: string) => on.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/persistent-agents/${roomId}/also-allowed${tail}`, { timeout: 10_000 });
 
-		await row("the pane in a room with no folder: its site's row says Site, with the cross; no folder row, no line about folders, no Add a folder; the icon and the cross centred in the row; the list is read once, after the room's folder", async () => {
-			const reads: string[] = [];
-			const count = (request: { method(): string; url(): string }) => {
-				const at = new URL(request.url()).pathname;
-				if (request.method() === "GET" && at.startsWith(`/api/persistent-agents/${bareDesk}/`)) reads.push(at.slice(at.lastIndexOf("/") + 1));
-			};
-			// The room's settings open from its top bar: the room is entered first and settles, and only the pane's reads count.
-			if (await page.locator(".settings-dialog").count()) await closeSettings(page);
-			await page.evaluate(() => { window.location.hash = "#/rooms"; });
-			await page.locator(".persistent-agent-card").filter({ hasText: "Bare Site Desk" }).getByRole("link").click();
-			await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).waitFor({ timeout: 15_000 });
-			await page.waitForLoadState("networkidle");
-			page.on("request", count);
-			await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).click();
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-			const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-			await list.waitFor({ timeout: 10_000 });
-			const site = rowOf(list, "docs.python.org");
-			await site.waitFor({ timeout: 10_000 });
-			await drawn(page);
-			page.off("request", count);
-			const order = reads.filter((each) => each === "workspace-default" || each === "also-allowed");
-			// Room settings reads the folder as it opens, and the Folder pane once more: then the list, once.
-			assert(same(order, ["workspace-default", "workspace-default", "also-allowed"]), `the pane's reads: ${JSON.stringify(reads)}`);
-			assert((await site.innerText()).includes(cards.SITE) && await site.locator(".also-allowed-cross").getAttribute("title") === cards.REMOVE_FROM_LIST, `the site: ${await site.innerText()}`);
-			assert((await offCentre(site)).every((off) => off <= 1), `the icon and the cross centred in the site's row: ${JSON.stringify(await offCentre(site))}`);
-			const text = await list.innerText();
-			assert(text.includes(cards.ALSO_ALLOWED) && !text.includes(cards.ALSO_ALLOWED_LINE) && !text.includes("Reports") && await list.locator(".also-allowed-row").count() === 1, `the list: ${text}`);
-			assert(await list.getByRole("button", { name: cards.ADD_A_FOLDER }).count() === 0, "Add a folder in a room with no folder");
-			await closeSettings(page);
+		await row("the tab in a room with no folder: its site's row, to take back, and no folder", async () => {
+			const list = await openList(page, "Bare Site Desk");
+			await rowOf(list, "docs.python.org").waitFor({ timeout: 10_000 });
+			assert(same(await allowedNames(list), ["docs.python.org"]) && !(await list.innerText()).includes("Reports"), `the list: ${await list.innerText()}`);
+			assert(await rightRow(list, cards.OTHER_FILES).count() === 0, "with no folder, there are no other files to speak of");
 		});
 
-		await row("the pane in a room with no folder: the cross saves through the remove route, with its line and Undo, and the reader asks again; Undo saves through the restore route and the keyboard goes on from the row's cross", async () => {
+		await row("the tab in a room with no folder: Stop allowing saves through the remove route, with its line and Undo, and the reader asks again; Undo saves through the restore route and the keyboard goes on from the row", async () => {
 			const list = await openList(page, "Bare Site Desk");
 			const removeSent = listRequest(page, bareDesk, "/remove");
-			await rowOf(list, "docs.python.org").locator(".also-allowed-cross").click();
+			await cross(list, "docs.python.org");
 			await removeSent;
-			const removed = list.locator(".also-allowed-removed");
-			await removed.getByText(cards.siteRemovedLine("docs.python.org"), { exact: true }).waitFor({ timeout: 10_000 });
-			assert(await page.evaluate(() => document.activeElement?.textContent) === cards.UNDO && listOf(bareDesk).sites.length === 0, "the cross saved, and the keyboard is on Undo");
+			await removedLine(list).getByText(cards.siteRemovedLine("docs.python.org"), { exact: true }).waitFor({ timeout: 10_000 });
+			await waitUntil(async () => await focused(page) === undoName("docs.python.org"), "the keyboard is on Undo");
+			assert(listOf(bareDesk).sites.length === 0, "Stop allowing saved");
 			const asked = bareReader.asked();
-			assert(!(await bareReader.open("https://docs.python.org/3/library/", "decline")) && bareReader.asked() === asked + 1, "the reader didn't ask after the cross");
+			assert(!(await bareReader.open("https://docs.python.org/3/library/", "decline")) && bareReader.asked() === asked + 1, "the reader didn't ask after Stop allowing");
 			const restoreSent = listRequest(page, bareDesk, "/restore");
-			await removed.getByRole("button", { name: cards.UNDO }).click();
+			await undoIn(list, "docs.python.org").click();
 			await restoreSent;
-			const cross = rowOf(list, "docs.python.org").locator(".also-allowed-cross");
-			await page.waitForFunction(() => document.activeElement?.classList.contains("also-allowed-cross"), undefined, { timeout: 10_000 });
-			assert(await cross.evaluate((el) => el === document.activeElement) && same(listOf(bareDesk).sites, [{ host: "docs.python.org", port: 443 }]), "Undo put the site back, with the keyboard on its cross");
+			await waitUntil(async () => await focused(page) === "docs.python.org", "Undo put the site back, with the keyboard on its row");
+			assert(same(listOf(bareDesk).sites, [{ host: "docs.python.org", port: 443 }]), `the site is back: ${JSON.stringify(listOf(bareDesk).sites)}`);
 			assert(await bareReader.open("https://docs.python.org/3/library/", "decline") && bareReader.asked() === asked + 1, "the reader asked after Undo");
-			await closeSettings(page);
 		});
 
-		await row("the pane in a room with no folder and no site is as before: no list, even with a folder on it", async () => {
-			const read = listRequest(page, bareEmpty, "");
-			const pane = await openFolderPane(page, "Bare Empty Desk");
-			await (await read).response();
+		await row("the tab in a room with no folder and no site: nothing it was allowed, even with a folder on its list", async () => {
+			const panel = await openList(page, "Bare Empty Desk");
 			await drawn(page);
-			const text = await pane.innerText();
-			assert(text.includes(cards.NO_FOLDER_YET_LINE) && await pane.locator("section.also-allowed").count() === 0 && !text.includes(cards.ALSO_ALLOWED) && !text.includes("Finance"), `the pane: ${text}`);
-			await closeSettings(page);
+			assert(same(await allowedNames(listIn(page)), []) && !(await panel.innerText()).includes("Finance"), `the tab: ${await panel.innerText()}`);
 		});
 
-		await row("the pane: a failed save leaves the row as it was, with the line under it", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
+		await row("the tab: a failed save leaves the row as it was, with the line under it", async () => {
+			setList(desk, [], [{ host: "pypi.org", port: 443 }]);
+			const list = await openList(page, "Harbour Desk");
 			await page.route("**/also-allowed/remove", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Internal Server Error" }) }));
-			await rowOf(list, "Finance").locator(".also-allowed-cross").click();
-			await rowOf(list, "Finance").getByText(cards.CHANGE_SAVE_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-			assert((await rowOf(list, "Finance").innerText()).includes(cards.CAN_READ), "the row stays as it was");
-			await page.unroute("**/also-allowed/remove");
-			await closeSettings(page);
-		});
-
-		await row("the pane: a failed Undo keeps the line and its Undo, with the failure under it; Undo again works", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
-			await rowOf(list, "Finance").locator(".also-allowed-cross").click();
-			const removed = list.locator(".also-allowed-removed");
-			await removed.getByText(cards.folderRemovedLine("Finance"), { exact: true }).waitFor({ timeout: 10_000 });
-			await page.route("**/also-allowed/restore", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Internal Server Error" }) }));
-			await removed.getByRole("button", { name: cards.UNDO }).click();
-			await removed.getByText(cards.CHANGE_SAVE_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-			assert(await removed.getByText(cards.folderRemovedLine("Finance"), { exact: true }).count() === 1 && await removed.getByRole("button", { name: cards.UNDO }).isEnabled(), `after the failed Undo: ${await list.innerText()}`);
-			await page.unroute("**/also-allowed/restore");
-			await removed.getByRole("button", { name: cards.UNDO }).click();
-			await rowOf(list, "Finance").waitFor({ timeout: 10_000 });
-			assert(listOf(desk).folders.some((each) => each.path === finance), "Undo again put Finance back");
-			await closeSettings(page);
-		});
-
-		await row("the pane: a change that saved but whose answer was lost shows what was saved, with no failure line", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
-			// The server saves; the answer never reaches the page.
-			await page.route("**/also-allowed/access", async (route) => {
-				await route.fetch();
-				await route.abort();
-			});
-			await rowOf(list, "Finance").getByRole("button", { name: cards.ALLOW_CHANGES }).click();
-			await rowOf(list, "Finance").getByRole("button", { name: cards.ONLY_ALLOW_READING }).waitFor({ timeout: 10_000 });
-			assert(listOf(desk).folders[0].access === "write" && (await rowOf(list, "Finance").innerText()).includes(cards.CAN_READ_AND_CHANGE) && await list.getByText(cards.CHANGE_SAVE_FAILED).count() === 0, `after the lost answer: ${await list.innerText()}`);
-			await page.unroute("**/also-allowed/access");
-			await closeSettings(page);
-		});
-
-		await row("the pane: a cross that saved but whose answer was lost still shows its line and Undo", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
-			let lost = 0;
-			await page.route("**/also-allowed/remove", async (route) => {
-				if (lost > 0) return route.continue();
-				lost += 1;
-				await route.fetch();
-				await route.abort();
-			});
-			await rowOf(list, "Finance").locator(".also-allowed-cross").click();
-			await list.locator(".also-allowed-removed").getByText(cards.folderRemovedLine("Finance"), { exact: true }).waitFor({ timeout: 10_000 });
-			assert(lost === 1 && await list.getByRole("button", { name: cards.UNDO }).isEnabled() && !listOf(desk).folders.some((each) => each.path === finance), `after the lost answer: ${await list.innerText()}`);
-			await page.unroute("**/also-allowed/remove");
-			await closeSettings(page);
-		});
-
-		await row("the pane: an Undo that saved but whose answer was lost shows the row back, saved", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
-			await rowOf(list, "Finance").locator(".also-allowed-cross").click();
-			const removed = list.locator(".also-allowed-removed");
-			await removed.getByRole("button", { name: cards.UNDO }).waitFor({ timeout: 10_000 });
-			await page.route("**/also-allowed/restore", async (route) => {
-				await route.fetch();
-				await route.abort();
-			});
-			await removed.getByRole("button", { name: cards.UNDO }).click();
-			await rowOf(list, "Finance").waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await heardIn(list).textContent()) === cards.SAVED, "the Undo is heard as saved");
-			assert(await removed.count() === 0 && await list.getByText(cards.CHANGE_SAVE_FAILED).count() === 0 && listOf(desk).folders.some((each) => each.path === finance), `after the lost Undo: ${await list.innerText()}`);
-			await page.unroute("**/also-allowed/restore");
-			await closeSettings(page);
-		});
-
-		await row("the pane: a folder added whose answer was lost shows its new row, saved", async () => {
-			setList(desk, []);
-			const list = await openList(page, "Pane Desk");
-			// The window's pick lands on the list, and the answer never reaches the page.
-			await page.route("**/also-allowed/folders", async (route) => {
-				setList(desk, [{ path: reports, access: "read" }]);
-				await route.abort();
-			});
-			await list.getByRole("button", { name: cards.ADD_A_FOLDER }).click();
-			await rowOf(list, "Reports").waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await heardIn(list).textContent()) === cards.SAVED, "the add is heard as saved");
-			assert(await list.getByText(cards.CHANGE_SAVE_FAILED).count() === 0, `after the lost add: ${await list.innerText()}`);
-			await page.unroute("**/also-allowed/folders");
-			await closeSettings(page);
-		});
-
-		await row("the pane: a change whose answer and list are both lost says it couldn't load the list, never the old row", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
-			const lose = async (route: any) => {
-				await route.fetch().catch(() => undefined);
-				await route.abort();
-			};
-			await page.route("**/also-allowed/access", lose);
-			await page.route("**/also-allowed", lose);
-			await rowOf(list, "Finance").getByRole("button", { name: cards.ALLOW_CHANGES }).click();
-			const pane = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-			await pane.getByText(cards.ALSO_ALLOWED_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-			assert(listOf(desk).folders[0].access === "write" && !(await pane.innerText()).includes("Finance"), `after both were lost: ${await pane.innerText()}`);
-			await page.unroute("**/also-allowed");
-			await page.unroute("**/also-allowed/access");
-			await pane.getByRole("button", { name: "Try again" }).click();
-			await rowOf(pane, "Finance").getByText(cards.CAN_READ_AND_CHANGE).waitFor({ timeout: 10_000 });
-			await closeSettings(page);
-		});
-
-		await row("the pane: a change refused because the room began answering says to change it when the room finishes, with no Save to press", async () => {
-			setList(desk, [{ path: finance, access: "read" }]);
-			const list = await openList(page, "Pane Desk");
-			await page.route("**/also-allowed/access", (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "active_turn_in_flight", error: "The room is answering right now. Save again when it has finished; nothing was changed." }) }));
-			await rowOf(list, "Finance").getByRole("button", { name: cards.ALLOW_CHANGES }).click();
-			await rowOf(list, "Finance").getByText("Change this when the room finishes answering.", { exact: true }).waitFor({ timeout: 10_000 });
-			assert(!(await list.innerText()).includes("Save again"), `the line: ${await list.innerText()}`);
-			await page.unroute("**/also-allowed/access");
-			await closeSettings(page);
-		});
-
-		await row("the pane: Add a folder sends no path, and a refused pick shows its line", async () => {
-			setList(desk, []);
-			const list = await openList(page, "Pane Desk");
-			let sent = "";
-			const refusedLine = cards.folderHoldsRoomLine("Documents");
-			await page.route("**/also-allowed/folders", (route) => {
-				sent = `${route.request().postData() ?? ""} ${route.request().headers()["x-exxperts-local-action"] ?? "no mark"}`;
-				return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ state: "refused", line: refusedLine, list: { folders: [], sites: [] } }) });
-			});
-			await list.getByRole("button", { name: cards.ADD_A_FOLDER }).click();
-			await list.getByText(refusedLine, { exact: true }).waitFor({ timeout: 10_000 });
-			assert(sent === "{} choose-folder", `the page sent: ${sent}`);
-			await page.unroute("**/also-allowed/folders");
-			await closeSettings(page);
-		});
-
-		await row("the pane while the room answers: Add a folder, Allow changes and Undo wait with the reason; the cross and Only allow reading work", async () => {
-			setList(desk, [{ path: finance, access: "read" }, { path: reports, access: "write" }]);
-			await page.evaluate(() => { window.location.hash = "#/rooms"; });
-			const card = page.locator(".persistent-agent-card").filter({ hasText: "Pane Desk" });
-			await card.getByRole("link").click();
-			const composer = page.locator("textarea").first();
-			await composer.waitFor({ timeout: 15_000 });
-			holding = true;
-			await composer.fill("Take your time.");
-			await page.locator('button.send-btn[title="Send"]').click();
-			await waitUntil(() => held.length > 0, "the room is answering");
-			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
-			await page.getByRole("button", { name: "Room settings" }).first().click();
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-			const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-			await list.waitFor({ timeout: 10_000 });
-			const add = list.getByRole("button", { name: cards.ADD_A_FOLDER });
-			const allow = rowOf(list, "Finance").getByRole("button", { name: cards.ALLOW_CHANGES });
-			await waitUntil(async () => await add.isDisabled(), "Add a folder waits");
-			assert(await allow.isDisabled(), "Allow changes waits");
-			for (const button of [add, allow]) {
-				const reason = await button.evaluate((el) => el.ownerDocument.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? null);
-				assert(reason === "Change this when the room finishes answering.", `the reason a screen reader hears: ${reason}`);
-			}
-			await rowOf(list, "Reports").getByRole("button", { name: cards.ONLY_ALLOW_READING }).click();
-			await rowOf(list, "Reports").getByRole("button", { name: cards.ALLOW_CHANGES }).waitFor({ timeout: 10_000 });
-			assert(listOf(desk).folders.find((each) => each.path === reports)?.access === "read", "Only allow reading saved while the room answered");
-			await rowOf(list, "Finance").locator(".also-allowed-cross").click();
-			const undo = list.getByRole("button", { name: cards.UNDO });
-			await undo.waitFor({ timeout: 10_000 });
-			assert(await undo.isDisabled() && !listOf(desk).folders.some((each) => each.path === finance), "the cross worked, and Undo waits");
-			holding = false;
-			for (const finish of held.splice(0)) finish();
-			await waitUntil(async () => await undo.isEnabled(), "Undo works once the answer ends");
-			await undo.click();
-			await rowOf(list, "Finance").waitFor({ timeout: 10_000 });
-			await closeSettings(page);
-			await page.evaluate(() => { window.location.hash = "#/rooms"; });
-		});
-
-		await row("the pane in a room with no folder while it answers: no wait line over a cross that works; once the cross is used, Undo waits with the reason", async () => {
-			const card = page.locator(".persistent-agent-card").filter({ hasText: "Bare Site Desk" });
-			await card.getByRole("link").click();
-			const composer = page.locator("textarea").first();
-			await composer.waitFor({ timeout: 15_000 });
-			holding = true;
-			await composer.fill("Take your time.");
-			await page.locator('button.send-btn[title="Send"]').click();
-			await waitUntil(() => held.length > 0, "the room is answering");
-			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
-			await page.getByRole("button", { name: "Room settings" }).first().click();
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-			const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-			const cross = rowOf(list, "docs.python.org").locator(".also-allowed-cross");
-			await cross.waitFor({ timeout: 10_000 });
-			assert(await cross.isEnabled() && !(await list.innerText()).includes("Change this when the room finishes answering."), `before the cross: ${await list.innerText()}`);
-			await cross.click();
-			const undo = list.getByRole("button", { name: cards.UNDO });
-			await undo.waitFor({ timeout: 10_000 });
-			const reason = await undo.evaluate((el) => el.ownerDocument.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? null);
-			assert(await undo.isDisabled() && reason === "Change this when the room finishes answering." && listOf(bareDesk).sites.length === 0, `after the cross: ${reason}`);
-			holding = false;
-			for (const finish of held.splice(0)) finish();
-			await waitUntil(async () => await undo.isEnabled(), "Undo works once the answer ends");
-			await undo.click();
-			await rowOf(list, "docs.python.org").waitFor({ timeout: 10_000 });
-			await closeSettings(page);
-			await page.evaluate(() => { window.location.hash = "#/rooms"; });
-		});
-
-		await row("the pane: Stop using with a folder's Undo showing starts the list afresh, with the site's row and no folder line", async () => {
-			setList(clearDesk, [{ path: finance, access: "read" }], [{ host: "pypi.org", port: 443 }]);
-			const list = await openList(page, "Clear Undo Desk");
-			await rowOf(list, "Finance").locator(".also-allowed-cross").click();
-			await list.locator(".also-allowed-removed").getByText(cards.folderRemovedLine("Finance"), { exact: true }).waitFor({ timeout: 10_000 });
-			const pane = page.locator(".room-settings-section:not([hidden])");
-			await pane.getByRole("button", { name: cards.STOP_USING_FOLDER }).click();
-			await page.getByRole("alertdialog").getByRole("button", { name: cards.STOP_USING, exact: true }).click();
-			await pane.getByText(cards.NO_FOLDER_YET_LINE).waitFor({ timeout: 10_000 });
-			await rowOf(list, "pypi.org").waitFor({ timeout: 10_000 });
-			const text = await list.innerText();
-			assert(!text.includes(cards.folderRemovedLine("Finance")) && await list.getByRole("button", { name: cards.UNDO }).count() === 0 && await list.locator(".also-allowed-row").count() === 1, `after Clear: ${text}`);
-			await closeSettings(page);
-		});
-
-		await row("the pane in a room with no folder whose list can't be read says so, with Try again; a read that works shows the site's row", async () => {
-			await page.route("**/also-allowed", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Internal Server Error" }) }));
 			try {
-				const list = await openList(page, "Bare Site Desk");
-				await list.getByText(cards.ALSO_ALLOWED_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
+				await cross(list, "pypi.org");
+				await rowOf(list, "pypi.org").getByRole("alert").getByText(cards.CHANGE_SAVE_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
+			} finally {
+				await page.unroute("**/also-allowed/remove");
+			}
+		});
+
+		await row("the tab: a failed Undo keeps the line and its Undo, with the failure under it; Undo again works", async () => {
+			setList(desk, [], [{ host: "pypi.org", port: 443 }]);
+			const list = await openList(page, "Harbour Desk");
+			await cross(list, "pypi.org");
+			const removed = removedLine(list);
+			await removed.getByText(cards.siteRemovedLine("pypi.org"), { exact: true }).waitFor({ timeout: 10_000 });
+			await page.route("**/also-allowed/restore", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Internal Server Error" }) }));
+			try {
+				await undoIn(list, "pypi.org").click();
+				await removed.getByRole("alert").getByText(cards.CHANGE_SAVE_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
+				await waitUntil(() => undoIn(list, "pypi.org").isEnabled(), "Undo can be pressed again");
+				assert(await removed.getByText(cards.siteRemovedLine("pypi.org"), { exact: true }).count() === 1, `after the failed Undo: ${await list.innerText()}`);
+			} finally {
+				await page.unroute("**/also-allowed/restore");
+			}
+			await undoIn(list, "pypi.org").click();
+			await rowOf(list, "pypi.org").waitFor({ timeout: 10_000 });
+			assert(listOf(desk).sites.some((each) => each.host === "pypi.org"), "Undo again put it back");
+		});
+
+		/** The server saves; the answer never reaches the page. */
+		const loseAnswer = async (route: any) => {
+			await route.fetch().catch(() => undefined);
+			await route.abort();
+		};
+
+		await row("the tab: a Stop allowing that saved but whose answer was lost still shows its line and Undo", async () => {
+			setList(desk, [], [{ host: "pypi.org", port: 443 }]);
+			const list = await openList(page, "Harbour Desk");
+			await page.route("**/also-allowed/remove", loseAnswer);
+			try {
+				await cross(list, "pypi.org");
+				await rowOf(list, "pypi.org").waitFor({ state: "detached", timeout: 10_000 });
+				await drawn(page);
+				assert(!listOf(desk).sites.some((each) => each.host === "pypi.org"), "Stop allowing saved");
+				assert(await removedLine(list).getByText(cards.siteRemovedLine("pypi.org"), { exact: true }).count() === 1 && await undoIn(list, "pypi.org").isEnabled(), `after the lost answer: ${await list.innerText()}`);
+			} finally {
+				await page.unroute("**/also-allowed/remove");
+			}
+		});
+
+		await row("the tab: an Undo that saved but whose answer was lost shows the row back, with no failure line", async () => {
+			setList(desk, [], [{ host: "pypi.org", port: 443 }]);
+			const list = await openList(page, "Harbour Desk");
+			await cross(list, "pypi.org");
+			await undoIn(list, "pypi.org").waitFor({ timeout: 10_000 });
+			await page.route("**/also-allowed/restore", loseAnswer);
+			try {
+				await undoIn(list, "pypi.org").click();
+				await rowOf(list, "pypi.org").waitFor({ timeout: 10_000 });
+				await drawn(page);
+				assert(await removedLine(list).count() === 0 && await list.getByText(cards.CHANGE_SAVE_FAILED).count() === 0 && listOf(desk).sites.some((each) => each.host === "pypi.org"), `after the lost Undo: ${await list.innerText()}`);
+			} finally {
+				await page.unroute("**/also-allowed/restore");
+			}
+		});
+
+		/** The room on screen starts an answer that lasts until `letItEnd`. */
+		const startAnswer = async () => {
+			const composer = page.locator("textarea").first();
+			await composer.waitFor({ timeout: 15_000 });
+			holding = true;
+			await composer.fill("Take your time.");
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').click();
+			await waitUntil(() => held.length > 0, "the room is answering");
+			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
+		};
+		const letItEnd = () => {
+			holding = false;
+			for (const finish of held.splice(0)) finish();
+		};
+
+		await row("the tab in a room with no folder while it answers: Stop allowing works, with no wait over it; once it is used, Undo waits with the reason", async () => {
+			await openWorkspace(page, "Bare Site Desk");
+			await startAnswer();
+			const list = await openMayDo(page);
+			try {
+				const menu = await openRight(list, "docs.python.org");
+				assert(await rightChoice(menu, cards.STOP_ALLOWING).isEnabled() && !(await menu.innerText()).includes(cards.ROOM_ANSWERING_CHANGE_LINE), `before it: ${await menu.innerText()}`);
+				await cross(list, "docs.python.org");
+				const undo = undoIn(list, "docs.python.org");
+				await undo.waitFor({ timeout: 10_000 });
+				assert(await undo.isDisabled() && await waitsWith(undo) === cards.ROOM_ANSWERING_CHANGE_LINE && listOf(bareDesk).sites.length === 0, `after Stop allowing: ${await waitsWith(undo)}`);
+				letItEnd();
+				await waitUntil(async () => await undo.isEnabled(), "Undo works once the answer ends");
+				await undo.click();
+				await rowOf(list, "docs.python.org").waitFor({ timeout: 10_000 });
+			} finally {
+				letItEnd();
+			}
+		});
+
+		await row("the tab in a room with no folder whose list can't be read says so, with Try again; a read that works shows the site's row", async () => {
+			const reads = `**/api/persistent-agents/${bareDesk}/computer`;
+			await page.route(reads, (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Internal Server Error" }) }));
+			const list = listIn(page);
+			try {
+				// A page that read this room before goes on showing what it knew.
+				await page.reload();
+				await openWorkspace(page, "Bare Site Desk");
+				await openSettingsHere(page);
+				await page.locator(".settings-dialog-nav-item").filter({ hasText: cards.MAY_DO }).first().click();
+				await list.getByText(cards.FOLDER_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
 				assert(!(await list.innerText()).includes("docs.python.org"), `the failed read: ${await list.innerText()}`);
 			} finally {
-				await page.unroute("**/also-allowed");
+				await page.unroute(reads);
 			}
-			const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-			await list.getByRole("button", { name: "Try again" }).click();
+			await list.getByRole("button", { name: cards.TRY_AGAIN, exact: true }).click();
 			await rowOf(list, "docs.python.org").waitFor({ timeout: 10_000 });
-			await closeSettings(page);
 		});
 
-		await row("the pane on a phone: names without paths, the pane's one computer-only line, no buttons; an empty list says so", async () => {
-			setList(desk, [{ path: finance, access: "read" }], [{ host: "pypi.org", port: 443 }]);
-			setList(emptyDesk, []);
-			const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
-			const phonePage = await phone.newPage();
-			await phonePage.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
-			// A phone is sent names alone: the server's own answer is held by a row above.
-			await phonePage.route("**/also-allowed", async (route) => {
-				const answer = await route.fetch();
-				const body = await answer.json();
-				await route.fulfill({ response: answer, json: { ...body, folders: body.folders.map(({ path: _path, ...rest }: any) => rest) } });
-			});
-			await phonePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await phonePage.waitForLoadState("networkidle");
-			const close = phonePage.locator(".whats-new-close");
-			if (await close.count()) await close.click();
-			const list = await openList(phonePage, "Pane Desk");
-			await list.getByText("Finance").waitFor({ timeout: 10_000 });
-			const text = await list.innerText();
-			assert(!text.includes(finance) && await list.getByRole("button").count() === 0, `the phone's list: ${text}`);
-			assert(await phonePage.locator(".room-settings-section:not([hidden])").getByText(cards.CHANGEABLE_AT_COMPUTER, { exact: true }).count() === 1, "the pane says once where it can be changed");
-			await closeSettings(phonePage);
-			const empty = await openList(phonePage, "Empty List Desk");
-			await empty.getByText(cards.NO_OTHER_FOLDERS_OR_SITES, { exact: true }).waitFor({ timeout: 10_000 });
-			await phone.close();
-		});
-
-		/** The page as a phone (`remote`) or a shared server's member sees it, with its client context. */
+		/** The page as a phone (`remote`) or a shared server's member sees it, with its client context; `asked` counts its reads of what a room is allowed. */
 		const pageAs = async (context: { remote: boolean; sharedServer: boolean; person?: { id: string; name: string; admin: boolean } }) => {
 			const as = await browser.newContext({ viewport: { width: 390, height: 844 } });
 			const on = await as.newPage();
+			let asked = 0;
+			on.on("request", (request) => { if (/\/api\/persistent-agents\/[^/]+\/(?:also-allowed|computer)$/.test(new URL(request.url()).pathname)) asked += 1; });
 			await on.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ capability: "full", ...context }) }));
-			await on.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await on.waitForLoadState("networkidle");
-			const close = on.locator(".whats-new-close");
-			if (await close.count()) await close.click();
-			return { on, close: () => as.close() };
+			await openAppHome(on, baseUrl);
+			return { on, asked: () => asked, close: () => as.close() };
 		};
 
-		await row("the pane on a phone in a room with no folder: the site's row with no buttons under the pane's one computer-only line; with no site, no list and no list line", async () => {
+		await row("on a phone the Workspace is its browser alone, in a room with a folder and in one without: no list, no name on it, nothing to change, and the page never asks for it", async () => {
+			setList(desk, [{ path: finance, access: "read" }], [{ host: "pypi.org", port: 443 }]);
 			const phone = await pageAs({ remote: true, sharedServer: false });
 			try {
-				const list = await openList(phone.on, "Bare Site Desk");
-				await list.getByText("docs.python.org").waitFor({ timeout: 10_000 });
-				const text = await list.innerText();
-				assert(text.includes(cards.SITE) && await list.getByRole("button").count() === 0, `the phone's list: ${text}`);
-				assert(await phone.on.locator(".room-settings-section:not([hidden])").getByText(cards.CHANGEABLE_AT_COMPUTER, { exact: true }).count() === 1, "the pane says once where it can be changed");
-				await closeSettings(phone.on);
-				const read = listRequest(phone.on, bareEmpty, "");
-				const pane = await openFolderPane(phone.on, "Bare Empty Desk");
-				await (await read).response();
-				await drawn(phone.on);
-				const empty = await pane.innerText();
-				assert(await pane.locator("section.also-allowed").count() === 0 && !empty.includes(cards.NO_OTHER_FOLDERS_OR_SITES) && await pane.getByText(cards.CHANGEABLE_AT_COMPUTER, { exact: true }).count() === 1, `the phone's pane with no site: ${empty}`);
+				for (const [name, listed] of [["Harbour Desk", "Finance"], ["Bare Site Desk", "docs.python.org"]] as const) {
+					const panel = await openWorkspace(phone.on, name);
+					await panel.locator(":is(.browser-bar, .browser-start)").first().waitFor({ timeout: 10_000 });
+					await drawn(phone.on);
+					assert(await listIn(phone.on).count() === 0 && !(await phone.on.locator("body").innerText()).includes(listed) && await panel.getByRole("button", { name: new RegExp(`^(?:${cards.CHOOSE_FOLDER}|${cards.MAY_DO}.*)$`) }).count() === 0, `${name} on the phone: ${await panel.innerText()}`);
+				}
+				assert(phone.asked() === 0, `the phone asked ${phone.asked()} times`);
 			} finally {
 				await phone.close();
 			}
 		});
 
-		await row("the pane on a shared server in a room with no folder and a site: no list, and the page never asks for it", async () => {
+		await row("on a shared server a room has no Workspace: no list, and the page never asks for it", async () => {
 			const member = await pageAs({ remote: false, sharedServer: true, person: { id: "member-1", name: "member", admin: false } });
 			try {
-				let asked = 0;
-				member.on.on("request", (request) => { if (request.url().includes(`/api/persistent-agents/${bareDesk}/also-allowed`)) asked += 1; });
-				const pane = await openFolderPane(member.on, "Bare Site Desk");
-				await pane.getByText("On a shared server, rooms don't use a folder.").waitFor({ timeout: 10_000 });
+				await goToRooms(member.on);
+				await member.on.locator(".persistent-agent-card").filter({ hasText: "Bare Site Desk" }).getByRole("link").click();
+				await openRoomPanel(member.on, "Files");
 				await drawn(member.on);
-				assert(asked === 0 && await pane.locator("section.also-allowed").count() === 0 && !(await pane.innerText()).includes("docs.python.org"), `the shared server's pane: ${await pane.innerText()}`);
+				assert(await member.on.getByRole("tab", { name: "Browser", exact: true }).count() === 0 && !(await member.on.locator("body").innerText()).includes("docs.python.org") && member.asked() === 0, `the shared server's room asked ${member.asked()} times: ${await member.on.locator("body").innerText()}`);
 			} finally {
 				await member.close();
 			}

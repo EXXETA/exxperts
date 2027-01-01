@@ -7,6 +7,7 @@
 		},
 		{
 			"agent": "kill-room",
+			"beside": null,
 			"contextHealth": "<varies>",
 			"conversationId": "pi_kill_room",
 			"effort": {
@@ -130,6 +131,7 @@
 			"modelLabel": "Fake GPT — GPT Fake",
 			"modelProvider": "fake-gpt",
 			"output": "<varies>",
+			"paid": true,
 			"seq": "<varies>",
 			"totalTokens": "<varies>",
 			"type": "usage_turn"
@@ -267,6 +269,7 @@
 			"modelLabel": "Fake GPT — GPT Fake",
 			"modelProvider": "fake-gpt",
 			"output": "<varies>",
+			"paid": true,
 			"seq": "<varies>",
 			"totalTokens": "<varies>",
 			"type": "usage_turn"
@@ -415,6 +418,7 @@
 			"modelLabel": "Fake GPT — GPT Fake",
 			"modelProvider": "fake-gpt",
 			"output": "<varies>",
+			"paid": true,
 			"seq": "<varies>",
 			"totalTokens": "<varies>",
 			"type": "usage_turn"
@@ -523,6 +527,7 @@
 			"modelLabel": "Fake GPT — GPT Fake",
 			"modelProvider": "fake-gpt",
 			"output": "<varies>",
+			"paid": true,
 			"seq": "<varies>",
 			"totalTokens": "<varies>",
 			"type": "usage_turn"
@@ -653,6 +658,23 @@
 			},
 			"seq": "<varies>",
 			"type": "event"
+		},
+		{
+			"agent": "kill-room",
+			"cacheRead": "<varies>",
+			"cacheWrite": "<varies>",
+			"contextHealth": "<varies>",
+			"contextTokens": null,
+			"cost": "<varies>",
+			"input": "<varies>",
+			"model": "gpt-fake",
+			"modelLabel": "Fake GPT — GPT Fake",
+			"modelProvider": "fake-gpt",
+			"output": "<varies>",
+			"paid": true,
+			"seq": "<varies>",
+			"totalTokens": "<varies>",
+			"type": "usage_turn"
 		},
 		{
 			"event": {

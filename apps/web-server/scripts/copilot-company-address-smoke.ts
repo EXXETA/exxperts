@@ -1,4 +1,5 @@
-// GitHub Copilot's sign-in at a company's own GitHub.
+// GitHub Copilot's earlier sign-in, at a company's own GitHub. The one through
+// GitHub's program is in copilot-sign-in-ui-smoke.ts, with the same form.
 //
 // Against a real spawned server, with GitHub stood in for by
 // copilot-company-address-preload.mjs (nothing leaves the machine; the sign-ins
@@ -36,7 +37,7 @@ import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { waitEvery } from "./smoke-wait.js";
-import { COMPANY_ADDRESS_REFUSED, COMPANY_SIGN_IN_FAILED, COPILOT_ACCOUNT_MODELS_NOTE } from "../src/provider-auth.js";
+import { COMPANY_ADDRESS_REFUSED, COMPANY_SIGN_IN_FAILED, COPILOT_ACCOUNT_MODELS_NOTE, COPILOT_ACCOUNT_MODELS_UNREAD_NOTE } from "../src/provider-auth.js";
 
 const waitUntil = waitEvery(100);
 
@@ -67,6 +68,9 @@ let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 
 const lines = (file: string): string[] => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
 
+/** Asks for the earlier sign-in: the other would fetch GitHub's program. */
+const earlier = (body: Record<string, unknown>) => (body.provider === "github-copilot" ? { ...body, earlierWay: true } : body);
+
 async function post(pathname: string, body?: unknown): Promise<{ status: number; body: any }> {
 	const response = await authedFetch(`${baseUrl}${pathname}`, {
 		method: "POST",
@@ -79,7 +83,7 @@ async function post(pathname: string, body?: unknown): Promise<{ status: number;
 /** Starts a sign-in and returns its answer with the hosts the stand-in GitHub was asked at for it. */
 async function startSignIn(body: Record<string, unknown>): Promise<{ status: number; body: any; asked: string[] }> {
 	const before = lines(askedFile).length;
-	const started = await post("/api/auth/login", body);
+	const started = await post("/api/auth/login", earlier(body));
 	return { ...started, asked: lines(askedFile).slice(before) };
 }
 
@@ -95,7 +99,7 @@ async function endedWith(): Promise<string | null> {
 
 /** Signs in at the stand-in GitHub and waits until the sign-in has ended, stored. */
 async function signIn(body: Record<string, unknown>): Promise<void> {
-	const started = await post("/api/auth/login", body);
+	const started = await post("/api/auth/login", earlier(body));
 	assert(started.status === 200, `${JSON.stringify(body)} starts, got ${started.status}: ${JSON.stringify(started.body)}`);
 	assert((await endedWith()) === null, `${JSON.stringify(body)} completes`);
 }
@@ -318,7 +322,7 @@ try {
 		const outputBefore = serverOutput.join("").length;
 		const { body, asked } = await copilotCatalog();
 		assert(JSON.stringify(asked) === JSON.stringify(["copilot-api.listfails.ghe.com"]), `the failing list was asked at its company address, got ${JSON.stringify(asked)}`);
-		assert(JSON.stringify(listed(body)) === JSON.stringify(listed(whole.body)) && body.note === undefined, `a failed list shows the whole catalogue with no line, got ${body.models.length} models, note ${JSON.stringify(body.note)}`);
+		assert(JSON.stringify(listed(body)) === JSON.stringify(listed(whole.body)) && body.note === COPILOT_ACCOUNT_MODELS_UNREAD_NOTE, `a failed list shows the whole catalogue and says so, got ${body.models.length} models, note ${JSON.stringify(body.note)}`);
 		assert(body.suggested === "claude-sonnet-5.5", `a failed list suggests Claude Sonnet 5.5, got ${body.suggested}`);
 		const logged = () => serverOutput.join("").slice(outputBefore).split("\n").filter((line) => line.includes("provider call failed"));
 		await waitUntil(() => logged().length > 0, "the failed list is logged");
@@ -329,7 +333,7 @@ try {
 		// Signed out again, so the page below finds Copilot's Sign in.
 		await signOut();
 	}
-	pass("a list that fails shows the whole catalogue, with one log line and no token in it");
+	pass("a list that fails shows the whole catalogue and says so, with one log line and no token in it");
 
 	// --- the page ---------------------------------------------------------------------
 	const chromiumPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -338,9 +342,11 @@ try {
 	} else {
 		browser = await chromium.launch();
 		const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+		await page.route("**/api/auth/login", (route) => route.continue({ postData: JSON.stringify(earlier(route.request().postDataJSON())) }));
 		await openAppHome(page, baseUrl);
-		await page.locator(".product-sidebar-footer button").first().click();
-		await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+		// With no AI connected yet the first start shows no sidebar, so Settings opens by its keys.
+		await page.locator(".first-run").waitFor({ timeout: 10_000 });
+		await page.keyboard.press("ControlOrMeta+,");
 		await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 		await page.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 		await page.locator(".add-provider-toggle").click();
@@ -353,7 +359,7 @@ try {
 		const alert = row.locator(".copilot-signin-form [role=alert]");
 		await alert.waitFor({ timeout: 10_000 });
 		const shown = (await alert.innerText()).trim();
-		assert(shown === COMPANY_SIGN_IN_FAILED["not-started"]("nothing.ghe.com"), `the line beside the field reads the plain line, got "${shown}"`);
+		assert(shown === `${COMPANY_SIGN_IN_FAILED["not-started"]("nothing.ghe.com")} Try the other sign-in`, `the line beside the field reads the plain line, got "${shown}"`);
 		assert(JSON.stringify(lines(askedFile).slice(before)) === JSON.stringify(["nothing.ghe.com"]), `the page sent the typed address, got ${JSON.stringify(lines(askedFile).slice(before))}`);
 		assert(await page.locator(".add-provider-block > .checkpoint-proposal-error").count() === 0, "the line shows beside the field, not again above the list");
 		assert(await field.inputValue() === "nothing.ghe.com", "the typed address stays in the field to correct");
@@ -390,8 +396,8 @@ try {
 			assert((await memoryModel()) === "gpt-5.4", "the earlier profile's Memory model is gpt-5.4");
 			const edit = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
 			await openAppHome(edit, baseUrl);
-			await edit.locator(".product-sidebar-footer button").first().click();
-			await edit.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+			await edit.locator(".first-run").waitFor({ timeout: 10_000 });
+			await edit.keyboard.press("ControlOrMeta+,");
 			await edit.waitForSelector(".settings-overlay", { timeout: 10_000 });
 			await edit.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 			await edit.locator(".ai-profile-menu-btn[aria-label^='Manage github-copilot']").first().click();

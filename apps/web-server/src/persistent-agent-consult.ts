@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { CallUsage } from "./call-usage.js";
 import { CONSULT_WORKER_TYPE, type ConsultChatMessage, type ConsultPromptTelemetry, type ConsultPriorExchange, CONSULT_MAX_STACK_EXCHANGES, CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS, CONSULT_QUESTION_MAX_CHARS, buildConsultPrompt } from "./consult.js";
 import { composePersistentRoomInstructions, buildPersistentRoomInstructionsLayer } from "./persistent-room-instructions.js";
 import { fingerprintL1bSource, type PersistentAgentId } from "./persistent-agent-types.js";
@@ -6,6 +7,8 @@ import type { CheckpointModelWindow, L1bSourceFingerprint } from "./persistent-a
 import { createPersistentAgentInstance, PERSISTENT_AGENTS_ROOT, validatePersistentAgentId } from "./persistent-agent-store.js";
 import { memoryRulesFor, persistentAgentPlatformKernel, withMemoryRules } from "./persistent-agent-constitution.js";
 import { settleRoom } from "./room-settle.js";
+import { renderBootMemory, renderDesktopMemory } from "./memory-entries.js";
+import { shortKernel, shortRole } from "./room-start-text.js";
 import { isSharedServer } from "./server-hooks.js";
 import { checkpointPromptTokenBudget, persistentAgentBootInstructionsParts } from "./persistent-agent-boot.js";
 import { maintenanceDiagnosticsRecorder, refuseTruncatedWorkerOutput } from "./persistent-agent-maintenance-worker.js";
@@ -16,10 +19,11 @@ import { consultHandoffBlocksIn } from "./consult-handoff.js";
 import { sentMessageText } from "./edit-last-message.js";
 import { readSessionPathEntries, type SessionPathSource } from "./session-path-reader.js";
 import { readMarks } from "./room-segment-marks.js";
+import { roleNamesNow } from "./your-name.js";
 
 export interface ConsultGenerateResult {
 	text: string;
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number; cost?: number };
+	usage?: CallUsage;
 	/** True when the provider cut the response at its output-token ceiling. */
 	truncated?: boolean;
 	/** The worker model's declared output-token ceiling, when known. */
@@ -162,8 +166,12 @@ export async function buildConsultAnswer(raw: any, model: ConsultModelLock, gene
 	if (!fs.existsSync(l1bPath)) throw new Error("L1b/current.md is missing");
 	// The memory lines as the room's own chat reads them.
 	const memoryRules = memoryRulesFor(instance.agentId);
-	const l1b = fs.readFileSync(l1bPath, "utf-8");
-	const l1a = withMemoryRules(fs.readFileSync(l1aPath, "utf-8"), memoryRules, l1b);
+	const l1bFile = fs.readFileSync(l1bPath, "utf-8");
+	// The memory as the room's own chat reads it, so a note brought from another assistant keeps its "information only"
+	// mark and a ticked item stays out. No line for its archived notes: nothing can look them up here.
+	const l1aFile = fs.readFileSync(l1aPath, "utf-8");
+	const l1b = memoryRules === "today" ? renderBootMemory(l1bFile, "") : renderDesktopMemory(l1bFile, "");
+	const l1a = memoryRules === "today" ? withMemoryRules(l1aFile, memoryRules, l1b) : roleNamesNow(shortRole(l1aFile, memoryRules, l1b, "one question"), instance.agentId);
 	const targetDisplayName = String(meta.displayName ?? "").trim() || instance.agentId;
 	// A consulted room answers as itself, standing instructions included.
 	const composedInstructions = composePersistentRoomInstructions(instance.agentId, { persistentAgentsRoot: PERSISTENT_AGENTS_ROOT });
@@ -181,7 +189,7 @@ export async function buildConsultAnswer(raw: any, model: ConsultModelLock, gene
 		question,
 		...(priorExchanges.length ? { priorExchanges } : {}),
 		...(options?.chat?.length ? { chat: options.chat } : {}),
-		l0: withMemoryRules(persistentAgentPlatformKernel(), memoryRules, l1b),
+		l0: memoryRules === "today" ? withMemoryRules(persistentAgentPlatformKernel(), memoryRules, l1b) : shortKernel(undefined, "one question"),
 		l1a,
 		...(instructions ? { instructions } : {}),
 		...(instructionsParts?.includesGlobal ? { instructionsParts: { roomEstimatedTokens: instructionsParts.roomEstimatedTokens, globalEstimatedTokens: instructionsParts.globalEstimatedTokens } } : {}),
@@ -211,7 +219,7 @@ export async function buildConsultAnswer(raw: any, model: ConsultModelLock, gene
 		writesMemory: false,
 		process: { type: CONSULT_WORKER_TYPE, model },
 		target: { displayName: targetDisplayName },
-		source: { l1bFingerprint: fingerprintL1bSource(l1b), generatedAt: new Date().toISOString() },
+		source: { l1bFingerprint: fingerprintL1bSource(l1bFile), generatedAt: new Date().toISOString() },
 		answerMarkdown,
 		consultTelemetry: assembly.telemetry,
 		consultUsage: generated.usage,

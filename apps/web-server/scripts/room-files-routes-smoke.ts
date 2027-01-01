@@ -228,7 +228,7 @@ try {
 		for (const name of ["report.py", "app.ts", "config.yaml"]) {
 			const html = view(name);
 			assert(!html.includes("<iframe") && !html.includes("cannot be previewed"), `the viewer draws ${name} itself: ${html.slice(0, 600)}`);
-			assert(html.includes(`<div class="artifact-viewer-template" title="${name}">${name}</div>`), `the viewer's title names ${name} with its extension`);
+			assert(html.includes(`<div class="artifact-viewer-template" title="${name}">${name.replace(/\.md$/, "")}</div>`), `the viewer's title names ${name}`);
 		}
 		// A workbook is drawn from its view (file-previews-ui-smoke.ts), never in a frame.
 		const binary = view("sheet.xlsx");
@@ -237,6 +237,19 @@ try {
 	}
 	const csvDownload = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent("data.csv")}?download=1`);
 	assert(csvDownload.status === 200 && (csvDownload.headers.get("content-disposition") ?? "").includes('filename="data.csv"'), `csv download: ${csvDownload.status}`);
+	// A name with letters a header can't carry as they are: a dash or quote as Word and phones write them, another alphabet, an emoji.
+	for (const [name, plain, standard] of [
+		["Meeting – notes.csv", "Meeting _ notes.csv", "Meeting%20%E2%80%93%20notes.csv"],
+		["Отчёт.csv", "_____.csv", "%D0%9E%D1%82%D1%87%D1%91%D1%82.csv"],
+		["Café 🎉 (1).csv", "Caf_ _ (1).csv", "Caf%C3%A9%20%F0%9F%8E%89%20%281%29.csv"],
+	]) {
+		fs.writeFileSync(path.join(path.join(tempAgentsRoot, ROOM_ID, "files"), name), "a,b\n1,2\n");
+		const answer = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent(name)}?download=1`);
+		const said = answer.headers.get("content-disposition"), body = await answer.text();
+		assert(answer.status === 200 && body === "a,b\n1,2\n", `${name} downloads: ${answer.status} ${body.slice(0, 200)}`);
+		assert(said === `attachment; filename="${plain}"; filename*=UTF-8''${standard}`, `${name} keeps its name: ${said}`);
+		fs.rmSync(path.join(path.join(tempAgentsRoot, ROOM_ID, "files"), name));
+	}
 	const missing = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent("nope.md")}`);
 	assert(missing.status === 404, `missing file: expected 404, got ${missing.status}`);
 
@@ -272,7 +285,7 @@ try {
 		}
 		const { classifyRemoteRoute } = await import("../src/remote-route-policy.js");
 		const downloadClass = classifyRemoteRoute("GET", "/api/persistent-agents/:id/files/:name");
-		assert(downloadClass === "read" && classifyRemoteRoute("GET", "/api/persistent-agents/:id/files/:name/view") === downloadClass, "a paired device reaches a file's view as it reaches its download");
+		assert(downloadClass === "write" && classifyRemoteRoute("GET", "/api/persistent-agents/:id/files/:name/view") === downloadClass, "a paired device reaches a file's view as it reaches its download, and one that may only look reaches neither");
 
 		// A deck past 500 slides never reaches the page, however its XML is written: markup an XML reader
 		// skips or reads otherwise can't hide slides from the count, beside the same deck at 500 slides.
@@ -374,6 +387,9 @@ try {
 	assert(savedAsBody.savedTo.endsWith("renamed-snapshot.md"), `saveAs must name the export, got ${savedAsBody.savedTo}`);
 	const savedAsConflict = await save("notes.md", { targetDir: saveTargetDir, saveAs: "renamed-snapshot.md" });
 	assert(savedAsConflict.status === 409, `saveAs collision: expected 409, got ${savedAsConflict.status}`);
+	// The question names the file that would be replaced, not what was typed: a name the disk doesn't take was changed.
+	const typed = await save("notes.md", { targetDir: saveTargetDir, saveAs: "old/renamed\u202e-snapshot.md" });
+	assert(typed.status === 409 && ((await typed.json()) as { name?: string }).name === "renamed-snapshot.md", "a name already there is told as it stands there");
 	const savedAsBadName = await save("notes.md", { targetDir: saveTargetDir, saveAs: "../escape.md" });
 	const savedAsBadBody = (await savedAsBadName.json()) as { savedTo?: string };
 	assert(savedAsBadName.status !== 200 || !String(savedAsBadBody.savedTo ?? "").includes(".."), "a traversal saveAs must never escape the chosen folder");

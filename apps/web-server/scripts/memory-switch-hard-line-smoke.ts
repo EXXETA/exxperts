@@ -5,7 +5,7 @@
 //     anything was sent takes the line away; its lines and the one that says a model reads fewer notes stay through a
 //     page's save from before them; a flip rebuilds the open chat's start text, so its rules say what is
 //     now true; a phone with full rights may move it, a view-only one can't; the assistant's file tools can't
-//     write its file, and only the route, a room's creation and the update write it.
+//     write its file, and only the route, a message of the person's that asks for it, a room's creation and the update write it.
 //   - Memory off. No trigger, quiet spell or pause calls a model and no note is written; Add a note still saves;
 //     every entry of a turn sent while off is marked, and no later learn or search holds its words; on again,
 //     nothing from before is learned.
@@ -45,7 +45,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { authedFetch, type AuthedFetchInit, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
-import { chatOf, FILLER, type LearnCall, type LearnRoom, learnRooms, plantLearnStart, startLearnModel, writeLearnModelSettings } from "./smoke-learn-model.js";
+import { chatOf, FILLER, LEARN_TASK, type LearnCall, type LearnRoom, learnRooms, plantLearnStart, startLearnModel, writeLearnModelSettings } from "./smoke-learn-model.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
@@ -135,7 +135,8 @@ const { persistentRoomLiveSessions } = await import("../src/room-live-sessions.j
 const { FEWER_NOTES_LINE, MEMORY_OFF_LINE, MEMORY_ON_AGAIN_LINE, MEMORY_ON_LINE } = await import("../../web-ui/src/memory-surface-copy.js");
 const { memoryTold, memoryToTell } = await import("../src/persistent-agent-conversation-model.js");
 const { MEMORY_CHANGED_OPEN, memoryChangedText } = await import("../src/cut-answer-note.js");
-const { MEMORY_SWITCH_CHANGED_LINE } = await import("../src/persistent-agent-constitution.js");
+/** The start text's line on answers given before a flip. */
+const MEMORY_SWITCH_CHANGED_LINE = "can move during a chat, so what you said of it earlier was true then.";
 const { appendFewerNotesLine } = await import("../src/room-change-line.js");
 // The switch's route and her Memory pane's, through the server's request handler with no port open.
 await import("../src/room-settings-routes.js");
@@ -180,7 +181,7 @@ function hashes(dir: string): Map<string, string> {
 }
 
 const kit = await learnRooms({ root, cwd: threadCwd, chat: CHAT, model });
-const { openThread, makeRoom, said, answered, readTool, notesOf, noteTexts, learnNow, cutInFlight, cutLearnOf } = kit;
+const { openThread, makeRoom, said, readTool, notesOf, noteTexts, learnNow, cutInFlight, cutLearnOf } = kit;
 const bodiesOf = (calls: LearnCall[]) => calls.map((call) => call.body).join("\n");
 const found = (agentId: string, word: string) => search(loadRoomCorpus(agentId, { runtimeCwd: threadCwd }).index, word).filter((hit) => hit.doc.text.includes(word)).length;
 /** The conversations search finds a word in: a summary that still waits is found beside its conversation, and is not one. */
@@ -195,6 +196,15 @@ const switchLines = (agentId: string, threadId: string) => (threadOf(agentId, th
 /** The session as the room's checks read it: its model and window, its start text and tools, and the chat in view. */
 const sessionOf = (room: LearnRoom) => ({ model: { provider: CHAT.provider, id: CHAT.model, contextWindow: 32_000 }, systemPrompt: "", state: { tools: [] }, messages: (room.session as any).buildSessionContext().messages });
 const later = (ms: number) => Date.now() + ms;
+
+/** The room's answer. In a room from before the update, what the socket writes beside it as well: its chat waits for that. */
+const answered: typeof kit.answered = (room, ...rest) => {
+	const id = kit.answered(room, ...rest);
+	const { agentId, threadId, dir } = room as Partial<LearnRoom>;
+	const update = dir ? path.join(dir, "runtime", "memory-update.json") : "";
+	if (agentId && threadId && fs.existsSync(update) && !fs.readFileSync(update, "utf-8").includes("answersMarked")) recordChatCall(agentId, threadId, { provider: CHAT.provider, cost: { cacheWrite: 0 } } as never);
+	return id;
+};
 
 /**
  * A room as it stood before the update: three conversations Remember saved (each closed by its save, its record's
@@ -398,7 +408,7 @@ try {
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		await flip(room.agentId, false);
 		refreshPersistentAgentThreadForMemorySwitch(room.agentId, room.threadId);
-		assert(startText().includes(MEMORY_SWITCH_CHANGED_LINE) && startText().includes("What was learned before Learning went off stays in memory, and you still read it."), "off, they say so too, and that what was learned before stays");
+		assert(startText().includes(MEMORY_SWITCH_CHANGED_LINE) && startText().includes("The room still reads the notes it has."), "off, they say so too, and that what was learned before stays");
 	});
 
 	await row("2d a note she adds, rewords or brings back from Archived notes by hand is told to the open chat's model with its next message, Memory off too, once; a pin, a move or a tick tells nothing", async () => {
@@ -431,7 +441,7 @@ try {
 		assert(offNote.status === 200 && byHand().includes(offNote.body.entry.id), `with Memory off, an add is owed too, got ${JSON.stringify(owed())}`);
 	});
 
-	await row("3 who moves it: a full-rights phone may (a write route), a view-only one can't; the assistant's file tools can't write its file; only the route, a room's creation and the update write it", async () => {
+	await row("3 who moves it: a full-rights phone may (a write route), a view-only one can't; the assistant's file tools can't write its file; only the route, a message of the person's that asks for it, a room's creation and the update write it", async () => {
 		assert(classifyRemoteRoute("PUT", "/api/persistent-agents/:id/memory-switch") === "write", "the switch's PUT is a write: a full-rights phone may, a view-only one can't");
 		assert(classifyRemoteRoute("GET", "/api/persistent-agents/:id/memory-switch") === "read", "its GET is a read");
 		const room = makeRoom("switch reach");
@@ -449,7 +459,7 @@ try {
 		}
 		const src = path.join(repoRoot, "apps", "web-server", "src");
 		const writers = fs.readdirSync(src).filter((name) => name.endsWith(".ts") && fs.readFileSync(path.join(src, name), "utf-8").includes("setMemoryOn(")).sort();
-		assert(JSON.stringify(writers) === JSON.stringify(["memory-switch.ts", "memory-update-pass.ts", "room-settings-routes.ts"]), `the switch's writer is called from ${writers.join(", ")}`);
+		assert(JSON.stringify(writers) === JSON.stringify(["memory-switch.ts", "memory-update-pass.ts", "room-settings-routes.ts", "room-socket.ts"]), `the switch's writer is called from ${writers.join(", ")}`);
 	});
 
 	await row("4 a room made on the desktop is one chat with Memory as MEMORY_ON_FOR_NEW_ROOMS says, its update done; the next start keeps both as set, her off included", async () => {
@@ -691,7 +701,9 @@ try {
 		const room = await cutTooLarge("half done too large");
 		const calls = await learnNow(room, "resume");
 		const notes = noteTexts(room.agentId);
-		assert(onChatAccount(calls) && calls.length === 2 && !bodiesOf(calls).includes("FACT the large harbour is Tromso"), `the part left goes in two calls and the finished one in none, got ${calls.length} calls`);
+		// Its last messages may stand short above the part left, so "he" has a name there (learn-just-before.ts): not to be learned again.
+		const toLearn = calls.map((call) => call.prompt.replace(/## Just before\n[\s\S]*?(?=\n## )/, "")).join("\n");
+		assert(onChatAccount(calls) && calls.length === 2 && toLearn.includes("FACT the large harbour is Hamar") && !toLearn.includes("FACT the large harbour is Tromso"), `the part left goes in two calls and the finished one in none, got ${calls.length} calls`);
 		assert(["Tromso", "Hamar", "Voss"].every((place) => notes.includes(place)), `every fact is noted, got ${notes}`);
 	});
 
@@ -1071,13 +1083,13 @@ try {
 		assert(words.every((entry: { id: string }) => learned.has(entry.id)) && cutIsLearned(room.sessionFile, words), "it is marked learned");
 		assert(before.every((id) => !readMarks(room.sessionFile).learningOff.has(id)), "nor is it marked kept out: recall still finds it");
 		const paid = model.learnCalls.length;
-		said(room, "FACT after the update the ferry is Hurtigruten.", 200);
+		said(room, "FACT after the update the ferry is Fjordvarpa.", 200);
 		answered(room, "Noted.");
 		learn.learnIfQuiet(room.agentId, room.threadId, later(4 * 60 * 60 * 1000));
 		await learn.learnsSettledForTests();
 		await learnNow(room, "now");
 		const after = bodiesOf(model.learnCalls.slice(paid).map((call) => ({ ...call, body: chatOf(call) })));
-		assert(after.includes("Tromso") && after.includes("Hurtigruten") && !after.includes(codes.open), "the chat from before is read once: later learns read only what is new");
+		assert(after.includes("Tromso") && after.includes("Fjordvarpa") && !after.includes(codes.open), "the chat from before is read once: later learns read only what is new");
 		const chats = model.learnCalls.slice(firstCalls).map(chatOf).join("\n");
 		assert(codes.earlier.every((code) => !chats.includes(code)), "no learn reads an adopted part");
 	});
@@ -1218,8 +1230,8 @@ try {
 		const savedPages = savedPagesStaying(room.agentId, room.threadId);
 		assert(savedPages === codes.earlier.length, `the question counts ${codes.earlier.length} summaries saved from the chat, got ${savedPages}`);
 		const body = deleteConversationBody(savedPages);
-		assert(body.startsWith("Every message in this room is deleted for good. Notes in Memory and the room's files stay.") && body.includes(savedPagesStayLine(savedPages)), `the question says every message goes and the summaries stay, got "${body}"`);
-		assert(deleteConversationBody(0) === "Every message in this room is deleted for good. Notes in Memory and the room's files stay.", "with no summary it names none");
+		assert(body.startsWith("Every message in this room is deleted for good, and with it the record of mails and events the room sent. Notes in Memory and the room's files stay.") && body.includes(savedPagesStayLine(savedPages)), `the question says every message goes and the summaries stay, got "${body}"`);
+		assert(deleteConversationBody(0) === "Every message in this room is deleted for good, and with it the record of mails and events the room sent. Notes in Memory and the room's files stay.", "with no summary it names none");
 		// One earlier part's record can't be read, cut short with its words still in it: they go all the same, by its name.
 		const damaged = path.join(room.dir, "runtime", "threads", `${earlier[0]}.json`);
 		const whole = fs.readFileSync(damaged, "utf-8");
@@ -1475,7 +1487,8 @@ try {
 			const now = { agentId: room.agentId, threadId: next, session: pa.openPersistentAgentPiSessionManager(room.agentId, threadOf(room.agentId, next).runtime as any, threadCwd) as any };
 			said(now, "FACT the new pier is Bergen.");
 			answered(now, "Noted.");
-			assert((await learnNow(now)).length === 1 && noteTexts(room.agentId).includes("Bergen"), `${how}: the room learns again`);
+			// A second small call may ask whether one of the two "word" notes replaces the other: one reads the chat.
+			assert((await learnNow(now)).filter((call) => call.prompt.includes(LEARN_TASK)).length === 1 && noteTexts(room.agentId).includes("Bergen"), `${how}: the room learns again`);
 		}
 	});
 
@@ -1605,6 +1618,8 @@ try {
 
 	// --- The learn as a pause begins ---------------------------------------------------------------------------------
 
+	/** Bulk that makes a message more than a little (LITTLE_LEARN_TOKENS): its pause learns after five minutes. */
+	const MUCH = 25;
 	await row("12 the learn as a pause begins, in a short chat too: at most one per pause, five minutes after the last answer on every provider; none before, none without new words, none while an answer runs, none with Memory off", async () => {
 		const room = makeRoom("pause learn");
 		const { beginPersistentAgentTurn, finishPersistentAgentTurn } = await import("../src/persistent-agent-turns.js");
@@ -1636,11 +1651,13 @@ try {
 		answered(room, "Noted.");
 		await none(7, "the same pause asks no second learn");
 		answerEnds();
-		await one(6, "Hamar", "the next pause learns what is new");
+		await none(6, "little new since the last learn: more may come soon", "later");
+		await none(29, "nor yet after 29 minutes", "later");
+		await one(31, "Hamar", "half an hour after the answer it learns the little that is new");
 		answerEnds();
 		await none(6, "a pause with nothing new said: none");
 		// A cache that lives 30 minutes holds back the room's cut, never its notes.
-		said(room, "FACT on a long cache, Gjovik.");
+		said(room, "FACT on a long cache, Gjovik.", MUCH);
 		answered(room, "Noted.");
 		answerEnds({ provider: "openai", cost: { cacheWrite: 1 }, baseUrl: "https://api.openai.com/v1" });
 		await one(6, "Gjovik", "five minutes after the answer on every provider");
@@ -1657,7 +1674,7 @@ try {
 		await none(6, "a newest message with no answer: none");
 		answered(room, "The model could not answer.", "error");
 		await none(6, "a newest attempt that failed: none");
-		said(room, "FACT asked again, Tromso.");
+		said(room, "FACT asked again, Tromso.", MUCH);
 		answered(room, "Noted.");
 		await one(6, "asked again, Tromso", "once answered, the same pause asks");
 	});
@@ -1712,7 +1729,7 @@ try {
 
 		// An answer that ended while the pause waited: its own pause is five minutes after it.
 		await holdTheSlot("Tana");
-		said(moved, "FACT the room then reads Alta.");
+		said(moved, "FACT the room then reads Alta.", MUCH);
 		answered(moved, "Noted.");
 		answerEnded(moved, 6);
 		assert(learnAsPauseBegins(moved.agentId, moved.threadId) === "asked", "the pause asks");
@@ -1766,7 +1783,7 @@ try {
 			// The conversation's record names its session file, which moves when a part closes.
 			const sessionFile = () => path.join(servedRoot, agentId, JSON.parse(fs.readFileSync(path.join(servedRoot, agentId, "runtime", "threads", `${conversationId}.json`), "utf-8")).runtime.sessionFileRelPath);
 			const entries = () => fs.readFileSync(sessionFile(), "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.type !== "session");
-			await say("FACT with Memory on the courier is Hermes.");
+			await say("FACT with Memory on the courier is Zelvik.");
 			const onEntries = entries().map((entry) => entry.id);
 			const flipped = await requestJson(`/api/persistent-agents/${agentId}/memory-switch`, { method: "PUT", body: JSON.stringify({ on: false }) });
 			assert(flipped.status === 200 && flipped.body.on === false, `the switch moves off, got ${flipped.status}`);

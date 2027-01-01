@@ -84,7 +84,7 @@ export const Maths = memo(function Maths({ tex, display, written, writing = fals
 	const html = tex.trim() ? typesetNow(tex, display) : null;
 	if (html) lastGood.current = html;
 	const shown = html ?? (writing ? lastGood.current : undefined);
-	const className = display ? "maths maths-display" : "maths";
+	const className = display ? "maths maths-display" : "maths"; // not shown
 	if (shown && display && copy) {
 		return (
 			<span className="figure-maths">

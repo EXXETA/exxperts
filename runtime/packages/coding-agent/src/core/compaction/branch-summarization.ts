@@ -326,7 +326,7 @@ export async function generateBranchSummary(
 	const response = await completeSimple(
 		model,
 		{ systemPrompt: SUMMARIZATION_SYSTEM_PROMPT, messages: summarizationMessages },
-		{ apiKey, headers, signal, maxTokens: 2048, metadata },
+		{ apiKey, headers, signal, maxTokens: 2048, metadata, cacheRetention: "none" },
 	);
 
 	// Check if aborted or errored

@@ -1,0 +1,86 @@
+# The checks every change runs, on GitHub and with `npm run smokes -- --small`: once through what people rely on.
+# They take a few minutes. One that was red twice without a fault of the app leaves this list.
+
+# The app starts, stops and moves its data folder
+first-run-ui
+second-copy-refused
+server-stop-page-open
+state-home-move
+state-profile-leakage
+web-launcher-home-move
+
+# A chat
+create-room-opens
+room-state-page
+conversation-switch-model
+stop-during-provider-wait
+two-windows-one-chat
+phone-voice-ui
+window-opens-between-answers-ui
+
+# What was said is saved, also when the app dies
+conversation-record-torn-write
+finished-answer-killed
+full-disk
+persistent-room-stop-recovery
+room-lost-state
+torn-chat-line
+
+# Memory: written, undone, forgotten
+forget-everything
+forget-own-words
+forget-question-page
+forgotten-stays-out
+memory-apply-hard-line
+memory-entries-api
+memory-recall
+recall-own-words
+memory-undo
+remember-never-fails
+sensitive-notes
+
+# Files
+file-edit-drafts
+room-deleted-survives
+room-file-versions
+room-files-fence
+room-hard-links
+windows-renames
+
+# Sending, deleting and running ask first
+asks-first-hard-line
+bash-approval
+connector-choice-hard-line
+delete-conversation
+everyday-asks-every-time
+mail-before-yes-ui
+mail-card-yes
+room-browser-unattended
+scheduled-prompt-background-execution
+scheduled-run-once-hard-line
+sending-rule-hard-line
+
+# Keys, sign-ins, safety
+anthropic-api-key-provider
+connector-secrets
+failure-details-mask
+local-guard
+persistent-room-localfiles-secret-floor
+provider-login-api
+remote-enroll
+remote-guard
+room-box
+room-command-modes
+room-command-tool
+room-named-outside-address
+sandbox-fails-closed-hard-line
+saved-sign-ins-lock
+saved-sign-ins-never-sent
+static-security-headers
+
+# An update from an earlier version
+home-from-0171
+l1a-constitution-upgrade-on-open
+room-older-app
+rooms-from-before
+whats-new

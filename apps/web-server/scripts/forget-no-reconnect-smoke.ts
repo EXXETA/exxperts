@@ -17,7 +17,6 @@ import { chooseDeleteConversation, openAppHome } from "./smoke-open-app.js";
 import { DELETE_CONVERSATION } from "../../web-ui/src/forget-clears-words.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 const waitUntil = waitEvery(150);
 
@@ -124,7 +123,6 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		await keepARoute(ctx);
 		const page = await ctx.newPage();
 		const failedSaves: string[] = [];
 		page.on("response", async (r) => {
@@ -185,20 +183,20 @@ try {
 		await page.locator(".persistent-agent-card").filter({ hasText: "Forget Room" }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await composer.waitFor({ timeout: 15000 });
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		await waitUntil(() => newestSocketReady(), "the room's socket is ready");
 
 		for (let round = 1; round <= 2; round += 1) {
 			await composer.fill(`Question ${round}.`);
 			await sendFromBox(page);
-			await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, `answer ${round}`);
+			await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, `answer ${round}`);
 			await answerSaved(`Question ${round}.`);
 			const socketsBefore = await socketCount();
 			await chooseDeleteConversation(page);
 			await page.getByRole("alertdialog").getByRole("button", { name: DELETE_CONVERSATION, exact: true }).click();
 			// The fresh conversation is open and its socket ready.
-			await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 0, `forget ${round} clears the transcript`);
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 0, `forget ${round} clears the transcript`);
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => newestSocketReady(socketsBefore), `forget ${round} opens the fresh conversation's socket`);
 			// A close taken for a drop dials again after the page's first retry
 			// pause (1 s), and its ready would show the toast: wait past it.
@@ -208,22 +206,56 @@ try {
 		}
 
 		// A Forget that fails after the room's socket closed: the room is not
-		// left without its reconnect, it dials again and says so.
+		// left without its reconnect, it dials again.
+		const dropSocket = () => page.evaluate(() => { const sockets = (window as any).__sockets as WebSocket[]; sockets[sockets.length - 1]?.close(); });
+		const FAILED = "Forgetting failed because of a server error.";
+		// The app first asks what the Forget would delete: that question is answered, only the Forget itself fails.
+		const failForget = async (before: () => Promise<unknown>) => {
+			await page.route("**/memento", async (route) => {
+				if (route.request().postDataJSON()?.preview === true) return route.fallback();
+				await before();
+				await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: FAILED }) });
+			});
+		};
 		await composer.fill("Question 3.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, "answer 3");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, "answer 3");
 		await answerSaved("Question 3.");
-		await page.route("**/memento", async (route) => {
-			await page.evaluate(() => { const sockets = (window as any).__sockets as WebSocket[]; sockets[sockets.length - 1]?.close(); });
-			await new Promise((resolve) => setTimeout(resolve, 300));
-			await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Forgetting failed because of a server error." }) });
-		});
+		await failForget(async () => { await dropSocket(); await new Promise((resolve) => setTimeout(resolve, 300)); });
 		await chooseDeleteConversation(page);
 		await page.getByRole("alertdialog").getByRole("button", { name: DELETE_CONVERSATION, exact: true }).click();
-		await page.getByText("Forgetting failed because of a server error.").waitFor({ timeout: 10000 });
-		await waitUntil(async () => await connectedAgain() > 0, "a failed Forget on a closed socket reconnects", 20_000);
+		await page.getByText(FAILED).waitFor({ timeout: 10000 });
+		await waitUntil(newestSocketReady, "a failed Forget on a closed socket reconnects", 20_000);
+		assert(await page.getByText(FAILED).count() === 1, "the reconnected room still says that the Forget failed");
 		await page.unroute("**/memento");
-		assert(await page.getByText("Answer from claude-fake.").count() === 1, "the conversation is still there after the failed Forget");
+		assert(await page.getByRole("main").getByText("Answer from claude-fake.").count() === 1, "the conversation is still there after the failed Forget");
+		await waitUntil(async () => !(await page.getByText("Connected again.").count()) && await newestSocketReady(), "the first reconnect's toast clears");
+		await page.evaluate(() => { (window as any).__connectedAgain = 0; });
+
+		// The Forget fails while the room comes back from a drop, with the reconnect's save on its way: the save's answer
+		// is what the room shows next, and the line that says the Forget failed stays all the same.
+		await failForget(async () => {});
+		await chooseDeleteConversation(page);
+		const yes = page.getByRole("alertdialog").getByRole("button", { name: DELETE_CONVERSATION, exact: true });
+		await yes.waitFor();
+		let letSave = () => {};
+		const saveWaits = new Promise<void>((resolve) => { letSave = resolve; });
+		let saveOut = false;
+		await page.route(/\/threads\/[^/]+$/, async (route) => {
+			if (route.request().method() !== "PUT") return route.fallback();
+			saveOut = true;
+			await saveWaits;
+			await route.fallback();
+		});
+		await dropSocket();
+		await waitUntil(() => saveOut, "the reconnect saves the conversation");
+		await yes.click();
+		await waitUntil(async () => await page.getByText(FAILED).count() === 2, "the second Forget says that it failed");
+		letSave();
+		await waitUntil(newestSocketReady, "the room is back", 20_000);
+		assert(await page.getByText(FAILED).count() === 2, "a Forget that failed while the room came back still says so once it is back");
+		await page.unroute(/\/threads\/[^/]+$/);
+		await page.unroute("**/memento");
 		// The count starts again once this toast has cleared itself.
 		await waitUntil(async () => !(await page.getByText("Connected again.").count()) && await newestSocketReady(), "the reconnect's toast clears");
 		await page.evaluate(() => { (window as any).__connectedAgain = 0; });
@@ -232,6 +264,7 @@ try {
 		await stopSmokeServer(server);
 		server = undefined;
 		await waitUntil(() => page.evaluate(() => { const sockets = (window as any).__sockets as WebSocket[]; return sockets[sockets.length - 1].readyState === WebSocket.CLOSED; }), "the page sees the drop");
+		await page.locator(".connection-banner").waitFor({ timeout: 10_000 });
 		startServer();
 		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server back");
 		await waitUntil(async () => await connectedAgain() > 0, "a real drop says Connected again.", 40_000);

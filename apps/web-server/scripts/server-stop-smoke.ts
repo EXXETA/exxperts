@@ -765,7 +765,8 @@ async function signals(): Promise<void> {
 
 async function exitListeners(): Promise<void> {
 	const run = async (signal: NodeJS.Signals, what: string): Promise<string | null> => {
-		const s = await startServer(what);
+		// The counters' own write, 200 ms after a recall, never comes: only the exit listeners can write them, however slow the computer.
+		const s = await startServer(what, { preload: "server-stop-held-write-preload.mjs" });
 		const { roomId, conversationId, roomDir } = await makeRoom(s, "Recall Room");
 		const seeded = await requestJson(s, `/api/persistent-agents/${encodeURIComponent(roomId)}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "fact", topic: "Crossings", text: "The zebra crossing sits on Kestrel Street." }) });
 		assert(seeded.status === 200, `${what}: seeding the note: ${seeded.status} ${JSON.stringify(seeded.body)}`);
@@ -773,11 +774,12 @@ async function exitListeners(): Promise<void> {
 		recallResultAt = 0;
 		recallResultText = "";
 		live.send({ type: "prompt", text: `Where is the crossing? ${RECALL}` });
-		// Polled closely: the recall is counted when the tool runs, and written 200 ms later.
+		// Polled closely: the recall is counted when the tool runs.
 		const deadline = Date.now() + 30_000;
 		while (recallResultAt === 0 && Date.now() < deadline) await sleep(2);
 		assert(recallResultAt > 0, `${what}: the room never recalled (the stand-in got no tool result)`);
 		assert(recallResultText.includes("Kestrel Street"), `${what}: the recall did not show the seeded note: ${recallResultText.slice(0, 500)}`);
+		assert(s.output().includes("held the memory-use write"), `${what}: the counters' own write was not held back`);
 		await sleep(Math.max(0, recallResultAt + 50 - Date.now()));
 		s.process.kill(signal);
 		const ended = await endWithin(s, 8_000, what);
@@ -823,8 +825,6 @@ async function scheduledTail(): Promise<void> {
 			sharedServer: false,
 			waitSeconds: () => 0,
 			turnsRunning: () => 0,
-			specialistTasksRunning: () => 0,
-			abortSpecialistTasks: () => {},
 			schedulerTickRunning: () => false,
 			stopLoops: () => {},
 		});

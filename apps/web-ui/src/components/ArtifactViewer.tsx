@@ -1,15 +1,32 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from "react";
+import { MarkedInFile } from "./reply-quote";
 import { BackArrowIcon, CloseIcon, ExpandIcon } from "./icons";
+import type { KeptVersion } from "../../../web-server/src/room-folder-shapes";
 import { PLAIN_TEXT_PREVIEW_EXTENSIONS } from "../../../web-server/src/plain-text-preview";
 import { fileDownloadUrl } from "./asset-viewer-footer";
+import { shownFileName } from "./file-line";
 import { useFileLinks } from "./file-previews/file-links";
-import { type FileHeaders, FileViewLine, fileViewUrl, useSharedServer } from "./file-previews/file-view";
+import { type FileHeaders, FileViewLine, filePlaceUrl, fileViewUrl, useSharedServer } from "./file-previews/file-view";
 import { CANT_SHOW, CANT_SHOW_KIND } from "./file-previews/file-view-words";
+import { isWebPage } from "./file-previews/web-page-name";
+import { useFileKeys } from "../file-keys";
 import { FileZoom, ScaledFrame, ZoomButtons } from "./file-previews/file-zoom";
 import { FolderPage, FolderPicture, folderPictureKind, FolderText } from "./file-previews/folder-views";
-import { folderFileUrl, type FolderFileShown, folderViewUrl, LOCAL_ACTION } from "./folder-files";
+import { folderFileUrl, folderPlaceUrl, type FolderFileShown, folderViewUrl, LOCAL_ACTION } from "./folder-files";
 import { MarkdownView } from "./file-previews/markdown-view";
 import { TextView } from "./file-previews/text-view";
+import { RenameField } from "./file-acts";
+import { type FileAbout, FileStands, useFileMenu } from "./file-head";
+import type { RoomMenuItem } from "./room-menu";
+import { EditStands, KeptStands, useKeptChanges } from "./file-edit/edit-head";
+import { useFileEdit } from "./file-edit/use-file-edit";
+import { changesOf, FileVersionsView, useFileVersions } from "./file-versions";
+import { CantShow } from "./file-previews/cant-show";
+import { usePageMark } from "../page-marks";
+import { unlockFolderFile } from "../folder-changes";
+import { unlockRoomFile } from "../room-files-api";
+import { type OpenedPlace, PlaceInFile } from "./file-previews/place-in-file";
+import { said, t } from "../words";
 
 // pdf.js and its viewer load with the first PDF opened.
 const PdfView = lazy(() => import("./file-previews/pdf-view"));
@@ -42,7 +59,7 @@ interface Props {
 	files?: ArtifactRef[];
 	onSelectFile?: (file: ArtifactRef) => void;
 	/** What a person does with the file, in the head: `onAsWritten` switches a Markdown file between its page and its text. */
-	actions?: (onAsWritten?: () => void) => ReactNode;
+	actions?: (onAsWritten: (() => void) | undefined, file: RoomMenuItem[]) => ReactNode;
 	/**
 	 * Bumped by the host when the bytes behind the CURRENT route change while
 	 * the viewer is open (a revise rewrote files/<name> in place) — the route
@@ -52,12 +69,26 @@ interface Props {
 	reloadNonce?: number;
 	/** Set when the file opened from the room's Attachments: a back arrow returns to them. */
 	onBack?: () => void;
+	/** Where Back leads, for its name. Files by itself. */
+	backLabel?: string;
 	/**
 	 * A file of the room's folders at the computer, drawn from its bytes, which
 	 * its route answers only as a download; `artifact` then names it for the
 	 * header alone. It has no address a tab could open.
 	 */
 	folderFile?: FolderFileShown;
+	/** What the head says under the file's name and holds in its ⋯ (file-head.tsx). */
+	about?: (versions: { shown: boolean; onToggle: () => void; now: KeptVersion } | null) => FileAbout;
+	/** The person may change this chat file: it opens for writing, and keeps its earlier versions. */
+	mayChange?: boolean;
+	/** Changes when the room's answers may have changed the file: its versions are read again. */
+	versionsAt?: number;
+	/** Opens on what changed: the person pressed the change under the answer. */
+	showChanges?: boolean;
+	/** The place in the file it is opened at: one an answer rests on. */
+	place?: OpenedPlace;
+	/** An earlier version of a folder file took its place; `from` is the version it had. */
+	onWentBack?: (from: string) => void;
 }
 
 type RouteResolution = { url: string; segments: string[] } | { error: string };
@@ -103,37 +134,40 @@ export function resolveRouteUrl(taskId: string, relativePath: string, roomId?: s
 	return { url, segments };
 }
 
-export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maximized, onToggleMaximize, roomId, assetTitle, originLine, files, onSelectFile, actions, reloadNonce, onBack, folderFile }: Props) {
-	const extension = artifact.extension.toLowerCase();
+export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maximized, onToggleMaximize, roomId, assetTitle, originLine, files, onSelectFile, actions, reloadNonce, onBack, backLabel = "Back to Files", folderFile, about, showChanges = false, versionsAt = 0, place, onWentBack, mayChange = false }: Props) {
+	const sharedServer = useSharedServer();
+	// The two endings of a web page are one kind; a shared server hands the shorter one over only as a download. A PowerPoint template is drawn as a deck.
+	const extension = sharedServer === false && isWebPage(artifact.extension.toLowerCase()) ? ".html" : artifact.extension.toLowerCase().replace(/^\.potx$/, ".pptx");
 	// Vocabulary: a user-added row is a "file" everywhere the chrome speaks —
 	// "artifact" stays reserved for room-made task outputs.
 	const isUserFile = taskId.startsWith("file:") || folderFile !== undefined;
-	const noun = isUserFile ? "file" : "artifact";
 	// The kicker is a template's short id or the noun, both lower case; in sentence
 	// case it starts with a capital. The bare noun says nothing the file's own
 	// name does not; the mac app hides it so the head fits its top row
 	// (34-desktop-app.css).
 	const kickerIsNoun = !(assetTitle && !isUserFile);
-	const kickerWords = kickerIsNoun ? noun : templateLabel;
-	const kicker = kickerWords.charAt(0).toUpperCase() + kickerWords.slice(1);
+	const kicker = kickerIsNoun ? (isUserFile ? t("File") : t("Artifact")) : said(templateLabel.charAt(0).toUpperCase() + templateLabel.slice(1));
 	// One file on show: the title is its full name, extension included, so a
 	// file that cannot be previewed says what it is. Several files keep the
 	// row's title; their tabs name each file.
-	const shownFileName = artifact.relativePath.split("/").pop() ?? "";
-	const title = assetTitle && shownFileName && (!files || files.length <= 1) ? shownFileName : (assetTitle ?? templateLabel);
+	const fileName = artifact.relativePath.split("/").pop() ?? "";
+	const title = assetTitle && fileName && (!files || files.length <= 1) ? fileName : (assetTitle ?? templateLabel);
+	const shownTitle = isUserFile && !folderFile ? shownFileName(title) : title;
 	const resolved = useMemo(() => resolveRouteUrl(taskId, artifact.relativePath, roomId), [taskId, artifact.relativePath, roomId]);
 	// A folder file has no route a frame or a tab could load.
 	const routeUrl = !folderFile && "url" in resolved ? resolved.url : null;
 	// A sheet or a deck is drawn from the room's view of the file by its name
 	// among the room's files, whoever added it; a run's older file has none.
 	const viewUrl = roomId && routeUrl && artifact.relativePath.startsWith("files/") && "segments" in resolved ? fileViewUrl(roomId, resolved.segments[0]!) : null;
-	const sharedServer = useSharedServer();
 
 	// Remount the sandboxed frame whenever the artifact identity changes so a
 	// previous document can never linger in a reused iframe (Preview.tsx pattern).
 	// reloadNonce covers the other direction: same identity, new bytes.
 	const frameKey = `${folderFile ? `folder:${folderFile.path}` : (routeUrl ?? "no-artifact")}#${reloadNonce ?? 0}`;
 	const links = useFileLinks(frameKey);
+	const viewer = useRef<HTMLElement | null>(null);
+	const markRef = usePageMark("file", viewer);
+	useFileKeys(viewer, folderFile?.path ?? taskId, title);
 	const [zoom, setZoom] = useState<{ key: string; zoom: number }>({ key: frameKey, zoom: 1 });
 	const zoomNow = zoom.key === frameKey ? zoom.zoom : 1;
 	// A picture whose file is broken or gone says so, as every other kind does.
@@ -147,10 +181,48 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 	const [asWritten, setAsWritten] = useState<string | null>(null);
 	const flipAsWritten = extension === ".md" && sharedServer === false ? () => setAsWritten((now) => (now === frameKey ? null : frameKey)) : undefined;
 
+	// What the room changed in a file of its folder: the count stands in the line under the head, and opens the changes in the file's place.
+	const chatFile = mayChange && roomId && !folderFile && sharedServer === false && artifact.relativePath.startsWith("files/") ? { roomId, path: artifact.relativePath, name: fileName } : undefined;
+	const changed = folderFile ?? chatFile;
+	const read = useFileVersions(changed, `${frameKey}:${versionsAt}`), versions = read === "gone" ? null : read;
+	const changes = changesOf(versions);
+	const [changesFor, setChangesFor] = useState<string | null>(showChanges && folderFile ? folderFile.path : null);
+	// A place is in the file, not in the list of what changed in it, and a Markdown file has it on its page.
+	const [placedAt, setPlacedAt] = useState(place);
+	if (place !== placedAt) {
+		setPlacedAt(place);
+		if (place) { setChangesFor(null); setAsWritten(null); }
+	}
+	// Opened once more, from its card: the file itself again, or what changed where that was asked for.
+	const [openedAs, setOpenedAs] = useState(folderFile);
+	if (folderFile !== openedAs) {
+		setOpenedAs(folderFile);
+		setChangesFor(showChanges && folderFile ? folderFile.path : null);
+	}
+	const changesShown = changes > 0 && versions !== null && changed !== undefined && changesFor === changed.path;
+
+	const mayEdit = (chatFile !== undefined || folderFile?.changes === true) && sharedServer === false && !changesShown;
+	const last = versions?.versions.at(-1), byRoom = (last?.stayed ?? last)?.by === "room";
+	const edit = useFileEdit(changed, extension, viewer, { may: mayEdit, byRoom, asWritten: asWritten === frameKey });
+	const words = edit?.words;
+	// Written in since it was opened at a place, the file stays where the person left it.
+	const writing = Boolean(edit?.editor);
+	const [written, setWritten] = useState<{ writing: boolean; from?: OpenedPlace }>({ writing: false });
+	if (written.writing !== writing) setWritten({ writing, from: writing ? place : written.from });
+
+	const kept = useKeptChanges(edit ? changed : undefined, writing);
+	// Moved or deleted while it is on show: nothing can be done to it until it is back. One that is written in stays open, with every word.
+	const gone = read === "gone" && !writing;
+	const head = writing || gone ? null : about?.(changes > 0 && changed ? { shown: changesShown, now: versions!.versions.at(-1)!, onToggle: () => setChangesFor(changesShown ? null : changed.path) } : null) ?? null;
+	const fileMenu = useFileMenu();
+	const [renaming, setRenaming] = useState<string | null>(null);
+	const renames = head?.onRename !== undefined && renaming === frameKey;
+
 	const drawn = (body: ReactNode) => (
-		<div className="artifact-viewer-body file-view-body" {...links.guard}>
+		<div className={`artifact-viewer-body file-view-body${extension === ".xlsx" ? " is-workbook" : extension === ".pdf" || extension === ".docx" || extension === ".pptx" ? " is-paper" : ""}`} {...links.guard}>
 			{body}
 			{links.dialog}
+			<MarkedInFile roomId={roomId ?? folderFile?.roomId ?? null} name={folderFile?.path ?? fileName} />
 		</div>
 	);
 
@@ -163,21 +235,22 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 	function renderFolderBody(file: FolderFileShown) {
 		const url = folderFileUrl(file.roomId, file.path);
 		const at = { url, fileKey: frameKey, headers: LOCAL_ACTION };
-		if (folderPictureKind(extension)) return <FolderPicture key={frameKey} {...at} extension={extension} alt={`${file.name} preview`} />;
-		if (extension === ".html") return <FolderPage key={frameKey} {...at} title={`${file.name} page`} />;
-		if (extension === ".md") return drawn(<MarkdownView key={frameKey} {...at} rawFrame={<FolderText {...at} title={`${file.name} text`} />} raw={asWritten === frameKey} onLink={links.ask} />);
-		if (PLAIN_TEXT_PREVIEW_EXTENSIONS.has(extension)) return drawn(<TextView key={frameKey} {...at} extension={extension} />);
-		if (extension === ".pdf") return drawn(<Suspense fallback={<div className="file-view-loading" aria-busy="true" />}><PdfView key={frameKey} {...at} onLink={links.ask} /></Suspense>);
+		if (folderPictureKind(extension)) return <FolderPicture key={frameKey} {...at} extension={extension} alt={t("{name} preview", { name: file.name })} />;
+		if (extension === ".html") return <FolderPage key={frameKey} {...at} title={t("{name} page", { name: file.name })} />;
+		if (extension === ".md") return drawn(<MarkdownView key={frameKey} {...at} rawFrame={<FolderText {...at} title={t("{name} text", { name: file.name })} />} raw={asWritten === frameKey} onLink={links.ask} words={words} />);
+		if (PLAIN_TEXT_PREVIEW_EXTENSIONS.has(extension)) return drawn(<TextView key={frameKey} {...at} extension={extension} words={words} />);
+		if (extension === ".pdf") return drawn(<Suspense fallback={<div className="file-view-loading" aria-busy="true" />}><PdfView key={frameKey} {...at} onLink={links.ask} unlock={(password) => unlockFolderFile(file.roomId, file.path, password)} /></Suspense>);
 		if (extension === ".docx" || extension === ".xlsx" || extension === ".pptx") return drawn(office(folderViewUrl(file.roomId, file.path), LOCAL_ACTION));
-		return <FileViewLine line={CANT_SHOW_KIND} />;
+		return <CantShow name={file.name} url={url} headers={LOCAL_ACTION} fileKey={frameKey} />;
 	}
 
 	function renderBody() {
+		if (changed && changesShown) return <FileVersionsView key={changed.path} file={changed} versions={versions} onWentBack={(from) => { setChangesFor(null); onWentBack?.(from); }} />;
 		if (folderFile) return renderFolderBody(folderFile);
 		if (!routeUrl) {
 			return (
 				<div className="artifact-viewer-error" role="alert">
-					{"error" in resolved ? resolved.error : `This ${noun} could not be located for preview.`}
+					{"error" in resolved ? resolved.error : (isUserFile ? t("This file could not be located for preview.") : t("This artifact could not be located for preview."))}
 				</div>
 			);
 		}
@@ -188,14 +261,14 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 			if (badPicture === frameKey) return <FileViewLine line={CANT_SHOW} />;
 			return (
 				<div className="artifact-viewer-body artifact-viewer-body-image">
-					<img key={frameKey} className="artifact-viewer-image" src={routeUrl} alt={`${templateLabel} preview`} onError={() => setBadPicture(frameKey)} style={zoomNow === 1 ? undefined : { width: `${zoomNow * 100}%`, maxWidth: "none", maxHeight: "none", flex: "none" }} />
+					<img key={frameKey} className="artifact-viewer-image" src={routeUrl} alt={t("{name} preview", { name: templateLabel })} onError={() => setBadPicture(frameKey)} style={zoomNow === 1 ? undefined : { width: `${zoomNow * 100}%`, maxWidth: "none", maxHeight: "none", flex: "none" }} />
 				</div>
 			);
 		}
 		// Every other kind waits until the page knows whether it is on a shared server.
 		if (sharedServer === null) return <div className="artifact-viewer-body" aria-busy="true" />;
-		if (PLAIN_TEXT_PREVIEW_EXTENSIONS.has(extension) && !sharedServer) return drawn(<TextView key={frameKey} url={routeUrl} fileKey={frameKey} extension={extension} />);
-		if (extension === ".html" && !sharedServer) return <FolderPage key={frameKey} url={routeUrl} fileKey={frameKey} title={`${templateLabel} artifact`} />;
+		if (PLAIN_TEXT_PREVIEW_EXTENSIONS.has(extension) && !sharedServer) return drawn(<TextView key={frameKey} url={routeUrl} fileKey={frameKey} extension={extension} words={words} />);
+		if (extension === ".html" && !sharedServer) return <FolderPage key={frameKey} url={routeUrl} fileKey={frameKey} title={t("{name} artifact", { name: templateLabel })} />;
 		if (sharedServer && (extension === ".html" || extension === ".md" || PLAIN_TEXT_PREVIEW_EXTENSIONS.has(extension))) {
 			// sandbox="" is DELIBERATE and intentionally stricter than the route's CSP
 			// (which allows scripts): every v1 template's HTML is static by construction
@@ -210,10 +283,10 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 			return <div className="artifact-viewer-body artifact-viewer-body-frame">{textFrame(routeUrl, extension !== ".html")}</div>;
 		}
 		if (!sharedServer && extension === ".pdf") {
-			return drawn(<Suspense fallback={<div className="file-view-loading" aria-busy="true" />}><PdfView key={frameKey} url={fileDownloadUrl(routeUrl)} fileKey={frameKey} onLink={links.ask} /></Suspense>);
+			return drawn(<Suspense fallback={<div className="file-view-loading" aria-busy="true" />}><PdfView key={frameKey} url={fileDownloadUrl(routeUrl)} fileKey={frameKey} onLink={links.ask} unlock={roomId && viewUrl && "segments" in resolved ? (password) => unlockRoomFile(roomId, resolved.segments[0]!, password) : undefined} /></Suspense>);
 		}
 		if (!sharedServer && extension === ".md") {
-			return drawn(<MarkdownView key={frameKey} url={routeUrl} fileKey={frameKey} rawFrame={textFrame(routeUrl, true)} raw={asWritten === frameKey} onLink={links.ask} />);
+			return drawn(<MarkdownView key={frameKey} url={routeUrl} fileKey={frameKey} rawFrame={textFrame(routeUrl, true)} raw={asWritten === frameKey} onLink={links.ask} words={words} />);
 		}
 		if (!sharedServer && (extension === ".docx" || extension === ".xlsx" || extension === ".pptx")) {
 			if (!viewUrl) return <FileViewLine line={CANT_SHOW_KIND} />;
@@ -231,7 +304,7 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 						key={frameKey}
 						className="artifact-viewer-frame"
 						src={routeUrl}
-						title={`${templateLabel} document`}
+						title={t("{name} document", { name: templateLabel })}
 						loading="eager"
 						referrerPolicy="no-referrer"
 					/>
@@ -239,10 +312,10 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 			);
 		}
 		// A shared server keeps its own line; here the kind is named.
-		if (!sharedServer) return <FileViewLine line={CANT_SHOW_KIND} />;
+		if (!sharedServer) return <CantShow name={fileName ?? title} url={fileDownloadUrl(routeUrl)} fileKey={frameKey} />;
 		return (
 			<div className="artifact-viewer-error" role="alert">
-				This {noun} type cannot be previewed.
+				{isUserFile ? t("This file type cannot be previewed.") : t("This artifact type cannot be previewed.")}
 			</div>
 		);
 	}
@@ -255,7 +328,7 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 					className={`artifact-viewer-frame${plainText ? " artifact-viewer-frame-text" : ""}`}
 					sandbox=""
 					src={url}
-					title={`${templateLabel} artifact`}
+					title={t("{name} artifact", { name: templateLabel })}
 					loading="eager"
 					referrerPolicy="no-referrer"
 				/>
@@ -264,13 +337,13 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 	}
 
 	return (
-		<aside className={`artifact-viewer${maximized ? " artifact-viewer-maximized" : ""}`} aria-label={isUserFile ? "File viewer" : "Artifact viewer"}>
+		<aside ref={markRef} className={`artifact-viewer${maximized ? " artifact-viewer-maximized" : ""}`} aria-label={isUserFile ? "File viewer" : "Artifact viewer"}>
 			{/* Provenance chrome: app-drawn header the artifact cannot forge. It names
 			    the producing template and asserts the sandbox — deliberately NO task
 			    ids appear here. */}
 			<header className="artifact-viewer-head">
 				{onBack && (
-					<button type="button" className="rs-btn rs-btn-icon rs-btn-sm artifact-viewer-back" onClick={onBack} aria-label="Back to Files" title="Back to Files">
+					<button type="button" className="rs-btn rs-btn-icon rs-btn-sm artifact-viewer-back" onClick={onBack} aria-label={backLabel} title={backLabel}>
 						<BackArrowIcon />
 					</button>
 				)}
@@ -278,16 +351,20 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 					{/* The sandbox assertion moved from a visible badge into this tooltip:
 					    it is provenance for the curious, not action-relevant status. The
 					    hidden span keeps it announced for assistive tech. */}
-					<div className={`artifact-viewer-kicker${kickerIsNoun ? " artifact-viewer-kicker-noun" : ""}`} title={drawnInPage ? undefined : "Rendered inside a locked-down sandbox"}>
+					<div className={`artifact-viewer-kicker${kickerIsNoun || head || writing || gone ? " artifact-viewer-kicker-noun" : ""}`} title={drawnInPage ? undefined : "Rendered inside a locked-down sandbox"}>
 						{kicker}
-						{!drawnInPage && <span className="artifact-viewer-sr-note">, rendered inside a locked-down sandbox</span>}
+						{!drawnInPage && <span className="artifact-viewer-sr-note">Rendered inside a locked-down sandbox</span>}
 					</div>
-					<div className="artifact-viewer-template" title={title}>{title}</div>
+					{renames ? <RenameField name={head.name} onName={head.onRename!} onLeave={() => setRenaming(null)} /> : <>
+					<div className="artifact-viewer-template" title={title}>{shownTitle}</div>
+					{edit?.editor && changed ? <EditStands key={changed.path} roomId={changed.roomId} path={changed.path} /> : gone ? <div className="file-head-line"><span className="file-line" role="status">Moved or deleted since</span></div> : kept !== null ? <KeptStands at={kept} /> : head && <FileStands {...head} from={kickerIsNoun ? undefined : kicker} />}
+					</>}
 					{originLine && <div className="artifact-viewer-origin">{originLine}</div>}
 				</div>
 				<div className="artifact-viewer-head-right">
 					<div className="artifact-viewer-actions">
-						{actions?.(flipAsWritten)}
+						{!gone && edit?.button}
+						{!edit?.editor && !gone && actions?.(flipAsWritten, fileMenu(head, () => setRenaming(frameKey)))}
 						<button
 							type="button"
 							className="artifact-viewer-icon"
@@ -330,8 +407,12 @@ export function ArtifactViewer({ taskId, templateLabel, artifact, onClose, maxim
 					})}
 				</div>
 			)}
-			<FileZoom.Provider value={zoomNow}>{renderBody()}</FileZoom.Provider>
-			{zooms && <ZoomButtons zoom={zoomNow} onZoom={(next) => setZoom({ key: frameKey, zoom: next })} />}
+			<PlaceInFile opened={changesShown || (place && place === written.from) ? undefined : place} ask={folderFile ? folderPlaceUrl(folderFile.roomId, folderFile.path) : viewUrl && filePlaceUrl(viewUrl)} headers={folderFile ? LOCAL_ACTION : undefined}>
+				<FileZoom.Provider value={zoomNow}>
+					{edit?.editor ?? renderBody()}
+				</FileZoom.Provider>
+			</PlaceInFile>
+			{zooms && !changesShown && <ZoomButtons zoom={zoomNow} onZoom={(next) => setZoom({ key: frameKey, zoom: next })} />}
 		</aside>
 	);
 }

@@ -1,4 +1,5 @@
 import { useEscapeKey } from "./use-escape-key";
+import { personLocale } from "../person-locale";
 
 interface TaskStoreGcView {
 	totalBytes: number;
@@ -10,7 +11,7 @@ function fmtMb(bytes: number): string {
 	return `${(bytes / 1_000_000).toFixed(bytes >= 100_000_000 ? 0 : 1)} MB`;
 }
 
-// Store-wide GC surfaces (assets contract §4): a quiet banner on Home once the
+// Store-wide GC surfaces (assets contract §4): a quiet banner on All rooms once the
 // safety valve's threshold is crossed, and the approval dialog that names
 // exactly what would go. Nothing is deleted without the explicit confirm.
 function TaskStoreGcBanner({ assessment, onReview, onDismiss }: { assessment: TaskStoreGcView; onReview: () => void; onDismiss: () => void }) {
@@ -32,18 +33,20 @@ function TaskStoreGcDialog({ assessment, busy, onConfirm, onClose }: { assessmen
 		<div className="checkpoint-preview-backdrop maintain-confirm-backdrop" role="dialog" aria-modal="true" aria-label="Review task-store cleanup">
 			<section className="checkpoint-input-card maintain-confirm-card task-store-gc-card">
 				<h2>Free up task storage</h2>
-				<p>These {proposal.candidates.length} are from old work no conversation refers to anymore. Deleting them frees {fmtMb(proposal.reclaimBytes)}; your Files and saved snapshots stay.</p>
+				{proposal.candidates.length === 1
+					? <p>This one is from old work no conversation refers to anymore. Deleting it frees {fmtMb(proposal.reclaimBytes)}; your Files and saved snapshots stay.</p>
+					: <p>These {proposal.candidates.length} are from old work no conversation refers to anymore. Deleting them frees {fmtMb(proposal.reclaimBytes)}; your Files and saved snapshots stay.</p>}
 				<div className="task-store-gc-list">
 					{proposal.candidates.map((candidate) => (
 						<div key={candidate.taskId} className="task-store-gc-row">
 							<span className="task-store-gc-title">{candidate.title || candidate.taskId}</span>
-							<span className="task-store-gc-meta">{candidate.startedAt ? new Date(candidate.startedAt).toLocaleDateString() : "—"} · {fmtMb(candidate.bytes)}</span>
+							<span className="task-store-gc-meta">{candidate.startedAt ? new Date(candidate.startedAt).toLocaleDateString(personLocale()) : "—"} · {fmtMb(candidate.bytes)}</span>
 						</div>
 					))}
 				</div>
 				<div className="checkpoint-preview-actions">
 					<button className="rs-btn" autoFocus disabled={busy} onClick={onClose}>Cancel</button>
-					<button className="rs-btn rs-btn-danger" disabled={busy} onClick={onConfirm}>{busy ? "Deleting…" : `Delete ${proposal.candidates.length} task folders`}</button>
+					<button className="rs-btn rs-btn-danger" disabled={busy} onClick={onConfirm}>{busy ? "Deleting…" : proposal.candidates.length === 1 ? "Delete 1 task folder" : `Delete ${proposal.candidates.length} task folders`}</button>
 				</div>
 			</section>
 		</div>

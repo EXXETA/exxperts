@@ -131,9 +131,8 @@ export type ServerHooks = {
 	// commands. Without it, or when it gives false, the stored setting decides.
 	roomFilesAreTheFolder?: () => boolean;
 	// The options the server's own prompt calls pass to a session, asked at
-	// each call; without it, or when it gives nothing, the session's defaults.
-	// expandPromptTemplates false means a message that starts with "/" reaches
-	// the model as written instead of running a command.
+	// each call. Without it a message that starts with "/" reaches the model as
+	// written; expandPromptTemplates true lets it run a command instead.
 	promptOptions?: () => { readonly expandPromptTemplates?: boolean };
 	// How long a scheduled run's turn may take, in milliseconds, asked when a
 	// scheduler tick starts (scheduled-prompt-background-execution.ts); without
@@ -267,11 +266,11 @@ export type ServerHooks = {
 	// Called once, while the server registers its routes (request-checks.ts),
 	// with the server, so an entry can add routes of its own. Without it, none.
 	routes?: (app: FastifyInstance) => void;
-	// Called once as each live connection's handler starts, a room's or Home's,
+	// Called once as each live connection's handler starts, a room's or All rooms',
 	// with that connection and a question to ask it later: when its room was
 	// last active (a message taken, an answer ended), or null while an answer
 	// is prepared or runs there, a consult or a summary runs, or the page has
-	// not joined its room yet; Home's, when it opened. Without it, nothing.
+	// not joined its room yet; All rooms', when it opened. Without it, nothing.
 	connectionOpened?: (req: FastifyRequest, connection: LiveConnection, quietSince: () => number | null) => void;
 	// Asked for every message a room's live connection takes (room-socket.ts),
 	// held ones included, before it is handled, with the room and the parsed
@@ -324,10 +323,66 @@ export type ServerHooks = {
 	legacySkillsLeft?: (left: { readonly folder: string; readonly count: number }) => void;
 };
 
+// Every slot by name. The compiler holds it to the type above, so neither gains or loses a slot alone.
+const SLOTS: { readonly [Slot in keyof Required<ServerHooks>]: true } = {
+	webUiDist: true,
+	loggerOptions: true,
+	edgeRequest: true,
+	authToken: true,
+	pageSecurityHeaders: true,
+	guardRequest: true,
+	clientContext: true,
+	publicPages: true,
+	stopWaitSeconds: true,
+	ignoresStoredWorkspaceSettings: true,
+	roomFilesAreTheFolder: true,
+	promptOptions: true,
+	scheduledRunLimitMs: true,
+	retriesInterruptedScheduledRuns: true,
+	scheduledRunPause: true,
+	connectorEntryRefusal: true,
+	roomConnectors: true,
+	gatewayAddressRefusal: true,
+	roomCreated: true,
+	roomRefusal: true,
+	roomViewer: true,
+	roomSharing: true,
+	threadSaveRule: true,
+	taskRoomOf: true,
+	roomOrderFolder: true,
+	askChatFolder: true,
+	newRoomId: true,
+	whoIsAsking: true,
+	roomPerson: true,
+	personName: true,
+	personMayUseRoom: true,
+	roomDoorOnceWaited: true,
+	liveSessionJoins: true,
+	startGateway: true,
+	storedValues: true,
+	routes: true,
+	connectionOpened: true,
+	frameRefusal: true,
+	usageOwner: true,
+	roomOwnerOnRecord: true,
+	contentRoomOf: true,
+	notesBeforeMessage: true,
+	answerLanded: true,
+	waitingNotes: true,
+	conversationSeen: true,
+	draftReady: true,
+	deletionLanded: true,
+	legacySkillsLeft: true,
+};
+
 let registered: Readonly<ServerHooks> | null = null;
 
-// Called once, by an entry file, before it imports index.ts.
+// Called once, by an entry file, before it imports index.ts. A slot this server
+// doesn't have would never be asked, and a protection it stands for would be
+// missing without a word, so the start ends there instead.
 export function registerServerHooks(hooks: ServerHooks): void {
+	const unknown = Object.keys(hooks).filter((slot) => !Object.hasOwn(SLOTS, slot));
+	if (unknown.length > 0) throw new Error(`this server has no such hooks: ${unknown.join(", ")}`);
 	if (registered) throw new Error("server hooks are already registered");
 	registered = Object.freeze({ ...hooks });
 }
@@ -335,6 +390,10 @@ export function registerServerHooks(hooks: ServerHooks): void {
 // The registered hooks; empty when no entry registered.
 export function serverHooks(): Readonly<ServerHooks> {
 	return registered ?? {};
+}
+
+export function promptOptions(): { readonly expandPromptTemplates?: boolean } {
+	return { expandPromptTemplates: false, ...serverHooks().promptOptions?.() };
 }
 
 // True only once an entry has registered: this process is a shared server.

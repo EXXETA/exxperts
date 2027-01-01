@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { serverHooks } from "./server-hooks.js";
 
@@ -61,7 +62,6 @@ export const START_GATEWAY_REFUSAL = "This gateway is set by your organisation's
  * absent means Unknown, and answers say "unknown" for it.
  */
 export type ModelsRunIn = "eu" | "outside-eu";
-export type ModelsRunInAnswer = ModelsRunIn | "unknown";
 
 /** A stored value: either place, or absent for anything else. */
 export function storedModelsRunIn(value: unknown): ModelsRunIn | undefined {
@@ -194,10 +194,13 @@ export type GatewayModelDetected = {
 	adaptiveThinking?: boolean;
 	/**
 	 * Whether the gateway says the deployment honors prompt-cache markers. Pure
-	 * detection with no override: a marker sent where the deployment rejects it
-	 * fails the whole request, so only the gateway's own word turns it on.
+	 * detection with no override. A false keeps the markers out; where a Claude
+	 * model's gateway says nothing, they are sent, and left out from the first
+	 * refusal on (refused-fields.ts in the runtime).
 	 */
 	promptCaching?: boolean;
+	/** Whether it is a Claude model, by its name or the one behind it: only those need cache marks in the prompt. */
+	claude?: true;
 	/**
 	 * The price the gateway publishes for this model. Detection only: no
 	 * override exists, because a price typed by hand is a guess about somebody
@@ -261,6 +264,8 @@ export type EffectiveGatewayModel = {
 	 * deployment caches its prefix.
 	 */
 	promptCaching?: boolean;
+	/** Whether it is a Claude model, under whatever name the gateway offers it. */
+	claude?: true;
 	/** The published price, when the gateway published one. Absent means unknown, and unknown is never written as zero. */
 	cost?: GatewayModelCost;
 };
@@ -295,6 +300,7 @@ export function effectiveGatewayModel(model: GatewayRoomModel): EffectiveGateway
 		// deployment caches its prefix is not something a capability switch
 		// changes, and no override exists for it.
 		...(promptCaching !== undefined ? { promptCaching } : {}),
+		...(model.detected?.claude ? { claude: true as const } : {}),
 		// The price rides on detection alone and on nothing else: switching a
 		// capability off changes what a turn does, not what its tokens cost.
 		...(cost ? { cost } : {}),
@@ -319,9 +325,18 @@ export type OpenAiCompatibleGateway = {
 	 * registering exactly as they did.
 	 */
 	maintenanceModelDetected?: GatewayModelDetected;
+	/**
+	 * Every chat model it has listed since its models were last chosen, so a
+	 * new one can be told from one a person left out. Absent until it is next
+	 * read, and always on a shared server.
+	 */
+	offered?: string[];
 	/** Where its models run, as its admin or the install states it; absent is Unknown. */
 	runsIn?: ModelsRunIn;
 };
+
+/** A removed gateway's ids and address: connected again at that address it is the same one, and the rooms on it go on. */
+export type RemovedGateway = { id: string; providerId: string; baseUrl: string; label?: string };
 
 export type OpenAiCompatibleGatewaysReadResult = {
 	gateways: OpenAiCompatibleGateway[];
@@ -332,6 +347,8 @@ export type OpenAiCompatibleGatewaysReadResult = {
 	 * pointing at it would quietly re-attach to a different endpoint.
 	 */
 	retiredProviderIds: string[];
+	/** Where each removed gateway was, the latest last. */
+	removed: RemovedGateway[];
 	errors: string[];
 	/**
 	 * The store file exists but could not be read. The gateway list is therefore
@@ -423,6 +440,7 @@ export function parseGatewayDetectedSnapshot(raw: Record<string, unknown> | unde
 	}
 	if (typeof raw.adaptiveThinking === "boolean") detected.adaptiveThinking = raw.adaptiveThinking;
 	if (typeof raw.promptCaching === "boolean") detected.promptCaching = raw.promptCaching;
+	if (raw.claude === true) detected.claude = true;
 	const cost = parseGatewayModelCost(raw.cost);
 	if (cost) detected.cost = cost;
 	return detected;
@@ -540,6 +558,7 @@ function parseGatewayEntry(raw: unknown, index: number): { gateway?: OpenAiCompa
 	if (error) return { error: `gateways[${index}] ${error}` };
 	const maintenanceModelDetected = isObject(raw.maintenanceModelDetected) ? parseGatewayDetectedSnapshot(raw.maintenanceModelDetected) : undefined;
 	const runsIn = storedModelsRunIn(raw.runsIn);
+	const offered = Array.isArray(raw.offered) ? raw.offered.filter((id): id is string => typeof id === "string") : [];
 	return {
 		gateway: {
 			id,
@@ -549,6 +568,7 @@ function parseGatewayEntry(raw: unknown, index: number): { gateway?: OpenAiCompa
 			roomModels: models,
 			maintenanceModel,
 			...(maintenanceModelDetected && Object.keys(maintenanceModelDetected).length > 0 ? { maintenanceModelDetected } : {}),
+			...(offered.length > 0 ? { offered } : {}),
 			...(runsIn ? { runsIn } : {}),
 		},
 	};
@@ -557,7 +577,7 @@ function parseGatewayEntry(raw: unknown, index: number): { gateway?: OpenAiCompa
 export function readOpenAiCompatibleGateways(paths: GatewayFilePaths = {}): OpenAiCompatibleGatewaysReadResult {
 	const gatewaysPath = paths.gatewaysPath ?? OPENAI_COMPATIBLE_GATEWAYS_FILE;
 	const legacyPolicyPath = paths.legacyPolicyPath ?? OPENAI_COMPATIBLE_AI_PROFILE_FILE;
-	const result: OpenAiCompatibleGatewaysReadResult = { gateways: [], retiredProviderIds: [], errors: [], unreadable: false, path: gatewaysPath };
+	const result: OpenAiCompatibleGatewaysReadResult = { gateways: [], retiredProviderIds: [], removed: [], errors: [], unreadable: false, path: gatewaysPath };
 
 	const read = readJsonFile(gatewaysPath);
 	if (read.state === "unreadable") {
@@ -593,14 +613,22 @@ export function readOpenAiCompatibleGateways(paths: GatewayFilePaths = {}): Open
 					if (providerId && !result.retiredProviderIds.includes(providerId)) result.retiredProviderIds.push(providerId);
 				}
 			}
+			if (Array.isArray(raw.removed)) {
+				for (const value of raw.removed) {
+					if (!isObject(value)) continue;
+					const id = nonEmptyString(value.id), providerId = nonEmptyString(value.providerId), baseUrl = nonEmptyString(value.baseUrl);
+					const label = nonEmptyString(value.label);
+					if (id && providerId && baseUrl) result.removed.push({ id, providerId, baseUrl, ...(label ? { label } : {}) });
+				}
+			}
 		}
 	}
 
 	// The legacy file is the first gateway's own voice: the terminal wizard
 	// still writes it, and the app writes it too on every save of that gateway.
 	// So where it exists it decides, and the store entry beneath it survives
-	// only as the source of the base URL and of where its models run, which the
-	// wizard's shape cannot carry.
+	// only as the source of the base URL, of where its models run and of what it
+	// offered, which the wizard's shape cannot carry.
 	const legacy = readLegacyGateway(legacyPolicyPath);
 	const defaultIndex = result.gateways.findIndex((gateway) => gateway.id === OPENAI_COMPATIBLE_AI_PROFILE_ID);
 	if (legacy.gateway) {
@@ -609,6 +637,8 @@ export function readOpenAiCompatibleGateways(paths: GatewayFilePaths = {}): Open
 		const baseUrl = legacy.gateway.baseUrl ?? storedDefault?.baseUrl;
 		if (baseUrl) merged.baseUrl = baseUrl;
 		if (storedDefault?.runsIn) merged.runsIn = storedDefault.runsIn;
+		// What the address it had offered says nothing about another one.
+		if (storedDefault?.offered && storedDefault.baseUrl === baseUrl) merged.offered = storedDefault.offered;
 		if (defaultIndex >= 0) result.gateways[defaultIndex] = merged;
 		else result.gateways.unshift(merged);
 	} else if (legacy.error) {
@@ -625,13 +655,11 @@ export function findOpenAiCompatibleGateway(gatewayId: string, paths: GatewayFil
 
 function writeJsonAtomically(filePath: string, data: unknown): void {
 	fs.mkdirSync(path.dirname(filePath), { recursive: true });
-	const tmpPath = `${filePath}.${process.pid}.tmp`;
-	fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, "\t")}\n`, { mode: 0o600 });
-	fs.renameSync(tmpPath, filePath);
+	writeFileAtomic(filePath, `${JSON.stringify(data, null, "\t")}\n`);
 }
 
-function writeGatewaysFile(gateways: OpenAiCompatibleGateway[], retiredProviderIds: string[], gatewaysPath: string): void {
-	writeJsonAtomically(gatewaysPath, { version: GATEWAYS_VERSION, gateways, retiredProviderIds });
+function writeGatewaysFile(gateways: OpenAiCompatibleGateway[], retiredProviderIds: string[], removed: RemovedGateway[], gatewaysPath: string): void {
+	writeJsonAtomically(gatewaysPath, { version: GATEWAYS_VERSION, gateways, retiredProviderIds, ...(removed.length > 0 ? { removed } : {}) });
 }
 
 /**
@@ -744,19 +772,22 @@ export function writeOpenAiCompatibleGateway(gateway: OpenAiCompatibleGateway, p
 	// Saving a gateway under a retired id is the one way an id comes back, and
 	// only because this is that same gateway being deliberately set up again.
 	const retired = read.retiredProviderIds.filter((providerId) => providerId !== gateway.providerId);
-	writeGatewaysFile(next, retired, gatewaysPath);
+	writeGatewaysFile(next, retired, read.removed.filter((entry) => entry.providerId !== gateway.providerId), gatewaysPath);
 	if (gateway.id === OPENAI_COMPATIBLE_AI_PROFILE_ID) writeLegacyPolicyFile(gateway, legacyPolicyPath);
 	return gateway;
 }
 
-export function deleteOpenAiCompatibleGateway(gatewayId: string, paths: GatewayFilePaths = {}): OpenAiCompatibleGateway | undefined {
+/** `address` is where the gateway was, when its own entry may not say. */
+export function deleteOpenAiCompatibleGateway(gatewayId: string, paths: GatewayFilePaths = {}, address?: string): OpenAiCompatibleGateway | undefined {
 	const gatewaysPath = paths.gatewaysPath ?? OPENAI_COMPATIBLE_GATEWAYS_FILE;
 	const legacyPolicyPath = paths.legacyPolicyPath ?? OPENAI_COMPATIBLE_AI_PROFILE_FILE;
 	const read = readForWrite(paths);
 	const removed = read.gateways.find((gateway) => gateway.id === gatewayId);
 	if (!removed) return undefined;
 	const retired = read.retiredProviderIds.includes(removed.providerId) ? read.retiredProviderIds : [...read.retiredProviderIds, removed.providerId];
-	writeGatewaysFile(read.gateways.filter((gateway) => gateway.id !== gatewayId), retired, gatewaysPath);
+	const baseUrl = address || removed.baseUrl;
+	const entries = [...read.removed.filter((entry) => entry.providerId !== removed.providerId), ...(baseUrl ? [{ id: removed.id, providerId: removed.providerId, baseUrl, label: removed.label }] : [])];
+	writeGatewaysFile(read.gateways.filter((gateway) => gateway.id !== gatewayId), retired, entries, gatewaysPath);
 	// The legacy file only ever describes the default gateway, so it goes with
 	// it and stays put for every other removal.
 	if (gatewayId === OPENAI_COMPATIBLE_AI_PROFILE_ID) {

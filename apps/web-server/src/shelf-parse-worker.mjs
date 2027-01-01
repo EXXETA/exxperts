@@ -14,6 +14,9 @@
 // workbook: its bytes in the driver's first message) plus caps as its single
 // JSON argv, extracts text, and posts the result over IPC.
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { calculated, NO_RESULT } from "./sheet-calculator.mjs";
 
 const post = (message) => {
 	if (typeof process.send !== "function") {
@@ -36,10 +39,146 @@ function decodeXmlEntities(value) {
 		.replace(/&amp;/g, "&");
 }
 
-async function parsePdf(buffer, maxPages) {
+/**
+ * What pdfjs reads beside its code: the letters of the standard fonts, which a PDF may leave out, the character maps
+ * most Chinese, Japanese and Korean PDFs only name, and the decoder of a scanner's JPEG 2000 pictures.
+ */
+async function pdfTools() {
 	const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	const folder = (name) => `${fileURLToPath(new URL(`../../${name}`, import.meta.resolve("pdfjs-dist/legacy/build/pdf.mjs")))}/`;
+	return { getDocument, beside: { standardFontDataUrl: folder("standard_fonts"), cMapUrl: folder("cmaps"), cMapPacked: true, wasmUrl: folder("wasm"), iccUrl: folder("iccs") } };
+}
+
+/** So many empty fields of a page are named; a tax form has hundreds. */
+const EMPTY_FIELDS_NAMED = 30;
+const HIDDEN_FROM_THE_READER = 0x02 | 0x20;
+
+/** What a field is called: the words a person sees over it, or else the last part of its name in the file. `shared`: another field is called the same, so the whole name says whose it is. */
+function fieldLabel({ alternativeText, fieldName }, shared = false) {
+	const over = onOneLine(alternativeText || ""), whole = onOneLine(String(fieldName ?? ""));
+	if (shared && whole && whole !== over) return over ? `${over} (${whole})` : whole;
+	return over || whole.split(".").at(-1).replace(/\[\d+\]$/, "") || "a field without a name";
+}
+
+/** What stands in a field: its words, "" for an empty one, null for what is no answer, as a button or the place of a signature. */
+function fieldAnswer(field) {
+	const { fieldType, fieldValue, textContent, password, checkBox, radioButton, buttonValue, exportValue, options = [] } = field;
+	if (fieldType === "Tx") {
+		// A long text may stand in the file where pdf.js doesn't look for it: then what is drawn in the field says it.
+		const words = (typeof fieldValue === "string" && fieldValue) || onOneLine((textContent ?? []).join("\n"));
+		return password && words ? "filled in, but a password, so not read" : onOneLine(words);
+	}
+	if (fieldType === "Ch") return onOneLine([fieldValue ?? []].flat().filter((each) => typeof each === "string").map((each) => options.find(({ exportValue: value }) => value === each)?.displayValue ?? each).join(", "));
+	if (checkBox) return fieldValue && fieldValue !== "Off" && fieldValue === exportValue ? (/^(?:yes|on|true|\d+)$/i.test(exportValue) ? "ticked" : `ticked (${onOneLine(exportValue)})`) : "";
+	if (radioButton) return fieldValue && fieldValue !== "Off" && fieldValue === buttonValue ? onOneLine(String(buttonValue)) : "";
+	return null;
+}
+
+/** So far from its circle, in points, may the word of a choice stand, and so far from the first circle what is asked. */
+const CHOICE_REACH = 40;
+const QUESTION_REACH = 150;
+
+/** The words printed on a page, a piece to each stretch without a wide gap, with its two ends and the height of its line. Words that stand on their side are left out. */
+function printedWords(items) {
+	const level = items.filter(({ str, transform }) => str?.trim() && transform[1] === 0 && transform[2] === 0 && transform[0] > 0);
+	level.sort((a, b) => b.transform[5] - a.transform[5] || a.transform[4] - b.transform[4]);
+	const pieces = [];
+	for (const { str, width, transform: [size, , , , x, y] } of level) {
+		const last = pieces.at(-1);
+		if (last?.y === y && x - last.to < size / 2) Object.assign(last, { str: last.str + (x - last.to > size / 8 ? " " : "") + str, to: x + width });
+		else pieces.push({ str, from: x, to: x + width, y });
+	}
+	return pieces.map((piece) => ({ ...piece, str: piece.str.replace(/\s+/g, " ").trim() }));
+}
+
+/**
+ * What the circles of a question say, for a file that only numbers them: [what is asked, or null, and the word of each
+ * circle]; null where the page leaves in doubt which word belongs to which circle, as a wrong one is worse than none.
+ */
+function wordsAtCircles(circles, fields, words) {
+	const onLine = (rect, { y }) => y >= rect[1] - 3 && y <= rect[3];
+	const near = (rect, right) => {
+		const gap = ({ from, to }) => (right ? from - rect[2] : rect[0] - to);
+		const [first] = words.filter((each) => onLine(rect, each) && gap(each) > -2).sort((a, b) => gap(a) - gap(b));
+		const between = first && fields.some(({ rect: other }) => other && onLine(other, first) && (right ? other[0] >= rect[2] && other[0] < first.from : other[2] <= rect[0] && other[2] > first.to));
+		return first && !between ? { ...first, gap: Math.max(0, gap(first)) } : null;
+	};
+	const sides = [true, false].map((right) => {
+		const found = circles.map(({ rect }) => near(rect, right));
+		return found.every((each) => each && each.gap <= CHOICE_REACH) && new Set(found.map(({ str }) => str)).size === found.length ? { right, found, far: found.reduce((sum, { gap }) => sum + gap, 0) } : null;
+	});
+	const [right, left] = sides;
+	const side = right && left ? (right.far * 2 <= left.far ? right : left.far * 2 <= right.far ? left : null) : (right ?? left);
+	if (!side) return null;
+	const asked = side.right && circles.every(({ rect }) => onLine(rect, side.found[0])) ? near(circles[0].rect, false) : null;
+	// What stands nearer to another field before it belongs to that one.
+	const taken = asked && fields.some(({ rect }) => rect && onLine(rect, asked) && rect[2] <= asked.from + 2 && asked.from - rect[2] < asked.gap);
+	return { asked: asked && asked.gap <= QUESTION_REACH && !taken ? asked.str : null, each: side.found.map(({ str }) => str) };
+}
+
+/** A page that itself says "[page 9]" on a line would pass for the next page's start. */
+const withoutPageMarks = (text) => text.replace(/^\[(page \d+)\]$/gm, "($1)");
+
+/** What a person put onto a page, from the top down: what is filled into its form and the words typed on it. It stands beside the page's own text, and no reader of that text sees it. */
+async function putOnPage(page, items) {
+	const seen = (await page.getAnnotations()).filter((each) => !((each.annotationFlags ?? 0) & HIDDEN_FROM_THE_READER));
+	const row = ({ rect }) => -Math.round((rect?.[3] ?? 0) / 8);
+	seen.sort((a, b) => row(a) - row(b) || (a.rect?.[0] ?? 0) - (b.rect?.[0] ?? 0));
+	// A comment or a mark is no text of the page: NOT_READ_NOTICE says that those aren't read.
+	const typed = seen.filter((each) => each.subtype === "FreeText").map((each) => withoutPageMarks(onOneLine(each.contentsObj?.str || (each.textContent ?? []).join("\n")))).filter(Boolean);
+	const fields = seen.filter((each) => each.subtype === "Widget");
+	// A choice of several has a field for each, and one field may stand in several places.
+	const answers = new Map();
+	let printed = null;
+	for (const field of fields) {
+		const answer = fieldAnswer(field), key = field.fieldName || field.id;
+		if (answer === null) continue;
+		const known = answers.get(key) ?? { field, asked: null, said: new Set() };
+		// "1" may be the second circle, beside "no": which of them it is, and the words there, say what was chosen.
+		if (answer && field.radioButton && /^\d+$/.test(answer)) {
+			const circles = fields.filter((each) => each.radioButton && each.fieldName === field.fieldName && each.rect), at = circles.indexOf(field);
+			const turned = page.rotate % 360 !== 0;
+			const words = turned ? null : wordsAtCircles(circles, fields, (printed ??= printedWords(items)));
+			known.asked = words?.asked ?? null;
+			known.said.add(turned ? `the choice the file calls ${answer}` : words ? `"${words.each[at]}", choice ${at + 1} of ${circles.length}` : `choice ${at + 1} of ${circles.length}, from the top left`);
+		} else if (answer) known.said.add(answer);
+		answers.set(key, known);
+	}
+	return { answers, typed };
+}
+
+/** What is filled into the fields of a page, a line to each. `called`: the fields of the whole file by what they are called. */
+function formAnswers(answers, called) {
+	if (answers.size === 0) return "";
+	const all = [...answers.values()].map(({ field, asked, said }) => ({ label: `${fieldLabel(field, called.get(fieldLabel(field)).size > 1)}${asked ? ` (beside "${asked}")` : ""}`, said }));
+	const empty = all.filter(({ said }) => said.size === 0).map(({ label }) => label);
+	return [
+		"[filled into the form on this page]",
+		...all.filter(({ said }) => said.size > 0).map(({ label, said }) => `${label}: ${[...said].join(", ")}`),
+		...(empty.length > 0 ? [`(empty or not ticked: ${empty.slice(0, EMPTY_FIELDS_NAMED).join(", ")}${empty.length > EMPTY_FIELDS_NAMED ? ` and ${empty.length - EMPTY_FIELDS_NAMED} more` : ""})`] : []),
+	].join("\n");
+}
+
+/** What is put on each page as lines of text, "" for a page with nothing: null stands for one whose could not be read. */
+function linesPutOn(pages) {
+	const called = new Map();
+	for (const { answers } of pages.filter(Boolean)) {
+		for (const [key, { field }] of answers) called.set(fieldLabel(field), (called.get(fieldLabel(field)) ?? new Set()).add(key));
+	}
+	return pages.map((put) => (put === null
+		? "[what is filled in or typed onto this page could not be read]"
+		: [formAnswers(put.answers, called), put.typed.length > 0 ? ["[typed onto this page]", ...put.typed].join("\n") : ""].filter(Boolean).join("\n\n")));
+}
+
+/** "1.", "b)" or a dot, as a line of a list begins. */
+const LIST_MARK = /^\s*(?:\d{1,3}[.)]|[a-z][.)]|[-–•*◦▪])\s*$/i;
+
+async function parsePdf(buffer, maxPages, password) {
+	const { getDocument, beside } = await pdfTools();
 	const task = getDocument({
 		data: new Uint8Array(buffer),
+		...beside,
+		password,
 		// Embedded JavaScript in the PDF is never evaluated; fonts stay data.
 		isEvalSupported: false,
 		disableFontFace: true,
@@ -49,19 +188,40 @@ async function parsePdf(buffer, maxPages) {
 	const totalPages = doc.numPages;
 	const readPages = Math.min(totalPages, maxPages);
 	const parts = [];
+	const pages = [];
 	for (let pageNumber = 1; pageNumber <= readPages; pageNumber += 1) {
 		const page = await doc.getPage(pageNumber);
 		const content = await page.getTextContent();
-		let pageText = "";
+		const left = content.items.reduce((least, { str, transform }) => (str?.trim() ? Math.min(least, transform[4]) : least), Infinity);
+		const lines = [[]];
+		let gap = false;
 		for (const item of content.items) {
-			if (typeof item.str === "string") pageText += item.str;
-			if (item.hasEOL) pageText += "\n";
+			if (item.str === " " && item.width > 15 && !item.hasEOL) gap = true;
+			else if (typeof item.str === "string" && item.str) {
+				lines.at(-1).push({ text: item.str, gap, column: item.transform[1] === 0 ? Math.round((item.transform[4] - left) / 5) : 0 });
+				gap = false;
+			}
+			if (item.hasEOL) {
+				lines.push([]);
+				gap = false;
+			}
 		}
-		parts.push(`[page ${pageNumber}]\n${pageText.trim()}`);
+		// In a table a wide gap stays wide, so that a figure stands below the head of its column: in a bank statement that alone
+		// tells what was paid from what came in. The number before a list's line, and a gap no line beside it has, are none.
+		const wide = lines.map((line) => line.some((piece, at) => piece.gap && !(at === 1 && LIST_MARK.test(line[0].text))));
+		const written = lines.flatMap((line, at) => (line.some(({ text }) => text.trim()) ? [at] : []));
+		const inTable = new Set(written.filter((at, place) => wide[at] && (wide[written[place - 1]] || wide[written[place + 1]])));
+		const pageText = lines.map((line, at) => line.reduce((text, piece) => text + (piece.gap ? " ".repeat(inTable.has(at) ? Math.min(150, Math.max(3, piece.column - text.length)) : 1) : "") + piece.text, "")).join("\n");
+		parts.push(`[page ${pageNumber}]\n${withoutPageMarks(pageText.trim())}`);
+		// What can't be read of it costs nothing of the page's own text.
+		pages.push(await putOnPage(page, content.items).catch(() => null));
 		page.cleanup();
 	}
 	await doc.destroy();
-	let text = parts.join("\n\n");
+	// A scan with fields or typed words over it stays a scan: its pages are looked at, and what is put on them is drawn there.
+	const scanned = parts.every((part) => /^\[page \d+\]\n$/.test(part));
+	const put = scanned ? [] : linesPutOn(pages);
+	let text = parts.map((part, at) => (put[at] ? `${part}\n\n${put[at]}` : part)).join("\n\n");
 	if (totalPages > readPages) {
 		text += `\n\n[stopped at the ${readPages}-page cap; the document has ${totalPages} pages]`;
 	}
@@ -186,16 +346,31 @@ async function prepareImage(buffer, { maxDimension, maxPassthroughBytes, mimeTyp
 	return { ...encoded, width: outWidth, height: outHeight, downscaled: true };
 }
 
+/** A picture that leaves the computer to be changed: only its pixels go. A photo stays a JPEG; anything else keeps its see-through parts. */
+async function drawAnew(buffer, { maxDimension, photo }) {
+	assertDecodableImageBudget(buffer);
+	const canvasModule = await loadNapiCanvas();
+	const image = await canvasModule.loadImage(buffer);
+	const scale = Math.min(1, maxDimension / Math.max(image.width, image.height));
+	const width = Math.max(1, Math.round(image.width * scale)), height = Math.max(1, Math.round(image.height * scale));
+	const canvas = canvasModule.createCanvas(width, height);
+	canvas.getContext("2d").drawImage(image, 0, 0, width, height);
+	const drawn = photo ? canvas.toBuffer("image/jpeg", 92) : canvas.toBuffer("image/png");
+	return { imageBase64: drawn.toString("base64"), mimeType: photo ? "image/jpeg" : "image/png", width, height };
+}
+
 /**
  * PDF pages rendered to JPEG for provider vision (the scanned-document path).
  * Renders a bounded window [firstPage, firstPage+pageCount) at a bounded pixel
  * budget per page; embedded JavaScript is never evaluated.
  */
-async function rasterizePdf(buffer, { firstPage, pageCount, targetWidth, maxPixels }) {
+async function rasterizePdf(buffer, { firstPage, pageCount, targetWidth, maxPixels }, password) {
 	await loadNapiCanvas(); // fail fast with the honest reason before pdfjs asks for it
-	const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	const { getDocument, beside } = await pdfTools();
 	const task = getDocument({
 		data: new Uint8Array(buffer),
+		...beside,
+		password,
 		isEvalSupported: false,
 		disableFontFace: true,
 		useSystemFonts: false,
@@ -288,7 +463,11 @@ function inflateCapped(opened, entry, keep = true) {
 				if (keep) chunks.push(Buffer.from(chunk));
 			})
 			.on("error", (error) => { if (!done) { done = true; reject(error); } })
-			.on("end", () => { if (!done) { done = true; resolve(Buffer.concat(chunks)); } })
+			.on("end", () => {
+				if (done) return;
+				done = true;
+				resolve(Buffer.concat(chunks));
+			})
 			.resume();
 	});
 }
@@ -304,9 +483,12 @@ async function zipText(opened, name) {
 
 async function parseDocx(buffer, caps) {
 	const opened = await openZip(buffer, caps);
-	const documentXml = await zipText(opened, "word/document.xml");
-	if (documentXml === null) throw new Error("not a readable .docx document (word/document.xml missing)");
-	const parts = [...relationships(await zipText(opened, "word/_rels/document.xml.rels"), "word/").values()];
+	// Word itself now and then names the text word/document2.xml: the package says which part it is.
+	const named = [...relationships(await zipText(opened, "_rels/.rels"), "").values()].find(({ type }) => type.endsWith("/officeDocument"))?.part;
+	const main = named && opened.zip.file(named) ? named : "word/document.xml";
+	const documentXml = await zipText(opened, main);
+	if (documentXml === null) throw new Error(`not a readable .docx document (${main} missing)`);
+	const parts = [...relationships(await zipText(opened, relationshipsPartOf(main)), main.slice(0, main.lastIndexOf("/") + 1)).values()];
 	const partsOf = async (kind) => {
 		const texts = [];
 		for (const { part, type } of parts) if (type.endsWith(`/${kind}`)) texts.push((await zipText(opened, part)) ?? "");
@@ -324,18 +506,34 @@ async function parseDocx(buffer, caps) {
 			if (text) top.add(`[page ${kind}: ${text}]`);
 		}
 	}
-	const text = wordText(documentXml, asides);
+	const headings = [];
+	const text = wordText(documentXml, asides, { styles: headingStyles((await partsOf("styles")).join("")), found: headings });
 	if (asides.changed) top.add("[This document has tracked changes: text marked [removed: …] was taken out and [added: …] was put in.]");
-	return { text: [...top, text].join("\n"), pages: null };
+	return { text: [...top, text].join("\n"), pages: null, headings };
 }
 
-const onOneLine = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean).join(" ");
+/** The ids of the paragraph styles a Word file's headings have: Word's own names stay English in a file of any language, and a style of one's own says its level. */
+function headingStyles(xml) {
+	const styles = new Set();
+	let id = null;
+	for (const { name = "", closing, body } of xmlTokens(xml)) {
+		const kind = name.slice(name.indexOf(":") + 1);
+		const prefix = name.slice(0, name.indexOf(":") + 1);
+		if (kind === "style") id = closing ? null : xmlAttribute(body, `${prefix}styleId`);
+		else if (id !== null && !closing && ((kind === "name" && /^(?:heading \d|title)$/i.test(xmlAttribute(body, `${prefix}val`) ?? "")) || (kind === "outlineLvl" && Number(xmlAttribute(body, `${prefix}val`)) < 9))) styles.add(id);
+	}
+	return styles;
+}
+
+const onOneLine = (text) => text.split(/[\r\n\u2028\u2029]/).map((line) => line.trim()).filter(Boolean).join(" ");
 
 /** Elements that hold the text a reader sees; a field's code and a drawing's numbers are text too, but never shown. */
 const WORD_TEXT_TAGS = new Set(["w:t", "w:delText", "m:t", "a:t"]);
 const WORD_CHANGES = { "w:del": "removed", "w:moveFrom": "removed", "w:ins": "added", "w:moveTo": "added" };
 const WORD_CELL_CHANGES = { "w:cellDel": "removed", "w:cellIns": "added" };
 const WORD_CHARACTERS = { "w:tab": "\t", "w:ptab": "\t", "w:br": "\n", "w:cr": "\n", "w:noBreakHyphen": "-" };
+/** Raised figures as their own signs: "10" with a raised 6 is no 106. */
+const RAISED = Object.fromEntries([..."0123456789+-−–"].map((sign, at) => [sign, [..."⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻"][at]]));
 /** What a document shows that has no text to read, and the word that names it. */
 const NOT_READ = { "pic:pic": "picture", "v:imagedata": "picture", "p:pic": "picture", "c:chart": "chart", "dgm:relIds": "diagram" };
 
@@ -343,9 +541,10 @@ const NOT_READ = { "pic:pic": "picture", "v:imagedata": "picture", "p:pic": "pic
  * One part of a Word file as plain text, a line to each paragraph: tracked
  * changes marked as what was removed and what was added, and the comments and
  * notes in `asides` where they stand. A part that holds comments or notes
- * puts each in `asides` by its id instead, for the parts read after it.
+ * puts each in `asides` by its id instead, for the parts read after it. The
+ * words of the paragraphs with one of `headings.styles` go into `headings.found`.
  */
-function wordText(xml, asides) {
+function wordText(xml, asides, headings = null) {
 	// Word's own prefix is "w"; a file another program wrote may have another, or none.
 	const prefixes = new Set(["w"]);
 	for (const [, prefix = ""] of xml.slice(0, 8192).matchAll(/xmlns(?::([\w.-]+))?=["'][^"']*\/wordprocessingml\/(?:2006\/)?main["']/g)) prefixes.add(prefix);
@@ -364,9 +563,18 @@ function wordText(xml, asides) {
 	let aside = null;
 	let inText = false;
 	let inTabStops = false;
+	let raised = false;
+	let struck = false;
+	// How a run looked before a tracked change.
+	let inOldLook = false;
 	let fallbacks = 0;
+	let paragraphFrom = 0;
+	let cellFrom = 0;
+	let isHeading = false;
 	// The table rows and cells open now, each with the change its own properties mark it with: all its text is in it.
 	const boxes = [];
+	/** How many columns each open cell takes. */
+	const wide = [];
 	let inRowProperties = false;
 	const open = { removed: 0, added: 0 };
 	let marked = null;
@@ -375,13 +583,13 @@ function wordText(xml, asides) {
 		if (marked) out.push("]");
 		if (change) {
 			out.push(`[${change}: `);
-			asides.changed = true;
+			if (change !== "struck out") asides.changed = true;
 		}
 		marked = change;
 	};
 	const write = (text) => {
 		// Text added and then removed again is removed. A mark never runs over a line's end.
-		mark(text === "\n" ? null : open.removed > 0 ? "removed" : open.added > 0 ? "added" : null);
+		mark(text === "\n" ? null : open.removed > 0 ? "removed" : open.added > 0 ? "added" : struck ? "struck out" : null);
 		out.push(text);
 	};
 	const written = () => {
@@ -393,7 +601,8 @@ function wordText(xml, asides) {
 		if (token.name === "mc:Fallback" && !token.selfClosing) fallbacks += token.closing ? -1 : 1;
 		if (fallbacks > 0) continue;
 		if (token.text !== undefined) {
-			if (inText) write(token.raw ? token.text : decodeXmlEntities(token.text));
+			const words = token.raw ? token.text : decodeXmlEntities(token.text);
+			if (inText) write(raised && /^[\d+−–-]+$/.test(words) ? words.replace(/./g, (sign) => RAISED[sign]) : words);
 			continue;
 		}
 		const { closing, selfClosing, body } = token;
@@ -401,15 +610,40 @@ function wordText(xml, asides) {
 		const kind = name.startsWith("w:") ? name.slice(2) : "";
 		if (WORD_TEXT_TAGS.has(name)) inText = !closing && !selfClosing;
 		else if (name === "w:tabs") inTabStops = !closing && !selfClosing;
+		else if (name === "w:r") [raised, struck] = [false, false];
+		else if (kind === "rPrChange") inOldLook = !closing && !selfClosing;
+		else if (kind === "vertAlign") raised ||= !inOldLook && wordAttribute(body, "val") === "superscript";
+		else if (kind === "strike" || kind === "dstrike") struck ||= !inOldLook && !/^(?:0|false|off)$/.test(wordAttribute(body, "val") ?? "");
 		else if (name === "w:trPr") inRowProperties = !closing && !selfClosing;
 		else if (name === "w:tr" || name === "w:tc") {
-			if (!closing) boxes.push(null);
-			else if (boxes.at(-1)) open[boxes.pop()] -= 1;
+			if (!closing) {
+				boxes.push(null);
+				if (name === "w:tc") wide.push(1);
+				cellFrom = out.length;
+				continue;
+			}
+			if (boxes.at(-1)) open[boxes.pop()] -= 1;
 			else boxes.pop();
-		} else if ((inRowProperties ? WORD_CHANGES : WORD_CELL_CHANGES)[name]) {
+			mark(null);
+			// A row is one line with a tab behind each cell, an empty one too: else nobody knows which column a figure stands in.
+			if (name === "w:tr") out.push("\n");
+			else {
+				if (out.length > cellFrom && out.at(-1) === "\n") out.pop();
+				out.push("\t".repeat(wide.pop() ?? 1));
+			}
+		} else if (kind === "gridSpan" && wide.length > 0) wide[wide.length - 1] = Math.min(60, Math.max(1, Number(wordAttribute(body, "val")) || 1));
+		else if ((inRowProperties ? WORD_CHANGES : WORD_CELL_CHANGES)[name]) {
 			if (!closing && boxes.at(-1) === null) open[(boxes[boxes.length - 1] = (inRowProperties ? WORD_CHANGES : WORD_CELL_CHANGES)[name])] += 1;
 		} else if (WORD_CHANGES[name] && !selfClosing) open[WORD_CHANGES[name]] += closing ? -1 : 1;
-		else if (name === "w:p" && closing) write("\n");
+		else if (name === "w:p" && !selfClosing) {
+			if (closing) {
+				const said = isHeading ? onOneLine(out.slice(paragraphFrom).join("")) : "";
+				if (said) headings.found.push(said);
+				write("\n");
+			}
+			paragraphFrom = out.length;
+			isHeading = false;
+		} else if (headings && kind === "pStyle") isHeading = headings.styles.has(wordAttribute(body, "val"));
 		else if (kind === "comment" || kind === "footnote" || kind === "endnote") {
 			if (closing && aside) asides[kind].set(aside.id, { ...aside, text: onOneLine(written()) });
 			aside = closing ? null : { id: wordAttribute(body, "id"), from: wordAttribute(body, "author") };
@@ -439,11 +673,26 @@ async function checkZip(buffer, caps) {
 	}
 }
 
-/** The content type of each Office kind's main part: the package says what it is, whatever its name says. */
+/**
+ * The same zip with its entries unpacked under the caps, for the workbook engine. The engine's own unpacking knows no
+ * end but the one written in the entry: an empty one, or one that goes on past its listed length, grew by gigabytes.
+ * Pictures stay out, as no cell needs them.
+ */
+async function unpackedZip(buffer, caps) {
+	const opened = await openZip(buffer, caps);
+	const { default: JSZip } = await import("jszip");
+	const unpacked = new JSZip();
+	for (const entry of Object.values(opened.zip.files)) {
+		if (!entry.dir && !/^(?:xl\/media|docProps\/thumbnail)/i.test(entry.name)) unpacked.file(entry.name, await inflateCapped(opened, entry));
+	}
+	return unpacked.generateAsync({ type: "nodebuffer", compression: "STORE" });
+}
+
+/** The content types of each Office kind's main part: the package says what it is, whatever its name says. A PowerPoint template is a deck like any other. */
 const OFFICE_MAIN_TYPES = {
-	docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
-	xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
-	pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+	docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"],
+	xlsx: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"],
+	pptx: ["application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml", "application/vnd.openxmlformats-officedocument.presentationml.template.main+xml"],
 };
 
 const PRESENTATION_SLIDE_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
@@ -474,7 +723,7 @@ async function checkOfficeZip(buffer, caps, office, maxSlides) {
 	};
 	const main = [...relationships(await text("_rels/.rels"), "").values()].find((each) => each.type.endsWith("/officeDocument"))?.part;
 	const typeOf = contentTypes(await text("[Content_Types].xml"));
-	if (!main || !opened.zip.file(main) || !OFFICE_MAIN_TYPES[office] || typeOf(main) !== OFFICE_MAIN_TYPES[office]) throw new Error(`not a ${office} file`);
+	if (!main || !opened.zip.file(main) || !OFFICE_MAIN_TYPES[office]?.includes(typeOf(main))) throw new Error(`not a ${office} file`);
 	if (office === "pptx") {
 		// Counted from what a slide can't be drawn without, not from how the slide list is written: the deck's slide
 		// relationships, the slide parts in the zip by content type or by name, and the slide entries that point at a
@@ -540,6 +789,54 @@ function sheetRange(XLSX, sheet) {
 	}
 }
 
+/**
+ * A sheet says its own size, and a program that fills in a template may leave the one from before: rows and columns past
+ * it would be left out of all that is read, without a word. Every cell that holds something counts.
+ */
+function sizeByItsCells(XLSX, sheet) {
+	const range = sheetRange(XLSX, sheet);
+	if (!range) return;
+	let grown = false;
+	for (const [address, cell] of Object.entries(sheet)) {
+		if (address.startsWith("!") || (cell?.v === undefined && !cell?.f)) continue;
+		const { r, c } = XLSX.utils.decode_cell(address);
+		if (r >= range.s.r && r <= range.e.r && c >= range.s.c && c <= range.e.c) continue;
+		range.s = { r: Math.min(range.s.r, r), c: Math.min(range.s.c, c) };
+		range.e = { r: Math.max(range.e.r, r), c: Math.max(range.e.c, c) };
+		grown = true;
+	}
+	if (grown) sheet["!ref"] = XLSX.utils.encode_range(range);
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** What a format holds as it stands (quoted, after a backslash, a width, a bracket), or a dot that no parts of a second follow. */
+const FORMAT_PIECES = /"[^"]*"|[\\_*].|\[[^\]]*\]|\.(?!0)/gsu;
+
+/**
+ * The engine shows no date or time whose format has a dot as it is typed, dd.mm.yyyy or hh.mm: such a cell is shown here,
+ * the dot written as the engine knows it. One the engine still can't show gets its whole value, day and time.
+ */
+function showDatesWithDots(XLSX, sheet, date1904) {
+	for (const [address, cell] of Object.entries(sheet)) {
+		if (address.startsWith("!") || cell?.w !== undefined) continue;
+		const { v, z = "" } = cell;
+		// Days as Excel counts them, with a 29 February 1900 that never was: the engine leaves that day a number.
+		const since = v instanceof Date ? (v.getTime() - Date.UTC(1899, 11, 30)) / DAY_MS : typeof v === "number" && XLSX.SSF.is_date(z) ? v : Number.NaN;
+		if (Number.isNaN(since)) continue;
+		const days = v instanceof Date && since < 61 ? since - 1 : since;
+		// Hours counted on past 24, as [h].mm has them, begin with the file's own first day, which may be in 1904.
+		const own = date1904 ? days - 1462 : days;
+		const counted = /\[[hms]+\]/i.test(z);
+		try {
+			cell.w = XLSX.SSF.format(z.replace(FORMAT_PIECES, (piece) => (piece === "." ? "\\." : piece)), counted ? own : days);
+		} catch {
+			const [day, time] = new Date(Math.round((Date.UTC(1899, 11, 30) + since * DAY_MS) / 1000) * 1000).toISOString().slice(0, 19).split("T");
+			const clock = time.replace(/:00$/, "");
+			cell.w = counted ? XLSX.SSF.format("[h]:mm:ss", own) : own < 1 ? clock : clock === "00:00" ? day : `${day} ${clock}`;
+		}
+	}
+}
+
 function rangeDimensions(range) {
 	if (!range) return { rows: 0, columns: 0 };
 	return { rows: Math.max(0, range.e.r - range.s.r + 1), columns: Math.max(0, range.e.c - range.s.c + 1) };
@@ -565,17 +862,19 @@ function previewSheetName(workbook, requested) {
 	throw new PreviewRefused("sheet_not_found", "Requested sheet was not found in the workbook.");
 }
 
-function cellText(cell) {
+function cellText(cell, most = MAX_SPREADSHEET_CELL_CHARS) {
 	if (!cell) return { text: "", truncated: false };
 	const formula = typeof cell.f === "string" && cell.f.length > 0;
 	let value = "";
-	if (typeof cell.w === "string") value = cell.w;
-	else if (cell.v instanceof Date) value = cell.v.toISOString().slice(0, 10);
+	// A narrow cell shows an article's number as 4.00638E+12: the room gets its digits.
+	if (typeof cell.w === "string") value = cell.t === "n" && Number.isSafeInteger(cell.v) && Math.abs(cell.v) < 1e15 && /^-?\d(?:\.\d+)?E\+\d+$/.test(cell.w) ? String(cell.v) : cell.w;
+	// A look the engine can't write out, such as dd.mm.yyyy hh:mm with bare points: the time of day belongs to it.
+	else if (cell.v instanceof Date) value = new Date(Math.round(cell.v.getTime() / 1000) * 1000).toISOString().slice(0, 16).replace("T", " ").replace(" 00:00", "");
 	else if (cell.v !== undefined && cell.v !== null) value = String(cell.v);
 	else if (formula) value = "[formula; no cached value]";
 	value = value.replace(/\r?\n/g, " ").trim();
-	const truncated = value.length > MAX_SPREADSHEET_CELL_CHARS;
-	if (truncated) value = `${value.slice(0, MAX_SPREADSHEET_CELL_CHARS)}…`;
+	const truncated = value.length > most;
+	if (truncated) value = `${value.slice(0, most)}…`;
 	return { text: value, truncated };
 }
 
@@ -593,7 +892,7 @@ function sheetHasFormula(sheet) {
 }
 
 /** A sheet of a workbook as a markdown table, with the details the read tool returns beside it. */
-function renderPreview(XLSX, workbook, workbookDisplayName, options) {
+function renderPreview(XLSX, workbook, workbookDisplayName, options, formulaLine) {
 	const sheetName = previewSheetName(workbook, options.sheet);
 	const sheet = workbook.Sheets[sheetName];
 	const range = sheetRange(XLSX, sheet);
@@ -615,7 +914,8 @@ function renderPreview(XLSX, workbook, workbookDisplayName, options) {
 	lines.push(`Selected sheet: ${sheetDisplayName(sheetName)}`);
 	lines.push(`Preview: ${previewRows} of ${dimensions.rows} rows, ${previewColumns} of ${dimensions.columns} columns.`);
 	if (dimensions.rows > maxRows || dimensions.columns > maxColumns) lines.push(`Truncated preview: row cap ${maxRows}, column cap ${maxColumns}.`);
-	if (formulaDetected) lines.push("Warning: formula cells were detected. Formulas were not evaluated; cached/display values are shown where available.");
+	if (formulaLine) lines.push(formulaLine);
+	else if (formulaDetected) lines.push("Warning: formula cells were detected. Formulas were not evaluated; cached/display values are shown where available.");
 	lines.push("");
 
 	if (!range || dimensions.rows === 0 || previewColumns === 0) {
@@ -667,16 +967,177 @@ function renderPreview(XLSX, workbook, workbookDisplayName, options) {
 	};
 }
 
+const formulaLine = (why) => (why === null
+	? "The file's formulas are calculated: their cells show what they give."
+	: `Warning: the formulas in this file have no results, and they can't be calculated here (${why}). Their cells show ${NO_RESULT}. Work out any number you give for them with a command.`);
+
+/** A workbook the calculator fails on is read as it stands. */
+async function calculatedFormulas(buffer) {
+	try {
+		return await calculated(buffer);
+	} catch {
+		return null;
+	}
+}
+
+const RESULT_SHEETS = 3;
+const RESULT_ROWS = 40;
+const RESULT_CHARS = 4_000;
+
+/** What the sheets with formulas show, short enough to stand under a command's output: each cell by its row and column, as a formula names it. */
+function sheetResults(XLSX, workbook) {
+	const names = workbook.SheetNames.filter((name) => sheetHasFormula(workbook.Sheets[name]));
+	const lines = [];
+	let whole = names.length <= RESULT_SHEETS;
+	for (const name of names.slice(0, RESULT_SHEETS)) {
+		const sheet = workbook.Sheets[name];
+		const range = sheetRange(XLSX, sheet);
+		if (!range) continue;
+		const lastRow = Math.min(range.e.r, range.s.r + RESULT_ROWS - 1);
+		const lastColumn = Math.min(range.e.c, range.s.c + DEFAULT_SPREADSHEET_MAX_COLUMNS - 1);
+		if (lastRow < range.e.r || lastColumn < range.e.c) whole = false;
+		const columns = Array.from({ length: lastColumn - range.s.c + 1 }, (_, at) => range.s.c + at);
+		lines.push(`Sheet ${sheetDisplayName(name)}`, `| | ${columns.map((column) => XLSX.utils.encode_col(column)).join(" | ")} |`, `| --- | ${columns.map(() => "---").join(" | ")} |`);
+		for (let row = range.s.r; row <= lastRow; row += 1) {
+			const cells = columns.map((column) => tableCell(cellText(sheet[XLSX.utils.encode_cell({ r: row, c: column })]).text));
+			if (cells.some(Boolean)) lines.push(`| ${row + 1} | ${cells.join(" | ")} |`);
+		}
+	}
+	const kept = [];
+	let length = 0;
+	for (const line of lines) {
+		length += line.length + 1;
+		if (length > RESULT_CHARS) break;
+		kept.push(line);
+	}
+	return { text: kept.join("\n"), whole: whole && kept.length === lines.length };
+}
+
+// The sheets a search looks through show at most this many columns: past it stand helper cells no one asks about.
+const WORDS_MAX_COLUMNS = 100;
+
+/** Every sheet's rows as lines of text for a search, each with the row as the read tool's offset counts it. `maxChars` ends it between two rows. */
+function workbookWords(XLSX, workbook, maxChars) {
+	const lines = [];
+	let length = 0;
+	for (const name of workbook.SheetNames) {
+		const sheet = workbook.Sheets[name];
+		const range = sheetRange(XLSX, sheet);
+		if (!range) continue;
+		lines.push(`[sheet ${sheetDisplayName(name)}]`);
+		const lastColumn = Math.min(range.e.c, range.s.c + WORDS_MAX_COLUMNS - 1);
+		// The cells there are, not every place there could be one: a single cell in a sheet's last corner makes that a million rows.
+		const rows = new Map();
+		for (const address of Object.keys(sheet)) {
+			if (address.startsWith("!")) continue;
+			const { r, c } = XLSX.utils.decode_cell(address);
+			if (r < range.s.r || r > range.e.r || c < range.s.c || c > lastColumn) continue;
+			if (!rows.has(r)) rows.set(r, []);
+			rows.get(r).push({ c, address });
+		}
+		for (const [row, there] of [...rows].sort(([a], [b]) => a - b)) {
+			const cells = [];
+			for (const { address } of there.sort((a, b) => a.c - b.c)) {
+				const { text } = cellText(sheet[address]);
+				if (text) cells.push(tableCell(text));
+			}
+			if (cells.length === 0) continue;
+			const line = `row ${row - range.s.r + 1}: ${cells.join(" | ")}`;
+			length += line.length + 1;
+			if (length > maxChars) return { text: lines.join("\n"), truncated: true };
+			lines.push(line);
+		}
+	}
+	return { text: lines.join("\n"), truncated: false };
+}
+
+/** Every sheet's rows as they stand, a tab between the cells, so that each keeps its column. A row with nothing in it is left out. `maxChars` ends it between two rows. */
+function wholeTable(XLSX, workbook, maxChars) {
+	const lines = [];
+	let length = 0;
+	const add = (line) => {
+		length += line.length + 1;
+		if (length <= maxChars) lines.push(line);
+		return length <= maxChars;
+	};
+	const several = workbook.SheetNames.length > 1;
+	for (const [index, name] of workbook.SheetNames.entries()) {
+		if (several && !add(`[sheet ${sheetDisplayName(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? ", hidden in the file" : ""}]`)) return { text: lines.join("\n"), truncated: true };
+		const rows = new Map();
+		let first = Infinity;
+		// By the cells there are: a sheet may say that it has a million rows.
+		for (const [address, cell] of Object.entries(workbook.Sheets[name] ?? {})) {
+			if (address.startsWith("!")) continue;
+			const { text } = cellText(cell, Infinity);
+			if (!text) continue;
+			const { r, c } = XLSX.utils.decode_cell(address);
+			first = Math.min(first, c);
+			if (!rows.has(r)) rows.set(r, []);
+			rows.get(r).push({ c, text: text.replaceAll("\t", " ") });
+		}
+		for (const [, cells] of [...rows].sort(([a], [b]) => a - b)) {
+			let line = "";
+			let at = first;
+			for (const { c, text } of cells.sort((a, b) => a.c - b.c)) {
+				line += "\t".repeat(c - at) + text;
+				at = c;
+			}
+			if (!add(line)) return { text: lines.join("\n"), truncated: true };
+		}
+	}
+	return { text: lines.join("\n"), truncated: false };
+}
+
+/** Past this a workbook is too long to hold its words apart from its cells. */
+const MAX_ROWS_CHARS = 1_000_000;
+
+/** Every row of the sheets that have a tab, as a preview shows its cells, each with its address; null where that is too much. */
+function shownRows(XLSX, workbook) {
+	const all = [];
+	let chars = 0;
+	for (const [index, sheet] of workbook.SheetNames.entries()) {
+		// A sheet the file keeps hidden has no tab to open.
+		if (workbook.Workbook?.Sheets?.[index]?.Hidden) continue;
+		const rows = new Map();
+		for (const [address, cell] of Object.entries(workbook.Sheets[sheet] ?? {})) {
+			if (address.startsWith("!")) continue;
+			const { text } = cellText(cell);
+			if (!text) continue;
+			chars += text.length + address.length;
+			if (chars > MAX_ROWS_CHARS) return null;
+			const { r, c } = XLSX.utils.decode_cell(address);
+			if (!rows.has(r)) rows.set(r, []);
+			rows.get(r).push({ c, address, text });
+		}
+		const inOrder = [...rows].sort(([a], [b]) => a - b).map(([, cells]) => cells.sort((a, b) => a.c - b.c).map(({ address, text }) => [address, text]));
+		all.push({ sheet, rows: inOrder });
+	}
+	return all;
+}
+
 /**
  * A workbook's preview, or why the preview asked of it can't be given. A zip
  * is checked under the caps first; any other bytes go to the engine as they
  * are, as a CSV named .xlsx always has, held by this process's limits alone.
  */
-async function previewWorkbook(XLSX, buffer, { name, preview, zip }) {
-	if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && ((buffer[2] === 0x03 && buffer[3] === 0x04) || (buffer[2] === 0x05 && buffer[3] === 0x06))) await checkZip(buffer, zip);
-	const workbook = XLSX.read(buffer, { type: "buffer", cellDates: true, cellFormula: true, cellHTML: false, cellNF: false, cellStyles: false });
+async function previewWorkbook(XLSX, buffer, { name, preview, zip, results, words, rows, table }) {
+	const zipped = buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && ((buffer[2] === 0x03 && buffer[3] === 0x04) || (buffer[2] === 0x05 && buffer[3] === 0x06));
+	if (zipped) await checkZip(buffer, zip);
+	// Formulas a program wrote without their results: the workbook is read with them calculated, or with a mark in their cells.
+	const formulas = zipped ? await calculatedFormulas(buffer) : null;
+	const bytes = formulas?.bytes ?? buffer;
+	const workbook = XLSX.read(zipped ? await unpackedZip(bytes, zip) : bytes, { type: "buffer", cellDates: true, cellFormula: true, cellHTML: false, cellNF: true, cellStyles: false });
+	for (const name of workbook.SheetNames) {
+		const sheet = workbook.Sheets[name] ?? {};
+		sizeByItsCells(XLSX, sheet);
+		showDatesWithDots(XLSX, sheet, workbook.Workbook?.WBProps?.date1904 === true);
+	}
 	try {
-		return { preview: renderPreview(XLSX, workbook, name, preview ?? {}) };
+		if (words) return { words: workbookWords(XLSX, workbook, words) };
+		if (rows) return { rows: shownRows(XLSX, workbook) };
+		if (table) return { words: wholeTable(XLSX, workbook, table) };
+		if (results) return formulas ? { results: { ...sheetResults(XLSX, workbook), why: formulas.why, ...(formulas.keep ? { bytes: formulas.bytes.toString("base64") } : {}) } } : { results: null };
+		return { preview: renderPreview(XLSX, workbook, name, preview ?? {}, formulas && formulaLine(formulas.why)) };
 	} catch (error) {
 		if (error instanceof PreviewRefused) return { previewRefused: { code: error.code, message: error.message } };
 		throw error;
@@ -687,11 +1148,24 @@ async function previewWorkbook(XLSX, buffer, { name, preview, zip }) {
 function sentBytes() {
 	return new Promise((resolve, reject) => {
 		process.once("message", (message) => {
-			if (typeof message?.bytes === "string") resolve(Buffer.from(message.bytes, "base64"));
-			else reject(new Error("the driver sent no bytes"));
+			if (typeof message?.bytes !== "string") reject(new Error("the driver sent no bytes"));
+			else resolve(Buffer.from(message.bytes, "base64"));
 		});
 	});
 }
+
+/** A locked PDF's password, the driver's first message: it never stands among the arguments, which any program can list. */
+function sentPassword() {
+	return new Promise((resolve, reject) => {
+		process.once("message", (message) => {
+			if (typeof message?.password === "string") resolve(message.password);
+			else reject(new Error("the driver sent no password"));
+		});
+	});
+}
+
+/** What pdf.js says of a PDF that asks for a password: none was given, or the one given doesn't open it. */
+const lockedCode = (error) => (error?.name !== "PasswordException" ? undefined : error.code === 2 ? "wrong_password" : "locked");
 
 /**
  * XML as a flat run of tags and text, in one pass: no tree is built, so deep
@@ -857,6 +1331,7 @@ function slideShapes(xml) {
 	const notRead = { picture: 0, chart: 0, diagram: 0 };
 	let shape = null;
 	let paragraph = null;
+	let cells = null;
 	let inText = false;
 	for (const token of xmlTokens(xml)) {
 		if (token.text !== undefined) {
@@ -875,10 +1350,15 @@ function slideShapes(xml) {
 		else if (name === "a:p" && !selfClosing) {
 			if (!closing) paragraph = [];
 			else if (paragraph !== null) {
-				shape?.paragraphs.push(paragraph.join("").trim());
+				(cells?.at(-1) ?? shape?.paragraphs)?.push(paragraph.join("").trim());
 				paragraph = null;
 			}
-		} else if (name === "a:t") inText = !closing && !selfClosing;
+		} else if (name === "a:tr" && !selfClosing) {
+			// A row is one line with a tab between its cells, an empty one too.
+			if (closing) shape?.paragraphs.push((cells ?? []).map((cell) => cell.filter(Boolean).join(" ")).join("\t").trimEnd());
+			cells = closing ? null : [];
+		} else if (name === "a:tc" && !closing) cells?.push([]);
+		else if (name === "a:t") inText = !closing && !selfClosing;
 		else if (name === "a:br" && paragraph !== null) paragraph.push("\n");
 		else if (name === "a:tab" && paragraph !== null) paragraph.push("\t");
 	}
@@ -912,7 +1392,8 @@ async function parsePptx(buffer, caps, maxSlides) {
 		if (xml === null) continue;
 		const slide = slideShapes(xml);
 		const title = slide.shapes.find((shape) => shape.placeholder === "title" || shape.placeholder === "ctrTitle");
-		const body = slide.shapes.filter((shape) => shape !== title).map(shapeText).filter(Boolean);
+		// The slide's number is a field, which many files keep as "<#>": the mark in front says it.
+		const body = slide.shapes.filter((shape) => shape !== title && shape.placeholder !== "sldNum").map(shapeText).filter(Boolean);
 		const lines = [`[slide ${index + 1}]${title && shapeText(title) ? ` ${shapeText(title).replace(/\n/g, " ")}` : ""}`, ...body];
 		for (const [what, count] of Object.entries(slide.notRead)) {
 			if (count > 0) lines.push(`[${count === 1 ? `1 ${what} on this slide is` : `${count} ${what}s on this slide are`} not read]`);
@@ -922,7 +1403,8 @@ async function parsePptx(buffer, caps, maxSlides) {
 		const notesXml = notesPart ? await zipText(opened, notesPart.part) : null;
 		const notes = notesXml === null ? "" : slideShapes(notesXml).shapes.filter((shape) => shape.placeholder === "body").map(shapeText).filter(Boolean).join("\n");
 		if (notes) lines.push(`Speaker notes: ${notes}`);
-		parts.push(lines.join("\n"));
+		// Nor does a line of the slide's own words pass for the next slide's start.
+		parts.push([lines[0], ...lines.slice(1).map((line) => line.replace(/^\[(slide \d+)\]/gm, "($1)"))].join("\n"));
 	}
 	let text = parts.join("\n\n");
 	if (pictures > 0) text += `\n\n[Pictures in slides are not read yet: this deck has ${pictures}.]`;
@@ -932,14 +1414,15 @@ async function parsePptx(buffer, caps, maxSlides) {
 (async () => {
 	// Set once the bytes are handed to a document's reader, its module loaded:
 	// what it throws then is the file's own fault, kept as "damaged" (a locked
-	// PDF aside, which is not).
+	// PDF aside, which only waits for its password).
 	let readingDocument = false;
 	try {
 		const request = JSON.parse(process.argv[2] ?? "");
 		const { absolutePath, kind, maxPages, maxChars } = request;
-		// A workbook's bytes, and an Office file's bytes to check, come from the driver: the very bytes the server
+		// A workbook's bytes, a picture's that is sent away and an Office file's bytes to check, come from the driver: the very bytes the server
 		// hashed or will send, never a second read of a path.
-		const buffer = kind === "workbook" || kind === "zip-check" ? await sentBytes() : fs.readFileSync(absolutePath);
+		const buffer = kind === "workbook" || kind === "zip-check" || kind === "picture-to-send" ? await sentBytes() : fs.readFileSync(absolutePath);
+		const password = request.locked ? await sentPassword() : undefined;
 		if (kind === "zip-check") {
 			// The package's own kind and slide count, then every entry of those bytes inflated under the zip caps, nothing kept.
 			await import("jszip");
@@ -953,8 +1436,12 @@ async function parsePptx(buffer, caps, maxSlides) {
 			post({ ok: true, image });
 			return;
 		}
+		if (kind === "picture-to-send") {
+			post({ ok: true, image: await drawAnew(buffer, request.picture) });
+			return;
+		}
 		if (kind === "pdf-raster") {
-			const raster = await rasterizePdf(buffer, request.raster);
+			const raster = await rasterizePdf(buffer, request.raster, password);
 			post({ ok: true, raster });
 			return;
 		}
@@ -969,7 +1456,7 @@ async function parsePptx(buffer, caps, maxSlides) {
 		if (kind === "pdf") await import("pdfjs-dist/legacy/build/pdf.mjs");
 		else if (kind === "docx" || kind === "pptx") await import("jszip");
 		readingDocument = kind === "pdf" || kind === "docx" || kind === "pptx";
-		if (kind === "pdf") parsed = await parsePdf(buffer, maxPages);
+		if (kind === "pdf") parsed = await parsePdf(buffer, maxPages, password);
 		else if (kind === "docx") parsed = await parseDocx(buffer, request.zip);
 		else if (kind === "pptx") parsed = await parsePptx(buffer, request.zip, request.maxSlides);
 		else throw new Error(`unsupported parse kind: ${String(kind)}`);
@@ -979,9 +1466,9 @@ async function parsePptx(buffer, caps, maxSlides) {
 			text = `${text.slice(0, maxChars)}\n\n[extraction truncated at the ${Math.round(maxChars / 1000)}k-character cap]`;
 			truncated = true;
 		}
-		post({ ok: true, text, pages: parsed.pages, truncated, ...(parsed.slides !== undefined ? { slides: parsed.slides } : {}) });
+		post({ ok: true, text, pages: parsed.pages, truncated, ...(parsed.slides !== undefined ? { slides: parsed.slides } : {}), ...(parsed.headings?.length ? { headings: parsed.headings.slice(0, 5000) } : {}) });
 	} catch (error) {
-		const code = error instanceof TooLarge ? error.code : readingDocument && error?.name !== "PasswordException" ? "damaged" : undefined;
+		const code = error instanceof TooLarge ? error.code : lockedCode(error) ?? (readingDocument ? "damaged" : undefined);
 		post({ ok: false, ...(code ? { code } : {}), error: error instanceof Error ? error.message : String(error) });
 	}
 })();

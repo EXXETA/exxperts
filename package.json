@@ -1,6 +1,6 @@
 {
   "name": "@exxeta/exxperts-app",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -35,12 +35,21 @@
     "apps/web-server/tsconfig.json",
     "apps/web-ui/dist",
     "apps/web-ui/src/assistant-stream.ts",
+    "apps/web-ui/src/clock.ts",
+    "apps/web-ui/src/components/file-edit/text-lines.ts",
+    "apps/web-ui/src/guide-places.ts",
     "apps/web-ui/src/memory-surface-copy.ts",
     "apps/web-ui/src/model-names.ts",
+    "apps/web-ui/src/model-way.ts",
+    "apps/web-ui/src/notes-to-you-here.ts",
+    "apps/web-ui/src/person-locale.ts",
+    "apps/web-ui/src/reply-quote.ts",
     "apps/web-ui/src/reveal-cut.ts",
     "apps/web-ui/src/sign-in-failure.ts",
     "apps/web-ui/src/skill-source-copy.ts",
     "apps/web-ui/src/turn-failure-line.ts",
+    "apps/web-ui/src/voice/call-line.ts",
+    "apps/web-ui/src/words.ts",
     "runtime/packages/ai/dist",
     "runtime/packages/ai/package.json",
     "runtime/packages/agent/dist",
@@ -57,21 +66,26 @@
     "runtime/NOTICE.md"
   ],
   "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "check": "node scripts/check.mjs",
+    "test": "npm run smokes -- --small",
     "build": "npm run build --workspace @exxeta/exxperts-ai && npm run build --workspace @exxeta/exxperts-core && npm run build --workspace @exxeta/exxperts-tui && npm run build --workspace @exxeta/exxperts-runtime && npm run build --workspace @exxeta/pi-web-ui",
-    "doctor": "node scripts/doctor.mjs",
     "install:global": "node scripts/install-global.mjs",
     "pack:local": "npm run build && npm pack",
     "smoke:package": "node bin/exxperts-web.cjs --help",
     "postinstall": "node scripts/patch-mcp-adapter.mjs && node scripts/install-chromium.mjs",
+    "guide:pictures": "npm run build && npm --workspace apps/web-server exec -- tsx scripts/picture-guide.ts",
     "smokes": "node scripts/run-smokes.mjs",
-    "test:scripts": "node --test --import tsx scripts/bundle-release.test.mjs scripts/bundle-server.test.mjs scripts/payload-lock-check.test.mjs apps/desktop/scripts/prune-payload.test.mjs pi-package/extensions/content-policy/content-policy.test.ts pi-package/extensions/content-policy/content-policy-values.test.ts",
-    "typecheck:scripts": "tsc --noEmit -p apps/web-server/tsconfig.scripts.json"
+    "check:unused": "npm ci --prefix scripts/unused --ignore-scripts --no-audit --no-fund --loglevel=error && node --max-old-space-size=4096 scripts/unused/node_modules/knip/bin/knip.js -c scripts/unused/knip.jsonc --no-progress",
+    "test:scripts": "node --test --import tsx scripts/guide.test.mjs scripts/other-assistants-unnamed.test.mjs scripts/private-traces.test.mjs scripts/commit-authors.test.mjs scripts/one-clock.test.mjs scripts/words.test.mjs scripts/no-lines-between-rows.test.mjs scripts/bundle-release.test.mjs scripts/bundle-server.test.mjs scripts/page-licences.test.mjs scripts/pack-web-ui.test.mjs scripts/payload-lock-check.test.mjs scripts/style-rules-light.test.mjs scripts/workflows.test.mjs scripts/look-rules.test.mjs scripts/page-imports.test.mjs scripts/shipped-fonts.test.mjs apps/desktop/scripts/prune-payload.test.mjs apps/desktop/scripts/linux-entry.test.mjs apps/desktop/scripts/update-page.test.mjs apps/desktop/scripts/app-menu.test.mjs apps/desktop/scripts/frame-shell.test.mjs apps/desktop/scripts/one-at-a-time.test.mjs apps/desktop/scripts/smoke-names.test.mjs pi-package/extensions/content-policy/content-policy.test.ts pi-package/extensions/content-policy/content-policy-values.test.ts scripts/release-files.test.mjs scripts/install-script.test.mjs apps/desktop/scripts/page-kept.test.mjs apps/desktop/scripts/rooms-menu.test.mjs apps/desktop/scripts/picked.test.mjs apps/desktop/scripts/shell-page.test.mjs apps/desktop/scripts/window-text.test.mjs apps/desktop/scripts/profile-switch-load.test.mjs pi-package/extensions/permissions/permissions.test.ts pi-package/extensions/artifacts/artifacts.test.ts",
+    "typecheck:scripts": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc --noEmit -p apps/web-server/tsconfig.scripts.json"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.81",
     "@anthropic-ai/sdk": "^0.91.1",
     "@aws-sdk/client-bedrock-runtime": "^3.1030.0",
     "@earendil-works/pi-ai": "0.74.2",
+    "@betteroffice/xlsx": "0.6.1",
     "@exxeta/exxperts-ai": "file:runtime/packages/ai",
     "@exxeta/exxperts-core": "file:runtime/packages/agent",
     "@exxeta/exxperts-runtime": "file:runtime/packages/coding-agent",
@@ -92,17 +106,20 @@
     "glob": "^14.0.2",
     "hosted-git-info": "^9.0.2",
     "ignore": "^7.0.5",
+    "imapflow": "2.15.1",
     "jiti": "^2.7.0",
     "jsdom": "^29.1.1",
     "jszip": "^3.10.1",
     "marked": "^15.0.12",
     "minimatch": "^11.0.1",
     "node-html-markdown": "^2.0.0",
+    "nodemailer": "11.1.0",
     "openai": "6.26.0",
     "partial-json": "^0.1.7",
     "pdfjs-dist": "5.4.394",
     "pi-mcp-adapter": "2.10.0",
     "playwright": "^1.60.0",
+    "postal-mime": "4.3.0",
     "proper-lockfile": "^4.1.2",
     "proxy-agent": "^6.5.0",
     "qrcode-terminal": "^0.12.0",
@@ -121,10 +138,10 @@
     "@types/node": "^20.0.0",
     "@typescript/native-preview": "7.0.0-dev.20260120.1",
     "typescript": "^5.5.0",
-    "vite": "^6.4.6"
+    "vite": "^6.4.5"
   },
   "engines": {
-    "node": ">=20.6.0"
+    "node": ">=20.19.0"
   },
   "allowScripts": {
     "@google/genai": true,
@@ -138,6 +155,7 @@
   "optionalDependencies": {
     "@mariozechner/clipboard": "^0.3.5",
     "@napi-rs/canvas": "^0.1.81",
+    "sherpa-onnx-node": "^1.13.7",
     "koffi": "^2.9.0"
   },
   "repository": {

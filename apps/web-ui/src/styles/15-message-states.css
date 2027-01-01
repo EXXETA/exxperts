@@ -7,7 +7,7 @@
 	align-items: start;
 	text-align: left;
 	color: var(--fg-soft);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 1.5;
 }
 .failure-mark {
@@ -58,7 +58,7 @@
 	border: 0;
 	background: none;
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 	cursor: pointer;
 }
@@ -78,11 +78,11 @@
 .failure-details-toggle:focus-visible { color: var(--fg); }
 .failure-said {
 	margin: 8px 0 0;
-	padding: 10px 12px;
-	border: 1px solid var(--border-soft);
-	border-radius: 10px;
-	background: var(--bg-2);
-	font-size: 13px;
+	padding: 10px 14px;
+	border: 0;
+	border-radius: 12px;
+	background: var(--calm-raised);
+	font-size: var(--size-small);
 	line-height: 1.5;
 	color: var(--fg-soft);
 	overflow-wrap: anywhere;
@@ -91,7 +91,7 @@
 .failure-said-from {
 	display: block;
 	margin-bottom: 3px;
-	font-size: 11px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
 .failure-said-words { display: block; }
@@ -101,17 +101,16 @@
 .failure-line.is-folded {
 	width: min(var(--chat-rail-width), 100%);
 	margin: 0;
-	padding-right: 2px;
-	text-align: right;
-	font-size: 12.5px;
-	line-height: 18px;
+	font-size: var(--size-meta);
+	line-height: 16px;
 	color: var(--exx-text-muted);
 	pointer-events: none;
 }
-.bubble-row.user + .failure-line.is-folded { margin-top: -41px; margin-bottom: 14px; }
+/* Under a message with no answer it stands at that message's edge; after an answer's words it is the answer's, at its left. */
+.bubble-row.user + .failure-line.is-folded { padding-right: 2px; text-align: right; margin: calc(4px - var(--told-gap, 20px)) 0 0; }
 .transcript-turn:is(:hover, :focus-within) > .bubble-row.user + .failure-line.is-folded { visibility: hidden; }
 @media (hover: none) {
-	.bubble-row.user + .failure-line.is-folded { margin: -8px 0 0; visibility: visible; }
+	.bubble-row.user + .failure-line.is-folded { visibility: visible; }
 }
 
 .thinking-row {
@@ -122,6 +121,8 @@
 	/* The dot stays where it is when "Thinking" appears beside it. */
 	padding: 8.5px 0 4px;
 }
+/* The wait for an answer's first word is the head of a work card (work-card.tsx, WorkLine). */
+.thinking-row.is-waiting { padding: 0; }
 .thinking-dot {
 	display: inline-block;
 	width: 8px;
@@ -155,24 +156,39 @@
 	gap: 8px;
 	margin: 0 auto 8px;
 	padding: 6px 12px;
-	border: 1px solid var(--border);
+	border: 0;
 	border-radius: 999px;
-	background: var(--panel);
+	background: var(--calm-raised);
 	color: var(--fg);
-	font-size: 12px;
-	font-weight: 600;
+	font-size: var(--size-meta);
+	font-weight: 500;
+	min-height: 32px;
+	animation: room-frame-in var(--move-small) both;
 }
+@media (prefers-reduced-motion: reduce) { .connection-banner { animation: none; } }
 
-/* A quiet line in the working dot's place, such as "Reconnecting…". */
+/* The line above says that the server is gone: what was at work then shows how it stood, and nothing in it moves. */
+[data-connection-said] .wk-sweep { background: none; color: inherit !important; animation: none; }
+[data-connection-said] .wk-sweep :is(b, .wk-code) { color: var(--exx-text); }
+[data-connection-said] :is(.wk-spin, .job-mark.is-working::before) { animation: none; }
+
+/* A quiet line in the working dot's place, such as "Shortening the chat…". */
 .turn-status-line {
 	gap: 8px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 /* The answer's own line after Stop: muted, on the answer's left edge. */
 .answer-stop-line {
 	margin-top: 4px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	text-align: left;
 }
+.answer-stop-line .rs-btn { margin-left: 10px; }
+/* Off for the moment in which the stopped answer ends, it doesn't come grey and turn dark. */
+@media (hover: none) {
+	.answer-stop-line .rs-btn:disabled { animation: kept-reading 120ms 500ms both; }
+}
+.answer-yes { display: flex; width: fit-content; gap: 8px; margin-top: 8px; }
+.answer-yes .rs-btn { min-width: 64px; }

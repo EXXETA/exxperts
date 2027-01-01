@@ -27,6 +27,9 @@ export interface MentionSupport {
 	// card is the place to follow up) and keep the draft. Null → no gate.
 	activeConsultDisplayName?: string | null;
 
+	/** Several rooms can be asked at once here: with one on the label, an @ adds another. */
+	several?: boolean;
+
 	// Why no room can be asked from here now, whichever room is on the label, as the box's line says it; null when one can.
 	refusedLine?: string | null;
 }

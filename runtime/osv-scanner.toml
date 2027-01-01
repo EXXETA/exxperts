@@ -9,3 +9,13 @@ reason = "xlsx prototype pollution, fixed upstream in 0.19.3. We ship 0.20.3 str
 [[IgnoredVulns]]
 id = "GHSA-5pgg-2g8v-p4x9"
 reason = "xlsx ReDoS, fixed upstream in 0.20.2. Same situation: we ship 0.20.3 from the vendor's CDN, which the npm-ecosystem advisory record cannot see."
+
+# These two hold as long as globSync in runtime/packages/coding-agent/src/core/package-manager.ts
+# is the only use of glob and is given no ignore, includeChildMatches or root: look again before any new use.
+[[IgnoredVulns]]
+id = "GHSA-ph72-6qx5-m2gq"
+reason = "glob's includeChildMatches: false builds a wrong ignore pattern from a folder's name; fixed only in 15.0.5, with no fixed 14.x. The one call of glob, for the files a package's manifest names, never sets includeChildMatches."
+
+[[IgnoredVulns]]
+id = "GHSA-w4g8-mp59-hhc3"
+reason = "glob looks into folders an ignore option leaves out, when a pattern names them; fixed only in 15.0.14, with no fixed 14.x. The one call of glob, for the files a package's manifest names, passes no ignore, so nothing is meant to be left out."

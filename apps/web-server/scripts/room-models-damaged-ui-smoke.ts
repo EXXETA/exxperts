@@ -2,15 +2,17 @@
 // The room runs on Claude; the defaults are GPT. The room is
 // open with its empty conversation bound when its models file is damaged: the
 // message sent then reaches no provider (never the default's), and the room
-// shows one plain notice whose button opens Room settings, Model. There one
+// shows one plain notice whose button opens Room settings, General. There one
 // line says the model must be chosen again; one pick saves it for all the room
 // does, the file reads back as good picks, and the room runs again on Claude.
 // The server refuses a save that leaves the chat's model out while the file is
 // damaged. Home's card of such a room names no model and says why it waits
 // where the next message would wait (Enter, and Resume on a saved
 // empty conversation); a conversation with messages keeps its own model.
-// A message sent while such a room opens comes back not sent and leaves the
-// conversation empty, so the room still waits when it opens again.
+// A message sent while such a room opens goes nowhere: its words are in the box
+// again once the room says why it can't answer. One that reaches the server
+// before the room has opened, as from an older page, is not sent either. Both
+// leave the conversation empty, so the room still waits when it opens again.
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -20,7 +22,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { openAppHome, openAllRooms } from "./smoke-open-app.js";
+import { openAppHome, openAllRooms, openRoomSettings } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
@@ -146,11 +148,11 @@ try {
 		const page = await ctx.newPage();
 		const puts: string[] = [];
 		page.on("request", (request) => { if (request.method() === "PUT" && request.url().endsWith(`/api/persistent-agents/${agentId}/models`)) puts.push(request.postData() ?? ""); });
-		// Each room connection, newest last, passed through with the types of the frames the server sent on it. Send
-		// lights when a connection opens, before the room is bound (its ready frame). One connection of a room named
-		// in holdOpen reaches the server only once the page sends its message, so that message waits for the room to open.
+		// Each room connection, newest last, passed through with the types of the frames the server sent on it. One
+		// connection of a room named in holdOpen reaches the server only at letOpen(), and the message in `ahead` goes
+		// on the next connection of that room before the room has opened.
 		const links: Array<{ room: string | null; received: string[] }> = [];
-		let holdOpen: string | null = null;
+		let holdOpen: string | null = null, letOpen = () => {}, ahead: { room: string; message: string } | null = null;
 		await page.routeWebSocket(/\/ws\?/, (ws) => {
 			const link = { room: new URL(ws.url()).searchParams.get("persistentAgentId"), received: [] as string[] };
 			links.push(link);
@@ -164,18 +166,21 @@ try {
 					ws.send(message);
 				});
 				server.onClose((code, reason) => { void ws.close({ code, reason }).catch(() => {}); });
+				if (ahead?.room === link.room) {
+					server.send(ahead!.message);
+					ahead = null;
+				}
 				for (const message of early.splice(0)) server.send(message);
 			};
 			ws.onMessage((message) => {
 				if (upstream) upstream.send(message);
-				else {
-					early.push(message);
-					if (String(message).includes('"type":"prompt"')) connect();
-				}
+				else early.push(message);
 			});
 			ws.onClose(() => { void upstream?.close().catch(() => {}); });
-			if (holdOpen !== null && link.room === holdOpen) holdOpen = null;
-			else connect();
+			if (holdOpen !== null && link.room === holdOpen) {
+				holdOpen = null;
+				letOpen = connect;
+			} else connect();
 		});
 		const newestLink = (room: string) => links.filter((link) => link.room === room).pop();
 		await openAppHome(page, baseUrl);
@@ -201,7 +206,7 @@ try {
 		await waitUntil(async () => !!newestLink(agentId)?.received.includes("ready") && await page.locator(".send-btn:enabled").count() > 0, "the room is bound", 15000);
 		fs.writeFileSync(modelsFile, "{\"schemaVersion\": 1, \"conversation\": {\"provider\": \"fake-claude\"");
 		await composer.press("Enter");
-		const notice = page.locator(".room-model-notice");
+		const notice = page.locator(".workbench:not(.room-frame) .room-model-notice");
 		await notice.waitFor({ timeout: 15000 });
 		assert((await notice.locator(".room-workspace-nudge-text").textContent())?.trim() === NOTICE, `the room's notice is one plain sentence, got ${JSON.stringify(await notice.textContent())}`);
 		assert(requests.length === 0, `no call reaches any provider, the default's included, got ${JSON.stringify(requests)}`);
@@ -215,7 +220,7 @@ try {
 		assert(roomModels.readRoomModelsState(agentId).state === "damaged", "and the file is left as it is");
 		console.log("  ok  the server refuses a save without the chat's model over a damaged file");
 
-		// 3. The notice's button opens Room settings, Model: one pick saves the room's one model.
+		// 3. The notice's button opens Room settings, General: one pick saves the room's one model.
 		await notice.getByRole("button", { name: "Choose models" }).click();
 		const pane = page.locator(".room-settings-section:not([hidden]) .room-model-section");
 		await pane.waitFor({ timeout: 10000 });
@@ -239,21 +244,22 @@ try {
 		await notice.waitFor({ state: "detached", timeout: 15000 });
 		await composer.fill("And now?");
 		await sendFromBox(page);
-		await page.getByText("Answer from claude-fake.").first().waitFor({ timeout: 20000 });
+		await page.getByRole("main").getByText("Answer from claude-fake.").first().waitFor({ timeout: 20000 });
 		assert(requests.length >= 1 && requests.every((request) => request.model === CLAUDE.model), `the room runs on its own model only, got ${JSON.stringify(requests)}`);
 		console.log("  ok  once the model is chosen the room runs again on it");
 
-		// 5. All rooms: a room whose choices can't be read starts no conversation; the page says why, and its door has the way to its settings.
+		// 5. All rooms: a new room whose choices can't be read opens and says why it can't answer, and its row's menu has the way to its settings.
 		fs.writeFileSync(roomModels.roomModelsPath(freshId), "not json");
 		await openAllRooms(page, baseUrl);
 		await card("Fresh Room").getByRole("link").click();
-		await page.locator(".home-resume-error").filter({ hasText: NOTICE }).waitFor({ timeout: 15000 });
-		await card("Fresh Room").getByRole("button", { name: "Room settings" }).click();
+		await notice.filter({ hasText: NOTICE }).waitFor({ timeout: 15000 });
+		await openAllRooms(page, baseUrl);
+		await openRoomSettings(card("Fresh Room"));
 		await page.locator(".settings-dialog").getByText(PANE_LINE).waitFor({ timeout: 15000 });
 		await page.keyboard.press("Escape");
 		await page.waitForSelector(".settings-dialog", { state: "detached", timeout: 10000 });
-		assert(await card(GOOD_ROOM).getByRole("button", { name: "Room settings" }).count() === 1 && await card(GOOD_ROOM).and(page.locator(".cant-open")).count() === 0, "a room that opens has its settings on its door too, and its door opens");
-		console.log("  ok  All rooms says why a damaged room can't be entered, with its settings on its door");
+		assert(await card(GOOD_ROOM).and(page.locator(".cant-open")).count() === 0, "the other room's door doesn't say so");
+		console.log("  ok  a damaged new room opens and says why it can't answer, with its settings in its row's menu");
 
 		// 6. Where the next message would wait (a saved empty conversation), the room says so too; a conversation with messages runs on its own model and answers on it.
 		await openAllRooms(page, baseUrl);
@@ -274,13 +280,13 @@ try {
 		await composer.waitFor({ timeout: 15000 });
 		await composer.fill("Still there?");
 		await sendFromBox(page);
-		await page.getByText("Answer from claude-fake.").nth(1).waitFor({ timeout: 20000 });
+		await page.getByRole("main").getByText("Answer from claude-fake.").nth(1).waitFor({ timeout: 20000 });
 		const resumed = requests.slice(sentBefore);
 		assert(resumed.length >= 1 && resumed.every((request) => request.model === CLAUDE.model), `the conversation with messages answers on its own model, got ${JSON.stringify(resumed)}`);
 		assert(await page.locator(".room-model-notice").count() === 0, "with no notice");
 		console.log("  ok  a conversation with messages answers on its own model");
 
-		// 7. A message sent while a damaged room opens (it reaches the room before the room has opened) comes back not sent: the conversation stays empty, so the room opened again still waits.
+		// 7. A message sent while a damaged room opens waits above the box, and is in the box again once the room says it can't answer: the conversation stays empty, so the room opened again still waits.
 		await openAllRooms(page, baseUrl);
 		await enterRoom(OPENING_ROOM);
 		await waitUntil(() => savedConversation(openingId), "the opening room's empty conversation is saved", 15000);
@@ -295,18 +301,27 @@ try {
 		await composer.waitFor({ timeout: 15000 });
 		await composer.fill("Are you there?");
 		await sendFromBox(page);
+		await page.locator(".held-bubbles").getByText("Are you there?").waitFor({ timeout: 15000 });
+		letOpen();
 		await notice.waitFor({ timeout: 15000 });
 		assert((await notice.locator(".room-workspace-nudge-text").textContent())?.trim() === NOTICE, `the opening room's notice is the plain sentence, got ${JSON.stringify(await notice.textContent())}`);
-		const notSentRow = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: "Are you there?" }) });
-		await waitUntil(async () => (await notSentRow.count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)", { hasText: "Are you there?" }).count()) === 0, "the message shows once, not sent, its bubble gone", 15000);
-		const linksBefore = links.length;
-		await page.reload();
-		const reopened = () => links.slice(linksBefore).filter((link) => link.room === openingId).pop();
-		await waitUntil(() => !!reopened()?.received.some((type) => type === "error" || type === "ready"), "the room is opened again", 15000);
-		assert(!reopened()!.received.includes("ready"), `the room opened again waits, got ${JSON.stringify(reopened()!.received)}`);
-		await notice.waitFor({ timeout: 15000 });
+		await waitUntil(async () => (await composer.inputValue()) === "Are you there?" && (await page.locator(".held-bubbles .bubble-row, .bubble-row.user").count()) === 0, "the message's words are in the box again, and it stands nowhere else", 15000);
+		const openAgainWaits = async (how: string) => {
+			const linksBefore = links.length;
+			await page.reload();
+			const reopened = () => links.slice(linksBefore).filter((link) => link.room === openingId).pop();
+			await waitUntil(() => !!reopened()?.received.some((type) => type === "error" || type === "ready"), `the room is opened again (${how})`, 15000);
+			assert(!reopened()!.received.includes("ready"), `the room opened again waits (${how}), got ${JSON.stringify(reopened()!.received)}`);
+			await notice.waitFor({ timeout: 15000 });
+		};
+		await openAgainWaits("its words back in the box");
+		ahead = { room: openingId, message: JSON.stringify({ type: "prompt", text: "Sent too early", id: "early-1" }) };
+		await openAgainWaits("with a message ahead of its opening");
+		assert(ahead === null, "that message went to the server");
+		assert(await page.locator(".bubble-row.user:not(.queued)", { hasText: "Sent too early" }).count() === 0, "and is not in the conversation");
+		await openAgainWaits("after that message");
 		assert(requests.length === sentBeforeOpening, `no call reaches any provider, got ${JSON.stringify(requests.slice(sentBeforeOpening))}`);
-		console.log("  ok  a message sent while a damaged room opens comes back not sent, and the room still waits");
+		console.log("  ok  a message sent while a damaged room opens is in the box again, one ahead of its opening is not sent, and the room still waits");
 		await ctx.close();
 	} finally {
 		await browser.close();

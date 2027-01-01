@@ -255,6 +255,25 @@ try {
 	await open("read", { path: ".env.example" }, "needle-template", "a .env template");
 	await open("read", { path: ".git/HEAD" }, "ref: needle", ".git");
 
+	// ---- the usual key files, and their ordinary neighbours --------------
+	{
+		const closed = ["prod.env", "Config.ENV", "credentials.json", "client_secret.json", "client_secret_12.apps.example.org.json", "token.json", ".pgpass", ".htpasswd", "_netrc", "cert.p12", "cert.pfx", "store.jks", "app.keystore", "safe.kdbx", "server.ppk", "backup.gpg", "id_dsa"];
+		const ordinary = ["tokens.css", "tokens.json", "Credentials for the course.docx.md", "credentials.md", "my-credentials-list.csv", "client_secret.md", "environment.ts", "env", "keynote.md", "monkey", "turkey.txt", "example.env", "auth.json", "map.asc", ".npmrc", "passwords.txt"];
+		const usual = path.join(project, "usual");
+		fs.mkdirSync(usual);
+		for (const name of [...closed, ...ordinary]) write(path.join(usual, name), "usualword\n");
+		for (const name of closed) {
+			await refusedWith("read", { path: `usual/${name}` }, REFUSAL, name);
+			await refusedWith("write", { path: `usual/${name}`, content: "x", overwrite: true }, REFUSAL, name);
+		}
+		for (const name of ordinary) await open("read", { path: `usual/${name}` }, "usualword", name);
+		for (const [tool, args] of [["ls", {}], ["find", { pattern: "*" }], ["grep", { pattern: "usualword" }]] as const) {
+			const { text } = await run(tool, { ...args, path: "usual" });
+			assert(closed.every((name) => !text.includes(name)) && endsLeftOut(text, closed.length), `${tool} leaves the key files out and says so: ${text}`);
+			assert(ordinary.every((name) => text.includes(name)), `${tool} keeps their ordinary neighbours: ${text}`);
+		}
+	}
+
 	// ---- write and edit ----------------------------------------------------
 	await refused("write", { path: ".env.local", content: "x" }, "a new .env.* file");
 	write(path.join(project, ".env.local"), "TOKEN=needle-local\n");

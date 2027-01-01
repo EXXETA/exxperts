@@ -1,0 +1,51 @@
+name: Something doesn't work
+description: A bug in exxperts, with the steps that show it
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out keys, addresses and anything private from your rooms. Made-up words do.
+        A security hole goes [here, privately](https://github.com/EXXETA/exxperts/security/advisories/new), never into an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      description: With the exact words of an error. A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps that show it
+      placeholder: |
+        1. Open a room and …
+        2. Press …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: At the end of the list in Settings. From the source, `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: runs
+    attributes:
+      label: How do you run it?
+      options:
+        - Desktop app on a Mac
+        - Desktop app on Windows
+        - Desktop app on Linux
+        - The exxperts command
+        - From the source (npm run dev)
+        - On my phone
+    validations:
+      required: true
+  - type: input
+    id: ai
+    attributes:
+      label: Which AI, if it matters
+      placeholder: For example Claude with a plan, or a gateway

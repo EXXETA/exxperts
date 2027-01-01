@@ -38,6 +38,8 @@ const stateProfiles = createRequire(import.meta.url)(path.join(repoRoot, "bin", 
 	SWITCH_EXIT_CODE: number;
 	validateNewProfileName: (name: string) => string | null;
 	readActiveProfile: (home: string) => string | null;
+	resolveStateHome: (loginHome: string, env: Record<string, string | undefined>) => { home: string; source: string };
+	profileProblem: (home: string) => { message: string; what: string; profiles: string[] } | null;
 	writeActiveProfile: (home: string, name: string | null) => void;
 	serverEnvForProfile: (home: string, name: string | null) => Record<string, string>;
 	activePointerPath: (home: string) => string;
@@ -79,6 +81,43 @@ for (const bad of ["", " x", "x ", "a/b", "a\\b", "a:b", "CON", "lpt1", ".hidden
 	assert(env.HOME === tempHome && env.USERPROFILE === tempHome, `adopting a moved data folder must leave HOME/USERPROFILE untouched, got HOME=${JSON.stringify(env.HOME)} USERPROFILE=${JSON.stringify(env.USERPROFILE)}`);
 	assert(env.EXXPERTS_STATE_HOME === moved, `adopting a moved data folder must name it in EXXPERTS_STATE_HOME, got ${JSON.stringify(env.EXXPERTS_STATE_HOME)}`);
 	fs.rmSync(moved, { recursive: true, force: true });
+}
+{
+	// Which profile was open can't be told: the standard one never opens in its place, since its tasks would run. The
+	// launcher stops with what to do, before it starts a server.
+	const home = path.join(tempRoot, "unsure");
+	const note = path.join(home, ".exxperts", "app", "run", "active-profile.json");
+	fs.mkdirSync(path.dirname(note), { recursive: true });
+	fs.mkdirSync(path.join(home, ".exxperts-Work", ".exxperts"), { recursive: true });
+	const launched = (): { code: number | null; said: string } => {
+		const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
+		for (const name of ["EXXPERTS_DATA_DIR", "EXXPERTS_STATE_HOME", "EXXPERTS_CODING_AGENT_DIR", "EXXPERTS_LOGIN_HOME", "EXXPERTS_REAL_HOME"]) delete env[name];
+		const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(repoRoot, "bin", "exxperts-web.cjs"), "--port", String(port), "--no-open"], { encoding: "utf8", env, timeout: 60_000 });
+		return { code: status, said: `${stdout}${stderr}` };
+	};
+	assert(stateProfiles.profileProblem(home) === null, "no note is the standard profile");
+	fs.writeFileSync(note, JSON.stringify({ name: "Work" }));
+	assert(stateProfiles.profileProblem(home) === null && stateProfiles.readActiveProfile(home) === "Work", "a whole note is plain");
+	for (const [label, words] of [["cut short", '{ "na'], ["empty", ""], ["without a name", "{}"], ["of a profile whose folder is gone", '{ "name": "Lost" }']] as const) {
+		fs.writeFileSync(note, words);
+		const problem = stateProfiles.profileProblem(home);
+		assert(problem?.message.includes(note) && problem.profiles.join() === "Work", `a note ${label} must be told, with the profiles there are, got ${JSON.stringify(problem)}`);
+	}
+	const lost = launched();
+	assert(lost.code === 1 && lost.said.includes('The profile "Lost" was open') && lost.said.includes(note), `the launcher must stop and say so, got ${lost.code} ${lost.said.slice(-600)}`);
+	fs.rmSync(note);
+
+	// The same for the note that says where the data folder is.
+	const moved = path.join(home, ".exxperts.home.json");
+	for (const words of ["", '{ "dir": ']) {
+		fs.writeFileSync(moved, words);
+		let said = "";
+		try { stateProfiles.resolveStateHome(home, {}); } catch (error) { said = (error as Error).message; }
+		assert(said.includes(moved) && /damaged/.test(said), `a damaged note of the data folder must be told, got ${JSON.stringify(said)}`);
+	}
+	const unread = launched();
+	assert(unread.code === 1 && unread.said.includes(moved), `the launcher must stop for that too, got ${unread.code} ${unread.said.slice(-600)}`);
+	assert(fs.readdirSync(path.join(home, ".exxperts", "app")).join() === "run", "and nothing was started or written in either case");
 }
 
 // Fixtures that belong to the LOGIN home and must stay reachable while a

@@ -1,7 +1,11 @@
 // The memory entry model: `L1b/current.md` into addressable entries and back, pure (no model, route or filesystem).
 // Lines split at the terminators the splitters in memory-shape.ts break on; a document this module rendered round-trips byte for byte.
 
+import { ofLastTexts } from "./last-texts.js";
+import { BROUGHT_HEADING, BROUGHT_RULE, broughtFrom, broughtLabel, broughtMark } from "./memory-brought.js";
+import { asRoomReads, inPlainWords } from "./memory-plain-start.js";
 import type { MemoryUse } from "./memory-use.js";
+import { isWay, isWaysTopic, WAYS_RULE, WAYS_TOPIC } from "./ways-of-working.js";
 import { estimateTokens, estimateTokensFromChars } from "./token-estimate.js";
 
 export type EntryKind = "event" | "fact" | "practice" | "item";
@@ -62,6 +66,8 @@ export interface MemoryEntry {
 	pinnedOn?: string;
 	/** The parts of conversations the text came from, as note-provenance.ts formats them: `conversation:first..last,...`. */
 	parts?: string;
+	/** The room follows the note, as a way of working: the mark made from its words (ways-of-working.ts wayMark). One that no longer fits them counts for nothing. */
+	way?: string;
 	/** Metadata keys this version does not write itself, in file order: carried through every rewrite, so a field it does not know is never lost. */
 	extra?: Record<string, string>;
 	/** The entry's markdown lines exactly, without its metadata comment. */
@@ -122,6 +128,8 @@ export interface ArchivedEntry extends MemoryEntry {
 	section: MemorySection;
 	/** A row the chat took out at the person's ask (why "asked"): the conversation and the step that took it, "<conversation>/<call>", so that answer's row finds what it took. */
 	askedIn?: string;
+	/** An Undo of the change that brought the note took it out (why "user"), not a Forget: Archived notes calls it by the button pressed. */
+	undone?: true;
 }
 
 export interface ArchiveTopicIndexRow {
@@ -293,8 +301,9 @@ function entryMetaFields(entry: MemoryEntry): string[] {
 	if (entry.source) fields.push(`source=${metaValue(entry.source)}`);
 	if (entry.pinnedOn) fields.push(`pinnedOn=${entry.pinnedOn}`);
 	if (entry.parts) fields.push(`parts=${metaValue(entry.parts)}`);
+	if (entry.way) fields.push(`way=${entry.way}`);
 	// An untrusted value kept as written gives way to a real one, so no key is written twice.
-	const written = (key: string) => (key === "learned" && entry.learned) || (key === "disagrees" && entry.disagrees) || ((key === "copiedFrom" || key === "copied" || key === "copiedNew") && entry.copiedFrom) || (key === "until" && (entry as Partial<ArchivedEntry>).until) || (key === "origin" && entry.origin) || (key === "pinnedOn" && entry.pinnedOn) || (key === "parts" && entry.parts);
+	const written = (key: string) => (key === "learned" && entry.learned) || (key === "disagrees" && entry.disagrees) || ((key === "copiedFrom" || key === "copied" || key === "copiedNew") && entry.copiedFrom) || (key === "until" && (entry as Partial<ArchivedEntry>).until) || (key === "origin" && entry.origin) || (key === "pinnedOn" && entry.pinnedOn) || (key === "parts" && entry.parts) || (key === "way" && entry.way);
 	for (const [key, value] of Object.entries(entry.extra ?? {})) if (!written(key)) fields.push(`${key}=${metaValue(value)}`);
 	return fields;
 }
@@ -306,12 +315,12 @@ export function entryMetadataLine(entry: MemoryEntry): string | null {
 }
 
 function archivedMetadataLine(entry: ArchivedEntry): string {
-	const fields = [...entryMetaFields(entry), `archived=${entry.archived}`, `why=${entry.why}`, ...(entry.until ? [`until=${entry.until}`] : []), `topic=${metaValue(entry.topic)}`, `section=${metaValue(entry.section)}`, ...(entry.askedIn ? [`askedIn=${metaValue(entry.askedIn)}`] : [])];
+	const fields = [...entryMetaFields(entry), `archived=${entry.archived}`, `why=${entry.why}`, ...(entry.until ? [`until=${entry.until}`] : []), `topic=${metaValue(entry.topic)}`, `section=${metaValue(entry.section)}`, ...(entry.askedIn ? [`askedIn=${metaValue(entry.askedIn)}`] : []), ...(entry.undone ? ["undone=true"] : [])];
 	return `<!-- e: ${fields.join(" ")} -->`;
 }
 
 /** The keys an entry's or an archive row's metadata line is written with here; every other key is the entry's `extra`. */
-const OWN_META_KEYS = new Set(["id", "kind", "saved", "from", "pinned", "status", "updated", "learned", "disagrees", "refs", "copiedFrom", "copied", "copiedNew", "summary", "tried", "origin", "edited", "source", "pinnedOn", "parts", "archived", "why", "until", "topic", "section", "askedIn"]);
+const OWN_META_KEYS = new Set(["id", "kind", "saved", "from", "pinned", "status", "updated", "learned", "disagrees", "refs", "copiedFrom", "copied", "copiedNew", "summary", "tried", "origin", "edited", "source", "pinnedOn", "parts", "way", "archived", "why", "until", "topic", "section", "askedIn", "undone"]);
 
 /** A room id as a copied note names its source: the room ids' own form, anything else is kept as written and trusted by nothing. */
 const COPIED_FROM = /^[a-zA-Z0-9_-]{1,160}$/;
@@ -321,7 +330,9 @@ export const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** The ids a `disagrees` key holds: entry ids, comma-separated; anything else is kept as written and trusted by nothing. */
 const PAIR_IDS = /^[A-Za-z][\w-]*(?:,[A-Za-z][\w-]*)*$/;
 /** The parts a `parts` key holds (note-provenance.ts formatNoteParts); anything else is kept as written and trusted by nothing. */
-const NOTE_PARTS = /^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+:[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+)*$/;
+export const NOTE_PARTS = /^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+:[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+)*$/;
+
+const WAY_MARK = /^[0-9a-z]{14}$/;
 
 function entryFromMeta(fields: Record<string, string>, text: string): MemoryEntry {
 	const kind = (ENTRY_KINDS as readonly string[]).includes(fields.kind) ? (fields.kind as EntryKind) : "fact";
@@ -346,9 +357,10 @@ function entryFromMeta(fields: Record<string, string>, text: string): MemoryEntr
 	if (fields.source) entry.source = fields.source;
 	if (fields.pinnedOn && ISO_DAY.test(fields.pinnedOn)) entry.pinnedOn = fields.pinnedOn;
 	if (fields.parts && NOTE_PARTS.test(fields.parts)) entry.parts = fields.parts;
+	if (fields.way && WAY_MARK.test(fields.way)) entry.way = fields.way;
 	// A learned, an origin, a pinned day or parts not in their shape are kept as written, and trusted by nothing. An
 	// until belongs to archive rows, which read it themselves.
-	const untrusted = (key: string) => (key === "learned" && !entry.learned) || (key === "disagrees" && !entry.disagrees) || ((key === "copiedFrom" || key === "copied" || key === "copiedNew") && !entry.copiedFrom) || (key === "origin" && !entry.origin) || (key === "pinnedOn" && !entry.pinnedOn) || (key === "parts" && !entry.parts);
+	const untrusted = (key: string) => (key === "learned" && !entry.learned) || (key === "disagrees" && !entry.disagrees) || ((key === "copiedFrom" || key === "copied" || key === "copiedNew") && !entry.copiedFrom) || (key === "origin" && !entry.origin) || (key === "pinnedOn" && !entry.pinnedOn) || (key === "parts" && !entry.parts) || (key === "way" && !entry.way);
 	const extra = Object.entries(fields).filter(([key]) => !OWN_META_KEYS.has(key) || untrusted(key));
 	if (extra.length > 0) entry.extra = Object.fromEntries(extra);
 	return entry;
@@ -644,7 +656,11 @@ export interface MemoryRenderOptions {
 	archiveIndex?: ArchiveIndex;
 	/** Context render only: each entry's id in its first line, `- [m-0031] …` or `- [m-0032 · pinned] …`. */
 	entryIds?: boolean;
-	/** Room read only: a note of a mutual disagree pair ends its first line with "(learned YYYY-MM-DD)" when the day is known. */
+	/**
+	 * Room read only: a note of a mutual disagree pair ends its first line with "(learned YYYY-MM-DD)" when the day is
+	 * known, the ways of working stand first with what they are (ways-of-working.ts), and the notes brought from another
+	 * assistant stand apart at the section's end (memory-brought.ts).
+	 */
 	pairDays?: boolean;
 	/** Only these sections, in canonical order, and nothing else: Memorize, Review and the notes view read a memory this way. */
 	sections?: readonly MemorySection[];
@@ -660,7 +676,8 @@ function withInlineEntryId(entry: MemoryEntry, eol: string): string {
 	const at = lines.findIndex((line) => !isBlank(line));
 	if (at < 0) return entry.text;
 	const prefix = BULLET_PREFIX.exec(lines[at])?.[0] ?? /^\s*/.exec(lines[at])![0];
-	lines[at] = `${prefix}[${entry.id}${entry.pinned ? " · pinned" : ""}] ${lines[at].slice(prefix.length)}`;
+	const from = broughtFrom(entry);
+	lines[at] = `${prefix}[${entry.id}${entry.pinned ? " · pinned" : ""}${from === null ? "" : ` · ${broughtMark(from)}`}] ${lines[at].slice(prefix.length)}`;
 	return lines.join(eol);
 }
 
@@ -731,23 +748,46 @@ function renderSection(doc: MemoryDocument, section: MemorySection, mode: Memory
 	const inlineIds = mode === "context" && opts?.entryIds === true;
 	const byId = mode === "context" && opts?.pairDays ? new Map(doc.topics.flatMap((topic) => topic.entries).map((entry) => [entry.id, entry])) : undefined;
 	const newerOfPinned = new Set(byId ? [...byId.values()].filter((entry) => newerThanPinned(entry, byId)).flatMap((entry) => entry.disagrees!.split(",")) : []);
+	const withMark = (entry: MemoryEntry): MemoryEntry => {
+		const mark = byId ? pairMarkOf(entry, byId, newerOfPinned) : undefined;
+		return mark ? { ...entry, text: withPairMark(entry.text, mark, eol) } : entry;
+	};
+	const brought: Array<[string, MemoryEntry[]]> = [];
 	const out: string[] = [`## ${section}`, ""];
 	if (section === "Deep Memory" && mode === "storage") out.push(`<!-- entries: next=${doc.nextEntryNumber} -->`, "");
+	// Read by the room, its ways of working come before what it knows, under the rule that says what they are and are not.
+	const ways = new Set(byId && section === "Deep Memory" ? doc.topics.filter((topic) => topic.section === section).flatMap((topic) => topic.entries.filter((entry) => isWay(topic.title, entry))) : []);
+	if (ways.size > 0) {
+		out.push(`### ${WAYS_TOPIC}`, "", WAYS_RULE, "");
+		for (const entry of ways) out.push(...splitLines(withMark(entry).text), "");
+	}
 	for (const topic of doc.topics) {
 		if (topic.section !== section) continue;
-		if (topic.heading) out.push(topic.heading, "");
+		const row = opts?.archiveIndex?.[memoryAreaId(section, topic.title)];
+		const apart = byId ? topic.entries.filter((entry) => broughtFrom(entry) !== null) : [];
+		if (apart.length > 0) brought.push([topic.title, apart]);
+		// A topic that holds only such notes would stand empty here.
+		if (apart.length > 0 && apart.length === topic.entries.length && !topic.intro && !(row && row.count > 0)) continue;
+		if (ways.size > 0 && isWaysTopic(topic.title) && topic.entries.every((entry) => ways.has(entry) || apart.includes(entry)) && !topic.intro && !(row && row.count > 0)) continue;
+		// What else stands under that topic is a note like any other, and the heading above is not its own.
+		if (byId && isWaysTopic(topic.title)) out.push("### Other notes", "");
+		else if (topic.heading) out.push(topic.heading, "");
 		if (topic.intro) out.push(...splitLines(topic.intro), "");
 		for (const entry of topic.entries) {
 			if (mode === "storage") {
 				const meta = entryMetadataLine(entry);
 				if (meta) out.push(meta);
 			}
-			const mark = byId ? pairMarkOf(entry, byId, newerOfPinned) : undefined;
-			const shown = mark ? { ...entry, text: withPairMark(entry.text, mark, eol) } : entry;
+			if (ways.has(entry) || (byId && broughtFrom(entry) !== null)) continue;
+			const shown = withMark(entry);
 			out.push(...splitLines(inlineIds ? withInlineEntryId(shown, eol) : shown.text), "");
 		}
-		const row = opts?.archiveIndex?.[memoryAreaId(section, topic.title)];
 		if (mode === "context" && row && row.count > 0) out.push(archivePointerLine(row), "");
+	}
+	if (brought.length > 0) out.push(BROUGHT_HEADING, "", BROUGHT_RULE, "");
+	for (const [title, entries] of brought) for (const from of new Set(entries.map((entry) => broughtFrom(entry)!))) {
+		out.push(broughtLabel(from, title), "");
+		for (const entry of entries) if (broughtFrom(entry) === from) out.push(...splitLines(withMark(entry).text), "");
 	}
 	return out.join(eol) + eol;
 }
@@ -795,13 +835,17 @@ export function stripRecentContextMetadata(text: string): string {
  * remembered conversations' metadata lines. The boot writes it, and a Forget puts it into every saved start text
  * that held a forgotten note (room-word-places.ts).
  */
-export function renderBootMemory(l1b: string, archiveText: string): string {
-	return stripRecentContextMetadata(renderMemoryContext(l1b, archiveText, { asRead: true }));
+export const renderBootMemory = ofLastTexts(4, (l1b: string, archiveText: string): string => stripRecentContextMetadata(renderMemoryContext(l1b, archiveText, { asRead: true })));
+
+/** The room's memory as a desktop start text shows it: the render above under plain headings, nothing empty. */
+export function renderDesktopMemory(l1b: string, archiveText: string): string {
+	return asRoomReads(renderBootMemory(l1b, archiveText));
 }
 
-/** Every way a boot has written this memory into a start text: as it does now, and as it did while ticked items were still read. */
+/** Every way a boot has written this memory into a start text: as a desktop does now, as a shared server does (and a desktop did), as it did while ticked items were still read, and as it did with the file's own words for an empty memory and forgotten notes counted. */
 export function bootMemoryRenders(l1b: string, archiveText: string): string[] {
-	return [renderBootMemory(l1b, archiveText), stripRecentContextMetadata(renderMemoryContext(l1b, archiveText, { asRead: true, doneToo: true }))];
+	const asBefore = (doneToo: boolean) => stripRecentContextMetadata(renderMemoryContext(l1b, archiveText, { asRead: true, doneToo, asBefore: true }));
+	return [renderDesktopMemory(l1b, archiveText), renderBootMemory(l1b, archiveText), asBefore(true), asBefore(false)];
 }
 
 /** True once the file carries the id counter or an entry metadata line, which only the storage render writes. */
@@ -817,13 +861,17 @@ export function withoutDoneItems(doc: MemoryDocument): MemoryDocument {
 /**
  * The room's context render, bytes to bytes. A never-migrated file comes back verbatim: re-layout belongs to the
  * recorded migration write, never to a read. `asRead` is the memory as the room reads it: a kept pair's days shown and
- * ticked items left out. Every save's fingerprint measures the plain render, so an earlier save can still be undone.
+ * ticked items left out, a memory nobody filled yet in plain words, and no line for notes no search gives back. Every
+ * save's fingerprint measures the plain render, so an earlier save can still be undone. `asBefore`: the room's read as
+ * start texts written before those plain words hold it.
  */
-export function renderMemoryContext(l1b: string, archiveText?: string, opts: { asRead?: boolean; doneToo?: boolean } = {}): string {
-	if (!isMigratedMemoryDocument(l1b)) return l1b;
-	const index = archiveText && archiveText.trim() ? archiveIndex(parseArchive(archiveText)) : undefined;
+export function renderMemoryContext(l1b: string, archiveText?: string, opts: { asRead?: boolean; doneToo?: boolean; asBefore?: boolean } = {}): string {
+	const read = opts.asRead && !opts.asBefore;
+	if (!isMigratedMemoryDocument(l1b)) return read ? inPlainWords(l1b) : l1b;
+	const index = archiveText && archiveText.trim() ? (read ? archiveIndexForRoom : archiveIndex)(parseArchive(archiveText)) : undefined;
 	const doc = parseMemoryDocument(l1b);
-	return renderMemoryDocument(opts.asRead && !opts.doneToo ? withoutDoneItems(doc) : doc, "context", { ...(index ? { archiveIndex: index } : {}), ...(opts.asRead ? { pairDays: true } : {}) });
+	const text = renderMemoryDocument(opts.asRead && !opts.doneToo ? withoutDoneItems(doc) : doc, "context", { ...(index ? { archiveIndex: index } : {}), ...(opts.asRead ? { pairDays: true } : {}) });
+	return read ? inPlainWords(text) : text;
 }
 
 /** The context render's tokens for Deep Memory and Active Items, headings included: the one number the budget meter and the budget pass share. */
@@ -985,13 +1033,13 @@ function demotionReason(entry: MemoryEntry, input: { useCount: number; days: num
 }
 
 /**
- * The demotion order, lowest score first, deterministic and total. Pinned entries and open items are left out;
+ * The demotion order, lowest score first, deterministic and total. Pinned entries, open items and ways of working are left out;
  * a tie goes to the larger entry, then the older saved-on, then the id.
  */
 export function rankEntriesForDemotion(doc: MemoryDocument, opts: { use?: MemoryUse; today?: string } = {}): RankedEntry[] {
 	const today = opts.today ?? localDay();
 	const todayNumber = dayNumber(today);
-	const entries = doc.topics.flatMap((t) => t.entries).filter((e) => !e.pinned && !(e.kind === "item" && e.status === "open"));
+	const entries = doc.topics.flatMap((t) => t.entries.filter((e) => !isWay(t.title, e))).filter((e) => !e.pinned && !(e.kind === "item" && e.status === "open"));
 	const scored = entries.map((entry) => {
 		const useCount = (entry.refs ?? 0) + (opts.use?.notes[entry.id]?.hits ?? 0);
 		const touched = dayNumber(entry.updated ?? entry.saved);
@@ -1082,7 +1130,7 @@ export function parseArchive(text: string): ArchivedEntry[] {
 		const section: MemorySection = fields.section === "Active Items" ? "Active Items" : "Deep Memory";
 		const why = ARCHIVE_REASONS.find((w) => w === fields.why) ?? "budget";
 		if (fields.until && !ISO_DAY.test(fields.until)) entry.extra = { ...entry.extra, until: fields.until };
-		return { ...entry, archived: fields.archived ?? "", why, ...(fields.until && ISO_DAY.test(fields.until) ? { until: fields.until } : {}), topic: fields.topic ?? (section === "Active Items" ? MEMORY_ACTIVE_ITEMS_TOPIC : MEMORY_GENERAL_TOPIC), section, ...(fields.askedIn ? { askedIn: fields.askedIn } : {}) };
+		return { ...entry, archived: fields.archived ?? "", why, ...(fields.until && ISO_DAY.test(fields.until) ? { until: fields.until } : {}), topic: fields.topic ?? (section === "Active Items" ? MEMORY_ACTIVE_ITEMS_TOPIC : MEMORY_GENERAL_TOPIC), section, ...(fields.askedIn ? { askedIn: fields.askedIn } : {}), ...(fields.undone === "true" ? { undone: true as const } : {}) };
 	});
 }
 
@@ -1095,11 +1143,12 @@ export function renderArchive(entries: ArchivedEntry[], eol = "\n"): string {
 }
 
 /** Appends rows, whatever their reason; an empty file gets the header first. */
-export function appendToArchive(text: string, entries: MemoryEntry[], meta: Array<{ archived: string; why: ArchiveReason; until?: string; topic: string; section: MemorySection; askedIn?: string }>): string {
+export function appendToArchive(text: string, entries: MemoryEntry[], meta: Array<{ archived: string; why: ArchiveReason; until?: string; topic: string; section: MemorySection; askedIn?: string; undone?: true }>): string {
 	const eol = firstEol(text) ?? "\n";
 	if (meta.length !== entries.length) throw new Error("appendToArchive needs one metadata record per entry");
 	const archived: ArchivedEntry[] = entries.map((entry, i) => ({ ...cloneEntry(entry), ...meta[i] }));
-	const head = text.trim() ? text.replace(/(\r\n|[\n\r\u2028\u2029])+$/, "") + eol + eol : archivePreamble(eol);
+	// One sign at a time: with "\r\n" as a choice of its own, 36 empty lines from a Windows editor inside the file took an hour.
+	const head = text.trim() ? text.replace(/(?<![\n\r\u2028\u2029])[\n\r\u2028\u2029]+$/, "") + eol + eol : archivePreamble(eol);
 	return head + archiveBlocks(archived, eol);
 }
 
@@ -1109,19 +1158,36 @@ export function archiveIdsTaken(text: string): string[] {
 }
 
 /**
- * Takes one entry out of the archive. When two rows share the id, the newest (last) goes: an undo takes back the
- * latest save's rows, and a restore wants the text most recently in memory.
+ * Takes entries out of the archive, one row for each id given; `entries` are the rows it found. When two rows share
+ * the id, the newest (last) goes: an undo takes back the latest save's rows, and a restore wants the text most recently
+ * in memory. All in one pass: an Undo of old summaries read as notes takes out thousands of rows.
  */
-export function removeFromArchive(text: string, id: string): { text: string; entry?: ArchivedEntry } {
+export function removeRowsFromArchive(text: string, ids: readonly string[]): { text: string; entries: ArchivedEntry[] } {
+	if (ids.length === 0) return { text, entries: [] };
 	const eol = firstEol(text) ?? "\n";
-	const entries = parseArchive(text);
-	let at = -1;
-	for (let i = entries.length - 1; i >= 0; i--) if (entries[i].id === id) { at = i; break; }
-	if (at < 0) return { text };
-	const entry = entries[at];
-	const firstMeta = splitLines(text).findIndex((line) => ENTRY_META_LINE.test(line));
-	const head = firstMeta > 0 ? splitLines(text).slice(0, firstMeta).join(eol) + eol : archivePreamble(eol);
-	return { text: head + archiveBlocks(entries.filter((_, i) => i !== at), eol), entry };
+	const rows = parseArchive(text);
+	const placesOf = new Map<string, number[]>();
+	rows.forEach((row, at) => {
+		const places = placesOf.get(row.id);
+		if (places) places.push(at);
+		else placesOf.set(row.id, [at]);
+	});
+	const gone = new Set<number>();
+	for (const id of ids) {
+		const at = placesOf.get(id)?.pop();
+		if (at !== undefined) gone.add(at);
+	}
+	if (gone.size === 0) return { text, entries: [] };
+	const lines = splitLines(text);
+	const firstMeta = lines.findIndex((line) => ENTRY_META_LINE.test(line));
+	const head = firstMeta > 0 ? lines.slice(0, firstMeta).join(eol) + eol : archivePreamble(eol);
+	return { text: head + archiveBlocks(rows.filter((_, at) => !gone.has(at)), eol), entries: [...gone].map((at) => rows[at]) };
+}
+
+/** The same for one entry. */
+export function removeFromArchive(text: string, id: string): { text: string; entry?: ArchivedEntry } {
+	const { text: left, entries: [entry] } = removeRowsFromArchive(text, [id]);
+	return entry ? { text: left, entry } : { text };
 }
 
 /** Per-topic counts and archived-month range: what the context render's pointer lines are built from. */
@@ -1137,6 +1203,14 @@ export function archiveIndex(entries: ArchivedEntry[]): ArchiveIndex {
 		if (month && (!row.latest || month > row.latest)) row.latest = month;
 	}
 	return index;
+}
+
+/** Taken out by the person, or by the room at their ask: memory_recall never reads such a note back. */
+export const forgottenRow = (why: unknown): boolean => why === "user" || why === "asked";
+
+/** The same for the room's own read: a line that sends it to look for a note it is never given would only lead it there. */
+export function archiveIndexForRoom(entries: ArchivedEntry[]): ArchiveIndex {
+	return archiveIndex(entries.filter((entry) => !forgottenRow(entry.why)));
 }
 
 /**
@@ -1172,14 +1246,20 @@ function restoreInto(next: MemoryDocument, archived: ArchivedEntry): void {
 	if (archived.source) entry.source = archived.source;
 	if (archived.pinnedOn) entry.pinnedOn = archived.pinnedOn;
 	if (archived.parts) entry.parts = archived.parts;
+	// A way of working is one again, and a note copied from another room says so.
+	if (archived.way) entry.way = archived.way;
+	if (archived.copiedFrom && archived.copied) Object.assign(entry, { copiedFrom: archived.copiedFrom, copied: archived.copied, ...(archived.copiedNew ? { copiedNew: true } : {}) });
 	const { until: _until, ...extra } = archived.extra ?? {};
 	if (Object.keys(extra).length > 0) entry.extra = extra;
-	topic.entries.push(entry);
 	const n = entryNumber(entryBaseId(entry.id));
+	// Notes are numbered as they are made, so after the last one made before it is where it stood.
+	let at = topic.entries.length;
+	while (n !== null && at > 0 && (entryNumber(entryBaseId(topic.entries[at - 1]!.id)) ?? 0) > n) at -= 1;
+	topic.entries.splice(at, 0, entry);
 	if (n !== null && n >= next.nextEntryNumber) next.nextEntryNumber = n + 1;
 }
 
-/** Puts an archived entry back at the end of its topic, created if gone. Throws for a history row or when a version is in the core (`findEntryVersion`); the restore route checks both first. */
+/** Puts an archived entry back in its topic, created if gone, where it stood among notes made before and after it. Throws for a history row or when a version is in the core (`findEntryVersion`); the restore route checks both first. */
 export function restoreEntry(doc: MemoryDocument, archived: ArchivedEntry): MemoryDocument {
 	const next = cloneDocument(doc);
 	restoreInto(next, archived);

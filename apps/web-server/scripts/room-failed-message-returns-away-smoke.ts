@@ -38,10 +38,10 @@ import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN } from "./smoke-serve
 import { closeContext } from "./smoke-close-context.js";
 import { assert, closeFailureRoom, MODEL_NAME, openFailureRoom, requestUserTexts, TURN_RUNNING_LINE, waitUntil } from "./room-failed-message-returns-setup.js";
 import { sendFromBox } from "./smoke-wait.js";
-import { MESSAGE_NOT_SENT_BELOW, NOT_SENT_AGAIN } from "../../web-ui/src/turn-failure-line.js";
-import { openAllRooms } from "./smoke-open-app.js";
+import { MESSAGE_NOT_SENT, NOT_SENT_AGAIN } from "../../web-ui/src/turn-failure-line.js";
+import { openAppHome, openAllRooms } from "./smoke-open-app.js";
 
-const { page, ctx, composer, agentId, agentDir, agentsRoot, tempRoot, tempHome, repoRoot, port, baseUrl, retryWaits, startServer, killServer, stopServer, sendToPage, gap, continueAnswer, holdAnswers, open, stepOut, errorTexts, causes, bubbles, status, settled, send, ask, notSent, notSentOnce: isReturned, tryAgainOn, removeNotSent, retryNotes, stillBusyReturned } = await openFailureRoom({ keepRoute: true });
+const { page, ctx, composer, agentId, agentDir, agentsRoot, tempRoot, tempHome, repoRoot, port, baseUrl, retryWaits, startServer, killServer, stopServer, sendToPage, gap, continueAnswer, holdAnswers, open, stepOut, errorTexts, causes, bubbles, status, settled, send, ask, notSent, notSentOnce: isReturned, tryAgainOn, removeNotSent, retryNotes, stillBusyReturned } = await openFailureRoom();
 try {
 	// A failure that ends while nobody is in the room: the message shows not sent on the way in, with its own cause.
 	retryWaits(1000);
@@ -86,12 +86,12 @@ try {
 	await send("Always busy, the connection is lost.");
 	await page.getByText(`${MODEL_NAME} is busy. Trying again…`).waitFor({ timeout: 15000 });
 	await killServer();
-	await page.locator(".turn-status-line", { hasText: "Reconnecting…" }).waitFor({ timeout: 15000 });
+	await page.locator(".connection-banner", { hasText: "Reconnecting…" }).waitFor({ timeout: 15000 });
 	assert((await retryNotes()) === 0, "the retry note goes with the connection");
 	assert((await page.getByText("Response interrupted: the connection was lost.").count()) === 0, "a dropped connection is not called a cut answer while the room reconnects");
 	await startServer();
 	await isReturned("Always busy, the connection is lost.", "a message left unanswered when the connection was lost");
-	await page.locator(".turn-status-line").waitFor({ state: "detached", timeout: 15000 });
+	await page.locator(".connection-banner").waitFor({ state: "detached", timeout: 15000 });
 	assert((await retryNotes()) === 0, "no retry note after the restart");
 	await ask("A fine question after the restart.");
 	assert(!(requestUserTexts.at(-1) ?? []).some((text) => text.includes("the connection is lost")), `the next request no longer carries it, got ${JSON.stringify(requestUserTexts.at(-1))}`);
@@ -108,7 +108,7 @@ try {
 		assert((await retryNotes()) === 0, "no retry note once the app stopped");
 		const readiesBefore = continueAnswer.readies;
 		await startServer();
-		await page.locator('button.send-btn[aria-label="Send"]').waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 15000 });
 		// After the restart the ready lists it from the held file on this computer: once, never a second copy.
 		await waitUntil(() => continueAnswer.readies > readiesBefore, "the room's connection is ready after the restart", 15000);
 		await isReturned("Always busy, the app stops.", "a message left unanswered when the app stopped, after the restart");
@@ -123,10 +123,10 @@ try {
 	await isReturned("Refused while running.", "a message sent while an answer runs");
 	await page.getByText(TURN_RUNNING_LINE).last().waitFor({ timeout: 5000 });
 	assert((await page.getByText(/activeThread|still running/).count()) === 0, "no internal words on the page");
-	assert((await page.locator('button.send-btn[aria-label="Send"]').count()) === 1, "Send is back");
+	assert((await page.locator(':is(button[title="Send"], .voice-talk-btn)').count()) === 1, "Send is back");
 	// The room keeps it: after a reload it still shows once, not sent.
 	await page.reload();
-	await page.locator('button.send-btn[aria-label="Send"]').waitFor({ timeout: 15000 });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 15000 });
 	await isReturned("Refused while running.", "a message sent while an answer runs, after a reload");
 	console.log("  ok  a message sent while an answer runs is not sent, with a plain line, and the room keeps it through a reload");
 	// The same with a file: the message not sent shows its chip, and its Try again carries the file's note once.
@@ -137,12 +137,12 @@ try {
 	await page.locator("[data-not-sent] .user-attachment-chip", { hasText: "while-running.txt" }).waitFor({ timeout: 5000 });
 	assert((await page.locator(".composer-staged-card").count()) === 0, "the box gets no file back");
 	const withFileBefore = requestUserTexts.length;
-	const answersBeforeFile = await page.getByText("Answer from claude-haiku-5-5.").count();
+	const answersBeforeFile = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 	await tryAgainOn("Refused while running, with a file.");
 	await waitUntil(() => requestUserTexts.slice(withFileBefore).some((texts) => texts.at(-1)?.includes("Refused while running, with a file.") ?? false), "the message is sent again with its file", 15000);
 	await settled();
-	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeFile, "the message sent again with its file is answered");
-	await page.locator('button.send-btn[aria-label="Send"]').waitFor({ timeout: 10000 });
+	await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeFile, "the message sent again with its file is answered");
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 10000 });
 	const sentWithFile = requestUserTexts.slice(withFileBefore).find((texts) => texts.at(-1)?.includes("Refused while running, with a file.")) ?? [];
 	const fileNotes = (sentWithFile.at(-1) ?? "").split("[FILE ATTACHED: while-running.txt").length - 1;
 	assert(fileNotes === 1 && sentWithFile.filter((text) => text.includes("Refused while running, with a file.")).length === 1, `Try again carries the message once with its file's note once, got ${JSON.stringify(sentWithFile)}`);
@@ -169,7 +169,7 @@ try {
 	await tryAgainOn("Refused while running, dropped and sent.");
 	await waitUntil(() => requestUserTexts.slice(staleBefore).some((texts) => texts.at(-1)?.includes("Refused while running, dropped and sent.") ?? false), "the message is sent again with its file", 15000);
 	await settled();
-	await page.locator('button.send-btn[aria-label="Send"]').waitFor({ timeout: 10000 });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 10000 });
 	const sentStale = requestUserTexts.slice(staleBefore).find((texts) => texts.at(-1)?.includes("Refused while running, dropped and sent.")) ?? [];
 	assert((sentStale.at(-1) ?? "").split(`[FILE ATTACHED: ${staleName}`).length - 1 === 1, `Try again carries the file's note once, got ${JSON.stringify(sentStale)}`);
 	console.log("  ok  a file sent before the Attachments list caught up: the message not sent shows its chip, and its Try again sends it");
@@ -179,27 +179,27 @@ try {
 
 	// Between a failed attempt and its retry, Send never comes back: the turn goes on.
 	gap.armed = true;
-	const answersBeforeGap = await page.getByText("Answer from claude-haiku-5-5.").count();
+	const answersBeforeGap = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 	await send("A server error once, the gap.");
 	await waitUntil(() => gap.holding, "the failed attempt's end reached the page", 15000);
 	await page.waitForTimeout(500);
-	const inGap = { stop: await page.locator(".stop-btn").count(), send: await page.locator('button.send-btn[aria-label="Send"]').count() };
+	const inGap = { stop: await page.locator(".stop-btn").count(), send: await page.locator(':is(button[title="Send"], .voice-talk-btn)').count() };
 	expect(inGap.stop === 1 && inGap.send === 0, `between a failed attempt and its retry the box shows Stop, not Send, got ${JSON.stringify(inGap)}`);
 	expect(gap.end?.retrying === true, `the end of an attempt the runtime asks again says a retry follows, got ${JSON.stringify(gap.end)}`);
 	gap.letGo();
-	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeGap, "the retried message is answered");
+	await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeGap, "the retried message is answered");
 	await settled();
-	await page.locator('button.send-btn[aria-label="Send"]').waitFor({ timeout: 10000 });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 10000 });
 
 	// The still-finishing line passes: with no answer running it goes at once; once the turn it waited for is over it goes, live and after a reload; it is never saved.
 	await waitUntil(async () => (await page.getByText(TURN_RUNNING_LINE).count()) === 0, "the still-finishing line goes", 10000).catch(() => {});
 	expect((await page.getByText(TURN_RUNNING_LINE).count()) === 0, "with no answer running, the still-finishing line goes");
-	const answersBeforeNote = await page.getByText("Answer from claude-haiku-5-5.").count();
+	const answersBeforeNote = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 	await send("A server error once, the passing note.");
 	await page.getByText(`${MODEL_NAME} hit an error at its provider. Trying again…`).waitFor({ timeout: 15000 });
 	sendToPage(JSON.stringify({ type: "error", code: "turn_running", message: "persistent-agent activeThread is still running" }));
 	await page.getByText(TURN_RUNNING_LINE).last().waitFor({ timeout: 5000 });
-	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeNote, "the running answer lands");
+	await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeNote, "the running answer lands");
 	await settled();
 	await composer.fill("");
 	await waitUntil(async () => (await page.getByText(TURN_RUNNING_LINE).count()) === 0, "the still-finishing line goes", 10000).catch(() => {});
@@ -224,18 +224,16 @@ try {
 	await settled();
 	const second = await ctx.newPage();
 	const enterOn = async (tab: typeof page) => {
-		await tab.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await tab.waitForLoadState("networkidle");
-		if (await tab.locator(".whats-new-close").count()) await tab.locator(".whats-new-close").click();
+		await openAppHome(tab, baseUrl);
 		return tab.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("link");
 	};
 	// The second tab's door says where the room is, and still opens it there, as its row in the sidebar does. The first
 	// window, idle, is not told that the room has gone from it.
 	const door = await enterOn(second);
-	assert(((await door.getAttribute("title")) ?? "").includes("Open elsewhere"), "the second tab's door says the room is open elsewhere while the first has it");
+	await waitUntil(async () => (await door.getAttribute("title")) === "Open in another window", "the tip of the second tab's door says the room is open elsewhere while the first has it", 10000);
 	await door.click();
 	await second.locator("textarea").first().waitFor({ timeout: 15000 });
-	assert(new URL(second.url()).hash === "#/room/failure-room", `the second tab's door opens the room there, the tab is at ${second.url()}`);
+	await waitUntil(async () => new URL(second.url()).hash === "#/room/failure-room", `the second tab's door opens the room there, the tab is at ${second.url()}`, 10000);
 	await openAllRooms(page, baseUrl);
 	await page.waitForLoadState("networkidle");
 	await second.reload();
@@ -265,9 +263,9 @@ try {
 	fs.writeFileSync(path.join(agentDir, "auth.json"), savedAuth, { mode: 0o600 });
 	await removeNotSent("With no key at all.");
 	await open();
-	// The room has no folder, so the hint to connect one shows until a notice that stops the room takes its place.
+	// A new room has a folder of its own, so no line offers one, before, beside or after the key notice.
 	const workspaceHint = page.locator(".room-workspace-nudge:not(.room-model-notice)");
-	await workspaceHint.waitFor({ timeout: 10000 });
+	assert((await workspaceHint.count()) === 0, "no line offers a folder");
 	// A refused key: the key notice says it, and no red line beside it.
 	const linesBeforeKey = (await errorTexts()).length;
 	await send("Key refused, please.");
@@ -278,13 +276,13 @@ try {
 	assert((await errorTexts()).length === linesBeforeKey, `no red line beside the key notice, got ${JSON.stringify((await errorTexts()).slice(linesBeforeKey))}`);
 	const keyNotice = page.locator(".room-model-notice .room-workspace-nudge-text");
 	await waitUntil(async () => (await keyNotice.count()) > 0 && /did not accept the saved key/.test(await keyNotice.first().innerText()) && !(await keyNotice.first().innerText()).includes("back in the box"), `the key notice says the cause, got ${JSON.stringify(await keyNotice.allInnerTexts())}`, 10000);
-	assert((await workspaceHint.count()) === 0, "while the key notice shows, the hint to connect a folder waits");
+	assert((await workspaceHint.count()) === 0, "nor does one stand beside the key notice");
 	console.log("  ok  a refused key: the key notice says it, the message is not sent, and no red line beside it");
-	// The notice goes with the next message, and the hint is back.
+	// The notice goes with the next message.
 	await ask("A fine question after the refused key.");
 	await page.locator(".room-model-notice").waitFor({ state: "detached", timeout: 10000 });
-	await workspaceHint.waitFor({ timeout: 10000 });
-	console.log("  ok  while the key notice shows, the hint to connect a folder waits, and it is back once the notice goes");
+	assert((await workspaceHint.count()) === 0, "nor once the notice has gone");
+	console.log("  ok  the key notice goes with the next message, and no line offers a folder");
 	await removeNotSent("Key refused, please.");
 	await open();
 	// The same while nobody is in the room: on the way in the message shows not sent, and the key notice says why.
@@ -297,7 +295,7 @@ try {
 	// On the way in, the key notice says why, with its button: never a bare line.
 	await waitUntil(async () => (await keyNotice.count()) > 0 && /did not accept the saved key/.test(await keyNotice.first().innerText()), `the key notice says the cause, got ${JSON.stringify(await page.locator(".room-model-notice, .system-line").allInnerTexts())}`, 10000);
 	assert((await page.locator(".room-model-notice button", { hasText: "Replace key" }).count()) === 1, "the notice offers Replace key");
-	assert((await page.locator(".system-line-text").allInnerTexts()).every((text) => text.trim() !== MESSAGE_NOT_SENT_BELOW), `no bare line stands in for the notice, got ${JSON.stringify((await page.locator(".system-line-text").allInnerTexts()).slice(-3))}`);
+	assert((await page.locator(".system-line-text").allInnerTexts()).every((text) => text.trim() !== MESSAGE_NOT_SENT), `no bare line stands in for the notice, got ${JSON.stringify((await page.locator(".system-line-text").allInnerTexts()).slice(-3))}`);
 	assert((await composer.inputValue()) === "", "the box stays empty");
 	console.log("  ok  a key refused while nobody was in the room: the key notice says why, with Replace key, and the message is not sent");
 
@@ -307,6 +305,9 @@ try {
 	const threads = await import("../src/persistent-agents.js");
 	const workspaceRoot = path.join(tempRoot, "workspace");
 	fs.mkdirSync(workspaceRoot, { recursive: true });
+	// A scheduled run stands in the chat as one line, without its words: one more after each run.
+	const runLines = () => page.locator(".messages .task-asked").count();
+	let runs = 0;
 	const scheduledFailures: string[] = [];
 	// The third run stands for one that failed before this update: its session file has no mark.
 	for (const [bash, beforeUpdate] of [[false, false], [true, false], [false, true]] as const) {
@@ -352,10 +353,11 @@ try {
 		await page.waitForTimeout(1500);
 		const box = await composer.inputValue();
 		const lines = await errorTexts();
-		console.log(`  scheduled run, Bash ${bash ? "on" : "off"}${beforeUpdate ? ", before the update" : ""}: box ${JSON.stringify(box)}; bubble ${await bubbles(scheduledPrompt)}; last line ${JSON.stringify(lines.at(-1))}`);
+		console.log(`  scheduled run, Bash ${bash ? "on" : "off"}${beforeUpdate ? ", before the update" : ""}: box ${JSON.stringify(box)}; lines of runs ${await runLines()}; last line ${JSON.stringify(lines.at(-1))}`);
 		if (box !== "") scheduledFailures.push(`a failed scheduled run, Bash ${bash ? "on" : "off"}${beforeUpdate ? ", before the update" : ""}: nothing lands in the box, got ${JSON.stringify(box)}`);
 		if (lines.at(-1)?.includes("back in the box")) scheduledFailures.push(`a failed scheduled run, Bash ${bash ? "on" : "off"}${beforeUpdate ? ", before the update" : ""}: no line says a message is back in the box, got ${JSON.stringify(lines.at(-1))}`);
-		if ((await bubbles(scheduledPrompt)) !== 1) scheduledFailures.push(`a failed scheduled run, Bash ${bash ? "on" : "off"}${beforeUpdate ? ", before the update" : ""}: its prompt stays where it is`);
+		runs += 1;
+		if ((await runLines()) !== runs) scheduledFailures.push(`a failed scheduled run, Bash ${bash ? "on" : "off"}${beforeUpdate ? ", before the update" : ""}: its prompt stays where it is`);
 		await composer.fill("");
 		if (bash) policies.deletePersistentRoomDefaultCapabilityPolicy(agentId, { persistentAgentsRoot: agentsRoot });
 	}
@@ -388,7 +390,7 @@ try {
 	sendToPage(neverShown);
 	await waitUntil(async () => (await notSent("A message this page never showed.")) === 1 && (await linesSince(page)).length === 1, `the not-sent message shows once, with a line of its own, got ${JSON.stringify(await linesSince(page))}`);
 	const saidLine = (await errorTexts()).at(-1) ?? "";
-	assert(saidLine.startsWith(`${MODEL_NAME} could not answer this message.`) && saidLine.includes(MESSAGE_NOT_SENT_BELOW), `the line says the cause and where the message is, got ${JSON.stringify(saidLine)}`);
+	assert(saidLine.startsWith(`${MODEL_NAME} could not answer this message.`) && saidLine.includes(MESSAGE_NOT_SENT), `the line says the cause and where the message is, got ${JSON.stringify(saidLine)}`);
 	const causesAfter = await causes();
 	assert(JSON.stringify(causesAfter.slice(0, causesBefore.length)) === JSON.stringify(causesBefore), `no other line is changed, got ${JSON.stringify(causesAfter.slice(-3))} after ${JSON.stringify(causesBefore.slice(-2))}`);
 	assert((await composer.inputValue()) === "", "nothing is put in the box");
@@ -406,7 +408,8 @@ try {
 	await waitUntil(async () => (await notSent("A message this page never showed.")) === 0 && (await page.getByText("Read after the second list.", { exact: true }).count()) === 0, "the injected held messages go");
 	console.log("  ok  the same list again: the not-sent message shows once, and no line is added");
 
-	// A new message whose first attempt the runtime asks again (the retry's start sent here, then Stop): the last turn's line stays where it is.
+	// A new message whose first attempt the runtime asks again (the retry's start sent here, then Stop): the older turns' lines stay
+	// as they are. The reason under the last message not sent went as the new one was sent.
 	await send("An odd request, the last line.");
 	await isReturned("An odd request, the last line.", "a failed message before a retried one");
 	await settled();
@@ -418,7 +421,8 @@ try {
 	sendToPage(JSON.stringify({ type: "event", event: { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: "Overloaded" } }));
 	await page.getByText(/Trying again…/).waitFor({ timeout: 5000 });
 	const linesInRetry = await errorTexts();
-	assert(linesInRetry.length === linesBeforeRetry.length, `a retry of a new message leaves the last turn's line, got ${JSON.stringify(linesInRetry.slice(-2))} after ${JSON.stringify(linesBeforeRetry.slice(-2))}`);
+	const olderLines = linesBeforeRetry.filter((text) => !text.includes(MESSAGE_NOT_SENT));
+	assert(linesBeforeRetry.length === olderLines.length + 1 && JSON.stringify(linesInRetry) === JSON.stringify(olderLines), `a retry of a new message leaves the older turns' lines, got ${JSON.stringify(linesInRetry.slice(-2))} after ${JSON.stringify(linesBeforeRetry.slice(-2))}`);
 	await page.locator(".stop-btn").click();
 	await settled();
 	console.log("  ok  a new message's first attempt asked again leaves the last turn's line where it is");
@@ -436,7 +440,7 @@ try {
 		await page.locator(".failure-line:not(.is-folded)").getByRole("button", { name: "Try again" }).click();
 		if (refusal === "drop") await waitUntil(() => continueAnswer.readies > readiesBefore, `${label}: the room is connected again`);
 		else await page.getByText("exxperts is stopping, so this cannot start now.").last().waitFor({ timeout: 5000 });
-		await page.locator('button.send-btn[aria-label="Send"]').waitFor({ timeout: 10000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 10000 });
 		await page.waitForTimeout(500);
 		const notesBefore = await page.getByText(TURN_RUNNING_LINE).count();
 		await send(`Refused while running, after ${label}.`, false);
@@ -461,7 +465,7 @@ try {
 		await sendFromBox(page);
 		await waitUntil(() => requestUserTexts.slice(before).some((texts) => texts.some((typed) => typed.includes(scene.fileName))), `${label}: the message with ${scene.fileName} reached the model`);
 		await settled();
-		await waitUntil(async () => (await item.count()) === 1 && ((await errorTexts()).at(-1) ?? "").startsWith(`${MODEL_NAME} could not answer this message. ${MESSAGE_NOT_SENT_BELOW}`), `${label}: the message shows once, not sent, with its file, got ${await item.count()} and ${JSON.stringify((await errorTexts()).at(-1))}`, 10000);
+		await waitUntil(async () => (await item.count()) === 1 && ((await errorTexts()).at(-1) ?? "").startsWith(`${MODEL_NAME} could not answer this message. ${MESSAGE_NOT_SENT}`), `${label}: the message shows once, not sent, with its file, got ${await item.count()} and ${JSON.stringify((await errorTexts()).at(-1))}`, 10000);
 		const deleted = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/files/${encodeURIComponent(scene.fileName)}/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 		assert(deleted.ok, `the file leaves the room's Attachments, got ${deleted.status}`);
 		const committed = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/files/${encodeURIComponent(scene.fileName)}/delete/commit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: (await deleted.json()).token }) });

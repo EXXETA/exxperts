@@ -27,6 +27,8 @@ const repoRoot = path.resolve(scriptDir, "..", "..", "..");
 
 const FAIL_MARKER = "SMOKE_PROVIDER_FAILS";
 const HANG_MARKER = "SMOKE_PROVIDER_HANGS";
+const LOST_MARKER = "SMOKE_PROVIDER_WRITES_EMPTY_LINES";
+const ROUND_MARKER = "SMOKE_PROVIDER_GOES_ROUND_IN_CIRCLES";
 const SLOW_FIRST_MARKER = "SMOKE_PROVIDER_SLOW_FIRST";
 // The silence limit these cases run with; the first event may take twice it.
 const IDLE_MS = 1000;
@@ -78,6 +80,14 @@ const gateway = http.createServer((req, res) => {
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
 		res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] }));
 		res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { content: "Draft line one. " }, finish_reason: null }] }));
+		if (body.includes(LOST_MARKER)) for (let part = 0; part < 100; part++) res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { content: "\n".repeat(2_000) }, finish_reason: null }] }));
+		if (body.includes(ROUND_MARKER)) {
+			// It would write for good. Only the one who asked can end it.
+			openConnections.add(res);
+			const writes = setInterval(() => res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { content: "- The tomatoes need water.\n- On Wednesday.\n- At six.\n".repeat(4) }, finish_reason: null }] })), 5);
+			res.on("close", () => { clearInterval(writes); openConnections.delete(res); });
+			return;
+		}
 		if (body.includes(HANG_MARKER)) {
 			// Headers sent, one delta delivered, then nothing: the stream that
 			// never ends, which is what the hard ceiling exists for.
@@ -208,6 +218,14 @@ try {
 	const uncapped = await runWorker("Synthetic maintenance worker prompt, second run.");
 	assert(uncapped.text.includes("Draft line one."), "a worker call without a ceiling still returns its reply");
 	assert(requests.length === 1, `an ordinary worker call makes exactly one request, got ${requests.length}`);
+
+	// An AI that lost its way writes empty lines until its limit. Read for notes as they came, every room waited for minutes.
+	const lost = await runWorker(`Synthetic maintenance worker prompt. ${LOST_MARKER}`);
+	assert(/^Draft line one\.\s*$/.test(lost.text) && lost.truncated, `200,000 empty lines in a reply end it, got ${lost.text.length} characters`);
+	// Notes that went round in circles kept a chat waiting for eight minutes: the AI on that computer answers one at a time.
+	const roundFrom = Date.now(), round = await runWorker(`Synthetic maintenance worker prompt. ${ROUND_MARKER}`, 20_000);
+	assert(round.truncated && round.text.length < 5_000, `a reply that only repeats itself is ended, got ${round.text.length} characters`);
+	assert(Date.now() - roundFrom < 10_000, "long before the call's own limit");
 
 	// --- 5. A per-call cap asks for less than the model's ceiling ----------
 	// Remember asks for 16k, not the model's full 64k, so a prompt near its

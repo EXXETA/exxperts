@@ -147,10 +147,10 @@ try {
 	assert(effectiveA.bashEnabled === false, "a Bounded room's commands stay off");
 	assert(persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(effectiveA, runtimeCwd) === fs.realpathSync.native(workspaceA), "bounded effective policy should use its workspace as the runtime cwd");
 	const bootPromptA = readPersistentAgentBootPromptSnapshot(agentId, writeA.thread.runtime);
-	assert(bootPromptA.includes("Folder name: Workspace A"), "boot prompt should include workspace A label");
+	assert(!bootPromptA.includes("Workspace A"), "the boot prompt names no folder: the room state does, as it stands at each message");
 	assert(crypto.createHash("sha256").update(bootPromptA, "utf-8").digest("hex") === writeA.thread.runtime.bootPromptSha256, "boot prompt hash should match runtime metadata");
 	const sectionA = buildPersistentRoomCurrentWorkspaceSection(effectiveA);
-	assert(sectionA.includes("## Current workspace") && sectionA.includes("Folder name: Workspace A"), "live workspace stanza should carry the current label");
+	assert(sectionA.includes("## Current workspace") && sectionA.includes("folder is “Workspace A”"), "live workspace stanza should carry the current label");
 
 	// Changing the room default mid-conversation applies to the SAME thread at
 	// its next resolution — tools, bash, runtime cwd and the per-turn stanza all
@@ -176,15 +176,15 @@ try {
 	assert(persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(effectiveAfterChange, runtimeCwd) === fs.realpathSync.native(workspaceB), "local-files effective policy should use workspace B as runtime cwd");
 	assert(effectiveAfterChange.fingerprint.value !== effectiveA.fingerprint.value, "changed default must change the effective-policy fingerprint (the live-session rebind trigger)");
 	const sectionB = buildPersistentRoomCurrentWorkspaceSection(effectiveAfterChange);
-	assert(sectionB.includes("Folder name: Workspace B") && sectionB.includes(roomBoxAvailable() ? "Commands: on" : "Commands: off"), "live workspace stanza should carry the changed default's facts");
-	assert(readPersistentAgentBootPromptSnapshot(agentId, writeA.thread.runtime).includes("Folder name: Workspace A"), "frozen boot snapshot stays untouched; the live stanza is the correction channel");
+	assert(sectionB.includes("folder is “Workspace B”") && sectionB.includes(roomBoxAvailable() ? "Commands: on" : "Commands: off"), "live workspace stanza should carry the changed default's facts");
+	assert(readPersistentAgentBootPromptSnapshot(agentId, writeA.thread.runtime) === bootPromptA, "the frozen boot snapshot stays untouched; the live stanza carries the change");
 
 	// Clearing the default applies live too: the same thread resolves to none.
 	deletePersistentRoomDefaultCapabilityPolicy(agentId, storage);
 	const effectiveCleared = resolvePersistentRoomEffectiveWorkspacePolicy(agentId, threadA, storage);
 	assert(effectiveCleared.source === "none" && effectiveCleared.workspaceToolsEnabled === false, "cleared default should resolve to no workspace for the running thread");
 	const sectionCleared = buildPersistentRoomCurrentWorkspaceSection(effectiveCleared);
-	assert(sectionCleared.includes("No folder is set for this room"), "live workspace stanza should state that no folder is set");
+	assert(sectionCleared.includes("This room has no folder"), "live workspace stanza should state that no folder is set");
 	writePersistentRoomDefaultCapabilityPolicy(defaultB, storage);
 
 	// A conversation's own settings, which only older versions wrote (the
@@ -236,9 +236,7 @@ try {
 	assert(writeB.thread.runtime.kind === "pi-session-jsonl", "thread B should be Pi-backed");
 	assert(!fs.existsSync(persistentRoomWorkspacePolicyPath(agentId, threadB, storage)), "thread B creation must not write a mirror sidecar");
 	const bootPromptB = readPersistentAgentBootPromptSnapshot(agentId, writeB.thread.runtime);
-	assert(bootPromptB.includes("Folder name: Workspace B"), "new thread boot prompt should use the current room default");
-	assert(bootPromptB.includes("File tools: read, ls, find, grep") && bootPromptB.includes("Can change files: off"), "new thread boot prompt should list the current default's tools");
-	assert(bootPromptB.includes(roomBoxAvailable() ? "Commands: on" : "Commands: off"), "new thread boot prompt should reflect the current default's commands");
+	assert(bootPromptB === bootPromptA, "a new thread starts on the same words, whatever the folder");
 
 	console.log("persistent-room workspace live-default smoke passed");
 } catch (error) {

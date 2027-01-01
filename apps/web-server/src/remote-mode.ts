@@ -1,11 +1,11 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 import type { Socket } from "node:net";
 import { ensureProductAppStateRoot, productAppStatePath } from "../../../pi-package/product-state-paths.js";
-import { acquireTunnelTls, type RemoteTlsMaterial } from "./remote-tls.js";
+import { keepAwakeForPhone } from "./keep-awake.js";
+import { acquireTunnelTls, type RemoteTlsMaterial, type RemoteTlsResult } from "./remote-tls.js";
 
 // Remote mode: an OFF-by-default second listener on the machine's own tailnet
 // address, so the user's enrolled phone can reach the app through a private
@@ -63,15 +63,14 @@ export interface RemoteStatus {
 	stateFile: RemoteStateFileKind;
 	/**
 	 * Whether the machine is asked to stay awake while remote is enabled
-	 * (macOS: a caffeinate system-sleep assertion held for the enabled
-	 * lifetime; elsewhere the preference persists but holds nothing yet).
+	 * (keep-awake.ts holds it, by each system's own tool).
 	 */
 	keepAwake: boolean;
 }
 
 export type RemoteEnableResult =
 	| { ok: true; address: string }
-	| { ok: false; code: "no_tunnel_address" | "bind_failed"; error: string };
+	| { ok: false; code: "no_tunnel_address" | "bind_failed" | "switched_off"; error: string };
 
 interface RemoteModeLogger {
 	info: (msg: string) => void;
@@ -204,8 +203,10 @@ export function createRemoteModeManager(options: {
 	/** The primary Fastify server; tunnel requests/upgrades are forwarded into its listeners. */
 	appServer: http.Server;
 	log: RemoteModeLogger;
+	/** Where the certificate comes from; a smoke gives its own, which takes its time. */
+	acquireTls?: () => Promise<RemoteTlsResult>;
 }): RemoteModeManager {
-	const { port, appServer, log } = options;
+	const { port, appServer, log, acquireTls = acquireTunnelTls } = options;
 
 	let listener: http.Server | https.Server | null = null;
 	let boundAddress: string | null = null;
@@ -220,13 +221,23 @@ export function createRemoteModeManager(options: {
 	let tlsAttempted = false;
 	let boundScheme: "http" | "https" | null = null;
 	let tlsRenewTimer: NodeJS.Timeout | null = null;
+	// Fetching a certificate can take minutes, and the person may switch
+	// phone access off, or quit, meanwhile. Every switch and every bind takes
+	// the next number, and a bind goes on only while its own is the newest:
+	// what was waited for before a switch off never opens a port after it.
+	let newest = 0;
+	// The bind under way: the watcher starts no second one beside it, and one
+	// person's second press on "on" waits for the first.
+	let binding: { number: number; done: Promise<RemoteEnableResult> } | null = null;
+	let switchingOn: Promise<RemoteEnableResult> | null = null;
+	// The step from "listen" to the port being open or refused: only one at a
+	// time, or the next bind would find its port taken by the last.
+	let opening: Promise<unknown> = Promise.resolve();
 	// Keep-awake state. The preference defaults to on and rides in the
-	// remote state file; the caffeinate child exists only while remote is
-	// enabled on macOS with the preference on.
+	// remote state file; keep-awake.ts holds the computer awake while remote
+	// is enabled with the preference on.
 	let keepAwake = true;
 	let persistedEnabledAt: string | null = null;
-	let caffeinateChild: ChildProcess | null = null;
-	let exitKillerInstalled = false;
 	// Tagging uses object identity, not address arithmetic: downstream guards
 	// trust "this socket was accepted by the tunnel listener" first and check
 	// address ranges only as belt-and-suspenders.
@@ -264,11 +275,12 @@ export function createRemoteModeManager(options: {
 	// per-machine, not per-address. A refusal is remembered with its reason
 	// and the listener serves plain http inside the encrypted tunnel, as
 	// before the TLS stage; nothing here can fail an enable.
-	async function ensureTlsMaterial(): Promise<void> {
+	async function ensureTlsMaterial(number: number): Promise<void> {
 		if (tlsAttempted) return;
-		tlsAttempted = true;
 		log.info("remote mode: checking for an https certificate (Tailscale)");
-		const result = await acquireTunnelTls();
+		const result = await acquireTls();
+		if (number !== newest) return;
+		tlsAttempted = true;
 		if (result.ok) {
 			tlsMaterial = result.material;
 			tlsFallbackReason = null;
@@ -287,7 +299,9 @@ export function createRemoteModeManager(options: {
 	function startTlsRenewTimer(): void {
 		tlsRenewTimer = setInterval(() => {
 			void (async () => {
-				const result = await acquireTunnelTls();
+				const renewing = listener;
+				const result = await acquireTls();
+				if (!renewing || listener !== renewing) return;
 				if (!result.ok) {
 					log.warn(`remote mode: certificate renewal check failed (${result.reason}); the current certificate stays in use`);
 					return;
@@ -331,7 +345,8 @@ export function createRemoteModeManager(options: {
 			if (listener) degradeToOff("tailnet address lost");
 			return;
 		}
-		if (stateFileKind !== "valid") return;
+		// A bind under way ends first; the next tick sees where it stands.
+		if (stateFileKind !== "valid" || binding) return;
 		if (!listener || current !== boundAddress) void bindListener(current);
 	}
 
@@ -341,8 +356,25 @@ export function createRemoteModeManager(options: {
 		recheckTimer.unref();
 	}
 
-	async function bindListener(address: string): Promise<RemoteEnableResult> {
-		await ensureTlsMaterial();
+	const SWITCHED_OFF: RemoteEnableResult = { ok: false, code: "switched_off", error: "Phone access was switched off before it was ready." };
+
+	function bindListener(address: string): Promise<RemoteEnableResult> {
+		const number = ++newest;
+		const done = (async (): Promise<RemoteEnableResult> => {
+			await ensureTlsMaterial(number);
+			await opening;
+			if (number !== newest) return SWITCHED_OFF;
+			const opened = openListener(address, number);
+			opening = opened;
+			return opened;
+		})().finally(() => {
+			if (binding?.number === number) binding = null;
+		});
+		binding = { number, done };
+		return done;
+	}
+
+	function openListener(address: string, number: number): Promise<RemoteEnableResult> {
 		return new Promise((resolve) => {
 			closeListener();
 			const scheme: "http" | "https" = tlsMaterial ? "https" : "http";
@@ -396,6 +428,8 @@ export function createRemoteModeManager(options: {
 				errorHandled = true;
 				if (listener === server) {
 					degradeToOff(`listener error: ${error.message}`);
+				} else if (number !== newest) {
+					resolve(SWITCHED_OFF);
 				} else {
 					// Bind-time failure: report to the caller, stay off.
 					degradedReason = `bind failed: ${error.message}`;
@@ -403,6 +437,12 @@ export function createRemoteModeManager(options: {
 				}
 			});
 			server.listen({ port, host: address }, () => {
+				if (number !== newest) {
+					// Whoever got in between the port's opening and this line goes with it.
+					for (const socket of liveSockets) socket.destroy();
+					server.close(() => resolve(SWITCHED_OFF));
+					return;
+				}
 				listener = server;
 				boundAddress = address;
 				boundScheme = scheme;
@@ -416,38 +456,11 @@ export function createRemoteModeManager(options: {
 		});
 	}
 
-	// Hold a system-sleep assertion for the enabled lifetime (macOS only):
-	// caffeinate -s blocks system sleep while on AC power, and -w <pid>
-	// makes the OS release the assertion by itself the moment this process
-	// dies, so a crash can never leave the machine sleepless. Idempotent: a
-	// live child is reused, so repeated enables never stack assertions.
-	function startKeepAwake(): void {
-		if (process.platform !== "darwin" || !keepAwake) return;
-		if (caffeinateChild && caffeinateChild.exitCode === null && !caffeinateChild.killed) return;
-		const child = spawn("caffeinate", ["-s", "-w", String(process.pid)], { stdio: "ignore" });
-		child.on("error", (error) => {
-			if (caffeinateChild === child) caffeinateChild = null;
-			log.warn(`remote mode: could not hold the machine awake (caffeinate failed to start: ${error.message}); remote keeps serving until the machine sleeps`);
-		});
-		child.on("exit", () => {
-			if (caffeinateChild === child) caffeinateChild = null;
-		});
-		child.unref();
-		caffeinateChild = child;
-		if (!exitKillerInstalled) {
-			exitKillerInstalled = true;
-			// Best effort on process exit; -w above is the real safety net.
-			process.once("exit", () => {
-				try { caffeinateChild?.kill(); } catch {}
-			});
-		}
-		log.info("remote mode: holding this computer awake while remote access is on (caffeinate)");
-	}
-
-	function stopKeepAwake(): void {
-		if (!caffeinateChild) return;
-		try { caffeinateChild.kill(); } catch {}
-		caffeinateChild = null;
+	/** Off, or quitting: nothing that still waits may open the port. */
+	function giveUpBinding(): void {
+		newest += 1;
+		binding = null;
+		switchingOn = null;
 	}
 
 	function writeStateFile(): void {
@@ -495,19 +508,27 @@ export function createRemoteModeManager(options: {
 					error: "No tailnet address found on this machine. Install and start Tailscale (or your tunnel), sign in, then enable remote again.",
 				};
 			}
-			const result = await bindListener(address);
-			// Persist intent only after a successful bind: a failed enable
-			// leaves no state file behind, so the next boot stays plain OFF.
-			if (result.ok) {
-				persistedEnabledAt = new Date().toISOString();
-				writeStateFile();
-				startKeepAwake();
-			}
-			return result;
+			if (switchingOn) return switchingOn;
+			const started = (async () => {
+				const result = await bindListener(address);
+				// Persist intent only after a successful bind: a failed enable
+				// leaves no state file behind, so the next boot stays plain OFF.
+				if (result.ok) {
+					persistedEnabledAt = new Date().toISOString();
+					writeStateFile();
+					keepAwakeForPhone(keepAwake);
+				}
+				return result;
+			})().finally(() => {
+				if (switchingOn === started) switchingOn = null;
+			});
+			switchingOn = started;
+			return started;
 		},
 
 		async disable(): Promise<void> {
-			stopKeepAwake();
+			giveUpBinding();
+			keepAwakeForPhone(false);
 			persistedEnabledAt = null;
 			closeListener();
 			stopRecheckTimer();
@@ -535,7 +556,7 @@ export function createRemoteModeManager(options: {
 			// The enabled intent survived the restart, so the sleep assertion
 			// resumes with it, even while degraded: staying awake is what lets
 			// the watcher find the tunnel address again.
-			startKeepAwake();
+			keepAwakeForPhone(keepAwake);
 			const address = detectTailnetAddress();
 			if (!address) {
 				degradedReason = "enabled in state, but no tailnet address is present; remote stays off until the tunnel is back";
@@ -543,9 +564,10 @@ export function createRemoteModeManager(options: {
 				startRecheckTimer();
 				return;
 			}
+			// Before the bind: switched off while that waits, the watcher ends too.
+			startRecheckTimer();
 			const result = await bindListener(address);
-			if (!result.ok) log.warn(`remote mode: ${result.error}; remote stays off, local use is unaffected`);
-			if (!recheckTimer) startRecheckTimer();
+			if (!result.ok && result.code !== "switched_off") log.warn(`remote mode: ${result.error}; remote stays off, local use is unaffected`);
 		},
 
 		isRemoteSocket(socket: unknown): boolean {
@@ -616,8 +638,8 @@ export function createRemoteModeManager(options: {
 			// Persist alongside the enabled intent; with remote off there is
 			// no state file to carry it and the default (on) applies anew.
 			if (stateFileKind === "valid") writeStateFile();
-			if (value && stateFileKind === "valid") startKeepAwake();
-			else stopKeepAwake();
+			if (value && stateFileKind === "valid") keepAwakeForPhone(keepAwake);
+			else keepAwakeForPhone(false);
 			return true;
 		},
 
@@ -630,7 +652,8 @@ export function createRemoteModeManager(options: {
 		},
 
 		async stop(): Promise<void> {
-			stopKeepAwake();
+			giveUpBinding();
+			keepAwakeForPhone(false);
 			closeListener();
 			stopRecheckTimer();
 		},

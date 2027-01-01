@@ -1,5 +1,6 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
 import { inspectPresentation, type DeckSnapshot } from "@betteroffice/pptx";
+import { deckWithoutMedia } from "./deck-package";
 
 /** A text style a deck draws with. */
 export type FontStyle = { readonly bold: boolean; readonly italic: boolean };
@@ -95,7 +96,7 @@ function scripts(text: string): FallbackScript[] {
 export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
   let inspected: Inspected | undefined;
   try {
-    inspected = decodeInspected(inspectPresentation(withoutMedia(bytes)));
+    inspected = decodeInspected(inspectPresentation(deckWithoutMedia(bytes)));
   } catch {
     inspected = undefined;
   }
@@ -122,8 +123,12 @@ export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
           ),
         );
 
+        // A bullet has a font of its own, mostly Arial. Left out, it would be drawn in the text's, where it is often a
+        // smaller dot.
+        const bullets = bulletFonts(inspected).map((fontFamily) => ({ text: "", style: { fontFamily } }));
+
         return summarize(
-          [...drawings.flatMap(drawingRuns), ...defaults].flatMap((run) => {
+          [...drawings.flatMap(drawingRuns), ...defaults, ...bullets].flatMap((run) => {
             const family = run.style?.fontFamily;
             if (
               !schemes.length ||
@@ -150,126 +155,24 @@ export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
   }
 }
 
-/** A file in the deck's zip package: where its central directory record and its local data sit. */
-type Entry = {
-  readonly name: string;
-  readonly record: number;
-  readonly length: number;
-  readonly local: number;
-};
+/** The families the deck's bullets name, wherever they are set: in a paragraph, a layout or a master. */
+function bulletFonts(inspected: unknown): string[] {
+  const found = new Set<string>();
+  const rest: unknown[] = [inspected];
 
-/**
- * The package without its pictures and media. The inspection reads only the deck's text and styles, but returns every
- * picture as base64, which for a deck of photos costs tens of megabytes of engine memory the worker never gives back.
- * Entries keep their compressed bytes. A package this cannot read, such as a ZIP64 one, stays as it is.
- */
-function withoutMedia(bytes: Uint8Array): Uint8Array {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const end = endOfDirectory(view);
+  while (rest.length > 0) {
+    const value = rest.pop();
 
-  if (end === undefined) return bytes;
+    if (!value || typeof value !== "object") continue;
 
-  const count = view.getUint16(end + 10, true);
-  const directory = view.getUint32(end + 16, true);
+    const font = (value as { bulletFont?: { type?: unknown; value?: unknown } | null }).bulletFont;
 
-  if (count === 0xffff || directory === 0xffffffff || directory > end) return bytes;
+    if (font?.type === "typeface" && typeof font.value === "string") found.add(font.value);
 
-  const entries = readEntries(view, directory, end, count);
+    for (const inner of Object.values(value)) rest.push(inner);
+  }
 
-  if (!entries || !entries.some((entry) => entry.name.startsWith("ppt/media/"))) return bytes;
-
-  // An entry's local header and data run up to the next entry's, or to the central directory.
-  const starts = entries.map((entry) => entry.local).slice().sort((left, right) => left - right);
-
-  const kept = entries
-    .filter((entry) => !entry.name.startsWith("ppt/media/"))
-    .map((entry) => ({
-      entry,
-      start: entry.local,
-      end: starts.find((start) => start > entry.local) ?? directory,
-    }));
-
-  // Where each kept entry's local data and directory record land in the new package.
-  const locals = offsets(kept.map((part) => part.end - part.start));
-  const records = offsets(kept.map((part) => part.entry.length));
-  const size = locals.at(-1) ?? 0;
-  const directorySize = records.at(-1) ?? 0;
-  const out = new Uint8Array(size + directorySize + 22);
-  const writer = new DataView(out.buffer);
-
-  kept.forEach((part, index) => {
-    const local = locals[index] ?? 0;
-    const record = size + (records[index] ?? 0);
-
-    out.set(bytes.subarray(part.start, part.end), local);
-    out.set(bytes.subarray(part.entry.record, part.entry.record + part.entry.length), record);
-    writer.setUint32(record + 42, local, true);
-  });
-
-  const tail = size + directorySize;
-
-  out.set(bytes.subarray(end, end + 22), tail);
-  writer.setUint16(tail + 8, kept.length, true);
-  writer.setUint16(tail + 10, kept.length, true);
-  writer.setUint32(tail + 12, directorySize, true);
-  writer.setUint32(tail + 16, size, true);
-  writer.setUint16(tail + 20, 0, true);
-
-  return out;
-}
-
-/** Where each length starts when they are laid end to end, then where the last ends. */
-function offsets(lengths: readonly number[]) {
-  return lengths.reduce(
-    (list, length) => {
-      list.push((list.at(-1) ?? 0) + length);
-
-      return list;
-    },
-    [0],
-  );
-}
-
-/** Where the end of central directory record starts, searched back from the end past any comment. */
-function endOfDirectory(view: DataView) {
-  const last = view.byteLength - 22;
-  const first = Math.max(0, last - 0xffff);
-
-  for (let at = last; at >= first; at--) if (view.getUint32(at, true) === 0x06054b50) return at;
-
-  return undefined;
-}
-
-/**
- * The central directory's records, from `directory` up to the end record at `end`; undefined when one is malformed: it
- * runs past the directory, or its local header does not sit before it.
- */
-function readEntries(view: DataView, directory: number, end: number, count: number) {
-  const decoder = new TextDecoder();
-
-  return Array.from({ length: count }).reduce<{ at: number; entries: Entry[] } | undefined>(
-    (state) => {
-      if (!state || state.at + 46 > end || view.getUint32(state.at, true) !== 0x02014b50)
-        return undefined;
-
-      const nameLength = view.getUint16(state.at + 28, true);
-      const length =
-        46 + nameLength + view.getUint16(state.at + 30, true) + view.getUint16(state.at + 32, true);
-      const local = view.getUint32(state.at + 42, true);
-
-      // A local header is 30 bytes before its name and data.
-      if (state.at + length > end || local + 30 > directory) return undefined;
-
-      const name = decoder.decode(
-        new Uint8Array(view.buffer, view.byteOffset + state.at + 46, nameLength),
-      );
-
-      state.entries.push({ name, record: state.at, length, local });
-
-      return { at: state.at + length, entries: state.entries };
-    },
-    { at: directory, entries: [] },
-  )?.entries;
+  return [...found];
 }
 
 type Run = { readonly text: string; readonly style: RunStyle | null | undefined };

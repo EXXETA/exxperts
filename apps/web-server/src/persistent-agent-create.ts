@@ -4,7 +4,9 @@ import { estimateTokens } from "./token-estimate.js";
 import path from "node:path";
 import { renameOver, syncFolder } from "@exxeta/exxperts-runtime";
 import { MAINTENANCE_DIAGNOSTICS_DIRNAME } from "./maintenance-diagnostics.js";
+import { nameAsSaid } from "./person-name.js";
 import { trimHumanText } from "./room-name.js";
+import { ownFolderIfNone } from "./room-own-folder.js";
 import { fingerprintL1bSource, type NormalizedPersistentAgentScaffoldInput, type PersistentAgentId, type PersistentAgentScaffoldInput, type PersistentAgentScaffoldResult, type ReservedPersistentAgentRoot } from "./persistent-agent-types.js";
 import type { L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
 import { activePersistentRoomLock, type AgentJson, createPersistentAgentInstance, defaultPersistentAgentRuntimeState, ensureDir, ensurePersistentAgentCanonicalScaffoldDirs, getPersistentAgentRuntimeState, isPersistentAgentArchived, MAX_PERSISTENT_AGENT_ID_LENGTH, PERSISTENT_AGENTS_ROOT, type PersistentAgentInstance, persistentRoomLock, readJson, shortRandomId, slugTimestamp, validatePersistentAgentId, writeFileAtomic } from "./persistent-agent-store.js";
@@ -14,6 +16,7 @@ import { genericPersistentAgentJson } from "./persistent-agent-memory-files.js";
 import { defaultSectionRegistry, genericL1a, genericL1b, isPersistentAgentL1aModeId, L1A_LIMITS_COMMITMENTS_LINE, L1A_LIMITS_SENDING_LINE_V5, PERSISTENT_AGENT_L1A_DEFAULT_MODE_ID, PERSISTENT_AGENT_L1A_MODES, PERSISTENT_AGENT_L1A_TEMPLATE_VERSION } from "./persistent-agent-constitution.js";
 import { getPersistentAgentStatus, type RoomViewer, roomIdsForViewer } from "./persistent-agent-status.js";
 import { newRoomCommandFiles } from "./persistent-room-bash-settings.js";
+import { dropHideOfDeletedRoom } from "./remote-room-exposure.js";
 import { isLinkedRoomId, refuseContentWriteOf } from "./room-content-source.js";
 import { persistentRoomScheduleStorePath } from "../../../pi-package/extensions/schedule-prompt/index.js";
 
@@ -96,10 +99,6 @@ function normalizeScaffoldMode(value: unknown): string {
 	return normalized;
 }
 
-function defaultPreferredUserAddress(userDisplayName: string): string {
-	return userDisplayName.split(/\s+/)[0] || userDisplayName;
-}
-
 export function normalizePersistentAgentDisplayName(value: unknown): string {
 	return normalizeRequiredHumanName(value, "Room name is required.");
 }
@@ -128,8 +127,10 @@ function persistentAgentIdCandidate(baseAgentId: string, attempt: number, newId:
 export function normalizePersistentAgentScaffoldInput(input: PersistentAgentScaffoldInput): NormalizedPersistentAgentScaffoldInput {
 	const raw = input ?? {};
 	const displayName = normalizePersistentAgentDisplayName(raw.displayName ?? raw.name);
-	const userDisplayName = normalizeRequiredHumanName(raw.user?.displayName ?? raw.userName, "Your name is required.");
-	const preferredAddress = normalizeOptionalHumanText(raw.user?.preferredAddress ?? raw.preferredAddress ?? raw.preferredUserAddress) ?? defaultPreferredUserAddress(userDisplayName);
+	// A browser may still hold the name an earlier version offered, and an older room its own.
+	const givenName = normalizeRequiredHumanName(raw.user?.displayName ?? raw.userName, "Your name is required.");
+	const givenAddress = normalizeOptionalHumanText(raw.user?.preferredAddress ?? raw.preferredAddress ?? raw.preferredUserAddress);
+	const person = nameAsSaid(givenName, givenAddress ?? undefined);
 	const role = normalizeScaffoldRole(raw.role ?? raw.templateId);
 	const description = normalizeOptionalHumanText(raw.description);
 	const mode = normalizeScaffoldMode(raw.mode);
@@ -141,8 +142,8 @@ export function normalizePersistentAgentScaffoldInput(input: PersistentAgentScaf
 		mode,
 		...(description ? { description } : {}),
 		user: {
-			displayName: userDisplayName,
-			preferredAddress,
+			displayName: person.name,
+			preferredAddress: person.calledBy,
 		},
 	};
 }
@@ -194,6 +195,8 @@ export function reserveUniquePersistentAgentRoot(baseAgentIdRaw: string, newId: 
 		let reserved = false;
 		try {
 			if (fs.existsSync(rootDir) || deletedRoomLeft(agentId)) continue;
+			// Only lstat's undefined says that no room is there: existsSync says no for one it may not look at.
+			if (fs.lstatSync(rootDir, { throwIfNoEntry: false }) === undefined) dropHideOfDeletedRoom(agentId);
 			const outer = path.join(PERSISTENT_AGENTS_ROOT, `${ROOM_BEING_BUILT_PREFIX}${agentId}-${crypto.randomUUID()}`);
 			fs.mkdirSync(outer, { mode: 0o700 });
 			const buildDir = asRoomId ? path.join(outer, agentId) : outer;
@@ -269,7 +272,7 @@ function removeRoomBeingBuiltOnFailure(buildDir: string): void {
  * a server with several people must not ask for it: anyone sending the same
  * details would get the room.
  */
-export function createPersistentAgentFromScaffoldInput(input: PersistentAgentScaffoldInput, options: { newId?: () => string; untilAnswered?: boolean; viewer?: RoomViewer } = {}): PersistentAgentScaffoldResult {
+export function createPersistentAgentFromScaffoldInput(input: PersistentAgentScaffoldInput, options: { newId?: () => string; untilAnswered?: boolean; viewer?: RoomViewer; temporary?: true } = {}): PersistentAgentScaffoldResult {
 	const normalized = normalizePersistentAgentScaffoldInput(input);
 	const key = scaffoldInputKey(normalized);
 	const holder = roomHoldingDisplayName(normalized.displayName, { viewer: options.viewer });
@@ -282,7 +285,7 @@ export function createPersistentAgentFromScaffoldInput(input: PersistentAgentSca
 	const now = Date.now();
 	let created: string[];
 	try {
-		created = writeScaffold(reserved, normalized, now);
+		created = writeScaffold(reserved, normalized, now, options.temporary);
 		if (options.untilAnswered) writeFileAtomic(unansweredCreatePath(reserved.buildDir), JSON.stringify({ key }) + "\n");
 		syncFolderTree(reserved.buildDir);
 		renameOver(reserved.buildDir, reserved.rootDir);
@@ -294,12 +297,13 @@ export function createPersistentAgentFromScaffoldInput(input: PersistentAgentSca
 		persistentRoomLock.release(reserved.agentId, lockOwner);
 	}
 	// One continuous chat from its start, with Memory as new rooms get it; a kill before this leaves the update pass to finish it.
-	prepareNewRoomMemory(reserved.agentId, new Date(now));
+	prepareNewRoomMemory(reserved.agentId, new Date(now), options.temporary ? { on: false } : {});
+	ownFolderIfNone(reserved.agentId);
 	return scaffoldResult(reserved.agentId, normalized, created);
 }
 
 /** A new room's files, written into its build folder; the paths written, relative to the room. */
-function writeScaffold(reserved: ReservedPersistentAgentRoot, normalized: NormalizedPersistentAgentScaffoldInput, now: number): string[] {
+function writeScaffold(reserved: ReservedPersistentAgentRoot, normalized: NormalizedPersistentAgentScaffoldInput, now: number, temporary?: true): string[] {
 	const created: string[] = [];
 	{
 		ensureDir(path.join(reserved.buildDir, "L1b/archive"));
@@ -309,7 +313,7 @@ function writeScaffold(reserved: ReservedPersistentAgentRoot, normalized: Normal
 			created.push(`${rel}/`);
 		}
 		const files: Array<[string, string]> = [
-			["agent.json", JSON.stringify(genericPersistentAgentJson(reserved.agentId, normalized, now), null, 2) + "\n"],
+			["agent.json", JSON.stringify({ ...genericPersistentAgentJson(reserved.agentId, normalized, now), ...(temporary ? { temporary } : {}) }, null, 2) + "\n"],
 			["L1a.md", genericL1a(reserved.agentId, normalized)],
 			["L1b/current.md", genericL1b(reserved.agentId, normalized, new Date(now))],
 			["section_registry.json", defaultSectionRegistry(now)],

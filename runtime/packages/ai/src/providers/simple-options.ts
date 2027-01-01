@@ -15,6 +15,7 @@ export function buildBaseOptions(model: Model<Api>, options?: SimpleStreamOption
 		timeoutMs: options?.timeoutMs,
 		maxRetries: options?.maxRetries,
 		maxRetryDelayMs: options?.maxRetryDelayMs,
+		leaveRetriesOn: options?.leaveRetriesOn,
 		metadata: options?.metadata,
 	};
 }

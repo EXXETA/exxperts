@@ -83,7 +83,7 @@ if (parseDuckDuckGoHtml("<html><body>anomaly page, no results</body></html>", 5)
 console.log("web-search-fallback-smoke: OK (2 organic parsed, ad and internal links dropped, entities and uddg decoded, limit applied, hostile uddg schemes dropped, double-escaped entities single-decoded)");
 
 // S6: outage cache and DDG pacing logic, offline.
-import { createOutageCache, ddgDelayMs } from "../../../pi-package/extensions/web-search/index.js";
+import { createOneAfterAnother, createOutageCache, ddgDelayMs } from "../../../pi-package/extensions/web-search/index.js";
 {
 	const cache = createOutageCache(5 * 60_000);
 	const t0 = 1_000_000;
@@ -98,21 +98,38 @@ import { createOutageCache, ddgDelayMs } from "../../../pi-package/extensions/we
 	if (ddgDelayMs(0, 10_000, 1_500) !== 0) fail("first request must not wait");
 	if (ddgDelayMs(10_000, 10_400, 1_500) !== 1_100) fail("burst request must wait out the remaining gap");
 	if (ddgDelayMs(10_000, 12_000, 1_500) !== 0) fail("spaced request must not wait");
-	console.log("web-search-fallback-smoke: S6 OK (outage window holds/expires/clears, ddg pacing gaps computed)");
+	const inTurn = createOneAfterAnother(80);
+	const times: Array<[number, number]> = [];
+	const search = (fails = false) => inTurn(async () => {
+		const began = Date.now();
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		times.push([began, Date.now()]);
+		if (fails) throw new Error("no answer");
+	});
+	await Promise.allSettled([search(), search(true), search()]);
+	if (times.length !== 3 || times.slice(1).some(([began], at) => began - times[at]![1] < 75)) fail(`searches sent at once must go one after the other with a pause: ${JSON.stringify(times)}`);
+	const stop = new AbortController();
+	const waiting = inTurn(async () => fail("a stopped search must not be sent"), stop.signal);
+	stop.abort();
+	if ((await Promise.allSettled([waiting]))[0]!.status !== "rejected") fail("a stopped search must end");
+	console.log("web-search-fallback-smoke: S6 OK (outage window holds/expires/clears, ddg pacing gaps computed, searches go one after the other)");
 }
 
 // Challenge-page detection and the honest block message, offline.
-import { DDG_BLOCKED_MESSAGE, isDdgChallenge } from "../../../pi-package/extensions/web-search/index.js";
+import { ddgBlockedMessage, isDdgChallenge } from "../../../pi-package/extensions/web-search/index.js";
 {
 	if (!isDdgChallenge("<html><body>anomaly detected, complete the challenge</body></html>", 0)) fail("challenge page with zero results must be detected");
 	if (!isDdgChallenge("<html><body>please solve this CAPTCHA</body></html>", 0)) fail("captcha page with zero results must be detected");
 	if (isDdgChallenge("<html><body>the daily challenge quiz</body></html>", 3)) fail("marker words with real results must not be treated as a block");
 	if (isDdgChallenge("<html><body>no results for this query</body></html>", 0)) fail("plain zero-result page must not be treated as a block");
-	const expected =
-		"DuckDuckGo is blocking automated searches from this network: it served its bot-challenge page instead of results. Retrying soon is unlikely to help. For reliable web search on this network, set up a local SearXNG instance; see docs/web-search.md.";
-	if (DDG_BLOCKED_MESSAGE !== expected) fail(`block message drifted from the pinned wording: ${JSON.stringify(DDG_BLOCKED_MESSAGE)}`);
-	if (/try again in a moment/i.test(DDG_BLOCKED_MESSAGE)) fail("block message must not promise that waiting helps");
-	console.log("web-search-fallback-smoke: challenge OK (detection edges pinned, honest block message pinned)");
+	// What the person can do depends on who searches: never a choice that is made already.
+	const off = ddgBlockedMessage({ provider: "duckduckgo", providerSearch: false }, false);
+	const none = ddgBlockedMessage({ provider: "duckduckgo", providerSearch: true }, false);
+	const failed = ddgBlockedMessage({ provider: "duckduckgo", providerSearch: true }, true);
+	if (!off.includes("The AI's own") || none.includes("The AI's own") || failed.includes("The AI's own\"")) fail(`the block message must offer the AI's own search only where it is off: ${JSON.stringify([off, none, failed])}`);
+	if (![off, none, failed].every((message) => message.includes("Settings, AI models, Web search") && message.includes("Your own"))) fail("every block message must say where to change the search");
+	if (/try again in a moment/i.test(off + none)) fail("block message must not promise that waiting helps");
+	console.log("web-search-fallback-smoke: challenge OK (detection edges pinned, block message says what to do)");
 }
 
 // A turn stopped during a SearXNG search ends the search there: SearXNG is not

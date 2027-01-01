@@ -52,6 +52,9 @@ import path from "node:path";
 import { AgentSession, buildSessionContext, estimateTokens, parseSessionEntries, SessionManager, type SessionEntry } from "@exxeta/exxperts-runtime";
 import { assert, SizeLimitRooms, type SizeLimitRoom, startTextOf, TOO_LONG_FOR_MODEL, waitUntil, useScratchHome } from "./size-limit-setup.js";
 
+// Two rows start Remember by hand.
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
+
 // The rows of room-shortening-smoke.ts and its siblings (room-shortening-close-smoke.ts, room-summary-ceiling-smoke.ts,
 // room-summary-wait-smoke.ts, room-summary-owed-smoke.ts): each smoke names its rows in ROOM_SHORTENING_ROWS and
 // imports this file, so each stays inside the smoke runner's ten minutes.
@@ -76,7 +79,7 @@ useScratchHome(rooms.home);
 const { setOneChat } = await import("../src/one-chat-switch.js");
 const { addLearnedEntries, removeLearnedEntriesLocked } = await import("../src/room-learned-mark.js");
 const { closedSegmentFiles, readClosedSegment } = await import("../src/room-segments.js");
-const { roomNumbers, startTextTokens, chatInView, NET_CUTS_UNLEARNED, MARK_FLOOR } = await import("../src/room-shortening-numbers.js");
+const { roomNumbers, startTextTokens, chatInView, NET_CUTS_UNLEARNED, MARK_FLOOR, notesAlways } = await import("../src/room-shortening-numbers.js");
 const { shorteningDue, shorteningDueForSession, nextCut } = await import("../src/room-shortening.js");
 const { roomTailOf } = await import("../src/room-session-settings.js");
 const { SEGMENT_ITEM_LIMIT, closeLiveSegmentLocked } = await import("../src/room-segment-close.js");
@@ -144,14 +147,15 @@ async function untilPastNet(room: SizeLimitRoom, learned: boolean, alsoPast?: ()
 	let step = 0;
 	for (let n = 1; n <= 40; n += 1) {
 		const before = viewOf(room);
-		// What the crossing message adds beyond a turn like the last one, with a margin either side.
-		const short = alsoPast && step > 0 && before + step + 50 >= numbersNow().net ? alsoPast() + 100 - (before + step) : 0;
+		// What the crossing message adds beyond a turn like the last one, with a margin either side: the tail kept at that first check is longer too, and it must leave a part to cut.
+		const short = alsoPast && step > 0 && before + step + 50 >= numbersNow().net ? alsoPast() + 250 - (before + step) : 0;
 		const turn = await room.say(short > 0 ? `${long(n)}${"words that fill the window ".repeat(Math.ceil((short * 4) / 27))}` : long(n));
 		summaries += turn.requests.filter((request) => request.summary).length;
 		assert(turn.answer.includes("Answered:"), `message ${n} is answered, got ${JSON.stringify(turn.failures).slice(0, 300)}`);
 		if (learned) learnAll(room);
 		step = viewOf(room) - before;
-		if (viewOf(room) >= numbersNow().net) return summaries;
+		// The view counts the room's state too, so in a window this small it can pass the net while all of the chat still fits the tail that is kept: then one more leaves a part to cut.
+		if (viewOf(room) >= numbersNow().net && nextCut(entriesOf(liveFile(room)), numbersNow().keptTail)) return summaries;
 	}
 	throw new Error("the view never reached the net");
 }
@@ -259,8 +263,9 @@ try {
 	await row("5 that summary, once everything it covers is learned, is dropped at the next cut", async () => {
 		const room = unlearned!;
 		learnAll(room);
+		// The row before can leave the room past the net already: then the first of these messages is cut for too, and that cut is learned as well.
+		assert((await untilPastNet(room, true)) === 0, "a summary call was made for a learned cut on the way to the net");
 		const before = segmentsOf(room).length;
-		await untilPastNet(room, true);
 		const turn = await room.say("past the net again");
 		assert(!turn.requests.some((request) => request.summary), "a summary call was made for a learned cut");
 		assert(segmentsOf(room).length === before + 1, "no segment closed at the learned net");
@@ -389,7 +394,10 @@ try {
 		await waitUntil(() => segmentsOf(room).length === 2, "the new file closes at the shortening");
 		assert(fs.readFileSync(closedFile, "utf-8") === closedBefore, "the closed part's file was written");
 		assert(JSON.stringify(filesWith(room, "the message after the close")) === JSON.stringify([liveFile(room)]), `her message is in ${JSON.stringify(filesWith(room, "the message after the close").map((file) => path.basename(file)))}`);
-		assert(viewOf(room) < numbersNow().net, `the chat in view is still past the net: ${viewOf(room)}`);
+		// What the shortening kept, without what this message added since: in a window this small the room's state alone can fill the rest up to the net.
+		const now = entriesOf(liveFile(room));
+		const kept = chatInView(buildSessionContext(now.slice(0, now.findIndex((entry) => entry.type === "message" && JSON.stringify((entry as any).message.content).includes("the message after the close")))).messages as any);
+		assert(kept > 0 && kept < numbersNow().net, `the chat the shortening kept is still past the net: ${kept} of ${numbersNow().net}`);
 	});
 
 	await row("9 a message sent the moment a turn that closes ends: checked and sent on the new file, once", async () => {
@@ -570,8 +578,6 @@ try {
 	}
 	/** Words that take the next request past the runtime's limit, from what the last request read. */
 	const pushingWords = (label: string) => `${label} ${"every line of the spring order matters ".repeat(Math.floor(((WINDOW - 16_384 - 700 - rooms.gateway.requests.at(-1)!.tokens!) * 4) / 39))}`;
-	/** The session files of the conversation's closed parts. */
-	const closedFiles = (room: SizeLimitRoom) => segmentsOf(room).map((file) => path.join(rooms.roomDir(room.id), readClosedSegment(file)!.session.sessionFileRelPath));
 	/**
 	 * A summary on the live file's path, and one summary written in all the conversation's files: a summary stranded in
 	 * a closed part, or paid for again, is a second. Counted on disk, since one shortening that cuts inside a turn asks
@@ -587,27 +593,28 @@ try {
 	/** Once the conversation has closed `count` parts: the segment file is written first and the record last, so the close is done once the record names the new file. */
 	const closedParts = (room: SizeLimitRoom, count: number) => segmentsOf(room).length === count && recordOf(room).runtime.sessionFileRelPath.endsWith(`.s${String(count + 1).padStart(6, "0")}.jsonl`);
 
-	await row("15 a summary still running past the ceiling when a turn ends at the item cap: it is stopped before the close, and no closed part ever holds it", async () => {
+	await row("15 a summary that never comes when a turn ends at the item cap: it is stopped, the app keeps parts of the chat in its place, and the chat goes on in the new file with that, asked for once", async () => {
 		rooms.gateway.windows["room-model"] = WINDOW;
 		try {
 			const room = await nearLimit("Summary Past Ceiling", true);
 			rooms.gateway.answerChars = 1_500 * 4;
-			rooms.gateway.summaryDelayMs = 250_000;
+			rooms.gateway.summaryDelayMs = 20_000;
 			const before = segmentsOf(room).length;
 			const pushed = await room.say(pushingWords("the pushing message"));
 			assert(shortenings(pushed).includes("threshold"), `the pushing message's shortenings ${JSON.stringify(shortenings(pushed))}`);
 			const pushedAt = Date.now();
-			await waitUntil(() => closedParts(room, before + 1), "the segment closes once the ceiling is past", 300_000);
+			await waitUntil(() => closedParts(room, before + 1), "the segment closes once the summary is given up", 300_000);
 			// Past the held summary's answer: a summary the close did not stop would land now.
-			await sleep(Math.max(0, pushedAt + 262_000 - Date.now()));
-			const holding = closedFiles(room).filter((file) => entriesOf(file).some((entry) => entry.type === "compaction"));
-			assert(holding.length === 0, `a closed part holds the summary: ${holding.map((file) => path.basename(file)).join(", ")}`);
+			await sleep(Math.max(0, pushedAt + 24_000 - Date.now()));
+			summaryLiveOnce(room);
+			const asked = rooms.gateway.requests.filter((request) => request.summary).length;
 			rooms.gateway.summaryDelayMs = 0;
 			rooms.gateway.answerChars = 0;
-			// The stopped summary is asked for again: before the message, or once the model refuses it as too long.
+			// The next message asks for no other: the app's own shortening stands.
 			// The page saves the answer, so it is read off the page's frames: an answer that ends, past the refusal.
 			const nextFrom = room.start("the next message");
 			await waitUntil(() => room.framesFrom(nextFrom.frames).some((frame) => frame.event?.type === "message_end" && frame.event.message?.role === "assistant" && frame.event.message.stopReason === "stop"), "the next message is answered", 90_000);
+			assert(rooms.gateway.requests.filter((request) => request.summary).length === asked, "no summary is asked for again");
 		} finally {
 			delete rooms.gateway.windows["room-model"];
 			rooms.gateway.answerChars = 0;
@@ -625,7 +632,7 @@ try {
 				await room.settled("the page leaves");
 				if (cap) await padToCap(room);
 				// A long answer takes the run past the limit; its start text is shorter than the page's (fewer tools).
-				rooms.gateway.answerChars = 6_000 * 4;
+				rooms.gateway.answerChars = 8_000 * 4;
 				rooms.gateway.summaryDelayMs = 3_000;
 				const before = segmentsOf(room).length;
 				const from = await scheduledRun(room, "the pushing run");
@@ -736,8 +743,14 @@ try {
 			await scheduledRun(room, "the run within a settle");
 			await waitUntil(() => recordOf(room).items.some((item: any) => item.kind === "assistant" && String(item.text).includes("the run within a settle")), "the run lands", 60_000);
 			rooms.gateway.summaryDelayMs = 0;
-			// The leave may stop the departed summary: then the run's own summary owes the close, made after it.
-			await waitUntil(() => segmentsOf(room).length >= before + 1, "a part closes", 60_000);
+			// The leave may stop the departed summary before it is written. Then the run, whose start text is shorter, can fit the
+			// window without one: no close is owed, and every message stays where the conversation goes on.
+			if (!(await waitUntil(() => segmentsOf(room).length >= before + 1, "a part closes", 20_000).then(() => true, () => false))) {
+				await room.settled("the run settles", 60_000);
+				assert(segmentsOf(room).length === before && !entriesOf(liveFile(room)).some((entry) => entry.type === "compaction"), "a summary was written and no part closed for it");
+				for (const words of ["the pushing message", "the run within a settle"]) assert(userTextsOnPath(liveFile(room)).filter((text) => text.includes(words)).length === 1, `"${words}" is not on the file's path once`);
+				return;
+			}
 			await room.settled("the close settles", 60_000);
 			assert(segmentsOf(room).length === before + 1, `${segmentsOf(room).length - before} parts closed`);
 			assert(userTextsOnPath(liveFile(room)).some((text) => text.includes("the run within a settle")), "the run's prompt is not on the new file's path");
@@ -1013,7 +1026,7 @@ try {
 				emit: async (event: any) => (event.type === "session_before_compact" ? { compaction: { summary: "the summary", firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: 1 } } : undefined),
 				emitBeforeAgentStart: () => { reachedHook = true; return hook; },
 			},
-			agent: { state: { messages: [], model: { provider: "stand-in", id: "stand-in" } }, hasQueuedMessages: () => false, continue: async () => { started = true; }, abort: () => {}, waitForIdle: async () => {} },
+			agent: { state: { systemPrompt: "", tools: [], messages: [], model: { provider: "stand-in", id: "stand-in" } }, hasQueuedMessages: () => false, continue: async () => { started = true; }, abort: () => {}, waitForIdle: async () => {} },
 		});
 		followRuns(session, { agentId: room.id, conversationId: room.conversationId });
 		session._emit({ type: "agent_start" });
@@ -1111,12 +1124,18 @@ try {
 			};
 			const read = () => [liveFile(room), ...segmentsOf(room).map((file) => path.join(rooms.roomDir(room.id), readClosedSegment(file)!.session.sessionFileRelPath))]
 				.map((file) => JSON.stringify(readSessionPathMessages(SessionManager.open(file, path.dirname(file))))).join("\n");
-			await untilPastNet(room, false);
+			// Short of the net, where the chat would be summed up before the message: only the model's own refusal shortens it.
+			for (let n = 1, step = 0; n === 1 || viewOf(room) + step < numbersNow().net; n += 1) {
+				const before = viewOf(room);
+				await room.say(long(n));
+				step = viewOf(room) - before;
+			}
 			await memory(false);
 			rooms.gateway.refusal = TOO_LONG_FOR_MODEL;
 			rooms.gateway.refuseChats = 1;
 			rooms.gateway.chatDelayMs = 3_000;
-			const from = room.start(`off, asked again ${code}`);
+			// Long enough to be the whole of what is kept, so all of the chat before it is there to be shortened.
+			const from = room.start(`${"words that fill the window ".repeat(400)}off, asked again ${code}`);
 			try {
 				await waitUntil(() => asksAgain(from), "the runtime asks again after its summary", 60_000);
 				if (meanwhile) {
@@ -1125,6 +1144,11 @@ try {
 					room.start("a message while it asks again");
 				}
 				await waitUntil(() => answeredWith(room, from, code), "the answer asked for again", 60_000);
+				// The room is still answering then and hands the message back, to be sent as it says it takes messages: the page does that by itself.
+				if (meanwhile && room.framesFrom(from.frames).some((frame) => frame.code === "turn_running" && frame.next === true)) {
+					await waitUntil(() => room.framesFrom(from.frames).some((frame) => frame.type === "room_takes_messages" && frame.now === true), "the room takes messages again", 60_000);
+					room.start("a message while it asks again");
+				}
 			} finally {
 				rooms.gateway.refuseChats = 0;
 				rooms.gateway.chatDelayMs = 0;
@@ -1153,8 +1177,15 @@ try {
 		const numbers = numbersNow();
 		const startText = startTextOf(rooms.gateway.sent.at(-1)!.messages);
 		assert(startText.includes(MORE_NOTES_LINE), "the start text says more notes exist: its notes were cut");
-		assert(numbers.chatRoom >= MARK_FLOOR || !/^- note \d+:/m.test(startText), `the chat keeps its floor, or every note is cut: ${JSON.stringify(numbers)}`);
+		// A window this small has less than the floor with no note at all, and the room still shows a few.
+		const shown = Math.ceil((startText.match(/^- note \d+:.*$/gm) ?? []).join("\n").length / 4);
+		assert(numbers.chatRoom >= MARK_FLOOR || (shown > 0 && shown <= notesAlways(numbers.chatRoom + shown)), `the chat keeps its floor, or the notes take no more than the share they always have: ${shown} tokens of notes, ${JSON.stringify(numbers)}`);
 		assert(numbers.chatRoom > 0 && numbers.net > 0, `the chat has room under the runtime's limit: ${JSON.stringify(numbers)}`);
+		// So few long messages fill this small a chat that the tail it keeps can be all of it: one more long one leaves a part to cut.
+		if (!nextCut(entriesOf(liveFile(room)), numbers.keptTail)) {
+			await room.say(long(41));
+			learnAll(room);
+		}
 		const turn = await room.say("the message after the shortening");
 		assert(turn.answer.includes("Answered:"), `the message after the shortening is answered: ${JSON.stringify(turn.failures).slice(0, 400)}`);
 		assert(segmentsOf(room).length === 1, `${segmentsOf(room).length} segments`);

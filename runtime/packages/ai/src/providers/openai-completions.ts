@@ -11,7 +11,7 @@ import type {
 	ChatCompletionToolMessageParam,
 } from "openai/resources/chat/completions.js";
 import { getEnvApiKey } from "../env-api-keys.js";
-import { calculateCost, clampThinkingLevel } from "../models.js";
+import { calculateCost, clampThinkingLevel, takeToldCost, toldCost } from "../models.js";
 import type {
 	AssistantMessage,
 	CacheRetention,
@@ -30,7 +30,9 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 } from "../types.js";
+import { effortTakenInstead } from "../utils/accepted-efforts.js";
 import { CitationMarkerStreamFilter } from "../utils/citation-markers.js";
+import { LeadingThinkSplitter, type SplitAnswer } from "../utils/leading-think.js";
 import { placeCitations, type SentCitation, webLink } from "../utils/citation-offsets.js";
 import { CONNECTION_LOST, stopsInsideCall } from "../utils/connection-lost.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
@@ -42,7 +44,8 @@ import { isCloudflareProvider, resolveCloudflareBaseUrl } from "./cloudflare.js"
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { buildBaseOptions } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
-import { providerErrorFields } from "../utils/provider-error-fields.js";
+import { failedCallWords, providerErrorFields } from "../utils/provider-error-fields.js";
+import { withoutFieldRefusedIn, withoutRefusedFields } from "../utils/refused-fields.js";
 import { withoutKey } from "../utils/without-key.js";
 
 /**
@@ -171,21 +174,42 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			const compat = getCompat(model);
 			const cacheRetention = resolveCacheRetention(options?.cacheRetention);
 			const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
-			const client = createClient(model, context, apiKey, options?.headers, cacheSessionId, compat, options?.maxRetryDelayMs);
+			const client = createClient(model, context, apiKey, options?.headers, cacheSessionId, compat, options?.maxRetryDelayMs, options?.leaveRetriesOn);
 			let params = buildParams(model, context, options, compat, cacheRetention);
 			const nextParams = await options?.onPayload?.(params, model);
 			if (nextParams !== undefined) {
 				params = nextParams as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming;
 			}
+			params = withoutRefusedFields(params, model);
 			const requestOptions = {
 				...(options?.signal ? { signal: options.signal } : {}),
 				...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
 				...(options?.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
 			};
-			const { data: openaiStream, response } = await untilStopped(
-				client.chat.completions.create(params, requestOptions).withResponse(),
-				options?.signal,
-			);
+			const send = () => untilStopped(client.chat.completions.create(params, requestOptions).withResponse(), options?.signal);
+			let effortChanged = false;
+			const instead = (error: unknown): typeof params | undefined => {
+				const kept = withoutFieldRefusedIn(error, params, model);
+				if (kept || effortChanged) return kept;
+				const { reasoning_effort, reasoning } = params as { reasoning_effort?: string; reasoning?: { effort?: string } };
+				const sent = reasoning_effort ?? reasoning?.effort;
+				const effort = sent && effortTakenInstead(error, model, options?.reasoningEffort ?? "off", sent);
+				if (!effort) return undefined;
+				effortChanged = true;
+				return { ...params, ...(reasoning_effort ? { reasoning_effort: effort } : { reasoning: { ...reasoning, effort } }) } as typeof params;
+			};
+			// Each refusal takes something out of the request, so this ends.
+			const ask = async (): ReturnType<typeof send> => {
+				try {
+					return await send();
+				} catch (error) {
+					const next = instead(error);
+					if (!next) throw error;
+					params = next;
+					return ask();
+				}
+			};
+			const { data: openaiStream, response } = await ask();
 			await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 			stream.push({ type: "start", partial: output });
 
@@ -199,6 +223,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			let textBlock: TextContent | null = null;
 			let thinkingBlock: ThinkingContent | null = null;
 			const textFilter = new CitationMarkerStreamFilter();
+			const thinkSplitter = new LeadingThinkSplitter();
 			const toolCallBlocksByIndex = new Map<number, StreamingToolCallBlock>();
 			const toolCallBlocksById = new Map<string, StreamingToolCallBlock>();
 			const blocks = output.content as StreamingBlock[];
@@ -317,6 +342,32 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				return block;
 			};
 
+			const addAnswer = ({ thinking, text }: SplitAnswer) => {
+				if (thinking) {
+					const block = ensureThinkingBlock("");
+					block.thinking += thinking;
+					stream.push({
+						type: "thinking_delta",
+						contentIndex: getContentIndex(block),
+						delta: thinking,
+						partial: output,
+					});
+				}
+				if (!text) return;
+				const block = ensureTextBlock();
+				rawText += text;
+				const delta = textFilter.push(text);
+				if (delta.length > 0) {
+					block.text += delta;
+					stream.push({
+						type: "text_delta",
+						contentIndex: getContentIndex(block),
+						delta,
+						partial: output,
+					});
+				}
+			};
+
 			// Gateways put the provider's sources on a chunk's delta or on a final
 			// message, whether or not we asked for a search.
 			const addAnnotations = (annotations: unknown) => {
@@ -368,18 +419,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 						choice.delta.content !== undefined &&
 						choice.delta.content.length > 0
 					) {
-						const block = ensureTextBlock();
-						rawText += choice.delta.content;
-						const delta = textFilter.push(choice.delta.content);
-						if (delta.length > 0) {
-							block.text += delta;
-							stream.push({
-								type: "text_delta",
-								contentIndex: getContentIndex(block),
-								delta,
-								partial: output,
-							});
-						}
+						addAnswer(thinkSplitter.push(choice.delta.content));
 					}
 
 					// Some endpoints return reasoning in reasoning_content (llama.cpp),
@@ -481,6 +521,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				addAnnotations((choice as { message?: { annotations?: unknown } }).message?.annotations);
 			}
 
+			addAnswer(thinkSplitter.flush());
 			placeGatewayCitations(output, sentCitations, rawText);
 			const cutOff = !ended && stopsInsideCall(blocks);
 			for (const block of blocks) {
@@ -508,7 +549,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			}
 			placeGatewayCitations(output, sentCitations, rawText);
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+			output.errorMessage = failedCallWords(error);
 			Object.assign(output, providerErrorFields(error));
 			// Some providers via OpenRouter give additional information in this field.
 			const rawMetadata = (error as any)?.error?.metadata?.raw;
@@ -554,6 +595,7 @@ function createClient(
 	sessionId?: string,
 	compat: ResolvedOpenAICompletionsCompat = getCompat(model),
 	maxRetryDelayMs?: number,
+	leaveRetriesOn?: readonly number[],
 ) {
 	if (!apiKey) {
 		if (!process.env.OPENAI_API_KEY) {
@@ -580,6 +622,9 @@ function createClient(
 		headers["x-session-affinity"] = sessionId;
 	}
 
+	// OpenRouter spreads a chat's calls over several companies' machines, and only one holds its cache.
+	if (sessionId && isOpenRouter(model)) headers["x-session-id"] = sessionId;
+
 	// Merge options headers last so they can override defaults
 	if (optionsHeaders) {
 		Object.assign(headers, optionsHeaders);
@@ -603,7 +648,7 @@ function createClient(
 		baseURL: isCloudflareProvider(model.provider) ? resolveCloudflareBaseUrl(model) : model.baseUrl,
 		dangerouslyAllowBrowser: true,
 		defaultHeaders,
-		fetch: fetchWithBoundedRetryDelay(maxRetryDelayMs),
+		fetch: fetchWithBoundedRetryDelay(maxRetryDelayMs, leaveRetriesOn),
 	});
 }
 
@@ -721,7 +766,7 @@ function buildParams(
 	}
 
 	if (cacheControl) {
-		applyAnthropicCacheControl(messages, params.tools, cacheControl, model.provider === "openrouter");
+		applyAnthropicCacheControl(messages, params.tools, cacheControl, isOpenRouter(model));
 	}
 
 	if (options?.toolChoice) {
@@ -1195,26 +1240,31 @@ function convertTools(
 	}));
 }
 
-function parseChunkUsage(
-	rawUsage: {
-		prompt_tokens?: number;
-		completion_tokens?: number;
-		prompt_cache_hit_tokens?: number;
-		prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
-	},
-	model: Model<"openai-completions">,
-): AssistantMessage["usage"] {
-	const promptTokens = rawUsage.prompt_tokens || 0;
-	const reportedCachedTokens = rawUsage.prompt_tokens_details?.cached_tokens ?? rawUsage.prompt_cache_hit_tokens ?? 0;
-	const cacheWriteTokens = rawUsage.prompt_tokens_details?.cache_write_tokens || 0;
+type SentUsage = {
+	prompt_tokens?: number;
+	completion_tokens?: number;
+	prompt_cache_hit_tokens?: number;
+	cached_tokens?: number;
+	cache_read_input_tokens?: number;
+	cache_creation_input_tokens?: number;
+	prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number; cache_creation_tokens?: number } | null;
+};
 
-	// Normalize to pi-ai semantics:
-	// - cacheRead: hits from cache created by previous requests only
-	// - cacheWrite: tokens written to cache in this request
-	// Some OpenAI-compatible providers (observed on OpenRouter) report cached_tokens
-	// as (previous hits + current writes). In that case, remove cacheWrite from cacheRead.
+/** The first of these that counts anything: gateways send the names they don't use as 0 or null. */
+function firstCount(...counts: Array<number | null | undefined>): number {
+	return counts.find((count): count is number => typeof count === "number" && count > 0) ?? 0;
+}
+
+function parseChunkUsage(rawUsage: SentUsage, model: Model<"openai-completions">): AssistantMessage["usage"] {
+	const promptTokens = rawUsage.prompt_tokens || 0;
+	const details = rawUsage.prompt_tokens_details;
+	const reportedCachedTokens = firstCount(details?.cached_tokens, rawUsage.prompt_cache_hit_tokens, rawUsage.cache_read_input_tokens, rawUsage.cached_tokens);
+	const cacheWriteTokens = firstCount(details?.cache_write_tokens, details?.cache_creation_tokens, rawUsage.cache_creation_input_tokens);
+
+	// cached_tokens are what was read; what was written stands beside it. Only
+	// where the two are more than the whole prompt does the one hold the other.
 	const cacheReadTokens =
-		cacheWriteTokens > 0 ? Math.max(0, reportedCachedTokens - cacheWriteTokens) : reportedCachedTokens;
+		reportedCachedTokens + cacheWriteTokens > promptTokens ? Math.max(0, reportedCachedTokens - cacheWriteTokens) : reportedCachedTokens;
 
 	const input = Math.max(0, promptTokens - cacheReadTokens - cacheWriteTokens);
 	// OpenAI completion_tokens already includes reasoning_tokens.
@@ -1228,6 +1278,8 @@ function parseChunkUsage(
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
 	calculateCost(model, usage);
+	const told = toldCost(model.baseUrl, rawUsage);
+	if (told !== undefined) takeToldCost(usage, told);
 	return usage;
 }
 
@@ -1255,6 +1307,10 @@ function mapStopReason(reason: ChatCompletionChunk.Choice["finish_reason"] | str
 				errorMessage: `Provider finish_reason: ${reason}`,
 			};
 	}
+}
+
+function isOpenRouter(model: Pick<Model<"openai-completions">, "provider" | "baseUrl">): boolean {
+	return model.provider === "openrouter" || model.baseUrl.includes("openrouter.ai");
 }
 
 /**
@@ -1292,7 +1348,7 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 
 	const isGrok = provider === "xai" || baseUrl.includes("api.x.ai");
 	const isDeepSeek = provider === "deepseek" || baseUrl.includes("deepseek.com");
-	const cacheControlFormat = provider === "openrouter" && model.id.startsWith("anthropic/") ? "anthropic" : undefined;
+	const cacheControlFormat = isOpenRouter(model) && /^~?anthropic\//.test(model.id) ? "anthropic" : undefined;
 
 	const supportsLongCacheRetention = !(isTogether || isCloudflareWorkersAI || isCloudflareAiGateway);
 
@@ -1313,7 +1369,7 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 				? "zai"
 				: isTogether
 					? "together"
-					: provider === "openrouter" || baseUrl.includes("openrouter.ai")
+					: isOpenRouter(model)
 						? "openrouter"
 						: "openai",
 		openRouterRouting: {},

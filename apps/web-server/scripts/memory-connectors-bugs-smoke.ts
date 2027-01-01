@@ -19,7 +19,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CONNECTOR_REQUEST_LINES } from "../src/connector-form.js";
-import { CONNECTORS_EACH_TOOL_LINE } from "../src/room-box/card-text.js";
 
 // Its real path: a project's files are found from the working directory, which
 // comes back resolved, and a path shows as ~ only if it starts with HOME.
@@ -243,24 +242,24 @@ await section("imported-test-advice", async () => {
 		};
 		const words = CONNECTOR_WORDS.wentWrong;
 		const { cantConnect, cantConnectNow, notAnswering } = CONNECTOR_WORDS.status;
-		// What its own page offers, in order: the fix beside What went wrong, Change address on its address,
-		// the state's own step, Check connection, and Remove where this page can remove it.
+		// What its own page offers, in order: the Status row's step (the state's own, else Check connection, with the
+		// fix its words name beside it), Change address and Change key on their rows, and Remove where this page can remove it.
 		const { changeAddress, changeKey, checkConnection, remove, tryAgain } = CONNECTOR_WORDS.button;
 		const cases: Array<[string, { state: string; status: string; line: unknown; way: string | null; button: string | null; page: string[] }]> = [
 			["from-cursor", { state: "cant-connect", status: cantConnect, line: words.imported("Cursor"), way: null, button: null, page: [checkConnection] }],
 			["cursor-key", { state: "cant-connect", status: cantConnect, line: words.importedKey("Cursor"), way: null, button: null, page: [checkConnection] }],
 			["cursor-tenant", { state: "cant-connect", status: cantConnect, line: words.refusedImported("Cursor"), way: null, button: null, page: [checkConnection] }],
 			// A program that isn't on this computer says so by its name, with Try again for once it is installed.
-			["cursor-local", { state: "program-failed", status: CONNECTOR_WORDS.status.cantStart, line: words.programMissing("zq-no-such-program"), way: "tryAgain", button: null, page: [tryAgain, checkConnection] }],
+			["cursor-local", { state: "program-failed", status: CONNECTOR_WORDS.status.cantStart, line: words.programMissing("zq-no-such-program"), way: "tryAgain", button: null, page: [tryAgain] }],
 			// No status: nothing answering, with Try again for a network that comes back, and no promise that waiting helps.
-			["from-claude", { state: "cant-connect-now", status: notAnswering, line: words.noAnswer, way: null, button: "tryAgain", page: [tryAgain, checkConnection] }],
-			["own-closed", { state: "cant-connect-now", status: notAnswering, line: words.noAnswer, way: "changeAddress", button: "tryAgain", page: [changeAddress, changeKey, tryAgain, checkConnection, remove] }],
-			["own-404", { state: "cant-connect", status: cantConnect, line: words.addressNotFound, way: "changeAddress", button: null, page: [changeAddress, changeKey, checkConnection, remove] }],
+			["from-claude", { state: "cant-connect-now", status: notAnswering, line: words.noAnswer, way: null, button: "tryAgain", page: [tryAgain] }],
+			["own-closed", { state: "cant-connect-now", status: notAnswering, line: words.noAnswer, way: "changeAddress", button: "tryAgain", page: [tryAgain, changeAddress, changeKey, remove] }],
+			["own-404", { state: "cant-connect", status: cantConnect, line: words.addressNotFound, way: "changeAddress", button: null, page: [checkConnection, changeAddress, changeKey, remove] }],
 			// Added here with no key (a tenant header is none): its first key goes in through Change key.
-			["own-tenant", { state: "cant-connect", status: cantConnect, line: words.refusedKeyInPlace, way: "changeKey", button: null, page: [changeKey, changeAddress, checkConnection, remove] }],
-			["own-key", { state: "cant-connect", status: cantConnect, line: words.keyRefused, way: "changeKey", button: null, page: [changeKey, changeAddress, checkConnection, remove] }],
+			["own-tenant", { state: "cant-connect", status: cantConnect, line: words.refusedKeyInPlace, way: "changeKey", button: null, page: [checkConnection, changeAddress, changeKey, remove] }],
+			["own-key", { state: "cant-connect", status: cantConnect, line: words.keyRefused, way: "changeKey", button: null, page: [checkConnection, changeKey, changeAddress, remove] }],
 			// Two keys: Change key couldn't tell which one to replace, so the line says to add it again, and leaves Remove to the page's Remove row.
-			["own-two-keys", { state: "cant-connect", status: cantConnect, line: words.keyFixed, way: "remove", button: null, page: [changeAddress, checkConnection, remove] }],
+			["own-two-keys", { state: "cant-connect", status: cantConnect, line: words.keyFixed, way: "remove", button: null, page: [checkConnection, changeAddress, remove] }],
 			["shared-404", { state: "cant-connect", status: cantConnect, line: words.addressNotFoundElsewhere, way: null, button: null, page: [checkConnection, remove] }],
 			["shared-key", { state: "cant-connect", status: cantConnect, line: words.keyRefusedElsewhere, way: null, button: null, page: [checkConnection, remove] }],
 			["shared-tenant", { state: "cant-connect", status: cantConnect, line: words.refusedElsewhere, way: null, button: null, page: [checkConnection, remove] }],
@@ -337,7 +336,7 @@ await section("imported-remove", async () => {
 			assert(drawn.page.includes(sentence), `${name}'s page says ${JSON.stringify(sentence)}, got ${drawn.page}`);
 			assert(drawn.page.includes(url) && !drawn.page.includes("mcp.json"), `${name}'s page keeps the address and names no file, got ${drawn.page}`);
 		} else {
-			assert(drawn.tag === CONNECTOR_WORDS.tagCustom, `${name} is the person's own, got ${drawn.tag}`);
+			assert(drawn.tag === null, `${name} is the person's own and needs no tag, got ${drawn.tag}`);
 			assert(!drawn.page.includes("remove it there"), `${name} names no other tool, got ${drawn.page}`);
 		}
 		let refused = "";
@@ -396,12 +395,12 @@ await section("expired-login", async () => {
 });
 
 // A check that says the connector needs a sign-in again offers Reconnect; a
-// sign-in that fails reads "Sign-in didn't finish" with its reason and Try
-// again, the service's own words on its page under Technical details; once a
-// sign-in succeeds the row reads Connected with no button. The pane runs as
-// it does on screen, in StrictMode: its own check runs the real adapter
-// against a stand-in that refuses the stored token, and the sign-in is a
-// stand-in that stores fresh tokens, as a finished sign-in does.
+// sign-in that fails reads its reason with Try again, the service's own words
+// on its page under Technical details; once a sign-in succeeds the row reads
+// Connected with no button. The pane runs as it does on screen, in
+// StrictMode: its own check runs the real adapter against a stand-in that
+// refuses the stored token, and the sign-in is a stand-in that stores fresh
+// tokens, as a finished sign-in does.
 await sectionInOwnProcess("login-after-test", async () => {
 	const { getMcpConnectorsStatus } = await import("../src/mcp-status.js");
 	const authStore = await import("pi-mcp-adapter/mcp-auth.ts" as string);
@@ -445,11 +444,11 @@ await sectionInOwnProcess("login-after-test", async () => {
 			await waitFor("the pane's own check", () => status() === CONNECTOR_WORDS.status.needsReconnecting);
 			assert(button() === CONNECTOR_WORDS.button.reconnect, `after a check that needs a sign-in, the row offers Reconnect, got ${JSON.stringify(button())}`);
 			await press(CONNECTOR_WORDS.button.reconnect);
-			await waitFor("the failed sign-in", () => status() === CONNECTOR_WORDS.status.signInFailed);
+			await waitFor("the failed sign-in", () => status() === CONNECTOR_WORDS.wentWrong.busy.fact);
 			assert(button() === CONNECTOR_WORDS.button.tryAgain, `a sign-in that failed offers Try again, got ${JSON.stringify(button())}`);
 			// Its page says why in full, and keeps the service's own words under Technical details, as a failed check's are.
 			await openPage(name);
-			assert(container.querySelector(".connector-fact-wrong")?.textContent?.includes(FAILED), `a failed sign-in's page says why, got ${container.textContent}`);
+			assert(container.querySelector(".connector-page .connector-status-words")?.textContent === FAILED, `a failed sign-in's page says why, got ${container.textContent}`);
 			const fold = container.querySelector(".connector-page .connector-tech");
 			assert(fold?.querySelector("summary")?.textContent === CONNECTOR_WORDS.details.technicalDetails && fold?.querySelector("code")?.textContent === "stand-in: sign-in refused", `a failed sign-in keeps the service's words under Technical details, got ${container.textContent}`);
 			loginFails = false;
@@ -661,9 +660,9 @@ async function inPage(pageFetch: ((input: unknown, init?: { method?: string; bod
 function workFor(rows: any, check: unknown, activity: unknown = null) {
 	return { state: (server: any) => rows.connectorRowState(server, check, activity), busy: () => null, failure: () => null, press: noop, check: noop, disconnect: noop, remove: noop, saved: async () => {}, outOfDate: async () => {} };
 }
-/** The page's buttons and button links by their words, its way back and Copy aside. */
+/** The page's buttons and links by their words, its way back (an arrow) and Copy aside. */
 function offersIn(html: string, words: any): string[] {
-	return [...html.matchAll(/<(button|a)\b[^>]*class="[^"]*\brs-btn\b[^"]*"[^>]*>(.*?)<\/\1>/g)].map((found) => text(found[2])).filter((label) => label !== words.details.copy);
+	return [...html.matchAll(/<(button|a)\b[^>]*class="[^"]*\brs-(?:text-)?btn\b[^"]*"[^>]*>(.*?)<\/\1>/g)].map((found) => text(found[2])).filter((label) => label && label !== words.details.copy);
 }
 /** A connector's own page drawn for a status row and a check: its words, and what it offers. */
 async function drawnPage(server: any, check: unknown, { readOnly = false, sharedFile = null as string | null, activity = null as unknown } = {}): Promise<{ words: string; offers: string[]; html: string }> {
@@ -816,7 +815,7 @@ await sectionInOwnProcess("change-key", async () => {
 			listHeld = new Promise<void>((resolve) => { releaseList = resolve; });
 			await click(dom, act, save);
 			await waitFor("the saved line", () => container.querySelector(".connector-notice") !== null);
-			const statusNow = container.querySelector(".connector-page .connector-facts .connector-item-status")?.textContent;
+			const statusNow = container.querySelector(".connector-page .connector-status-words")?.textContent;
 			listHeld = null;
 			await act(async () => releaseList());
 			assert(statusNow === CONNECTOR_WORDS.status.checking, `a saved key reads Checking… while the list is read again, got ${statusNow}`);
@@ -868,12 +867,11 @@ await sectionInOwnProcess("change-key", async () => {
 	}
 });
 
-// Esc in the Add connector menu closes it (the browser smokes hold that it
-// leaves the Settings window open). Saving an address on the same site says
-// so and checks it at once, a connector that needs no sign-in included. A
-// sign-in that failed can be checked from its page, as its line says, and a
+// Saving an address on the same site says so and checks it at once, a
+// connector that needs no sign-in included. One that offers no sign-in can be
+// checked from its page after a sign-in that failed, as its line says, and a
 // page says when no room uses it.
-await sectionInOwnProcess("menu-and-save", async () => {
+await sectionInOwnProcess("address-save", async () => {
 	const { getMcpConnectorsStatus, writeMcpConnectorCheck } = await import("../src/mcp-status.js");
 	const { CONNECTOR_WORDS } = await rowsModule();
 	const missing = http.createServer((req, res) => {
@@ -889,21 +887,13 @@ await sectionInOwnProcess("menu-and-save", async () => {
 	assert(server && server.auth.mode === "oauth" && !server.auth.explicit && !server.auth.hasStoredTokens, `${name} is a bare address that may need no sign-in, got ${JSON.stringify(server?.auth)}`);
 	// Each case is told apart, so one run shows every one that fails.
 	const problems: string[] = [];
-	if (!(await drawnPage(server, null, { activity: { kind: "sign-in-failed", error: "no sign-in here" } })).offers.includes(CONNECTOR_WORDS.button.checkConnection)) problems.push("a failed sign-in's page offers Check connection");
+	if (!(await drawnPage(server, null, { activity: { kind: "sign-in-failed", cause: "no-sign-in" } })).offers.includes(CONNECTOR_WORDS.button.checkConnection)) problems.push("one with no sign-in offers Check connection after a sign-in that failed");
 	try {
 		await connectorsPage((route) => (route === `PUT /api/mcp/servers/${name}/address` ? jsonAnswer({ name, sameSite: true }) : null), async ({ container, dom, act, asked, waitFor, openPage, pageButton }) => {
-			// The Add connector menu: Esc on its item closes it.
-			await click(dom, act, container.querySelector(".connector-add-btn")!);
-			const item = await (async () => {
-				await waitFor("the Add connector menu", () => dom.window.document.querySelector(".ai-profile-menu [role=menuitem]") !== null);
-				return dom.window.document.querySelector(".ai-profile-menu [role=menuitem]")!;
-			})();
-			await act(async () => { item.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-			if (dom.window.document.querySelector(".ai-profile-menu") !== null) problems.push("Esc closes the Add connector menu");
 			await openPage(name);
 			// No room uses it, and its page says so (a phone hides the row's rooms link).
 			const facts = [...container.querySelectorAll(".connector-facts .connector-fact")].map((fact) => [fact.querySelector(".settings-row-label")?.textContent, fact.querySelector(".connector-fact-value")?.textContent]);
-			if (!facts.some(([label, value]) => label === CONNECTOR_WORDS.details.usedIn && value === CONNECTOR_WORDS.roomsLink(0))) problems.push(`a page no room uses says so under ${CONNECTOR_WORDS.details.usedIn}, got ${JSON.stringify(facts)}`);
+			if (!facts.some(([label, value]) => label === CONNECTOR_WORDS.details.usedIn && value === CONNECTOR_WORDS.roomsWord(0))) problems.push(`a page no room uses says so under ${CONNECTOR_WORDS.details.usedIn}, got ${JSON.stringify(facts)}`);
 			await waitFor(`a missing address offers ${CONNECTOR_WORDS.button.changeAddress}`, () => pageButton(CONNECTOR_WORDS.button.changeAddress) !== undefined);
 			await click(dom, act, pageButton(CONNECTOR_WORDS.button.changeAddress)!);
 			const saveButton = () => [...container.querySelectorAll<HTMLButtonElement>(".connector-edit button")].find((found) => found.textContent === CONNECTOR_WORDS.button.save);
@@ -933,7 +923,7 @@ await sectionInOwnProcess("menu-and-save", async () => {
 // ordinary answer next to it is kept.
 await sectionInOwnProcess("superseded-check", async () => {
 	const { writeMcpConnectorCheck } = await import("../src/mcp-status.js");
-	const { CONNECTOR_WORDS } = await rowsModule();
+	const { CONNECTOR_WORDS, lineText } = await rowsModule();
 	const name = "moving-wiki";
 	fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { [name]: { url: "http://127.0.0.1:9/moving", auth: false } } }));
 	writeMcpConnectorCheck(name, { at: Date.now(), ok: true });
@@ -941,7 +931,7 @@ await sectionInOwnProcess("superseded-check", async () => {
 	let answer: Record<string, unknown> = { ok: true, toolCount: 0 };
 	await connectorsPage((route) => (route === `POST /api/mcp/servers/${name}/test` ? jsonAnswer(answer) : null), async ({ container, dom, act, asked, waitFor, openPage, pageButton }) => {
 		await openPage(name);
-		const status = () => container.querySelector(".connector-page .connector-facts .connector-item-status")?.textContent;
+		const status = () => container.querySelector(".connector-page .connector-status-words")?.textContent;
 		const checkWith = async (reply: Record<string, unknown>) => {
 			answer = reply;
 			const before = asked.filter((route) => route === `GET /api/mcp/status`).length;
@@ -950,8 +940,8 @@ await sectionInOwnProcess("superseded-check", async () => {
 			await waitFor("the check to end", () => asked.filter((route) => route === `GET /api/mcp/status`).length > before && status() !== CONNECTOR_WORDS.status.checking);
 			return status();
 		};
-		assert((await checkWith({ ok: false, httpStatus: 404, error: "HTTP 404", superseded: true })) === CONNECTOR_WORDS.status.connected, `a superseded check's answer is not kept, it reads ${status()}`);
-		assert((await checkWith({ ok: false, httpStatus: 404, error: "HTTP 404" })) === CONNECTOR_WORDS.status.cantConnect, "an ordinary check's answer is kept");
+		assert((await checkWith({ ok: false, httpStatus: 404, error: "HTTP 404", superseded: true }))?.startsWith(CONNECTOR_WORDS.status.connected), `a superseded check's answer is not kept, it reads ${status()}`);
+		assert((await checkWith({ ok: false, httpStatus: 404, error: "HTTP 404" })) === lineText(CONNECTOR_WORDS.wentWrong.addressNotFound, false), "an ordinary check's answer is kept");
 	});
 });
 
@@ -993,8 +983,8 @@ await sectionInOwnProcess("getting-ready-ends", async () => {
 		return null;
 	}, async ({ container, dom, act, waitFor, openPage, pageButton }) => {
 		await openPage(name);
-		const status = () => container.querySelector(".connector-page .connector-facts .connector-item-status")?.textContent;
-		const stateButton = () => container.querySelector(".connector-page .connector-facts .connector-fact:not(.connector-fact-wrong) .connector-slot-label")?.textContent ?? null;
+		const status = () => container.querySelector(".connector-page .connector-status-words")?.textContent;
+		const stateButton = () => container.querySelector(".connector-page .connector-fact-status .connector-slot-label")?.textContent ?? null;
 		answerAfter = 0;
 		listReadTakes = READY_AFTER_MS + 1500;
 		const readsBefore = listReads;
@@ -1004,14 +994,14 @@ await sectionInOwnProcess("getting-ready-ends", async () => {
 			if (status() === CONNECTOR_WORDS.status.gettingReady) saidReady = true;
 			return listReads > readsBefore;
 		});
-		assert(!saidReady && status() === CONNECTOR_WORDS.status.connected && stateButton() === null, `a check that ended before the list was read again leaves it as it found it, got ${JSON.stringify([saidReady, status(), stateButton()])}`);
+		assert(!saidReady && status()?.startsWith(CONNECTOR_WORDS.status.connected) && stateButton() === CONNECTOR_WORDS.button.checkConnection, `a check that ended before the list was read again leaves it as it found it, got ${JSON.stringify([saidReady, status(), stateButton()])}`);
 		answerAfter = READY_AFTER_MS + 1000;
 		listReadTakes = 0;
 		await click(dom, act, pageButton(CONNECTOR_WORDS.button.checkConnection)!);
 		await waitFor("it to say it is getting ready", () => status() === CONNECTOR_WORDS.status.gettingReady);
 		assert(stateButton() === CONNECTOR_WORDS.button.cancel, `a long check offers Cancel, got ${JSON.stringify(stateButton())}`);
 		await waitFor("the long check to end", () => status() !== CONNECTOR_WORDS.status.gettingReady);
-		assert(status() === CONNECTOR_WORDS.status.connected && stateButton() === null, `a long check that ends leaves it as it found it, got ${JSON.stringify([status(), stateButton()])}`);
+		assert(status()?.startsWith(CONNECTOR_WORDS.status.connected) && stateButton() === CONNECTOR_WORDS.button.checkConnection, `a long check that ends leaves it as it found it, got ${JSON.stringify([status(), stateButton()])}`);
 	});
 });
 
@@ -1134,31 +1124,31 @@ await sectionInOwnProcess("remove-way-and-file-note", async () => {
 	const project = { ...rows.get("shared-wiki"), name: "project-wiki", source: { kind: "project", path: "~/work/.mcp.json" }, inSharedFile: undefined };
 	const refused = { at: Date.now(), ok: false, httpStatus: 403, error: "HTTP 403: Forbidden" };
 	const draw = (server: any, readOnly = false) => drawnPage(server, refused, { readOnly, sharedFile: sharedPath });
-	// The buttons in the What went wrong row alone: up to the next fact row.
+	// The Status row's buttons, beside what went wrong: up to the next fact row.
 	const besideTheLine = (html: string) => {
-		const at = html.indexOf("connector-fact-wrong");
-		if (at < 0) return [];
+		const at = html.indexOf("connector-fact-status");
+		assert(at >= 0, "the page has its Status row");
 		const end = html.indexOf('class="settings-row connector-fact"', at);
 		return offersIn(html.slice(at, end < 0 ? undefined : end), CONNECTOR_WORDS);
 	};
 	const note = (html: string) => { const found = /<p class="connector-note">(.*?)<\/p>/.exec(html)?.[1]; return found === undefined ? null : text(found); };
 	// Two keys: the line says to remove it and add it again; the page's one Remove is its Remove row's.
 	const twoKeys = await draw(rows.get("two-keys"));
-	assert(twoKeys.words.includes(CONNECTOR_WORDS.wentWrong.keyFixed.fact) && JSON.stringify(besideTheLine(twoKeys.html)) === "[]" && twoKeys.offers.filter((label) => label === CONNECTOR_WORDS.button.remove).length === 1, `two keys: the line, nothing beside it, one Remove on the page, got ${JSON.stringify(twoKeys.offers)}: ${twoKeys.words}`);
+	assert(twoKeys.words.includes(CONNECTOR_WORDS.wentWrong.keyFixed.fact) && JSON.stringify(besideTheLine(twoKeys.html)) === JSON.stringify([CONNECTOR_WORDS.button.checkConnection]) && twoKeys.offers.filter((label) => label === CONNECTOR_WORDS.button.remove).length === 1, `two keys: the line, only Check connection beside it, one Remove on the page, got ${JSON.stringify(twoKeys.offers)}: ${twoKeys.words}`);
 	// One key: Change key is its way on, beside the line, and nothing says to remove it.
 	const oneKey = await draw(rows.get("one-key"));
-	assert(JSON.stringify(besideTheLine(oneKey.html)) === JSON.stringify([CONNECTOR_WORDS.button.changeKey]), `one key: Change key beside the line, got ${JSON.stringify(besideTheLine(oneKey.html))}`);
+	assert(JSON.stringify(besideTheLine(oneKey.html)) === JSON.stringify([CONNECTOR_WORDS.button.checkConnection, CONNECTOR_WORDS.button.changeKey]), `one key: Change key beside the line, got ${JSON.stringify(besideTheLine(oneKey.html))}`);
 	assert(note(oneKey.html) === null, `a connector added here names no file, got ${note(oneKey.html)}`);
 	// Over remote access no Remove at all.
 	assert(!(await draw(rows.get("two-keys"), true)).offers.includes(CONNECTOR_WORDS.button.remove), "over remote access no Remove");
-	// From the shared file: its line sends the person there, with nothing beside it, and the page names the file as the list's line does.
+	// From the shared file: its line sends the person there, with only Check connection beside it, and the page names the file as the list's line does.
 	const sharedWiki = await draw(rows.get("shared-wiki"));
 	const shared = CONNECTOR_WORDS.addedInSharedFile;
-	assert(JSON.stringify(besideTheLine(sharedWiki.html)) === "[]", `a shared file's line has nothing beside it, got ${JSON.stringify(besideTheLine(sharedWiki.html))}`);
-	assert(note(sharedWiki.html) === `${shared.before}${sharedPath}${shared.after}`, `a connector from the shared file names it, got ${note(sharedWiki.html)}`);
+	assert(JSON.stringify(besideTheLine(sharedWiki.html)) === JSON.stringify([CONNECTOR_WORDS.button.checkConnection]), `a shared file's line has only Check connection beside it, got ${JSON.stringify(besideTheLine(sharedWiki.html))}`);
+	assert(note(sharedWiki.html) === shared.replace("{file}", sharedPath), `a connector from the shared file names it, got ${note(sharedWiki.html)}`);
 	// From a file in the folder exxperts runs from: the page names that file.
 	const own = CONNECTOR_WORDS.addedInProjectFile;
-	assert(note((await draw(project)).html) === `${own.before}~/work/.mcp.json${own.after}`, `a connector from a project's file names it, got ${note((await draw(project)).html)}`);
+	assert(note((await draw(project)).html) === own.replace("{file}", "~/work/.mcp.json"), `a connector from a project's file names it, got ${note((await draw(project)).html)}`);
 	// The page's Remove asks the app's question, named as the list names it.
 	writeMcpConnectorCheck("two-keys", refused);
 	const keepRoom = await roomWith("two-keys");
@@ -1250,10 +1240,10 @@ await sectionInOwnProcess("out-of-date", async () => {
 		await waitFor("the list read again after a change refused as out of date", () => reads() > before);
 		await waitFor("the page to say why", () => pageError() === CONNECTOR_FORM_LINES.addressNotChangeable);
 		assert(container.querySelector(".connector-edit") === null, `the edit closes, got ${container.textContent}`);
-		// A check of a connector that no longer exists.
+		// Its last check no longer counts, so its step is Connect, which checks it: a connector that no longer exists.
 		answers[`POST /api/mcp/servers/${name}/test`] = jsonAnswer({ error: CONNECTOR_REQUEST_LINES.noLongerExists }, 404);
 		before = reads();
-		await click(dom, act, pageButton(CONNECTOR_WORDS.button.checkConnection)!);
+		await click(dom, act, pageButton(CONNECTOR_WORDS.button.connect)!);
 		await waitFor("the list read again after a check of a connector that no longer exists", () => reads() > before);
 		// Remove refused: added somewhere this page doesn't change.
 		answers[`DELETE /api/mcp/servers/${name}`] = jsonAnswer({ error: CONNECTOR_REQUEST_LINES.notRemovable(null) }, 409);
@@ -1313,6 +1303,10 @@ async function sectionInOwnProcess(name: string, body: () => Promise<void>): Pro
 	ownProcesses.push(name);
 }
 
+/** A connector's row in a room's pane, by its name, and its switch. */
+const roomRow = (container: ParentNode, name: string) => container.querySelector(`.room-skills-row[data-connector="${name}"]`);
+const roomSwitch = (container: ParentNode, name: string) => roomRow(container, name)?.querySelector<HTMLInputElement>('input[role="switch"]') ?? null;
+
 /** A room's Connectors pane drawn where it runs, with the room's own answer and the full status as given. */
 async function roomPane(context: Record<string, unknown>, answers: (route: string, init?: { method?: string; body?: unknown }) => Response | Promise<Response> | null, body: (pane: { container: HTMLElement; dom: any; act: (fn: () => Promise<void> | void) => Promise<void>; asked: string[]; waitFor: (what: string, done: () => boolean) => Promise<void> }) => Promise<void>): Promise<void> {
 	const { RoomConnectorsSection } = await component("RoomConnectorsSection.tsx");
@@ -1325,7 +1319,7 @@ async function roomPane(context: Record<string, unknown>, answers: (route: strin
 		if (answer) return answer;
 		throw new Error(`the pane asked for ${route}, which this smoke does not answer`);
 	}, async ({ container, dom, act, render }) => {
-		await render(createElement(RoomConnectorsSection, { status: { id: "room-x" }, onOpenConnectors: noop }));
+		await render(createElement(RoomConnectorsSection, { status: { id: "room-x" } }));
 		const waitFor = async (what: string, done: () => boolean) => {
 			for (let tries = 0; tries < 100 && !done(); tries++) await act(() => sleep(50));
 			assert(done(), `waited for ${what}, the pane reads ${container.textContent}`);
@@ -1339,17 +1333,17 @@ const roomAnswer = (configured: string[], granted: Array<{ name: string; configu
 const statusAnswer = (servers: unknown[]) => ({ servers, configSources: [], totalServers: servers.length });
 const roomServer = (name: string, transport: "http" | "stdio", target: string, source: unknown = { kind: "user", path: "~/.exxperts/agent/mcp.json" }) => ({ name, transport, target, source, auth: { mode: "none", explicit: false, hasStoredTokens: false, tokenExpired: null, hasRefreshToken: false }, tools: null, editable: transport === "http", key: "none", movesToAnotherSite: true, usedIn: null, lastCheck: null });
 
-// A room's pane on this computer: the empty line says how to add one, with
-// Open connectors; a connector that no longer exists says what leaving it
+// A room's pane on this computer: with nothing yet it shows the apps to add
+// and what adding one here does; a connector that no longer exists says what leaving it
 // means; a program says where it runs; a name rooms can't take says why
-// instead of offering Enable; and each refusal is a line of ours.
+// instead of offering a switch; and each refusal is a line of ours.
 await sectionInOwnProcess("room-pane-own", async () => {
 	const { CONNECTOR_WORDS, lineText } = await rowsModule();
+	const { addInRoomLead } = await import(new URL("../../web-ui/src/in-room-adding.ts", import.meta.url).href);
 	const words = CONNECTOR_WORDS.room;
 	await roomPane({ remote: false, sharedServer: false }, (route) => (route === `GET ${ROOM_ROUTE}` ? jsonAnswer(roomAnswer([], [])) : route === "GET /api/mcp/status" ? jsonAnswer(statusAnswer([])) : null), async ({ container, waitFor }) => {
-		await waitFor("the empty line", () => container.querySelector(".settings-empty") !== null);
-		assert(container.querySelector(".settings-empty")!.textContent === `${CONNECTOR_WORDS.noneYet} ${words.empty}`, `the empty line on this computer, got ${container.textContent}`);
-		assert(buttonNamed(container, "Open connectors"), "with nothing yet, Open connectors is the way to add one");
+		await waitFor("the apps to add", () => container.querySelector(".room-connector-add") !== null);
+		assert(container.textContent!.includes(addInRoomLead("room-x")), `with nothing yet, it says what adding one here does, got ${container.textContent}`);
 	});
 	const files = roomServer("files", "stdio", "node files-server.js");
 	const drive = roomServer("Google Drive", "http", "http://127.0.0.1:9/drive", { kind: "import", importKind: "cursor", importFile: "~/.cursor/mcp.json", path: "~/.exxperts/agent/mcp.json" });
@@ -1370,19 +1364,17 @@ await sectionInOwnProcess("room-pane-own", async () => {
 	}, async ({ container, dom, act, waitFor }) => {
 		// A load that failed says so in our words, with Try again, which reads the room again.
 		await waitFor("the load failure", () => container.querySelector(".connector-load-error") !== null);
-		assert(container.querySelector(".connector-load-error span")?.textContent === words.loadFailed && !container.textContent!.includes("room-x"), `a failed load is our line, got ${container.textContent}`);
+		assert(container.querySelector(".connector-load-error")?.textContent === `${words.loadFailed}${CONNECTOR_WORDS.loadAgain}`, `a failed load is our line, got ${container.textContent}`);
 		await click(dom, act, buttonNamed(container, CONNECTOR_WORDS.loadAgain)!);
-		await waitFor("the room's connectors", () => container.querySelectorAll(".room-skills-row").length === 2);
+		await waitFor("the room's connectors", () => container.querySelectorAll(".room-skills-row").length === 4);
 		assert(reads === 2, `Try again read the room again, read ${reads} times`);
-		const rowOf = (name: string) => [...container.querySelectorAll(".room-skills-row")].find((row) => row.querySelector(".room-skills-name")?.textContent === name)!;
-		assert(rowOf("gone-one").querySelector(".room-skills-warn")?.textContent === lineText(words.gone, false), `a connector that no longer exists says what leaving it means, got ${rowOf("gone-one").textContent}`);
-		assert(rowOf("gone-one").querySelector("button")?.getAttribute("title") === words.removeGoneTitle && rowOf("files").querySelector("button")?.getAttribute("title") === words.removeTitle, "each Remove says what it does");
-		assert(rowOf("files").querySelector(".room-skills-desc")?.textContent === CONNECTOR_WORDS.status.program && rowOf("files").querySelector(".room-skills-desc")?.getAttribute("title") === "node files-server.js", `a program says where it runs, its command in the tooltip, got ${rowOf("files").textContent}`);
-		await click(dom, act, buttonNamed(container, "Enable connectors")!);
-		const pickerRow = (name: string) => [...container.querySelectorAll(".room-skills-picker .room-skills-row")].find((row) => row.querySelector(".room-skills-name")?.textContent === name)!;
-		assert(pickerRow("Google Drive").querySelector(".room-skills-warn")?.textContent === words.badName("Cursor") && !buttonNamed(pickerRow("Google Drive"), "Enable"), `a name rooms can't take says why, with no Enable, got ${pickerRow("Google Drive").textContent}`);
+		const factOf = (name: string) => roomRow(container, name)?.querySelector(".room-connector-fact")?.textContent;
+		assert(factOf("gone-one") === lineText(words.gone, false), `a connector that no longer exists says what leaving it means, got ${factOf("gone-one")}`);
+		assert(buttonNamed(roomRow(container, "gone-one")!, "Remove")?.getAttribute("title") === words.removeGoneTitle, "its Remove says what it does");
+		assert(factOf("files") === CONNECTOR_WORDS.status.program, `a program says where it runs, got ${factOf("files")}`);
+		assert(factOf("Google Drive") === words.badName("Cursor") && !roomSwitch(container, "Google Drive"), `a name rooms can't take says why, with no switch, got ${roomRow(container, "Google Drive")?.textContent}`);
 		// Turning one on in an archived room, for a connector gone since, and anything else.
-		const enable = async () => click(dom, act, buttonNamed(pickerRow("wiki"), "Enable")!);
+		const enable = async () => click(dom, act, roomSwitch(container, "wiki")!);
 		const shownError = () => container.querySelector(".checkpoint-proposal-error")?.textContent;
 		await enable();
 		await waitFor("the archived room's line", () => shownError() === words.archived);
@@ -1399,7 +1391,7 @@ await sectionInOwnProcess("room-pane-own", async () => {
 		await waitFor("the archived line", () => container.textContent!.includes(words.archived));
 		assert(!buttonNamed(container, CONNECTOR_WORDS.loadAgain), `an archived room offers no Try again, got ${container.textContent}`);
 	});
-	// The tools the room may use without asking, under their connector, each with Remove; Remove sends that tool alone, and focus stays in the pane.
+	// The tools the room may use without asking, in a part of their own, each with Remove; Remove sends that tool alone, and focus stays in the pane.
 	let allowed = [{ tool: "create_task", shown: "Create task" }, { tool: "delete_project", shown: "Delete project" }];
 	const sent: unknown[] = [];
 	const asanaAnswer = () => jsonAnswer({ ...roomAnswer(["asana"], [{ name: "asana", configured: true }]), allowedTools: allowed.length > 0 ? { asana: allowed } : {} });
@@ -1415,48 +1407,53 @@ await sectionInOwnProcess("room-pane-own", async () => {
 		return null;
 	}, async ({ container, dom, act, waitFor }) => {
 		const focused = () => dom.window.document.activeElement as HTMLElement | null;
-		await waitFor("the allowed tools", () => container.querySelectorAll(".room-connector-allowed li").length === 2);
-		assert(container.querySelector(".room-connector-allowed-label")?.textContent === "Allowed without asking in this room:" && container.textContent!.includes(CONNECTORS_EACH_TOOL_LINE), `the pane lists the allowed tools, got ${container.textContent}`);
-		await click(dom, act, container.querySelector('button[aria-label="Remove Create task"]')!);
-		await waitFor("one tool left", () => container.querySelectorAll(".room-connector-allowed li").length === 1);
+		const press = async (label: string) => {
+			const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+			button.focus();
+			await click(dom, act, button);
+		};
+		await waitFor("the allowed tools", () => container.querySelectorAll(".room-connector-answer").length === 2);
+		assert(container.querySelector(".room-connector-group-title")?.textContent === words.allowedHereTitle, `the pane lists the allowed tools, got ${container.textContent}`);
+		await press("Remove Create task");
+		await waitFor("one tool left", () => container.querySelectorAll(".room-connector-answer").length === 1);
 		assert(JSON.stringify(sent) === JSON.stringify([{ action: "forget-tool", name: "asana", tool: "create_task" }]), `Remove sends that tool alone, got ${JSON.stringify(sent)}`);
 		assert(focused()?.getAttribute("aria-label") === "Remove Delete project", `focus moves to the next Remove, got ${focused()?.outerHTML}`);
-		await click(dom, act, container.querySelector('button[aria-label="Remove Delete project"]')!);
-		await waitFor("no tool left", () => container.querySelector(".room-connector-allowed") === null);
-		assert(focused() === container.querySelector(".room-skills-row-actions button"), `with none left, focus moves to the connector's own button, got ${focused()?.outerHTML}`);
+		await press("Remove Delete project");
+		await waitFor("no tool left", () => container.querySelector(".room-connector-answer") === null);
+		assert(focused() === roomSwitch(container, "asana"), `with none left, focus moves to the connector's own switch, got ${focused()?.outerHTML}`);
 	});
 });
 
 // Over remote access nothing can be added or changed here: the empty line
-// says where connectors are set up, with no Open connectors, and a line
+// says where connectors are set up, with no way to add one, and a line
 // shows its fact alone.
 await sectionInOwnProcess("room-pane-remote", async () => {
 	const { CONNECTOR_WORDS } = await rowsModule();
 	await roomPane({ remote: true, sharedServer: false }, (route) => (route === `GET ${ROOM_ROUTE}` ? jsonAnswer(roomAnswer([], [])) : route === "GET /api/mcp/status" ? jsonAnswer(statusAnswer([])) : null), async ({ container, waitFor }) => {
-		await waitFor("the empty line", () => container.querySelector(".settings-empty") !== null);
-		assert(container.querySelector(".settings-empty")!.textContent === `${CONNECTOR_WORDS.noneYet} ${CONNECTOR_WORDS.setUpOnComputer}` && !buttonNamed(container, "Open connectors"), `the empty line over remote access, got ${container.textContent}`);
+		await waitFor("the empty line", () => container.querySelector(".cli-note") !== null);
+		assert(container.querySelector(".cli-note")!.textContent === `${CONNECTOR_WORDS.noneYet} ${CONNECTOR_WORDS.setUpOnComputer}` && !container.querySelector(".room-connector-add"), `the empty line over remote access, got ${container.textContent}`);
 	});
 	const files = roomServer("files", "stdio", "node files-server.js");
 	await roomPane({ remote: true, sharedServer: false }, (route) => (route === `GET ${ROOM_ROUTE}` ? jsonAnswer(roomAnswer(["files"], [{ name: "files", configured: true }, { name: "gone-one", configured: false }])) : route === "GET /api/mcp/status" ? jsonAnswer(statusAnswer([files])) : null), async ({ container, waitFor }) => {
 		await waitFor("the rows", () => container.querySelectorAll(".room-skills-row").length === 2);
-		assert(container.querySelector(".room-skills-warn")?.textContent === CONNECTOR_WORDS.room.gone.fact, `over remote access the gone line is its fact alone, got ${container.textContent}`);
-		assert(container.querySelector(".room-skills-desc")?.textContent === CONNECTOR_WORDS.status.programRemote, `over remote access a program runs on the computer itself, got ${container.textContent}`);
+		assert(roomRow(container, "gone-one")?.querySelector(".room-connector-fact")?.textContent === CONNECTOR_WORDS.room.gone.fact, `over remote access the gone line is its fact alone, got ${container.textContent}`);
+		assert(roomRow(container, "files")?.querySelector(".room-connector-fact")?.textContent === CONNECTOR_WORDS.status.programRemote, `over remote access a program runs on the computer itself, got ${container.textContent}`);
 	});
 	// The allowed tools show on a phone too, with no Remove: only the computer takes one back.
 	await roomPane({ remote: true, sharedServer: false }, (route) => (route === `GET ${ROOM_ROUTE}` ? jsonAnswer({ ...roomAnswer(["asana"], [{ name: "asana", configured: true }]), allowedTools: { asana: [{ tool: "create_task", shown: "Create task" }] } }) : route === "GET /api/mcp/status" ? jsonAnswer(statusAnswer([roomServer("asana", "http", "https://mcp.asana.example/mcp")])) : null), async ({ container, waitFor }) => {
-		await waitFor("the allowed tool", () => container.querySelectorAll(".room-connector-allowed li").length === 1);
-		assert(container.querySelector(".room-connector-allowed li")?.textContent === "Create task" && !container.querySelector(".room-connector-allowed button"), `over remote access the allowed tool shows with no Remove, got ${container.querySelector(".room-connector-allowed")?.outerHTML}`);
+		await waitFor("the allowed tool", () => container.querySelectorAll(".room-connector-answer").length === 1);
+		assert(container.querySelector(".room-connector-answer .room-connector-tool")?.textContent === "Create task" && !container.querySelector(".room-connector-answer button"), `over remote access the allowed tool shows with no Remove, got ${container.querySelector(".room-connector-answer")?.outerHTML}`);
 	});
 });
 
 // On a shared server the admin sets connectors up: the empty line says so,
-// in the Skills page's own words, with no Open connectors.
+// in the Skills page's own words, with no way to add one.
 await sectionInOwnProcess("room-pane-shared", async () => {
 	const { CONNECTOR_WORDS } = await rowsModule();
 	const { SHARED_SERVER_ADMIN_LINE } = await import(new URL("../../web-ui/src/remote-client-context.ts", import.meta.url).href);
 	await roomPane({ remote: false, sharedServer: true }, (route) => (route === `GET ${ROOM_ROUTE}` ? jsonAnswer(roomAnswer([], [])) : null), async ({ container, waitFor }) => {
-		await waitFor("the empty line", () => container.querySelector(".settings-empty") !== null);
-		assert(container.querySelector(".settings-empty")!.textContent === `${CONNECTOR_WORDS.noneYet} ${SHARED_SERVER_ADMIN_LINE}` && !buttonNamed(container, "Open connectors"), `the empty line on a shared server, got ${container.textContent}`);
+		await waitFor("the empty line", () => container.querySelector(".cli-note") !== null);
+		assert(container.querySelector(".cli-note")!.textContent === `${CONNECTOR_WORDS.noneYet} ${SHARED_SERVER_ADMIN_LINE}` && !container.querySelector(".room-connector-add"), `the empty line on a shared server, got ${container.textContent}`);
 	});
 });
 
@@ -1476,8 +1473,8 @@ await sectionInOwnProcess("page-load-again", async () => {
 		for (let tries = 0; tries < 100 && !container.querySelector(".connector-load-error"); tries++) await act(() => sleep(50));
 		assert(container.querySelector(".connector-load-error span")?.textContent === CONNECTOR_REQUEST_LINES.loadFailed, `the list that couldn't be read says so, got ${container.textContent}`);
 		await click(dom, act, buttonNamed(container, CONNECTOR_WORDS.loadAgain)!);
-		for (let tries = 0; tries < 100 && !container.querySelector(".settings-empty"); tries++) await act(() => sleep(50));
-		assert(reads === 2 && container.querySelector(".settings-empty")?.textContent?.startsWith(CONNECTOR_WORDS.noneYet), `Try again read the list again, read ${reads} times, the page reads ${container.textContent}`);
+		for (let tries = 0; tries < 100 && !container.querySelector(".connector-more-apps"); tries++) await act(() => sleep(50));
+		assert(reads === 2 && !container.querySelector(".connector-load-error"), `Try again read the list again, read ${reads} times, the page reads ${container.textContent}`);
 		// The list's part is named as it is headed on screen.
 		assert(container.querySelector(".connector-list-section")?.getAttribute("aria-label") === CONNECTOR_WORDS.listTitle, "the list's part is named Your connectors");
 	});
@@ -1486,7 +1483,7 @@ await sectionInOwnProcess("page-load-again", async () => {
 // Room settings on a shared server: a member can't read the full connector
 // status, so the room's own answer carries the names as typed, and the rows
 // and the search use them. The room's answer is the real route's shape.
-// A room's own read after a refused Enable can land after a later Enable that
+// A room's own read after a refused switch can land after a later switch that
 // worked: the later answer is the newer one, so the old read is dropped.
 await sectionInOwnProcess("room-pane-late-read", async () => {
 	const wiki = roomServer("wiki", "http", "http://127.0.0.1:9/wiki");
@@ -1498,7 +1495,7 @@ await sectionInOwnProcess("room-pane-late-read", async () => {
 	await roomPane({ remote: false, sharedServer: false }, (route) => {
 		if (route === `GET ${ROOM_ROUTE}`) {
 			reads++;
-			// The first read draws the pane; the read after the refused Enable is held until the second Enable has answered.
+			// The first read draws the pane; the read after the refused switch is held until the second switch has answered.
 			const answer = jsonAnswer(roomAnswer(["wiki", "notes"], []));
 			return reads === 1 ? answer : held.then(() => answer);
 		}
@@ -1506,17 +1503,15 @@ await sectionInOwnProcess("room-pane-late-read", async () => {
 		if (route === `PUT ${ROOM_ROUTE}`) return ++puts === 1 ? jsonAnswer({ error: "unknown connector: wiki" }, 400) : jsonAnswer(roomAnswer(["wiki", "notes"], [{ name: "notes", configured: true }]));
 		return null;
 	}, async ({ container, dom, act, waitFor }) => {
-		await waitFor("the room's connectors", () => buttonNamed(container, "Enable connectors") !== null);
-		await click(dom, act, buttonNamed(container, "Enable connectors")!);
-		const pickerRow = (name: string) => [...container.querySelectorAll(".room-skills-picker .room-skills-row")].find((row) => row.querySelector(".room-skills-name")?.textContent === name);
-		await click(dom, act, buttonNamed(pickerRow("wiki")!, "Enable")!);
+		await waitFor("the room's connectors", () => roomSwitch(container, "notes") !== null);
+		await click(dom, act, roomSwitch(container, "wiki")!);
 		await waitFor("the gone connector's line and the room read again", () => container.querySelector(".checkpoint-proposal-error")?.textContent === CONNECTOR_REQUEST_LINES.noLongerExists && reads === 2);
-		await click(dom, act, buttonNamed(pickerRow("notes")!, "Enable")!);
-		const enabled = () => [...container.querySelectorAll(".room-skills-rows .room-skills-row")].some((row) => row.querySelector(".room-skills-name")?.textContent === "notes" && row.textContent!.includes("Enabled"));
+		await click(dom, act, roomSwitch(container, "notes")!);
+		const enabled = () => roomSwitch(container, "notes")?.checked === true && !roomSwitch(container, "notes")!.disabled;
 		await waitFor("notes enabled", enabled);
 		release();
 		for (let tries = 0; tries < 10; tries++) await act(() => sleep(50));
-		assert(enabled(), `the older read must not undo the later Enable, the pane reads ${container.textContent}`);
+		assert(enabled(), `the older read must not undo the later switch, the pane reads ${container.textContent}`);
 	});
 });
 
@@ -1535,7 +1530,7 @@ await section("room-names-shared", async () => {
 		await render(createElement(RoomConnectorsSection, { status: { id: "room-x" } }));
 		for (let tries = 0; tries < 100 && !container.querySelector(".room-skills-name"); tries++) await act(() => sleep(50));
 		const names = [...container.querySelectorAll(".room-skills-name")].map((node) => node.textContent);
-		assert(JSON.stringify(names) === JSON.stringify(["Team wiki"]), `a member sees the connector as it was named, got ${JSON.stringify(names)}`);
+		assert(JSON.stringify(names) === JSON.stringify(["Notion", "Team wiki"]), `a member sees the connector as it was named, got ${JSON.stringify(names)}`);
 		assert(!asked.includes("GET /api/mcp/status"), `a member's page never asks for the full status, asked ${JSON.stringify(asked)}`);
 	});
 });
@@ -1672,7 +1667,7 @@ await sectionInOwnProcess("check-says-why", async () => {
 		];
 		// Turned down at once for its certificate: never an answer to use, and its address is the way on.
 		if (untrusted) cases.push(["untrusted", { reach: "untrusted-certificate", needsAuth: false, status: cantConnect, line: words.untrustedCertificate, way: "changeAddress", button: null }]);
-		else console.log("check-says-why: the certificate row skipped (no openssl to make a certificate)");
+		else console.log("SKIPPED: check-says-why's certificate row (no openssl to make a certificate)");
 		assert(changeAddress && connect && tryAgain && reconnect, "the buttons have words");
 		const results = new Map<string, any>();
 		await Promise.all(cases.map(async ([name]) => results.set(name, await testMcpServer(name))));
@@ -1807,11 +1802,6 @@ await sectionInOwnProcess("check-like-a-room", async () => {
 		const note = rowNote(row, connectorRowState(row, null, null), false);
 		assert(note === "2 tools", `the row counts its tools and leaves its documents out, got ${note}`);
 		assert(CONNECTOR_WORDS.toolCount(1) === "1 tool" && CONNECTOR_WORDS.toolCount(4) === "4 tools", "one tool is counted as one");
-		await roomPane({ remote: false, sharedServer: false }, (route) => (route === `GET ${ROOM_ROUTE}` ? jsonAnswer(roomAnswer(["notes-desk"], [{ name: "notes-desk", configured: true }])) : route === "GET /api/mcp/status" ? getMcpConnectorsStatus().then((status) => jsonAnswer(status)) : null), async ({ container, waitFor }) => {
-			await waitFor("the room's connector", () => container.querySelector(".room-skills-desc") !== null);
-			const desc = container.querySelector(".room-skills-desc")!.textContent ?? "";
-			assert(desc.endsWith(" · 2 tools"), `the room's pane gives the same tool count, got ${desc}`);
-		});
 		// On a shared server the lists leave documents and switched-off tools out, and the count stays the model's.
 		const { registerServerHooks } = await import("../src/server-hooks.js");
 		registerServerHooks({});

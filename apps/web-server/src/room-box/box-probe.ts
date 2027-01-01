@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { BoxProcess } from "./box-process.js";
+import type { LinuxBoxProcess } from "./linux/linux-process.js";
 import { boxEnvironment, type BoxPlaces, boxRules } from "./box-rules.js";
 
 // A library update or a macOS change can leave the box running and not holding.
@@ -13,7 +14,7 @@ import { boxEnvironment, type BoxPlaces, boxRules } from "./box-rules.js";
 // these rows prove changes only with a new release or a macOS update.
 let proved = false;
 
-function runBoxed(box: BoxProcess, places: BoxPlaces, room: string, command: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; output: string }> {
+function runBoxed(box: BoxProcess | LinuxBoxProcess, places: BoxPlaces, room: string, command: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; output: string }> {
 	return box.request<{ wrapped: string }>("wrap", { command, ...boxRules({ folder: room, canChangeFiles: true, alsoAllowed: [], skillFolders: [], places }) }).then(({ wrapped }) => new Promise((resolve, reject) => {
 		// In its own group, as every command is.
 		const child = spawn("/bin/bash", ["-c", wrapped], { cwd: room, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -30,7 +31,7 @@ function runBoxed(box: BoxProcess, places: BoxPlaces, room: string, command: str
  * a read and a write outside it are refused; a site the room refuses is refused
  * through the proxy, and a direct connection that skips the proxy is refused.
  */
-export async function runBoxProbe(box: BoxProcess, places: BoxPlaces): Promise<void> {
+export async function runBoxProbe(box: BoxProcess | LinuxBoxProcess, places: BoxPlaces): Promise<void> {
 	if (proved) return;
 	const room = path.join(places.temp, "probe");
 	fs.mkdirSync(room, { recursive: true });

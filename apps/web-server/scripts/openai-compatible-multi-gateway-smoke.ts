@@ -543,10 +543,17 @@ try {
 	const projectUrl = `/api/persistent-agent-ai-profiles/gateways/${projectProviderId}`;
 	const beforeRename = await requestJson(projectUrl);
 	const catalogBeforeRename = JSON.stringify(readJsonFile(modelsPath).providers[projectProviderId].models);
+	// What it offered is remembered over a rename, and forgotten once its models are chosen anew: a new one is told from it.
+	const storeFile = path.join(productAppRoot, "openai-compatible-gateways.json");
+	const inStore = () => readJsonFile(storeFile).gateways.find((gateway: any) => gateway.providerId === projectProviderId);
+	const withOffered = readJsonFile(storeFile);
+	withOffered.gateways.find((gateway: any) => gateway.providerId === projectProviderId).offered = ["vision-model"];
+	fs.writeFileSync(storeFile, JSON.stringify(withOffered));
 	const renamed = await requestJson(projectUrl, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "Project gateway renamed" }) });
 	assertStatusOk(renamed, "rename without models");
 	const afterRename = await requestJson(projectUrl);
 	assert(afterRename.body.label === "Project gateway renamed", `the rename must be saved, got ${JSON.stringify(afterRename.body.label)}`);
+	assert(inStore().offered?.join() === "vision-model", `a rename keeps what it offered, got ${JSON.stringify(inStore().offered)}`);
 	assert(JSON.stringify(afterRename.body.roomModels) === JSON.stringify(beforeRename.body.roomModels) && afterRename.body.maintenanceModel === beforeRename.body.maintenanceModel, `a save with no models must keep the stored ones, got ${JSON.stringify(afterRename.body)} after ${JSON.stringify(beforeRename.body)}`);
 	assert(JSON.stringify(readJsonFile(modelsPath).providers[projectProviderId].models) === catalogBeforeRename, "a save with no models must leave the gateway's models in models.json as they were");
 	const replacedModels = await requestJson(projectUrl, {
@@ -556,6 +563,7 @@ try {
 	});
 	assertStatusOk(replacedModels, "save that names its models");
 	const afterReplace = await requestJson(projectUrl);
+	assert(inStore().offered === undefined, `models chosen anew forget what it offered, got ${JSON.stringify(inStore().offered)}`);
 	assert(JSON.stringify(afterReplace.body.roomModels.map((model: any) => model.modelId)) === JSON.stringify(["vision-model"]) && afterReplace.body.label === "Project gateway", `a save that names its models must replace them, got ${JSON.stringify(afterReplace.body)}`);
 
 	// (d) Removing the second gateway takes only the second gateway.
@@ -576,22 +584,31 @@ try {
 	});
 	assertStatusOk(lockAfterDelete, "legacy room model lock after deleting the other gateway");
 
-	// A gateway added again under the same name must not inherit the deleted
-	// one's id: rooms still locked to it would silently re-attach to whatever
-	// endpoint this new gateway points at.
+	// A gateway added under the same name at another address must not inherit the
+	// deleted one's id: rooms still locked to it would silently re-attach to it.
+	const elsewhere = await requestJson("/api/persistent-agent-ai-profiles/gateways", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ label: "Project gateway", baseUrl: foreignGatewayBaseUrl, key: projectGatewayKey, roomModels: [{ modelId: "plain-model" }], maintenanceModel: "plain-model" }),
+	});
+	assertStatusOk(elsewhere, "adding a gateway with the removed one's name at another address");
+	assert(elsewhere.body.gateway.providerId !== projectProviderId, `a retired provider id must not move to another address, got ${elsewhere.body.gateway.providerId}`);
+	assertStatusOk(await requestJson(`/api/persistent-agent-ai-profiles/gateways/${elsewhere.body.gateway.id}`, { method: "DELETE" }), "removing it again");
+
+	// At the address it had, it is the same gateway, whatever it is called now: its rooms go on.
 	const readded = await requestJson("/api/persistent-agent-ai-profiles/gateways", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
-			label: "Project gateway",
-			baseUrl: stubGatewayBaseUrl,
+			label: "Our gateway",
+			baseUrl: `${stubGatewayBaseUrl}/`,
 			key: projectGatewayKey,
 			roomModels: [{ modelId: "plain-model" }],
 			maintenanceModel: "plain-model",
 		}),
 	});
-	assertStatusOk(readded, "re-adding a gateway with the removed one's name");
-	assert(readded.body.gateway.providerId !== projectProviderId, `a retired provider id must not come back, got ${readded.body.gateway.providerId}`);
+	assertStatusOk(readded, "adding the removed gateway again");
+	assert(readded.body.gateway.providerId === projectProviderId && readded.body.gateway.label === "Our gateway", `the same address brings the removed gateway's id back, got ${readded.body.gateway.providerId}`);
 
 	// A saved gateway's key never goes to a new address. A save that moves the
 	// gateway to another server with no key of its own is refused, and nothing

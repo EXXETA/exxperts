@@ -17,6 +17,7 @@
 //     query when it starts, and whether it worked when it ends;
 //   - a connector call's naming update: its id and the names it is shown by;
 //   - a command's wait for the app's Python: its id and whether it waits;
+//   - an ask's wait for the room's own computer: its id and how far that is;
 //   - type-only heartbeats for the rest (a "model is busy" signal);
 //   - a step's start and end: its id and the time, on the server's clock;
 //   - any other update of a step, such as a command's output so far: its id;
@@ -32,6 +33,8 @@
 // itself: a thinking signature (a ChatGPT one is the whole encrypted
 // reasoning item), a redacted block's payload, or the raw wire blocks.
 
+import type { ComputerWait } from "./room-box/card-text.js";
+
 /**
  * Whether the model's thinking words reach the page. Set to false, a
  * thought's start and end carry only their time, its deltas only their kind,
@@ -40,8 +43,8 @@
  */
 export const THINKING_WORDS_TO_PAGE = true;
 
-/** The arguments a step's label reads (Message.tsx, summariseToolArgs and the connector labels), and nothing else. */
-const PREVIEW_FIELDS = ["command", "path", "pattern", "name", "query", "topic", "url", "template", "vault", "title", "id", "server", "connect", "tool", "describe"] as const;
+/** The arguments a step's label reads (web-ui's work-look.ts and work-card.tsx), and nothing else. */
+const PREVIEW_FIELDS = ["command", "path", "pattern", "name", "query", "topic", "url", "template", "deck", "save_as", "vault", "title", "id", "server", "connect", "tool", "describe", "doing"] as const;
 export const PREVIEW_FIELD_MAX_CHARS = 300;
 /** Writing a file or an edit says how far the model has got. */
 const SIZED_TOOLS = new Set(["write", "edit"]);
@@ -74,6 +77,26 @@ export type PythonWait = "preparing" | "done";
 export function pythonWaitOf(details: unknown): PythonWait | null {
 	const { pythonWait } = (details ?? {}) as Record<string, unknown>;
 	return pythonWait === "preparing" || pythonWait === "done" ? pythonWait : null;
+}
+
+/** How far the Linux computer is that a room's ask waits for, from its update's details. Null for any other update. */
+export function computerWaitOf(details: unknown): ComputerWait | null {
+	const wait = (details as { computerWait?: unknown } | null | undefined)?.computerWait;
+	if (wait === "setting-up") return wait;
+	const { have, downloadBytes } = (wait ?? {}) as Record<string, unknown>;
+	return typeof have === "number" && typeof downloadBytes === "number" ? { have, downloadBytes } : null;
+}
+
+/**
+ * What a browser step says of itself while it runs (room-browser/browser-tool.ts): a page is there to look at, the
+ * person has the browser and the room waits for it, or the room has it again.
+ */
+export type BrowserStepNow = "shows" | "yours" | "back";
+
+/** A browser step's word of itself, from its update's details. Null for any other update. */
+export function browserStepNowOf(details: unknown): BrowserStepNow | null {
+	const { browserNow } = (details ?? {}) as Record<string, unknown>;
+	return browserNow === "shows" || browserNow === "yours" || browserNow === "back" ? browserNow : null;
 }
 
 const heartbeat = (type: string, contentIndex: unknown) => ({ type: "message_update", assistantMessageEvent: { type, contentIndex } });
@@ -134,6 +157,12 @@ export function createWebClientEventProjector(now: () => number = Date.now, thin
 			if (placed) return { type: event.type, toolCallId: event.toolCallId, details: placed };
 			// A command waiting for the app's Python says so on its step (room-python/room-python.ts): only that, by name.
 			const pythonWait = pythonWaitOf(event.partialResult?.details);
+			// The same for the room's own computer on its way (room-box/folder-question.ts).
+			const computerWait = computerWaitOf(event.partialResult?.details);
+			if (computerWait) return { type: event.type, toolCallId: event.toolCallId, details: { computerWait } };
+			// With the time, so the wait for the person is not counted as the room's work.
+			const browserNow = browserStepNowOf(event.partialResult?.details);
+			if (browserNow) return { type: event.type, toolCallId: event.toolCallId, details: { browserNow, at: now() } };
 			return pythonWait ? { type: event.type, toolCallId: event.toolCallId, details: { pythonWait } } : { type: event.type, toolCallId: event.toolCallId };
 		}
 		if (event?.type === "turn_end" || event?.type === "agent_end") return { type: event.type };

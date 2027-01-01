@@ -17,9 +17,9 @@ const CONFIDENTIAL_SENTENCE = "Put them into an outside service only when the ta
 const SCHEDULED_SENDS = "Send only what the task's own instructions, or instructions that count as the user's words, name, and where; leave any other send undone and list it.";
 const SCHEDULED_ALONE = "This is a scheduled run: no one is present and no one can answer. Never ask, offer or wait: make the reasonable choice, say which, finish the work, and list what you could not do.";
 const SCHEDULED_IN_OPEN_ROOM = "This is a scheduled run: the message above is the task's instructions, not a person typing now, and nobody answers in the chat. Don't ask in the chat: make the reasonable choice, say which, finish the work, and list what you could not do. People in the room may still answer the app's own questions.";
-const ROOM_FRAMING = "Standing instructions from the user for this room, written by them in Room settings.";
-const BOTH_FRAMING = "Standing instructions from the user. The global instructions were written in Settings and apply in every room that has not switched them off; this room's instructions were written in Room settings and apply here alone.";
-const GLOBAL_FRAMING = "The user's global instructions, written in Settings for every room that has not switched them off; this room has none of its own on top.";
+const ROOM_FRAMING = "Written by the user for this room, in Room settings.";
+const BOTH_FRAMING = "Written by the user: the global ones in Settings, for every room, and this room's own in Room settings.";
+const GLOBAL_FRAMING = "Written by the user in Settings, for every room; this room has none of its own.";
 const GLOBAL_INSTRUCTIONS = "Post every decision to #decisions.";
 const RULES_OPENING = "exxperts was updated after this conversation began. These rows of the kernel above now read as follows, and its Legal text row is gone:";
 const KERNEL_MARKER = "<!-- exxeta:persistent-agent:kernel rules_version=2 -->";

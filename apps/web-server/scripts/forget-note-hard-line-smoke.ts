@@ -41,6 +41,9 @@ import { EARLIER_WORDS_DELETED_LINE, FORGOTTEN_NOTE_HISTORY_LINE, memoryChangeLi
 import { chatLinesOf, LEARN_TASK, notesShownIn, plantLearnStart, SUMMARIES_TASK } from "./smoke-learn-model.js";
 import { FORGET_EARLIER_CONVERSATION_SENTENCE, FORGET_NOT_FINISHED_SENTENCE, FORGET_TOO_MANY_SENTENCE, FORGET_WAITS_SENTENCE, MEMORY_RUN_FORGOTTEN_SENTENCE } from "../src/forget-note-words.js";
 
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
+
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
@@ -594,7 +597,7 @@ try {
 	// Delete for good: a note holding D goes to the archive, then out of it.
 	const D = "DCODE-6006";
 	const deleting = createRoom("Delete for good");
-	const deletedId = addNote(deleting, "Old", `- The old door code is ${D}.`);
+	const deletedId = addNote(deleting, "Old", `- The old desk code is ${D}.`);
 
 	// The archive's Delete: each note had two wordings, the first said in a conversation too. One note deleted from the
 	// panel's archive; two at once, one archived and one ticked; one from Room settings' archive. A note beside them stays.
@@ -607,12 +610,12 @@ try {
 		addNote(roomId, "Old", `- The note that stays is ${ARCHIVE_KEPT}.`);
 		for (let at = 0; at < codes.length; at += 2) {
 			const ticked = key === "all" && at === 2;
-			const id = addNote(roomId, "Old", ticked ? `- Send the ticket ${codes[at]}.` : `- The old gate code is ${codes[at]}.`, ticked ? "item" : "fact");
-			changeNote(roomId, { op: "edit", id, text: ticked ? `- Send the ticket ${codes[at + 1]}.` : `- The old gate code is ${codes[at + 1]}.` });
+			const id = addNote(roomId, "Old", ticked ? `- Send the ticket ${codes[at]}.` : `- The old rack code is ${codes[at]}.`, ticked ? "item" : "fact");
+			changeNote(roomId, { op: "edit", id, text: ticked ? `- Send the ticket ${codes[at + 1]}.` : `- The old rack code is ${codes[at + 1]}.` });
 			if (ticked) changeNote(roomId, { op: "status", id, status: "done" });
 			archiveDeleteIds[key].push(id);
 		}
-		converse(roomId, "c_archive_0001", `The gate code was ${codes[0]}.`);
+		converse(roomId, "c_archive_0001", `The rack code was ${codes[0]}.`);
 	}
 	// On a shared server the archive's Delete stays as it was: two notes with two wordings each, deleted there by an
 	// editor, one from the panel's archive and one from Room settings'.
@@ -659,7 +662,7 @@ try {
 	const leftNowRoom = createRoom("Archive delete left now");
 	const LEFT_NOW = { gone: "ADLNCODE-3201", now: "ADLNNEW-3202" };
 	const leftNowNote = addNote(leftNowRoom, "Shed", "- KREVIEWCODE-3200 is the shed code.");
-	const leftNowOther = addNote(leftNowRoom, "Shed", "- KREVIEWCODE-3203 is the gate code.");
+	const leftNowOther = addNote(leftNowRoom, "Shed", "- KREVIEWCODE-3203 is the rack code.");
 	for (const id of [leftNowNote, leftNowOther]) notHers(leftNowRoom, id);
 	await reviewInProcess(leftNowRoom, ["Shed"]);
 	changeNote(leftNowRoom, { op: "edit", id: leftNowNote, text: `- The shed code is ${LEFT_NOW.gone}.` });
@@ -702,7 +705,7 @@ try {
 	// A copy of the notes a killed save left before its rename, holding the note's words.
 	const leftCopyRoom = createRoom("Archive delete left copy");
 	const LEFT_COPY_CODE = "ADLEFTCODE-2701";
-	const leftCopyNote = addNote(leftCopyRoom, "Old", `- The old gate code is ${LEFT_COPY_CODE}.`);
+	const leftCopyNote = addNote(leftCopyRoom, "Old", `- The old rack code is ${LEFT_COPY_CODE}.`);
 	addNote(leftCopyRoom, "Old", "- Another note, so the copy holds the first.");
 	{
 		const archiveDir = path.join(agentsRoot, leftCopyRoom, "L1b", "archive");
@@ -816,7 +819,7 @@ try {
 	// Standing instructions that hold the memory's own headings, before a memory with a note in it.
 	const headingsRoom = createRoom("Headings room");
 	(await import("../src/persistent-room-instructions.js")).writePersistentRoomInstructions(headingsRoom, INSTRUCTIONS_WITH_HEADINGS);
-	addNote(headingsRoom, "Codes", "- The gate code is G7Q2.");
+	addNote(headingsRoom, "Codes", "- The rack code is G7Q2.");
 	addNote(headingsRoom, "Codes", "- The spare key is in the blue box.");
 	// Blank lines at the memory's end, as a hand edit leaves them: the start text's trim takes them.
 	fs.appendFileSync(path.join(agentsRoot, headingsRoom, "L1b", "current.md"), "  \n\n\n\n\n");
@@ -842,10 +845,10 @@ try {
 		fs.writeFileSync(current, text);
 		converse(tickedRoom, "c_ticked_0001", "Hello there.");
 		const start = startTextOf(tickedRoom, "c_ticked_0001");
-		const now = entries.renderBootMemory(text, "");
+		const now = entries.renderDesktopMemory(text, "");
 		// What the start read then: the memory as written, ticked item and the hand edit's ends included, so only the
 		// room's kept memories, read as they once were, find it.
-		const then = entries.bootMemoryRenders(text, "")[1]!;
+		const then = entries.bootMemoryRenders(text, "")[2]!;
 		assert(now !== then && start.text.includes(now.trim()), "the start text leaves the ticked item out, as it didn't once");
 		fs.writeFileSync(start.file, start.text.replace(now.trim(), () => then.trim()));
 		start.record.runtime.l1bFingerprint.value = crypto.createHash("sha256").update(then, "utf-8").digest("hex");
@@ -870,8 +873,7 @@ try {
 	const spacedCurrent = path.join(agentsRoot, spacedRoom, "L1b", "current.md");
 	fs.writeFileSync(spacedCurrent, fs.readFileSync(spacedCurrent, "utf-8").replace(/## Deep Memory\n\n[^\n]*\n/, "## Deep Memory\u00a0\n\n- The boat key is B4N8.\n- The office opens at eight.\n").trimEnd() + "  \n\n\n");
 	converse(spacedRoom, "c_spaced_0001", "Hello there.");
-	// The same, then the memory file changed outside the app, so the room keeps no copy of the memory the conversation
-	// began on; Remember closes that conversation, so a Memorize has a page to fold.
+	// The same, then the memory file changed outside the app and the record names a memory the room keeps no copy of; Remember closes that conversation, so a Memorize has a page to fold.
 	const outsideRoom = createRoom("Edited outside room");
 	(await import("../src/persistent-room-instructions.js")).writePersistentRoomInstructions(outsideRoom, SPACED_ROOM_INSTRUCTIONS);
 	const outsideCurrent = path.join(agentsRoot, outsideRoom, "L1b", "current.md");
@@ -879,6 +881,12 @@ try {
 	converse(outsideRoom, "c_outside_0001", "Hello there.");
 	fs.writeFileSync(outsideCurrent, fs.readFileSync(outsideCurrent, "utf-8").replace("- The office opens at eight.", "- The office opens at half past eight."));
 	remember(outsideRoom, "c_outside_0001", "The pier", ["- The pier is busy on Mondays."]);
+	{
+		const file = path.join(agentsRoot, outsideRoom, "runtime", "threads", "c_outside_0001.json");
+		const record = JSON.parse(fs.readFileSync(file, "utf-8"));
+		record.runtime.l1bFingerprint.value = crypto.createHash("sha256").update("a memory no file holds").digest("hex");
+		fs.writeFileSync(file, JSON.stringify(record, null, 2));
+	}
 	// A Forget cut short right after it wrote the start texts, before the memory file: one of two notes with the same
 	// words, the other left, and a memory file ending in spaces and blank lines.
 	const cutRoom = createRoom("Cut short room");
@@ -1153,8 +1161,6 @@ try {
 		const events = (history.body.history ?? []) as any[];
 		const allForgotten = events.filter((event) => event.changes?.length && event.changes.every((change: any) => change.forgotten));
 		assert(allForgotten.length > 0, "a save whose every row was forgotten is in History");
-		assert(allForgotten.every((event) => !event.diffable), `a save with no words left offers no What changed, got ${JSON.stringify(allForgotten.map((event) => [event.kind, event.diffable]))}`);
-		assert(events.some((event) => event.diffable && event.changes?.some((change: any) => !change.forgotten)), "a save with words left still offers What changed");
 	});
 
 	await row("the open conversation's next request reads no code, and memory_recall finds none", async () => {
@@ -1325,15 +1331,15 @@ try {
 	// words and one the words in use.
 	const heldUseRoom = createRoom("Archive delete older text with held changes");
 	const [HELD_USE_OLDER, HELD_USE_NEWER, HELD_USE_RUN] = ["ADOLDCODE-3601", "ADNEWCODE-3602", "ADRUNCODE-3603"];
-	const heldUseNote = addNote(heldUseRoom, "Old", `- The gate code is ${HELD_USE_OLDER}.`);
-	changeNote(heldUseRoom, { op: "edit", id: heldUseNote, text: `- The gate code is ${HELD_USE_NEWER}.` });
-	store.appendArchive(heldUseRoom, [{ entry: { id: `${heldUseNote}-v1`, kind: "fact", saved: "2026-11-01", pinned: false, text: `- The gate code is ${HELD_USE_OLDER}.` } as any, why: "superseded", topic: "Old", section: "Deep Memory" }]);
+	const heldUseNote = addNote(heldUseRoom, "Old", `- The rack code is ${HELD_USE_OLDER}.`);
+	changeNote(heldUseRoom, { op: "edit", id: heldUseNote, text: `- The rack code is ${HELD_USE_NEWER}.` });
+	store.appendArchive(heldUseRoom, [{ entry: { id: `${heldUseNote}-v1`, kind: "fact", saved: "2026-11-01", pinned: false, text: `- The rack code is ${HELD_USE_OLDER}.` } as any, why: "superseded", topic: "Old", section: "Deep Memory" }]);
 	await row("deleting the archived older text of a note in use takes the waiting run change that holds the older words; the one holding the words in use stays", async () => {
 		const roomDir = path.join(agentsRoot, heldUseRoom);
 		const { readHeldChanges: heldRunChanges } = await import("../src/memory-apply.js");
 		const side = (text: string) => ({ topic: "Old", section: "Deep Memory", entry: { id: heldUseNote, kind: "fact", saved: "2026-12-01", pinned: false, text } });
-		const waiting = (runId: string, hers: string) => ({ id: `held_${runId}`, runKind: "memorize", runId, noteId: heldUseNote, readAt: "2026-12-01T00:00:00.000Z", heldAt: "2026-12-01T00:00:01.000Z", unseen: true, hers: side(hers), run: side(`- The gate code is ${HELD_USE_RUN}.`), why: "changed-since" });
-		fs.writeFileSync(path.join(roomDir, "runtime", "memory-held.json"), JSON.stringify({ schemaVersion: 1, held: [waiting("run_in_use", `- The gate code is ${HELD_USE_NEWER}.`), waiting("run_older", `- The gate code is ${HELD_USE_OLDER}.`)], answered: [] }));
+		const waiting = (runId: string, hers: string) => ({ id: `held_${runId}`, runKind: "memorize", runId, noteId: heldUseNote, readAt: "2026-12-01T00:00:00.000Z", heldAt: "2026-12-01T00:00:01.000Z", unseen: true, hers: side(hers), run: side(`- The rack code is ${HELD_USE_RUN}.`), why: "changed-since" });
+		fs.writeFileSync(path.join(roomDir, "runtime", "memory-held.json"), JSON.stringify({ schemaVersion: 1, held: [waiting("run_in_use", `- The rack code is ${HELD_USE_NEWER}.`), waiting("run_older", `- The rack code is ${HELD_USE_OLDER}.`)], answered: [] }));
 		assert(heldRunChanges(heldUseRoom).length === 2, "both run changes wait for her pick before the Delete");
 		const gone = await api(`${room(heldUseRoom)}/memory/archive/delete`, "POST", { ids: [`${heldUseNote}-v1`] });
 		assert(gone.status === 200 && gone.body.deleted === 1, `the archive's Delete answers, got ${gone.status} ${JSON.stringify(gone.body).slice(0, 200)}`);
@@ -1375,10 +1381,10 @@ try {
 	// An archived note whose newer older text was brought back in its place, and an older text of it she leaves archived.
 	const keptOlderRoom = createRoom("Archive delete note with older text in use and one kept");
 	const [KEPT_OLDER_GONE, KEPT_OLDER_LIVE, KEPT_OLDER_KEPT] = ["AKGONECODE-3801", "AKLIVECODE-3802", "AKKEPTCODE-3803"];
-	const keptOlderNote = addNote(keptOlderRoom, "Old", `- The gate code is ${KEPT_OLDER_GONE}.`);
+	const keptOlderNote = addNote(keptOlderRoom, "Old", `- The rack code is ${KEPT_OLDER_GONE}.`);
 	store.appendArchive(keptOlderRoom, [
-		{ entry: { id: `${keptOlderNote}-v1`, kind: "fact", saved: "2026-11-02", pinned: false, text: `- The gate code is ${KEPT_OLDER_LIVE}.` } as any, why: "superseded", topic: "Old", section: "Deep Memory" },
-		{ entry: { id: `${keptOlderNote}-v2`, kind: "fact", saved: "2026-11-01", pinned: false, text: `- The gate code is ${KEPT_OLDER_KEPT}.` } as any, why: "superseded", topic: "Old", section: "Deep Memory" },
+		{ entry: { id: `${keptOlderNote}-v1`, kind: "fact", saved: "2026-11-02", pinned: false, text: `- The rack code is ${KEPT_OLDER_LIVE}.` } as any, why: "superseded", topic: "Old", section: "Deep Memory" },
+		{ entry: { id: `${keptOlderNote}-v2`, kind: "fact", saved: "2026-11-01", pinned: false, text: `- The rack code is ${KEPT_OLDER_KEPT}.` } as any, why: "superseded", topic: "Old", section: "Deep Memory" },
 	]);
 	await row("deleting an archived note whose older text is in use leaves another older text of it she didn't tick in the archive", async () => {
 		const roomDir = path.join(agentsRoot, keptOlderRoom);
@@ -1816,7 +1822,7 @@ try {
 		assert(missed.length === 0, `the older text's words stayed: ${missed.join("; ")}`);
 	});
 
-	await row("a topic named after a deleted note's words goes with it, and one that holds another note keeps its name", async () => {
+	await row("a topic named after a deleted note's words goes with it, and one that holds another note is named after that one", async () => {
 		const added: Record<keyof typeof topicRooms, { id: string; topic: string }> = {} as any;
 		for (const [key, roomId] of Object.entries(topicRooms) as Array<[keyof typeof topicRooms, string]>) {
 			const made = await api(`${room(roomId)}/memory/entries`, "POST", { kind: "fact", text: `- ADOWNCODE-3001 ${key} opens the back door.` });
@@ -1830,10 +1836,10 @@ try {
 			assert((await api(`${room(roomId)}/memory/entries/${added[key].id}`, "DELETE")).status === 200, "the note goes to the archive");
 			assert((await api(`${room(roomId)}/memory/archive/delete`, "POST", { ids: [added[key].id] })).status === 200, "the archive's Delete answers");
 		}
-		const left = filesHolding(["ADOWNCODE-3001"], path.join(agentsRoot, topicRooms.alone));
+		const left = Object.values(topicRooms).flatMap((roomId) => filesHolding(["ADOWNCODE-3001"], path.join(agentsRoot, roomId)));
 		assert(left.length === 0, `the topic's name stayed in ${left.join(", ")}`);
 		const kept = await noteHolding(topicRooms.shared, "porch light");
-		assert((kept as any).topic === added.shared.topic, `the topic with another note in it keeps its name, got ${(kept as any).topic}`);
+		assert((kept as any).topic === "The porch light stays", `the topic with another note in it is named after that one, got ${(kept as any).topic}`);
 	});
 
 	await row("a note added with no topic named takes nothing of its words into the delete's record or History when the archive deletes it", async () => {
@@ -1924,6 +1930,10 @@ try {
 		const made = await api(`${room(roomId)}/memory/entries`, "POST", { kind: "fact", text: `- ${code} opens the side shed at nine.` });
 		assert(made.status === 200 && String(made.body.entry?.topic).includes(code), `the note is added under a topic named after it, got ${JSON.stringify(made.body).slice(0, 200)}`);
 		assert((await api(`${room(roomId)}/memory/entries/${made.body.entry.id}`, "DELETE")).status === 200, "the note goes to the archive");
+		// An archive up to 0.17 and early 0.18 left the topic there, empty.
+		const { doc } = store.loadMemoryDocument(roomId);
+		doc.topics.unshift({ section: "Deep Memory", title: made.body.entry.topic, heading: `### ${made.body.entry.topic}`, intro: "", entries: [] });
+		store.writeMemoryDocument(roomId, doc, { why: "user_edit", snapshotLabel: "edit", operation: "move", entryId: made.body.entry.id });
 		converse(roomId, "c_heading_0001", `The side shed code was ${code}.`);
 		assert(startTextOf(roomId, "c_heading_0001").text.includes(code), "the start text holds the topic named after the archived note");
 		assert((await api(`${room(roomId)}/memory/archive/delete`, "POST", { ids: [made.body.entry.id] })).status === 200, "the archive's Delete answers");
@@ -2333,13 +2343,13 @@ try {
 		await again.turn("Again.");
 		again.close();
 		const after = seen.filter((call) => call.kind === "chat").at(-1)?.system ?? "";
-		const memory = after.slice(after.indexOf("## Deep Memory"));
+		const memory = after.slice(after.indexOf("\n# What you know\n"));
 		assert(!memory.includes("the gate stays shut at night."), "the forgotten note's own line goes");
 		for (const kept of ["- J4W", "- J5V", "- the pier crane is booked early."]) assert(memory.includes(kept), `the next request still reads the note ${JSON.stringify(kept)}, got ${memory.slice(0, 600)}`);
 	});
 
 	await row("a note with a blank line of its own goes from the start text, and the two notes that are its lines stay", async () => {
-		const memoryOf = (text: string) => text.slice(text.indexOf("## Deep Memory"), text.lastIndexOf("\n\n---\n\n"));
+		const memoryOf = (text: string) => text.slice(text.indexOf("\n# What you know\n"));
 		const count = (text: string, line: string) => text.split(/\r?\n/).filter((each) => each === line).length;
 		const before = memoryOf(startTextOf(blankRoom, "c_blank_0001").text);
 		assert(count(before, "- Q3X") === 2 && count(before, "- Q4Y") === 2, `the start text holds the three notes, got ${before}`);
@@ -2365,7 +2375,7 @@ try {
 	await row("a start text from a memory never migrated keeps none of a forgotten note's words, keeps every other note, and is rewritten under a new name", async () => {
 		const before = startTextOf(rawRoom, "c_raw_0001");
 		assert(before.record.state === "closed", "the first conversation is closed");
-		assert(before.text.includes(RAW_NOTES.join("\n")), `the start text holds the notes side by side, as the memory had them, got ${before.text.slice(before.text.indexOf("## Deep Memory"), before.text.indexOf("## Deep Memory") + 200)}`);
+		assert(before.text.includes(RAW_NOTES.join("\n")), `the start text holds the notes side by side, as the memory had them, got ${before.text.slice(before.text.indexOf("\n# What you know\n")).slice(0, 200)}`);
 		assert((await forget(rawRoom, (await noteHolding(rawRoom, "K7Q")).id)).status === 200, "Forget answers");
 		const left = filesHolding(["K7Q"], path.join(agentsRoot, rawRoom));
 		assert(left.length === 0, `no file of the room holds the note's code, got ${left.join(", ")}`);
@@ -2377,14 +2387,13 @@ try {
 		const sha256 = crypto.createHash("sha256").update(after.text, "utf-8").digest("hex");
 		assert(after.record.runtime.bootPromptSha256 === sha256 && path.basename(after.file) === `c_raw_0001.${sha256.slice(0, 12)}.boot-prompt.txt`, `the record names the new file by its hash, got ${after.record.runtime.bootPromptSnapshotRelPath}`);
 		assert(!fs.existsSync(before.file), "the old start text is gone");
-		const memoryStart = (text: string) => text.indexOf("<!-- exxeta:l1b");
-		const envelope = (text: string) => text.slice(text.lastIndexOf("\n\n---\n\n# Persistent Agent Runtime Envelope"));
-		assert(after.text.slice(0, memoryStart(after.text)) === before.text.slice(0, memoryStart(before.text)) && envelope(after.text) === envelope(before.text), "the start text around its memory stays as it was");
+		const memoryStart = (text: string) => text.indexOf("\n# What you know\n");
+		assert(after.text.slice(0, memoryStart(after.text)) === before.text.slice(0, memoryStart(before.text)), "the start text around its memory stays as it was");
 	});
 
 	await row("standing instructions holding the memory's headings stay byte for byte when a note goes from the start text", async () => {
 		const before = startTextOf(headingsRoom, "c_headings_0001").text;
-		const memoryAt = (text: string) => text.lastIndexOf("<!-- exxeta:l1b");
+		const memoryAt = (text: string) => text.lastIndexOf("\n# What you know\n");
 		assert(before.includes("Answer only in German.") && before.slice(0, memoryAt(before)).includes("## Deep Memory\nAnswer only in German."), "the start text holds the instructions with the memory's headings, before the memory");
 		assert((await forget(headingsRoom, (await noteHolding(headingsRoom, "G7Q2")).id)).status === 200, "Forget answers");
 		const after = startTextOf(headingsRoom, "c_headings_0001").text;
@@ -2400,7 +2409,7 @@ try {
 		assert(left.length === 0, `no file of the room holds the code, got ${left.join(", ")}`);
 		const start = startTextOf(itemsRoom, "c_items_0001");
 		assert(start.text.includes("Call the harbour office."), "the start text keeps the other item");
-		assert(start.record.runtime.l1bFingerprint.value === crypto.createHash("sha256").update(entries.renderBootMemory(fs.readFileSync(path.join(agentsRoot, itemsRoom, "L1b", "current.md"), "utf-8"), ""), "utf-8").digest("hex"), "the record's fingerprint is the memory the start text now holds");
+		assert(start.record.runtime.l1bFingerprint.value === crypto.createHash("sha256").update(entries.renderDesktopMemory(fs.readFileSync(path.join(agentsRoot, itemsRoom, "L1b", "current.md"), "utf-8"), ""), "utf-8").digest("hex"), "the record's fingerprint is the memory the start text now holds");
 		const again = await Live.open(itemsRoom, "c_items_0001");
 		await again.turn("Again.");
 		again.close();

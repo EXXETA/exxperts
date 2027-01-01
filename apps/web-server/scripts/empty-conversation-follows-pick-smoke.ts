@@ -1,6 +1,6 @@
 // An empty conversation follows the room's conversation pick until its
 // first message. A conversation bound on model A, with nothing said in it,
-// gets a new pick B in Room settings, Model (PUT /models); the next message
+// gets a new pick B in Room settings, General (PUT /models); the next message
 // rebinds it on B before the turn, the socket hears model_switched without a
 // line, and the conversation's lock is B. A conversation that already has a
 // turn keeps its lock when the pick moves again. The room's status says
@@ -12,14 +12,15 @@
 // sends its next message only to the new address, with the new key.
 // With that gateway removed, the next message is refused and kept for its sender.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -165,10 +166,7 @@ try {
 		createRuntime: ({ model }) => agents.createPersistentAgentPiSessionJsonlThreadRuntime({ agentId, threadId: conversationId, model, cwd: threadCwd }),
 	});
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

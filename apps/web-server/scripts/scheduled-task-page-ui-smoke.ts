@@ -1,17 +1,18 @@
 // A room's scheduled tasks as a person at the page meets them, against a real
 // server and a real scheduled run:
 //
-// - Escape in a new task with nothing written ends it, and settings stay open;
-//   with words in it the first Escape keeps them and says they aren't saved,
-//   more words take that line away, and a second Escape in a row, or Cancel,
-//   leaves; words an Escape kept can still be saved; an Escape in the task's
-//   window leaves the room's name being changed behind it as it was, and a
-//   phone's list of pages closes settings;
+// - Escape in a new task with nothing written ends it, and the Scheduled page
+//   stays; with words in it the first Escape keeps them and says they aren't
+//   saved, more words take that line away, and a second Escape in a row, or
+//   Cancel, leaves; words an Escape kept can still be saved; an Escape in the
+//   task's window leaves a question asked on the page behind it as it was; on a
+//   phone, Escape goes from a page of a room's settings back to their list,
+//   and closes them from there;
 // - a task's switch turns it off and on again, each saved, and opening the task
 //   and leaving its window with Cancel leaves it on;
 // - a task that finishes in a room she isn't in puts Answer ready on that
-//   room's row, with no reload and nothing clicked: while she stays on Rooms
-//   after saving that room's first task there, and from inside another room; a
+//   room's row, with no reload and nothing clicked: on All rooms after that
+//   room's first task was saved on Scheduled, and from inside another room; a
 //   room with no finished task has no mark;
 // - on the Scheduled page, in a list of three, each row opens its own task, and
 //   its switch, its menu and its room's name do what they say, by mouse, by
@@ -30,12 +31,11 @@
 //   makes it once, there, and a refusal there makes it in no other room.
 import fs from "node:fs";
 import path from "node:path";
-import { chromium, type Browser, type Page, type Request } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { ANSWER_READY_MARK } from "../../web-ui/src/turn-running-words.js";
 import { agentsRoot, assert, baseUrl, MODEL, openRoom, requestJson, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
-import { keepARoute } from "./smoke-keep-route.js";
 import { TASK_CHANGED_MEANWHILE_LINE, TASK_CREATED_THEN_GONE_LINE, TASK_IN_BOTH_ROOMS_LINE, TASK_IN_BOTH_ROOMS_ON_LINE, TASK_MAYBE_NOT_SAVED_LINE, TASK_MOVED_MAYBE_OFF_LINE, TASK_STILL_HERE_COPY_GONE_LINE, TASK_TOO_LATE_TO_RETRY_LINE } from "../../web-ui/src/components/scheduled-tasks.js";
 
 {
@@ -52,38 +52,43 @@ const LATER_ROOM = "Later Room";
 const IDLE_ROOM = "Idle Room";
 const NAME = "Morning brief";
 const PROMPT = "Summarise what changed since yesterday.";
-// How long no move may start after a key that must start none: twice a move held back half a second, which a single look
-// right after the key misses and this catches on a loaded computer too.
-const MOVE_QUIET_MS = 1000;
 
 const cardOf = (page: Page, room: string) => page.locator(".persistent-agent-card").filter({ has: page.getByRole("heading", { name: room, exact: true }) });
-const marksOf = (page: Page, room: string) => page.locator("a.rooms-sidebar-row").filter({ hasText: room }).locator(".rooms-sidebar-mark");
+// By its words: the same line also names a task that is due later today.
+const marksOf = (page: Page, room: string) => page.locator("a.rooms-sidebar-row").filter({ hasText: room }).locator(`.rooms-sidebar-line[data-words="${ANSWER_READY_MARK}"]`);
+
+/** The Scheduled page, where every room's tasks are made and edited. */
+async function openScheduledPage(page: Page): Promise<void> {
+	await page.evaluate(() => { location.hash = "#/scheduled"; });
+	await newTask(page).waitFor();
+}
+const newTask = (page: Page) => page.locator(".sched-page").getByRole("button", { name: "New task", exact: true });
+const pageStays = async (page: Page) => new URL(page.url()).hash === "#/scheduled" && await page.locator(".sched-page").isVisible();
 
 async function checkEscape(page: Page, roomId: string): Promise<void> {
-	await openRoomSettings(cardOf(page, TASK_ROOM));
-	const settings = page.locator(".settings-dialog");
-	await settings.locator(".settings-dialog-nav-item").filter({ hasText: /^Scheduled$/ }).click();
+	await openScheduledPage(page);
 	const form = taskWindow(page);
 	const name = form.getByLabel("Name", { exact: true });
 	const prompt = form.locator("textarea");
 	const unsaved = form.getByRole("status");
 	const start = async () => {
-		await settings.getByRole("button", { name: "New task" }).click();
-		await name.waitFor();
+		await newTask(page).click();
+		await prompt.waitFor();
 	};
 	const left = async (how: string) => {
 		await form.waitFor({ state: "detached", timeout: 5_000 });
-		assert(await settings.isVisible(), `${how}: settings stay open`);
+		assert(await pageStays(page), `${how}: the Scheduled page stays`);
 	};
 	const kept = async (how: string, words: string) => {
 		await unsaved.waitFor({ timeout: 5_000 }).catch(() => undefined);
-		assert(await settings.isVisible() && await form.isVisible(), `${how}: the task and settings stay open`);
+		assert(await pageStays(page) && await form.isVisible(), `${how}: the task stays open, on the Scheduled page`);
 		assert(await prompt.inputValue() === words, `${how}: the words are kept, got ${JSON.stringify(await prompt.inputValue())}`);
 		assert(await unsaved.isVisible(), `${how}: a line says they aren't saved`);
 	};
 
 	await start();
-	assert(await form.getByRole("button", { name: /^Room:/ }).count() === 0, "in a room's settings there is no room to choose");
+	const room = form.getByRole("button", { name: /^Room:/ });
+	assert(await room.getAttribute("aria-label") === "Room: not chosen", "with several rooms, a new task has its room to choose");
 	await prompt.fill(PROMPT);
 	await prompt.press("Escape");
 	await kept("Escape with words in it", PROMPT);
@@ -96,27 +101,8 @@ async function checkEscape(page: Page, roomId: string): Promise<void> {
 	await left("a second Escape in a row");
 
 	await start();
-	await name.press("Escape");
+	await prompt.press("Escape");
 	await left("Escape with nothing written");
-
-	const rename = settings.getByRole("button", { name: "Rename room" });
-	// The name is on General: the renaming is begun there, and found as it was there after the task's window.
-	const go = (label: string) => settings.locator(".settings-dialog-nav-item").filter({ hasText: new RegExp(`^${label}$`) }).click();
-	await go("General");
-	await rename.click();
-	await settings.getByLabel("Room name").fill("Another name");
-	await go("Scheduled");
-	await start();
-	await prompt.fill(PROMPT);
-	await prompt.press("Escape");
-	await kept("Escape over a renaming", PROMPT);
-	await prompt.press("Escape");
-	await left("a second Escape over a renaming");
-	await go("General");
-	assert(await settings.getByLabel("Room name").inputValue() === "Another name", "Escape in the task's window leaves the room's new name as it was");
-	await settings.getByLabel("Room name").press("Escape");
-	await rename.waitFor({ timeout: 5_000 }).catch(() => { throw new Error("Escape in the room's name ends the renaming"); });
-	await go("Scheduled");
 
 	await start();
 	await prompt.fill(PROMPT);
@@ -124,17 +110,20 @@ async function checkEscape(page: Page, roomId: string): Promise<void> {
 	await left("Cancel");
 
 	await start();
+	await openMore(form);
 	await name.fill(NAME);
+	await room.click();
+	await page.getByRole("menuitemradio", { name: TASK_ROOM, exact: true }).click();
 	await prompt.fill(PROMPT);
 	await prompt.press("Escape");
 	await kept("Escape before saving", PROMPT);
 	await form.getByRole("button", { name: "Create" }).click();
 	await left("Create");
-	await settings.getByText(NAME, { exact: true }).first().waitFor();
-	console.log("  ok  Escape keeps a new task's words once, a second one or Cancel leaves, and settings stay open");
+	const task = rowOf(page, NAME);
+	await task.waitFor();
+	console.log("  ok  Escape keeps a new task's words once, a second one or Cancel leaves, and the Scheduled page stays");
 
 	// The task's switch saves each press; its window, opened and left with Cancel, changes nothing.
-	const task = settings.locator(".settings-row").filter({ hasText: NAME });
 	const enabled = task.getByRole("switch", { name: NAME, exact: true });
 	const stored = async () => ((await requestJson(`/api/persistent-agents/${roomId}/schedules`)).body.jobs as Array<{ name: string; enabled: boolean }>).find((job) => job.name === NAME)?.enabled;
 	assert(await enabled.isChecked() && await stored() === true, "a new task is on, and its switch says so");
@@ -142,26 +131,42 @@ async function checkEscape(page: Page, roomId: string): Promise<void> {
 		await enabled.click();
 		await waitUntil(async () => await stored() === on && await enabled.isChecked() === on && await enabled.isEnabled(), `the switch turns the task ${on ? "on" : "off"} and it stays saved`);
 	}
-	await task.locator(".room-task-open").click();
+	await task.getByRole("button", { name: NAME, exact: true }).click();
 	await form.waitFor();
 	await form.getByRole("button", { name: "Cancel", exact: true }).click();
 	await left("Cancel in a task's window");
 	assert(await enabled.isChecked() && await stored() === true, "Cancel leaves the task on");
-	await settings.locator(".settings-dialog-close").first().click();
-	await settings.waitFor({ state: "detached" });
 	console.log("  ok  a task's switch turns it off and on again, each saved, and Cancel in its window leaves it on");
+
+	// Escape is for the window on top: a question asked on the page behind it waits, and takes the next one.
+	const question = task.getByRole("group", { name: "Delete this task?" });
+	await task.hover();
+	await task.getByRole("button", { name: "Delete", exact: true }).click();
+	await question.waitFor();
+	await start();
+	await prompt.fill(PROMPT);
+	await prompt.press("Escape");
+	await kept("Escape over a question", PROMPT);
+	await prompt.press("Escape");
+	await left("a second Escape over a question");
+	assert(await question.isVisible(), "Escape in the task's window leaves the question behind it as it was");
+	await page.keyboard.press("Escape");
+	await question.waitFor({ state: "detached", timeout: 5_000 }).catch(() => { throw new Error("Escape on the page ends the question"); });
+	assert(await stored() === true, "and the task is kept");
+	console.log("  ok  Escape in a new task's window leaves a question on the page behind it, and the next Escape ends that");
 }
 
-/** On a phone, Escape is for what shows: the task's window, then the list of pages. */
+/** On a phone, Escape is for what shows: the task's window; in a room's settings, the page, then the list of pages. */
 async function checkPhoneList(page: Page): Promise<void> {
-	await openRoomSettings(cardOf(page, TASK_ROOM));
-	const settings = page.locator(".settings-dialog");
-	await settings.locator(".settings-dialog-nav-item").filter({ hasText: /^Scheduled$/ }).click();
-	await settings.getByRole("button", { name: "New task" }).click();
+	await openScheduledPage(page);
+	await newTask(page).click();
 	await taskWindow(page).waitFor();
 	await page.keyboard.press("Escape");
 	await taskWindow(page).waitFor({ state: "detached", timeout: 5_000 });
-	assert(await settings.isVisible(), "Escape in a phone's task window leaves settings open");
+	assert(await pageStays(page), "Escape in a phone's task window leaves the Scheduled page open");
+	await openRoomSettings(cardOf(page, TASK_ROOM));
+	const settings = page.locator(".settings-dialog");
+	await settings.locator(".settings-dialog-nav-item").filter({ hasText: /^Skills$/ }).click();
 	await settings.locator(".settings-dialog-back").click();
 	await page.keyboard.press("Escape");
 	await settings.waitFor({ state: "detached", timeout: 5_000 }).catch(() => { throw new Error("Escape on a phone's list of pages closes settings"); });
@@ -175,7 +180,7 @@ async function checkPhoneList(page: Page): Promise<void> {
 	const roomName = settings.getByLabel("Room name");
 	await roomName.fill("Another name");
 	await back.click();
-	await nav.filter({ hasText: /^Scheduled$/ }).click();
+	await nav.filter({ hasText: /^Skills$/ }).click();
 	await roomName.waitFor({ state: "hidden" });
 	await page.keyboard.press("Escape");
 	await nav.filter({ hasText: /^General$/ }).waitFor({ timeout: 5_000 }).catch(() => { throw new Error("Escape on a phone's page goes back to the list"); });
@@ -191,14 +196,13 @@ async function checkPhoneList(page: Page): Promise<void> {
  */
 async function checkPhoneKeyboard(page: Page): Promise<void> {
 	const lift = (px: number) => page.evaluate((value) => document.documentElement.style.setProperty("--phone-keyboard-lift", `${value}px`), px);
-	// Settings may still be open from the check before, on the page it showed last: back to the list of pages first.
-	const settings = page.locator(".settings-dialog");
-	if (!await settings.isVisible()) await openRoomSettings(cardOf(page, TASK_ROOM));
-	if (await settings.locator(".settings-dialog-back").isVisible()) await settings.locator(".settings-dialog-back").click();
-	await settings.locator(".settings-dialog-nav-item").filter({ hasText: /^Scheduled$/ }).click();
-	await settings.getByRole("button", { name: "New task" }).click();
+	// Loaded anew: a room's settings may still be open from the check before.
+	await openAppHome(page, baseUrl);
+	await openScheduledPage(page);
+	await newTask(page).click();
 	const form = taskWindow(page);
 	await form.waitFor();
+	await openMore(form);
 	await form.getByLabel("Name", { exact: true }).focus();
 	await lift(300);
 	const box = form.locator(".sched-box");
@@ -224,7 +228,9 @@ async function checkPhoneKeyboard(page: Page): Promise<void> {
 	console.log("  ok  on a phone with the keyboard open, a task's Instructions stay in place and take what is typed, and a room's message box still rides up");
 }
 
-const taskWindow = (page: Page) => page.getByRole("dialog", { name: /scheduled task$/ });
+const taskWindow = (page: Page) => page.getByRole("dialog", { name: /^(New|Edit) task$/ });
+/** A new task's name and its two switches are folded: most never need them. */
+const openMore = (form: ReturnType<typeof taskWindow>) => form.getByRole("button", { name: "More", exact: true }).click();
 const rowOf = (page: Page, task: string) => page.locator(".task-row").filter({ has: page.getByRole("button", { name: task, exact: true }) });
 
 /** The Scheduled page with a task in each of three rooms. `act` is how the person presses: a click, or a tap. */
@@ -235,7 +241,7 @@ async function checkRows(page: Page, rooms: ReadonlyArray<{ room: string; id: st
 	};
 	const stored = async (id: string) => (await requestJson(`/api/persistent-agents/${id}/schedules`)).body.jobs[0];
 	await openScheduled();
-	for (const { room, id, task } of rooms) {
+	for (const { id, task } of rooms) {
 		const row = rowOf(page, task);
 		// Anywhere on the row that isn't something else: its time.
 		const when = (await row.locator(".task-when").boundingBox())!;
@@ -249,19 +255,24 @@ async function checkRows(page: Page, rooms: ReadonlyArray<{ room: string; id: st
 		const onOff = row.getByRole("switch");
 		await onOff[act]();
 		await waitUntil(async () => (await stored(id)).enabled === false, `the switch of ${task} turns it off`);
-		await waitUntil(async () => await page.locator(".week-run").filter({ hasText: task }).count() === 0, `${task}, switched off, leaves the week`);
+		await waitUntil(async () => await row.getByText(/^(Today|Tomorrow)/).count() === 0, `${task}, switched off, says no day`);
 		await page.waitForFunction((name) => !document.querySelector<HTMLInputElement>(`[role="switch"][aria-label="${name}"]`)!.disabled, task);
 		await onOff[act]();
 		await waitUntil(async () => (await stored(id)).enabled === true, `the switch of ${task} turns it on`);
-		await waitUntil(async () => await page.locator(".week-run").filter({ hasText: task }).count() > 0, `${task}, switched on, is in the week`);
+		await page.locator(".task-row.is-quiet").filter({ hasText: task }).waitFor({ state: "detached" });
 		assert(await taskWindow(page).count() === 0, "a switch opens no task");
 
-		await row.getByRole("button", { name: "More", exact: true })[act]();
-		await page.getByRole("menuitem", { name: "Delete" })[act]();
+		// With a mouse the marks stand on the row, by touch they are the lines of its menu.
+		const does = async (what: string) => {
+			if (act === "click") { await row.hover(); return row.getByRole("button", { name: what, exact: true }).click(); }
+			await row.getByRole("button", { name: "More", exact: true }).tap();
+			await page.getByRole("menuitem", { name: what }).tap();
+		};
+		await does("Delete");
 		await row.getByRole("button", { name: "Keep" })[act]();
 		assert((await stored(id)).name === task, `${task} is kept`);
 
-		await row.getByRole("button", { name: room, exact: true })[act]();
+		await does("Open room");
 		await page.waitForURL((url) => url.hash === `#/room/${id}`);
 		await openScheduled();
 	}
@@ -277,17 +288,54 @@ async function checkRowKeys(page: Page, { id, task }: { id: string; task: string
 	await page.keyboard.press("Escape");
 	await taskWindow(page).waitFor({ state: "detached" });
 	assert(await opener.evaluate((one) => one === document.activeElement), "a closed task gives the focus back to its row");
-	await row.getByRole("button", { name: "More", exact: true }).focus();
+	await page.mouse.move(0, 0);
+	assert(await row.getByRole("button", { name: `Run now: “${task}”` }).evaluate((one) => getComputedStyle(one.closest(".list-row-control")!).opacity === "1" && one.getClientRects().length > 0), "Run now stands in the row without being pointed at");
+	for (const mark of ["Open room", "Delete"]) {
+		await page.keyboard.press("Tab");
+		assert(await row.getByRole("button", { name: mark, exact: true }).evaluate((one) => one === document.activeElement), `Tab comes to ${mark}`);
+	}
 	await page.keyboard.press("Enter");
-	await page.getByRole("menuitem", { name: "Edit" }).waitFor();
-	await page.keyboard.press("Escape");
-	await page.getByRole("menuitem", { name: "Edit" }).waitFor({ state: "detached" });
-	await page.keyboard.press("Enter");
-	await page.getByRole("menuitem", { name: "Delete" }).click();
-	await row.getByRole("button", { name: "Delete", exact: true }).click();
+	await row.getByRole("group").getByRole("button", { name: "Delete", exact: true }).click();
 	await row.waitFor({ state: "detached" });
 	assert((await requestJson(`/api/persistent-agents/${id}/schedules`)).body.jobs.length === 0, `${task} is deleted`);
-	console.log("  ok  a row's task and menu open by keyboard, and Delete deletes after it has asked");
+	console.log("  ok  a row's task opens and its marks are reached by keyboard, and Delete deletes after it has asked");
+}
+
+/** A new task and a new room are made in the same window, and its When row says times and choices whole. */
+async function checkOneWindow(page: Page): Promise<void> {
+	const lookOf = (selector: string) => page.locator(selector).last().evaluate((box) => {
+		const css = getComputedStyle, field = box.querySelector("input.sched-input")!, title = box.querySelector("h2")!;
+		return { width: (box as HTMLElement).offsetWidth, title: css(title).font, field: [css(field).height, css(field).backgroundColor, css(field).borderRadius, css(field).fontSize], behind: css(box.closest(".room-settings-overlay")!).backgroundColor };
+	});
+	await page.goto(`${baseUrl}/#/scheduled`);
+	await page.getByRole("button", { name: "New task", exact: true }).click();
+	const form = taskWindow(page), time = form.getByLabel("Time", { exact: true });
+	await form.waitFor();
+	for (const width of [1440, 360]) {
+		await page.setViewportSize({ width, height: 900 });
+		for (const often of ["Every weekday", "Every week"]) {
+			await form.getByRole("button", { name: /^How often/ }).click();
+			await page.getByRole("menuitemradio", { name: often, exact: true }).click();
+			assert(await form.locator(".sched-pick > span").filter({ hasText: often }).evaluate((words) => words.scrollWidth <= words.clientWidth), `“${often}” shows whole at ${width}`);
+		}
+	}
+	await page.setViewportSize({ width: 1440, height: 900 });
+	assert(await time.getAttribute("type") === "text" && /^\d\d:\d\d$/.test(await time.inputValue()), "the time is written as the app writes it, whatever the computer's language");
+	await openMore(form);
+	await time.fill("9pm");
+	await form.getByLabel("Name", { exact: true }).focus();
+	assert(await time.inputValue() === "21:00", `a time typed another way is read, got ${await time.inputValue()}`);
+	await time.fill("25:00");
+	await form.getByLabel("Name", { exact: true }).focus();
+	assert(await time.getAttribute("aria-invalid") === "true", "a time that is none is marked");
+	const task = await lookOf(".sched-dialog");
+	await page.reload();
+	await page.getByRole("button", { name: "New room" }).first().click();
+	await page.locator(".create-room-modal").waitFor();
+	const room = await lookOf(".create-room-modal");
+	assert(JSON.stringify(task) === JSON.stringify(room), `a new task and a new room have one window: ${JSON.stringify(task)} and ${JSON.stringify(room)}`);
+	await page.keyboard.press("Escape");
+	console.log("  ok  a new task and a new room are made in one window; its choices and its time show whole");
 }
 
 /** What the task's window writes, against what is stored and what else changed it. */
@@ -365,7 +413,17 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 	// One-time, and three ways to be at rest: she switched it off, it ran, or its time went by while its room was archived.
 	await part("a one-time task she switched off, given a new time, stays off", async () => {
 		await once("Switched off", "+2d", false);
-		await retime(await open("Switched off"));
+		await page.goto(`${baseUrl}/#/scheduled`);
+		await page.reload();
+		await page.locator(".sched-fold").click();
+		const inComing = (name: string) => page.getByRole("region", { name: "Coming up" }).getByRole("button", { name, exact: true }).count();
+		assert(await rowOf(page, "Switched off").getByRole("switch").count() === 1 && await inComing("Switched off") === 0, "a one-time task that is off stands under those that are over or off, with its switch, and not under Coming up");
+		await rowOf(page, "Switched off").getByRole("switch").click();
+		await waitUntil(async () => await inComing("Switched off") === 1, "switched on again it is coming up");
+		await rowOf(page, "Switched off").getByRole("switch").click();
+		await waitUntil(async () => !(await jobOf(ids[IDLE_ROOM]!, "Switched off")).enabled, "switched off here, it is off");
+		assert(await inComing("Switched off") === 1, "and keeps its place while the page is open, so the press can be taken back");
+		await retime(await open("Switched off", true));
 		const stored = await jobOf(ids[IDLE_ROOM]!, "Switched off");
 		assert(stored.enabled === false && stored.nextRunAt.startsWith(tomorrow), `a one-time task she switched off has its new time and stays off, got ${stored.enabled} at ${stored.nextRunAt}`);
 	});
@@ -456,7 +514,7 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 		assert((await jobOf(ids[to]!, "Task number 3")) !== undefined, "a move that can't be told keeps the moved task");
 		// Nor by keyboard: another copy would be one more task that runs.
 		const another = page.waitForRequest((request) => request.method() === "POST" && /\/schedules$/.test(request.url()), { timeout: 3_000 }).then(() => true, () => false);
-		await form.locator("textarea").press("Control+Enter");
+		await form.locator("textarea").press("ControlOrMeta+Enter");
 		assert(!await another, "and Ctrl+Enter saves no other copy");
 		assert((await jobsOf(ids[to]!)).filter((job) => job.name === "Task number 3").length === 1, "the room it went to has one copy");
 		await page.unrouteAll();
@@ -657,8 +715,11 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 		const form = taskWindow(on);
 		await form.getByRole("button", { name: /^Room:/ }).click();
 		await on.getByRole("menuitemradio", { name: IDLE_ROOM, exact: true }).click();
+		await openMore(form);
 		await form.getByLabel("Name", { exact: true }).fill(name);
 		await form.locator("textarea").fill(PROMPT);
+		// Nobody is there to ask when it runs, and nothing else in the window says how to give it a site.
+		await form.getByText("Name every website it needs.").waitFor();
 		let lost = false;
 		await on.route((url) => /^\/api\/persistent-agents\/[^/]+\/schedules$/.test(url.pathname), async (route) => {
 			if (route.request().method() !== "POST" || lost) return route.continue();
@@ -687,6 +748,7 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 		const next = taskWindow(page);
 		await next.getByRole("button", { name: /^Room:/ }).click();
 		await page.getByRole("menuitemradio", { name: IDLE_ROOM, exact: true }).click();
+		await openMore(next);
 		await next.getByLabel("Name", { exact: true }).fill("Answer lost");
 		await next.locator("textarea").fill(PROMPT);
 		await next.getByRole("button", { name: "Create" }).click();
@@ -797,13 +859,46 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 			assert(await form.getByText(TASK_TOO_LATE_TO_RETRY_LINE, { exact: true }).isVisible(), `the window says "${TASK_TOO_LATE_TO_RETRY_LINE}"`);
 			assert(await form.getByText(TASK_MAYBE_NOT_SAVED_LINE, { exact: true }).count() === 0, "and no longer offers trying again");
 			const another = later.waitForRequest((request) => request.method() === "POST" && /\/schedules$/.test(new URL(request.url()).pathname), { timeout: 3_000 }).then(() => true, () => false);
-			await form.locator("textarea").press("Control+Enter");
+			await form.locator("textarea").press("ControlOrMeta+Enter");
 			assert(!await another, "nor by keyboard");
 			await form.getByRole("button", { name: "Cancel" }).click();
 		} finally {
 			await context.close();
 		}
 		for (const { room, job } of await anywhere("Lost a day ago")) await requestJson(`/api/persistent-agents/${ids[room]}/schedules/${job.id}`, { method: "DELETE" });
+	});
+	await part("a monthly task of another time zone says whose clock its time is, and keeps it when it moves to another room or gets another day", async () => {
+		const zurich = "Europe/Zurich", first = "0 0 8 1-7 * 0", made = await requestJson(`/api/persistent-agents/${ids[IDLE_ROOM]}/schedules`, { method: "POST", body: JSON.stringify({ name: "Sunday walk", type: "cron", schedule: first, timeZone: zurich, prompt: PROMPT, enabled: true }) });
+		assert(made.status < 300, `the task should save, got ${made.status}: ${JSON.stringify(made.body)}`);
+		const context = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: "America/Los_Angeles" });
+		try {
+			const abroad = await context.newPage();
+			await openAppHome(abroad, baseUrl);
+			const open = async () => {
+				await openScheduledPage(abroad);
+				await rowOf(abroad, "Sunday walk").getByRole("button", { name: "Sunday walk", exact: true }).click();
+				await taskWindow(abroad).getByText(/, time in Zurich\.$/).waitFor();
+				return taskWindow(abroad);
+			};
+			const form = await open();
+			if (process.env.SCHEDULED_SHOTS) await abroad.screenshot({ path: path.join(process.env.SCHEDULED_SHOTS, "time-in-zurich.png") });
+			await form.getByRole("button", { name: /^Room:/ }).click();
+			await abroad.getByRole("menuitemradio", { name: LATER_ROOM, exact: true }).click();
+			await form.getByRole("button", { name: "Save" }).click();
+			await form.waitFor({ state: "detached" });
+			const moved = await jobOf(ids[LATER_ROOM]!, "Sunday walk");
+			assert(moved?.schedule === first && moved.timeZone === zurich, `moved, it comes when it came, got ${moved?.schedule} in ${moved?.timeZone}`);
+			const again = await open();
+			await again.getByRole("button", { name: /^Day of the week/ }).click();
+			await abroad.getByRole("menuitemradio", { name: "Monday", exact: true }).click();
+			await again.getByRole("button", { name: "Save" }).click();
+			await again.waitFor({ state: "detached" });
+			const monday = await jobOf(ids[LATER_ROOM]!, "Sunday walk");
+			assert(monday?.schedule === "0 0 8 1-7 * 1" && monday.timeZone === zurich, `another day, the same clock, got ${monday?.schedule} in ${monday?.timeZone}`);
+		} finally {
+			await context.close();
+		}
+		for (const { room, job } of await anywhere("Sunday walk")) await requestJson(`/api/persistent-agents/${ids[room]}/schedules/${job.id}`, { method: "DELETE" });
 	});
 	await part("a new task's room can't be changed while its Create waits, so trying again after a lost answer sends nothing written for another room", async () => {
 		await page.goto(`${baseUrl}/#/scheduled`);
@@ -812,6 +907,7 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 		const form = taskWindow(page), room = form.getByRole("button", { name: /^Room:/ }), create = form.getByRole("button", { name: "Create" });
 		await room.click();
 		await page.getByRole("menuitemradio", { name: IDLE_ROOM, exact: true }).click();
+		await openMore(form);
 		await form.getByLabel("Name", { exact: true }).fill("Held then lost");
 		await form.locator("textarea").fill(PROMPT);
 		// The first Create is held, then made on the server and its answer lost.
@@ -880,33 +976,30 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 	await part("Ctrl+Enter while Delete is asked moves nothing, so confirming deletes the task and leaves no copy in the room chosen", async () => {
 		const name = "Asked then moved";
 		await addTask(ids[IDLE_ROOM]!, name, "cron", "0 0 7 * * *");
+		let lost = false;
+		await page.route((url) => url.pathname === `/api/persistent-agents/${ids[LATER_ROOM]}/schedules`, async (route) => {
+			if (route.request().method() !== "POST" || lost) return route.continue();
+			lost = true;
+			await route.fetch();
+			await route.abort("connectionreset");
+		});
 		const form = await open(name);
 		await form.getByRole("button", { name: /^Room:/ }).click();
 		await page.getByRole("menuitemradio", { name: LATER_ROOM, exact: true }).click();
 		await form.getByRole("button", { name: "Delete", exact: true }).click();
 		await form.getByRole("button", { name: "Keep" }).waitFor();
-		// Each Create the page sends to the room chosen, from the key to the end of the row, by when after the key.
-		const creates: number[] = [];
-		let pressed = 0;
-		const watch = (request: Request) => {
-			if (request.method() === "POST" && new URL(request.url()).pathname === `/api/persistent-agents/${ids[LATER_ROOM]}/schedules`) creates.push(Date.now() - pressed);
-		};
-		page.on("request", watch);
-		try {
-			pressed = Date.now();
-			await page.keyboard.press("Control+Enter");
-			// A move need not start inside the key's own handler: one queued behind a request or a timer sends its Create a
-			// moment later, after the window has looked unchanged. None may go out for a while after the key.
-			await page.waitForTimeout(MOVE_QUIET_MS);
-			assert(creates.length === 0, `Ctrl+Enter sent the task's Create to the room chosen, ${creates[0]} ms after the key`);
-			await form.getByRole("button", { name: "Delete", exact: true }).click();
-			await form.waitFor({ state: "detached", timeout: 10_000 });
-			const copy = await jobOf(ids[LATER_ROOM]!, name), original = await jobOf(ids[IDLE_ROOM]!, name);
-			assert(creates.length === 0 && copy === undefined, `no copy of the task is left in the room chosen, got ${creates.length} Create sent and ${JSON.stringify(copy && { enabled: copy.enabled })}`);
-			assert(original === undefined, "the task is deleted from its room");
-		} finally {
-			page.off("request", watch);
+		await page.keyboard.press("ControlOrMeta+Enter");
+		// A move started here would end in its lost answer's line, or close the window.
+		await Promise.race([form.waitFor({ state: "detached" }), form.getByRole("alert").filter({ hasText: TASK_MAYBE_NOT_SAVED_LINE }).waitFor()]).catch(() => {});
+		if (await form.count()) {
+			await form.getByRole("button", { name: "Delete", exact: true }).click({ timeout: 2000 }).catch(() => {});
+			await form.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
 		}
+		await page.unrouteAll();
+		const copy = await jobOf(ids[LATER_ROOM]!, name), original = await jobOf(ids[IDLE_ROOM]!, name);
+		assert(copy === undefined, `no copy of the task is left in the room chosen, got ${JSON.stringify(copy && { enabled: copy.enabled })}`);
+		assert(original === undefined, "the task is deleted from its room");
+		if (await form.count()) await form.getByRole("button", { name: "Cancel" }).click();
 		await clear(name);
 	});
 	await part("a move whose copy's answer is lost, its copy then switched on elsewhere, says so when Save is pressed again, and leaves that switch as it is", async () => {
@@ -935,9 +1028,7 @@ async function checkDot(page: Page, room: string, roomId: string, where: string)
 	assert(await marksOf(page, room).count() === 0, `no mark before a task has run, ${where}`);
 	await addTask(roomId, "Due now", "once", "+1s");
 	await waitUntil(async () => ((await requestJson(`/api/persistent-agents/${roomId}/status`)).body?.unseenLandedAnswer?.terminalReason) === "completed", "the scheduled run landed its answer", 90_000);
-	await marksOf(page, room).first().waitFor({ timeout: 15_000 }).catch(() => { throw new Error(`the row has no mark 15 seconds after the task finished, ${where}`); });
-	const says = await marksOf(page, room).first().getAttribute("aria-label");
-	assert(says === ANSWER_READY_MARK, `the row says ${ANSWER_READY_MARK}, got ${says}`);
+	await marksOf(page, room).first().waitFor({ timeout: 15_000 }).catch(() => { throw new Error(`the row doesn't say ${ANSWER_READY_MARK} 15 seconds after the task finished, ${where}`); });
 	assert(await marksOf(page, IDLE_ROOM).count() === 0, "a room with no finished task has no mark");
 	console.log(`  ok  a scheduled task that finishes in another room marks its row with no reload, ${where}`);
 }
@@ -957,13 +1048,12 @@ try {
 	}
 	browser = await chromium.launch();
 	const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
-	await keepARoute(page.context());
 	await openAppHome(page, baseUrl);
 	await checkEscape(page, ids[TASK_ROOM]!);
-	// The task was saved in the room's settings, in the room: the person goes on to All rooms, where nothing is open.
+	// The task was saved on the Scheduled page: the person goes on to All rooms, where nothing is open.
 	await page.evaluate(() => { location.hash = "#/rooms"; });
 	await cardOf(page, TASK_ROOM).waitFor();
-	await checkDot(page, TASK_ROOM, ids[TASK_ROOM]!, "on All rooms after its first task was saved in the room");
+	await checkDot(page, TASK_ROOM, ids[TASK_ROOM]!, "on All rooms after its first task was saved on Scheduled");
 	// Off again, so the page looks out for the second room's task alone.
 	for (const job of (await requestJson(`/api/persistent-agents/${ids[TASK_ROOM]}/schedules`)).body.jobs) await requestJson(`/api/persistent-agents/${ids[TASK_ROOM]}/schedules/${job.id}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) });
 	await addTask(ids[LATER_ROOM]!, "Daily", "cron", "0 0 8 * * *");
@@ -971,7 +1061,6 @@ try {
 	await page.locator(".composer textarea").waitFor();
 	await checkDot(page, LATER_ROOM, ids[LATER_ROOM]!, "from inside another room");
 	const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage();
-	await keepARoute(phone.context());
 	await openAppHome(phone, baseUrl);
 	await checkPhoneList(phone);
 	await checkPhoneKeyboard(phone);
@@ -983,6 +1072,7 @@ try {
 	await checkRows(page, three, "click");
 	await checkRows(phone, three, "tap");
 	await checkRowKeys(page, three[1]!);
+	await checkOneWindow(page);
 	await checkWindowWrites(page, ids);
 	console.log("scheduled-task-page-ui-smoke: passed");
 } catch (error) {

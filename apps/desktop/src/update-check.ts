@@ -2,11 +2,11 @@
 // anonymous version check runs at startup and repeats every six hours while
 // the app stays open (main.ts owns that timer; apps that never restart must
 // still learn about releases); besides those, the check only runs when the
-// user picks "Check for Updates..." or opens the Health Check window. Nothing
+// user picks "Check for Updates..." or opens the what's-wrong window after a stop. Nothing
 // but the version request ever leaves the machine, so the no-telemetry story
 // stays true. When the feed's latest
 // release is newer than this build, the tray gains an update entry, the
-// health window a download line, and the app window a settings-menu notice.
+// what's-wrong window a download line, and the app window a settings-menu notice.
 //
 // Trust boundary: the feed is input, not authority. Nothing from the feed is
 // ever rendered or opened directly - the version is parsed to a numeric
@@ -66,16 +66,21 @@ export function isNewerVersion(current: string, latest: string): boolean {
 }
 
 // One check at a time: launch, the six-hour re-check, the tray item and the
-// Health Check window all funnel through here, and two of them can land in
+// what's-wrong window all funnel through here, and two of them can land in
 // the same moment. A second caller joins the request already in flight
 // instead of racing it - same result, same listener firings, one fetch.
 let inFlight: Promise<"update" | "none" | "error"> | null = null;
 
 export function checkForUpdate(currentVersion: string): Promise<"update" | "none" | "error"> {
   if (inFlight) return inFlight;
-  inFlight = runCheck(currentVersion).finally(() => { inFlight = null; });
+  inFlight = runCheck(currentVersion).then((found) => (lastLook = found)).finally(() => { inFlight = null; });
   return inFlight;
 }
+
+let lastLook: "update" | "none" | "error" | null = null;
+
+/** What the last look came to; null before the first has ended. */
+export const lastLookFor = () => lastLook;
 
 async function runCheck(currentVersion: string): Promise<"update" | "none" | "error"> {
   try {

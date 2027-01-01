@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// End-to-end smoke of the PACKAGED app (macOS only; a cross-built Windows
-// app cannot launch here): boots dist-app/mac-arm64/exxperts.app with the
-// same scratch-home smoke env the dev smoke uses, so the vendored node and
-// bundled payload are what actually run.
+// End-to-end smoke of the PACKAGED app (macOS and Linux; a cross-built Windows
+// app cannot launch here): boots dist-app/mac-arm64/exxperts.app, or the
+// program in dist-app/linux-unpacked, with the same scratch-home smoke env the
+// dev smoke uses, so the vendored node and bundled payload are what actually
+// run. EXXPERTS_PACKAGED_APP names another copy of the program, such as an
+// installed one or the AppImage.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,12 +12,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startTestUpdateFeed } from "./test-update-feed.mjs";
 
-if (process.platform !== "darwin") {
-  console.error("[smoke:packaged] only the macOS app can be launched on this host.");
+if (process.platform !== "darwin" && process.platform !== "linux") {
+  console.error("[smoke:packaged] only the macOS and the Linux app can be launched here.");
   process.exit(2);
 }
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const binary = path.join(desktopRoot, "dist-app", "mac-arm64", "exxperts.app", "Contents", "MacOS", "exxperts");
+const contents = path.join(desktopRoot, "dist-app", "mac-arm64", "exxperts.app", "Contents");
+const [built, resources] = process.platform === "darwin"
+  ? [path.join(contents, "MacOS", "exxperts"), path.join(contents, "Resources")]
+  : [path.join(desktopRoot, "dist-app", "linux-unpacked", "exxperts"), path.join(desktopRoot, "dist-app", "linux-unpacked", "resources")];
+const binary = process.env.EXXPERTS_PACKAGED_APP || built;
 if (!fs.existsSync(binary)) {
   console.error(`[smoke:packaged] no packaged app at ${binary}; run npm run package first.`);
   process.exit(1);
@@ -23,7 +29,7 @@ if (!fs.existsSync(binary)) {
 // The bundled ripgrep must have survived packaging: present in Resources and
 // actually runnable on this host (which also proves its signature/exec bit
 // came through electron-builder intact).
-const bundledRg = path.join(desktopRoot, "dist-app", "mac-arm64", "exxperts.app", "Contents", "Resources", "tools", "rg");
+const bundledRg = path.join(resources, "tools", "rg");
 if (!fs.existsSync(bundledRg)) {
   console.error(`[smoke:packaged] bundled ripgrep missing at ${bundledRg}`);
   process.exit(1);

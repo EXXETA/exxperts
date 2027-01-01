@@ -20,6 +20,7 @@ import {
 	archiveReasonLabel,
 	automaticApplyNeedsReviewSentence,
 	entryFirstLine,
+	reviewedNote,
 	LIMIT_LOWERED_ON_UNDO_SENTENCE,
 	LIMIT_RAISED_ON_SAVE_SENTENCE,
 	OPEN_CONVERSATION_KEEPS_MEMORY_SENTENCE,
@@ -49,6 +50,7 @@ import {
 	type ReviewChange,
 	type ReviewChangeCounts,
 } from "../memory-v2-copy";
+import { listOf, plural, said, t } from "../words";
 
 function Bullets({ items }: { items: string[] }) {
 	if (items.length === 0) return <p>None</p>;
@@ -72,10 +74,10 @@ function ReadSection({ title, items, wide }: { title: string; items: string[]; w
  * or contradicting ones, after them, so one section says it.
  */
 export function ReviewFirstReadSections({ fields, compact = false, missing = false }: { fields: ReviewAssessmentFields; compact?: boolean; missing?: boolean }) {
-	const saysTheSameTwice = fields.saysTheSameTwice ?? [];
-	const disagree = fields.disagree ?? [];
-	const topicsThatLookTheSame = fields.topicsThatLookTheSame ?? [];
-	const waitInUnsorted = fields.waitInUnsorted ?? [];
+	const saysTheSameTwice = (fields.saysTheSameTwice ?? []).map(said);
+	const disagree = (fields.disagree ?? []).map(said);
+	const topicsThatLookTheSame = (fields.topicsThatLookTheSame ?? []).map(said);
+	const waitInUnsorted = (fields.waitInUnsorted ?? []).map(said);
 	const stale = [...fields.staleOrContradicts, ...disagree];
 	// A missing first read read nothing, so an empty heading of the model's would say "None" for a read that never happened.
 	return (
@@ -187,13 +189,13 @@ function ChangeRow({ change, busy, onEditEntry }: { change: ReviewChange; busy: 
 				<div className="absorb-run-change-diff">
 					<div className="absorb-run-change-side">
 						<span className="absorb-run-change-side-label">Before</span>
-						<MarkdownRenderer>{change.before || "Not recorded."}</MarkdownRenderer>
+						<MarkdownRenderer>{reviewedNote(change.before, "Not recorded.")}</MarkdownRenderer>
 					</div>
 					<div className="absorb-run-change-side">
 						<span className="absorb-run-change-side-label">After</span>
 						{editing
 							? <NoteEditor text={change.after ?? ""} busy={saving} onSave={(text) => void save(text)} onCancel={() => { setEditing(false); setEditError(null); }} />
-							: <MarkdownRenderer>{change.after || "Not recorded."}</MarkdownRenderer>}
+							: <MarkdownRenderer>{reviewedNote(change.after, "Not recorded.")}</MarkdownRenderer>}
 						{editable && !editing && <button type="button" className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet absorb-run-change-edit" disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
 						{editError && <p className="checkpoint-proposal-error" role="alert">{editError}</p>}
 					</div>
@@ -202,7 +204,7 @@ function ChangeRow({ change, busy, onEditEntry }: { change: ReviewChange; busy: 
 					<p className="review-change-note">{change.mergedFrom!.length} notes became this one.</p>
 				)}
 				{change.kind === "merged" && change.reason && (
-					<p className="review-change-note review-change-reason-line">{change.reason}</p>
+					<p className="review-change-note review-change-reason-line">{said(change.reason)}</p>
 				)}
 			</div>
 		);
@@ -212,7 +214,7 @@ function ChangeRow({ change, busy, onEditEntry }: { change: ReviewChange; busy: 
 			<div className={`absorb-run-change review-change review-change-${change.kind}`}>
 				<span className="absorb-run-change-label">{label}</span>
 				<span className="review-change-reason">{change.duplicateOf ? archivedDuplicateReason(change.duplicateOf.topic) : archiveReasonWord(change.why)}</span>
-				<div className="absorb-run-change-text review-change-leaving"><MarkdownRenderer>{change.before || "Not recorded."}</MarkdownRenderer></div>
+				<div className="absorb-run-change-text review-change-leaving"><MarkdownRenderer>{reviewedNote(change.before, "Not recorded.")}</MarkdownRenderer></div>
 			</div>
 		);
 	}
@@ -220,7 +222,7 @@ function ChangeRow({ change, busy, onEditEntry }: { change: ReviewChange; busy: 
 		return (
 			<div className="absorb-run-change compact review-change review-change-moved">
 				<span className="absorb-run-change-label">{label}</span>
-				<span className="absorb-run-change-line">moved from {topicLabel(change.before || "its topic")} to {topicLabel(change.after || "another topic")}</span>
+				<span className="absorb-run-change-line">{t("moved from {from} to {to}", { from: change.before ? topicLabel(change.before) : t("its topic"), to: change.after ? topicLabel(change.after) : t("another topic") })}</span>
 			</div>
 		);
 	}
@@ -481,16 +483,16 @@ export function HeldChangeList({ agentId, held, run, heldPicks }: { agentId: Per
 							<div className="absorb-run-change-diff">
 								<div className={`absorb-run-change-side${now.state === "answered" && now.pick === "run" ? " held-change-set-aside" : ""}`}>
 									<span className="absorb-run-change-side-label">{HELD_YOURS_LABEL}</span>
-									{change.hers ? <MarkdownRenderer>{change.hers.entry.text}</MarkdownRenderer> : <p>{HELD_DELETED_SIDE}</p>}
+									{change.hers ? <MarkdownRenderer>{reviewedNote(change.hers.entry.text)}</MarkdownRenderer> : <p>{HELD_DELETED_SIDE}</p>}
 									{now.state === "answered" && now.pick === "hers" && <p className="absorb-run-change-beside-line" role="status">{HELD_KEPT_YOURS_SENTENCE}</p>}
 								</div>
 								<div className={`absorb-run-change-side${now.state === "answered" && now.pick === "hers" ? " held-change-set-aside" : ""}`}>
 									<span className="absorb-run-change-side-label">{heldRunSideLabel(run)}</span>
-									{change.run ? <MarkdownRenderer>{change.run.entry.text}</MarkdownRenderer> : <p>{heldRunTakesOutSide(run)}</p>}
+									{change.run ? <MarkdownRenderer>{reviewedNote(change.run.entry.text)}</MarkdownRenderer> : <p>{heldRunTakesOutSide(run)}</p>}
 									{together.length > 0 && (
 										<div className="held-change-together">
 											<p>{heldTogetherLine(run, together.length)}</p>
-											{together.map((note) => (note.run ? <MarkdownRenderer key={note.noteId}>{note.run.entry.text}</MarkdownRenderer> : <div key={note.noteId}><p>{HELD_TAKEN_OUT_LABEL}</p><MarkdownRenderer>{note.hers!.entry.text}</MarkdownRenderer></div>))}
+											{together.map((note) => (note.run ? <MarkdownRenderer key={note.noteId}>{reviewedNote(note.run.entry.text)}</MarkdownRenderer> : <div key={note.noteId}><p>{HELD_TAKEN_OUT_LABEL}</p><MarkdownRenderer>{reviewedNote(note.hers!.entry.text)}</MarkdownRenderer></div>))}
 										</div>
 									)}
 									{now.state === "answered" && now.pick === "run" && <p className="absorb-run-change-beside-line" role="status">{heldUsedRunSentence(run)}</p>}
@@ -498,7 +500,7 @@ export function HeldChangeList({ agentId, held, run, heldPicks }: { agentId: Per
 							</div>
 							{/* The picks act at once, so they are buttons like the card's others; hers is the one already in place. */}
 							{now.state !== "answered" && (
-								<div className="held-change-actions" role="group" aria-label={`${HELD_KEEP_YOURS_LABEL} or ${heldUseRunLabel(run)}`}>
+								<div className="held-change-actions" role="group" aria-label={listOf([HELD_KEEP_YOURS_LABEL, heldUseRunLabel(run)], "or")}>
 									<button type="button" className="rs-btn" aria-pressed={!(now.state === "sending" && now.pick === "run")} aria-describedby={lineId} disabled={now.state === "sending"} onClick={() => void pick(agentId, change, "hers", siblings)}>{HELD_KEEP_YOURS_LABEL}</button>
 									<button type="button" className="rs-btn" aria-pressed={now.state === "sending" && now.pick === "run"} aria-describedby={lineId} disabled={now.state === "sending"} onClick={() => void pick(agentId, change, "run", siblings)}>{heldUseRunLabel(run)}</button>
 								</div>
@@ -587,7 +589,7 @@ export function ReviewSavedScreen({ roomName, agentId, held = [], heldOnly = fal
 				<div className="absorb-review-strip">
 					<div className="absorb-review-status"><span>Topics</span><strong>{counts.topics} tidied</strong></div>
 					<div className="absorb-review-status"><span>Notes</span><strong>{counts.notes} changed</strong></div>
-					{archivedEntries > 0 && <div className="absorb-review-status"><span>Archive</span><strong>{archivedEntries} {archivedEntries === 1 ? "note" : "notes"}</strong></div>}
+					{archivedEntries > 0 && <div className="absorb-review-status"><span>Archive</span><strong>{plural(archivedEntries, "{n} note|{n} notes")}</strong></div>}
 					<div className="absorb-review-status"><span>Memory</span><strong>{percent}% full</strong></div>
 				</div>
 			)}

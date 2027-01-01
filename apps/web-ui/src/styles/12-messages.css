@@ -12,21 +12,20 @@
 	background: transparent;
 }
 .bubble.user {
+	text-wrap: pretty;
 	max-width: min(85%, 760px);
 	background: var(--user-bubble);
 	color: var(--user-fg);
 	border-color: transparent;
-	border-radius: 10px;
-	padding: 12px 16px;
+	border-radius: 12px 12px 6px 12px;
+	padding: 10px 16px;
 	font-weight: 400;
 }
 /* Links in the text only: a picture's download control is a link too and
    keeps its own colours on its own ground (.image-action). */
 .bubble.user a:not(.image-action) { color: var(--user-fg); text-decoration: underline; }
 
-/* Column wrapper so the copy control sits UNDER its bubble, not inside it.
- * Inherits the row's alignment: assistant fills the width (copy left), user
- * hugs the right (copy right, under the bubble). */
+/* A message and what belongs to it, one under the other: an answer's fills the width, your own hugs the right. */
 .bubble-col {
 	display: flex;
 	flex-direction: column;
@@ -43,40 +42,53 @@
 .bubble-row.user.others { justify-content: flex-start; }
 .bubble-col.user.others { align-items: flex-start; }
 /* Who sent another person's message, above it. */
-.bubble-sender { margin-bottom: 4px; color: var(--muted); font-size: 12.5px; line-height: 1.3; overflow-wrap: anywhere; }
+.bubble-sender { margin-bottom: 4px; color: var(--muted); font-size: var(--size-meta); line-height: 1.3; overflow-wrap: anywhere; }
 
-/* Action row under a bubble: the copy control and the message time. The
- * reply's row sits under its last segment, button first; your own message's
- * hugs the right edge under the bubble, time first; another person's sits on
- * the left under theirs, button first, as a reply's. */
+/* THE MARKS OF A MESSAGE (message-marks.tsx): one short line BESIDE its words, level with their foot: to the right of each part of an
+ * answer, whose files stand under it, and to the left of your own. It takes no room in the talk, so nothing moves as it comes; what stands in a
+ * message is narrow enough for it (60-calm.css), whether it shows or not. */
+.with-marks { position: relative; }
 .message-actions {
+	position: absolute;
+	right: 0;
+	bottom: 0;
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	margin-top: 6px;
-	min-height: 22px;
-}
-.message-actions.user { align-self: flex-end; }
-.message-actions.user.others { align-self: flex-start; }
-.message-actions .message-copy { margin-top: 0; }
-/* When the message was written: quiet, revealed with the row on hover, the
- * full date and time in its tooltip. */
-.message-time {
-	font-size: 11px;
-	line-height: 1;
-	color: var(--muted);
-	opacity: 0;
-	cursor: default;
-	user-select: none;
+	height: min(100%, 40px);
+	padding-inline-start: 6px;
 	white-space: nowrap;
-	transition: opacity 120ms ease;
 }
-.bubble-row:is(:hover, :has(:focus-visible)) .message-time { opacity: 1; }
+.message-actions.user:not(.others) { right: auto; left: 0; flex-direction: row-reverse; padding-inline: 0 6px; }
+.message-actions > .message-copy { width: 24px; height: 24px; margin-top: 0; }
+.message-actions > .room-menu-holder > .room-menu-button { width: 24px; min-width: 24px; height: 24px; min-height: 24px; border-radius: 50%; color: var(--muted); &:is(:hover, [aria-expanded="true"]) { color: var(--fg); } & > svg { width: 16px; height: 16px; } }
+@media (hover: hover) {
+	.message-actions { opacity: 0; }
+	/* One line at a time: that of the message pointed at, wherever in an answer the pointer is, its cards and words between steps
+	   too. Of an answer in several parts, or several answers in a turn, only the one under the pointer shows them. Only then is its place looked for:
+	   the places of all of them made a chat of a thousand messages take minutes to open. */
+	.with-marks:is(:hover, :has(:focus-visible), :has(.is-copied), :has([aria-expanded="true"])),
+	.transcript-turn:has(> :not(.user, .quiet-line, .learned-lines):hover):not(:has(> .with-marks:not(.user) ~ .with-marks:not(.user))) > .with-marks:not(.user) {
+		& > .bubble-col > .message-actions { opacity: 1; transition: opacity 120ms ease; }
+		@supports (anchor-scope: --its-end) {
+			& > .bubble-col > :is(.bubble, .user-attachment-thumbs:has(+ .message-actions)) { anchor-name: --its-end; }
+			& > .bubble-col { anchor-scope: --its-end; }
+			& > .bubble-col > .message-actions { bottom: anchor(--its-end bottom); left: anchor(--its-end right); right: auto; height: min(anchor-size(--its-end height), 40px); }
+			& > .bubble-col > .message-actions.user:not(.others) { right: anchor(--its-end left); left: auto; }
+		}
+	}
+	/* While one's menu is open, no other comes. */
+	.messages:has(.room-menu-button[aria-expanded="true"]) .message-actions:not(:has([aria-expanded="true"])) { opacity: 0 !important; }
+}
+/* On touch there is no side to stand at and no line: a tap opens the menu where the finger was. For a screen reader the buttons are there. */
+@media (hover: none) {
+	.message-actions, .message-actions.user:not(.others) { top: var(--tapped-y, 50%); left: var(--tapped-x, 0); right: auto; bottom: auto; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+	.message-actions:has([aria-expanded="true"]) { overflow: visible; clip-path: none; & > .message-copy, & .room-menu-button { opacity: 0; pointer-events: none; } }
+}
+.message-actions .room-menu > button > svg { width: 16px; height: 16px; }
+/* When it was written, over the rows of its menu. */
+.message-menu-head { display: flex; flex-direction: column; gap: 2px; max-width: 240px; margin: 0; padding: 6px 10px 8px; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; text-wrap: pretty; }
 
-/* Message copy control. Quiet ghost affordance in the app's control language:
- * transparent at rest, faint until hovered/focused. Both a reply's and a
- * person's show it while the pointer is over the message or the keyboard is
- * in it; on a touch screen it stays shown. */
+/* The copy control. Quiet ghost affordance in the app's control language: transparent, and in full ink under the pointer. */
 .message-copy {
 	display: inline-flex;
 	align-items: center;
@@ -96,43 +108,11 @@
 .message-copy:focus-visible { color: var(--fg); }
 .message-copy.is-copied { color: var(--fg); }
 
-/* Assistant: hidden at rest, so a read stays clean; understated while the
- * pointer is over any part of the answer or the keyboard is in it, full on
- * the button. A turn holds the question and its answer: every child but the
- * question's own row is the answer's, its steps included. The button sits
- * inside its answer's last row, so a pointer on it always shows it. */
-.message-copy-assistant { opacity: 0; }
-/* In :where, so the button's own rules below outrank the reveal. */
-:where(.bubble-row:hover, .bubble-row:has(:focus-visible), .transcript-turn:has(> :not(.bubble-row.user):hover), .transcript-turn:has(> :not(.bubble-row.user) :focus-visible)) .message-copy-assistant { opacity: 0.55; }
-.message-copy-assistant:hover,
-.message-copy-assistant:focus-visible,
-.message-copy-assistant.is-copied { opacity: 1; }
-
-/* User: hidden at rest, revealed when the row is hovered or the button is
- * keyboard-focused; its action row sits at the right edge under the
- * right-aligned bubble. */
-.message-copy-user {
-	opacity: 0;
-	pointer-events: none;
-}
-.bubble-row.user:is(:hover, :has(:focus-visible)) .message-copy-user,
-.message-copy-user.is-copied {
-	/* The confirmation tick stays visible after the cursor leaves, until the
-	 * copied state auto-reverts a moment later. */
-	opacity: 1;
-	pointer-events: auto;
-}
-@media (hover: none) {
-	/* Touch devices have no hover: keep both copy controls reachable
-	 * and the message time readable at rest. */
-	.message-copy-user { opacity: 0.55; pointer-events: auto; }
-	.message-copy-assistant { opacity: 0.55; }
-	.message-time { opacity: 0.55; }
-}
 .user-message-content {
+	font-size: var(--size-body);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	line-height: 1.56;
+	line-height: round(1.56em, 1px);
 }
 .user-message-content.is-folded {
 	max-height: 144px;
@@ -150,7 +130,7 @@
 	background: transparent;
 	color: var(--exx-text-muted);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.2;
 	cursor: pointer;
 }
@@ -168,7 +148,7 @@
 	border-radius: 6px;
 	padding: 10px;
 	overflow-x: auto;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 }
 .bubble code {
 	font-family: var(--exx-font-mono);
@@ -199,41 +179,6 @@
 	letter-spacing: -0.005em;
 }
 
-.tool-card {
-	max-width: 760px;
-	background: var(--panel);
-	border: 1px solid var(--border);
-	border-left: 3px solid var(--fg);
-	border-radius: 8px;
-	padding: 9px 13px;
-	font-size: 13px;
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-.tool-card .head {
-	display: flex;
-	align-items: center;
-	gap: 9px;
-	color: var(--muted);
-	font-size: 12px;
-}
-.tool-card .head .name { color: var(--fg); font-weight: 700; }
-.tool-card .args {
-	font-family: var(--exx-font-mono);
-	font-size: 12px;
-	color: var(--fg);
-	white-space: pre-wrap;
-	word-break: break-word;
-	background: var(--code-bg);
-	padding: 6px 8px;
-	border-radius: 4px;
-}
-.tool-card .status { color: var(--dim); font-size: 11px; }
-.tool-card.error { border-left-color: var(--error); }
-.tool-card.error .head .name { color: var(--error); }
-.tool-card details summary { cursor: pointer; color: var(--fg-soft); font-size: 11px; font-weight: 700; }
-.tool-card details[open] summary { color: var(--muted); }
 
 
 /* A message the room has not taken yet: a filled bubble like a sent one,
@@ -243,36 +188,45 @@
 /* As wide as a message row, so each bubble sits right as the person's own do. */
 .queued-messages { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; width: min(var(--chat-rail-width), 100%); }
 .queued-messages > .bubble-row { width: 100%; }
-/* With a mouse the tools sit left of the bubble, the caption under it; on a
-   touch screen the bubble takes the whole row and the tools join the caption. */
-.queued-col { display: grid; grid-template-columns: auto minmax(0, auto); grid-template-areas: "tools bubble" ". caption"; justify-content: end; justify-items: end; column-gap: 4px; min-width: 0; max-width: min(85%, 760px); }
-.queued-col > .bubble.user.queued { grid-area: bubble; max-width: 100%; animation: wk-fade 200ms both; }
+/* What came back not sent stands where its message stood. */
+.transcript-turn.reserved > .queued-messages:first-child, .transcript-turn.reserved > .chat-day + .queued-messages { margin-top: 0; }
+/* With a mouse the tools sit left of the bubble, its files and the caption under it, and the
+   bubble is as wide as a sent one (60-calm.css), so its words break where they did. */
+.queued-col { display: grid; grid-template-columns: minmax(auto, 1fr) fit-content(var(--own-width)); grid-template-areas: "tools bubble" ". files" ". caption"; justify-items: end; column-gap: 4px; min-width: 0; width: 100%; }
+.queued-col > .bubble.user.queued { grid-area: bubble; align-self: start; max-width: 100%; animation: wk-fade 200ms both; }
+/* One that was in the chat a moment ago is not new: it turns to "Not sent" where it stands. */
+.bubble-row.queued[data-not-sent] .bubble.user.queued { animation: none; }
+.queued-col > .user-attachment-strip { grid-area: files; justify-content: flex-end; margin-top: 6px; }
 .queued-tools { grid-area: tools; align-self: start; display: flex; align-items: center; margin-top: 8px; opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
 .bubble-row.queued:hover .queued-tools,
 .queued-tools:focus-within,
 .queued-tools:has(.is-copied) { opacity: 1; pointer-events: auto; }
 /* Copy keeps its own mark before the family's Edit and Remove, at their size: 28 px, 44 px where they are. */
-.queued-tool { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
+.queued-tool { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .queued-tool:hover, .queued-tool:focus-visible { color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent); outline: none; }
 .queued-tool:focus-visible { box-shadow: 0 0 0 2px var(--exx-focus); }
 /* Send now stays beside the words, never under them: on a phone the caption shares its row with the tools, and a
    wrap put "Queued" above Send now. A caption that names whose answer it goes after may not fit there, so its own
    words wrap, and the tools stay on the screen. */
-.bubble-queued-caption { grid-area: caption; display: flex; flex-wrap: nowrap; white-space: nowrap; justify-content: flex-end; align-items: center; gap: 4px 10px; min-width: 0; padding-top: 6px; color: var(--muted); font-size: 12.5px; animation: wk-fade 200ms both; }
+.bubble-queued-caption { grid-area: caption; display: flex; flex-wrap: nowrap; white-space: nowrap; justify-content: flex-end; align-items: center; gap: 4px 10px; min-width: 0; padding-top: 6px; color: var(--muted); font-size: var(--size-meta); animation: wk-fade 200ms both; }
+.bubble-row.queued[data-stood] :is(.bubble, .bubble-queued-caption) { animation: none; }
 /* "Queued": the muted grey, quieter than Send now beside it and still readable. */
 .bubble-queued-word { min-width: 0; color: var(--muted); white-space: normal; overflow-wrap: anywhere; text-align: end; }
 .bubble-queued-action { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--fg-soft); font: inherit; cursor: pointer; }
 .bubble-queued-action:hover:not(:disabled) { color: var(--fg); }
 .bubble-queued-action:disabled { opacity: 0.45; cursor: default; }
 .bubble-queued-action:focus-visible { color: var(--fg); outline: 2px solid var(--exx-focus); outline-offset: 2px; border-radius: 4px; }
-.queued-keys { display: inline-flex; gap: 3px; }
-/* The keys as caps, as the shortcuts list draws them, a size smaller. */
-.queued-keys kbd { min-width: 20px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel-2); color: var(--muted); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 11.5px; line-height: 16px; text-align: center; }
+/* The keys as every other button says them: quiet, after its words. */
+.queued-keys kbd { color: var(--muted); font: var(--type-meta); }
+/* In a narrow window or on a touch screen the tools stand beside Send now, so the bubble keeps its width.
+   Their column takes any width the bubble adds, so they always sit right beside the caption. */
+@media (hover: none), (max-width: 760px) {
+	.queued-col { width: auto; max-width: var(--own-width); grid-template-columns: 1fr auto; grid-template-areas: "bubble bubble" "files files" "tools caption"; }
+	.queued-tools { align-self: center; margin: -12px 0; }
+}
 @media (hover: none) {
-	/* No hover and no keyboard: the tools stay in view beside Send now, and the chord's keys go.
-	   The tools' column takes any width the bubble adds, so they always sit right beside the caption. */
-	.queued-col { grid-template-columns: 1fr auto; grid-template-areas: "bubble bubble" "tools caption"; }
-	.queued-tools { align-self: center; margin-top: 0; opacity: 1; pointer-events: auto; }
+	/* No hover and no keyboard: the tools stay in view, and the chord's keys go. */
+	.queued-tools { margin: 0; opacity: 1; pointer-events: auto; }
 	.queued-keys { display: none; }
 }
 /* A finger needs a target about 44 px. Send now's wider target reaches past
@@ -284,51 +238,6 @@
 	.bubble-queued-action { min-height: 44px; padding: 0 6px; margin-inline-end: -6px; }
 }
 @media (prefers-reduced-motion: reduce) { .queued-col > .bubble.user.queued, .bubble-queued-caption { animation-duration: 120ms; } }
-
-/* The pencil on the newest message: Copy's ghost look, beside it and revealed
- * with it on hover; on touch it stays under the message at its full tap size. */
-.message-edit-user {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 22px;
-	height: 22px;
-	padding: 0;
-	background: transparent;
-	border: none;
-	color: var(--muted);
-	cursor: pointer;
-	opacity: 0;
-	pointer-events: none;
-	transition: color 120ms ease, opacity 120ms ease;
-}
-.message-edit-user svg { display: block; }
-.bubble-row.user:is(:hover, :has(:focus-visible)) .message-edit-user {
-	opacity: 1;
-	pointer-events: auto;
-}
-.message-edit-user:hover,
-.message-edit-user:focus-visible { color: var(--fg); }
-@media (hover: none) {
-	.message-edit-user { opacity: 0.55; pointer-events: auto; }
-}
-/* A finger needs a target about 44 px across. */
-@media (pointer: coarse) {
-	.message-edit-user { width: 44px; height: 44px; }
-}
-/* In a shared room the pencil's place says how to correct the message: quiet as the time, revealed with the row on
- * hover; on touch it stays. */
-.message-edit-hint {
-	font-size: 12px;
-	line-height: 1.3;
-	color: var(--muted);
-	opacity: 0;
-	transition: opacity 120ms ease;
-}
-.bubble-row.user:hover .message-edit-hint { opacity: 1; }
-@media (hover: none) {
-	.message-edit-hint { opacity: 1; }
-}
 
 /* The bubble being edited: the same ground and width as the bubble, with
  * Cancel and Send under it. Focus is a slightly firmer edge, as in the
@@ -342,7 +251,7 @@
 	background: var(--user-bubble);
 	color: var(--user-fg);
 	border: 1px solid var(--border);
-	border-radius: 10px;
+	border-radius: 20px;
 	padding: 12px 16px;
 	font: inherit;
 	font-weight: 400;
@@ -355,14 +264,14 @@
 	gap: 8px;
 	margin-top: 8px;
 }
-/* Send here is the message box's Send (16-composer.css): lila with white words,
-   a step darker under the pointer, and the same quiet fill while there is nothing to send. */
+/* Send here is the message box's Send (16-composer.css): the colour of the
+   person's words, a step darker under the pointer, and the same quiet fill while there is nothing to send. */
 .bubble-edit-actions .rs-btn-primary {
-	--btn-bg: var(--exx-plan-shape);
-	--btn-bg-hover: color-mix(in srgb, var(--exx-plan-shape) 88%, var(--exx-ink));
-	--btn-bg-press: color-mix(in srgb, var(--exx-plan-shape) 78%, var(--exx-ink));
-	--btn-fg: #ffffff;
-	--btn-fg-hover: #ffffff;
+	--btn-bg: var(--user-bubble);
+	--btn-bg-hover: color-mix(in srgb, var(--user-bubble) 88%, var(--exx-ink));
+	--btn-bg-press: color-mix(in srgb, var(--user-bubble) 78%, var(--exx-ink));
+	--btn-fg: var(--user-fg);
+	--btn-fg-hover: var(--user-fg);
 }
 /* Under the family's faded disabled look, these come out as the message box's quiet square. */
 .bubble-edit-actions .rs-btn-primary:disabled {
@@ -370,8 +279,8 @@
 	--btn-fg: var(--fg);
 }
 
-/* From Edit until the server takes the edit, what it replaces is dimmed. */
-.transcript-turn.edit-dim-answer > :not(:first-child),
+/* From Edit until the server takes the edit, what it replaces is dimmed; never the message itself, which a day's line may stand over. */
+.transcript-turn.edit-dim-answer > :not(:first-child, .editing),
 .transcript-turn.edit-dim-all > * {
 	opacity: 0.4;
 	transition: opacity 160ms ease;
@@ -379,5 +288,10 @@
 
 /* Clear screen: the way back to the messages from before. */
 .cleared-messages { align-self: center; margin: 4px auto 12px; }
-.cleared-messages button { padding: 5px 9px; border: 0; border-radius: 8px; background: none; color: var(--exx-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.cleared-messages button { padding: 5px 9px; border: 0; border-radius: 8px; background: none; color: var(--exx-text-muted); font: inherit; font-size: var(--size-meta); cursor: pointer; }
 .cleared-messages button:hover { background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); }
+
+/* At the top of a long chat while there is more above it: in the free edge over the first message, and only where it takes a while. It takes no room
+   (the margin is the messages' own gap), or it pushed the whole chat down and back as a room opened. */
+.earlier-more { flex: none; height: 0; margin: -20px 0 2px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; text-align: center; pointer-events: none; animation: earlier-more-comes 1ms 500ms both; }
+@keyframes earlier-more-comes { from { opacity: 0; } }

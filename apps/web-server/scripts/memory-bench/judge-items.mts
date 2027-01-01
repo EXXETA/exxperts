@@ -1,5 +1,5 @@
 /**
- * A second model's read of a trial's open items (the <out>-items.json move-trial.mts and learn-trial.mts write), so a
+ * A second model's read of a trial's open items (the <out>-items.json a trial such as move-trial.mts writes), so a
  * count can't say good while the list is bad. Run it on the OTHER vendor's model than the one that wrote the items.
  *
  * With an expected list (--fixture items): the judge names, for each produced item, the expected one it is, or none.

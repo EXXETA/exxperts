@@ -1,7 +1,7 @@
 // The home screen's order controller, held to its five rules with a transport
 // whose answers the smoke releases by hand: which answer arrives when is the
 // whole subject. No server, no file, no browser: the module is plain.
-const { createHomeRoomOrderController, lastUsedRefreshFrom } = await import("../../web-ui/src/home-room-order.js");
+const { createHomeRoomOrderController, roomGroups, lastUsedRefreshFrom } = await import("../../web-ui/src/home-room-order.js");
 const { orderRooms, ROOM_ORDER_MODES } = await import("../src/room-order.js");
 type RoomOrderMode = "recent" | "name-asc" | "name-desc" | "custom";
 type Choice = { mode: RoomOrderMode; customOrder?: string[] };
@@ -232,6 +232,40 @@ const settle = async (): Promise<void> => { for (let i = 0; i < 6; i++) await Pr
 	h.take("read").resolve(answer("name-desc"));
 	await settle();
 	assert(h.controller.getView().order?.mode === "name-desc", "and tells the state after the save");
+}
+
+// --- Written in, a room goes to its place by "recently used" at once, and stays there as it is left ---
+{
+	const h = harness();
+	h.hand.times = new Map([["a", 30], ["b", 20], ["c", 10]]);
+	h.controller.arrive("c");
+	await settle();
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").resolve(h.hand.times);
+	await settle();
+	const placed = () => roomGroups(["a", "b", "c"].map((id) => ({ id, displayName: id })), h.controller.getView().listed, h.controller.getView().lastUsed, false).yours.map((room) => room.id).join("");
+	h.controller.wrote("c", 5);
+	assert(placed() === "abc", "a message from before moves nothing");
+	h.controller.wrote("c", 40);
+	assert(placed() === "cab", `written in, it stands on top while it is open: ${placed()}`);
+	h.controller.arrive();
+	await settle();
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").reject(new Error("no answer"));
+	await settle();
+	assert(placed() === "cab", `left, it stays, also where the list in hand is older: ${placed()}`);
+	const { heldRooms, numberedRooms } = await import("../../web-ui/src/sidebar-list.js");
+	const before = ["a", "b"];
+	assert(heldRooms(before, ["n", "a", "b"], true, "n").join("") === "nab", "a room just made and opened stands on top at once, also under a resting pointer");
+	assert(heldRooms(before, ["b", "a"], true, "a").join("") === "ab", "no row moves under the pointer");
+	const hour = 60 * 60_000, used = { rooms: ["a", "b", "c"], order: "recent", usedAt: 0 };
+	const numbers = (...given: Parameters<typeof numberedRooms>) => numberedRooms(...given).map((id) => id ?? "-").join("");
+	assert(numbers(null, ["b", "a"], "recent", 0) === "ba", "before a number key is used, the numbers follow the list");
+	assert(numbers(used, ["c", "a", "b"], "recent", hour) === "abc", "once used, a number stays with its room while the list moves");
+	assert(numbers(used, ["n", "c", "a"], "recent", hour) === "anc" && numbers(used, ["c", "a"], "recent", hour) === "a-c", "a new room gets a free number, and no other room moves up into a gap");
+	assert(numbers(used, ["n", "c", "a", "b"], "recent", hour) === "abcn", "or the next one");
+	assert(numbers(used, ["c", "a", "b"], "name-asc", hour) === "cab" && numbers(used, ["c", "a", "b"], "recent", 5 * hour) === "cab", "another order, or a long rest, begins anew");
+	assert(numbers(used, ["c", "a", "b"], "", hour) === "abc", "a list still being read changes nothing");
 }
 
 // --- Rule 3, "remembered": a save that landed while away is the last order known when the next read fails ---

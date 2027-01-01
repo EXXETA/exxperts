@@ -137,6 +137,11 @@ export interface StreamOptions {
 	 */
 	maxRetryDelayMs?: number;
 	/**
+	 * Statuses the provider's client must not ask again by itself, since the caller does or since asking again cannot
+	 * help. Two layers that both ask again turn one message into a dozen requests. Clients that take their own fetch only.
+	 */
+	leaveRetriesOn?: readonly number[];
+	/**
 	 * Optional metadata to include in API requests.
 	 * Providers extract the fields they understand and ignore the rest.
 	 * For example, Anthropic uses `user_id` for abuse tracking and rate limiting.
@@ -308,6 +313,17 @@ export interface Usage {
 	 * consumers fall back to the sum.
 	 */
 	contextTokens?: number;
+	/**
+	 * Set when `cost.total` is what the provider itself said this answer cost
+	 * (OpenRouter, a LiteLLM gateway), not tokens times a price on file. The
+	 * parts beside the total are then only our own split of it.
+	 */
+	costTold?: true;
+	/**
+	 * Set when the answer was cut before the provider counted it, so some of the
+	 * tokens above are our own estimate from what was sent and what had arrived.
+	 */
+	estimated?: true;
 	cost: {
 		input: number;
 		output: number;
@@ -347,6 +363,8 @@ export interface AssistantMessage {
 	errorStatus?: number;
 	/** The provider's own type or code for a failed call ("rate_limit_error", "insufficient_quota"), or the safety check that declined it ("cyber"), when it sent one. */
 	errorType?: string;
+	/** How long the provider asked to wait before the next request, when its headers said so. */
+	errorRetryAfterMs?: number;
 	/** Set by the session on a refusal whose own words leave size or tokens open: a shortening did not cure it, so it was for the request's bytes. */
 	refusedForSize?: true;
 	/**
@@ -371,6 +389,8 @@ export interface ToolResultMessage<TDetails = any> {
 	content: (TextContent | ImageContent)[]; // Supports text and images
 	details?: TDetails;
 	isError: boolean;
+	/** The call read nothing and ran nothing: the content is the program's own refusal, never something a tool brought back. */
+	refused?: true;
 	timestamp: number; // Unix timestamp in milliseconds
 }
 
@@ -507,6 +527,11 @@ export interface AnthropicMessagesCompat {
 	supportsEagerToolInputStreaming?: boolean;
 	/** Whether the provider supports Anthropic long cache retention (`cache_control.ttl: "1h"`). Default: true. */
 	supportsLongCacheRetention?: boolean;
+	/**
+	 * Anthropic itself said that this model thinks by effort. For a model the
+	 * catalogue doesn't know, which no name or level of ours tells apart.
+	 */
+	adaptiveThinking?: boolean;
 }
 
 /**
@@ -597,6 +622,18 @@ export interface VercelGatewayRouting {
 }
 
 // Model interface for the unified model system
+/** Dollars per million tokens. */
+export interface TokenPrices {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
+export interface LongPromptPrice extends TokenPrices {
+	over: number;
+}
+
 export interface Model<TApi extends Api> {
 	id: string;
 	name: string;
@@ -620,7 +657,21 @@ export interface Model<TApi extends Api> {
 		 * and cache writes) is over `over` tokens: on the whole request, output
 		 * included. Set only where the provider's own price page says so.
 		 */
-		longPrompt?: { over: number; input: number; output: number; cacheRead: number; cacheWrite: number };
+		longPrompt?: LongPromptPrice;
+		/**
+		 * Prices the provider has announced for a later day, earliest first. From
+		 * `at` (an ISO time) on, a request pays that entry instead of the prices
+		 * above, long-prompt price included.
+		 */
+		from?: ReadonlyArray<TokenPrices & { at: string; longPrompt?: LongPromptPrice }>;
+		/** Hours of the day, in UTC, at which the provider charges `times` its prices, Monday to Friday. */
+		weekdayPeak?: { times: number; hours: ReadonlyArray<readonly [from: number, to: number]> };
+		/**
+		 * Set where nobody has said this model's price: the prices are then the
+		 * dearest of what this names ("Claude Opus"). Good for choosing how to
+		 * cache, and for an "up to" that says so, never for a cost that is kept.
+		 */
+		likeDearest?: string;
 	};
 	contextWindow: number;
 	maxTokens: number;

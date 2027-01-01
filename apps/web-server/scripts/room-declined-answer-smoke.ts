@@ -38,9 +38,9 @@ try {
 		await settled();
 	};
 	const answered = async (text: string, before: number) => {
-		await waitUntil(async () => requestBodies.length > before && (await page.getByText(/Answer from claude-/).count()) > answers, `"${text}" is answered`, 20_000);
+		await waitUntil(async () => requestBodies.length > before && (await page.getByRole("main").getByText(/Answer from claude-/).count()) > answers, `"${text}" is answered`, 20_000);
 		await settled();
-		answers = await page.getByText(/Answer from claude-/).count();
+		answers = await page.getByRole("main").getByText(/Answer from claude-/).count();
 		return requestBodies.slice(before);
 	};
 	let answers = 0;
@@ -72,7 +72,7 @@ try {
 		await inView("after the next answer");
 		await open();
 		await inView("after a reload");
-		answers = await page.getByText(/Answer from claude-/).count();
+		answers = await page.getByRole("main").getByText(/Answer from claude-/).count();
 		before = requestBodies.length;
 		await send("Another harmless question.");
 		[next] = await answered("Another harmless question.", before);

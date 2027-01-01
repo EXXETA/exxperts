@@ -1,0 +1,105 @@
+/* THE WINDOWS APP: no title bar of Windows' own (titleBarStyle in apps/desktop/src/main.ts). Its three window buttons stand
+   at the right of the page's own top row, as a Mac's stand at its left (34-desktop-app.css). The row holds the menu button
+   (58-app-menu.css), the sidebar button, the room's name with its actions, and the head of what is open at
+   the right, all on one middle line; whatever stands last in it ends before the window's buttons. The row moves the window.
+   The window says how tall and how wide its buttons are, in the page's own pixels. It keeps them as tall as the row at any
+   zoom (windowsButtons in apps/desktop/src/shell-window.ts), and in full screen, without them, the row goes to the edge. */
+/* Registered, so it is a length for the browsers' head too, on systems without these buttons (43-room-browser.css). */
+@property --win-right { syntax: "<length>"; inherits: true; initial-value: 0px; }
+html.desktop-app-win {
+	--win-line: max(50px, env(titlebar-area-height, 50px));
+	--win-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+	--window-row: var(--win-line);
+	--win-button-top: calc((var(--win-line) - 28px) / 2);
+}
+/* Full, the window has no buttons, though it still tells the page of their place (desktop/window-buttons.ts). */
+html.desktop-app-win.window-full { --win-right: 0px; }
+
+/* What moves the window: the strip, and what lies over it. Their controls click, and so does a dialog that reaches up to
+   them; beside it the window still moves. */
+html.desktop-app-win .desktop-drag-strip { display: block; position: fixed; top: 0; left: 0; right: 0; z-index: 20; height: var(--win-line); -webkit-app-region: drag; }
+/* Above the strip, which would take the clicks on what stands in it. */
+html.desktop-app-win :is(.sidebar-header, .topbar) { position: relative; z-index: 21; -webkit-app-region: drag; }
+html.desktop-app-win :is(.artifact-viewer-head, .preview-head, .attachments-panel .att-head) { -webkit-app-region: drag; }
+html.desktop-app-win :is(.sidebar-header, .topbar, .artifact-viewer-head, .preview-head, .att-head) :is(a, button, input, select, [role="menu"]),
+html.desktop-app-win .sidebar-toggle-floating,
+html.desktop-app-win :is([aria-modal="true"], [role="dialog"], [role="menu"], .room-asks-note, .call-elsewhere) { -webkit-app-region: no-drag; }
+/* The open drawer lies over these bars, and they come after it in the page. */
+html.desktop-app-win[data-shows-drawer] :is(.topbar, .artifact-viewer-head, .preview-head, .attachments-panel .att-head) { -webkit-app-region: no-drag; }
+html.desktop-app-win .sidebar-header img { -webkit-user-drag: none; }
+
+/* In the row: the sidebar button. The logo has a line of its own under it. */
+html.desktop-app-win .sidebar-header .sidebar-toggle,
+html.desktop-app-win .sidebar-toggle-floating { top: var(--win-button-top); }
+html.desktop-app-win .rooms-sidebar.rooms-sidebar .sidebar-header { padding: calc(var(--win-line) + 8px) 10px 8px 20px; }
+
+@media (min-width: 761px) {
+	html.desktop-app-win.sidebar-collapsed .rooms-sidebar.rooms-sidebar .sidebar-header { padding: var(--win-line) 0 0; }
+	/* The room's bar. */
+	html.desktop-app-win .workbench:not(.with-right-pane) > .main > .topbar > .topbar-actions { margin-right: calc(var(--win-right) + 4px); }
+	/* The chat's words have faded before they reach the row, so nobody sees that they end there: its scroll bar begins under the window's buttons. */
+	html.desktop-app-win .main > .topbar + .messages-frame > .messages { margin-top: var(--win-line); padding-top: calc(84px - var(--win-line)); scroll-padding-top: calc(68px - var(--win-line)); }
+
+	/* The head of what is open at the right. */
+	html.desktop-app-win:not(.panel-slides) .workbench > :is(.preview-pane, .artifact-viewer, .attachments-panel) { z-index: 21; }
+	html.desktop-app-win .workbench > :is(.preview-pane, .artifact-viewer, .attachments-panel) { position: relative; }
+	html.desktop-app-win .attachments-panel .att-head { height: var(--win-line); min-height: var(--win-line); padding-right: calc(16px + var(--win-right)); }
+	/* With the room's places in it, it stands whole under the window's buttons. */
+	html.desktop-app-win .attachments-panel .att-head:has(> .panel-tabs) { height: calc(var(--win-line) + 42px); padding: var(--win-line) 14px 4px var(--panel-edge); }
+	/* The button that opened it stays where it was pressed, beside the window's own. */
+	html.desktop-app-win .att-head:has(> .panel-tabs) { position: relative; & .side-button { position: absolute; top: calc((var(--win-line) - 36px) / 2); right: calc(var(--win-right) + 16px); } }
+	html.desktop-app-win { --open-file-top: 6px; }
+	html.desktop-app-win .workbench > .artifact-viewer > .artifact-viewer-head { min-height: calc(var(--win-line) - var(--open-file-top)); padding-top: 0; padding-right: calc(4px + var(--win-right)); padding-bottom: var(--open-file-top); }
+	/* A narrow file: its buttons keep their marks alone, or its name had no room beside the window's own three. Narrower, they stand under its name, and only its cross beside that. */
+	@container open-file (min-width: 561px) and (max-width: 640px) { html.desktop-app-win .file-edit-open > svg { display: block; } html.desktop-app-win .artifact-viewer-actions > button { & > svg { margin: 0; } & > span:nth-child(n + 2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } } }
+	@container open-file (max-width: 560px) {
+		html.desktop-app-win .artifact-viewer-head:has(.artifact-viewer-actions > :nth-child(2)) {
+			min-height: calc(var(--win-line) - var(--open-file-top) + 36px); padding-bottom: calc(var(--open-file-top) + 36px);
+			& > .artifact-viewer-head-right { position: absolute; right: 8px; bottom: 4px; }
+			& .artifact-viewer-close { position: absolute; right: calc(var(--win-right) - 4px); bottom: calc(100% + 13px); }
+			&:has(.artifact-viewer-close) > .artifact-viewer-provenance { padding-right: 32px; }
+		}
+	}
+	html.desktop-app-win .preview-head { min-height: var(--win-line); padding-top: 0; padding-right: calc(12px + var(--win-right)); padding-bottom: 0; }
+
+}
+
+/* Under the row: a page, a step without a sidebar, and what fills the window. */
+html.desktop-app-win .landing-shell > .landing { margin-top: var(--win-line); }
+html.desktop-app-win .landing-shell > .landing { padding-top: 20px; }
+html.desktop-app-win .absorb-workspace { box-sizing: border-box; padding-top: var(--win-line); }
+html.desktop-app.desktop-app-win:not(.desktop-app-mac):not([data-shows-rooms]) .maintain-workspace .absorb-workspace-header { padding-top: 10px; }
+html.desktop-app-win :is(.mermaid-viewer-overlay, .memory-panel-alone) { top: var(--win-line); }
+
+/* A window as narrow as a phone. */
+@media (max-width: 760px) {
+	/* Where the sidebar button ends. */
+	html.desktop-app-win { --win-left: 68px; --room-bar-h: var(--win-line); }
+	html.desktop-app-win .landing-shell.with-product-sidebar:has(> .landing):not(:has(.first-run))::before { height: var(--win-line); }
+	html.desktop-app-win :is(.room-settings-overlay, .finder-veil) { box-sizing: border-box; padding-top: var(--win-line); }
+	html.desktop-app-win :is(.finder, .ask-window) { height: 100%; }
+	/* The room's name between the sidebar button and the window's buttons. That button is the way back to the rooms. */
+	html.desktop-app-win .app .topbar .topbar-home-btn { display: none; }
+	html.desktop-app.desktop-app-win:not(.desktop-app-mac) .app .topbar.topbar { height: var(--win-line); min-height: var(--win-line); padding: 0 calc(var(--win-right) + 4px) 0 calc(var(--win-left) + 8px); }
+	@media (max-width: 480px) { html.desktop-app-win .app .topbar .left > .room-mark { display: none; } }
+	/* A file covers the room, and its head is the row. An arrow back to the files ends it as its cross does, and stands apart from the row's own buttons. */
+	html.desktop-app.desktop-app-win:not(.desktop-app-mac) .workbench.with-file-pane .artifact-viewer-head { min-height: var(--win-line); padding: 0 calc(var(--win-right) + 14px) 0 calc(var(--win-left) + 12px); }
+	html.desktop-app-win .artifact-viewer-head:has(> .artifact-viewer-back) .artifact-viewer-close { display: none; }
+	html.desktop-app-win .artifact-viewer-head:has(> .artifact-viewer-back)::before { content: ""; flex: none; width: 1px; height: 20px; margin-right: 8px; background: var(--exx-divider); }
+	html.desktop-app-win[data-shows-file]:not([data-shows-drawer]) .app-menu { z-index: 56; }
+	/* So do Settings, whose window is as large as this one. */
+	html.desktop-app-win .settings-dialog-backdrop { padding-top: 0; }
+	html.desktop-app-win .settings-dialog-backdrop .settings-dialog.settings-look-next {
+		& .settings-dialog-bar { min-height: var(--win-line); padding-right: var(--win-right); -webkit-app-region: drag; & button { -webkit-app-region: no-drag; } }
+		&.show-list .settings-dialog-bar { right: var(--win-right); padding-right: 0; }
+		&.show-list .settings-dialog-head { padding-top: 9px; padding-right: calc(60px + var(--win-right)); }
+	}
+	/* The drawer covers the window, so its logo and New room have a line of their own under the window's buttons. */
+	html.desktop-app-win .rooms-sidebar.rooms-sidebar.rooms-sidebar .sidebar-header { padding: calc(var(--win-line) + 4px) 8px 0 20px; }
+}
+/* Zoomed in, the row has no room for a file's name and its buttons between the two groups: they stand under it. */
+@media (max-width: 560px) {
+	html.desktop-app-win .workbench.with-file-pane .artifact-viewer { top: var(--win-line); }
+	html.desktop-app.desktop-app-win:not(.desktop-app-mac) .workbench.with-file-pane .artifact-viewer-head { padding: 0 14px; }
+	html.desktop-app-win .artifact-viewer-head:has(> .artifact-viewer-back)::before { display: none; }
+}

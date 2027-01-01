@@ -7,7 +7,7 @@ import { CLOSED_ON_PURPOSE, FREE_PRIVATE_REFUSAL } from "./card-text.js";
 
 /**
  * The address side of a room's site decision, shared by the Mac's box
- * (box-session.ts) and the Windows box's proxy (windows/box-proxy.ts), which
+ * (box-session.ts) and the Windows box's proxy (box-proxy.ts), which
  * carries it into the Windows worker's bundle: so it imports nothing of the
  * server's.
  */
@@ -42,7 +42,7 @@ function localAddress(address: string): boolean {
  * (the IPv6 forms that carry an IPv4 address included). Windows' proxy judges
  * each address with `publicOnlyRefusal` instead.
  */
-const FREE_DENIED_RANGES: readonly string[] = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "224.0.0.0/3", "fc00::/7"];
+const FREE_DENIED_RANGES: readonly string[] = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "192.0.0.0/24", "224.0.0.0/3", "fc00::/7", "fec0::/10", "ff00::/8"];
 
 /** Why a room on Auto can't reach a name that led to these addresses, or null when each is public. */
 function publicOnlyRefusal(addresses: readonly string[]): string | null {

@@ -561,7 +561,10 @@ try {
 		const { waitEvery } = await import("./smoke-wait.js");
 		const { declinedQuestionNoteText } = await import("../src/thread-items-by-id.js");
 		const { ANSWER_FLOOR_MS, NOBODY_TO_OPEN_PAGE } = await import("../src/room-box/card-text.js");
-		const { SCHEDULED_QUESTION_DECLINED, scheduledPromptBackgroundDeclinedQuestionItemIdPrefix, scheduledPromptBackgroundFailureItemId } = executionAdapter;
+		const { SAY_PAGE_CLOSED } = await import("../src/scheduled-closed-pages.js");
+		const { scheduledPromptBackgroundDeclinedQuestionItemIdPrefix, scheduledPromptBackgroundFailureItemId } = executionAdapter;
+		const { HELD_FOR_THE_PERSON, HELD_SAY_SO } = await import("../src/scheduled-run-question-declined.js");
+		const { listRoomJobs } = await import("../src/room-jobs/jobs-store.js");
 		const { grantPersistentRoomMcpConnector } = await import("../src/persistent-room-mcp-settings.js");
 		const { readConnectorToolChoices, setConnectorToolChoices } = await import("../src/connector-tool-choices.js");
 		const waitUntil = waitEvery(25, 30_000);
@@ -647,8 +650,9 @@ try {
 			};
 			const billedFor = (runId: string) => loadUsage().filter((row: any) => row.runId === runId);
 
-			// --- Today's wait: a connector action, a connector's form and a page outside the room's sites are each declined
-			// at once, with the same notes in the landing, word for word, and the same refusal for the page.
+			// --- Today's wait: a connector's form and a page outside the room's sites are each declined at once, with the same
+			// notes in the landing, word for word, and the same refusal for the page. A connector action is kept for the person's
+			// yes (scheduled-held-mail-smoke), so it leaves no note that it was declined.
 			{
 				const roomId = questionRoom("Questions Today Room", ["asana", "toyspace"]);
 				const { run, done } = startRun(roomId, "today's questions", [[deleteProject("Q3")], [{ name: "mcp", arguments: { tool: "toyspace_ask", args: JSON.stringify({ label: "today", form: "one" }) } }], [{ name: "fetch_url", arguments: { url: "https://news.example.org/today" } }]]);
@@ -656,9 +660,11 @@ try {
 				assert(readBackgroundRun(run.runId).status === "succeeded", `today's run completes, got ${readBackgroundRun(run.runId).status}/${readBackgroundRun(run.runId).reason} ${readBackgroundRun(run.runId).message}`);
 				assert(deletes() === 0, `nothing reached the connector, got ${JSON.stringify(connector.called)}`);
 				const notes = notesOf(roomId, run.runId);
-				assert(JSON.stringify(notes) === JSON.stringify([declinedQuestionNoteText(ASK_TITLE, true), declinedQuestionNoteText("MCP Input Request\nServer: toyspace\n\nWhich city?")]), `the landing's notes, word for word, got ${JSON.stringify(notes)}`);
-				assert(toolResults[0]?.startsWith(`${SCHEDULED_QUESTION_DECLINED} Nothing was sent to Asana.`) && toolResults[2] === NOBODY_TO_OPEN_PAGE, `the model is told each was declined, got ${JSON.stringify(toolResults)}`);
-				console.log("ok: with today's wait, a run's connector, form and page questions are declined at once, with the same notes");
+				assert(JSON.stringify(notes) === JSON.stringify([declinedQuestionNoteText("MCP Input Request\nServer: toyspace\n\nWhich city?")]), `the landing's notes, word for word, got ${JSON.stringify(notes)}`);
+				assert(toolResults[0]?.startsWith(`${HELD_FOR_THE_PERSON} ${HELD_SAY_SO} Nothing was sent to Asana.`) && toolResults[2] === `${NOBODY_TO_OPEN_PAGE} ${SAY_PAGE_CLOSED}`, `the model is told each was declined, got ${JSON.stringify(toolResults)}`);
+				const [kept] = listRoomJobs(roomId);
+				assert(kept?.state === "needs_you" && kept.name === "today's questions" && kept.held?.runId === run.runId && kept.held.card.title === ASK_TITLE, `the connector's action waits as a job of the room, got ${JSON.stringify(kept)}`);
+				console.log("ok: with today's wait, a run's form and page questions are declined at once, with the same notes, and its connector's action is kept for the person");
 			}
 
 			const questions = await import("../src/scheduled-run-questions.js");
@@ -881,9 +887,9 @@ try {
 				await pause(ANSWER_FLOOR_MS + 50);
 				assert(answerScheduledQuestion(waitingRoom, held.card.id, "once", owner) === "answered", "the waiting run's yes is taken");
 				await done;
-				assert(readBackgroundRun(run.runId).status === "succeeded" && !readBackgroundRun(run.runId).lease && billedFor(run.runId).length === 1, `the run set aside ends as before, billed once, got ${readBackgroundRun(run.runId).status}, ${billedFor(run.runId).length} row(s)`);
+				assert(readBackgroundRun(run.runId).status === "succeeded" && !readBackgroundRun(run.runId).lease && JSON.stringify(billedFor(run.runId).map((row: any) => row.step ?? false)) === "[true,false]", `the run set aside ends as before, its step and its answer billed once each, got ${readBackgroundRun(run.runId).status}, ${billedFor(run.runId).length} row(s)`);
 				await processScheduledPromptBackgroundRunExecutionOnce({ workerId: "scheduler-execution:smoke:second", now: dueNow, limit: 1, leaseMs: 60_000, heartbeatMs: 1_000 });
-				assert(readBackgroundRun(second.runId).status === "succeeded" && billedFor(run.runId).length === 1, `once the run ended, the waiting room's second task runs, got ${readBackgroundRun(second.runId).status}/${readBackgroundRun(second.runId).reason}`);
+				assert(readBackgroundRun(second.runId).status === "succeeded" && billedFor(run.runId).length === 2, `once the run ended, the waiting room's second task runs, got ${readBackgroundRun(second.runId).status}/${readBackgroundRun(second.runId).reason}`);
 				console.log("ok: while one room's run waits on its card, another room's task runs; the waiting room's next task waits as room in use and runs after it");
 			}
 
@@ -914,8 +920,6 @@ try {
 						sharedServer: false,
 						waitSeconds: () => 0,
 						turnsRunning: () => 0,
-						specialistTasksRunning: () => 0,
-						abortSpecialistTasks: () => {},
 						schedulerTickRunning: () => loop.isRunning(),
 						stopLoops: () => loop.stop(),
 					});

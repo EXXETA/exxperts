@@ -55,7 +55,8 @@ const {
 	writeMemoryDocument,
 	MEMORY_ROOM_BUSY_SENTENCE,
 } = await import("../src/memory-entries-store.js");
-const { findEntryLocation, parseMemoryDocument, renderMemoryDocument, restoreEntry, applyUserEdit } = await import("../src/memory-entries.js");
+const { findEntryLocation, parseMemoryDocument, renderMemoryDocument, renderArchive, renderBootMemory, restoreEntry, applyUserEdit } = await import("../src/memory-entries.js");
+const { asRoomReads } = await import("../src/memory-plain-start.js");
 
 const agentId = "memory-entries-store-smoke-room";
 const model = { provider: "openai-compatible", model: "gpt-5.5", label: "GPT-5.5" };
@@ -132,6 +133,23 @@ const V1_L1B = `<!-- exxeta:l1b schema_version=1 -->
 No checkpointed sessions yet.
 `;
 
+/** The same in the room's start text: no line only the app needs, no heading over nothing. */
+const V1_L1B_AS_READ = `# What you know
+
+### Commercial terms
+
+- The Nordwind contract renews annually; legal signs before June. (saved 2026-08-20)
+- Invoices go out on the first working day of the month. **must-keep**
+
+### Working style
+
+- Send commercial summaries as one page, numbers first.
+
+## Open items
+
+- Chase the vendor for the signed addendum.
+`;
+
 try {
 	createPersistentAgentFromScaffoldInput({
 		displayName: "Memory Entries Store Smoke Room",
@@ -141,7 +159,7 @@ try {
 	fs.writeFileSync(l1bPath, V1_L1B, { mode: 0o600 });
 
 	// --- 1. The boot is a no-op on a file nobody has migrated -----------------
-	assert(bootL1bLayer("boot_before_migration") === V1_L1B, "an unmigrated room's boot prompt must carry its L1b byte for byte");
+	assert(bootL1bLayer("boot_before_migration") === V1_L1B_AS_READ, "an unmigrated room's boot prompt must carry its memory as every room reads it, with no migration");
 
 	// --- 2. The first load migrates, and it is a normal recorded write --------
 	// A fixed migration time keeps this run independent of the wall clock: the
@@ -191,7 +209,7 @@ try {
 	assert(!context.includes("<!-- e:"), "the context render must strip every entry metadata line");
 	assert(!context.includes("entries: next="), "the context render must strip the id counter");
 	assert(context.includes("The Nordwind contract renews annually"), "the context render keeps the memory itself");
-	assert(bootL1bLayer("boot_after_migration") === context, "the room boot must read the context render");
+	assert(bootL1bLayer("boot_after_migration") === asRoomReads(context), "the room boot must read the context render, under its plain headings");
 	assert(bootL1bLayer("boot_after_migration") !== migratedBytes, "the room must not be paying for the metadata lines any more");
 
 	// --- 7. A delete is a demotion to the archive, and it is disclosed --------
@@ -216,7 +234,9 @@ try {
 	const archived = readArchive(agentId);
 	assert(archived.length === 1 && archived[0].id === nordwind!.id && archived[0].archived === "2026-09-13", `the archive file must hold the entry, got ${JSON.stringify(archived)}`);
 	const contextWithArchive = contextRender(agentId);
-	assert(/_Archived: 1 older note from Sep 2026; use memory_recall to read them\._/.test(contextWithArchive), `a demoted topic must carry its pointer line, got:\n${contextWithArchive}`);
+	assert(!/_Archived:/.test(contextWithArchive), `a note she deleted is never read back, so no line sends the room to look for it, got:\n${contextWithArchive}`);
+	const contextWithDemoted = renderBootMemory(fs.readFileSync(l1bPath, "utf-8"), renderArchive([{ ...archived[0]!, why: "budget" }]));
+	assert(/_Archived: 1 older note from Sep 2026; use memory_recall to read them\._/.test(contextWithDemoted), `a demoted topic must carry its pointer line, got:\n${contextWithDemoted}`);
 	assert(!contextWithArchive.includes("Nordwind"), "a demoted entry is out of context");
 
 	// --- 8. Restore brings it back and empties the archive row ---------------

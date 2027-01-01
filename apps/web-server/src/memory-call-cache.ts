@@ -7,12 +7,14 @@
 // A provider can keep a prompt's start cached for a while ("short", its
 // default, or "long"), or not at all ("none"). What pays off depends on the
 // call:
-// - chat, specialists and scheduled runs re-send the same start turn after
+// - chat and scheduled runs re-send the same start turn after
 //   turn: "short". A chat turn asks for an hour instead where its past calls
 //   say that costs less (chat-cache.ts).
 // - consult is one call whose prompt starts with the time to the millisecond,
 //   so no consult can read another's cache: "none". A memory ask picks the
 //   memory it sends by its question, so neither can it: "none".
+// - a side question sends the same start as the one before it on that side,
+//   the chat in it, and people ask on within minutes: "short".
 // - Memory model calls were measured: none reads its cache back (Remember was
 //   18 to 20% cheaper on Claude without it), so every kind asks for none. A
 //   discussion turn re-sends the same notes each turn, but its prompt changes
@@ -25,7 +27,7 @@
 // (`longPays`); anywhere else it falls back to "short".
 //
 // Two settings override the kinds' own values, for test runs:
-// PI_CACHE_RETENTION=long for chat, specialists and scheduled runs, and
+// PI_CACHE_RETENTION=long for chat and scheduled runs, and
 // EXXPERTS_MEMORY_CACHE_RETENTION for the Memory model calls: one value for
 // every kind ("long"), or kinds by name ("remember-part=long,fold=none").
 
@@ -35,7 +37,7 @@ export const MEMORY_CALL_KINDS = ["remember-single", "remember-part", "remember-
 
 export type MemoryCallKind = (typeof MEMORY_CALL_KINDS)[number];
 
-export const CALL_KINDS = ["chat", "specialist", "scheduled", "consult", "memory-ask", ...MEMORY_CALL_KINDS] as const;
+export const CALL_KINDS = ["chat", "scheduled", "consult", "memory-ask", "side-chat", ...MEMORY_CALL_KINDS] as const;
 
 export type CallKind = (typeof CALL_KINDS)[number];
 
@@ -54,10 +56,10 @@ export function isMemoryCallKind(kind: CallKind): kind is MemoryCallKind {
 /** Each kind's own value. */
 const BY_KIND: Record<CallKind, CacheRetention> = {
 	chat: "short",
-	specialist: "short",
 	scheduled: "short",
 	consult: "none",
 	"memory-ask": "none",
+	"side-chat": "short",
 	"remember-single": "none",
 	"remember-part": "none",
 	"remember-final": "none",
@@ -73,7 +75,7 @@ const BY_KIND: Record<CallKind, CacheRetention> = {
 };
 
 function overrideOf(kind: CallKind): CacheRetention | undefined {
-	if (kind === "consult" || kind === "memory-ask") return undefined;
+	if (kind === "consult" || kind === "memory-ask" || kind === "side-chat") return undefined;
 	if (!isMemoryCallKind(kind)) return process.env.PI_CACHE_RETENTION === "long" ? "long" : undefined;
 	const raw = String(process.env.EXXPERTS_MEMORY_CACHE_RETENTION ?? "").trim();
 	if (isRetention(raw)) return raw;

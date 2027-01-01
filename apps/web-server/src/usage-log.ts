@@ -35,12 +35,24 @@ export interface UsageRow {
 	/** How many of cacheWrite were one-hour writes, priced higher. Absent on older rows and when none were. */
 	cacheWrite1h?: number;
 	cost: number;
+	/** The cost is the provider's own figure (OpenRouter, xAI, a gateway), not tokens at the price on file. Absent on older rows. */
+	told?: true;
+	/** The answer was cut before its provider counted it, so the tokens are partly our estimate. Absent on every other row. */
+	estimated?: true;
 	tools?: string[];
-	/** Background-run id for runs billed via appendUsageOnce. Absent on older rows. */
+	/** A call of a scheduled run that wasn't its answer: a step on the way, or one that was cut. Absent on every other row. */
+	step?: true;
+	/** Background-run id for a scheduled run's rows. Absent on older rows. */
 	runId?: string;
+	/** The answer this call worked on, by the id of the message it answers. Absent on older rows and on use that is no chat answer. */
+	answer?: string;
 	/** Written without the duplicate check, which could not read the log: the run's rows may hold this one twice. Absent on every other row. */
 	unchecked?: true;
-	/** The model calls a scheduled row sums, each as its session message holds it, so the start-up import can match them. Absent on other rows and on older rows. */
+	/** A web search in a request of its own (company-search.ts), beside the calls of the answer it was for. Absent on every other row. */
+	search?: true;
+	/** A picture made in a request of its own (pictures/ask-maker.ts), beside the calls of the answer it was for. Absent on every other row. */
+	picture?: true;
+	/** The model calls a scheduled row sums where a run has one row, on a shared server and before each call had its own; each as its session message holds it, so the start-up import can match them. Absent on other rows and on older rows. */
 	calls?: UsageCall[];
 	/** Which Memory model call it was (memory-call-cache.ts), so cache settings can be compared. Absent on older rows. */
 	callKind?: MemoryCallKind;
@@ -97,13 +109,56 @@ export function modelCallMetadata(roomId: string, kind: UsageKind, who?: { perso
 	return person ? { user_id: person } : undefined;
 }
 
-export function appendUsage(row: UsageRow, warn?: (message: string) => void): void {
-	const stamped = row.person ? row : { ...row, ...serverHooks().usageOwner?.(row.agent, row.kind) };
+let hearsRow: ((row: UsageRow) => void) | undefined;
+/** Told of each row as it is written. */
+export function onUsageRow(listener: (row: UsageRow) => void): void {
+	hearsRow = listener;
+}
+
+/** Rows a full disk or a locked file didn't take, in order: the next row brings them along. */
+let unwritten: string[] = [];
+const UNWRITTEN_MOST = 5_000;
+
+/** Whole or not at all: a full disk takes a part, which would stand there as a broken line, and the rows would come again behind it. */
+function appendLines(text: string): void {
+	const bytes = Buffer.from(text, "utf-8");
+	fs.mkdirSync(USAGE_DIR, { recursive: true, mode: 0o700 });
+	const fd = fs.openSync(USAGE_FILE, "a", 0o600);
+	let taken = 0;
 	try {
-		fs.mkdirSync(USAGE_DIR, { recursive: true, mode: 0o700 });
-		fs.appendFileSync(USAGE_FILE, JSON.stringify(stamped) + "\n", { mode: 0o600 });
+		while (taken < bytes.length) taken += fs.writeSync(fd, bytes, taken);
+	} catch (error) {
+		// By its path: Windows lets a file that is open for adding only grow.
+		if (taken > 0) fs.truncateSync(USAGE_FILE, fs.fstatSync(fd).size - taken);
+		throw error;
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+/** `failed` is told of a row that couldn't be written. It is kept until the next one can be; money would be miscounted without it. With `keep` false the caller brings the row again itself. */
+export function appendUsage(row: UsageRow, failed?: (message: string) => void, keep = true): void {
+	const stamped = row.person ? row : { ...row, ...serverHooks().usageOwner?.(row.agent, row.kind) };
+	const lines = [...unwritten, `${JSON.stringify(stamped)}\n`];
+	try {
+		appendLines(lines.join(""));
+		unwritten = [];
 	} catch (e) {
-		warn?.(`failed to append usage row: ${(e as Error).message}`);
+		if (keep) unwritten = lines.slice(-UNWRITTEN_MOST);
+		failed?.(`a usage row could not be written and comes again ${keep ? "with the next one" : "at the next start"}: ${(e as Error).message}`);
+	}
+	hearsRow?.(stamped);
+}
+
+/** Whether the log holds all that was spent: rows it didn't take are tried again first. */
+export function usageIsWritten(): boolean {
+	if (unwritten.length === 0) return true;
+	try {
+		appendLines(unwritten.join(""));
+		unwritten = [];
+		return true;
+	} catch {
+		return false;
 	}
 }
 
@@ -133,16 +188,18 @@ export function closeTornUsageLine(warn?: (message: string) => void): void {
  */
 export function appendUsageOnce(row: UsageRow & { runId: string }, warn?: (message: string) => void): unknown {
 	let recorded = false;
+	const look = (line: string) => {
+		if (recorded || !line.includes(row.runId)) return;
+		try {
+			const existing = JSON.parse(line) as UsageRow;
+			recorded = existing?.runId === row.runId && existing.kind === row.kind;
+		} catch {
+			// a damaged line is no row
+		}
+	};
 	try {
-		forEachUsageLine((line) => {
-			if (recorded || !line.includes(row.runId)) return;
-			try {
-				const existing = JSON.parse(line) as UsageRow;
-				recorded = existing?.runId === row.runId && existing.kind === row.kind;
-			} catch {
-				// a damaged line is no row
-			}
-		}, DUPLICATE_CHECK_BYTES);
+		unwritten.forEach(look);
+		forEachUsageLine(look, DUPLICATE_CHECK_BYTES);
 	} catch (error) {
 		appendUsage({ ...row, unchecked: true }, warn);
 		return error;
@@ -239,14 +296,17 @@ export function forEachUsageLine(visit: (line: string) => void, lastBytes?: numb
 }
 
 /** A line as a row, or nothing for a damaged line (a crash mid-append), which costs that row, never the log. */
-function usageRowOf(line: string): UsageRow | undefined {
+export function usageRowOf(line: string): UsageRow | undefined {
 	let row: UsageRow;
 	try {
 		row = JSON.parse(line) as UsageRow;
 	} catch {
 		return undefined;
 	}
-	return row && typeof row.ts === "number" ? row : undefined;
+	if (!row || typeof row.ts !== "number") return undefined;
+	// One part that is no number would make every sum it goes into none, and a limit measured against that is never reached.
+	for (const part of ["input", "output", "cacheRead", "cacheWrite", "cost"] as const) if (!Number.isFinite(row[part])) row[part] = 0;
+	return row;
 }
 
 /** Each row of the usage log in file order. Throws as forEachUsageLine does. */
@@ -276,7 +336,7 @@ export function resolveUsageAuthType(provider: string | undefined, providerConfi
 	if (!provider) return undefined;
 	try {
 		const credential = AuthStorage.create().get(provider);
-		if (credential?.type === "oauth") return "oauth";
+		if (credential?.type === "oauth" || credential?.type === "copilot_program" || (credential?.type === "claude_code" && !credential.billed)) return "oauth";
 		if (credential?.type === "api_key") return "api_key";
 	} catch {
 		// Fall through to the configured check below.

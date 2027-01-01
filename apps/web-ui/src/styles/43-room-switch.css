@@ -1,0 +1,52 @@
+/* Going from room to room: a room's last messages in its frame (kept-messages.tsx), and the note that another room asks
+   something (room-asks-note.tsx). */
+
+/* The messages lie in the box as the chat's own do, as far apart. */
+.kept-messages { display: contents; gap: inherit; }
+
+/* The sidebar is drawn once and moved from screen to screen (kept-place.tsx): it lies in each as its own child would. */
+.kept-place { display: contents; }
+
+/* A window takes the focus itself as it opens (window-focus.ts): the first Tab shows the first ring. */
+[aria-modal="true"]:focus { outline: none; }
+
+/* Another room asks something: over the page's top right corner, under its top bar, and under every window. */
+.room-asks-note.is-shown {
+	position: fixed; z-index: 38; top: calc(56px + env(safe-area-inset-top, 0px)); right: 16px;
+	box-sizing: border-box; width: max-content; max-width: min(400px, calc(100vw - 24px)); padding: 8px 8px 8px 12px;
+	display: flex; align-items: center; gap: 12px;
+	color: var(--fg); background: color-mix(in srgb, var(--exx-input-needed) 8%, var(--bg));
+	border: 1px solid color-mix(in srgb, var(--exx-input-needed) 55%, var(--border)); border-radius: 12px; box-shadow: var(--exx-shadow-popover);
+	font-size: var(--size-small); line-height: 18px;
+	animation: room-asks-note-comes var(--move-large) var(--move-ease);
+}
+.room-asks-note > p:not(.sr-only) { margin: 0; }
+.room-asks-note.is-shown > p { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.room-asks-note > :is(.room-mark, button) { flex: none; }
+.room-asks-note b { font-weight: 500; }
+.room-asks-note > button:where(:not(:first-of-type)) { margin-left: -8px; }
+@keyframes room-asks-note-comes { from { opacity: 0; transform: translateY(-4px); } }
+/* On a phone it lies under the room's places, which stay in reach. */
+@media (max-width: 720px) { .room-asks-note.is-shown { top: calc(var(--room-bar-h, 48px) + var(--room-places-h, 48px) + var(--phone-lost-line, 0px) + 8px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; width: auto; max-width: none; } }
+/* Outside a room the page's foot is free, and its top holds the title and the main button: there it lies at the foot. */
+html:not([data-shows-bar][data-shows-bar]) .room-asks-note.is-shown { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+/* So it does on a phone over the memory, the files or the computer. A window too short for that has its own place for it (43-zoomed-window.css). */
+@media (min-height: 561px) { html[data-shows-bar] .room-asks-note.is-shown.is-at-foot { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); } }
+/* Beside an open panel it stays over the chat: the panel's top holds what is pressed and typed there, the browser's address too. */
+@media (min-width: 721px) {
+	.workbench .topbar .title-row > :nth-last-child(1 of :not(.sr-only)) { anchor-name: --room-name; }
+	.workbench .topbar .topbar-actions { anchor-name: --room-actions; }
+	@supports (anchor-name: --room-name) { html[data-shows-bar] .room-asks-note.is-shown { left: calc(anchor(--room-name left, 60px) - 48px); right: calc(anchor(--room-actions right, 12px) + 4px); width: fit-content; justify-self: end; } }
+}
+@media (prefers-reduced-motion: reduce) { .room-asks-note.is-shown { animation: none; } }
+/* What stood around the last chat, while the next room opens (components/still-picture.tsx): its parts stand in the place as if they were the place's own. */
+.still-picture { display: contents; }
+/* What stood in the panel as the person left the room, over it until it has read again. Below the panel's own menus and questions. */
+.workbench > .attachments-panel:has(> .panel-picture) { position: relative; }
+.panel-picture { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
+/* What was left, over the next room's frame until that is whole (room-picture.ts). */
+.page-left.page-left { position: fixed; z-index: 6; box-sizing: border-box; margin: 0; overflow: hidden; background: var(--bg); }
+/* In the desktop app the bar and the panel stand higher, over the strip that moves the window. */
+html.desktop-app .page-left.page-left { z-index: 22; }
+.landing.page-left { overflow: auto; scrollbar-width: none; }
+.page-left.page-left, .page-left.page-left * { animation: none !important; transition: none !important; }

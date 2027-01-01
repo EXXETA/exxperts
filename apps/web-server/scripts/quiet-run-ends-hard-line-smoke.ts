@@ -10,12 +10,12 @@
 // The choices' other rows: task-choices-hard-line-smoke.ts. End to end, on a real server (task-choices-setup.ts).
 import fs from "node:fs";
 import path from "node:path";
+import { longAnswer } from "./smoke-long-answer.js";
 import { assert, waitUntil } from "./size-limit-setup.js";
-import { entriesOf, entryWith, finish, keptAnswer, NOTHING, quietRoom, recordOf, rooms, row, run, sessionFileOf } from "./task-choices-setup.js";
+import { entriesOf, entryWith, finish, keptAnswer, longChatRoom, NOTHING, quietRoom, recordOf, rooms, row, run, sessionFileOf } from "./task-choices-setup.js";
 
 const { requestLearn } = await import("../src/memory-learn.js");
 const { readLearnedEntries } = await import("../src/room-learned-mark.js");
-const { setOneChat } = await import("../src/one-chat-switch.js");
 const { withRoomSaveLock } = await import("../src/memory-commit.js");
 const { insertRoomChangeLine } = await import("../src/room-change-line.js");
 
@@ -23,8 +23,8 @@ try {
 	await rooms.open();
 
 	await row("1 a learn let go while a run with nothing new is still ending reads nothing of it, so the room learns nothing and the chat gets no line", async () => {
-		// Words of hers with no fact in them: a learn of them alone writes no note.
-		const room = await quietRoom("Quiet While Ending", "She said alpha. Please keep that in mind.", (id) => setOneChat(id, true));
+		// Words of hers with no fact in them, and no ask to note them: a learn of them alone writes no note, and says nothing of it.
+		const room = await longChatRoom("Quiet While Ending", "She said alpha. Then we talked for a while.");
 		const hers = entryWith(room, "user", "She said alpha")!;
 		const before = recordOf(room).items;
 		// A long answer takes the room past its window: the run's end waits for its summary, which the stand-in answers late.
@@ -32,10 +32,11 @@ try {
 		rooms.gateway.summaryDelayMs = 15_000;
 		try {
 			const asked = rooms.gateway.requests.length;
-			const ending = run(room.id, "Is the price lower than last week?", `${NOTHING}\nFACT the quiet run says omega.\n${"I read every supplier's page again, line by line. ".repeat(10_000)}`, { tellOnlyNew: true });
+			const ending = run(room.id, "Is the price lower than last week?", `${NOTHING}\nFACT the quiet run says omega.\nI read every supplier's page again.\n${longAnswer(500_000)}`, { tellOnlyNew: true });
 			await waitUntil(() => rooms.gateway.requests.slice(asked).some((request) => request.summary) && Boolean(entryWith(room, "assistant", "the quiet run says omega")), "the run has answered and its end waits for the summary", 120_000);
 			const calls = rooms.gateway.learnCalls.length;
-			requestLearn(room.id, room.conversationId, "now");
+			// As a pause asks for it: one the person asked for says in the chat that it kept nothing.
+			requestLearn(room.id, room.conversationId, "pause");
 			let ended = false;
 			void ending.then(() => { ended = true; }, () => {});
 			await waitUntil(() => readLearnedEntries(sessionFileOf(room)).has(hers.id), "the learn reads her words", 25_000);
@@ -53,13 +54,13 @@ try {
 	});
 
 	await row("2 the room can't be opened while a run with nothing new is still ending, and opened after it, the model reads nothing of the run", async () => {
-		const room = await quietRoom("Opened While Ending", "FACT she said alpha. Please keep that in mind.", (id) => setOneChat(id, true));
+		const room = await longChatRoom("Opened While Ending", "FACT she said alpha. Please keep that in mind.");
 		// As in row 1, the run's end waits for its summary.
 		rooms.gateway.windows["room-model"] = 128_000;
 		rooms.gateway.summaryDelayMs = 15_000;
 		try {
 			const asked = rooms.gateway.requests.length;
-			const ending = run(room.id, "Is the price lower than last week?", `${NOTHING}\n${"I read every supplier's page again, line by line. ".repeat(10_000)}`, { tellOnlyNew: true });
+			const ending = run(room.id, "Is the price lower than last week?", `${NOTHING}\nI read every supplier's page again.\n${longAnswer(500_000)}`, { tellOnlyNew: true });
 			await waitUntil(() => rooms.gateway.requests.slice(asked).some((request) => request.summary) && Boolean(entryWith(room, "assistant", "supplier's page")), "the run has answered and its end waits for the summary", 120_000);
 			delete rooms.gateway.windows["room-model"];
 			let ended = false;

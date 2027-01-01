@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Try pointing</title>
+<style>
+body{margin:0;font:16px/24px -apple-system,"Segoe UI",system-ui,sans-serif;color:#1d1d1f;background:#f6f6f8;display:grid;grid-template-columns:minmax(340px,440px) 1fr;min-height:100vh}
+ol{margin:0;padding:36px 28px 36px 56px;background:#fff}li{margin-bottom:16px}li::marker{font-weight:700}h1{font-size:22px;margin:0 0 20px -24px}
+main{padding:36px;display:grid;gap:28px;align-content:start;justify-items:start}
+table{border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}td,th{padding:9px 22px;text-align:left}td+td,th+th{text-align:right}th{color:#6e6e73;font-weight:500}
+article{background:#fff;border-radius:12px;padding:16px 22px;max-width:460px}article b{display:block}canvas,label{background:#fff;border-radius:12px;padding:16px 22px}
+button{font:inherit;padding:4px 14px;border:0;border-radius:8px;background:#3b7a57;color:#fff}button:disabled{opacity:.5}small{color:#6e6e73}kbd{font:inherit;font-weight:600}
+</style>
+<ol><h1>Three minutes, everything here is made up</h1>
+<li>A <b>door</b> stands at the right edge of the screen. Press it. A message says why it needs your permission: press <b>Continue</b>, and in System Settings turn on <b>exxperts pointing try 2 Helper</b>. A second message comes by itself: press <b>Point now</b>.</li>
+<li>Point at the <b>table</b>. All of it lights up: press it once. Write <i>which one is over?</i> and press <kbd>Enter</kbd>. Then press the file in your message and look at it.</li>
+<li>Press the door, then the <b>chart</b>. Take a picture with <kbd>⌃⇧⌘4</kbd>, all four keys, and drag over the chart. Press <kbd>⌘V</kbd> in the question. A small copy of the chart shows. Ask anything.</li>
+<li>Press the door, then the <b>message</b>. Write a few words and drag the question half over the edge of the screen. Press <kbd>Esc</kbd>. Press the door and the message once more: the question is whole again, with your words.</li>
+<li>Press the door with the <b>right button</b>. Choose another room there: the door changes. Look through the rest of the menu, and drag the door where you like it.</li>
+<li>That is all. <button>I am done</button> Whatever felt wrong or slow, say it in the project chat.</li>
+</ol>
+<main>
+<table aria-label="Budget of the party"><tr><th>What<th>Planned<th>Spent<tr><td>Lanterns<td>240<td>272<tr><td>Cake<td>310<td>335<tr><td>Music<td>400<td>380</table>
+<article aria-label="A message from Ada"><b>Ada Example</b><small>Saturday, garden party</small><p>Can you bring the long table by three? Ben has the lanterns, and the music starts at six.</p></article>
+<canvas width="420" height="200" role="img" aria-label="Spent per week"></canvas>
+<label>Password <input type="password" value="made-up-secret-77"></label>
+</main>
+<script>
+document.querySelector("button").addEventListener("click", ({ target }) => { target.disabled = true; void fetch("/done"); });
+const c = document.querySelector("canvas"), g = c.getContext("2d");
+g.scale(1, 1); g.font = "15px sans-serif";
+[["Week 1", 40], ["Week 2", 90], ["Week 3", 150], ["Week 4", 70]].forEach(([name, high], at) => { g.fillStyle = "#3b7a57"; g.fillRect(20 + at * 100, 170 - high, 60, high); g.fillStyle = "#1d1d1f"; g.fillText(name, 24 + at * 100, 192); });
+</script>
+</html>

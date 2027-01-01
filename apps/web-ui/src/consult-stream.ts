@@ -34,6 +34,9 @@
  * machine testable in plain node: apps/web-server/scripts/consult-card-smoke.ts.
  */
 
+import { readRoundTable, type RoundTable } from "../../web-server/src/round-table";
+import { asksSeveral } from "./asked-rooms";
+
 /**
  * Under another room's answer that joined this chat (on the desktop) although the person pressed Stop: the room finished
  * before the Stop reached it. While no message has brought it to this chat's model, the button takes it out again.
@@ -99,6 +102,8 @@ export interface ConsultState {
 	model: ConsultModel | null;
 	/** Accumulated deltas while streaming; replaced by the authoritative end text. */
 	text: string;
+	/** Several rooms asked at once: their answers so far and how they compare; null for one room. */
+	table: RoundTable | null;
 	/** Folded to the pill (the consult runs identically either way). */
 	minimized: boolean;
 	/**
@@ -161,6 +166,7 @@ export type ConsultAction =
 	  }
 	| { type: "started"; consultId: string; targetRoomId: string; targetDisplayName: string; model: ConsultModel }
 	| { type: "delta"; consultId: string; delta: string }
+	| { type: "table"; consultId: string; table: RoundTable | null }
 	| { type: "end"; consultId: string; text: string; l1bFingerprint: L1bFingerprint; generatedAt: string; warnings?: string[] }
 	/** `code` distinguishes machine reasons (e.g. "prompt_overflow", §8.6) from plain failures. */
 	| { type: "error"; consultId: string; message: string; code?: string }
@@ -232,6 +238,7 @@ export interface HeldConsult extends ConsultCard {
 	askedOff: boolean;
 	/** The answer so far; the end's text once done. */
 	text: string;
+	table: RoundTable | null;
 	phase: "streaming" | "done" | "stopped" | "failed";
 	l1bFingerprint: L1bFingerprint | null;
 	generatedAt: string | null;
@@ -240,7 +247,7 @@ export interface HeldConsult extends ConsultCard {
 }
 
 // Two lines every answer carries (persistent-agent-consult.ts, buildConsultAnswer): the card's subline already states both.
-const CONSULT_STANDING_WARNINGS = new Set(["no memory has been written", "the consulted room was not activated and records no trace of this consult"]);
+const CONSULT_STANDING_WARNINGS = new Set(["no memory has been written", "the consulted room was not activated and records no trace of this consult"]); // not shown
 
 /** The warnings a consult's end carries that the card shows, such as Memorize lagging: not the two every answer carries. */
 export function shownConsultWarnings(raw: unknown): string[] {
@@ -287,6 +294,7 @@ export function readHeldConsult(raw: unknown): HeldConsult | null {
 			requestedAt: text(entry?.requestedAt),
 		})),
 		text: end ? String(end.text ?? "") : String(held.text ?? ""),
+		table: readRoundTable(held.table),
 		phase,
 		l1bFingerprint: end ? fingerprint(end.l1bFingerprint) : null,
 		generatedAt: end ? text(end.generatedAt) : null,
@@ -311,6 +319,7 @@ export function createConsultState(): ConsultState {
 		requestedAt: null,
 		model: null,
 		text: "",
+		table: null,
 		minimized: false,
 		asOfCheckpointAt: null,
 		l1bFingerprint: null,
@@ -389,10 +398,12 @@ export function canTransferConsult(state: ConsultState): boolean {
 /**
  * What Ask again sends from a card cut by the time limit, which says to ask again: the same question to the same room,
  * as a follow-up on the same consult when it has earlier exchanges, else as a new consult. Null wherever the card shows
- * another line, and when the room is gone.
+ * another line, and when the room is gone. Several rooms asked at once can always be asked again: picking them anew
+ * takes longer than one.
  */
 export function askAgainOf(state: ConsultState, roomGone: boolean): { targetRoomId: string; question: string; followUp: boolean } | null {
-	if (roomGone || state.errorCode !== CONSULT_TIME_LIMIT_CODE || !state.targetRoomId || !state.question) return null;
+	if (roomGone || !state.targetRoomId || !state.question) return null;
+	if (state.errorCode !== CONSULT_TIME_LIMIT_CODE && !asksSeveral(state.targetRoomId)) return null;
 	// A failure's line shows once the room list has the room (the card's subline).
 	const lineShown = state.phase === "stopped" || (state.phase === "failed" && state.failureRead === "listed");
 	return lineShown ? { targetRoomId: state.targetRoomId, question: state.question, followUp: state.exchanges.length > 0 } : null;
@@ -475,15 +486,23 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 
 		case "delta": {
 			if (!isForActiveConsult(previous, action.consultId) || previous.phase !== "streaming") {
-				effects.push({ kind: "dropped", reason: "delta outside the active stream", consultId: action.consultId });
+				effects.push({ kind: "dropped", reason: "delta outside the active stream", consultId: action.consultId }); // not shown
 				return { state: previous, effects };
 			}
 			return { state: { ...previous, text: previous.text + action.delta }, effects };
 		}
 
+		case "table": {
+			if (!isForActiveConsult(previous, action.consultId) || previous.phase !== "streaming") {
+				effects.push({ kind: "dropped", reason: "table outside the active stream", consultId: action.consultId }); // not shown
+				return { state: previous, effects };
+			}
+			return { state: { ...previous, table: action.table ?? previous.table }, effects };
+		}
+
 		case "end": {
 			if (!isForActiveConsult(previous, action.consultId) || previous.phase !== "streaming") {
-				effects.push({ kind: "dropped", reason: "end outside the active stream", consultId: action.consultId });
+				effects.push({ kind: "dropped", reason: "end outside the active stream", consultId: action.consultId }); // not shown
 				return { state: endedElsewhere(previous, action.consultId), effects };
 			}
 			// The room finished before the Stop reached it: where the answer joins the chat, it says so there.
@@ -509,7 +528,7 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 		case "error": {
 			// On the desktop an answer that ended whole can still fail to join the chat: the server says so after its end.
 			if (!isForActiveConsult(previous, action.consultId) || (previous.phase !== "streaming" && previous.phase !== "done")) {
-				effects.push({ kind: "dropped", reason: "error outside the active stream", consultId: action.consultId });
+				effects.push({ kind: "dropped", reason: "error outside the active stream", consultId: action.consultId }); // not shown
 				return { state: endedElsewhere(previous, action.consultId), effects };
 			}
 			// Stopped vs failed is decided by whether this client asked to abort,
@@ -525,7 +544,7 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 
 		case "failure_read": {
 			if (!isForActiveConsult(previous, action.consultId)) {
-				effects.push({ kind: "dropped", reason: "room list read for a non-active consult", consultId: action.consultId });
+				effects.push({ kind: "dropped", reason: "room list read for a non-active consult", consultId: action.consultId }); // not shown
 				return { state: previous, effects };
 			}
 			// The read decides once: "unread" follows every read's end, and never undoes "listed".
@@ -559,6 +578,7 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 				// target + model. `minimized` is preserved (a follow-up from the pill
 				// keeps looping folded; from the card it was already expanded).
 				text: "",
+				table: null,
 				l1bFingerprint: null,
 				generatedAt: null,
 				warnings: [],
@@ -622,6 +642,7 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 					requestedAt: held.requestedAt,
 					model: held.model,
 					text: held.text,
+					table: held.table,
 					minimized: same && previous.minimized,
 					asOfCheckpointAt: held.asOfCheckpointAt,
 					l1bFingerprint: held.l1bFingerprint,
@@ -640,18 +661,10 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 
 		case "gone":
 			if (!isForActiveConsult(previous, action.consultId)) {
-				effects.push({ kind: "dropped", reason: "gone for a non-active consult", consultId: action.consultId });
+				effects.push({ kind: "dropped", reason: "gone for a non-active consult", consultId: action.consultId }); // not shown
 				return { state: endedElsewhere(previous, action.consultId), effects };
 			}
 			return { state: createConsultState(), effects };
 	}
 }
 
-/** `sha256:ab12…9f4e` — the abbreviated fingerprint shown in the footer meta. */
-export function abbreviateFingerprint(fingerprint: L1bFingerprint | null): string | null {
-	if (!fingerprint) return null;
-	const value = fingerprint.value.trim();
-	if (!value) return null;
-	const short = value.length > 9 ? `${value.slice(0, 4)}…${value.slice(-4)}` : value;
-	return `${fingerprint.algorithm}:${short}`;
-}

@@ -27,6 +27,7 @@ import { removeLeftCopies } from "./forget-erase.js";
 import { clearRememberPartNotes, clearRememberWork, isRememberConversationId, partsPath, rememberWorkDir, writeRememberFile } from "./remember-parts-cache.js";
 import { roomChangeCountAtStart, roomChangeCountMoved } from "./room-change-count.js";
 import { MEMORY_RUN_FORGOTTEN_SENTENCE, MESSAGE_DELETED_RUN_SENTENCE } from "./forget-note-words.js";
+import { whenRoomIsDeleted } from "./room-deleted.js";
 import { serverHooks } from "./server-hooks.js";
 
 export type RememberJobState = "reading" | "done" | "failed" | "cancelled";
@@ -269,11 +270,6 @@ export function cancelRememberJob(agentId: string, conversationId: string, reaso
 	return true;
 }
 
-/** The rooms with a job still reading: a shared server's sweep goes on while one of a private conversation runs. */
-export function roomsRememberJobsRead(): string[] {
-	return [...jobs].flatMap(([key, job]) => (job.state === "reading" ? [key.slice(0, key.indexOf("\u0000"))] : []));
-}
-
 /** Stops each running job whose room `which` picks, by the job's key: a shared server's stop for a person whose private conversation they no longer hold. */
 export function cancelRememberJobsWhere(which: (agentId: string) => boolean): void {
 	for (const [key, job] of jobs) {
@@ -281,6 +277,9 @@ export function cancelRememberJobsWhere(which: (agentId: string) => boolean): vo
 		if (job.state === "reading" && which(agentId)) job.controller.abort();
 	}
 }
+
+// A stopped job writes no proposal: it would make the deleted room's folder again.
+whenRoomIsDeleted((agentId) => cancelRememberJobsWhere((room) => room === agentId));
 
 /** Resolves when the job on this conversation has ended (at once when there is none). */
 export async function rememberJobSettled(agentId: string, conversationId: string): Promise<void> {

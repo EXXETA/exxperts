@@ -15,9 +15,9 @@ const LEFT_OUT = "button, svg, img, figure, .figure-strip, [aria-hidden='true']"
 // The only look a tag gets: a table has no borders without it, and no colour is named, so the borders follow the text.
 const TAG_STYLE: Record<string, string> = { TABLE: "border-collapse:collapse", TH: "border:1px solid;padding:4px 8px", TD: "border:1px solid;padding:4px 8px" };
 // Around a selection that sits inside one of these, the marks it still needs.
-const MARKS_AROUND = "pre, code, a, strong, em, del, sup, sub, kbd";
-const LISTS_AND_TABLES = "ul, ol, table, thead, tbody, tr";
-const ONE_BLOCK = "li, th, td, p, h1, h2, h3, h4, h5, h6";
+const MARKS_AROUND = "pre, code, a, strong, em, del, sup, sub, kbd"; // not shown
+const LISTS_AND_TABLES = "ul, ol, table, thead, tbody, tr"; // not shown
+const ONE_BLOCK = "li, th, td, p, h1, h2, h3, h4, h5, h6"; // not shown
 
 function cleanCopy(element: Element, target: Document): Element {
 	const copy = target.createElement(element.tagName);
@@ -150,6 +150,18 @@ function copyByCommand(text: string): void {
 	box.remove();
 	if (focused instanceof HTMLElement) focused.focus();
 	if (!copied) throw new Error("the browser refused the copy");
+}
+
+/** Whether the words are on the clipboard now. */
+export async function copyPlainText(text: string): Promise<boolean> {
+	const clipboard: Clipboard | undefined = navigator.clipboard;
+	try {
+		if (clipboard) await clipboard.writeText(text);
+		else copyByCommand(text);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /** Puts an answer on the clipboard: its markdown as text/plain and, where the browser can, clean HTML beside it. */

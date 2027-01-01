@@ -94,6 +94,11 @@ export type ConnectionHealthAction =
 	 * room leave, resume, checkpoint rebind). Not a failure, and not a cure.
 	 */
 	| { type: "swapped"; now: number }
+	/**
+	 * The page is back from a sleep. What failed while it slept says nothing about now: the run starts over,
+	 * with its whole grace, so a phone taken out of a pocket is not met by a warning.
+	 */
+	| { type: "woke"; now: number }
 	/** Time passed; re-evaluate whether the grace window has elapsed. */
 	| { type: "tick"; now: number };
 
@@ -149,6 +154,8 @@ export function reduceConnectionHealth(state: ConnectionHealthState, action: Con
 				},
 				action.now,
 			);
+		case "woke":
+			return state.unhealthySince === null ? state : { ...state, failedAttempts: 0, unhealthySince: action.now, warn: false };
 		case "tick":
 			return withWarn(state, action.now);
 	}

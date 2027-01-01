@@ -14,11 +14,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContextOptions } from "playwright";
 import { agentsRoot, assert, baseUrl, openRoom, requestJson, RoomSocket, startRoomStateServer, stopRoomStateServer } from "./room-state-setup.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { openAppHome, openRoomPanel, withPanelClosed } from "./smoke-open-app.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { desktop, phone } from "./settings-look-smoke-parts.js";
 import { memoryPanel, toMemory } from "./memory-panel-smoke-parts.js";
-import { ADD_NOTE_LINE_LABEL, notesEmptySentence } from "../../web-ui/src/memory-surface-copy.js";
+import { emptyLine } from "../../web-ui/src/memory-panel-words.js";
 import { newRoomGoal } from "../src/open-items.js";
 
 const ok = (row: string, what: string) => console.log(`ok ${row} ${what}`);
@@ -75,7 +75,7 @@ async function checkMadeNow(): Promise<void> {
 	try {
 		const sent = await socket.prompt("Hello, this is my first message.");
 		assert(sent.length > 0 && sent.every((request) => !`${request.system}\n${request.messages.map((message) => message.text).join("\n")}`.includes("Get to know")), `the first message reaches the model with no first goal in what the room is told, got ${sent.length} requests`);
-		assert(sent[0].system.includes("## Active Items") || sent[0].system.includes("## Open items"), "the start text still holds the memory's open items section");
+		assert(sent[0].system.includes("# What you know") && !/## (?:Active Items|Open items|Recent Context|Earlier conversations|Chronos)/.test(sent[0].system), "the start text has the room's notes, and no heading over nothing");
 	} finally {
 		await socket.close();
 	}
@@ -104,10 +104,10 @@ async function checkTab(browser: Browser): Promise<void> {
 		const page = await context.newPage();
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Fresh Tab" }).getByRole("link").click();
-		await page.locator(".attachments-entry").click();
+		await openRoomPanel(page, "Files");
 		await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 		await toMemory(page);
-		await memoryPanel(page).getByText(notesEmptySentence(true), { exact: true }).waitFor({ timeout: 10_000 }).catch(async () => {
+		await memoryPanel(page).getByText(emptyLine(true), { exact: true }).waitFor({ timeout: 10_000 }).catch(async () => {
 			throw new Error(`${at}: the Memory tab of a room made now never says how notes come; it reads ${JSON.stringify(await memoryPanel(page).innerText())}`);
 		});
 		const rows = await memoryPanel(page).locator(".note[data-note]").count();
@@ -134,18 +134,18 @@ async function checkLearningOff(browser: Browser): Promise<void> {
 		}
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
-		await page.locator(".attachments-entry").click();
+		await openRoomPanel(page, "Files");
 		await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 		await toMemory(page);
-		const expected = notesEmptySentence(role === "owner", true);
+		const expected = emptyLine(role === "owner", true);
 		await memoryPanel(page).getByText(expected, { exact: true }).waitFor({ timeout: 10_000 }).catch(async () => {
 			throw new Error(`${role}: the Memory tab of a room whose Learning is off never says ${JSON.stringify(expected)}; it reads ${JSON.stringify(await memoryPanel(page).innerText())}`);
 		});
-		const adds = await memoryPanel(page).getByRole("textbox", { name: ADD_NOTE_LINE_LABEL, exact: true }).count();
+		const adds = await memoryPanel(page).getByRole("button", { name: "Add a note", exact: true }).count();
 		assert(role === "owner" ? adds === 1 : adds === 0, `${role}: Add a note ${role === "owner" ? "offered" : "not offered"}, got ${adds}`);
 		await closeContext(context);
 	}
-	assert(notesEmptySentence(true, true) !== notesEmptySentence(true) && notesEmptySentence(false, true) !== notesEmptySentence(false), "with Learning off the line reads otherwise than with it on");
+	assert(emptyLine(true, true) !== emptyLine(true) && emptyLine(false, true) !== emptyLine(false), "with Learning off the line reads otherwise than with it on");
 	ok("R6", "the Memory tab of a room made now with Learning off says so, with add notes yourself only for whoever has Add a note");
 }
 
@@ -173,7 +173,7 @@ try {
 	await checkMadeBefore();
 	if (!executable || !fs.existsSync(executable)) console.log("skip R4 and R6 (Chromium not installed)");
 	else {
-		const browser = await chromium.launch();
+		const browser = withPanelClosed(await chromium.launch());
 		try {
 			await checkTab(browser);
 			await checkLearningOff(browser);

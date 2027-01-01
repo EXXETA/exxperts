@@ -166,7 +166,8 @@ async function main(): Promise<void> {
 	assert(refusedLine(true).endsWith(NEVER_A_SKILL) && !refusedLine(false).includes("skill"), `the refused line: ${refusedLine(true)} | ${refusedLine(false)}`);
 	const triggers: [string, Record<string, unknown>][] = [
 		["is refused a write outside the room's folder", { command: `echo x > ${quoted(path.join(plainWork, "refused.txt"))}` }],
-		["exits non-zero with no output", { command: "exit 3" }],
+		["fails with no output", { command: "false" }],
+		["keeps its error to itself and then ends with a number", { command: `/bin/cat ${quoted(path.join(plainWork, "none.txt"))} 2>/dev/null; exit 3` }],
 		["times out with no output", { command: "/bin/sleep 5", timeout: 1 }],
 		["prints the refusal's words and exits 0", { command: "echo 'cp: x: Operation not permitted' >&2; true" }],
 		["fails with the refusal's words in Node's lower case", { command: "echo \"Error: EPERM: operation not permitted, open '/x.txt'\" >&2; exit 1" }],
@@ -184,6 +185,7 @@ async function main(): Promise<void> {
 		const ownWords: [string, Record<string, unknown>][] = [
 			["Python's missing module", { command: "echo \"ModuleNotFoundError: No module named 'pptx'\" >&2; exit 1" }],
 			["git outside a repository", { command: "echo 'fatal: not a git repository (or any of the parent directories): .git' >&2; exit 128" }],
+			["an end of its own choosing", { command: "exit 3" }],
 			["a timeout after some output", { command: "echo started; /bin/sleep 5", timeout: 1 }],
 		];
 		for (const [label, input] of ownWords) {
@@ -476,7 +478,7 @@ async function main(): Promise<void> {
 	});
 }
 
-main().catch((error) => {
+await main().catch((error) => {
 	failures.push(`crashed: ${(error as Error).stack}`);
 }).finally(() => {
 	fs.rmSync(folder, { recursive: true, force: true });

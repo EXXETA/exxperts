@@ -1,0 +1,1442 @@
+{
+	"A recording is being read for {roomName}.": {
+		"de": "Für {roomName} wird gerade eine Aufnahme gelesen.",
+		"fr": "Transcription d’un enregistrement en cours pour {roomName}.",
+		"es": "Se está leyendo una grabación para {roomName}.",
+		"it": "Lettura di una registrazione in corso per {roomName}."
+	},
+	"Add a decision": {
+		"de": "Entscheidung hinzufügen",
+		"fr": "Ajouter une décision",
+		"es": "Añadir una decisión",
+		"it": "Aggiungi una decisione"
+	},
+	"Add a modifier, for example Alt, so typing keeps working.": {
+		"de": "Nimm eine Sondertaste dazu, zum Beispiel Alt, damit du weiter normal tippen kannst.",
+		"fr": "Ajoutez une touche de modification, par exemple Alt, pour pouvoir continuer à taper normalement.",
+		"es": "Añade una tecla modificadora, por ejemplo Alt, para poder seguir escribiendo.",
+		"it": "Aggiungi un tasto modificatore, per esempio Alt, così puoi continuare a scrivere."
+	},
+	"Add a modifier, for example ⌥, so typing keeps working.": {
+		"de": "Nimm eine Sondertaste dazu, zum Beispiel ⌥, damit du weiter normal tippen kannst.",
+		"fr": "Ajoutez une touche de modification, par exemple ⌥, pour pouvoir continuer à taper normalement.",
+		"es": "Añade una tecla modificadora, por ejemplo ⌥, para poder seguir escribiendo.",
+		"it": "Aggiungi un tasto modificatore, per esempio ⌥, così puoi continuare a scrivere."
+	},
+	"Add a question": {
+		"de": "Frage hinzufügen",
+		"fr": "Ajouter une question",
+		"es": "Añadir una pregunta",
+		"it": "Aggiungi una domanda"
+	},
+	"Add a to-do": {
+		"de": "Punkt hinzufügen",
+		"fr": "Ajouter une chose à faire",
+		"es": "Añadir un pendiente",
+		"it": "Aggiungi una cosa da fare"
+	},
+	"All voice settings": {
+		"de": "Alle Einstellungen zur Stimme",
+		"fr": "Tous les réglages de la voix",
+		"es": "Todos los ajustes de voz",
+		"it": "Tutte le impostazioni della voce"
+	},
+	"Allow it above, or say no.": {
+		"de": "Erlaub es oben, oder sag Nein.",
+		"fr": "Autorisez-le ci-dessus, ou dites non.",
+		"es": "Permítelo arriba, o di que no.",
+		"it": "Consenti qui sopra, o di’ di no."
+	},
+	"Allow it above, or unmute to say no.": {
+		"de": "Erlaub es oben, oder schalte das Mikrofon ein, um Nein zu sagen.",
+		"fr": "Autorisez-le ci-dessus, ou réactivez le micro pour dire non.",
+		"es": "Permítelo arriba, o reactiva el micrófono para decir que no.",
+		"it": "Consenti qui sopra, o riaccendi il microfono per dire no."
+	},
+	"Allow it in the settings of your browser or your computer.": {
+		"de": "Erlaub es in den Einstellungen deines Browsers oder deines Computers.",
+		"fr": "Autorisez-le dans les réglages de votre navigateur ou de votre ordinateur.",
+		"es": "Permítelo en los ajustes de tu navegador o de tu ordenador.",
+		"it": "Consentilo nelle impostazioni del browser o del computer."
+	},
+	"An answer that was on its way still comes in the chat.": {
+		"de": "Eine Antwort, die schon unterwegs war, kommt noch im Chat.",
+		"fr": "Une réponse déjà en route arrive quand même dans le chat.",
+		"es": "Una respuesta que estaba en camino llegará igualmente al chat.",
+		"it": "Una risposta già in arrivo appare comunque nella chat."
+	},
+	"Another app is using the microphone.": {
+		"de": "Eine andere App benutzt gerade das Mikrofon.",
+		"fr": "Une autre application utilise le micro.",
+		"es": "Otra app está usando el micrófono.",
+		"it": "Un’altra app sta usando il microfono."
+	},
+	"Answer the question above to go on.": {
+		"de": "Beantworte die Frage oben, um weiterzumachen.",
+		"fr": "Répondez à la question ci-dessus pour continuer.",
+		"es": "Responde a la pregunta de arriba para seguir.",
+		"it": "Rispondi alla domanda qui sopra per continuare."
+	},
+	"Back to Voice": {
+		"de": "Zurück zu Stimme",
+		"fr": "Retour à Voix",
+		"es": "Volver a Voz",
+		"it": "Torna a Voce"
+	},
+	"Back to the call with": {
+		"de": "Zurück zum Gespräch mit",
+		"fr": "Retour à l’appel avec",
+		"es": "Volver a la llamada con",
+		"it": "Torna alla chiamata con"
+	},
+	"Back to {roomName}": {
+		"de": "Zurück zu {roomName}",
+		"fr": "Retour à {roomName}",
+		"es": "Volver a {roomName}",
+		"it": "Torna a {roomName}"
+	},
+	"By when": {
+		"de": "Bis wann",
+		"fr": "Pour quand",
+		"es": "Para cuándo",
+		"it": "Entro quando"
+	},
+	"By when: {what}": {
+		"de": "Bis wann: {what}",
+		"fr": "Pour quand : {what}",
+		"es": "Para cuándo: {what}",
+		"it": "Entro quando: {what}"
+	},
+	"Call": {
+		"de": "Gespräch",
+		"fr": "Appel",
+		"es": "Llamada",
+		"it": "Chiamata"
+	},
+	"Call at {at}": {
+		"de": "Gespräch um {at}",
+		"fr": "Appel de {at}",
+		"es": "Llamada a las {at}",
+		"it": "Chiamata delle {at}"
+	},
+	"Call this room": {
+		"de": "Diesen Raum anrufen",
+		"fr": "Appeler ce salon",
+		"es": "Llamar a esta sala",
+		"it": "Chiama questa stanza"
+	},
+	"Call this room: talk, and hear it answer": {
+		"de": "Diesen Raum anrufen: Sprich und hör seine Antwort",
+		"fr": "Appeler ce salon : parlez, et entendez-le répondre",
+		"es": "Llamar a esta sala: habla y oye su respuesta",
+		"it": "Chiama questa stanza: parla e senti la sua risposta"
+	},
+	"Call with {roomName}": {
+		"de": "Gespräch mit {roomName}",
+		"fr": "Appel avec {roomName}",
+		"es": "Llamada con {roomName}",
+		"it": "Chiamata con {roomName}"
+	},
+	"Calling…": {
+		"de": "Ruft an…",
+		"fr": "Appel…",
+		"es": "Llamando…",
+		"it": "Avvio della chiamata…"
+	},
+	"Cancel": {
+		"de": "Abbrechen",
+		"fr": "Annuler",
+		"es": "Cancelar",
+		"it": "Annulla"
+	},
+	"Cancel (Escape)": {
+		"de": "Abbrechen (Escape)",
+		"fr": "Annuler (Échap)",
+		"es": "Cancelar (Escape)",
+		"it": "Annulla (Esc)"
+	},
+	"Cancel and remove the words (Escape)": {
+		"de": "Abbrechen und die Wörter entfernen (Escape)",
+		"fr": "Annuler et retirer les mots (Échap)",
+		"es": "Cancelar y quitar las palabras (Escape)",
+		"it": "Annulla e rimuovi le parole (Esc)"
+	},
+	"Cancel dictation": {
+		"de": "Diktat abbrechen",
+		"fr": "Annuler la dictée",
+		"es": "Cancelar el dictado",
+		"it": "Annulla la dettatura"
+	},
+	"Cancel the download": {
+		"de": "Herunterladen abbrechen",
+		"fr": "Annuler le téléchargement",
+		"es": "Cancelar la descarga",
+		"it": "Annulla il download"
+	},
+	"Cancel the download, {MODEL_LABEL}": {
+		"de": "Herunterladen abbrechen, {MODEL_LABEL}",
+		"fr": "Annuler le téléchargement, {MODEL_LABEL}",
+		"es": "Cancelar la descarga, {MODEL_LABEL}",
+		"it": "Annulla il download, {MODEL_LABEL}"
+	},
+	"Change the dictation key, now {talkKey}": {
+		"de": "Diktiertaste ändern, jetzt {talkKey}",
+		"fr": "Modifier la touche de dictée, actuellement {talkKey}",
+		"es": "Cambiar la tecla de dictado, ahora {talkKey}",
+		"it": "Modifica il tasto di dettatura, ora {talkKey}"
+	},
+	"Checking the download.": {
+		"de": "Das Heruntergeladene wird geprüft.",
+		"fr": "Vérification du téléchargement.",
+		"es": "Comprobando la descarga.",
+		"it": "Controllo del download."
+	},
+	"Choose a sound file or a video.": {
+		"de": "Wähl eine Tondatei oder ein Video.",
+		"fr": "Choisissez un fichier audio ou une vidéo.",
+		"es": "Elige un archivo de sonido o un vídeo.",
+		"it": "Scegli un file audio o un video."
+	},
+	"Close": {
+		"de": "Schließen",
+		"fr": "Fermer",
+		"es": "Cerrar",
+		"it": "Chiudi"
+	},
+	"Close. The notes wait in the room.": {
+		"de": "Schließen. Die Notizen warten im Raum.",
+		"fr": "Fermer. Les notes attendent dans le salon.",
+		"es": "Cerrar. Las notas esperan en la sala.",
+		"it": "Chiudi. Gli appunti aspettano nella stanza."
+	},
+	"Connect and try again.": {
+		"de": "Verbinde dich und versuch es nochmal.",
+		"fr": "Connectez-vous et réessayez.",
+		"es": "Conéctate e inténtalo de nuevo.",
+		"it": "Connettiti e riprova."
+	},
+	"Connect one, or turn it on.": {
+		"de": "Schließ eines an oder schalte es ein.",
+		"fr": "Branchez-en un, ou activez-le.",
+		"es": "Conecta uno o actívalo.",
+		"it": "Collegane uno, o accendilo."
+	},
+	"Correct the number if it's wrong.": {
+		"de": "Korrigier die Zahl, wenn sie nicht stimmt.",
+		"fr": "Corrigez le nombre s’il est faux.",
+		"es": "Corrige el número si no es correcto.",
+		"it": "Se il numero è sbagliato, correggilo."
+	},
+	"Could not read the voice settings.": {
+		"de": "Die Einstellungen der Stimme konnten nicht gelesen werden.",
+		"fr": "Les réglages de la voix n’ont pas pu être lus.",
+		"es": "No se han podido leer los ajustes de voz.",
+		"it": "Non è stato possibile leggere le impostazioni della voce."
+	},
+	"Couldn't look in memory": {
+		"de": "Konnte nicht im Gedächtnis nachschauen",
+		"fr": "N’a pas pu regarder dans la mémoire",
+		"es": "No ha podido mirar en la memoria",
+		"it": "Non ha potuto guardare nella memoria"
+	},
+	"Decision": {
+		"de": "Entscheidung",
+		"fr": "Décision",
+		"es": "Decisión",
+		"it": "Decisione"
+	},
+	"Decisions": {
+		"de": "Entscheidungen",
+		"fr": "Décisions",
+		"es": "Decisiones",
+		"it": "Decisioni"
+	},
+	"Delete the files for “{label}”": {
+		"de": "Dateien für „{label}“ löschen",
+		"fr": "Supprimer les fichiers pour « {label} »",
+		"es": "Eliminar los archivos de «{label}»",
+		"it": "Elimina i file per “{label}”"
+	},
+	"Dictate": {
+		"de": "Diktieren",
+		"fr": "Dicter",
+		"es": "Dictar",
+		"it": "Detta"
+	},
+	"Dictate: speak, and the text appears here ({keyLabel})": {
+		"de": "Diktieren: Sprich, und der Text erscheint hier ({keyLabel})",
+		"fr": "Dicter : parlez, et le texte apparaît ici ({keyLabel})",
+		"es": "Dictar: habla y el texto aparece aquí ({keyLabel})",
+		"it": "Detta: parla, e il testo appare qui ({keyLabel})"
+	},
+	"Dictation": {
+		"de": "Diktat",
+		"fr": "Dictée",
+		"es": "Dictado",
+		"it": "Dettatura"
+	},
+	"Dictation is ready.": {
+		"de": "Das Diktat ist bereit.",
+		"fr": "La dictée est prête.",
+		"es": "El dictado está listo.",
+		"it": "La dettatura è pronta."
+	},
+	"Dictation key": {
+		"de": "Diktiertaste",
+		"fr": "Touche de dictée",
+		"es": "Tecla de dictado",
+		"it": "Tasto di dettatura"
+	},
+	"Dictation removed": {
+		"de": "Diktat entfernt",
+		"fr": "Dictée retirée",
+		"es": "Dictado quitado",
+		"it": "Dettatura rimossa"
+	},
+	"Didn't work on this computer, so “{MODEL_LABEL}” listens, {megabytes}": {
+		"de": "Hat auf diesem Computer nicht geklappt, deshalb hört „{MODEL_LABEL}“ zu, {megabytes}",
+		"fr": "N’a pas fonctionné sur cet ordinateur, c’est donc « {MODEL_LABEL} » qui écoute, {megabytes}",
+		"es": "No ha funcionado en este ordenador, así que escucha «{MODEL_LABEL}», {megabytes}",
+		"it": "Non ha funzionato su questo computer, quindi ascolta “{MODEL_LABEL}”, {megabytes}"
+	},
+	"Done: keep the text ({keyLabel})": {
+		"de": "Fertig: Text behalten ({keyLabel})",
+		"fr": "Terminé : garder le texte ({keyLabel})",
+		"es": "Listo: conservar el texto ({keyLabel})",
+		"it": "Fatto: tieni il testo ({keyLabel})"
+	},
+	"Download the files for “{label}”": {
+		"de": "Dateien für „{label}“ herunterladen",
+		"fr": "Télécharger les fichiers pour « {label} »",
+		"es": "Descargar los archivos de «{label}»",
+		"it": "Scarica i file per “{label}”"
+	},
+	"Downloaded, {megabytes}": {
+		"de": "Heruntergeladen, {megabytes}",
+		"fr": "Téléchargé, {megabytes}",
+		"es": "Descargado, {megabytes}",
+		"it": "Scaricato, {megabytes}"
+	},
+	"Downloading, {megabytes} of {megabytes2}.": {
+		"de": "Wird heruntergeladen, {megabytes} von {megabytes2}.",
+		"fr": "Téléchargement, {megabytes} sur {megabytes2}.",
+		"es": "Descargando, {megabytes} de {megabytes2}.",
+		"it": "Download in corso, {megabytes} di {megabytes2}."
+	},
+	"Downloading…": {
+		"de": "Wird heruntergeladen…",
+		"fr": "Téléchargement…",
+		"es": "Descargando…",
+		"it": "Download in corso…"
+	},
+	"Draft a mail with them": {
+		"de": "Mail damit entwerfen",
+		"fr": "Préparer un mail avec elles",
+		"es": "Escribir un correo con ellas",
+		"it": "Prepara una mail con gli appunti"
+	},
+	"Draft a short follow-up mail to everyone who was in the call, from {file}: what was decided, and who does what by when.": {
+		"de": "Entwirf aus {file} eine kurze Mail an alle, die im Gespräch waren: was entschieden wurde und wer was bis wann macht.",
+		"fr": "Préparez un court mail de suivi pour toutes les personnes présentes à l’appel, à partir de {file} : ce qui a été décidé, et qui fait quoi pour quand.",
+		"es": "Escribe un borrador de correo breve para todos los que estaban en la llamada, a partir de {file}: qué se ha decidido, y quién hace qué y para cuándo.",
+		"it": "Prepara una breve mail per tutti quelli che erano nella chiamata, partendo da {file}: che cosa si è deciso, e chi fa che cosa entro quando."
+	},
+	"End the call or recording there.": {
+		"de": "Beende dort den Anruf oder die Aufnahme.",
+		"fr": "Terminez-y l’appel ou l’enregistrement.",
+		"es": "Termina allí la llamada o la grabación.",
+		"it": "Termina lì la chiamata o la registrazione."
+	},
+	"For who said what in a recording, {megabytes}": {
+		"de": "Damit klar ist, wer in einer Aufnahme was gesagt hat, {megabytes}",
+		"fr": "Pour savoir qui a dit quoi dans un enregistrement, {megabytes}",
+		"es": "Para saber quién dijo qué en una grabación, {megabytes}",
+		"it": "Per sapere chi ha detto cosa in una registrazione, {megabytes}"
+	},
+	"Gets fewer words wrong, {megabytes}": {
+		"de": "Versteht weniger Wörter falsch, {megabytes}",
+		"fr": "Se trompe sur moins de mots, {megabytes}",
+		"es": "Se equivoca en menos palabras, {megabytes}",
+		"it": "Sbaglia meno parole, {megabytes}"
+	},
+	"Getting ready, just this once": {
+		"de": "Wird vorbereitet, nur dieses eine Mal",
+		"fr": "Préparation, une seule fois",
+		"es": "Preparándolo todo, solo esta vez",
+		"it": "Preparazione, solo questa volta"
+	},
+	"Go on": {
+		"de": "Weiter",
+		"fr": "Reprendre",
+		"es": "Seguir",
+		"it": "Riprendi"
+	},
+	"Hang up": {
+		"de": "Auflegen",
+		"fr": "Raccrocher",
+		"es": "Colgar",
+		"it": "Riaggancia"
+	},
+	"Hide what is said": {
+		"de": "Gesagtes ausblenden",
+		"fr": "Masquer ce qui est dit",
+		"es": "Ocultar lo que se dice",
+		"it": "Nascondi ciò che viene detto"
+	},
+	"Holding {modifiers}. Add a key, or let go to keep just the modifiers.": {
+		"de": "{modifiers} wird gehalten. Drück eine Taste dazu, oder lass los, um nur die Sondertasten zu nehmen.",
+		"fr": "{modifiers} maintenu. Ajoutez une touche, ou relâchez pour garder seulement ces touches.",
+		"es": "Mantienes {modifiers}. Añade una tecla, o suelta para quedarte solo con las teclas modificadoras.",
+		"it": "Tieni premuto {modifiers}. Aggiungi un tasto, o lascia andare per tenere solo i tasti modificatori."
+	},
+	"How long a room waits for you to go on": {
+		"de": "Wie lange ein Raum wartet, bis du weitersprichst",
+		"fr": "Combien de temps un salon attend que vous continuiez",
+		"es": "Cuánto espera una sala a que sigas hablando",
+		"it": "Quanto aspetta una stanza prima che tu continui"
+	},
+	"How many spoke": {
+		"de": "Wie viele gesprochen haben",
+		"fr": "Combien de personnes ont parlé",
+		"es": "Cuántas personas han hablado",
+		"it": "Quante persone hanno parlato"
+	},
+	"In many countries a call may only be recorded, and its recording used, if everyone in it agreed.": {
+		"de": "In vielen Ländern darf ein Gespräch nur aufgenommen und die Aufnahme nur benutzt werden, wenn alle darin zugestimmt haben.",
+		"fr": "Dans de nombreux pays, un appel ne peut être enregistré, et son enregistrement utilisé, que si toutes les personnes présentes ont donné leur accord.",
+		"es": "En muchos países, una llamada solo se puede grabar, y su grabación solo se puede usar, si todos los participantes estaban de acuerdo.",
+		"it": "In molti paesi una chiamata può essere registrata, e la registrazione usata, solo se tutti i partecipanti sono d’accordo."
+	},
+	"Just talk. A pause sends it.": {
+		"de": "Sprich einfach. Eine Pause sendet es.",
+		"fr": "Parlez, tout simplement. Une pause suffit pour envoyer.",
+		"es": "Solo habla. Una pausa lo envía.",
+		"it": "Parla e basta. Una pausa lo invia."
+	},
+	"Language": {
+		"de": "Sprache",
+		"fr": "Langue",
+		"es": "Idioma",
+		"it": "Lingua"
+	},
+	"Length of the call": {
+		"de": "Dauer des Gesprächs",
+		"fr": "Durée de l’appel",
+		"es": "Duración de la llamada",
+		"it": "Durata della chiamata"
+	},
+	"Listening": {
+		"de": "Hört zu",
+		"fr": "Écoute",
+		"es": "Escuchando",
+		"it": "Sta ascoltando"
+	},
+	"Look at them": {
+		"de": "Notizen ansehen",
+		"fr": "Les regarder",
+		"es": "Verlas",
+		"it": "Guardali"
+	},
+	"Looked in memory": {
+		"de": "Im Gedächtnis nachgeschaut",
+		"fr": "A regardé dans la mémoire",
+		"es": "Ha mirado en la memoria",
+		"it": "Ha guardato nella memoria"
+	},
+	"Looking in memory": {
+		"de": "Schaut im Gedächtnis nach",
+		"fr": "Regarde dans la mémoire",
+		"es": "Mirando en la memoria",
+		"it": "Sta guardando nella memoria"
+	},
+	"More time when I pause": {
+		"de": "Mehr Zeit, wenn ich eine Pause mache",
+		"fr": "Plus de temps quand je marque une pause",
+		"es": "Más tiempo cuando hago una pausa",
+		"it": "Più tempo quando faccio una pausa"
+	},
+	"Mute": {
+		"de": "Stumm",
+		"fr": "Couper le micro",
+		"es": "Silenciar",
+		"it": "Disattiva audio"
+	},
+	"Muted": {
+		"de": "Stumm",
+		"fr": "Micro coupé",
+		"es": "Silenciado",
+		"it": "Microfono spento"
+	},
+	"Name of {personSaid}": {
+		"de": "Name von {personSaid}",
+		"fr": "Nom : {personSaid}",
+		"es": "Nombre de {personSaid}",
+		"it": "Nome di {personSaid}"
+	},
+	"Next: {next}": {
+		"de": "Als Nächstes: {next}",
+		"fr": "Ensuite : {next}",
+		"es": "Siguiente: {next}",
+		"it": "Poi: {next}"
+	},
+	"No connection": {
+		"de": "Keine Verbindung",
+		"fr": "Pas de connexion",
+		"es": "Sin conexión",
+		"it": "Nessuna connessione"
+	},
+	"No microphone was found.": {
+		"de": "Es wurde kein Mikrofon gefunden.",
+		"fr": "Aucun micro n’a été trouvé.",
+		"es": "No se ha encontrado ningún micrófono.",
+		"it": "Non è stato trovato nessun microfono."
+	},
+	"No other voice can be told apart.": {
+		"de": "Es lässt sich keine weitere Stimme unterscheiden.",
+		"fr": "Aucune autre voix ne peut être distinguée.",
+		"es": "No se distingue ninguna otra voz.",
+		"it": "Non si distinguono altre voci."
+	},
+	"No sound was found in {name}.": {
+		"de": "In {name} wurde kein Ton gefunden.",
+		"fr": "Aucun son n’a été trouvé dans {name}.",
+		"es": "No se ha encontrado sonido en {name}.",
+		"it": "In {name} non è stato trovato nessun suono."
+	},
+	"No words were heard. Check that the right microphone is selected and speak a little closer to it.": {
+		"de": "Es war nichts zu hören. Prüf, ob das richtige Mikrofon ausgewählt ist, und sprich etwas näher daran.",
+		"fr": "Aucun mot n’a été entendu. Vérifiez que le bon micro est sélectionné et parlez un peu plus près.",
+		"es": "No se ha oído nada. Comprueba que está elegido el micrófono correcto y habla un poco más cerca.",
+		"it": "Non si è sentito nulla. Controlla che sia scelto il microfono giusto e parla un po’ più vicino."
+	},
+	"Normal": {
+		"de": "Normal",
+		"fr": "Normal",
+		"es": "Normal",
+		"it": "Normali"
+	},
+	"Not downloaded, {megabytes}": {
+		"de": "Nicht heruntergeladen, {megabytes}",
+		"fr": "Pas téléchargé, {megabytes}",
+		"es": "Sin descargar, {megabytes}",
+		"it": "Non scaricato, {megabytes}"
+	},
+	"Notes": {
+		"de": "Notizen",
+		"fr": "Notes",
+		"es": "Notas",
+		"it": "Note"
+	},
+	"Notes from a recording": {
+		"de": "Notizen aus einer Aufnahme",
+		"fr": "Notes d’un enregistrement",
+		"es": "Notas de una grabación",
+		"it": "Appunti da una registrazione"
+	},
+	"Notes from a recording for {roomName}": {
+		"de": "Notizen aus einer Aufnahme für {roomName}",
+		"fr": "Notes d’un enregistrement pour {roomName}",
+		"es": "Notas de una grabación para {roomName}",
+		"it": "Appunti da una registrazione per {roomName}"
+	},
+	"Notes from recordings": {
+		"de": "Notizen aus Aufnahmen",
+		"fr": "Notes d’enregistrements",
+		"es": "Notas de grabaciones",
+		"it": "Appunti da registrazioni"
+	},
+	"Notes from your call at {clockTime}": {
+		"de": "Notizen von deinem Gespräch um {clockTime}",
+		"fr": "Notes de votre appel de {clockTime}",
+		"es": "Notas de tu llamada de las {clockTime}",
+		"it": "Appunti della tua chiamata delle {clockTime}"
+	},
+	"Notes from {file}": {
+		"de": "Notizen aus {file}",
+		"fr": "Notes de {file}",
+		"es": "Notas de {file}",
+		"it": "Appunti da {file}"
+	},
+	"Nothing was said, so there are no notes.": {
+		"de": "Es wurde nichts gesagt, also gibt es keine Notizen.",
+		"fr": "Rien n’a été dit, il n’y a donc pas de notes.",
+		"es": "No se ha dicho nada, así que no hay notas.",
+		"it": "Nessuno ha detto nulla, quindi non ci sono appunti."
+	},
+	"One less": {
+		"de": "Eine Person weniger",
+		"fr": "Une de moins",
+		"es": "Una menos",
+		"it": "Una in meno"
+	},
+	"One moment": {
+		"de": "Einen Moment",
+		"fr": "Un instant",
+		"es": "Un momento",
+		"it": "Un momento"
+	},
+	"One more": {
+		"de": "Eine Person mehr",
+		"fr": "Une de plus",
+		"es": "Una más",
+		"it": "Una in più"
+	},
+	"Only add the file": {
+		"de": "Nur die Datei hinzufügen",
+		"fr": "Ajouter seulement le fichier",
+		"es": "Añadir solo el archivo",
+		"it": "Aggiungi solo il file"
+	},
+	"Open": {
+		"de": "Öffnen",
+		"fr": "Ouvrir",
+		"es": "Abrir",
+		"it": "Apri"
+	},
+	"Open question": {
+		"de": "Offene Frage",
+		"fr": "Question en suspens",
+		"es": "Pregunta abierta",
+		"it": "Domanda aperta"
+	},
+	"Opening the microphone": {
+		"de": "Mikrofon wird eingeschaltet",
+		"fr": "Ouverture du micro",
+		"es": "Abriendo el micrófono",
+		"it": "Apertura del microfono"
+	},
+	"Others": {
+		"de": "Andere",
+		"fr": "Les autres",
+		"es": "Otros",
+		"it": "Altri"
+	},
+	"Patient": {
+		"de": "Geduldig",
+		"fr": "Patient",
+		"es": "Paciente",
+		"it": "Lunghe"
+	},
+	"Pause": {
+		"de": "Pausieren",
+		"fr": "Pause",
+		"es": "Pausar",
+		"it": "Pausa"
+	},
+	"Paused": {
+		"de": "Pausiert",
+		"fr": "En pause",
+		"es": "En pausa",
+		"it": "In pausa"
+	},
+	"Pauses": {
+		"de": "Pausen",
+		"fr": "Pauses",
+		"es": "Pausas",
+		"it": "Pause"
+	},
+	"Press a combination…": {
+		"de": "Tasten drücken…",
+		"fr": "Appuyez sur une combinaison…",
+		"es": "Pulsa una combinación…",
+		"it": "Premi una combinazione…"
+	},
+	"Press one to hear it. Rooms speak with the last one you pressed.": {
+		"de": "Drück auf eine, um sie zu hören. Räume sprechen mit der, auf die du zuletzt gedrückt hast.",
+		"fr": "Appuyez sur une voix pour l’entendre. Les salons parlent avec la dernière choisie.",
+		"es": "Pulsa una para oírla. Las salas hablan con la última que hayas pulsado.",
+		"it": "Premine una per sentirla. Le stanze parlano con l’ultima che hai premuto."
+	},
+	"Press the new dictation key": {
+		"de": "Neue Diktiertaste drücken",
+		"fr": "Appuyez sur la nouvelle touche de dictée",
+		"es": "Pulsa la nueva tecla de dictado",
+		"it": "Premi il nuovo tasto di dettatura"
+	},
+	"Quick": {
+		"de": "Schnell",
+		"fr": "Rapide",
+		"es": "Rápido",
+		"it": "Brevi"
+	},
+	"Read what is said": {
+		"de": "Gesagtes mitlesen",
+		"fr": "Lire ce qui est dit",
+		"es": "Leer lo que se dice",
+		"it": "Leggi ciò che viene detto"
+	},
+	"Reading a recording, {readPart}": {
+		"de": "Aufnahme wird gelesen, {readPart}",
+		"fr": "Transcription d’un enregistrement, {readPart}",
+		"es": "Leyendo una grabación, {readPart}",
+		"it": "Lettura di una registrazione, {readPart}"
+	},
+	"Reading {file}": {
+		"de": "{file} wird gelesen",
+		"fr": "Transcription de {file}",
+		"es": "Leyendo {file}",
+		"it": "Lettura di {file}"
+	},
+	"Ready to call": {
+		"de": "Bereit zum Anrufen",
+		"fr": "Prêt à appeler",
+		"es": "Todo listo para llamar",
+		"it": "Puoi chiamare"
+	},
+	"Rooms speak": {
+		"de": "Räume sprechen",
+		"fr": "Les salons parlent",
+		"es": "Las salas hablan",
+		"it": "Le stanze parlano"
+	},
+	"Save it as MP3, M4A or WAV and try again.": {
+		"de": "Speichere sie als MP3, M4A oder WAV und versuch es nochmal.",
+		"fr": "Enregistrez-le en MP3, M4A ou WAV et réessayez.",
+		"es": "Guárdalo como MP3, M4A o WAV e inténtalo de nuevo.",
+		"it": "Salvalo come MP3, M4A o WAV e riprova."
+	},
+	"Save notes": {
+		"de": "Notizen speichern",
+		"fr": "Enregistrer les notes",
+		"es": "Guardar notas",
+		"it": "Salva gli appunti"
+	},
+	"Send now": {
+		"de": "Jetzt senden",
+		"fr": "Envoyer maintenant",
+		"es": "Enviar ya",
+		"it": "Invia ora"
+	},
+	"Send what you said now": {
+		"de": "Was du gesagt hast, jetzt senden",
+		"fr": "Envoyer maintenant ce que vous avez dit",
+		"es": "Enviar lo que acabas de decir",
+		"it": "Invia ora quello che hai detto"
+	},
+	"Setting up dictation": {
+		"de": "Diktat wird eingerichtet",
+		"fr": "Préparation de la dictée",
+		"es": "Preparando el dictado",
+		"it": "Preparazione della dettatura"
+	},
+	"Setting up dictation, just this once.": {
+		"de": "Das Diktat wird eingerichtet, nur dieses eine Mal.",
+		"fr": "Préparation de la dictée, une seule fois.",
+		"es": "Preparando el dictado, solo esta vez.",
+		"it": "Preparazione della dettatura, solo questa volta."
+	},
+	"Setting up voice": {
+		"de": "Stimme wird eingerichtet",
+		"fr": "Préparation de la voix",
+		"es": "Preparando la voz",
+		"it": "Preparazione della voce"
+	},
+	"Speaking": {
+		"de": "Spricht",
+		"fr": "Parle",
+		"es": "Hablando",
+		"it": "Sta parlando"
+	},
+	"Speaks to you": {
+		"de": "Spricht mit dir",
+		"fr": "Vous parle",
+		"es": "Te habla",
+		"it": "Ti parla"
+	},
+	"Speech failed ({status}).": {
+		"de": "Die Sprachausgabe ist fehlgeschlagen ({status}).",
+		"fr": "La lecture vocale a échoué ({status}).",
+		"es": "La voz ha fallado ({status}).",
+		"it": "La sintesi vocale non ha funzionato ({status})."
+	},
+	"Speed": {
+		"de": "Tempo",
+		"fr": "Vitesse",
+		"es": "Velocidad",
+		"it": "Velocità"
+	},
+	"Start dictating": {
+		"de": "Diktat starten",
+		"fr": "Commencer à dicter",
+		"es": "Empezar a dictar",
+		"it": "Inizia a dettare"
+	},
+	"Start the call": {
+		"de": "Gespräch starten",
+		"fr": "Démarrer l’appel",
+		"es": "Empezar la llamada",
+		"it": "Inizia la chiamata"
+	},
+	"Starting…": {
+		"de": "Wird gestartet…",
+		"fr": "Démarrage…",
+		"es": "Empezando…",
+		"it": "Avvio…"
+	},
+	"Still open": {
+		"de": "Noch offen",
+		"fr": "Encore en suspens",
+		"es": "Aún por resolver",
+		"it": "Ancora in sospeso"
+	},
+	"Stop the answer": {
+		"de": "Antwort stoppen",
+		"fr": "Arrêter la réponse",
+		"es": "Detener la respuesta",
+		"it": "Ferma la risposta"
+	},
+	"Stop the answer (Escape)": {
+		"de": "Antwort stoppen (Escape)",
+		"fr": "Arrêter la réponse (Échap)",
+		"es": "Detener la respuesta (Escape)",
+		"it": "Ferma la risposta (Esc)"
+	},
+	"Summary": {
+		"de": "Zusammenfassung",
+		"fr": "Résumé",
+		"es": "Resumen",
+		"it": "Riassunto"
+	},
+	"Take it back": {
+		"de": "Zurücknehmen",
+		"fr": "Retirer",
+		"es": "Retirarlo",
+		"it": "Riprendilo"
+	},
+	"Take it back: this isn't sent": {
+		"de": "Zurücknehmen: Das ist noch nicht gesendet",
+		"fr": "Retirer : ce n’est pas encore envoyé",
+		"es": "Retirarlo: esto no se ha enviado",
+		"it": "Riprendilo: non è ancora stato inviato"
+	},
+	"Take it out": {
+		"de": "Herausnehmen",
+		"fr": "Retirer",
+		"es": "Quitarlo",
+		"it": "Toglila"
+	},
+	"Take out: empty line": {
+		"de": "Herausnehmen: leere Zeile",
+		"fr": "Retirer : ligne vide",
+		"es": "Quitar: línea vacía",
+		"it": "Togli: riga vuota"
+	},
+	"Take out: {words}": {
+		"de": "Herausnehmen: {words}",
+		"fr": "Retirer : {words}",
+		"es": "Quitar: {words}",
+		"it": "Togli: {words}"
+	},
+	"Taking your time": {
+		"de": "Lass dir Zeit",
+		"fr": "Prenez votre temps",
+		"es": "Tómate tu tiempo",
+		"it": "Fai con calma"
+	},
+	"Tap it, or hold it while you speak": {
+		"de": "Tipp sie an, oder halte sie, während du sprichst",
+		"fr": "Appuyez une fois, ou maintenez-la pendant que vous parlez",
+		"es": "Púlsala, o mantenla pulsada mientras hablas",
+		"it": "Toccalo, o tienilo premuto mentre parli"
+	},
+	"Tells voices apart": {
+		"de": "Unterscheidet Stimmen",
+		"fr": "Distingue les voix",
+		"es": "Distingue las voces",
+		"it": "Distingue le voci"
+	},
+	"That could not be saved.": {
+		"de": "Das konnte nicht gespeichert werden.",
+		"fr": "Cela n’a pas pu être enregistré.",
+		"es": "No se ha podido guardar.",
+		"it": "Non è stato possibile salvarlo."
+	},
+	"The call ended after five quiet minutes.": {
+		"de": "Das Gespräch wurde nach fünf stillen Minuten beendet.",
+		"fr": "L’appel s’est terminé après cinq minutes de silence.",
+		"es": "La llamada ha terminado tras cinco minutos en silencio.",
+		"it": "La chiamata è finita dopo cinque minuti di silenzio."
+	},
+	"The call ended when you left this screen.": {
+		"de": "Das Gespräch wurde beendet, als du diese Ansicht verlassen hast.",
+		"fr": "L’appel s’est terminé quand vous avez quitté cet écran.",
+		"es": "La llamada terminó cuando saliste de esta pantalla.",
+		"it": "La chiamata è finita quando hai lasciato questa schermata."
+	},
+	"The call with {roomName} ended.": {
+		"de": "Das Gespräch mit {roomName} ist beendet.",
+		"fr": "L’appel avec {roomName} est terminé.",
+		"es": "La llamada con {roomName} ha terminado.",
+		"it": "La chiamata con {roomName} è finita."
+	},
+	"The connection to exxperts was lost.": {
+		"de": "Die Verbindung zu exxperts ist abgebrochen.",
+		"fr": "La connexion à exxperts a été perdue.",
+		"es": "Se ha perdido la conexión con exxperts.",
+		"it": "La connessione a exxperts si è interrotta."
+	},
+	"The connection to the voice was lost.": {
+		"de": "Die Verbindung zur Stimme ist abgebrochen.",
+		"fr": "La connexion à la voix a été perdue.",
+		"es": "Se ha perdido la conexión con la voz.",
+		"it": "La connessione alla voce si è interrotta."
+	},
+	"The connection was lost, so the recording wasn't read to its end.": {
+		"de": "Die Verbindung ist abgebrochen, deshalb wurde die Aufnahme nicht bis zum Ende gelesen.",
+		"fr": "La connexion a été perdue, l’enregistrement n’a donc pas été lu jusqu’au bout.",
+		"es": "Se ha perdido la conexión, así que la grabación no se ha leído hasta el final.",
+		"it": "La connessione si è persa, quindi la registrazione non è stata letta fino alla fine."
+	},
+	"The download failed.": {
+		"de": "Das Herunterladen ist fehlgeschlagen.",
+		"fr": "Le téléchargement a échoué.",
+		"es": "La descarga ha fallado.",
+		"it": "Il download non è riuscito."
+	},
+	"The language of the chat": {
+		"de": "Die Sprache des Chats",
+		"fr": "La langue du chat",
+		"es": "El idioma del chat",
+		"it": "La lingua della chat"
+	},
+	"The microphone could not be opened ({error}).": {
+		"de": "Das Mikrofon ließ sich nicht öffnen ({error}).",
+		"fr": "Impossible d’ouvrir le micro ({error}).",
+		"es": "No se ha podido abrir el micrófono ({error}).",
+		"it": "Non è stato possibile aprire il microfono ({error})."
+	},
+	"The microphone needs a secure address.": {
+		"de": "Das Mikrofon braucht eine sichere Adresse.",
+		"fr": "Le micro a besoin d’une adresse sécurisée.",
+		"es": "El micrófono necesita una dirección segura.",
+		"it": "Il microfono ha bisogno di un indirizzo sicuro."
+	},
+	"The microphone was disconnected.": {
+		"de": "Das Mikrofon wurde getrennt.",
+		"fr": "Le micro a été débranché.",
+		"es": "El micrófono se ha desconectado.",
+		"it": "Il microfono è stato scollegato."
+	},
+	"The notes below were written before that.": {
+		"de": "Die Notizen unten wurden davor geschrieben.",
+		"fr": "Les notes ci-dessous ont été écrites avant cela.",
+		"es": "Las notas de abajo se escribieron antes de eso.",
+		"it": "Gli appunti qui sotto sono stati scritti prima."
+	},
+	"The recording couldn't be read to its end.": {
+		"de": "Die Aufnahme konnte nicht bis zum Ende gelesen werden.",
+		"fr": "L’enregistrement n’a pas pu être lu jusqu’au bout.",
+		"es": "No se ha podido leer la grabación hasta el final.",
+		"it": "Non è stato possibile leggere la registrazione fino alla fine."
+	},
+	"The recording couldn't be read.": {
+		"de": "Die Aufnahme konnte nicht gelesen werden.",
+		"fr": "L’enregistrement n’a pas pu être lu.",
+		"es": "No se ha podido leer la grabación.",
+		"it": "Non è stato possibile leggere la registrazione."
+	},
+	"The room waits until you are back here.": {
+		"de": "Der Raum wartet, bis du wieder hier bist.",
+		"fr": "Le salon attend que vous soyez de retour ici.",
+		"es": "La sala espera hasta que vuelvas aquí.",
+		"it": "La stanza aspetta finché non torni qui."
+	},
+	"The room was opened elsewhere, or isn't there any more.": {
+		"de": "Der Raum wurde woanders geöffnet, oder es gibt ihn nicht mehr.",
+		"fr": "Le salon a été ouvert ailleurs, ou n’existe plus.",
+		"es": "La sala se ha abierto en otro sitio, o ya no está.",
+		"it": "La stanza è stata aperta altrove, o non c’è più."
+	},
+	"The room {roomName}": {
+		"de": "Der Raum {roomName}",
+		"fr": "Le salon {roomName}",
+		"es": "La sala {roomName}",
+		"it": "La stanza {roomName}"
+	},
+	"The voice could not speak.": {
+		"de": "Die Stimme konnte nicht sprechen.",
+		"fr": "La voix n’a pas pu parler.",
+		"es": "La voz no ha podido hablar.",
+		"it": "La voce non è riuscita a parlare."
+	},
+	"The voices are fetched the first time you press one, {megabytes}.": {
+		"de": "Die Stimmen werden geholt, wenn du zum ersten Mal auf eine drückst, {megabytes}.",
+		"fr": "Les voix sont téléchargées la première fois que vous appuyez sur l’une d’elles, {megabytes}.",
+		"es": "Las voces se descargan la primera vez que pulsas una, {megabytes}.",
+		"it": "Le voci si scaricano la prima volta che ne premi una, {megabytes}."
+	},
+	"There is nothing to read aloud in this answer.": {
+		"de": "In dieser Antwort gibt es nichts vorzulesen.",
+		"fr": "Il n’y a rien à lire à voix haute dans cette réponse.",
+		"es": "En esta respuesta no hay nada que leer en voz alta.",
+		"it": "In questa risposta non c’è nulla da leggere ad alta voce."
+	},
+	"There, open Settings, Phone access, and press Download beside “Speaking on your phone”. After that the microphone and calls work here.": {
+		"de": "Öffne dort Einstellungen, Zugriff per Handy, und drück neben „Sprechen auf deinem Handy“ auf „Herunterladen“. Danach gehen Mikrofon und Gespräche hier.",
+		"fr": "Ouvrez-y Réglages, Accès mobile, et appuyez sur Télécharger à côté de « Parler sur votre téléphone ». Ensuite, le micro et les appels marchent ici.",
+		"es": "Abre allí Ajustes, Acceso móvil, y pulsa Descargar junto a «Hablar en tu móvil». Después, el micrófono y las llamadas funcionan aquí.",
+		"it": "Apri lì Impostazioni, Accesso dal telefono, e premi Scarica accanto a “Voce sul tuo telefono”. Dopo, microfono e chiamate funzionano qui."
+	},
+	"They couldn't be saved. Try again.": {
+		"de": "Sie konnten nicht gespeichert werden. Versuch es nochmal.",
+		"fr": "Les notes n’ont pas pu être enregistrées. Réessayez.",
+		"es": "No se han podido guardar. Inténtalo de nuevo.",
+		"it": "Non è stato possibile salvarli. Riprova."
+	},
+	"Thinking": {
+		"de": "Denkt nach",
+		"fr": "Réfléchit",
+		"es": "Pensando",
+		"it": "Sta pensando"
+	},
+	"This answer could not be read aloud.": {
+		"de": "Diese Antwort ließ sich nicht vorlesen.",
+		"fr": "Cette réponse n’a pas pu être lue à voix haute.",
+		"es": "No se ha podido leer esta respuesta en voz alta.",
+		"it": "Non è stato possibile leggere ad alta voce questa risposta."
+	},
+	"This file's sound can't be read.": {
+		"de": "Der Ton dieser Datei kann nicht gelesen werden.",
+		"fr": "Le son de ce fichier ne peut pas être lu.",
+		"es": "No se puede leer el sonido de este archivo.",
+		"it": "L’audio di questo file non si può leggere."
+	},
+	"This server does not offer voice yet. Update it to use voice from here.": {
+		"de": "Dieser Server bietet noch keine Stimme an. Aktualisiere ihn, um sie von hier aus zu nutzen.",
+		"fr": "Ce serveur ne propose pas encore la voix. Mettez-le à jour pour utiliser la voix ici.",
+		"es": "Este servidor aún no ofrece voz. Actualízalo para usar la voz desde aquí.",
+		"it": "Questo server non offre ancora la voce. Aggiornalo per usarla da qui."
+	},
+	"Throw away": {
+		"de": "Wegwerfen",
+		"fr": "Jeter",
+		"es": "Tirar",
+		"it": "Butta via"
+	},
+	"Throw these notes away?": {
+		"de": "Diese Notizen wegwerfen?",
+		"fr": "Jeter ces notes ?",
+		"es": "¿Tirar estas notas?",
+		"it": "Buttare via questi appunti?"
+	},
+	"Title": {
+		"de": "Titel",
+		"fr": "Titre",
+		"es": "Título",
+		"it": "Titolo"
+	},
+	"To-do": {
+		"de": "Zu erledigen",
+		"fr": "Chose à faire",
+		"es": "Pendiente",
+		"it": "Cosa da fare"
+	},
+	"To-dos": {
+		"de": "Zu erledigen",
+		"fr": "À faire",
+		"es": "Pendientes",
+		"it": "Cose da fare"
+	},
+	"Too slow on this computer, so “{MODEL_LABEL}” listens, {megabytes}": {
+		"de": "Auf diesem Computer zu langsam, deshalb hört „{MODEL_LABEL}“ zu, {megabytes}",
+		"fr": "Trop lent sur cet ordinateur, c’est donc « {MODEL_LABEL} » qui écoute, {megabytes}",
+		"es": "Demasiado lento en este ordenador, así que escucha «{MODEL_LABEL}», {megabytes}",
+		"it": "Troppo lento su questo computer, quindi ascolta “{MODEL_LABEL}”, {megabytes}"
+	},
+	"Try again": {
+		"de": "Nochmal versuchen",
+		"fr": "Réessayer",
+		"es": "Reintentar",
+		"it": "Riprova"
+	},
+	"Try it once more.": {
+		"de": "Versuch es noch einmal.",
+		"fr": "Essayez encore une fois.",
+		"es": "Inténtalo una vez más.",
+		"it": "Prova ancora una volta."
+	},
+	"Turn your microphone off": {
+		"de": "Dein Mikrofon ausschalten",
+		"fr": "Désactiver votre micro",
+		"es": "Desactivar tu micrófono",
+		"it": "Spegni il tuo microfono"
+	},
+	"Turn your microphone on": {
+		"de": "Dein Mikrofon einschalten",
+		"fr": "Activer votre micro",
+		"es": "Activar tu micrófono",
+		"it": "Accendi il tuo microfono"
+	},
+	"Two modifiers together, or one modifier and a key.": {
+		"de": "Zwei Sondertasten zusammen, oder eine Sondertaste und eine andere Taste.",
+		"fr": "Deux touches de modification ensemble, ou une seule avec une autre touche.",
+		"es": "Dos teclas modificadoras juntas, o una modificadora y otra tecla.",
+		"it": "Due tasti modificatori insieme, o un tasto modificatore e un altro tasto."
+	},
+	"Understands you": {
+		"de": "Versteht dich",
+		"fr": "Vous comprend",
+		"es": "Te entiende",
+		"it": "Ti capisce"
+	},
+	"Understands you better": {
+		"de": "Versteht dich besser",
+		"fr": "Vous comprend mieux",
+		"es": "Te entiende mejor",
+		"it": "Ti capisce meglio"
+	},
+	"Unmute": {
+		"de": "Mikro an",
+		"fr": "Réactiver le micro",
+		"es": "Reactivar",
+		"it": "Riattiva audio"
+	},
+	"Unpacking": {
+		"de": "Wird entpackt",
+		"fr": "Décompression",
+		"es": "Descomprimiendo",
+		"it": "Decompressione"
+	},
+	"Unpacking.": {
+		"de": "Wird entpackt.",
+		"fr": "Décompression.",
+		"es": "Descomprimiendo.",
+		"it": "Decompressione."
+	},
+	"Voice could not be set up.": {
+		"de": "Die Stimme konnte nicht eingerichtet werden.",
+		"fr": "La voix n’a pas pu être configurée.",
+		"es": "No se ha podido configurar la voz.",
+		"it": "Non è stato possibile configurare la voce."
+	},
+	"Voice failed.": {
+		"de": "Die Spracheingabe ist fehlgeschlagen.",
+		"fr": "La voix a échoué.",
+		"es": "La voz ha fallado.",
+		"it": "La voce non ha funzionato."
+	},
+	"Voice in this call": {
+		"de": "Stimme in diesem Gespräch",
+		"fr": "Voix de cet appel",
+		"es": "Voz en esta llamada",
+		"it": "Voce in questa chiamata"
+	},
+	"Voice is unavailable on this system.": {
+		"de": "Auf diesem System gibt es keine Stimme.",
+		"fr": "La voix n’est pas disponible sur ce système.",
+		"es": "La voz no está disponible en este sistema.",
+		"it": "La voce non è disponibile su questo sistema."
+	},
+	"Voice is unavailable on this system. {data}": {
+		"de": "Die Stimme ist auf diesem System nicht verfügbar. {data}",
+		"fr": "La voix n’est pas disponible sur ce système. {data}",
+		"es": "La voz no está disponible en este sistema. {data}",
+		"it": "La voce non è disponibile su questo sistema. {data}"
+	},
+	"Voice, speed and pauses": {
+		"de": "Stimme, Tempo und Pausen",
+		"fr": "Voix, vitesse et pauses",
+		"es": "Voz, velocidad y pausas",
+		"it": "Voce, velocità e pause"
+	},
+	"Voices": {
+		"de": "Stimmen",
+		"fr": "Voix",
+		"es": "Voces",
+		"it": "Voci"
+	},
+	"Wait a moment and try again.": {
+		"de": "Warte einen Moment und versuch es nochmal.",
+		"fr": "Attendez un instant et réessayez.",
+		"es": "Espera un momento e inténtalo de nuevo.",
+		"it": "Aspetta un momento e riprova."
+	},
+	"Waiting for the room": {
+		"de": "Wartet auf den Raum",
+		"fr": "En attente du salon",
+		"es": "Esperando a la sala",
+		"it": "In attesa della stanza"
+	},
+	"Waiting for your OK": {
+		"de": "Wartet auf dein OK",
+		"fr": "Attend votre accord",
+		"es": "Espera tu OK",
+		"it": "Aspetta il tuo OK"
+	},
+	"Waiting for your answer": {
+		"de": "Wartet auf deine Antwort",
+		"fr": "Attend votre réponse",
+		"es": "Espera tu respuesta",
+		"it": "Aspetta la tua risposta"
+	},
+	"What came of it": {
+		"de": "Was dabei herauskam",
+		"fr": "Ce qu’il en est ressorti",
+		"es": "En qué ha quedado",
+		"it": "Che cosa ne è venuto fuori"
+	},
+	"What is said in the call": {
+		"de": "Was im Gespräch gesagt wird",
+		"fr": "Ce qui se dit pendant l’appel",
+		"es": "Lo que se dice en la llamada",
+		"it": "Che cosa si dice nella chiamata"
+	},
+	"What it was about": {
+		"de": "Worum es ging",
+		"fr": "De quoi il s’agissait",
+		"es": "De qué trataba",
+		"it": "Di che cosa si è parlato"
+	},
+	"What was said": {
+		"de": "Was gesagt wurde",
+		"fr": "Ce qui a été dit",
+		"es": "Lo que se ha dicho",
+		"it": "Che cosa si è detto"
+	},
+	"What was said can't be read right now.": {
+		"de": "Was gesagt wurde, lässt sich gerade nicht lesen.",
+		"fr": "Ce qui a été dit ne peut pas être lu pour l’instant.",
+		"es": "Lo que se dijo no se puede leer ahora.",
+		"it": "Quello che è stato detto non si può leggere ora."
+	},
+	"What was said goes too. It can't be brought back.": {
+		"de": "Auch was gesagt wurde, ist dann weg. Es lässt sich nicht zurückholen.",
+		"fr": "Ce qui a été dit disparaît aussi. Impossible de revenir en arrière.",
+		"es": "También se borra lo que se ha dicho. No se puede recuperar.",
+		"it": "Sparisce anche quello che si è detto. Non si può recuperare."
+	},
+	"What was said in the call": {
+		"de": "Was im Gespräch gesagt wurde",
+		"fr": "Ce qui a été dit pendant l’appel",
+		"es": "Lo que se ha dicho en la llamada",
+		"it": "Che cosa si è detto nella chiamata"
+	},
+	"What you both say can be read here.": {
+		"de": "Was ihr beide sagt, kannst du hier lesen.",
+		"fr": "Ce que vous dites tous les deux peut se lire ici.",
+		"es": "Aquí se puede leer lo que dices tú y lo que dice la sala.",
+		"it": "Qui si può leggere quello che dite entrambi."
+	},
+	"What you say is kept, and goes to the room when it is back.": {
+		"de": "Was du sagst, wird aufgehoben und geht an den Raum, sobald sie wieder da ist.",
+		"fr": "Ce que vous dites est gardé, et part au salon dès son retour.",
+		"es": "Lo que digas se guarda y llega a la sala cuando vuelva.",
+		"it": "Quello che dici viene conservato, e arriva alla stanza quando torna la connessione."
+	},
+	"Who": {
+		"de": "Wer",
+		"fr": "Qui",
+		"es": "Quién",
+		"it": "Chi"
+	},
+	"Who does it: {what}": {
+		"de": "Wer es macht: {what}",
+		"fr": "Qui s’en charge : {what}",
+		"es": "Quién lo hace: {what}",
+		"it": "Chi lo fa: {what}"
+	},
+	"Who spoke": {
+		"de": "Wer gesprochen hat",
+		"fr": "Qui a parlé",
+		"es": "Quién ha hablado",
+		"it": "Chi ha parlato"
+	},
+	"Words": {
+		"de": "Gesagtes",
+		"fr": "Paroles",
+		"es": "Texto",
+		"it": "Testo"
+	},
+	"Working": {
+		"de": "Arbeitet",
+		"fr": "Travaille",
+		"es": "Trabajando",
+		"it": "Sta lavorando"
+	},
+	"Write the notes": {
+		"de": "Notizen schreiben",
+		"fr": "Rédiger les notes",
+		"es": "Escribir las notas",
+		"it": "Scrivi gli appunti"
+	},
+	"Write them again": {
+		"de": "Nochmal schreiben",
+		"fr": "Les rédiger à nouveau",
+		"es": "Volver a escribirlas",
+		"it": "Riscrivili"
+	},
+	"Writing the notes…": {
+		"de": "Die Notizen werden geschrieben…",
+		"fr": "Rédaction des notes…",
+		"es": "Escribiendo las notas…",
+		"it": "Scrittura degli appunti…"
+	},
+	"You": {
+		"de": "Du",
+		"fr": "Vous",
+		"es": "Tú",
+		"it": "Tu"
+	},
+	"You can't be heard until it is back.": {
+		"de": "Du bist nicht zu hören, bis sie wieder da ist.",
+		"fr": "On ne peut pas vous entendre avant son retour.",
+		"es": "No se te oye hasta que vuelva.",
+		"it": "Finché non torna, non ti si può sentire."
+	},
+	"Your computer can't understand speech yet.": {
+		"de": "Dein Computer versteht Gesprochenes noch nicht.",
+		"fr": "Votre ordinateur ne comprend pas encore la parole.",
+		"es": "Tu ordenador aún no entiende lo que se dice.",
+		"it": "Il tuo computer non capisce ancora il parlato."
+	},
+	"Your computer has no voice yet.": {
+		"de": "Dein Computer hat noch keine Stimme.",
+		"fr": "Votre ordinateur n’a pas encore de voix.",
+		"es": "Tu ordenador aún no tiene voz.",
+		"it": "Il tuo computer non ha ancora una voce."
+	},
+	"Your computer isn't set up for talking yet.": {
+		"de": "Dein Computer ist noch nicht fürs Sprechen eingerichtet.",
+		"fr": "Votre ordinateur n’est pas encore prêt pour parler.",
+		"es": "Tu ordenador aún no está preparado para hablar.",
+		"it": "Il tuo computer non è ancora pronto per parlare."
+	},
+	"Your computer shows how to get one, in Settings, Phone access. The microphone on your phone's keyboard works here too.": {
+		"de": "Wie du eine bekommst, zeigt dein Computer unter Einstellungen, Zugriff per Handy. Das Mikrofon auf der Tastatur deines Handys geht hier auch.",
+		"fr": "Votre ordinateur montre comment en obtenir une, dans Réglages, Accès mobile. Le micro du clavier de votre téléphone marche aussi ici.",
+		"es": "Tu ordenador muestra cómo conseguir una, en Ajustes, Acceso móvil. Aquí también sirve el micrófono del teclado de tu móvil.",
+		"it": "Il tuo computer mostra come averne uno, in Impostazioni, Accesso dal telefono. Qui funziona anche il microfono della tastiera del telefono."
+	},
+	"Your microphone gives no sound. Check that it is on and selected.": {
+		"de": "Von deinem Mikrofon kommt kein Ton. Prüf, ob es eingeschaltet und ausgewählt ist.",
+		"fr": "Votre micro ne transmet aucun son. Vérifiez qu’il est allumé et sélectionné.",
+		"es": "No llega sonido de tu micrófono. Comprueba que está encendido y seleccionado.",
+		"it": "Dal tuo microfono non arriva nessun suono. Controlla che sia acceso e selezionato."
+	},
+	"Your notes are ready": {
+		"de": "Deine Notizen sind fertig",
+		"fr": "Vos notes sont prêtes",
+		"es": "Tus notas están listas",
+		"it": "I tuoi appunti sono pronti"
+	},
+	"Your voice stays on this computer.": {
+		"de": "Deine Stimme bleibt auf diesem Computer.",
+		"fr": "Votre voix reste sur cet ordinateur.",
+		"es": "Tu voz se queda en este ordenador.",
+		"it": "La tua voce resta su questo computer."
+	},
+	"Your voice stays on this computer. Only the words go to the room's AI.": {
+		"de": "Deine Stimme bleibt auf diesem Computer. Nur die Worte gehen an die KI des Raums.",
+		"fr": "Votre voix reste sur cet ordinateur. Seuls les mots vont à l’IA du salon.",
+		"es": "Tu voz se queda en este ordenador. Solo las palabras van a la IA de la sala.",
+		"it": "La tua voce resta su questo computer. Solo le parole vanno all’IA della stanza."
+	},
+	"exxperts doesn't answer right now.": {
+		"de": "exxperts antwortet gerade nicht.",
+		"fr": "exxperts ne répond pas pour le moment.",
+		"es": "exxperts no responde en este momento.",
+		"it": "exxperts al momento non risponde."
+	},
+	"exxperts isn't allowed to use your microphone.": {
+		"de": "exxperts darf dein Mikrofon nicht benutzen.",
+		"fr": "exxperts n’est pas autorisé à utiliser votre micro.",
+		"es": "exxperts no tiene permiso para usar tu micrófono.",
+		"it": "exxperts non ha il permesso di usare il tuo microfono."
+	},
+	"exxperts needs the internet once to get the voice.": {
+		"de": "exxperts braucht einmal das Internet, um die Stimme zu holen.",
+		"fr": "exxperts a besoin d’Internet une fois pour récupérer la voix.",
+		"es": "exxperts necesita internet una vez para obtener la voz.",
+		"it": "exxperts ha bisogno di internet una volta per scaricare la voce."
+	},
+	"from Hugging Face, with the program that runs it from npm": {
+		"de": "von Hugging Face, das Programm dafür von npm",
+		"fr": "depuis Hugging Face, avec le programme qui le fait tourner, pris sur npm",
+		"es": "de Hugging Face, con el programa que lo ejecuta de npm",
+		"it": "da Hugging Face, con il programma che la esegue da npm"
+	},
+	"from the sherpa-onnx releases on GitHub": {
+		"de": "aus den Veröffentlichungen von sherpa-onnx auf GitHub",
+		"fr": "depuis les versions de sherpa-onnx sur GitHub",
+		"es": "de las versiones de sherpa-onnx en GitHub",
+		"it": "dalle versioni di sherpa-onnx su GitHub"
+	},
+	"from {file}": {
+		"de": "aus {file}",
+		"fr": "du fichier {file}",
+		"es": "del archivo {file}",
+		"it": "da {file}"
+	},
+	"the question": {
+		"de": "die Frage",
+		"fr": "la question",
+		"es": "la pregunta",
+		"it": "la domanda"
+	},
+	"{from} are being written…": {
+		"de": "{from} werden geschrieben…",
+		"fr": "{from} : rédaction en cours…",
+		"es": "{from}: se están escribiendo…",
+		"it": "{from}: scrittura in corso…"
+	},
+	"{from} aren't saved yet": {
+		"de": "{from} sind noch nicht gespeichert",
+		"fr": "{from} : pas encore enregistré",
+		"es": "Todavía sin guardar: {from}",
+		"it": "{from}: non ancora salvati"
+	},
+	"{from} can't be read right now": {
+		"de": "{from} können gerade nicht gelesen werden",
+		"fr": "{from} : lecture impossible pour le moment",
+		"es": "No se pueden leer ahora: {from}",
+		"it": "{from}: al momento non leggibili"
+	},
+	"{from} couldn't be written": {
+		"de": "{from} konnten nicht geschrieben werden",
+		"fr": "{from} : la rédaction a échoué",
+		"es": "No se han podido escribir: {from}",
+		"it": "{from}: scrittura non riuscita"
+	},
+	"{got} of {all} MB": {
+		"de": "{got} von {all} MB",
+		"fr": "{got} Mo sur {all}",
+		"es": "{got} de {all} MB",
+		"it": "{got} di {all} MB"
+	},
+	"{name}, {megabytes}, {FROM}, checked against a known checksum before use": {
+		"de": "{name}, {megabytes}, {FROM}, vor der Nutzung mit einer bekannten Prüfsumme verglichen",
+		"fr": "{name}, {megabytes}, {FROM}, vérifié avec une somme de contrôle connue avant utilisation",
+		"es": "{name}, {megabytes}, {FROM}, comprobado con una suma de verificación conocida antes de usarse",
+		"it": "{name}, {megabytes}, {FROM}, confrontato con un checksum noto prima dell’uso"
+	},
+	"{n} passage couldn't be understood. It is marked under What was said.|{n} passages couldn't be understood. They are marked under What was said.": {
+		"de": "{n} Stelle war nicht zu verstehen. Sie ist unter Was gesagt wurde markiert.|{n} Stellen waren nicht zu verstehen. Sie sind unter Was gesagt wurde markiert.",
+		"fr": "{n} passage n'a pas pu être compris. Il est indiqué sous Ce qui a été dit.|{n} passages n'ont pas pu être compris. Ils sont indiqués sous Ce qui a été dit.",
+		"es": "{n} fragmento no se pudo entender. Está marcado en Lo que se ha dicho.|{n} fragmentos no se pudieron entender. Están marcados en Lo que se ha dicho.",
+		"it": "{n} passaggio non è stato compreso. È segnato in Che cosa si è detto.|{n} passaggi non sono stati compresi. Sono segnati in Che cosa si è detto."
+	},
+	"{n} person|{n} people": {
+		"de": "{n} Person|{n} Personen",
+		"fr": "{n} personne|{n} personnes",
+		"es": "{n} persona|{n} personas",
+		"it": "{n} persona|{n} persone"
+	},
+	"{n} remembered|{n} remembered": {
+		"de": "{n} gemerkt|{n} gemerkt",
+		"fr": "{n} retenu|{n} retenus",
+		"es": "{n} recordada|{n} recordadas",
+		"it": "{n} in memoria|{n} in memoria"
+	},
+	"{roomName} remembers the decisions and to-dos": {
+		"de": "{roomName} merkt sich die Entscheidungen und was zu tun ist",
+		"fr": "{roomName} retient les décisions et les choses à faire",
+		"es": "{roomName} recuerda las decisiones y los pendientes",
+		"it": "{roomName} ricorda le decisioni e le cose da fare"
+	},
+	"{speakerName} at {settings}×, language {language}, dictation key {talkKey}. Voice is set up on the computer itself.": {
+		"de": "{speakerName} mit Tempo {settings}×, Sprache {language}, Diktiertaste {talkKey}. Die Stimme wird am Computer selbst eingerichtet.",
+		"fr": "{speakerName} à {settings}×, langue {language}, touche de dictée {talkKey}. La voix se configure sur l’ordinateur lui-même.",
+		"es": "{speakerName} a {settings}×, idioma {language}, tecla de dictado {talkKey}. La voz se configura en el propio ordenador.",
+		"it": "{speakerName} a {settings}×, lingua {language}, tasto di dettatura {talkKey}. La voce si imposta sul computer stesso."
+	}
+}

@@ -1314,6 +1314,8 @@ describe("agentLoop after Stop in a tool batch", () => {
 		abortAt: number;
 		// Whether that before-hook refuses its call, as the card does, or lets it through.
 		hookLetsThrough?: boolean;
+		// What the first tool throws instead of answering.
+		throws?: Error;
 	};
 
 	async function runStopScene(scene: StopScene) {
@@ -1329,6 +1331,7 @@ describe("agentLoop after Stop in a tool batch", () => {
 			async execute() {
 				executed.push(name);
 				if (scene.abortIn === "execute" && name === `tool_${scene.abortAt}`) controller.abort();
+				if (scene.throws && name === "tool_1") throw scene.throws;
 				return { content: [{ type: "text", text: `${name} ran` }], details: undefined };
 			},
 		});
@@ -1420,6 +1423,14 @@ describe("agentLoop after Stop in a tool batch", () => {
 			}
 		});
 	}
+
+	it("marks what never ran as refused, and never what a tool says of itself in words", async () => {
+		const refused = async (throws?: Error) =>
+			(await runStopScene({ toolExecution: "sequential", abortIn: "beforeToolCall", abortAt: 2, throws })).messages.flatMap((m) => (m.role === "toolResult" ? [m.refused] : []));
+		expect(await refused()).toEqual([undefined, true, true]);
+		expect(await refused(new Error("refused: true"))).toEqual([undefined, true, true]);
+		expect(await refused(Object.assign(new Error("No."), { refused: true }))).toEqual([true, true, true]);
+	});
 
 	it("a call whose before-hook lets it through after the Stop never starts", async () => {
 		for (const toolExecution of ["sequential", "parallel"] as const) {

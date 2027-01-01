@@ -11,21 +11,27 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.81",
+    "@betteroffice/xlsx": "0.6.1",
     "@exxeta/exxperts-runtime": "*",
     "@fastify/websocket": "^11.2.0",
     "@microsoft/mxc-sdk": "1.0.1",
     "dotenv": "^16.4.5",
     "fastify": "^5.12.1",
+    "imapflow": "2.15.1",
     "jszip": "^3.10.1",
+    "nodemailer": "11.1.0",
     "pdfjs-dist": "5.4.394",
+    "postal-mime": "4.3.0",
     "saxes": "6.0.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "optionalDependencies": {
-    "@napi-rs/canvas": "^0.1.81"
+    "@napi-rs/canvas": "^0.1.81",
+    "sherpa-onnx-node": "^1.13.7"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "ical.js": "2.2.1",
     "tsx": "^4.16.0",
     "typescript": "^5.5.0"
   }

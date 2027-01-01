@@ -311,6 +311,7 @@ try {
 			// Every sign-in failure on the add form says the other way too, on a line of its own; Browse and the update page don't.
 			for (const [what, stderr] of [
 				["none stored", "fatal: could not read Username for 'https://gitlab.example.com': terminal prompts disabled"],
+				["no password behind the name", "fatal: unable to get password from user"],
 				["turned down", "fatal: Authentication failed for 'https://gitlab.example.com/team/skills.git/'"],
 				["403", "fatal: unable to access 'https://gitlab.example.com/team/skills.git/': The requested URL returned error: 403"],
 				["SSH key", "git@gitlab.example.com: Permission denied (publickey)."],

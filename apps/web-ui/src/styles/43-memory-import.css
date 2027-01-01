@@ -1,0 +1,163 @@
+/* Bringing in what another assistant knows (components/memory-import.tsx): its window. */
+
+.memory-import-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: var(--exx-veil); }
+.memory-import { display: flex; flex-direction: column; box-sizing: border-box; width: 640px; max-width: 100%; max-height: min(100%, 760px); overflow: hidden; border: 1px solid var(--calm-edge); border-radius: 22px; background: var(--calm-ground); box-shadow: var(--exx-shadow-window); color: var(--exx-text); font-size: var(--size-body); line-height: 1.5; color-scheme: dark; }
+:root[data-theme="light"] .memory-import { color-scheme: light; }
+.memory-import:focus { outline: none; }
+.memory-import :is(h2, h3, p, ul, ol) { margin: 0; padding: 0; }
+.memory-import :is(ul, ol) { list-style: none; }
+.memory-import[data-step="done"] { width: 440px; }
+.memory-import-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 16px 16px 28px; }
+.memory-import h2 { font-size: 22px; font-weight: 500; line-height: 28px; }
+.memory-import-head p { margin-top: 2px; color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 28px 24px; }
+/* A small grey heading over one card, as on every page of Settings. */
+.memory-import h3 { font: var(--type-small); color: var(--exx-text-muted); }
+.memory-import-body > h3 { margin: 24px 0 8px; padding-inline: var(--calm-inset); }
+.memory-import input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--exx-on-edge); cursor: pointer; }
+.memory-import input[type="checkbox"]:disabled { cursor: default; }
+
+/* Where it comes from. */
+.memory-import-from { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--exx-quiet-fill); }
+.memory-import-from > button { flex: 1 1 0; min-width: 0; min-height: 28px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--exx-text-muted); font: inherit; font-size: var(--size-small); cursor: pointer; }
+.memory-import-from > button:is(:hover, [aria-pressed="true"]) { color: var(--exx-text); }
+.memory-import-from > button[aria-pressed="true"] { font-weight: 500; }
+.memory-import-from > button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.memory-import-steps { display: flex; flex-direction: column; gap: 18px; counter-reset: step; }
+.memory-import :is(.memory-import-steps, .memory-import-drop) { border-radius: var(--calm-card); background: var(--calm-raised); box-shadow: inset 0 0 0 1px var(--calm-edge); }
+.memory-import .memory-import-steps { padding: 16px var(--calm-inset); }
+.memory-import-steps > li { position: relative; padding-left: 32px; counter-increment: step; }
+.memory-import-steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 21px; height: 21px; border-radius: 50%; background: var(--exx-quiet-fill); color: var(--exx-text-soft); font-size: var(--size-meta); font-weight: 500; line-height: 21px; text-align: center; }
+.memory-import-copy { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
+.memory-import-question { max-height: 190px; margin: 10px 0 0; overflow: auto; padding: 10px 12px; border: 1px solid var(--exx-border-soft); border-radius: var(--exx-radius-control); background: var(--exx-surface-inset); color: var(--exx-text-soft); font-family: inherit; font-size: var(--size-small); line-height: 1.5; white-space: pre-wrap; user-select: text; }
+.memory-import-paste { display: block; box-sizing: border-box; width: 100%; height: 118px; min-height: 80px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--calm-edge); border-radius: 10px; background: var(--calm-raised); color: var(--exx-text); font: inherit; font-size: var(--size-small); line-height: 1.5; resize: vertical; }
+.memory-import :is(.memory-import-paste, .memory-import-note textarea, .memory-import-into select, .memory-import-edit-foot select):focus { border-color: var(--exx-focus); outline: none; }
+/* A list shows no caret, so the keys' place needs the ring its neighbours have. */
+.memory-import :is(.memory-import-into, .memory-import-edit-foot) select:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 1px; }
+.memory-import-paste::placeholder { color: var(--exx-text-muted); }
+.memory-import-drop { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 64px; padding: 8px 14px; border: 0; color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import .memory-import-drop.is-over { background: color-mix(in srgb, var(--exx-plan) 9%, transparent); box-shadow: inset 0 0 0 1px var(--exx-plan); }
+.memory-import-reading { display: inline-flex; align-items: center; gap: 8px; }
+.memory-import-hint { color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import-drop + .memory-import-hint { margin-top: 12px; padding-inline: var(--calm-inset); }
+.memory-import .memory-import-problem { color: var(--error-text); font-size: var(--size-small); }
+.memory-import-body > .memory-import-problem, .memory-import-steps .memory-import-problem { margin-top: 8px; }
+.memory-import-last { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 20px; padding-inline: var(--calm-inset); color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import-last > .memory-import-problem { flex-basis: 100%; }
+.memory-import-foot { display: flex; align-items: center; gap: 8px; padding: 14px 28px 20px; }
+.memory-import-foot > :first-child { flex: 1; min-width: 0; }
+.memory-import-promise { color: var(--exx-text-muted); font-size: var(--size-small); }
+
+/* The review. */
+.memory-import-into { display: flex; align-items: center; gap: 8px; padding: 0 28px 12px; color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import-into > label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.memory-import-into > label > span:first-child { flex: none; }
+.memory-import-full { margin-left: auto; text-align: right; }
+.memory-import-place { position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+/* A note's own room is its door alone: the list of rooms lies over it, unseen, and opens under the finger. */
+.memory-import-place.is-small { flex: none; justify-content: center; width: 30px; height: 28px; border-radius: 6px; }
+.memory-import-place.is-small > select { position: absolute; inset: 0; width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.memory-import-place.is-small:has(> select:focus-visible) { outline: 2px solid var(--exx-focus); }
+.memory-import-place.is-small:not(:has(> .room-mark))::before { content: ""; width: 14px; height: 18px; border: 1.5px dashed var(--exx-text-muted); border-radius: 6px 6px 2px 2px; }
+@media (hover: hover) { .memory-import-place.is-small:hover { background: var(--exx-quiet-fill); } }
+.memory-import-new-room { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 8px; }
+.memory-import-new-room > input { flex: 1; min-width: 160px; height: 32px; padding: 0 10px; border: 1px solid var(--exx-border-field); border-radius: var(--exx-radius-control); background: var(--bg); color: var(--exx-text); font: inherit; font-size: var(--size-small); }
+.memory-import-new-room > .memory-import-problem { flex-basis: 100%; }
+.memory-import-into select { min-width: 0; max-width: 180px; height: 32px; padding: 0 8px; border: 1px solid var(--exx-border-field); border-radius: var(--exx-radius-control); background: var(--bg); color: var(--exx-text); font: inherit; font-size: var(--size-small); text-overflow: ellipsis; }
+.memory-import-into > .memory-import-full.is-over { color: var(--exx-warning); }
+.memory-import-into + .memory-import-body { padding-top: 14px; }
+.memory-import-body > .memory-import-hint + .memory-import-hint { margin-top: 6px; }
+.memory-import-group { margin-top: 22px; }
+.memory-import-body > .memory-import-group:first-child { margin-top: 0; }
+.memory-import-group > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 6px; }
+.memory-import-group > header > label { display: flex; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
+.memory-import-group > header h3 { overflow-wrap: anywhere; }
+.memory-import-group > header > label { flex: 1; }
+.memory-import-group > header > span:not(.memory-import-place) { flex: none; color: var(--exx-text-muted); font-size: var(--size-meta); font-variant-numeric: tabular-nums; }
+.memory-import-group > .memory-import-hint { padding: 0 0 6px 28px; }
+.memory-import-group > .memory-import-hint.is-wide { padding-left: 0; }
+.memory-import-note { display: flex; align-items: flex-start; gap: 10px;padding: 8px 0; }
+.memory-import-note > label { display: flex; flex: 1; align-items: flex-start; gap: 12px; min-width: 0; cursor: pointer; }
+.memory-import .memory-import-note > label > input { margin-top: 2.5px; }
+.memory-import-words { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.memory-import-words > small { color: var(--exx-text-muted); font-size: var(--size-meta); }
+.memory-import-words > small.is-differs { color: var(--exx-warning); }
+.memory-import-note > label:has(> input:not(:checked)) > .memory-import-words > span { color: var(--exx-text-muted); }
+.memory-import-note.is-here > label { cursor: default; }
+.memory-import-note > time { flex: none; padding-top: 1px; color: var(--exx-text-muted); font-size: var(--size-meta); white-space: nowrap; }
+.memory-import-acts { display: flex; flex: none; align-items: center; margin: -3px 0; }
+@media (hover: hover) {
+	.memory-import-note:not(:hover, :focus-within) .memory-import-pencil { opacity: 0; }
+	.memory-import-note:not(:hover, :focus-within) > .memory-import-acts:not(.is-moved) > .memory-import-place { opacity: 0; }
+}
+/* Two that can't both be true: which one it is, under both. */
+.memory-import-note.is-choice { flex-wrap: wrap; }
+.memory-import-note.is-choice > label { flex-basis: calc(100% - 150px); }
+.memory-import-which { order: 1; display: flex; gap: 2px; margin: 0 0 4px 28px; padding: 3px; border-radius: 8px; background: var(--exx-quiet-fill); }
+.memory-import-which > button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--exx-text-muted); font: inherit; font-size: var(--size-small); cursor: pointer; }
+.memory-import-which > button:is(:hover, [aria-pressed="true"]) { color: var(--exx-text); }
+.memory-import-which > button[aria-pressed="true"] { font-weight: 500; }
+.memory-import-which > button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.memory-import-odd { margin: 10px 0 20px; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--exx-warning) 40%, transparent); border-radius: 8px; font-size: var(--size-small); }
+.memory-import-body > .memory-import-odd:first-child { margin-top: 0; }
+.memory-import-odd > h3 { font-size: var(--size-body); line-height: 20px; }
+.memory-import-odd li { margin: 4px 0; overflow-wrap: anywhere; }
+.memory-import-odd > p { color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import-note.is-edited { flex-direction: column; align-items: stretch; gap: 8px; }
+.memory-import-note textarea { box-sizing: border-box; width: 100%; overflow: hidden; padding: 7px 10px; border: 1px solid var(--exx-border-field); border-radius: var(--exx-radius-control); background: var(--bg); color: var(--exx-text); font: inherit; resize: none; }
+.memory-import-edit-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.memory-import-edit-foot > :is(.memory-import-problem, .memory-import-place) { flex: 1; }
+.memory-import-edit-foot select { min-width: 0; max-width: 180px; height: 32px; padding: 0 8px; border: 1px solid var(--exx-border-field); border-radius: var(--exx-radius-control); background: var(--bg); color: var(--exx-text); font: inherit; font-size: var(--size-small); }
+.memory-import-left { margin-top: 22px; }
+.memory-import-fold { display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: var(--size-small); cursor: pointer; }
+.memory-import-fold:hover { color: var(--exx-text); }
+.memory-import-fold:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; border-radius: 4px; }
+.memory-import-fold > svg { transition: transform var(--move-small) var(--move-ease); }
+.memory-import-fold[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.memory-import-left li { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0 6px 22px; color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import-left li > span { min-width: 0; overflow-wrap: anywhere; }
+.memory-import-left li > small { flex: none; max-width: 45%; font-size: var(--size-meta); text-align: right; }
+
+/* Saved. */
+.memory-import-done { display: flex; flex-direction: column; align-items: center; padding: 32px 28px 24px; text-align: center; }
+.memory-import-door { position: relative; margin-bottom: 16px; }
+.memory-import-door > i { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid var(--exx-surface-raised); border-radius: 50%; background: var(--exx-success); color: var(--exx-surface-raised); }
+.memory-import-done h2 { overflow-wrap: anywhere; }
+.memory-import-done > p { margin-top: 6px; color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import .memory-import-rooms { display: grid; gap: 2px; width: 100%; margin-top: 16px; text-align: left; }
+.memory-import-rooms > li { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.memory-import-rooms > li > span:not(.room-mark) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-import-rooms > li > small { color: var(--exx-text-muted); font-size: var(--size-small); }
+.memory-import-done-acts { display: flex; gap: 8px; margin-top: 22px; }
+
+@media (max-width: 760px) {
+	.memory-import-backdrop { align-items: stretch; padding: 0; }
+	.memory-import, .memory-import[data-step="done"] { width: 100%; max-height: none; border: 0; border-radius: 0; }
+	.memory-import-head { padding: 16px 8px 12px 16px; }
+	.memory-import-body { padding-inline: 16px; }
+	.memory-import-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+	.memory-import-into { flex-wrap: wrap; padding-inline: 16px; }
+	.memory-import-from > button { min-height: 40px; padding: 0 4px; font-size: 13px; }
+	/* 16px, or a phone zooms the page in on the first tap. */
+	.memory-import :is(.memory-import-paste, .memory-import-note textarea, .memory-import-into select, .memory-import-edit-foot select, .memory-import-new-room > input) { font-size: 16px; }
+	.memory-import-into select, .memory-import-new-room > input { height: 40px; }
+	.memory-import-place.is-small { width: 40px; height: 40px; margin: -6px 0; }
+	/* A door on every line is too much for a phone: a note's own room is picked where its words are changed. */
+	.memory-import-acts:not(.is-moved) > .memory-import-place { display: none; }
+	.memory-import-edit-foot { flex-wrap: wrap; }
+	.memory-import-into > label:first-child > select { width: 116px; }
+	.memory-import-into > label:nth-child(2) { flex: 1 1 150px; }
+	.memory-import-into > label > .memory-import-place { flex: 1; }
+	.memory-import-into > label > .memory-import-place > select { flex: 1; max-width: none; }
+	.memory-import-which { margin-left: 0; width: 100%; }
+	.memory-import-which > button { flex: 1; min-height: 40px; padding: 0 4px; }
+	.memory-import-full { flex-basis: 100%; margin: 0; text-align: left; }
+	.memory-import-note { padding: 11px 0; & > .memory-import-acts { margin: -11px 0; } }
+	.memory-import-or { display: none; }
+	.memory-import-foot:has(> .rs-btn + .rs-btn) { flex-wrap: wrap; justify-content: flex-end; }
+	.memory-import-foot:has(> .rs-btn + .rs-btn) > .memory-import-said { flex-basis: 100%; }
+	.memory-import-left li { flex-direction: column; gap: 0; }
+	.memory-import-left li > small { max-width: none; text-align: left; }
+	.memory-import-done { margin: auto 0; }
+}
+@media (prefers-reduced-motion: reduce) { .memory-import-fold > svg { transition: none; } }

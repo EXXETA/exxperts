@@ -1,36 +1,29 @@
 import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
 import { Choices } from "./choices";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { GlobeIcon } from "./icons";
+import { IconTile } from "./settings-marks";
 import { fetchJson } from "../api";
 import { type RemoteClientContext, SHARED_SERVER_ADMIN_LINE, sharedServerRole, showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
-import { GroupHeader } from "./pane-header";
-import { useSettingsLookNext } from "../settings-look";
+import { PageRow } from "./pane-header";
 import { providerDisplayName } from "../model-names";
 import { WEB_PAGES_LINES } from "../../../web-server/src/web-pages-text";
+import { said, t } from "../words";
 
-// The two subscriptions that search on their own side, named as Models & providers names them.
-const SUBSCRIPTION_ROOMS = `${providerDisplayName("anthropic")} and ${providerDisplayName("openai-codex")} rooms`;
+// The plan that searches on its own side on a shared server, named as Models & providers names it.
+const SUBSCRIPTION = providerDisplayName("openai-codex");
 
 /**
- * Web search, made visible: both kinds of it.
+ * Web search, as one choice: who searches for the rooms.
  *
- * The app's own search has always been configurable and never been findable, a
- * JSON file in the user data dir written by a terminal command with nothing
- * anywhere admitting the choice existed. And provider search, where the model
- * looks things up on its own side while it answers, needs a way to be turned
- * off for the deployments that require every search to happen on their own
- * infrastructure.
- *
- * So the section reads top to bottom in the order the decisions actually
- * matter: first whether the two subscription profiles search for themselves,
- * then what everything else falls back to.
+ * On a computer of one's own that is each room's AI, with the search of its own company and DuckDuckGo where it has none,
+ * or one search for all of them, or none. The file behind it keeps two values, since the terminal command and a shared
+ * server set the second alone; what they stand for together is said in everyAiSearches (web-search/index.ts).
  *
  * Nothing here moves until the server says it moved. A control that jumps on
  * click and quietly stays jumped when the save fails is a control that lies
- * about the state of the machine, and this pane exists precisely because
- * settings that lie about the machine are the thing being fixed. So every
- * control shows a pending state while its save is in flight and takes its
- * value from the server's answer.
+ * about the state of the machine. So every control shows a pending state while
+ * its save is in flight and takes its value from the server's answer.
  */
 
 type WebSearchProvider = "duckduckgo" | "searxng" | "disabled";
@@ -46,34 +39,17 @@ type WebSearchSettingsPayload = {
 	unreadable: string | null;
 };
 
-const OPTIONS: Array<{ id: WebSearchProvider; label: string; blurb: (providerSearchOn: boolean, sharedServer: boolean) => string }> = [
-	{
-		id: "duckduckgo",
-		label: "DuckDuckGo",
-		blurb: () => "Nothing to install. Some networks refuse automated searches; the room says so when that happens.",
-	},
-	{
-		id: "searxng",
-		label: "Your own SearXNG",
-		blurb: () => "Run your own. Steadier under heavy use; nothing leaves under your name.",
-	},
-	{
-		id: "disabled",
-		label: "Off",
-		// "No web search at all" would be false in both branches, and this is the
-		// one option somebody picks for a reason they care about. The switch above
-		// keeps the two subscriptions searching, and a gateway model ticked for web
-		// search carries that on the model itself, past anything chosen here.
-		// On a shared server rooms open links only where its admin lets them, so
-		// the label says it all there.
-		blurb: (providerSearchOn, sharedServer) =>
-			sharedServer
-				? ""
-				: providerSearchOn
-					? `${SUBSCRIPTION_ROOMS} still search through the provider, gateway models where ticked. Rooms can still open links you give them.`
-					: "Gateway models still search where ticked. Rooms can still open links you give them.",
-	},
+/** What a person picks: "ai" is each room's AI searching by itself. */
+type Choice = "ai" | WebSearchProvider;
+
+/** A short name for each choice, and one line about the one that is chosen. */
+const CHOICES: ReadonlyArray<{ id: Choice; label: string; line: string }> = [
+	{ id: "ai", label: "The AI's own", line: "Each AI uses the search of its own company. A plan includes it, an API key pays about 1 cent a search. DuckDuckGo steps in for an AI without one." },
+	{ id: "duckduckgo", label: "DuckDuckGo", line: "A public search engine, no account needed. It refuses some networks." },
+	{ id: "searxng", label: "Your own", line: "SearXNG, a search you run yourself. It passes your words on to the search engines you choose." },
+	{ id: "disabled", label: "Off", line: "Rooms can still open links you give them." },
 ];
+const labelOf = (id: Choice): string => CHOICES.find((choice) => choice.id === id)!.label;
 
 type SearxngSetupPhase =
 	| "idle"
@@ -124,16 +100,16 @@ function setupLine(status: SearxngSetupStatus): ReactNode | null {
 				</>
 			);
 		case "stopped":
-			return status.message ?? "The search engine is not answering. Press Start one on this computer to bring it back.";
+			return status.message ? said(status.message) : "The search engine is not answering. Press Start one on this computer to bring it back.";
 		case "error":
-			return status.message ?? "The search engine could not be started.";
+			return status.message ? said(status.message) : "The search engine could not be started.";
 		default:
 			return null;
 	}
 }
 
 /** Which control is mid-save, so only that one shows as busy. */
-type Pending = null | { kind: "providerSearch"; value: boolean } | { kind: "provider"; value: WebSearchProvider } | { kind: "baseUrl" } | { kind: "webPages"; value: boolean };
+type Pending = null | { kind: "provider"; value: Choice } | { kind: "baseUrl" } | { kind: "webPages"; value: boolean };
 
 /** Provider search as a line, for whoever can't change it. */
 function ProviderSearchRow({ on }: { on: boolean }) {
@@ -141,7 +117,7 @@ function ProviderSearchRow({ on }: { on: boolean }) {
 		<div className="settings-row">
 			<div className="settings-row-main">
 				<span className="settings-row-label">Provider search</span>
-				<span className="settings-row-sub">{on ? `On. ${SUBSCRIPTION_ROOMS} search on the provider's side.` : `Off. ${SUBSCRIPTION_ROOMS} use the search below.`}</span>
+				<span className="settings-row-sub">{on ? t("On. {provider} rooms search on the provider's side.", { provider: SUBSCRIPTION }) : t("Off. {provider} rooms use the search below.", { provider: SUBSCRIPTION })}</span>
 			</div>
 		</div>
 	);
@@ -158,7 +134,7 @@ function WebPagesRow({ on, publicPages, toggle }: { on: boolean; publicPages: Re
 	const main = (
 		<div className="settings-row-main">
 			<span className="settings-row-label">Web pages{toggle?.pending ? " (saving…)" : ""}</span>
-			<span className="settings-row-sub">{!reachable ? WEB_PAGES_LINES.unreachable : on ? WEB_PAGES_LINES.on : WEB_PAGES_LINES.off}</span>
+			<span className="settings-row-sub">{said(!reachable ? WEB_PAGES_LINES.unreachable : on ? WEB_PAGES_LINES.on : WEB_PAGES_LINES.off)}</span>
 		</div>
 	);
 	return (
@@ -175,15 +151,7 @@ function WebPagesRow({ on, publicPages, toggle }: { on: boolean; publicPages: Re
 	);
 }
 
-/** The new look's words for a choice: a short name, and one line once it is chosen. Off keeps its own. */
-const SHORT_WORDS: Record<WebSearchProvider, { label: string; line?: string }> = {
-	duckduckgo: { label: "DuckDuckGo", line: "" },
-	searxng: { label: "Your own", line: "SearXNG, a search you run yourself. Nothing leaves under your name." },
-	disabled: { label: "Off" },
-};
-
 export function WebSearchSettingsSection() {
-	const lookNext = useSettingsLookNext();
 	const remoteClient = useRemoteClientContext();
 	// The SearXNG setup starts a container on this computer: not on a remote
 	// device, and not on a shared server, where its status is not read either.
@@ -200,7 +168,7 @@ export function WebSearchSettingsSection() {
 	/** The address as typed. Only meaningful once somebody has touched it. */
 	const [baseUrlDraft, setBaseUrlDraft] = useState<string | null>(null);
 	/** A radio choice made but not yet saved, which only SearXNG can be in. */
-	const [pendingChoice, setPendingChoice] = useState<WebSearchProvider | null>(null);
+	const [pendingChoice, setPendingChoice] = useState<Choice | null>(null);
 	// A save landing while somebody is mid-edit must not reach in and retype
 	// their field for them. The draft survives every answer except its own.
 	const baseUrlDirty = useRef(false);
@@ -246,7 +214,11 @@ export function WebSearchSettingsSection() {
 	// setting waiting underneath for the day the variable goes away.
 	const savedProvider = settings?.saved.provider ?? "duckduckgo";
 	const savedBaseUrl = settings?.saved.baseUrl ?? "";
-	const shownChoice = pendingChoice ?? savedProvider;
+	const sharedServer = remoteClient.sharedServer;
+	const savedChoice: Choice = !sharedServer && settings?.providerSearch && savedProvider === "duckduckgo" ? "ai" : savedProvider;
+	const shownChoice = pendingChoice ?? savedChoice;
+	/** Saved before this was one choice, or by the terminal command: ChatGPT searches by itself beside a choice that says otherwise. */
+	const chatgptApart = !sharedServer && settings?.providerSearch === true && savedProvider !== "duckduckgo";
 	const shownBaseUrl = baseUrlDraft ?? savedBaseUrl;
 	const envHeld = settings?.source === "environment";
 
@@ -271,15 +243,25 @@ export function WebSearchSettingsSection() {
 		}
 	}
 
-	function saveProvider(next: WebSearchProvider) {
+	function saveChoice(next: Choice) {
 		return put(
-			// The address rides along only when it is the thing being chosen.
-			next === "searxng" ? { provider: next, baseUrl: shownBaseUrl } : { provider: next },
+			bodyFor(next, shownBaseUrl),
 			{ kind: "provider", value: next },
 			envHeld
 				? "Saved. The forced setting on this computer still decides what runs until it is removed."
 				: "Saved. The next search uses it.",
 		);
+	}
+
+	/** One's own search saved again, for its address, leaves it as it was whether ChatGPT searches apart. */
+	function bodyFor(next: Choice, address: string): Record<string, unknown> {
+		const provider = next === "ai" ? "duckduckgo" : next;
+		return {
+			provider,
+			// The address rides along only when it is the thing being chosen.
+			...(next === "searxng" ? { baseUrl: address } : {}),
+			...(sharedServer || (next === "searxng" && savedProvider === "searxng") ? {} : { providerSearch: next === "ai" }),
+		};
 	}
 
 	// Polled only while something is actually happening. A run started before
@@ -325,7 +307,7 @@ export function WebSearchSettingsSection() {
 		baseUrlDirty.current = false;
 		setBaseUrlDraft(url);
 		void put(
-			{ provider: "searxng", baseUrl: url },
+			bodyFor("searxng", url),
 			{ kind: "provider", value: "searxng" },
 			"Saved. The next search uses it.",
 		);
@@ -350,16 +332,6 @@ export function WebSearchSettingsSection() {
 		} finally {
 			setSetupStarting(false);
 		}
-	}
-
-	function saveProviderSearch(next: boolean) {
-		return put(
-			{ providerSearch: next },
-			{ kind: "providerSearch", value: next },
-			next
-				? `Saved. ${SUBSCRIPTION_ROOMS} search on their own side from the next message.`
-				: `Saved. ${SUBSCRIPTION_ROOMS} use the search below from the next message.`,
-		);
 	}
 
 	if (loading && !settings) {
@@ -390,21 +362,21 @@ export function WebSearchSettingsSection() {
 			<section className="ai-setup-section" aria-label="Web search" {...waitingWhile(loading)}>
 				{settings.unreadable && (
 					<div className="workspaces-error archived-rooms-note" role="alert">
-						The saved settings file {settings.unreadable}, so none of it is in force: provider search is off and the app is
-						falling back to DuckDuckGo.
+						The saved settings file {settings.unreadable}, so none of it is in force: rooms search with DuckDuckGo.
 					</div>
 				)}
 				<div className="settings-rows">
-					<ProviderSearchRow on={settings.providerSearch} />
+					{sharedServer && <ProviderSearchRow on={settings.providerSearch} />}
 					<div className="settings-row">
 						<div className="settings-row-main">
-							<span className="settings-row-label">Everything else</span>
+							<span className="settings-row-label">{sharedServer ? "Everything else" : "Rooms search with"}</span>
 							<span className="settings-row-sub">
 								{settings.provider === "searxng"
 									? `Your own SearXNG${settings.baseUrl ? ` at ${settings.baseUrl}` : ""}.`
 									: settings.provider === "disabled"
-										? remoteClient.sharedServer ? "Off." : "Off. Rooms can still open links you give them."
-										: "DuckDuckGo."}
+										? sharedServer ? "Off." : `Off. ${CHOICES.find((choice) => choice.id === "disabled")!.line}`
+										: !sharedServer && settings.providerSearch ? `${labelOf("ai")} search. DuckDuckGo steps in for an AI without one.` : "DuckDuckGo."}
+								{!sharedServer && settings.providerSearch && settings.provider !== "duckduckgo" && " ChatGPT uses its own."}
 							</span>
 						</div>
 					</div>
@@ -415,38 +387,37 @@ export function WebSearchSettingsSection() {
 		);
 	}
 
-	function choose(id: WebSearchProvider): void {
+	function choose(id: Choice): void {
 		setNote(null);
 		setError(null);
 		// SearXNG needs an address before it means anything, so it
-		// waits for Save and says so; the other two are the whole
+		// waits for Save and says so; the others are the whole
 		// decision, and the radio only moves when the server agrees.
 		if (id === "searxng") {
 			setPendingChoice("searxng");
-			if (lookNext) requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(".web-search-searxng")?.scrollIntoView({ block: "nearest", behavior: "smooth" })));
+			requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(".web-search-searxng")?.scrollIntoView({ block: "nearest", behavior: "smooth" })));
 		}
-		else void saveProvider(id);
+		else void saveChoice(id);
 	}
 
-	const providerSearchOn = settings.providerSearch;
 	const setupMessage = setup ? setupLine(setup) : null;
 	const setupFailed = setup ? setup.phase === "error" || setup.phase === "docker-missing" || setup.phase === "docker-stopped" || setup.phase === "stopped" : false;
-	const togglePending = pending?.kind === "providerSearch";
 	const sharedAdmin = role === "admin";
 	const baseUrlPending = pending?.kind === "baseUrl" || (pending?.kind === "provider" && pending.value === "searxng");
 
-	const choiceLine = SHORT_WORDS[shownChoice].line ?? OPTIONS.find((option) => option.id === shownChoice)?.blurb(providerSearchOn, remoteClient.sharedServer);
+	const choices = sharedServer ? CHOICES.filter(({ id }) => id !== "ai") : CHOICES;
+	const choiceLine = shownChoice === "disabled" && sharedServer ? "" : CHOICES.find(({ id }) => id === shownChoice)!.line;
 	const choiceRow = (
-		<div className={`settings-row${pending?.kind === "provider" ? " pending" : ""}`}>
+		<div className={`settings-row web-search-choice${pending?.kind === "provider" ? " pending" : ""}`}>
 			<div className="settings-row-main">
-				<span className="settings-row-label">{providerSearchOn ? "Other rooms search with" : "Rooms search with"}</span>
-				{choiceLine && <span className="settings-row-sub">{choiceLine}{shownChoice !== savedProvider ? " Not saved yet." : ""}</span>}
+				<span className="settings-row-label">{sharedServer && settings.providerSearch ? "Other AIs search with" : "Rooms search with"}</span>
+				{choiceLine && <span className="settings-row-sub">{choiceLine}{shownChoice !== savedChoice ? " Not saved yet." : ""}</span>}
 			</div>
 			<Choices className="settings-segments" role="radiogroup" aria-label="Web search">
-				{OPTIONS.map((option) => (
-					<label key={option.id} className={`settings-segment${shownChoice === option.id ? " active" : ""}`} title={option.blurb(providerSearchOn, remoteClient.sharedServer) || undefined}>
-						<input type="radio" className="sr-only" name="web-search-provider" checked={shownChoice === option.id} disabled={pending !== null || !!settings.unreadable} onChange={() => choose(option.id)} />
-						{SHORT_WORDS[option.id].label}
+				{choices.map(({ id, label, line }) => (
+					<label key={id} className={`settings-segment${shownChoice === id ? " active" : ""}`} title={sharedServer ? undefined : line}>
+						<input type="radio" className="sr-only" name="web-search-provider" checked={shownChoice === id} disabled={pending !== null || !!settings.unreadable} onChange={() => choose(id)} />
+						{label}
 					</label>
 				))}
 			</Choices>
@@ -458,68 +429,30 @@ export function WebSearchSettingsSection() {
 
 			{settings.unreadable && (
 				<div className="workspaces-error archived-rooms-note" role="alert">
-					The saved settings file {settings.unreadable}, so none of it is in force: provider search is off and the app is
-					falling back to DuckDuckGo. Repair or delete it to change anything here.
+					The saved settings file {settings.unreadable}, so none of it is in force: rooms search with DuckDuckGo. Repair or delete it to change anything here.
 				</div>
 			)}
 
 			<div className="settings-rows">
-				{sharedAdmin ? <ProviderSearchRow on={providerSearchOn} /> : <label className={`settings-row${togglePending ? " pending" : ""}`}>
-					<div className="settings-row-main">
-						<span className="settings-row-label">{lookNext ? "Use the AI's own search" : "Provider search where available"}{togglePending ? " (saving…)" : ""}</span>
-						<span className="settings-row-sub">{lookNext ? `For ${SUBSCRIPTION_ROOMS}` : <>{SUBSCRIPTION_ROOMS} search on the provider's side; nothing runs on your machine. Gateway models follow their own per-model web search tick, not this switch. Rooms on a {providerDisplayName("anthropic-api-key")} use the search below.</>}</span>
+				{sharedAdmin && <ProviderSearchRow on={settings.providerSearch} />}
+				{choiceRow}
+				{chatgptApart && shownChoice === savedChoice && (
+					<div className="settings-row">
+						<div className="settings-row-main">
+							<span className="settings-row-label">ChatGPT uses its own search</span>
+							<span className="settings-row-sub">As it was set before. Every other AI follows the choice above.</span>
+						</div>
+						<button className="rs-btn" type="button" disabled={pending !== null || !!settings.unreadable} onClick={() => void put({ providerSearch: false }, { kind: "provider", value: shownChoice }, "Saved. The next search uses it.")}>{shownChoice === "disabled" ? "Turn off too" : "Use your own too"}</button>
 					</div>
-					<input
-						className="workspaces-tool-switch"
-						type="checkbox"
-						checked={providerSearchOn}
-						disabled={pending !== null || !!settings.unreadable}
-						onChange={(e) => void saveProviderSearch(e.target.checked)}
-						aria-label={lookNext ? "Use the AI's own search" : "Provider search where available"}
-					/>
-				</label>}
-				{lookNext && choiceRow}
+				)}
 			</div>
 
 			<div className="settings-group">
-				{!lookNext && <GroupHeader
-					kicker="Everything else"
-					line={sharedAdmin ? undefined : providerSearchOn
-						? `The search every room uses except ${SUBSCRIPTION_ROOMS}. Gateway models use it alongside their own.`
-						: `The search every room uses, including ${SUBSCRIPTION_ROOMS} while the switch above is off.`}
-				/>}
 				{envHeld && (
 					<p className="settings-help web-search-env-note" role="status">
-						{lookNext ? `This computer is set to ${SHORT_WORDS[settings.provider].label}, so your choice here has to wait.` : <>This computer forces {settings.provider === "disabled" ? "no search backend" : settings.provider} over this screen.
-						Your choice is saved and takes over when the forced one is removed; provider search above is unaffected.</>}
+						This computer is set to {labelOf(settings.provider)}, so your choice here has to wait.
 					</p>
 				)}
-				{!lookNext && <div className="settings-rows" role="radiogroup" aria-label="Web search provider">
-					{OPTIONS.map((option) => {
-						const optionPending = pending?.kind === "provider" && pending.value === option.id;
-						const unsaved = pendingChoice === option.id && savedProvider !== option.id;
-						const blurb = option.blurb(providerSearchOn, remoteClient.sharedServer);
-						return (
-							<label key={option.id} className={`settings-row settings-row-choice${optionPending ? " pending" : ""}`}>
-								<input
-									type="radio"
-									name="web-search-provider"
-									checked={shownChoice === option.id}
-									disabled={pending !== null || !!settings.unreadable}
-									onChange={() => choose(option.id)}
-								/>
-								<span className="settings-row-main">
-									<span className="settings-row-label">
-										{option.label}
-										{optionPending && <span className="web-search-pending-note"> saving…</span>}
-										{unsaved && !optionPending && <span className="web-search-pending-note"> not saved yet</span>}
-									</span>
-									{blurb && <span className="settings-row-sub">{blurb}</span>}
-								</span>
-							</label>
-						);
-					})}
-				</div>}
 				{shownChoice === "searxng" && (
 					<div className="web-search-searxng">
 						<label className="web-search-searxng-label" htmlFor="web-search-base-url">Address</label>
@@ -532,7 +465,7 @@ export function WebSearchSettingsSection() {
 							disabled={baseUrlPending}
 							onChange={(e) => { baseUrlDirty.current = true; setBaseUrlDraft(e.target.value); setNote(null); }}
 						/>
-						<button className="rs-btn" type="button" disabled={pending !== null} onClick={() => void saveProvider("searxng")}>
+						<button className="rs-btn" type="button" disabled={pending !== null} onClick={() => void saveChoice("searxng")}>
 							{baseUrlPending ? "Saving…" : "Save"}
 						</button>
 						{/* The other half of the choice: an address somebody already has, or
@@ -568,4 +501,9 @@ export function WebSearchSettingsSection() {
 			{error && <div className="workspaces-error archived-rooms-note" role="alert">{error}</div>}
 		</section>
 	);
+}
+
+/** The way to this page from AI models, which it stands under. */
+export function WebSearchPageRow({ onOpen }: { onOpen: () => void }) {
+	return <div className="settings-rows"><PageRow tile={<IconTile><GlobeIcon size={16} /></IconTile>} opens="web-search" label="Web search" onOpen={onOpen} /></div>;
 }

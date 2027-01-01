@@ -1,8 +1,9 @@
 import type { Transport } from "@exxeta/exxperts-ai";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.js";
+import { readSmallFile } from "../utils/small-file.js";
 import { acquireLockSyncWithRetry } from "./owned-lock.js";
 
 export interface CompactionSettings {
@@ -50,10 +51,6 @@ export interface ThinkingBudgetsSettings {
 
 export interface MarkdownSettings {
 	codeBlockIndent?: string; // default: "  "
-}
-
-export interface WarningSettings {
-	anthropicExtraUsage?: boolean; // default: true
 }
 
 export type TransportSetting = Transport;
@@ -108,7 +105,6 @@ export interface Settings {
 	autocompleteMaxVisible?: number; // Max visible items in autocomplete dropdown (default: 5)
 	showHardwareCursor?: boolean; // Show terminal cursor while still positioning it for IME
 	markdown?: MarkdownSettings;
-	warnings?: WarningSettings;
 	sessionDir?: string; // Custom session storage directory (same format as --session-dir CLI flag)
 }
 
@@ -174,7 +170,7 @@ export class FileSettingsStorage implements SettingsStorage {
 			if (fileExists) {
 				release = acquireLockSyncWithRetry(path);
 			}
-			const current = fileExists ? readFileSync(path, "utf-8") : undefined;
+			const current = fileExists ? readSmallFile(path) : undefined;
 			const next = fn(current);
 			if (next !== undefined) {
 				// Only create directory when we actually need to write
@@ -1036,15 +1032,5 @@ export class SettingsManager {
 
 	getCodeBlockIndent(): string {
 		return this.settings.markdown?.codeBlockIndent ?? "  ";
-	}
-
-	getWarnings(): WarningSettings {
-		return { ...(this.settings.warnings ?? {}) };
-	}
-
-	setWarnings(warnings: WarningSettings): void {
-		this.globalSettings.warnings = { ...warnings };
-		this.markModified("warnings");
-		this.save();
 	}
 }

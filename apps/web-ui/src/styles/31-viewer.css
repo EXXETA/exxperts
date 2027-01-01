@@ -7,23 +7,28 @@
 .artifact-viewer {
 	min-width: 0;
 	min-height: 0;
-	background: var(--bg);
-	border-left: 1px solid var(--exx-divider);
+	background: var(--calm-raised);
 	/* What an open file lays over itself: its zoom. A phone's is fixed (38-phone.css). */
 	position: relative;
 	display: flex;
 	flex-direction: column;
 	color: var(--fg);
-	/* A brief slide+fade so opening a row reads as the pane arriving, not
-	 * content blinking in; the rail toggle then feels like one object. */
-	animation: artifact-viewer-in 150ms ease-out;
 }
-@keyframes artifact-viewer-in {
-	from { opacity: 0; transform: translateX(10px); }
-	to { opacity: 1; transform: translateX(0); }
+/* Beside the chat it is one card of a quiet grey, and on it lie its tools and the file's own page. `--open-file-top` is the air over
+   it: its head has as much under its words, so they stand level with the room's name. */
+@media (min-width: 761px) {
+	:root { --open-file-top: 8px; }
+	.workbench > .artifact-viewer { container: open-file / inline-size; margin: var(--open-file-top) 8px 8px 0; border-radius: 18px; }
+	/* In a narrow one Edit and what opens the file in its program keep their marks alone: the file's name has the room. */
+	@container open-file (max-width: 480px) { .artifact-viewer-actions > button { & > svg { margin: 0; } & > span:nth-child(n + 2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } } }
+	/* What reaches the card's foot has its corners. The card itself cuts nothing off: a menu may be wider than it. */
+	.workbench > .artifact-viewer > :is(.is-paper, .artifact-viewer-body-image) { border-radius: 0 0 18px 18px; overflow: hidden; }
+	.workbench > .artifact-viewer-maximized { margin-left: 8px; }
 }
-@media (prefers-reduced-motion: reduce) {
-	.artifact-viewer { animation: none; }
+/* On a phone it lies over the chat, and comes in by itself. Beside the chat the panel it stands in opens as the sidebar does (54-motion.css). */
+@keyframes artifact-viewer-in { from { opacity: 0; transform: translateX(10px); } }
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+	.artifact-viewer { animation: artifact-viewer-in 150ms ease-out; }
 }
 /* One slim row, level with the room's bar: back, the name, what opens it, the rest in ⋯, enlarge, close. */
 .artifact-viewer-head {
@@ -33,9 +38,8 @@
 	justify-content: space-between;
 	gap: 8px;
 	box-sizing: border-box;
-	min-height: 48px;
-	padding: 0 12px 0 14px;
-	border-bottom: 1px solid var(--exx-divider);
+	min-height: calc(60px - var(--open-file-top, 0px));
+	padding: 0 12px var(--open-file-top, 0px) 16px;
 }
 .artifact-viewer-head:has(> .artifact-viewer-back) { padding-left: 9px; }
 .artifact-viewer-provenance {
@@ -57,7 +61,7 @@
 	white-space: nowrap;
 }
 .artifact-viewer-kicker {
-	font-size: var(--exx-font-size-xs);
+	font-size: var(--size-meta);
 	font-weight: 700;
 	color: var(--dim);
 }
@@ -65,7 +69,7 @@
 	max-width: 100%;
 	overflow: hidden;
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 600;
 	text-overflow: ellipsis;
@@ -77,16 +81,6 @@
 	flex: none;
 	align-items: center;
 	gap: var(--exx-sp-3);
-}
-.artifact-viewer-badge {
-	font-size: var(--exx-font-size-xs);
-	font-weight: 700;
-	color: var(--exx-success);
-	border: 1px solid color-mix(in srgb, var(--exx-success) 55%, transparent);
-	border-radius: 999px;
-	padding: 3px 9px;
-	white-space: nowrap;
-	flex: none;
 }
 .artifact-viewer-actions {
 	display: flex;
@@ -130,6 +124,11 @@
 	display: flex;
 	align-items: stretch;
 }
+/* A sheet of the app's own ground; paper pages and pictures have their own and lie on the card itself. */
+.artifact-viewer :is(.artifact-viewer-body:not(.artifact-viewer-body-image, .is-paper), .job-page-words, .ch-body) { margin: 0 12px; border-radius: 14px 14px 0 0; background: var(--bg); }
+.artifact-viewer .artifact-viewer-body:not(.artifact-viewer-body-image, .cant-show) { overflow: hidden; }
+/* A workbook ends in its sheets' names, so it is round at every corner. */
+.artifact-viewer .artifact-viewer-body.artifact-viewer-body.is-workbook:not(.is-paper) { margin-bottom: 12px; border-radius: 14px; }
 .artifact-viewer-body-frame {
 	overflow: hidden;
 }
@@ -138,8 +137,6 @@
 	align-items: safe center;
 	justify-content: safe center;
 	padding: 24px;
-	/* A picture lies on the same quiet grey as a Word page. */
-	background: color-mix(in srgb, var(--exx-text) 5%, var(--bg));
 }
 .artifact-viewer-body-image .artifact-viewer-image {
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.08);
@@ -180,8 +177,27 @@
 	padding: var(--exx-sp-6);
 	/* The line is all the panel shows: the dim ink measured under 4.5:1 on the panel in both themes. */
 	color: var(--muted);
-	font-size: var(--exx-font-size-small);
+	font-size: var(--size-small);
 }
+
+/* A web page that waits for the person's press (folder-views.tsx). */
+.artifact-viewer-ask {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--exx-sp-3);
+	padding: var(--exx-sp-6);
+	text-align: center;
+	color: var(--muted);
+	font-size: var(--size-small);
+}
+
+.artifact-viewer-ask p { margin: 0; max-width: 42ch; }
+
+.artifact-viewer:has(.artifact-viewer-ask) .file-zoom { display: none; }
 
 /* A chat file drawn by the app itself (file-previews/): a sheet, a deck, a PDF
    or Markdown. A sheet and a slide keep the file's own white paper and ink in
@@ -223,7 +239,7 @@
 }
 .file-link-question-address {
 	font-family: var(--exx-font-mono);
-	font-size: var(--exx-font-size-small);
+	font-size: var(--size-small);
 	overflow-wrap: anywhere;
 	padding: var(--exx-sp-2);
 	border-radius: var(--exx-radius-sm);
@@ -244,38 +260,27 @@
 	flex-direction: column;
 	container-type: inline-size;
 }
-/* One quiet row, its first and last thing on the panel's edges. */
-.file-pdf-tools {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--exx-sp-2);
-	box-sizing: border-box;
-	height: 40px;
-	padding: 0 12px 0 16px;
-	border-bottom: 1px solid var(--border);
-}
-.file-pdf-tools .rs-btn.rs-btn-sm { --btn-bg: transparent; --btn-radius: 8px; --btn-fg: var(--exx-text-soft); }
-.file-pdf-find {
-	flex: 1 1 auto;
-	display: flex;
-	align-items: center;
-	gap: var(--exx-sp-1);
-	min-width: 0;
-}
+/* The zoom's twin in the other corner: a mark, and pressed a line to write in. */
+.file-pdf-find { position: absolute; left: 24px; bottom: 24px; z-index: 6; display: flex; align-items: center; padding: 4px; border-radius: 999px; background: var(--calm-lifted); box-shadow: 0 0 0 1px var(--calm-edge), 0 4px 16px rgba(0, 0, 0, .1); }
+.file-pdf-find button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--exx-text); cursor: pointer; }
+.file-pdf-find button:hover:not(:disabled) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+.file-pdf-find button:disabled { opacity: .35; cursor: default; }
+@media (hover: none), (max-width: 760px) { .file-pdf-find button { width: 44px; height: 44px; } }
+/* Open beside a narrow file's zoom there is no room for both. */
+@container (max-width: 520px) { .file-pdf-find.is-open { right: 24px; bottom: 84px; } }
 .file-pdf-find-input {
-	flex: 0 1 180px;
+	flex: 1 1 180px;
 	width: 180px;
 	min-width: 72px;
 	font: inherit;
-	font-size: var(--exx-font-size-small);
+	font-size: var(--size-small);
 	color: var(--fg);
-	background: color-mix(in srgb, var(--exx-text) 5%, transparent);
+	background: none;
 	box-sizing: border-box;
 	height: 28px;
-	border: 1px solid transparent;
-	border-radius: 8px;
-	padding: 0 10px;
+	border: 0;
+	outline: 0;
+	padding: 0 8px;
 }
 /* The hint reads as the note does: the input's default hint ink measured under 4.5:1. */
 .file-pdf-find-input::placeholder {
@@ -283,8 +288,9 @@
 	opacity: 1;
 }
 .file-pdf-find-count {
+	padding-right: 4px;
 	color: var(--muted);
-	font-size: var(--exx-font-size-small);
+	font-size: var(--size-small);
 	white-space: nowrap;
 }
 .file-pdf-stage {
@@ -297,6 +303,20 @@
 	inset: 0;
 	overflow: auto;
 }
+.file-pdf .pdfViewer { padding-top: 10px; }
+/* The page as it stood, laid over itself while the file is read again (file-previews/pdf-still.ts). */
+.file-pdf-still { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: var(--exx-surface-inset); pointer-events: none; }
+.file-pdf-still > div { position: absolute; background: #fff; outline: 1px solid var(--border); }
+.file-pdf-still canvas { display: block; width: 100%; height: 100%; }
+.file-pdf-find[hidden] { display: none; }
+/* A PDF's password, in the middle of where its pages come. */
+.file-pdf-locked { position: absolute; inset: 0; z-index: 5; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; padding: 24px; text-align: center; color: var(--muted); }
+.file-pdf-locked h3 { margin: 0; color: var(--fg); font-size: var(--size-body); font-weight: 600; }
+.file-pdf-locked p, .file-pdf-note { margin: 0; max-width: 320px; font-size: var(--size-small); line-height: 1.5; }
+.file-pdf-locked p[role="alert"] { color: var(--fg); }
+.file-pdf-locked-row { display: flex; align-items: stretch; gap: 8px; width: 100%; max-width: 320px; }
+.file-pdf-locked-row input { flex: 1; min-width: 0; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--exx-menu-bg); color: var(--fg); font: inherit; }
+.file-pdf-note { max-width: none; padding: 8px 20px; color: var(--muted); }
 /* pdf.js sizes a page with its border outside it; the app's border-box would
    shrink the drawn page inside the border while its text layer keeps the full
    size, and selection and find marks would drift off the words. */
@@ -318,8 +338,11 @@
 	flex: 1;
 	min-height: 0;
 	overflow: auto;
-	padding: var(--exx-sp-4);
+	/* The last lines can be read past the zoom buttons. */
+	padding: var(--exx-sp-4) var(--exx-sp-4) 64px;
 }
+/* The keys are in the file (file-keys.ts): its ring stands inside the panel, whole. */
+[data-file-words]:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -3px; }
 
 /* A file's link holds no address (Markdown.tsx, asFile): it still reads and points as a link. */
 .file-markdown-page a[role="link"] {
@@ -328,42 +351,45 @@
 
 /* Text files: notes as a page, code with line numbers, a table as a table; in the app's own colours. */
 .file-text { height: 100%; overflow: auto; color: var(--exx-text); }
-.file-plain { max-width: 74ch; padding: 18px 20px 60px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.file-plain.is-aligned { max-width: none; font-family: var(--exx-font-mono); font-size: 12.5px; white-space: pre; }
-.file-code { min-width: max-content; margin: 0; padding: 14px 20px 60px 0; border: 0; background: none; font: 12.5px/1.6 var(--exx-font-mono); counter-reset: line; white-space: pre; }
+.file-plain { max-width: 74ch; padding: 18px 20px 60px; font-size: var(--size-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-plain.is-aligned { max-width: none; font-family: var(--exx-font-mono); font-size: var(--size-meta); white-space: pre; }
+.file-code { min-width: max-content; margin: 0; padding: 14px 20px 60px 0; border: 0; background: none; font: var(--size-meta)/1.6 var(--exx-font-mono); counter-reset: line; white-space: pre; }
 .file-code-line { display: block; counter-increment: line; }
 .file-code-line::before { content: counter(line); display: inline-block; width: calc(var(--digits) * 1ch + 20px); margin-right: 16px; color: var(--exx-text-muted); text-align: right; opacity: .6; user-select: none; }
-.file-table { min-width: 100%; border-collapse: collapse; font-size: 13px; }
-.file-table :is(th, td) { max-width: 420px; padding: 8px 16px; overflow: hidden; border-bottom: 1px solid var(--exx-border); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-.file-table th { position: sticky; top: 0; background: var(--bg); font-weight: 600; }
+.file-said { max-width: 74ch; margin: 0; padding: 14px 16px; font-size: var(--size-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* A file's own signs, as ":D", don't join to one. */
+.file-table { min-width: 100%; border-collapse: collapse; font-size: var(--size-small); font-variant-ligatures: none; }
+.file-table :is(th, td) { max-width: 420px; padding: 8px 16px; overflow: hidden; border-bottom: 1px solid var(--exx-border-soft); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+/* The last rows can be read past the zoom buttons. */
+.file-text > .file-table:last-child { margin-bottom: 76px; }
+.file-table th { position: sticky; top: 0; background: var(--bg); font-weight: 500; }
 .file-table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
 .file-table tbody tr:hover { background: var(--exx-row-hover); }
-.file-table-more { padding: 12px 16px 60px; color: var(--exx-text-muted); font-size: 12.5px; }
+.file-table-more { padding: 12px 16px 60px; color: var(--exx-text-muted); font-size: var(--size-meta); }
 
 /* One zoom for every open file, in the same corner. */
 .scaled-frame { position: relative; flex: 1 1 auto; align-self: stretch; min-width: 0; min-height: 0; overflow: hidden; }
 .scaled-frame > div { display: flex; }
-.file-zoom { position: absolute; right: 20px; bottom: 20px; z-index: 6; display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow); }
-.file-zoom button { min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 7px; background: none; color: var(--exx-text); font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
-.file-zoom .file-zoom-fit { padding: 0 8px; font-size: 13px; }
+.file-zoom { position: absolute; right: 24px; bottom: 24px; z-index: 6; display: flex; padding: 4px; border-radius: 999px; background: var(--calm-lifted); box-shadow: 0 0 0 1px var(--calm-edge), 0 4px 16px rgba(0, 0, 0, .1); }
+.file-zoom button { min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 999px; background: none; color: var(--exx-text); font: inherit; font-size: var(--size-window); line-height: 1; cursor: pointer; }
+.file-zoom .file-zoom-fit { padding: 0 8px; font-size: var(--size-small); }
 .file-zoom button:hover:not(:disabled) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
 .file-zoom button:disabled { opacity: .35; cursor: default; }
 @media (hover: none), (max-width: 760px) { .file-zoom button { min-width: 44px; height: 44px; } }
 /* Above a workbook's sheets. */
-.artifact-viewer:has([role="tablist"] > [role="tab"]:nth-child(2)) .file-zoom { bottom: 58px; }
-.artifact-viewer:has(.artifact-viewer-error) .file-zoom { display: none; }
+.artifact-viewer:has([role="tablist"] > [role="tab"]:nth-child(2)) .file-zoom { bottom: 66px; }
+.artifact-viewer:has(.artifact-viewer-error, .file-pdf-locked) .file-zoom { display: none; }
 
 /* Maximize: the viewer asks the pane grid to hand it (almost) the whole
    workbench. The App applies .artifact-pane-maximized to .workbench (see
    wiring-spec-v5.md); this rule is the in-pane fallback when the occupant
    itself is asked to fill available space. */
 .artifact-viewer-maximized {
-	width: 100%;
+	width: auto;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 760px) {
 	.artifact-viewer {
-		border-left: none;
 		border-top: 1px solid var(--border);
 	}
 	.artifact-viewer-frame { min-height: 0; }
@@ -387,13 +413,13 @@
 	border-radius: 8px;
 	background: none;
 	color: var(--exx-text-muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .task-item .task-notes-toggle:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text); text-decoration: none; }
 .task-item > * { max-width: 780px; }
 .task-item .head-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.task-who { color: var(--exx-text-muted); font-size: 13px; }
-.task-item-sub { font-size: 12.5px; color: var(--exx-text-muted); }
+.task-who { color: var(--exx-text-muted); font-size: var(--size-small); }
+.task-item-sub { font-size: var(--size-meta); color: var(--exx-text-muted); }
 
 /* One toast home (taste pass): every transient notice lands in this stack,
    floating directly above the composer and anchored to the COMPOSER COLUMN —
@@ -407,7 +433,7 @@
 	bottom: calc(100% + var(--above-composer-dock-height, 0px));
 	left: 0;
 	right: 0;
-	z-index: 60;
+	z-index: 20;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -422,8 +448,8 @@
 	gap: 10px;
 	max-width: min(560px, calc(100% - 32px));
 	padding: 10px 16px;
-	border-radius: 8px;
-	font-size: 13px;
+	border-radius: 20px;
+	font-size: var(--size-small);
 	background: var(--exx-surface-raised);
 	color: var(--fg);
 	border: 1px solid var(--border);
@@ -443,31 +469,8 @@
 }
 .room-toast-sub {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
-
-/* The run view (the viewer chrome's RUNNING state): the live mono stream,
-   pinned to the newest line by the component. */
-.task-run-view-stream {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	margin: var(--exx-sp-3);
-	padding: var(--exx-sp-3);
-	background: var(--exx-surface-inset);
-	border: 1px solid var(--border-soft);
-	border-radius: var(--exx-radius-control);
-	font-family: var(--exx-font-mono);
-	font-size: 11.5px;
-	line-height: 1.6;
-	color: var(--muted);
-}
-.task-run-view-stream .task-line { white-space: pre-wrap; overflow-wrap: anywhere; }
-.task-run-view-stream .task-line.is-tool { color: var(--exx-plan); }
-.task-run-view-stream .task-line:last-child { color: var(--fg-soft); }
-.task-run-view-error { color: var(--exx-danger); margin-top: 6px; }
-.task-run-view-pulse { margin-right: 7px; }
-.artifact-viewer-template .task-run-view-pulse { display: inline-block; }
 
 /* What the specialist wrote about the file, under the head. */
 .asset-viewer-summary {
@@ -484,7 +487,7 @@
 	background: var(--exx-menu-bg);
 	box-shadow: var(--exx-menu-shadow);
 	color: var(--fg-soft);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.55;
 	overflow-wrap: anywhere;
 	white-space: pre-wrap;
@@ -508,4 +511,10 @@
 	.attachments-panel .att-head { height: 56px; min-height: 56px; padding-top: 8px; padding-right: 14px; }
 	.artifact-viewer-head,
 	.artifact-viewer-head:has(> .artifact-viewer-back) { padding: 6px 14px; }
+}
+/* On a tablet, and a phone held sideways, they stand beside the room, level with its bar as under a mouse. */
+@media (hover: none) and (min-width: 761px) {
+	.attachments-panel .att-head { height: 48px; min-height: 48px; padding-top: 0; }
+	.artifact-viewer-head,
+	.artifact-viewer-head:has(> .artifact-viewer-back) { padding-block: 2px; }
 }

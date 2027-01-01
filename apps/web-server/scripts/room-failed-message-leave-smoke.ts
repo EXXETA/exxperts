@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { assert, closeFailureRoom, openFailureRoom, waitUntil } from "./room-failed-message-returns-setup.js";
+import { allRoomsLink } from "./smoke-open-app.js";
 
 const { page, agentId, agentsRoot, open, status, settled, send, notSent, notSentOnce, removeNotSent } = await openFailureRoom();
 try {
@@ -15,7 +16,7 @@ try {
 	const homeError = page.locator(".home-resume-error");
 	/** Leaves the room for All rooms, and waits until the leave has ended one way or the other: kept, cleared away, or said on Home. */
 	const leave = async (ended: (runtime: { state: string; activeThreadId: string | null }) => boolean) => {
-		await page.locator("aside.rooms-sidebar").getByRole("navigation", { name: "Pages" }).getByRole("button", { name: "All rooms", exact: true }).click();
+		await allRoomsLink(page).click();
 		await page.getByRole("heading", { name: "All rooms", exact: true }).waitFor({ timeout: 15000 });
 		await waitUntil(async () => (await homeError.count()) > 0 || ended((await status()).runtime), "the leave ended", 15000);
 	};

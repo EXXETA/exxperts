@@ -39,6 +39,7 @@ const {
 	parseMemoryDocument,
 	rankEntriesForDemotion,
 	removeFromArchive,
+	removeRowsFromArchive,
 	renderArchive,
 	renderMemoryDocument,
 	restoreEntries,
@@ -579,7 +580,7 @@ const RANKING_DOC = `<!-- exxeta:l1b schema_version=1 -->
 	assert(entryMetadataLine(recreated!.entries[0]) === "<!-- e: id=m-0002 kind=fact saved=2026-01-01 refs=3 -->", "and renders back into the file as the entry it was");
 	assert(!withoutTopic.topics.some((t) => t.title === "Ranking"), "restoreEntry is pure: the source document is untouched");
 	const backIntoLive = restoreEntry(emptied, parsed.find((e) => e.id === "m-0001")!);
-	assert(backIntoLive.topics.find((t) => t.title === "Ranking")!.entries.map((e) => e.id).join() === "m-0006,m-0001", "a restore into a topic that still exists appends at its end");
+	assert(backIntoLive.topics.find((t) => t.title === "Ranking")!.entries.map((e) => e.id).join() === "m-0001,m-0006", "a restore into a topic that still exists puts the entry back where it stood");
 }
 
 // --- 7. User edits -------------------------------------------------------------
@@ -681,6 +682,18 @@ const RANKING_DOC = `<!-- exxeta:l1b schema_version=1 -->
 	assert(removed.text === first, "and the archive is byte for byte the file from before the second row landed");
 	assert(removeFromArchive(removed.text, "m-0031-v1").entry?.text === older.text, "a second removal takes the row that is left");
 	console.log("  archive: a duplicated id is removed newest first");
+
+	const both = removeRowsFromArchive(twice, ["m-0031-v1", "m-9999", "m-0031-v1"]);
+	assert(both.entries.map((entry) => entry.text).join() === [newer.text, older.text].join(), "several at once: an id given twice takes both its rows, the newest first, and one that isn't there takes none");
+	assert(both.text === removeFromArchive(removed.text, "m-0031-v1").text, "and leaves what taking them one by one leaves");
+	assert(removeRowsFromArchive(twice, ["m-9999"]).text === twice, "nothing found changes nothing");
+	// An Undo of old summaries read as notes takes thousands out. One by one, two thousand held the server for half a minute.
+	const many = Array.from({ length: 2_000 }, (_, i) => ({ ...parseArchive(first)[0], id: `m-${i + 1_000}` }));
+	const startedAt = Date.now();
+	const emptied = removeRowsFromArchive(renderArchive(many), many.map((entry) => entry.id));
+	const took = Date.now() - startedAt;
+	assert(emptied.entries.length === many.length && parseArchive(emptied.text).length === 0 && took < 3_000, `two thousand go in one pass, in ${took} ms`);
+	console.log("  archive: thousands of rows are removed in one pass");
 }
 
 // --- 10. A file without its counter recovers it from the ids it carries -------

@@ -122,7 +122,8 @@ try {
 		path.join(agentDir, "auth.json"),
 		JSON.stringify(
 			{
-				anthropic: {
+				anthropic: { type: "claude_code" },
+				"openai-codex": {
 					type: "oauth",
 					access: syntheticOauthAccess,
 					refresh: syntheticOauthRefresh,
@@ -169,7 +170,7 @@ try {
 	assert(openAiStatus?.label === "OPENAI_API_KEY", `openai auth label should be env var name, got ${JSON.stringify(openAiStatus)}`);
 
 	const anthropicAuthStatus = providerStatus(authStatus.body, "anthropic");
-	assert(anthropicAuthStatus?.configured === true, `anthropic synthetic OAuth should be configured, got ${JSON.stringify(anthropicAuthStatus)}`);
+	assert(anthropicAuthStatus?.configured === true, `a connected Claude plan should be configured, got ${JSON.stringify(anthropicAuthStatus)}`);
 	assert(anthropicAuthStatus?.source === "stored", `anthropic auth source should be stored, got ${JSON.stringify(anthropicAuthStatus)}`);
 
 	const anthropicProfile = profileStatus(aiProfileStatus.body, "anthropic");
@@ -178,7 +179,7 @@ try {
 	assert(anthropicProfile.provider?.id === "anthropic", `anthropic profile provider should be anthropic, got ${JSON.stringify(anthropicProfile)}`);
 	assert(anthropicProfile.provider?.configured === true, `anthropic profile provider should be configured, got ${JSON.stringify(anthropicProfile)}`);
 	assert(anthropicProfile.provider?.source === "stored", `anthropic profile provider source should be stored, got ${JSON.stringify(anthropicProfile)}`);
-	assert(anthropicProfile.ready === true, `anthropic profile should be ready under synthetic OAuth/catalog, got ${JSON.stringify(anthropicProfile)}`);
+	assert(anthropicProfile.ready === true, `anthropic profile should be ready with its plan connected, got ${JSON.stringify(anthropicProfile)}`);
 	assert(anthropicProfile.active === true, `anthropic profile should be active from synthetic profile state, got ${JSON.stringify(anthropicProfile)}`);
 	assert(aiProfileStatus.body?.activeProfileId === "anthropic", `active profile should be anthropic, got ${aiProfileStatus.body?.activeProfileId}`);
 

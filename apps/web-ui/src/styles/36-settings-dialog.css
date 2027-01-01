@@ -24,7 +24,7 @@
 	flex-direction: column;
 	background: var(--panel);
 	border: 1px solid var(--exx-edge-dialog);
-	border-radius: 16px;
+	border-radius: 12px;
 	box-shadow: none;
 	color: var(--fg);
 	overflow: hidden;
@@ -38,11 +38,6 @@
 }
 .settings-dialog-heading {
 	min-width: 0;
-}
-.settings-dialog-kicker {
-	margin: 0 0 4px;
-	font-size: 11px;
-	color: var(--muted);
 }
 /* The title row and the rename form share one height, so renaming moves
    nothing below the header. */
@@ -69,12 +64,12 @@
 	padding: 12px 14px;
 	background: var(--panel-2);
 	border: 1px solid var(--border-soft);
-	border-radius: 10px;
+	border-radius: 8px;
 	box-shadow: var(--exx-shadow-popover);
 }
 .settings-dialog-title {
 	margin: 0;
-	font-size: 24px;
+	font-size: var(--size-title);
 	font-weight: 700;
 	line-height: 1.2;
 	letter-spacing: -0.01em;
@@ -102,10 +97,12 @@
 	border-radius: 8px;
 	padding: 8px 10px;
 	font: inherit;
-	font-size: 14px;
+	font-size: var(--size-body);
 	color: var(--fg-soft);
 	cursor: pointer;
 }
+/* The next row would lie on the lower half of the ring. */
+.settings-dialog-nav-item:focus-visible { z-index: 1; }
 .settings-dialog-nav-item:hover {
 	background: color-mix(in srgb, var(--fg) 6%, transparent);
 	color: var(--fg);
@@ -124,6 +121,8 @@
 	overflow: auto;
 	padding: 6px 24px 24px;
 }
+/* It has the keys so that they scroll it; the first Tab shows where they are. */
+.settings-dialog-pane:focus { outline: none; }
 .settings-dialog-back {
 	display: none;
 }
@@ -138,8 +137,8 @@
 .group-head-line {
 	margin: 0;
 	color: var(--fg-soft);
-	font-size: 14px;
-	text-wrap: balance;
+	font-size: var(--size-body);
+	text-wrap: pretty;
 }
 /* Every pane opens with the same header (PaneHeader): the title in the
    display face, one muted line, the pane's actions on the right. */
@@ -155,18 +154,18 @@
 }
 .pane-head h2 {
 	margin: 0 0 2px;
-	font-size: 20px;
+	font-size: var(--size-title);
 	font-weight: 700;
 	line-height: 1.25;
 	letter-spacing: -0.01em;
 }
-/* A header line that wraps splits evenly, so no word is left alone on its last line. */
+/* A header line runs to the edge, and no word is left alone on its last line. */
 .pane-head p {
 	margin: 0;
 	color: var(--muted);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 1.45;
-	text-wrap: balance;
+	text-wrap: pretty;
 }
 .pane-head-actions {
 	display: flex;
@@ -234,7 +233,6 @@
 		align-items: center;
 		padding: 14px 8px;
 		border-radius: 0;
-		border-bottom: 1px solid var(--exx-divider);
 		font-size: 15px;
 		color: var(--fg);
 	}
@@ -270,9 +268,6 @@
 	   value or a control does. The budget slider takes its own line. */
 	.settings-row-main {
 		flex-basis: 0;
-	}
-	.settings-row-tag {
-		white-space: nowrap;
 	}
 	.memory-budget-row {
 		flex-wrap: wrap;
@@ -332,19 +327,6 @@
 	flex: 1 1 160px;
 	min-width: 0;
 }
-/* An armed delete is the one decision here that removes something: the row
-   takes the danger tint, so confirm-or-cancel is unmissable instead of one
-   red line of text. Moving the data folder or switching profiles only asks,
-   in the ordinary voice: the question under the label, no tint. */
-.state-profiles .settings-row.settings-row-armed {
-	background: color-mix(in srgb, var(--error) 8%, transparent);
-	padding-left: 12px;
-	padding-right: 12px;
-}
-.state-profiles .state-profile-asking {
-	color: var(--fg);
-	margin-top: 4px;
-}
 
 /* Compact scale inside the modal only: the hosted pages were built for
    full-page air, and at modal density their sizes read loose. Everything
@@ -358,18 +340,13 @@
 	padding: 0;
 	border-bottom: none;
 }
-.settings-overlay .web-search-fallback-heading {
-	font-size: 11px;
-	letter-spacing: 0.12em;
-	color: color-mix(in srgb, var(--muted) 78%, transparent);
-}
 /* Small quiet pills instead of chunky bordered segments; the selected side
    keeps the app's existing filled-selection treatment. */
 .settings-overlay .remote-capability-seg {
 	border-color: var(--border-soft);
 }
 .settings-overlay .remote-capability-seg button {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.3;
 	padding: 4px 9px;
 }
@@ -384,7 +361,7 @@
 	align-items: baseline;
 	padding: 0 0 6px;
 	font-size: 10.5px;
-	font-weight: 600;
+	font-weight: 500;
 	color: var(--muted);
 }
 .settings-overlay .skill-table-head,
@@ -433,8 +410,8 @@
 	margin: 10px 0;
 }
 .settings-overlay .skill-update-group > .skill-review-body-label {
-	font-size: 12px;
-	font-weight: 600;
+	font-size: var(--size-meta);
+	font-weight: 500;
 }
 .settings-overlay .skill-update-group > .settings-form-foot {
 	margin-top: 12px;
@@ -454,7 +431,7 @@
 	}
 }
 .settings-overlay .skill-table-name {
-	font-size: 14px;
+	font-size: var(--size-body);
 	font-weight: 400;
 	min-width: 0;
 	overflow: hidden;
@@ -462,7 +439,7 @@
 	white-space: nowrap;
 }
 .settings-overlay .skill-table-cell {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 	white-space: nowrap;
 	overflow: hidden;
@@ -561,7 +538,6 @@
 	}
 }
 
-
 /* The closer of Settings and of Create a room keeps its 32 px place at a
    finger's 44 px, so the head keeps its height and the mark its corner.
    Create a room's head has no bottom padding, so the closer reaches into
@@ -575,9 +551,9 @@
 	}
 }
 
-/* The lines after a check wrap evenly, so a last word isn't left alone. */
+/* No last word is left alone in the lines after a check. */
 .settings-overlay .skill-updates-line {
-	text-wrap: balance;
+	text-wrap: pretty;
 }
 /* What a check found, and Update all at its end; the row keeps a button's
    height, so the list doesn't move when Update all comes and goes. */

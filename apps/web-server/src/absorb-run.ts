@@ -69,6 +69,7 @@ import {
 	type MemoryArchiveAppend,
 	type MemoryWriteResult,
 } from "./memory-entries-store.js";
+import { withTidyRule } from "./memory-brought.js";
 import { textDisagreesWith } from "./memory-duplicates.js";
 import { emptyMemoryUse, readMemoryUse, recordMemoryUse, type MemoryUse } from "./memory-use.js";
 import { recordMaintenanceWorkerCalls, writeMemorizePageRecord } from "./maintenance-diagnostics.js";
@@ -96,6 +97,7 @@ import { roomChangeCountAtStart, roomChangeCountMoved } from "./room-change-coun
 import { MEMORY_RUN_FORGOTTEN_SENTENCE, MESSAGE_DELETED_RUN_SENTENCE } from "./forget-note-words.js";
 import type { ForgetDiscardReason } from "./remember-job.js";
 import { applyNoteChangesLocked, heldChangesOfRun, runChangeRowsOf, type ApplyEventRecordInput, type HeldChange } from "./memory-apply.js";
+import { whenRoomIsDeleted } from "./room-deleted.js";
 import { isSharedServer } from "./server-hooks.js";
 
 export type AbsorbRunState = "prepass" | "folding" | "budget" | "ready" | "approving" | "saved" | "cancelled" | "failed";
@@ -275,7 +277,7 @@ export interface AbsorbRunApprovalResponse extends AbsorbApprovalResponse {
 }
 
 /** Why the run stopped: the probe went unanswered, the provider stayed busy past the shared patience, a cause the notice names, or a server restart. */
-export type AbsorbRunStopCause = "not-answering" | "busy" | "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "restarted";
+export type AbsorbRunStopCause = "not-answering" | "busy" | "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "spending-limit" | "gateway-refused" | "gateway-not-found" | "restarted";
 
 /** The outage stop of a Memorize or a Review run, as both cards read it. A model on this computer that is not answering says so even when only the probe found it silent. */
 export function memoryOutageStop(model: { provider: string; model: string }, cause: AbsorbRunStopCause, { key, unreached, quotaWay, gatewayFind }: { key?: CredentialKey; unreached?: Unreached; quotaWay?: QuotaWay; gatewayFind?: GatewayFind }): NonNullable<AbsorbRun["stop"]> {
@@ -285,7 +287,7 @@ export function memoryOutageStop(model: { provider: string; model: string }, cau
 }
 
 export function absorbRunStopCauseOf(unreachable: UnreachableDetail | undefined, busy: boolean): AbsorbRunStopCause {
-	if (unreachable === "signed-out" || unreachable === "quota" || unreachable === "not-offered" || unreachable === "not-on-account" || unreachable === "region-or-plan" || unreachable === "gateway-refused" || unreachable === "gateway-not-found") return unreachable;
+	if (unreachable === "signed-out" || unreachable === "quota" || unreachable === "not-offered" || unreachable === "not-on-account" || unreachable === "region-or-plan" || unreachable === "gateway-refused" || unreachable === "gateway-not-found" || unreachable === "spending-limit") return unreachable;
 	if (unreachable === "still-busy" || busy) return "busy";
 	return "not-answering";
 }
@@ -433,7 +435,7 @@ function addressBook(doc: MemoryDocument): Map<string, { section: MemorySection;
 
 /** What a fold reads: Deep Memory and Active Items with each entry's id in its first line, so the prompt carries no second copy as a list. */
 function coreContextOf(doc: MemoryDocument): string {
-	return renderMemoryDocument(doc, "context", { entryIds: true, sections: MEMORY_SECTIONS }).trim();
+	return withTidyRule(renderMemoryDocument(doc, "context", { entryIds: true, sections: MEMORY_SECTIONS }).trim(), doc.topics.flatMap((topic) => topic.entries));
 }
 
 export type AbsorbRunGenerate = (
@@ -534,6 +536,12 @@ interface RunSlot {
 }
 
 const RUNS = new Map<string, RunSlot>();
+
+// Its journal went with the folder. A run RUNS no longer holds writes none (writeJournal), and a room made again under the name shows none.
+whenRoomIsDeleted((agentId) => {
+	RUNS.get(agentId)?.controller.abort();
+	RUNS.delete(agentId);
+});
 
 function isActive(state: AbsorbRunState): boolean {
 	return state !== "saved" && state !== "cancelled" && state !== "failed";
@@ -2480,7 +2488,3 @@ export function resetAbsorbRunsForTests(): void {
 	RUNS.clear();
 }
 
-/** Ends once the work of the run a Forget discarded in this room has ended, whatever it did. */
-export function stoppedAbsorbWorkForTests(agentIdRaw: string): Promise<void> {
-	return (RUNS.get(createPersistentAgentInstance(agentIdRaw).agentId)?.stoppedWork ?? Promise.resolve()).catch(() => {});
-}

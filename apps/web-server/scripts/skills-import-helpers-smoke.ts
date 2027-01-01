@@ -1,6 +1,6 @@
 import { neutralizeBlockContent } from "../src/consult-handoff.js";
 import { defangSkillBody, filterRepoScanSkillFiles, isSkillManifestPath, isSkillScript, keepsRunMark, keptFileMode, outsidePath, scanInvisibleUnicode, skillFileList } from "../src/skills-import.js";
-import { fitSkillName, skillIdFor } from "../src/skills-repo-fetch.js";
+import { fitSkillName, frontmatterReplacing, frontmatterUnclosed, parseSkillFrontmatter, skillIdFor, skillVersion } from "../src/skills-repo-fetch.js";
 import { isSkillId } from "../src/skills-store.js";
 import { SKILL_LIMITS, SKILL_NAME_MAX_LENGTH } from "../../web-ui/src/skill-source-copy.js";
 
@@ -119,6 +119,18 @@ assert(kept.includes(".claude/skills/a/SKILL.md") && kept.includes("skills/.syst
 assert(!kept.includes(".git/SKILL.md") && !kept.includes("skills/.git/x/SKILL.md"), "filter must drop a SKILL.md under .git");
 assert(!isSkillManifestPath("skill.md"), "filter is case-sensitive: skill.md is not a manifest");
 assert(!isSkillManifestPath(""), "empty path is not a manifest");
+
+// --- A SKILL.md as Windows editors save it -------------------------------------
+
+const manifest = "---\nname: weekly-report\ndescription: Writes the weekly report.\nmetadata:\n  version: 2.1\n---\n\nWrite the report.\n";
+for (const [how, text] of Object.entries({ "with a byte order mark": `\uFEFF${manifest}`, "with blanks behind its fences": manifest.replaceAll("---\n", "--- \t\n"), "with both and Windows' line ends": `\uFEFF${manifest.replaceAll("---\n", "--- \n")}`.replaceAll("\n", "\r\n") })) {
+	assert(JSON.stringify(parseSkillFrontmatter(text)) === JSON.stringify(parseSkillFrontmatter(manifest)), `a SKILL.md ${how} reads as without, got ${JSON.stringify(parseSkillFrontmatter(text))}`);
+	assert(skillVersion(text) === "2.1" && !frontmatterUnclosed(text), `a SKILL.md ${how} keeps its version and is whole`);
+	const cut = text.slice(0, text.indexOf("metadata"));
+	assert(frontmatterUnclosed(cut), `a SKILL.md ${how}, cut in its head, is told as cut`);
+	const changed = frontmatterReplacing(text, ["description"], ["description: Other."]);
+	assert(changed.split(/\r?\n/)[0] === text.split(/\r?\n/)[0] && parseSkillFrontmatter(changed).fm.description === "Other." && parseSkillFrontmatter(changed).body === parseSkillFrontmatter(manifest).body, `a SKILL.md ${how} changes in its head alone`);
+}
 
 // --- A name fitted as the standard allows: one rule for every way in ----------
 

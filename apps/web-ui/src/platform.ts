@@ -1,3 +1,4 @@
+import { t } from "./words";
 /**
  * Platform facts the UI must not guess at render time. The same user-agent
  * check main.tsx uses to stamp `desktop-app-mac`: one signal, one answer.
@@ -20,7 +21,7 @@ export function chordHeld(event: KeyboardEvent): boolean {
 
 /** A chord as this computer writes it: "⇧⌘," on a Mac (Shift before Command, as Mac menus write it), "Ctrl+Shift+," elsewhere. */
 export function chordWords(key: string, shift = false): string {
-	return isMacPlatform() ? `${shift ? "\u21e7" : ""}\u2318${key}` : `Ctrl+${shift ? "Shift+" : ""}${key}`;
+	return isMacPlatform() ? `${shift ? "\u21e7" : ""}\u2318${key}` : `${t("Ctrl")}+${shift ? `${t("Shift")}+` : ""}${key}`;
 }
 
 /** The chord that opens Settings, or null on a touch screen. */
@@ -38,3 +39,6 @@ export function shortcutsChordHint(): string | null {
 	if (isTouchScreen()) return null;
 	return chordWords("/");
 }
+
+/** The keys that say yes to a question or send at once, as this computer writes them. */
+export const chordEnter = (): string => (isMacPlatform() ? "⌘↵" : `${t("Ctrl")}+Enter`); // not shown

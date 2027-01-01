@@ -1,0 +1,14 @@
+/* THE SAVED PROMPTS (saved-prompts.tsx): their rows in the "/" list, and the window they are written in. */
+.mention-pop .saved-prompts-more { color: var(--exx-text-muted); font: var(--type-row); }
+.mention-pop .sel .saved-prompts-more { color: var(--exx-text-soft); }
+.saved-prompts-list { min-height: 0; margin: 0; padding: 4px 16px 8px; overflow-y: auto; list-style: none; }
+.saved-prompts-list button { display: grid; grid-template-columns: minmax(0, 1fr) 16px; align-items: center; gap: 0 12px; box-sizing: border-box; width: 100%; min-height: 48px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--exx-text); text-align: left; cursor: pointer; }
+.saved-prompts-list button:active { background: var(--exx-row-press); }
+@media (hover: hover) { .saved-prompts-list button:hover { background: var(--exx-row-hover); } }
+.saved-prompts-list :is(span, small) { overflow: hidden; grid-column: 1; white-space: nowrap; text-overflow: ellipsis; }
+.saved-prompts-list span { font: var(--type-row); }
+.saved-prompts-list small { color: var(--exx-text-muted); font: var(--type-small); }
+.saved-prompts-list svg { grid-row: 1 / span 2; grid-column: 2; color: var(--exx-text-muted); }
+.saved-prompts-none { padding: 8px; color: var(--exx-text-muted); font: var(--type-small); }
+.sched-dialog .saved-prompts-text { max-height: 40vh; overflow-y: auto; }
+.saved-prompts-delete { margin-right: auto; margin-left: -10px; }

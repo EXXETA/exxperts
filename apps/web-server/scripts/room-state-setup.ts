@@ -6,16 +6,18 @@
 //   OVERFLOW ONCE  refused once as too long for the window, answered after;
 //   CALL <tool> <arguments as JSON>  answered with that tool call, then with "Noted.".
 // A room-state copy is the user message that opens with ROOM_STATE_HEADING.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ATTACHED_WORDS_HEAD } from "../src/files-asked.js";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { waitEvery } from "./smoke-wait.js";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 export const MODEL = { provider: "openai-compatible", model: "room-model" };
 
@@ -42,7 +44,7 @@ export const baseUrl = `http://127.0.0.1:${port}`;
 
 export interface SentMessage { role: string; text: string }
 /** One request the model was sent: its system prompt and the messages after it. */
-export interface SentRequest { system: string; messages: SentMessage[] }
+export interface SentRequest { system: string; messages: SentMessage[]; /** The names of the tools it offers. */ tools: string[] }
 
 function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
@@ -53,10 +55,13 @@ function textOf(content: unknown): string {
 export { ROOM_STATE_HEADING };
 export const isCopy = (message: SentMessage) => message.role === "user" && message.text.startsWith(`${ROOM_STATE_HEADING}\n`);
 export const copiesIn = (request: SentRequest) => request.messages.filter(isCopy).map((message) => message.text);
-/** The person's newest message in a request: the newest user message that is not a room-state copy. */
-export const personsNewest = (request: SentRequest) => [...request.messages].reverse().find((message) => message.role === "user" && !isCopy(message))?.text ?? "";
+const isAttachedWords = (message: SentMessage) => message.role === "user" && message.text.startsWith(ATTACHED_WORDS_HEAD);
+/** The person's newest message in a request: the newest user message that is neither a room-state copy nor an attached file's words. */
+export const personsNewest = (request: SentRequest) => [...request.messages].reverse().find((message) => message.role === "user" && !isCopy(message) && !isAttachedWords(message))?.text ?? "";
 
 export const requests: SentRequest[] = [];
+/** What the model does for a message that holds these words: a tool it calls first, then what it says. */
+export const scripted = new Map<string, { call?: readonly [tool: string, args: Record<string, unknown>]; says: string }>();
 const refusedOnce = new Set<string>();
 
 /** A message with these words gets its answer only at releaseHeldAnswers(): its room stays mid-answer until then. */
@@ -84,7 +89,7 @@ const gateway = http.createServer((req, res) => {
 		const all: SentMessage[] = (Array.isArray(body.messages) ? body.messages : []).map((message: any) => ({ role: String(message?.role ?? ""), text: textOf(message?.content) }));
 		// The summary a compaction asks for wraps the conversation in <conversation> tags; it is not a turn.
 		const isSummary = all.some((message) => message.role === "user" && message.text.includes("<conversation>"));
-		const request: SentRequest = { system: all[0]?.role === "system" ? all[0].text : "", messages: all[0]?.role === "system" ? all.slice(1) : all };
+		const request: SentRequest = { system: all[0]?.role === "system" ? all[0].text : "", messages: all[0]?.role === "system" ? all.slice(1) : all, tools: (Array.isArray(body.tools) ? body.tools : []).map((tool: any) => String(tool?.function?.name ?? "")) };
 		if (!isSummary) requests.push(request);
 		const newest = personsNewest(request);
 		const refuse = !isSummary && (["FAIL ONCE", "OVERFLOW ONCE"].find((marker) => newest.includes(marker) && !refusedOnce.has(newest)));
@@ -97,7 +102,8 @@ const gateway = http.createServer((req, res) => {
 			return;
 		}
 		const base = { id: `cmpl_${requests.length}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: String(body.model ?? MODEL.model) };
-		const call = isSummary || all.at(-1)?.role === "tool" ? null : /CALL (\w+) (\{.*\})/.exec(newest);
+		const script = isSummary ? undefined : [...scripted].find(([words]) => newest.includes(words))?.[1];
+		const call = isSummary || all.at(-1)?.role === "tool" ? null : script?.call ? ["", script.call[0], JSON.stringify(script.call[1])] as const : /CALL (\w+) (\{.*\})/.exec(newest);
 		const answer = () => {
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
 			if (call) {
@@ -107,7 +113,8 @@ const gateway = http.createServer((req, res) => {
 				res.end("data: [DONE]\n\n");
 				return;
 			}
-			res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: isSummary ? "# Goal\nShort answers." : "Noted." }, finish_reason: null }] }));
+			const says = isSummary ? "# Goal\nShort answers." : script?.says ?? "Noted.";
+			for (const piece of script ? says.match(/[\s\S]{1,9}/g)! : [says]) res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: piece }, finish_reason: null }] }));
 			res.write(sseChunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 900, completion_tokens: 10, total_tokens: 910 } }));
 			res.write("data: [DONE]\n\n");
 			res.end();
@@ -226,8 +233,12 @@ export const setInstructions = async (roomId: string, text: string) => {
 
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
+/** All the server has printed, its log included. */
+export const serverSaid = (): string => serverOutput.join("");
+export const serverRuns = (): boolean => server?.exitCode === null;
 
-export async function startRoomStateServer(): Promise<void> {
+/** `before` gets the scripted AI's address and may fill the home once more, right before the server starts. */
+export async function startRoomStateServer(more: Record<string, string | undefined> = {}, before?: (aiUrl: string) => void): Promise<void> {
 	await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
 	const gatewayPort = (gateway.address() as AddressInfo).port;
 	fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { [MODEL.provider]: { name: "Synthetic Gateway", baseUrl: `http://127.0.0.1:${gatewayPort}/v1`, api: "openai-completions", models: [{ id: MODEL.model, name: "Room Model", contextWindow: 128000, maxTokens: 16384 }] } } }, null, 2), { mode: 0o600 });
@@ -236,11 +247,9 @@ export async function startRoomStateServer(): Promise<void> {
 	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 5 }, retry: { baseDelayMs: 50, provider: { maxRetries: 0 } } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(productAppRoot, "openai-compatible-ai-profile.json"), JSON.stringify({ profileId: MODEL.provider, providerId: MODEL.provider, label: "Synthetic Gateway", roomModels: [{ modelId: MODEL.model, label: "Room Model" }], maintenanceModel: MODEL.model }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: MODEL.provider }, null, 2), { mode: 0o600 });
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+	before?.(`http://127.0.0.1:${gatewayPort}/v1`);
+	server = startSmokeServer({
+		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, ...more }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));

@@ -655,28 +655,33 @@ function convertMessages(
 ): Message[] {
 	const result: Message[] = [];
 	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId);
+	// Converse refuses two user messages in a row. They come when an answer between them was stopped or
+	// failed and is left out, or when the person writes during a step: what follows joins the one before.
+	const pushUser = (content: ContentBlock[]) => {
+		const last = result.at(-1);
+		if (last?.role === ConversationRole.USER) last.content = [...(last.content ?? []), ...content];
+		else result.push({ role: ConversationRole.USER, content });
+	};
 
 	for (let i = 0; i < transformedMessages.length; i++) {
 		const m = transformedMessages[i];
 
 		switch (m.role) {
 			case "user":
-				result.push({
-					role: ConversationRole.USER,
-					content:
-						typeof m.content === "string"
-							? [{ text: sanitizeSurrogates(m.content) }]
-							: m.content.map((c) => {
-									switch (c.type) {
-										case "text":
-											return { text: sanitizeSurrogates(c.text) };
-										case "image":
-											return { image: createImageBlock(c.mimeType, c.data) };
-										default:
-											throw new Error("Unknown user content type");
-									}
-								}),
-				});
+				pushUser(
+					typeof m.content === "string"
+						? [{ text: sanitizeSurrogates(m.content) }]
+						: m.content.map((c) => {
+								switch (c.type) {
+									case "text":
+										return { text: sanitizeSurrogates(c.text) };
+									case "image":
+										return { image: createImageBlock(c.mimeType, c.data) };
+									default:
+										throw new Error("Unknown user content type");
+								}
+							}),
+				);
 				break;
 			case "assistant": {
 				// Skip assistant messages with empty content (e.g., from aborted requests)
@@ -780,10 +785,7 @@ function convertMessages(
 				// Skip the messages we've already processed
 				i = j - 1;
 
-				result.push({
-					role: ConversationRole.USER,
-					content: toolResults,
-				});
+				pushUser(toolResults);
 				break;
 			}
 			default:

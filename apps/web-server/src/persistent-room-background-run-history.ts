@@ -1,3 +1,4 @@
+import { isSharedServer } from "./server-hooks.js";
 import type { BackgroundRunKind, BackgroundRunRecord, BackgroundRunStatus, BackgroundRunTrigger } from "./background-runs.js";
 
 export type PersistentRoomBackgroundRunStatus = BackgroundRunStatus;
@@ -63,7 +64,7 @@ export interface PersistentRoomBackgroundRunView {
 	target?: PersistentRoomBackgroundRunTargetView;
 	artifacts?: PersistentRoomBackgroundRunArtifactSummaryView;
 	warnings: string[];
-	error?: { code: string; message: string };
+	error?: BackgroundRunRecord["error"];
 }
 
 export interface PersistentRoomBackgroundRunHistorySummary {
@@ -132,7 +133,7 @@ export function projectPersistentRoomBackgroundRun(roomId: string, record: Backg
 		...(record.target ? { target: projectTarget(record.target) } : {}),
 		...(record.artifacts ? { artifacts: projectArtifacts(record.artifacts) } : {}),
 		warnings: [...record.warnings],
-		...(record.error ? { error: { code: record.error.code, message: record.error.message } } : {}),
+		...(record.error ? { error: { code: record.error.code, message: record.error.message, ...(record.error.ai && !isSharedServer() ? { ai: record.error.ai } : {}) } } : {}),
 	};
 }
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { CopyButton } from "./CopyButton";
 import { CopyImageButton, CopyTextTool, ExpandIcon, FigureStrip, FigureSwitch, FigureTools, IconTool } from "./figure-tools";
 import { ZOOM_MAX, ZOOM_MIN, fitZoom, parseNaturalSize, scrollToKeepPoint, stepZoom, wheelZoom, type Size } from "../diagram-zoom";
+import { t } from "../words";
 
 const MAX_MERMAID_CHARS = 12_000;
 
@@ -14,14 +15,21 @@ type MermaidStatus =
 	| ({ state: "ready"; key: string } & Drawing)
 	| { state: "error"; message: string; detail?: string };
 
+const CHARTS = [1, 2, 3, 4, 5, 6];
+/** A chart colour as the drawing gets it: a hair off, so that it is told from a grey of the page that is the same. inChartColours puts the colour itself in its place. */
+const marked = (n: number): string => getComputedStyle(document.documentElement).getPropertyValue(`--chart-${n}`).trim().replace(/[0-9a-f]$/i, (last) => (parseInt(last, 16) ^ 1).toString(16));
+/** 1, white, on a colour with less light than white and black read equally well on; else 0, black. */
+const READS = "clamp(0, (0.179 - (0.2126 * r + 0.7152 * g + 0.0722 * b)) * 1000000, 1)";
+const readsOn = (n: number) => `color(from var(--chart-${n}) srgb-linear ${READS} ${READS} ${READS})`;
+
 /**
  * The diagram's colours, read from the page's own tokens when it is drawn
  * (Mermaid works its shades out from real colours, so a variable cannot go
  * in): boxes in the card colour with the border colour, text in the text
- * colour, lines in grey, edge labels as small pills, pie slices in the
- * chart colours.
+ * colour, lines in grey, edge labels as small pills, and what a chart
+ * tells apart in the chart colours.
  */
-function ourTheme(): { themeVariables: Record<string, string | boolean>; themeCSS: string } {
+function ourTheme(source: string): { themeVariables: Record<string, string | boolean | Record<string, string | number>>; themeCSS: string } {
 	const style = getComputedStyle(document.documentElement);
 	const token = (name: string) => style.getPropertyValue(name).trim();
 	const card = token("--panel");
@@ -33,12 +41,16 @@ function ourTheme(): { themeVariables: Record<string, string | boolean>; themeCS
 	const border = token("--border");
 	const soft = token("--border-soft");
 	const alarm = token("--error");
-	const pies = Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`pie${n}`, token(`--chart-${n}`)]));
+	const charts = CHARTS.map(marked);
+	/** `count` settings of one name, in the chart colours in turn, or all in `one`. */
+	const each = (name: string, first: number, count: number, one?: string) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`${name}${at + first}`, one ?? charts[at % charts.length]!]));
+	// Mermaid has one scale for the series of a radar or the parts of a treemap, and for the boxes of a mindmap, a board or a timeline.
+	const ofData = /^\s*(?:radar|treemap)/m.test(source);
 	return {
 		themeVariables: {
 			darkMode: document.documentElement.dataset.theme !== "light",
 			background: "transparent",
-			fontFamily: "Sen, Arial, Helvetica, sans-serif",
+			fontFamily: "Sen, Arial, Helvetica, sans-serif", // not shown
 			primaryColor: card, primaryTextColor: text, primaryBorderColor: border,
 			secondaryColor: raised, secondaryTextColor: text, secondaryBorderColor: border,
 			tertiaryColor: inset, tertiaryTextColor: text, tertiaryBorderColor: soft,
@@ -53,7 +65,16 @@ function ourTheme(): { themeVariables: Record<string, string | boolean>; themeCS
 			sectionBkgColor: inset, sectionBkgColor2: inset, altSectionBkgColor: card, excludeBkgColor: inset,
 			gridColor: soft, todayLineColor: alarm, vertLineColor: muted,
 			taskTextColor: text, taskTextDarkColor: text, taskTextLightColor: text, taskTextOutsideColor: text, taskTextClickableColor: text,
-			...pies, pieOpacity: "1", pieStrokeColor: card, pieOuterStrokeColor: soft, pieSectionTextColor: canvas, pieTitleTextColor: text, pieLegendTextColor: text,
+			...each("cScale", 0, 12, ofData ? undefined : border), ...each("cScalePeer", 0, 12, ofData ? undefined : border), ...each("cScaleInv", 0, 12, muted), ...each("cScaleLabel", 0, 12, text),
+			...each("git", 0, 8), ...each("venn", 1, 8), ...each("actor", 0, 6), quadrantPointFill: charts[0]!, faceColor: raised,
+			xyChart: { plotColorPalette: charts.join(","), xAxisLineColor: border, yAxisLineColor: border, xAxisTickColor: border, yAxisTickColor: border, xAxisLabelColor: muted, yAxisLabelColor: muted },
+			radar: { axisColor: border, graticuleColor: muted, graticuleOpacity: 0.08, curveOpacity: 0.2 },
+			packet: { blockFillColor: raised, blockStrokeColor: border, labelColor: text, titleColor: text, startByteColor: muted, endByteColor: muted },
+			wardley: { axisColor: muted, axisTextColor: text, gridColor: soft, componentFill: card, componentStroke: charts[0]!, componentLabelColor: text, linkStroke: muted, annotationTextColor: text, annotationFill: card },
+			emSwimlaneBackgroundOdd: inset, emSwimlaneBackgroundStroke: soft, emUiFill: card, emUiStroke: border, emCommandFill: card, emCommandStroke: charts[0]!, emReadModelFill: card, emReadModelStroke: charts[1]!, emEventFill: card, emEventStroke: charts[2]!, emProcessorFill: card, emProcessorStroke: charts[3]!,
+			archEdgeColor: muted, archEdgeArrowColor: muted, archGroupBorderColor: border,
+			cynefin: { complexBg: raised, complicatedBg: inset, chaoticBg: inset, clearBg: raised, confusionBg: card, cliffColor: alarm },
+			...each("pie", 1, 6), pieOpacity: "1", pieStrokeColor: card, pieOuterStrokeColor: soft, pieSectionTextColor: canvas, pieTitleTextColor: text, pieLegendTextColor: text,
 		},
 		themeCSS: [
 			// Mermaid 12 draws C4's shapes and the state end as nodes too: they
@@ -69,6 +90,13 @@ function ourTheme(): { themeVariables: Record<string, string | boolean>; themeCS
 			// faint on the card to read as an end.
 			`[id*="_end-"] > .outer-path > g path { fill: ${muted}; stroke: ${muted}; }`,
 			`.milestone { stroke: ${muted}; }`,
+			// A branch's name and a mindmap's middle stand on a chart colour.
+			...Array.from({ length: 8 }, (_, at) => `.branch-label${at} { fill: ${readsOn((at % 6) + 1)}; }`),
+			`.section-root text { fill: ${readsOn(1)}; } .section-root span { color: ${readsOn(1)}; }`,
+			`rect.treemapSection { fill-opacity: 0.16; } .treemapLeaf { fill-opacity: 0.28; }`,
+			`.venn-circle path { fill-opacity: 0.16 !important; } .venn-circle text { fill: ${text} !important; }`,
+			// A flow is mixed into a white page, which leaves none of it on a dark one.
+			`.links .link { mix-blend-mode: normal !important; }`,
 			// C4 colours its relation labels and lines with attributes, which
 			// CSS outranks. Only C4 puts a label beside its arrow's line in one
 			// group; a rule scoped by the svg's own attribute never matches,
@@ -112,12 +140,12 @@ function mermaidConfig(source: string) {
 		c4: C4_FILLS,
 		deterministicIds: true,
 		maxTextSize: MAX_MERMAID_CHARS,
-		fontFamily: "Sen, Arial, Helvetica, sans-serif",
+		fontFamily: "Sen, Arial, Helvetica, sans-serif", // not shown
 		// Labels are SVG text, so Copy image can draw the diagram on a canvas.
 		// Maths ($$...$$) is drawn only into HTML labels, so a diagram with
 		// maths keeps them; such a drawing cannot be copied (copyable below).
 		htmlLabels: source.includes("$$"),
-		...ourTheme(),
+		...ourTheme(source),
 	};
 }
 
@@ -155,10 +183,78 @@ function renderMermaidSvg(renderIdPrefix: string, source: string): Promise<{ svg
 		const theme = pageTheme();
 		mermaid.initialize(mermaidConfig(source));
 		const { svg } = await mermaid.render(renderId, source);
-		return { svg: clearC4RelationLabels(svg, source), theme };
+		return { svg: inChartColours(linksApart(clearC4RelationLabels(svg, source))), theme };
 	});
 	drawing = drawn.catch(() => {});
 	return drawn;
+}
+
+/** A box can carry a link: it opens a tab of its own, as every other link in an answer does, and never takes the app's place. */
+function linksApart(svg: string): string {
+	const host = document.createElement("template");
+	host.innerHTML = svg;
+	const links = host.content.querySelectorAll("a");
+	if (links.length === 0) return svg;
+	for (const link of links) {
+		link.setAttribute("target", "_blank");
+		link.setAttribute("rel", "noopener noreferrer");
+	}
+	return host.innerHTML;
+}
+
+/** The ten colours a sankey gives its nodes: it takes none from the theme. */
+const OF_SANKEY = ["#4e79a7", "#f28e2c", "#e15759", "#76b7b2", "#59a14f", "#edc949", "#af7aa1", "#ff9da7", "#9c755f", "#bab0ab"];
+const PAINTS = ["fill", "stroke", "stop-color"];
+/**
+ * A chart takes its colours from where it stands, so a room's own comes first (60-calm.css): each of the page's chart
+ * colours in the drawing gives way to its variable. A colour that the diagram itself asks for stays.
+ */
+function inChartColours(svg: string): string {
+	const host = document.createElement("template");
+	host.innerHTML = svg;
+	const plain = (colour: string) => { const probe = new Option().style; probe.color = colour; return probe.color; };
+	const place = new Map(CHARTS.map((n) => [plain(marked(n)), n]));
+	if (host.content.querySelector('[aria-roledescription="sankey"]')) OF_SANKEY.forEach((colour, at) => place.set(plain(colour), (at % CHARTS.length) + 1));
+	const own = (colour: string | null) => { const n = colour ? place.get(plain(colour)) : undefined; return n ? `var(--chart-${n})` : undefined; };
+	const parts = [...host.content.querySelectorAll<SVGElement>("[fill], [stroke], [stop-color], [style]")];
+	for (const part of parts) for (const paint of PAINTS) {
+		const written = own(part.getAttribute(paint)), styled = own(part.style.getPropertyValue(paint));
+		if (written) part.setAttribute(paint, written);
+		if (styled) part.style.setProperty(paint, styled);
+	}
+	for (const sheet of host.content.querySelectorAll("style")) sheet.textContent = sheet.textContent!.replace(/(?<=:\s*)#[0-9a-f]{6}\b/gi, (colour) => own(colour) ?? colour);
+	namesOnColours(host.content);
+	// A wardley map writes and draws a few parts in black, whatever the page.
+	for (const paint of PAINTS) for (const part of host.content.querySelectorAll(`[class*="wardley"] [${paint}="#000"], [class*="wardley"][${paint}="#000"]`)) part.setAttribute(paint, "var(--muted)");
+	// A sankey draws its flows over the names.
+	const names = host.content.querySelector(".node-labels");
+	names?.parentElement?.append(names);
+	return host.innerHTML;
+}
+
+/** A pie's shares and a bar's numbers are white or black, whichever reads on what they stand on, and a narrow slice's share is made to fit. */
+function namesOnColours(drawing: DocumentFragment): void {
+	const chartOf = (part: Element | undefined) => Number(/--chart-(\d)/.exec(`${part?.getAttribute("fill")} ${part?.getAttribute("style")}`)?.[1]);
+	const slices = drawing.querySelectorAll(".pieCircle");
+	drawing.querySelectorAll<SVGElement>("text.slice").forEach((share, at) => {
+		const n = chartOf(slices[at]);
+		if (n) share.style.fill = readsOn(n);
+		// Its words stand three quarters of the way out; farther out a slice is wider.
+		const [x, y] = (/translate\(([-\d.e]+)[ ,]+([-\d.e]+)\)/.exec(share.getAttribute("transform") ?? "") ?? []).slice(1).map(Number), words = share.textContent!;
+		if (x === undefined || y === undefined) return;
+		const wide = 2 * Math.PI * Math.hypot(x, y) * (parseFloat(words) / 100), ems = 0.95 + 0.55 * (words.length - 1);
+		if (wide >= ems * 17 * 1.1) return;
+		share.setAttribute("transform", `translate(${x * 1.2},${y * 1.2})`);
+		share.style.fontSize = `${Math.max(9, Math.min(17, (wide * 1.2 * 0.88) / ems)).toFixed(1)}px`;
+	});
+	for (const bars of drawing.querySelectorAll('[class^="bar-plot"]')) {
+		const rects = [...bars.querySelectorAll("rect")], at = (part: Element, name: string) => Number(part.getAttribute(name));
+		for (const words of bars.querySelectorAll<SVGElement>("text")) {
+			const [x, y, size] = ["x", "y", "font-size"].map((name) => parseFloat(words.getAttribute(name) ?? "")) as [number, number, number];
+			const under = rects.find((bar) => x > at(bar, "x") && x < at(bar, "x") + at(bar, "width") && y > at(bar, "y") && y + size / 2 < at(bar, "y") + at(bar, "height")), n = chartOf(under);
+			if (n) words.style.fill = readsOn(n);
+		}
+	}
 }
 
 /**
@@ -217,7 +313,7 @@ function clearC4RelationLabels(svg: string, source: string): string {
 			const label = now.filter((part) => part.text.getAttribute("font-style") !== "italic");
 			const technology = now.filter((part) => part.text.getAttribute("font-style") === "italic");
 			const length = line.getTotalLength();
-			const spot = placeFor(label, technology, drawn.get(line)!, (t) => line.getPointAtLength(length * t), (boxes, gap) =>
+			const spot = placeFor(label, technology, drawn.get(line)!, (part) => line.getPointAtLength(length * part), (boxes, gap) =>
 				boxes.every((box) => {
 					const near = { left: box.left - gap, top: box.top - gap, right: box.right + gap, bottom: box.bottom + gap };
 					return near.left >= bounds.x && near.top >= bounds.y && near.right <= bounds.x + bounds.width && near.bottom <= bounds.y + bounds.height
@@ -283,7 +379,7 @@ function drawnPoints(line: SVGGeometryElement): { x: number; y: number }[] {
  * and its arrowhead stay clear. Each part keeps its own lines' spacing, and
  * every line is centred on the part's middle.
  */
-function placeFor(label: Part[], technology: Part[], own: { x: number; y: number }[], at: (t: number) => DOMPoint, clear: (boxes: Area[], gap: number) => boolean): { dx: number; dy: number }[] | null {
+function placeFor(label: Part[], technology: Part[], own: { x: number; y: number }[], at: (part: number) => DOMPoint, clear: (boxes: Area[], gap: number) => boolean): { dx: number; dy: number }[] | null {
 	const parts = [...label, ...technology];
 	const stack = (group: Part[], top: number, middle: number) => group.map((part) => ({ dx: middle - (part.box.left + part.box.right) / 2, dy: top - group[0]!.box.top }));
 	const height = (group: Part[]) => group.length ? Math.max(...group.map((part) => part.box.bottom)) - group[0]!.box.top : 0;
@@ -292,8 +388,8 @@ function placeFor(label: Part[], technology: Part[], own: { x: number; y: number
 	const block = (top: number, middle: number) => [...stack(label, top, middle), ...stack(technology, top + height(label) + 2, middle)];
 	for (const gap of [8, 4, 1]) {
 		const off = gap + 2;
-		for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
-			const p = at(t);
+		for (const part of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+			const p = at(part);
 			const under = own.filter((q) => Math.abs(q.x - p.x) < width / 2 + gap).map((q) => q.y);
 			const beside = own.filter((q) => Math.abs(q.y - p.y) < whole / 2 + gap).map((q) => q.x);
 			const [top, bottom] = [Math.min(p.y, ...under), Math.max(p.y, ...under)];
@@ -672,7 +768,7 @@ export function MermaidDiagram({ chart }: { chart: string }) {
 				<FigureStrip label="Diagram">
 					<FigureTools copy={codeShown ? <CopyTextTool text={status.renderedSource} what="code" /> : copyable(status.svg) && <CopyImageButton svg={() => canvasRef.current?.querySelector("svg")} />}>
 						<FigureSwitch options={DIAGRAM_VIEWS} value={codeShown ? "code" : "picture"} onChange={(view) => setCodeShown(view === "code")} />
-						<IconTool name="Open expanded diagram" onClick={openViewer}><ExpandIcon /></IconTool>
+						<IconTool name={t("Open expanded diagram")} onClick={openViewer}><ExpandIcon /></IconTool>
 					</FigureTools>
 				</FigureStrip>
 				{codeShown ? (

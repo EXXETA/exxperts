@@ -1,0 +1,43 @@
+/* A SKILL BEING CHANGED (components/skill-edit.tsx, skill-editor.tsx, skill-versions.tsx). The editor is the one a file
+   has (43-file-edit.css); here it stands on a card in Settings, with the skill's name and description over it. */
+
+/* What is typed on fills the window: the head, the two fields, and the instructions in what is left. */
+.settings-dialog-pane:has(.skill-edit) { display: flex; flex-direction: column; }
+.settings-dialog-pane:has(.skill-edit) > :is(section, div):has(.skill-edit) { display: flex; flex: 1 0 auto; flex-direction: column; box-sizing: border-box; width: 100%; }
+.skill-edit { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; }
+:root:root:root:root .settings-dialog .skill-changing > .pane-top { margin-bottom: 14px; }
+.skill-edit > * { flex: none; margin: 0; }
+.skill-edit-field { display: flex; flex-direction: column; gap: 6px; }
+.skill-edit-field > span:first-child { color: var(--exx-text); font-size: var(--size-small); font-weight: 500; line-height: 18px; }
+.settings-dialog.settings-look-next .settings-dialog-pane .skill-edit-field > input { height: 36px; }
+.settings-dialog.settings-look-next .settings-dialog-pane .skill-edit-field > textarea { min-height: 36px; max-height: 118px; padding: 7px 10px; line-height: 20px; resize: none; field-sizing: content; }
+.skill-edit > .skill-edit-instructions { flex: 1 0 0; min-height: 260px; }
+.skill-edit-page { display: flex; flex: 1; flex-direction: column; min-height: 0; border-radius: 14px; background: var(--exx-surface-card); box-shadow: inset 0 0 0 1px var(--exx-border-card); overflow: clip; }
+.skill-edit-page:focus-within { box-shadow: inset 0 0 0 1px var(--exx-border-field); }
+.skill-edit-page .file-markdown-page { padding: 4px 16px 24px; }
+.skill-edit-page > .artifact-viewer-body { flex: 1 1 0; }
+.skill-edit .file-edit-ask { margin: 0; }
+/* In a narrow window Edit, Discard and Save stay on the name's line, at its end. The tools leave no room for the word
+   that the text isn't saved: a lit Save shows it, and a reader of the page still says it. */
+@media (max-width: 760px) {
+	:root:root:root:root .settings-dialog .skill-detail .pane-head > .pane-head-actions { flex: none; flex-wrap: nowrap; gap: 4px; margin-inline-start: auto; }
+}
+@container file-edit-bar (max-width: 470px) { .skill-edit .file-edit-saved { position: absolute; right: 0; width: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); } }
+
+/* On the skill's page: what isn't saved, what was just done. */
+:root:root:root:root .settings-dialog .skill-edit-notes { display: flex; order: 1; flex-direction: column; gap: 8px; padding-top: 6px; }
+.settings-dialog .skill-message.skill-message:is(.skill-edit-notes *, .skill-edit *) { align-items: center; margin: 0; }
+.settings-dialog .skill-edit-notes .skill-message > span { flex: 1 1 0; min-width: 0; }
+/* One more fact of the skill, which opens: its words stand where the other facts' do. */
+.skill-edit-versions-row { display: contents; }
+:root:root:root:root .settings-dialog .skill-edit-versions-row > .settings-row { display: grid; grid-template-columns: 160px minmax(0, 1fr); column-gap: 12px; min-height: 44px; padding: 13px 0; }
+:root:root:root:root .settings-dialog .skill-edit-versions-row .settings-row-label { color: var(--muted); font-size: var(--size-small); line-height: 18px; }
+:root:root:root:root .settings-dialog .skill-edit-versions-row .settings-page-row-end { justify-content: space-between; width: 100%; margin: 0; color: var(--fg); font-size: var(--size-small); line-height: 18px; }
+@media (max-width: 760px) { :root:root:root:root .settings-dialog .skill-edit-versions-row > .settings-row { grid-template-columns: 112px minmax(0, 1fr); } }
+
+.skill-versions { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; }
+.skill-versions .fv-list { padding: 0; }
+.skill-versions .fv-head { margin: 0; }
+.skill-versions .fv-lines { max-height: none; }
+.skill-versions .fv-note { padding: 0 4px; font-size: var(--size-small); line-height: 18px; }
+.settings-dialog .skill-versions-files { overflow-wrap: anywhere; white-space: normal; text-align: right; }

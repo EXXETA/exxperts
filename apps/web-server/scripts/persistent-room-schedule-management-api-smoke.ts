@@ -179,6 +179,21 @@ try {
 	assert(disabled.body?.job?.enabled === false, "PATCH { enabled:false } should disable job");
 	assert(disabled.body?.summary?.enabledCount === 0, "disable response summary should count no enabled jobs");
 
+	// A card's change to one that is off is refused, whatever version it saw. Scheduled edits it as before, and switches it on with a new time in one go.
+	const task = `/api/persistent-agents/${encodedAgentId}/schedules/${encodeURIComponent(jobId)}`, change = (query: string, patch: object) => requestJson(`${task}${query}`, { method: "PATCH", body: JSON.stringify(patch) });
+	for (const query of ["?whileOn=true", `?unchangedSince=${encodeURIComponent(disabled.body.job.updatedAt)}&whileOn=true`, `?unchangedSince=${encodeURIComponent(patched.body.job.updatedAt)}&whileOn=true`]) {
+		const refused = await change(query, { type: "interval", schedule: "3h" });
+		assert(refused.status === 409 && refused.body?.code === "schedule_switched_off" && refused.body?.error === "This task is switched off.", `a card's change to a task that is off, got ${refused.status}: ${JSON.stringify(refused.body)}`);
+	}
+	assert((await requestJson(`/api/persistent-agents/${encodedAgentId}/schedules`)).body.jobs[0].schedule === "2h", "a refused change changes nothing");
+	const reminder = await change("", { prompt: "Remind me to look at the results." });
+	assert(reminder.status === 200 && reminder.body.job.enabled === false && (await change("?whileOn=true", { schedule: "3h", type: "interval" })).body?.error === "This reminder is switched off.", "a reminder is called one, and Scheduled edits it while it is off");
+	const again = await change("", { type: "interval", schedule: "3h", enabled: true });
+	assert(again.status === 200 && again.body.job.enabled === true && again.body.job.schedule === "3h", "Scheduled switches it on with a new time in one go");
+	assert((await change("?whileOn=true", { type: "interval", schedule: "2h" })).status === 200, "a card's change to one that is on");
+	assert((await requestJson(`/api/persistent-agents/${encodedAgentId}/schedules/sched_ffffffffffffffffffffffffffffffff?whileOn=true`, { method: "PATCH", body: JSON.stringify({ schedule: "3h" }) })).status === 404, "one that is deleted");
+	assert((await change("", { enabled: false })).status === 200, "off again");
+
 	const enabled = await requestJson(`/api/persistent-agents/${encodedAgentId}/schedules/${encodeURIComponent(jobId)}`, {
 		method: "PATCH",
 		body: JSON.stringify({ enabled: true }),
@@ -235,8 +250,8 @@ try {
 	const cronRoomId = await createRoom("Schedule Management Cron Room");
 	createdRoomIds.push(cronRoomId);
 	const cronSchedulesUrl = `/api/persistent-agents/${encodeURIComponent(cronRoomId)}/schedules`;
-	const cannotRun = "This pattern can't run yet. Use Daily or Weekly, or the Interval type to repeat every few minutes or hours.";
-	for (const body of [{ type: "cron", schedule: "0 */15 * * * *" }, { schedule: "0 */15 * * * *" }, { type: "cron", schedule: "0 0 7 1 * *" }]) {
+	const cannotRun = "This pattern can't run yet. Use Daily, Weekly or Monthly, or the Interval type to repeat every few minutes or hours.";
+	for (const body of [{ type: "cron", schedule: "0 */15 * * * *" }, { schedule: "0 */15 * * * *" }, { type: "cron", schedule: "0 0 7 1 1 *" }]) {
 		const refused = await requestJson(cronSchedulesUrl, { method: "POST", body: JSON.stringify({ name: "every quarter hour", prompt: "check", ...body }) });
 		assert(refused.status === 400 && refused.body?.error === cannotRun, `${JSON.stringify(body)} is refused with the sentence, got ${refused.status}: ${JSON.stringify(refused.body)}`);
 	}

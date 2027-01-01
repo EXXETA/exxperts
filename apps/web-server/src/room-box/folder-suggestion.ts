@@ -32,8 +32,8 @@ export const SHOW_SUGGESTION_BEFORE_CLICK = true;
 const TEXT_LIMIT = 400;
 const PARTS_BELOW_HOME = 8;
 
-/** A folder the panel shows before it is given. Held on the server only, never taken back from the page. `from`: the room's suggestion, or the person's pick in the window. `once`: whether Allow this time is offered. `dev` and `ino` as last seen, as decimal strings. `file`: the name of the file the room named in it, shown only: a press gives the whole folder. */
-export type HeldFolder = { real: string; name: string; shown: string; from: "room" | "window"; once: boolean; dev: string; ino: string; file?: string };
+/** A folder the panel shows before it is given. Held on the server only, never taken back from the page. `from`: the room's suggestion, the person's pick in the window, or a folder the room may already read. `once`: whether Allow this time is offered. `dev` and `ino` as last seen, as decimal strings. `file`: the name of the file the room named in it, shown only: a press gives the whole folder. */
+export type HeldFolder = { real: string; name: string; shown: string; from: "room" | "window" | "list"; once: boolean; dev: string; ino: string; file?: string };
 
 export type JudgeMoment = "before-click" | "click";
 

@@ -9,14 +9,14 @@ import { heldMessageFiles } from "./held-messages-store.js";
 import { KEEPS_MESSAGES_CODE } from "./held-message-limits.js";
 import { dropConsultsLeftBehind, pagesOnConversation, persistentRoomLiveSessions, roomHosts } from "./room-live-sessions.js";
 import { addTakenTransfers, readDeletedItemIds, readTakenTransfers, transferId, turnPieceFiles } from "./turn-pieces-store.js";
-import { applyCuts, type CardClosing, hasUserMessage, isRoomChangeLine, isShared, lineCarriesOn, readCardClosing, type ThreadItem, withAnsweredCards } from "./thread-items-by-id.js";
+import { applyCuts, type CardClosing, hasUserMessage, isRoomChangeLine, isShared, lineCarriesOn, readCardClosing, type ThreadItem, withAnsweredCards, withStopLineOnce } from "./thread-items-by-id.js";
 import { holdRoomLines, takeHeldRoomLines } from "./held-room-lines.js";
-import { heldQuoteTaken, isQuoteLine, takeHeldQuote } from "./room-from-room.js";
+import { firstJobTaken, heldQuoteTaken, isQuoteLine, takeHeldQuote } from "./room-from-room.js";
 import { persistentRoomConversationCwd } from "./persistent-agent-conversation-model.js";
 import { oneChatOn } from "./one-chat-switch.js";
-import { isSharedServer } from "./server-hooks.js";
 import { withoutClosedItems } from "./room-segment-close.js";
 import { hasOwnClosedParts } from "./room-segments.js";
+import { savedJsonOrThrow } from "./saved-text.js";
 import { assertOfferedRoomModel, assertPersistentAgentThreadNotInFlight, createPersistentAgentInstance, ensureDir, getPersistentAgentActiveTurnState, getPersistentAgentRuntimeState, normalizePersistentAgentRootRelativePath, normalizeRuntimeModel, PERSISTENT_AGENT_THREAD_EARLIER_ITEMS_NOTICE, PERSISTENT_AGENT_THREAD_EARLIER_ITEMS_NOTICE_ID, PERSISTENT_AGENT_THREAD_ITEM_CAP, persistentAgentConflictError, type PersistentAgentInstance, persistentAgentModelLockLabel, readJson, safePersistentAgentEventRecordId, safeRuntimeThreadId, writeFileAtomic } from "./persistent-agent-store.js";
 
 export interface PersistentAgentRuntimeStateWriteOptions {
@@ -115,7 +115,7 @@ function normalizePersistentAgentThreadItems(raw: unknown, uncapped = false): un
 	});
 	const capped = left.length < raw.length ? [{ kind: "system", id: PERSISTENT_AGENT_THREAD_EARLIER_ITEMS_NOTICE_ID, text: PERSISTENT_AGENT_THREAD_EARLIER_ITEMS_NOTICE, level: "info" }, ...left] : items;
 	try {
-		return dropDoubledLandedAnswers(JSON.parse(JSON.stringify(capped)) as unknown[]);
+		return withStopLineOnce(dropDoubledLandedAnswers(JSON.parse(JSON.stringify(capped)) as unknown[]));
 	} catch {
 		throw new Error("thread items must be JSON-serializable");
 	}
@@ -125,7 +125,8 @@ function normalizePersistentAgentThreadItems(raw: unknown, uncapped = false): un
 // one answer twice in a turn: the client's copy and the server's landed one.
 // The landed one is whole, so the other copy, equal to it or a piece of it
 // once spaces are evened out, goes. An item both sides name alike is never
-// such a copy: it is merged by its id.
+// such a copy: it is merged by its id. A page that wrote on while its room was
+// left saved such a piece too, as stream_….
 function dropDoubledLandedAnswers(items: unknown[]): unknown[] {
 	const words = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim();
 	const drop = new Set<number>();
@@ -133,9 +134,9 @@ function dropDoubledLandedAnswers(items: unknown[]): unknown[] {
 	for (let i = 0; i <= items.length; i++) {
 		if (i < items.length && (items[i] as any)?.kind !== "user") continue;
 		const turn = items.slice(turnStart, i).map((item: any, offset) => ({ item, index: turnStart + offset })).filter(({ item }) => item?.kind === "assistant");
-		for (const landed of turn.filter(({ item }) => String(item.id ?? "").startsWith("detached-assistant-"))) {
+		for (const landed of turn.filter(({ item }) => item.landed === true || String(item.id ?? "").startsWith("detached-assistant-"))) {
 			const whole = words(landed.item.text);
-			for (const other of turn) if (other !== landed && !isShared(other.item) && !String(other.item.id ?? "").startsWith("detached-assistant-") && words(other.item.text) && whole.includes(words(other.item.text))) drop.add(other.index);
+			for (const other of turn) if (other !== landed && (landed.item.landed !== true || String(other.item.id ?? "").startsWith("stream_")) && !isShared(other.item) && !String(other.item.id ?? "").startsWith("detached-assistant-") && words(other.item.text) && whole.includes(words(other.item.text))) drop.add(other.index);
 		}
 		turnStart = i + 1;
 	}
@@ -296,13 +297,17 @@ function normalizePersistentAgentThreadRecord(raw: any, agentId: PersistentAgent
 	};
 }
 
-export function getPersistentAgentThread(agentIdRaw: string, threadIdRaw: string): PersistentAgentThreadRecord | null {
+export const getPersistentAgentThread = (agentIdRaw: string, threadIdRaw: string): PersistentAgentThreadRecord | null => threadFrom(readJson, agentIdRaw, threadIdRaw);
+/** For who puts something into it: throws where the disk doesn't give the record just now, which is no chat that is gone. */
+export const getPersistentAgentThreadOrThrow = (agentIdRaw: string, threadIdRaw: string): PersistentAgentThreadRecord | null => threadFrom(savedJsonOrThrow, agentIdRaw, threadIdRaw);
+
+function threadFrom(read: (file: string) => unknown, agentIdRaw: string, threadIdRaw: string): PersistentAgentThreadRecord | null {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	const threadId = safeRuntimeThreadId(threadIdRaw);
 	if (!threadId) throw new Error("invalid persistent-agent thread id");
 	const file = instance.runtimeThreadPath(threadId);
 	if (!fs.existsSync(file)) return null;
-	const thread = normalizePersistentAgentThreadRecord(readJson(file), instance.agentId, threadId);
+	const thread = normalizePersistentAgentThreadRecord(read(file), instance.agentId, threadId);
 	return thread ? { ...thread, items: withAcceptedCuts(cutsKey(instance.agentId, threadId), thread.items) } : null;
 }
 
@@ -378,7 +383,8 @@ export function writePersistentAgentThread(agentIdRaw: string, threadIdRaw: stri
 	if (!threadId) throw new Error("invalid persistent-agent thread id");
 	const state = normalizePersistentAgentThreadState(input.state);
 	if (!state || state === "closed") throw new Error("thread state must be active or standby");
-	const existing = getPersistentAgentThread(instance.agentId, threadId);
+	// Throws where the disk doesn't give the record just now: taken for a new chat, it would lose all that was said.
+	const existing = getPersistentAgentThreadOrThrow(instance.agentId, threadId);
 	if (existing?.state === "closed") throw new Error(`persistent-agent thread is closed and non-resumable: ${threadId}`);
 	// Preserve-if-absent (Consult MR-5 §2.3): an omitted pendingHandoffs keeps the
 	// stored queue (so unrelated saves never clobber it); a provided value (incl.
@@ -453,6 +459,7 @@ export function writePersistentAgentThread(agentIdRaw: string, threadIdRaw: stri
 	writeFileAtomic(file, JSON.stringify(thread, null, 2) + "\n");
 	// A cut between the write above and the hand-off left the held copy: the next save of the conversation holding the quote drops it.
 	if (quote || thread.items.some(isQuoteLine)) heldQuoteTaken(instance.agentId);
+	if (thread.items.some((item) => !isRoomChangeLine(item))) firstJobTaken(instance.agentId);
 	if (heldLines?.lines.length) {
 		heldLines.taken();
 		tellHostOfRoomLines(instance.agentId, threadId, heldLines.lines);
@@ -1031,24 +1038,13 @@ function sessionFileHasTurns(file: string): boolean {
 	});
 }
 
-/** The last thing said in a conversation, as one line for a list. In a shared room the last words may be anyone's, so no one is named. */
-function lastLineOf(items: unknown[]): string | undefined {
-	for (let at = items.length - 1; at >= 0; at -= 1) {
-		const item = items[at] as { kind?: unknown; text?: unknown } | null;
-		if ((item?.kind !== "user" && item?.kind !== "assistant") || typeof item.text !== "string") continue;
-		const words = item.text.slice(0, LAST_LINE_READ_CHARS).replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/^\s*[-•]\s/gm, "").replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim().slice(0, LAST_LINE_CHARS);
-		if (words) return item.kind === "user" && !isSharedServer() ? `You: ${words}` : words;
-	}
-	return undefined;
-}
-const LAST_LINE_READ_CHARS = 4_000;
-const LAST_LINE_CHARS = 220;
-
-function activeThreadSummaryForRuntime(agentId: PersistentAgentId, runtime: PersistentAgentRuntimeState): PersistentAgentActiveThreadSummary | null {
+/** `read` is handed the conversation's record as it was read here, so a caller that needs more of it reads no file again. */
+function activeThreadSummaryForRuntime(agentId: PersistentAgentId, runtime: PersistentAgentRuntimeState, read?: (thread: PersistentAgentThreadRecord) => void): PersistentAgentActiveThreadSummary | null {
 	if ((runtime.state !== "active" && runtime.state !== "standby") || !runtime.activeThreadId) return null;
 	try {
 		const thread = getPersistentAgentThread(agentId, runtime.activeThreadId);
 		if (!thread || thread.state === "closed") return null;
+		read?.(thread);
 		const hasUserVisibleTurns = threadHasUserVisibleTurns(thread.items) || hasOwnClosedParts(createPersistentAgentInstance(agentId).rootDir, thread.threadId);
 		const preparedByBoundary = !hasUserVisibleTurns && (thread.origin === "checkpoint" || thread.origin === "memento") ? thread.origin : null;
 		const activeTurn = getPersistentAgentActiveTurnState(agentId, thread.threadId);
@@ -1064,7 +1060,6 @@ function activeThreadSummaryForRuntime(agentId: PersistentAgentId, runtime: Pers
 			preparedByBoundary,
 			preparedByCheckpoint: preparedByBoundary === "checkpoint",
 			followsConversationPick: !hasUserVisibleTurns && !inFlight && !thread.modelChosen && thread.runtime.kind === "pi-session-jsonl" && piSessionHasNoMessages(agentId, thread.runtime),
-			lastLine: lastLineOf(thread.items),
 			model: { provider: thread.model.provider, model: thread.model.model },
 			activeTurn,
 			inFlight,

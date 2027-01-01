@@ -16,7 +16,7 @@
 //
 // Run: npm run smokes -- consult-mention   (or tsx this file)
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -25,8 +25,10 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { BrowserType, Page } from "playwright";
 import { readPageStyles } from "./page-styles.js";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { openAppHome, allRoomsLink } from "./smoke-open-app.js";
 import {
 	ANOTHER_ROOM,
 	askHint,
@@ -42,7 +44,7 @@ import {
 	type MentionCandidateRoom,
 } from "../../web-ui/src/mention-popover.js";
 import { boxWithHandBack, consultOf, consultText, EDIT_NEEDS_BOX, queuedBubbles, type OutgoingMessage } from "../../web-ui/src/outgoing-messages.js";
-import { failureLineText, MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
+import { failureLineText, MESSAGE_NOT_SENT } from "../../web-ui/src/turn-failure-line.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -203,8 +205,8 @@ try {
 	assert(bubbles.every((bubble) => bubble.sendsNow) && bubbles.filter((bubble) => bubble.chord).length === 1, `control: by default every bubble offers Send now, and one carries the keys: ${JSON.stringify(bubbles)}`);
 	// While another person's answer runs, a message waiting for it says whose answer it goes after; a held one waits for its writer.
 	const afterAnna = queuedBubbles(queuedList, names, false, false, "Anna Berg").map((bubble) => bubble.caption);
-	assert(JSON.stringify(afterAnna) === JSON.stringify(["Queued, goes after Anna Berg's answer", "Queued", "Queued, goes after Anna Berg's answer", "Queued, goes after Anna Berg's answer"]), `during Anna Berg's answer: ${JSON.stringify(afterAnna)}`);
-	assert(bubbles.every((bubble) => bubble.caption === "Queued") && waitingOnly.every((bubble) => bubble.caption === "Queued"), `control: during one's own answer, or another's with no name, each says Queued: ${JSON.stringify(bubbles)}`);
+	assert(JSON.stringify(afterAnna) === JSON.stringify(["Queued, goes after Anna Berg's answer", "Not sent yet", "Queued, goes after Anna Berg's answer", "Queued, goes after Anna Berg's answer"]), `during Anna Berg's answer: ${JSON.stringify(afterAnna)}`);
+	assert([...bubbles, ...waitingOnly].every((bubble) => bubble.caption === (bubble.held ? "Not sent yet" : "Queued")), `control: during one's own answer, or another's with no name, each says Queued, and a held one that it wasn't sent: ${JSON.stringify(bubbles)}`);
 
 	const handed = (messages: { id: string; text: string; consult?: typeof consult }[], box: { text: string; asking: string | null }) => {
 		const back = boxWithHandBack(messages.map((message) => ({ ...message, consult: message.consult ?? null })), box);
@@ -222,6 +224,21 @@ try {
 	assert(handed([plain], { text: "typed", asking: null }) === JSON.stringify({ box: { text: "and the budget?\n\ntyped", asking: null }, taken: ["p"], held: [] }), "an ordinary message goes above what is typed, as before");
 
 	// ---- what the picker and the card read --------------------------------
+	const { JSDOM } = await import("jsdom");
+	const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://page.test/" });
+	// A wide screen with a mouse: JSDOM has no media queries, and the room's modules read them on load.
+	dom.window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
+	// JSDOM lays nothing out, so the picker's highlighted row has nowhere to scroll.
+	dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+	const globals = globalThis as any;
+	globals.window = dom.window;
+	globals.document = dom.window.document;
+	// The page's own Enter and Esc listener reads it once a key reaches the document.
+	globals.HTMLElement = dom.window.HTMLElement;
+	// Node 21 and later have a global navigator, which React reads once a window exists; Node 20 has none.
+	const ownNavigator = !("navigator" in globalThis);
+	if (ownNavigator) globals.navigator = dom.window.navigator;
+	globals.IS_REACT_ACT_ENVIRONMENT = true;
 	const pageRequire = createRequire(new URL("../../web-ui/package.json", import.meta.url));
 	const { createElement } = pageRequire("react");
 	const { renderToStaticMarkup } = pageRequire("react-dom/server");
@@ -334,21 +351,6 @@ try {
 	// The box as the room draws it, in a JSDOM window: pick from the list, type
 	// a word and a space, take the label off, and send as the person does.
 	{
-		const { JSDOM } = await import("jsdom");
-		const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://page.test/" });
-		// A wide screen with a mouse: JSDOM has no media queries, and the room's modules read them on load.
-		dom.window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
-		// JSDOM lays nothing out, so the picker's highlighted row has nowhere to scroll.
-		dom.window.HTMLElement.prototype.scrollIntoView = () => {};
-		const globals = globalThis as any;
-		globals.window = dom.window;
-		globals.document = dom.window.document;
-		// The page's own Enter and Esc listener reads it once a key reaches the document.
-		globals.HTMLElement = dom.window.HTMLElement;
-		// Node 21 and later have a global navigator, which React reads once a window exists; Node 20 has none.
-		const ownNavigator = !("navigator" in globalThis);
-		if (ownNavigator) globals.navigator = dom.window.navigator;
-		globals.IS_REACT_ACT_ENVIRONMENT = true;
 		const { act } = pageRequire("react");
 		const { createRoot } = pageRequire("react-dom/client");
 		const { ComposerInput } = await component("in-room-chat.tsx");
@@ -767,10 +769,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 
 		const port = await freePort();
 		const baseUrl = `http://127.0.0.1:${port}`;
-		server = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: webServerDir,
+		server = startSmokeServer({
 			env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 		});
 		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -877,7 +876,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await waitUntil(async () => (await asking(page)) === askingWords(NAME), "flow: the room is on the box");
 
 				// Leaving the room and coming back.
-				await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
+				await allRoomsLink(page).click();
 				await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 				composer = await enterRoom(page, baseUrl, "Desk flow", false);
 				await waitUntil(async () => (await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "what is the deadline?", "back in the room, the label and the question are there");
@@ -956,7 +955,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await removeHeld(queued, "flow, the held question");
 
 				// Words that only look like an address, typed after Esc, go to this room: queued, they show as
-				// written, and Stop holds them as written, with no label.
+				// written, and Stop gives them back to the empty box as written, with no label.
 				const asWritten = `@${target} is this one ours?`;
 				await composer.fill(SLOW);
 				await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15000 });
@@ -973,12 +972,12 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				assert((await queued.locator(".bubble-asking").count()) === 0 && (await queued.locator(".bubble").innerText()).includes(asWritten), `the queued words show as written, asking no room: ${await queued.innerText()}`);
 				await page.locator(".composer-box .stop-btn").click();
 				release();
-				await waitUntil(async () => (await queued.count()) === 1 && (await queued.getAttribute("data-held")) === "true" && (await composer.inputValue()) === "", "Stop holds the words as written").catch(async (error) => {
+				await waitUntil(async () => (await queued.count()) === 0 && (await composer.inputValue()) === asWritten, "Stop gives the words back as written").catch(async (error) => {
 					throw new Error(`${error.message}: ${await queued.count()} queued, box ${JSON.stringify(await composer.inputValue())}, label ${JSON.stringify(await asking(page))}`);
 				});
-				assert((await queued.locator(".bubble-asking").count()) === 0 && (await queued.locator(".bubble").innerText()).includes(asWritten) && (await asking(page)) === null, `held, the words ask no room: ${await queued.innerText()}, label ${JSON.stringify(await asking(page))}`);
+				assert((await asking(page)) === null, `back in the box, the words ask no room: label ${JSON.stringify(await asking(page))}`);
 				await page.locator(".composer-box .stop-btn").waitFor({ state: "detached", timeout: 15000 });
-				await removeHeld(queued, "flow, the held words");
+				await composer.fill("");
 
 				// A room picked while a message to this room fails: the label stays, and the message shows below, not sent.
 				await composer.fill(QUIET);
@@ -996,7 +995,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await waitUntil(async () => (await notSentQuiet.count()) === 1 && (await above.count()) === 0, "the failed message shows below, not sent");
 				// The page draws what it heard by the next frame.
 				await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
-				assert((await page.locator(".failure-line").filter({ hasText: failureLineText({ cause: "" }, "held", MESSAGE_NOT_SENT_BELOW) }).count()) === 1, `the line says the message is below, not sent: label ${JSON.stringify(await asking(page))}, box ${JSON.stringify(await composer.inputValue())}`);
+				assert((await page.locator(".failure-line").filter({ hasText: failureLineText({ cause: "" }, "held", MESSAGE_NOT_SENT) }).count()) === 1, `the line says the message was not sent: label ${JSON.stringify(await asking(page))}, box ${JSON.stringify(await composer.inputValue())}`);
 				assert((await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "" && (await notSentQuiet.count()) === 1 && (await above.count()) === 0, `the failed message shows once below, not sent, and the label stays: label ${JSON.stringify(await asking(page))}, box ${JSON.stringify(await composer.inputValue())}, ${await notSentQuiet.count()} not sent, ${await above.count()} above`);
 				await page.getByRole("button", { name: `Don't ask ${NAME}` }).click();
 				await removeHeld(notSentQuiet, "flow, the failed message");
@@ -1184,10 +1183,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 /** Opens a room from Home and waits for its box; signs in first unless `fresh` is false. */
 async function enterRoom(page: Page, baseUrl: string, name: string, fresh = true) {
 	if (fresh) {
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 	}
 	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 	const composer = page.locator(".composer textarea").first();
@@ -1215,11 +1211,12 @@ async function expectNoId(page: Page, when: string): Promise<void> {
 // A function, so the checks above can use it: they run before this file's later constants exist.
 function contrastHelpers(): string {
 	return `
+	// Painted, so a colour in any notation reads as what stands on the screen.
+	const brush = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
 	const parse = (color) => {
-		const srgb = /color\\(srgb ([\\d.]+) ([\\d.]+) ([\\d.]+)(?: \\/ ([\\d.]+))?\\)/.exec(color);
-		if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255, srgb[4] === undefined ? 1 : Number(srgb[4])];
-		const parts = color.match(/[\\d.]+/g).map(Number);
-		return [parts[0], parts[1], parts[2], parts[3] === undefined ? 1 : parts[3]];
+		brush.clearRect(0, 0, 1, 1); brush.fillStyle = color; brush.fillRect(0, 0, 1, 1);
+		const [r, g, b, a] = brush.getImageData(0, 0, 1, 1).data;
+		return [r, g, b, a / 255];
 	};
 	const over = (top, under) => { const [r, g, b, a] = parse(top); const [R, G, B] = under; return [r * a + R * (1 - a), g * a + G * (1 - a), b * a + B * (1 - a)]; };
 	const ground = (node) => { const chain = []; for (let at = node; at; at = at.parentElement) chain.unshift(getComputedStyle(at).backgroundColor); return chain.reduce((under, color) => over(color, under), [255, 255, 255]); };

@@ -1,12 +1,10 @@
-// Visual specialists are switched off: no way is left to start one, and what
+// Visual specialists are gone: no way is left to start one, and what
 // they left behind still works. A real server, a scripted gateway and a real
 // websocket:
 //   - the room is offered no delegate_task tool, and its system prompt names no
 //     specialist;
 //   - the model calling delegate_task anyway, on the person's own words or to
 //     ask on a card, starts nothing and shows no card: the room answers on;
-//   - a change request from a page opened before ("Ask for changes", the
-//     task_iterate frame) is refused with the one plain sentence;
 //   - answering an old hand-off card starts nothing;
 //   - an old conversation holding a delegate_task call, its specialist item and
 //     an old pending card loads, and takes a new message that gets an answer,
@@ -192,11 +190,11 @@ try {
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
 
 	const agents = await import("../src/persistent-agents.js");
-	const ledger = await import("../src/persistent-room-task-ledger.js");
+	const oldRows = await import("./old-task-rows.js");
 	const roomId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Harbour Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	const roomDir = path.join(agentsRoot, roomId);
 
-	// What a specialist left before they were switched off: its file on the
+	// What a specialist left behind: its file on the
 	// room's shelf, its ledger row, and a conversation that asked for it, with
 	// a second hand-off still waiting on its card.
 	const OLD_TASK = "tsk-0a1b2c3d4e5f";
@@ -206,8 +204,8 @@ try {
 	const fileBytes = Buffer.from("<!doctype html><html><body><h1>Quarterly sales</h1></body></html>");
 	fs.mkdirSync(path.join(roomDir, "files"), { recursive: true });
 	fs.writeFileSync(path.join(roomDir, "files", OLD_FILE), fileBytes);
-	ledger.createTaskLedgerRecord({ taskId: OLD_TASK, roomId, conversationId: OLD_CONVERSATION, templateId: "chart-html", templateVersion: 1, title: "Quarterly sales chart" });
-	ledger.finalizeTaskLedgerRecord(roomId, OLD_TASK, { outcome: "ok", summary: "Drew the quarterly sales as bars.", artifacts: [{ relativePath: `files/${OLD_FILE}`, bytes: fileBytes.length, extension: "html" }], noticed: true });
+	oldRows.createTaskLedgerRecord({ taskId: OLD_TASK, roomId, conversationId: OLD_CONVERSATION, templateId: "chart-html", templateVersion: 1, title: "Quarterly sales chart" });
+	oldRows.finalizeTaskLedgerRecord(roomId, OLD_TASK, { outcome: "ok", summary: "Drew the quarterly sales as bars.", artifacts: [{ relativePath: `files/${OLD_FILE}`, bytes: fileBytes.length, extension: "html" }], noticed: true });
 	const oldItems = [
 		{ kind: "user", id: "u1", text: "Make me a chart of the quarterly sales." },
 		{ kind: "tool", id: "c1", name: "delegate_task", args: { template: "chart-html", brief: "Bars for Q1 10, Q2 14, Q3 9, Q4 18." }, status: "done", result: "Specialist started." },
@@ -274,12 +272,7 @@ try {
 	await sendAndWait(CARD_ASK);
 	check(handOffCards().length === 0, `no hand-off card is asked, got ${JSON.stringify(handOffCards().map((frame) => frame.title))}`);
 	check(startedTasks().length === 0, "the card's message starts no specialist");
-	// 3. "Ask for changes" from a page opened before: the change request.
-	socket.send(JSON.stringify({ type: "task_iterate", taskId: OLD_TASK, brief: "Make the bars blue." }));
-	await until(() => frames.some((frame) => frame.type === "task_iterate_result"), "the change request's answer");
-	const iterate = frames.find((frame) => frame.type === "task_iterate_result");
-	check(iterate?.ok === false && iterate?.reason === titles.SPECIALISTS_OFF_SENTENCE, `a change request is refused with the plain sentence, got ${JSON.stringify(iterate)}`);
-	// 4. An answer to an old hand-off card, then a message: still nothing starts.
+	// 3. An answer to an old hand-off card, then a message: still nothing starts.
 	socket.send(JSON.stringify({ type: "ui_response", id: OLD_CARD, value: true }));
 	await sendAndWait(AFTER_CARD);
 	check(startedTasks().length === 0 && specialistCalls.length === 0, `nothing ever started a specialist, got ${startedTasks().length} task frames and ${specialistCalls.length} specialist model calls`);

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
+import { developmentEnv } from "../../../scripts/dev-env.mjs";
 
 // Two state trees on one machine, and neither may write a byte into the other.
 //
@@ -153,6 +154,34 @@ async function runWritingLeg(profile: string | null): Promise<void> {
 	}
 }
 
+async function developmentStartLeavesProfilesAlone(): Promise<void> {
+	const dataFolder = path.join(tempRoot, "development");
+	fs.mkdirSync(dataFolder);
+	const before = listing(loginHome);
+	const env = developmentEnv(dataFolder, { ...legEnv(null), EXXPERTS_DATA_DIR: loginHome, EXXETA_PERSISTENT_AGENTS_ROOT: path.join(loginHome, ".exxperts", "app", "agents") });
+	const server = startSmokeServer({ env });
+	try {
+		await waitForServer(server, baseUrl, 30000);
+		const token = fs.readFileSync(path.join(dataFolder, ".exxperts", "app", "auth-token"), "utf8").trim();
+		const ask = (route: string, body?: unknown): Promise<Response> =>
+			fetch(`${baseUrl}${route}`, {
+				...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+				headers: { "content-type": "application/json", "X-Exxperts-Auth": token },
+				signal: AbortSignal.timeout(30000),
+			});
+		const { profiles } = (await (await ask("/api/settings/state-profile")).json()) as { profiles: { name: string }[] };
+		assert(profiles.length === 0, `a development start must not list the person's own profiles, got ${JSON.stringify(profiles)}`);
+		const deleted = await ask("/api/settings/state-profile/delete", { name: profileName });
+		assert(deleted.status === 409, `a development start must refuse to delete the person's own profile, got ${deleted.status}`);
+		const created = await ask("/api/persistent-agents", { displayName: "Development room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
+		assert(created.status === 201, `a development start must make a room, got ${created.status}`);
+	} finally {
+		await stopSmokeServer(server);
+	}
+	const drift = firstDifference(before, listing(loginHome));
+	assert(drift === null, `a development start must leave the person's own data alone: ${drift}`);
+}
+
 try {
 	// A first standard leg, so the standard tree holds what a real install's
 	// does before anything is watched.
@@ -174,6 +203,8 @@ try {
 	const profileAfter = listing(stateProfiles.profileTree(loginHome, profileName));
 	const profileDrift = firstDifference(profileBefore, profileAfter);
 	assert(profileDrift === null, `the standard profile must not write into a profile's tree: ${profileDrift}`);
+
+	await developmentStartLeavesProfilesAlone();
 
 	console.log("state-profile-leakage smoke: OK");
 } finally {

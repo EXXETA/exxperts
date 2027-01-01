@@ -51,14 +51,15 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, putRunWithoutAsking } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser } from "./smoke-close-context.js";
-import { keepARoute } from "./smoke-keep-route.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
-import { withoutAnswerNote } from "../src/cut-answer-note.js";
 import { SENDING_COUNTS_AS_NOT_NOW } from "../src/room-box/card-text.js";
+import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../src/room-approval-titles.js";
+import { NEXT_MESSAGE_WAITS } from "../../web-ui/src/composer-hint.js";
+import { openAppHome } from "./smoke-open-app.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -102,9 +103,8 @@ const STOP_CUT_FIRST = "exxperts stopped before this answer finished.";
 const SEND_AGAIN = "Send your message again if something is missing.";
 const HINTS = {
 	idle: `Ask ${ROOM}…`,
-	answering: "Queue a message, ⌘↵ sends now",
+	answering: NEXT_MESSAGE_WAITS,
 	runAsks: SENDING_COUNTS_AS_NOT_NOW,
-	disconnected: /^(Waiting for the connection…|Not connected, press Reconnect)$/,
 };
 
 // The gateway: each model call takes the next leg, a tool call or text. A
@@ -215,7 +215,6 @@ try {
 
 	browser = await chromium.launch();
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC });
-	await keepARoute(ctx);
 	// Every frame each page's room socket carries, both ways, passed through untouched;
 	// while frames are held, a socket's frames from the named one on wait until they are let go.
 	const frames: { out: boolean; frame: any }[] = [];
@@ -238,10 +237,7 @@ try {
 		});
 	});
 	const enterRoom = async (page: Page) => {
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await page.locator("textarea").first().waitFor({ timeout: 15_000 });
 	};
@@ -250,7 +246,7 @@ try {
 
 	const composer = page.locator("textarea").first();
 	const stopButton = page.locator(".composer-box .stop-btn");
-	const sendButton = page.locator('.composer-box button.send-btn[aria-label="Send"]');
+	const sendButton = page.locator('.composer-box button.send-btn:not(.stop-btn)');
 	const queued = (p: Page = page) => p.locator(".bubble-row.user.queued");
 	const queuedTexts = async (p: Page = page) => (await queued(p).locator(".bubble.user").allInnerTexts()).map((text) => text.trim());
 	// The held messages above the box, oldest first: what nothing sends until the person does.
@@ -284,7 +280,7 @@ try {
 	const KEYS = "\u2318\u21b5";
 	// Waits until the bubble offers what is expected: the keys follow the box a render after it changes.
 	const offered = async (bubble: ReturnType<Page["locator"]>, expected: { tools: string; keys: string }, label: string) => {
-		const want = JSON.stringify({ tools: expected.tools, word: "Queued", send: true, keys: expected.keys });
+		const want = JSON.stringify({ tools: expected.tools, word: (await bubble.getAttribute("data-held")) === null ? "Queued" : "Not sent yet", send: true, keys: expected.keys });
 		let got = "";
 		try {
 			await waitUntil(async () => (got = JSON.stringify(await offers(bubble))) === want, label);
@@ -305,6 +301,9 @@ try {
 		const words = await hint(p);
 		return typeof expected === "string" ? words === expected : expected.test(words);
 	}, `${label}: the box's hint is ${expected}, got ${JSON.stringify([...hintsSeen].at(-1))}`);
+	/** Send says it at once, and the box's hint not at all. */
+	const waits = page.locator('button[title="Waiting for the connection"]').first();
+	const disconnected = (label: string) => waits.waitFor({ timeout: 20_000 }).catch(() => { throw new Error(`${label}: Send doesn't wait for the connection`); });
 	const roomIdle = () => waitUntil(async () => {
 		const status = await (await authedFetch(`${baseUrl}/api/persistent-agents/${roomId}/status`)).json().catch(() => null);
 		return status?.activeThread?.inFlight === false && (await stopButton.count()) === 0;
@@ -325,7 +324,8 @@ try {
 		assert(sent, `"${text}" went to the server as a message for the running answer`);
 		await waitUntil(() => frames.some(({ out, frame }) => !out && frame.type === "steer_waiting" && frame.id === sent.frame.id), `the server says "${text}" waits`);
 	};
-	const lastUserText = () => calls.at(-1)?.userTexts.at(-1) ?? "";
+	// The app's own state message may come after the person's words.
+	const lastUserText = () => calls.at(-1)?.userTexts.filter((text) => !text.startsWith(ROOM_STATE_HEADING)).at(-1) ?? "";
 	// The server stop's line under a cut answer: the page leaves out its "send again" once a message of the person follows it, sent or waiting.
 	const stopLineShown = async (p: Page, label: string) => {
 		const transcript = async () => (await p.locator(".messages").innerText()).replace(/\s+/g, " ");
@@ -563,7 +563,7 @@ try {
 		await waitUntil(async () => (await taken("Second during the step.").count()) === 1 && (await shown("Answer to the second.")), "the second went in after");
 	});
 
-	await scene("Stop keeps every queued message held, in order, and the box as it was", async () => {
+	await scene("Stop puts the queued messages back in the empty box, in order, and sends none of them", async () => {
 		legs = [{ held: true, lead: "An answer to stop" }];
 		holdNextLeg();
 		await send("Begin an answer to stop.");
@@ -572,15 +572,13 @@ try {
 		await queue("One to keep.");
 		await queue("Two to keep.");
 		await stopButton.click();
-		await waitUntil(async () => (await heldTexts()).join("|") === "One to keep.|Two to keep.", `both stay held, oldest first, got ${JSON.stringify(await heldTexts())}`);
-		assert((await composer.inputValue()) === "" && (await queuedTexts()).length === 2, `the box is left as it was and nothing else is queued, got ${JSON.stringify(await composer.inputValue())}, ${JSON.stringify(await queuedTexts())}`);
 		release();
 		await roomIdle();
+		const back = "One to keep.\n\nTwo to keep.";
+		await waitUntil(async () => (await composer.inputValue()) === back && (await queued().count()) === 0, `both are back in the box, oldest first, got ${JSON.stringify(await composer.inputValue())}, ${JSON.stringify(await heldTexts())}`);
 		assert(!calls.slice(before).some((call) => call.userTexts.some((text) => text.includes("One to keep."))), "the model never read them");
 		assert(await shown("You stopped this answer."), "the answer says the person stopped it");
-		assert((await heldTexts()).join("|") === "One to keep.|Two to keep.", "they stay held once the answer has ended");
-		for (const text of ["One to keep.", "Two to keep."]) await useTool(queued().filter({ hasText: text }), "Remove");
-		await waitUntil(async () => (await queued().count()) === 0, "the held ones are removed");
+		await composer.fill("");
 	});
 
 	await scene("Esc stops the answer, keeps the queued message held, and leaves what is typed", async () => {
@@ -680,12 +678,25 @@ try {
 		await send("Run the first echo.");
 		await runQuestion.waitFor({ timeout: 15_000 });
 		await hintIs(HINTS.runAsks, "while the command asks");
+		// A text begun as the question opens only waits behind it (QUESTION_READ_MS), so the person reads it first.
+		await page.waitForTimeout(2_200);
 		await composer.fill("Do the other thing instead.");
 		await sendFromBox(page);
 		await waitUntil(async () => (await runQuestion.count()) === 0, "the question no longer asks");
 		await waitUntil(() => shown("Did the other thing."), "the room answers the message");
 		const last = calls.at(-1)!;
 		assert(last.userTexts.at(-1)?.includes("Do the other thing instead.") && last.toolTexts.some((text) => /declined/i.test(text)), `the model reads the step as declined and the message, got ${JSON.stringify(last)}`);
+	});
+
+	await scene("a message begun as the question opens waits behind it, and the question stands", async () => {
+		legs = [{ tool: { name: "bash", args: { command: "echo zero" } } }, { text: "Ran zero, then read on." }];
+		await send("Run echo zero.");
+		await runQuestion.waitFor({ timeout: 15_000 });
+		await queue("And one more thing.");
+		assert((await runQuestion.count()) === 1, "the question still stands");
+		await runOnce.click();
+		await waitUntil(async () => (await taken("And one more thing.").count()) === 1 && (await shown("Ran zero, then read on.")), "the step ran, then the room took the message");
+		assert(calls.at(-1)!.toolTexts.at(-1)?.includes("zero"), "the step was not declined");
 	});
 
 	await scene("a step that asked while the person typed: their message waits for it", async () => {
@@ -857,6 +868,7 @@ try {
 		await runQuestion.waitFor({ timeout: 15_000 });
 		await hintIs(HINTS.runAsks, "while the command asks");
 		const before = calls.length;
+		await page.waitForTimeout(2_200);
 		await composer.fill(`@${otherId} a question instead`);
 		await sendFromBox(page);
 		await waitUntil(async () => (await runQuestion.count()) === 0, "the step no longer asks");
@@ -885,22 +897,23 @@ try {
 		assert(first >= 0 && second > first, `the chat shows the first question and its answer, then the second, got ${JSON.stringify(asked.slice(-4))}`);
 	});
 
-	await scene("files staged while the room answers: Send is greyed and says why", async () => {
-		legs = [{ held: true, lead: "Answering while files wait" }];
+	await scene("a message with a file, sent while the room answers, waits in the box, says so, and goes once the answer ends", async () => {
+		legs = [{ held: true, lead: "Answering while files wait" }, { text: "Read the notes." }];
 		holdNextLeg();
 		await send("Something to answer while files wait.");
 		await waitUntil(() => shown("Answering while files wait"), "the answer is being written");
 		const file = path.join(tempRoot, "notes-to-send.txt");
 		fs.writeFileSync(file, "Some notes.\n");
 		await page.locator('input[type="file"]').first().setInputFiles(file);
+		await page.getByRole("button", { name: "Remove notes-to-send.txt" }).waitFor({ timeout: 10_000 });
 		await composer.fill("With these notes.");
-		await waitUntil(async () => (await sendButton.count()) === 1 && (await sendButton.isDisabled()) && (await sendButton.getAttribute("title")) === "Send files once the answer ends", `Send is greyed and says why, got ${JSON.stringify(await sendButton.getAttribute("title").catch(() => null))}`);
+		await sendFromBox(page);
+		await waitUntil(async () => (await page.locator(".composer-goes").innerText().catch(() => "")).includes("Goes out as soon as the answer ends."), "the box says what the message waits for");
+		assert((await queued().count()) === 0 && (await composer.inputValue()) === "With these notes.", "it waits in the box, not as a queued message");
 		release();
+		await waitUntil(async () => (await page.locator(".bubble-row.user:not(.queued)", { hasText: "With these notes." }).locator(".user-attachment-chip", { hasText: "notes-to-send" }).count()) === 1, "once the answer ended it is in the chat, with its file");
 		await roomIdle();
-		await waitUntil(() => sendButton.isEnabled(), "once the answer ended, Send works");
-		await composer.fill("");
-		await page.getByRole("button", { name: "Remove notes-to-send.txt" }).click();
-		await waitUntil(async () => (await page.getByRole("button", { name: "Remove notes-to-send.txt" }).count()) === 0, "the staged file is taken off");
+		assert((await composer.inputValue()) === "", "the box is empty");
 	});
 
 	await scene("a queued \"@Room question\" is still there after a reload, held", async () => {
@@ -921,7 +934,7 @@ try {
 		await waitUntil(async () => (await queued().count()) === 0, "Remove takes it off");
 	});
 
-	await scene("a window reloaded into a running answer queues Enter's message once it has caught up, never sends it as a new one", async () => {
+	await scene("a window reloaded into a running answer queues what Enter and Send sent once it has caught up, never sends it as a new one", async () => {
 		legs = [{ held: true, lead: "An answer a reload steps into" }, { text: "Took the one queued after the reload." }];
 		holdNextLeg();
 		await send("Begin an answer a reload steps into.");
@@ -934,14 +947,22 @@ try {
 		await waitUntil(() => frames.slice(from).some(({ out, frame }) => !out && frame.type === "ready"), "the server has the reloaded window's connection");
 		await composer.fill("Typed while it catches up.");
 		await hintIs(HINTS.answering, "the reloaded window, catching up on the running answer");
-		await waitUntil(() => sendButton.isDisabled(), "Send waits until the window has caught up");
 		await composer.press("Enter");
-		assert((await composer.inputValue()) === "Typed while it catches up.", `Enter keeps the message in the box while the window catches up, got ${JSON.stringify(await composer.inputValue())}`);
+		await waitUntil(async () => (await page.locator(".held-bubbles .bubble-row").allInnerTexts()).join("|").includes("Typed while it catches up."), "Enter puts the message above the box while the window catches up");
+		assert((await composer.inputValue()) === "", `the box is free for the next one, got ${JSON.stringify(await composer.inputValue())}`);
+		await composer.fill("And one by the button.");
+		await sendButton.click();
+		await waitUntil(async () => (await page.locator(".held-bubbles .bubble-row").count()) === 2 && (await composer.inputValue()) === "", "Send puts the next one above the box as Enter does");
+		assert(!frames.slice(from).some(({ out, frame }) => out && (frame.type === "steer" || frame.type === "prompt")), "nothing goes to the room before the window has caught up");
+		// Above the box it reads the same before it goes out and after, so its frame is what says it went.
+		const steers = () => frames.slice(from).filter(({ out, frame }) => out && frame.type === "steer").length;
 		letCatchUpGo();
-		await queue("Typed while it catches up.");
+		await waitUntil(() => steers() > 1, "both messages go out by themselves once the window has caught up");
+		await waitUntil(async () => (await queuedTexts()).join("|") === "Typed while it catches up.|And one by the button." && (await composer.inputValue()) === "", "and are queued, in order");
 		assert(!frames.slice(from).some(({ out, frame }) => out && frame.type === "prompt"), "no new message went to the room while its answer ran");
 		release();
 		await waitUntil(() => shown("Took the one queued after the reload."), "the answer took the queued message");
+		assert(steers() === 2, `each went to the room once, got ${steers()} for two`);
 	});
 
 	await scene("a window reloaded into a running answer with a message waiting: Send now and ⌘↵ wait until the replay is in, and the answer stays", async () => {
@@ -984,13 +1005,14 @@ try {
 		const other = await ctx.newPage();
 		await other.goto(`${baseUrl}/#/room/${encodeURIComponent(roomId)}`);
 		await other.locator("textarea").first().waitFor({ timeout: 15_000 });
-		await waitUntil(async () => (await page.getByText("This room is now open in another window.").count()) > 0, "the first window says the room moved");
+		await waitUntil(async () => (await page.getByText("Answering in another window.").count()) > 0, "the first window says where it answers");
 		release();
 		await waitUntil(() => calls.some((call) => call.userTexts.some((text) => text.includes("Waiting when the room moves."))), "the answer took the waiting message");
 		await waitUntil(async () => (await other.getByText("Took the waiting one.").count()) > 0, "the window that has the room shows it answered");
 		assert(!heldTexts().includes("Waiting when the room moves."), `a message the answer took is not held, got ${JSON.stringify(heldTexts())}`);
 		await other.close();
-		await page.getByRole("button", { name: "Open here" }).click();
+		// With no answer running it has the room again by itself.
+		await page.getByRole("button", { name: "Open here" }).waitFor({ state: "detached" });
 		await hintIs(HINTS.idle, "the first window, back in the room");
 		await waitUntil(async () => (await queued().count()) === 0, "nothing shows queued or held once the room took it");
 	});
@@ -1006,7 +1028,7 @@ try {
 		await queue("Send this one later.");
 		await stopSmokeServer(server);
 		release();
-		await hintIs(HINTS.disconnected, "with the server gone");
+		await disconnected("with the server gone");
 		const heldDir = path.join(agentsRoot, roomId, "runtime", "held-messages");
 		const heldOnDisk = () => (fs.existsSync(heldDir) ? fs.readdirSync(heldDir).filter((name) => name.endsWith(".json")).flatMap((name) => (JSON.parse(fs.readFileSync(path.join(heldDir, name), "utf-8")).messages ?? []).map((message: any) => message.text)) : []);
 		assert(JSON.stringify(heldOnDisk()) === JSON.stringify(["Keep this for later.", "Keep this too.", "Send this one later."]), `the server kept them on disk, in order, got ${JSON.stringify(heldOnDisk())}`);
@@ -1038,8 +1060,8 @@ try {
 		assert((await queued(second).filter({ hasText: "Keep this for later." }).locator(".bubble-queued-word").innerText()).trim() === "Being edited" && heldOnDisk().length === 3, `Edit keeps the held copy, said to be edited, got ${JSON.stringify(heldOnDisk())}`);
 		legs = [{ text: "Sent from the box." }];
 		await sendFromBox(second);
-		// The first message after the stop may go with the note that the stop cut the answer, in front of the edited words.
-		await waitUntil(() => calls.some((call) => withoutAnswerNote(call.userTexts.at(-1) ?? "") === "Keep this for later."), "the box's Send sends the edited words");
+		// The answer was cut by the server's stop, so the note that tells the AI so stands before the words.
+		await waitUntil(() => calls.some((call) => /^\[ANSWER CUT OFF\][^]*Keep this for later\.$/.test(call.userTexts.at(-1) ?? "")), "the box's Send sends the edited words");
 		await waitUntil(async () => (await queued(second).count()) === 2 && heldOnDisk().length === 2 && (await box.inputValue()) === "", "the box's Send replaces the held copy");
 		await roomIdle();
 		await useTool(queued(second).filter({ hasText: "Keep this too." }), "Remove");
@@ -1066,13 +1088,14 @@ try {
 		await third.close();
 		await savedWhole("after Send now");
 		await second.close();
-		// The first window still shows the three; once its connection comes back, it shows what the server holds now.
-		assert((await queued().count()) === 3, "the first window still shows what it had");
-		await stopSmokeServer(server);
-		await hintIs(HINTS.disconnected, "the first window, with the server gone");
-		await startServer();
-		await hintIs(HINTS.idle, "the first window, connected again");
+		// The first window followed along, and shows the same once its connection comes back.
 		await waitUntil(async () => (await queued().count()) === 0, "the first window drops the held messages the second sent, edited or removed");
+		await stopSmokeServer(server);
+		await disconnected("the first window, with the server gone");
+		await startServer();
+		await waits.waitFor({ state: "detached", timeout: 30_000 });
+		await hintIs(HINTS.idle, "the first window, connected again");
+		await waitUntil(async () => (await queued().count()) === 0, "the first window still holds none");
 	});
 
 	if (process.platform === "win32") console.log("skip a message typed after a server stop (a stop on Windows is a kill)");
@@ -1084,7 +1107,7 @@ try {
 		await waitUntil(() => shown(LEAD), "the answer is being written");
 		await stopSmokeServer(server);
 		release();
-		await hintIs(HINTS.disconnected, "with the server gone");
+		await disconnected("with the server gone");
 		await startServer();
 		await page.reload();
 		await composer.waitFor({ timeout: 15_000 });

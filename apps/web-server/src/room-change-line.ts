@@ -16,8 +16,9 @@ import { createPersistentAgentInstance, getPersistentAgentRuntimeState } from ".
 import { getPersistentAgentThread, tellHostOfRoomLines, tellRoomOfLinesAfter, writePersistentAgentThread } from "./persistent-agent-threads.js";
 import { readPersistentRoomMcpSettings, roomUsableMcpConnectors } from "./persistent-room-mcp-settings.js";
 import type { AnswerAsker } from "./room-answer-asker.js";
-import { connectorLineId, fewerNotesLineId, type RoomChange, type ThreadItem } from "./thread-items-by-id.js";
-import { FEWER_NOTES_LINE } from "../../web-ui/src/memory-surface-copy.js";
+import { withoutClosedItems } from "./room-segment-close.js";
+import { connectorLineId, fewerNotesLineId, OLDER_PART_LINE_ID, type RoomChange, type ThreadItem } from "./thread-items-by-id.js";
+import { FEWER_NOTES_LINE, OLDER_PART_LINE } from "../../web-ui/src/memory-surface-copy.js";
 
 /** The line's item: a quiet info line whose words are made per reader, its id unique to it unless the caller names one. */
 export function roomChangeLineItem(change: RoomChange, at: number, id = `room_change_${at.toString(36)}_${randomBytes(4).toString("hex")}`): ThreadItem {
@@ -77,6 +78,24 @@ export function appendFewerNotesLine(roomId: string, threadId: string, model: { 
 	writePersistentAgentThread(instance.agentId, thread.threadId, { state: thread.state, origin: thread.origin, model: thread.model, items: [...thread.items, line] }, { allowInactiveProfileModel: true });
 	// The desktop's page too, which saves the conversation as it holds it: a line it never heard of would go with its next save.
 	tellRoomOfLinesAfter(instance.agentId, thread.threadId, [line]);
+}
+
+/**
+ * The chat's line, once per chat, where Memory is off and the older part of it was summed up before a message: from then
+ * on the room can't look up the exact words there, which with Memory on it could. It stands before that message, named
+ * where the conversation holds it already (`before`, a scheduled run's prompt).
+ */
+export function appendOlderPartLine(roomId: string, threadId: string, before?: string): void {
+	const instance = createPersistentAgentInstance(roomId);
+	const thread = getPersistentAgentThread(instance.agentId, threadId);
+	if (!thread || thread.state === "closed" || thread.items.some((item) => itemId(item) === OLDER_PART_LINE_ID)) return;
+	const line = { kind: "system", id: OLDER_PART_LINE_ID, text: OLDER_PART_LINE, level: "info", ts: Date.now() } as ThreadItem;
+	// Said before in a part that has closed since.
+	if (withoutClosedItems(instance.rootDir, thread.threadId, [line]).length === 0) return;
+	const named = before === undefined ? -1 : thread.items.findIndex((item) => itemId(item) === before);
+	const place = named < 0 ? thread.items.length : named;
+	writePersistentAgentThread(instance.agentId, thread.threadId, { state: thread.state, origin: thread.origin, model: thread.model, items: [...thread.items.slice(0, place), line, ...thread.items.slice(place)] }, { allowInactiveProfileModel: true });
+	tellRoomOfLinesAfter(instance.agentId, thread.threadId, [line], itemId(thread.items[place - 1]));
 }
 
 /**

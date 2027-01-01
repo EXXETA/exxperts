@@ -14,7 +14,9 @@ import {
 	type PersistentRoomShelfStorageOptions,
 	type ShelfFileEntry,
 } from "./persistent-room-shelf.js";
+import { isSharedServer } from "./server-hooks.js";
 import { SHELF_UNREADABLE_LINE, type ShelfUnreadable } from "./shelf-file-unreadable.js";
+import { unlockedPageCount, unlockedPages, unlockedPdf } from "./unlocked-pdfs.js";
 
 /**
  * Shelf reading layer (files core slice): how bytes on the shelf become text a
@@ -70,9 +72,9 @@ export const SHELF_RASTER_MAX_PIXELS = 4_000_000;
 export const SHELF_VISION_TIMEOUT_MS = 60_000;
 
 const READING_CACHE_SCHEMA_VERSION = 1;
-// Which reader a cached Word file's or deck's text came from: raised when a
+// Which reader a cached document's text came from: raised when a
 // file reads differently, so the text kept from before is not given again.
-const OFFICE_READER_VERSION = 2;
+export const OFFICE_READER_VERSION = 4;
 const SNIFF_BYTES = 8192;
 
 /** The kinds the reader reads. */
@@ -100,7 +102,8 @@ export const NOTE_PDF_NO_TEXT_LAYER = "This PDF has no extractable text (likely 
 /** True when a PDF extraction produced only page markers — a scanned/image-only document. */
 export function shelfPdfExtractionIsBlank(kind: ShelfFileKind, text: string): boolean {
 	if (kind !== "pdf") return false;
-	return text.replace(/\[page \d+\]/g, "").trim().length === 0;
+	// The line on where the reading stopped (shelf-parse-worker.mjs) is ours, not the document's.
+	return text.replace(/\n\n\[stopped at the \d+-page cap; the document has \d+ pages\]$/, "").replace(/\[page \d+\]/g, "").trim().length === 0;
 }
 
 function startsWithBytes(buffer: Buffer, signature: number[]): boolean {
@@ -124,7 +127,7 @@ export function sniffShelfFileBuffer(head: Buffer, name: string): ShelfFileSniff
 		// sniff window, so the extension fallback mirrors docx's: the preview
 		// engine itself refuses a mislabeled zip honestly.
 		if (zipContainsLocalEntry(head, "xl/workbook.xml") || extension === ".xlsx") return { kind: "xlsx" };
-		if (zipContainsLocalEntry(head, "ppt/presentation.xml") || extension === ".pptx") return { kind: "pptx" };
+		if (zipContainsLocalEntry(head, "ppt/presentation.xml") || /^\.(?:pptx|potx|pptm|potm)$/.test(extension)) return { kind: "pptx" };
 		if (extension === ".docx") return { kind: "docx" };
 		// Any other zip is kept and never opened; one named as a zip says how to get at what is inside.
 		return { kind: "unreadable", reason: extension === ".zip" ? "archive" : "kind" };
@@ -170,6 +173,14 @@ export function decodeText(bytes: Buffer): string {
 
 const READ_WINDOW_MAX_BYTES = 50 * 1024;
 const READ_WINDOW_MAX_LINES = 2000;
+/**
+ * How much one read gives an AI: less where it holds little at once. 800 lines of a table went to one that reads 32,000 tokens,
+ * and it could answer nothing any more. About a fifth of what it holds, so several reads and the answer fit beside the chat.
+ */
+export const readBytesFor = (model: { contextWindow?: number } | undefined): number => {
+	const holds = Number(model?.contextWindow);
+	return holds > 0 ? Math.min(READ_WINDOW_MAX_BYTES, Math.max(8 * 1024, Math.round(holds * 0.6))) : READ_WINDOW_MAX_BYTES;
+};
 
 /**
  * The lines one read gives, from the 1-based `offset` on, within the read's
@@ -177,7 +188,7 @@ const READ_WINDOW_MAX_LINES = 2000;
  * when the offset is past the text. Lines are never cut, so the next read
  * starts where this one ended; a line longer than a whole read gives its start.
  */
-export function readWindow(text: string, offset: number | undefined, limit: number | undefined): { text: string; notices: string[] } | null {
+export function readWindow(text: string, offset: number | undefined, limit: number | undefined, maxBytes: number = READ_WINDOW_MAX_BYTES): { text: string; notices: string[] } | null {
 	const lines = text.split("\n");
 	const start = offset === undefined ? 1 : Math.max(1, Math.floor(offset));
 	if (!Number.isFinite(start) || start > lines.length) return null;
@@ -185,14 +196,14 @@ export function readWindow(text: string, offset: number | undefined, limit: numb
 	const asked = lines.slice(start - 1, start - 1 + most);
 	let bytes = 0;
 	let fits = 0;
-	while (fits < asked.length && (bytes += Buffer.byteLength(asked[fits]!, "utf-8") + 1) <= READ_WINDOW_MAX_BYTES + 1) fits += 1;
+	while (fits < asked.length && (bytes += Buffer.byteLength(asked[fits]!, "utf-8") + 1) <= maxBytes + 1) fits += 1;
 	const notices: string[] = [];
 	const cut = fits === 0;
 	const end = start - 1 + Math.max(fits, 1);
-	if (cut) notices.push(`Line ${start} is longer than ${READ_WINDOW_MAX_BYTES / 1024}KB: only its start is shown.`);
-	else if (fits < asked.length) notices.push(`${READ_WINDOW_MAX_BYTES / 1024}KB limit reached.`);
+	if (cut) notices.push(`Line ${start} is longer than ${Math.round(maxBytes / 1024)}KB: only its start is shown.`);
+	else if (fits < asked.length) notices.push(`${Math.round(maxBytes / 1024)}KB limit reached.`);
 	if (end < lines.length) notices.push(`Showing lines ${start}-${end} of ${lines.length}. Use offset=${end + 1} to continue.`);
-	return { text: cut ? new StringDecoder("utf8").write(Buffer.from(asked[0]!, "utf-8").subarray(0, READ_WINDOW_MAX_BYTES)) : asked.slice(0, fits).join("\n"), notices };
+	return { text: cut ? new StringDecoder("utf8").write(Buffer.from(asked[0]!, "utf-8").subarray(0, maxBytes)) : asked.slice(0, fits).join("\n"), notices };
 }
 
 /** What no read of a kind gives, beyond what its text names where it stands. */
@@ -241,7 +252,7 @@ interface ReadingCacheMeta {
 }
 
 /** Why a read, rather than a file's kind or size, found the room can't read it. */
-type ReadUnreadable = Extract<ShelfUnreadable, "too_large" | "damaged">;
+type ReadUnreadable = Extract<ShelfUnreadable, "too_large" | "damaged" | "locked">;
 
 function readingCacheKey(name: string): string {
 	return crypto.createHash("sha256").update(name).digest("hex").slice(0, 16);
@@ -290,6 +301,10 @@ export function shelfFileReading(roomId: string, entry: ShelfFileEntry, options:
 	}
 	if (sniff.kind === "unreadable") return { pages, unreadable: sniff.reason };
 	if (entry.bytes > (sniff.kind === "xlsx" ? MAX_SPREADSHEET_BYTES : SHELF_READ_MAX_FILE_BYTES)) return { pages, unreadable: "too_large" };
+	if (meta?.unreadable === "locked") {
+		const opened = unlockedPageCount(persistentRoomReadingCacheDirPath(roomId, options), meta.contentHash);
+		if (opened !== undefined) return { pages: opened, unreadable: null };
+	}
 	return { pages, unreadable: meta?.unreadable ?? null };
 }
 
@@ -300,6 +315,8 @@ interface ShelfWorkerMessage {
 	text?: string;
 	pages?: number | null;
 	slides?: number;
+	/** A Word file's headings, in their order. */
+	headings?: string[];
 	truncated?: boolean;
 	image?: { imageBase64: string; mimeType: string; width: number; height: number; downscaled: boolean };
 	raster?: { pages: Array<{ page: number; imageBase64: string; mimeType: string }>; totalPages: number };
@@ -307,6 +324,12 @@ interface ShelfWorkerMessage {
 	checked?: boolean;
 	/** A workbook's preview. */
 	preview?: WorkbookPreview;
+	/** What a workbook's formulas give; null where the file holds every result. `bytes` in base64. */
+	results?: { text: string; whole: boolean; why: string | null; bytes?: string } | null;
+	/** Every sheet's rows as text, for a search. */
+	words?: { text: string; truncated: boolean };
+	/** The rows of a workbook that show the cells asked for, one list for each row asked for. */
+	rows?: SheetRows[] | null;
 	/** The engine read the workbook, but the sheet or window asked for can't be shown. */
 	previewRefused?: { code: SpreadsheetPreviewErrorCode; message: string };
 	error?: string;
@@ -318,6 +341,8 @@ const TOO_COMPLEX_MESSAGE = "This document is too complex to process — it was 
 interface ShelfWorkerInput {
 	/** Sent as the worker's first message, for a job that reads bytes rather than a path. */
 	bytes?: Buffer;
+	/** A locked PDF's password. Sent as the worker's first message, never among its arguments. */
+	password?: string;
 	/** A job that dies on the worker's heap cap is too large to read, rather than too complex. */
 	tooLargePastHeap?: boolean;
 	/** Told the worker's process as it starts. */
@@ -328,7 +353,7 @@ interface ShelfWorkerInput {
 
 function runShelfWorker(request: Record<string, unknown>, timeoutMs: number, input: ShelfWorkerInput = {}): Promise<ShelfWorkerMessage> {
 	return new Promise((resolve, reject) => {
-		const child = fork(fileURLToPath(new URL("./shelf-parse-worker.mjs", import.meta.url)), [JSON.stringify(request)], {
+		const child = fork(fileURLToPath(new URL("./shelf-parse-worker.mjs", import.meta.url)), [JSON.stringify(input.password === undefined ? request : { ...request, locked: true })], {
 			// Bare node, no inherited loaders: the worker is plain .mjs and must
 			// start the same way under tsx dev and in the shipped payload.
 			execArgv: [`--max-old-space-size=${SHELF_PARSE_WORKER_MAX_HEAP_MB}`],
@@ -340,6 +365,13 @@ function runShelfWorker(request: Record<string, unknown>, timeoutMs: number, inp
 			// that is gone before it reads them fails the send: its exit says why.
 			try {
 				child.send({ bytes: input.bytes.toString("base64") }, () => {});
+			} catch {
+				// Its exit says why.
+			}
+		}
+		if (input.password !== undefined) {
+			try {
+				child.send({ password: input.password }, () => {});
 			} catch {
 				// Its exit says why.
 			}
@@ -374,6 +406,9 @@ function runShelfWorker(request: Record<string, unknown>, timeoutMs: number, inp
 				if (message?.ok) resolve(message);
 				else if (message?.code === "too_large") reject(tooLarge());
 				else if (message?.code === "damaged") reject(damaged());
+				// A shared server shows a PDF in the browser's own viewer, so nobody can type its password for the room there.
+				else if (message?.code === "locked" && !isSharedServer()) reject(locked());
+				else if (message?.code === "wrong_password") reject(new PersistentRoomShelfError("wrong_password", "That password doesn't open the file."));
 				else reject(new PersistentRoomShelfError("parse_failed", `The document could not be processed: ${String(message?.error ?? "unknown parser error")}`));
 			});
 		});
@@ -404,10 +439,10 @@ function runShelfWorker(request: Record<string, unknown>, timeoutMs: number, inp
 	});
 }
 
-export async function runShelfParseWorker(absolutePath: string, kind: "pdf" | "docx" | "pptx"): Promise<{ text: string; pages: number | null; truncated: boolean; slides: number | null }> {
-	const message = await runShelfWorker({ absolutePath, kind, maxPages: SHELF_PARSE_MAX_PDF_PAGES, maxChars: SHELF_PARSE_MAX_EXTRACT_CHARS, zip: SHELF_ZIP_CAPS, maxSlides: SHELF_PPTX_MAX_SLIDES }, SHELF_PARSE_TIMEOUT_MS);
+export async function runShelfParseWorker(absolutePath: string, kind: "pdf" | "docx" | "pptx", password?: string): Promise<{ text: string; pages: number | null; truncated: boolean; slides: number | null; headings: string[] }> {
+	const message = await runShelfWorker({ absolutePath, kind, maxPages: SHELF_PARSE_MAX_PDF_PAGES, maxChars: SHELF_PARSE_MAX_EXTRACT_CHARS, zip: SHELF_ZIP_CAPS, maxSlides: SHELF_PPTX_MAX_SLIDES }, SHELF_PARSE_TIMEOUT_MS, { password });
 	if (typeof message.text !== "string") throw new PersistentRoomShelfError("parse_failed", "The document could not be parsed: the parser returned no text.");
-	return { text: message.text, pages: typeof message.pages === "number" ? message.pages : null, truncated: message.truncated === true, slides: typeof message.slides === "number" ? message.slides : null };
+	return { text: message.text, pages: typeof message.pages === "number" ? message.pages : null, truncated: message.truncated === true, slides: typeof message.slides === "number" ? message.slides : null, headings: (message.headings ?? []).map(String) };
 }
 
 /** A read's window on a workbook; without one, the first sheet's opening rows. */
@@ -450,6 +485,82 @@ const workbookRefusals = new Map<string, ReadUnreadable>();
  * wait is too long.
  */
 export function previewWorkbook(bytes: Buffer, name: string, options: WorkbookPreviewOptions = {}, signal?: AbortSignal): Promise<WorkbookPreview> {
+	return workbookTurnFor(bytes, signal, async (held, contentHash, job) => {
+		const message = await workbookAnswer(held, contentHash, { name, preview: options }, job);
+		if (message.previewRefused) throw new SpreadsheetPreviewError(message.previewRefused.code, message.previewRefused.message);
+		if (typeof message.preview?.text !== "string") throw new PersistentRoomShelfError("parse_failed", "The workbook could not be previewed.");
+		return message.preview;
+	});
+}
+
+/** What a workbook's formulas give, where the program that wrote it left the results out (sheet-calculator.mjs). */
+export interface WorkbookResults {
+	/** The sheets with formulas as tables, by row and column. */
+	text: string;
+	/** Whether `text` holds all of those sheets. */
+	whole: boolean;
+	/** Why the formulas can't be calculated; null when they are. */
+	why: string | null;
+	/** The same file with its results in it; none where only a reader's copy could be made. */
+	bytes: Buffer | null;
+}
+
+/** As `previewWorkbook`, under the same limits and in the same turn. Null where every formula holds its result, or there is none. */
+export function workbookResults(bytes: Buffer, name: string, signal?: AbortSignal): Promise<WorkbookResults | null> {
+	return workbookTurnFor(bytes, signal, async (held, contentHash, job) => {
+		const { results } = await workbookAnswer(held, contentHash, { name, results: true }, job);
+		return typeof results?.text === "string" ? { text: results.text, whole: results.whole === true, why: results.why ?? null, bytes: results.bytes ? Buffer.from(results.bytes, "base64") : null } : null;
+	});
+}
+
+// A search reads the same workbooks again and again, and each read starts the worker: the last ones' texts are kept,
+// by the sha256 of their bytes alone, up to a few million letters together. A restart forgets them all.
+const WORKBOOK_WORDS_KEPT_CHARS = 6_000_000;
+const workbookWordsKept = new Map<string, { text: string; truncated: boolean }>();
+
+/** Every sheet of a workbook as text for a search: "[sheet Name]", then a line for each row that holds anything. Under the same limits and in the same turn as `previewWorkbook`. */
+export async function workbookWords(bytes: Buffer, name: string, signal?: AbortSignal): Promise<{ text: string; truncated: boolean }> {
+	const contentHash = crypto.createHash("sha256").update(bytes).digest("hex");
+	const known = workbookWordsKept.get(contentHash);
+	const words = known ?? await workbookTurnFor(bytes, signal, async (held, hash, job) => {
+		const message = await workbookAnswer(held, hash, { name, words: SHELF_PARSE_MAX_EXTRACT_CHARS }, job);
+		if (typeof message.words?.text !== "string") throw new PersistentRoomShelfError("parse_failed", "The workbook could not be read.");
+		return { text: message.words.text, truncated: message.words.truncated === true };
+	});
+	workbookWordsKept.delete(contentHash);
+	workbookWordsKept.set(contentHash, words);
+	let chars = [...workbookWordsKept.values()].reduce((sum, each) => sum + each.text.length, 0);
+	for (const [hash, each] of workbookWordsKept) {
+		if (chars <= WORKBOOK_WORDS_KEPT_CHARS || hash === contentHash) break;
+		workbookWordsKept.delete(hash);
+		chars -= each.text.length;
+	}
+	return words;
+}
+
+/** Every row of every sheet with a tab between its cells, for a workbook that is read whole. Under the same limits and in the same turn as `previewWorkbook`. */
+export function workbookTable(bytes: Buffer, name: string, signal?: AbortSignal): Promise<{ text: string; truncated: boolean }> {
+	return workbookTurnFor(bytes, signal, async (held, contentHash, job) => {
+		const { words } = await workbookAnswer(held, contentHash, { name, table: SHELF_PARSE_MAX_EXTRACT_CHARS }, job);
+		if (typeof words?.text !== "string") throw new PersistentRoomShelfError("parse_failed", "The workbook could not be read.");
+		return { text: words.text, truncated: words.truncated === true };
+	});
+}
+
+/** A sheet's rows as a preview shows them: each cell that shows something, by its address. */
+export interface SheetRows {
+	sheet: string;
+	rows: Array<Array<[address: string, text: string]>>;
+}
+
+/** Every row of a workbook, but for sheets it keeps hidden; null where that is more than a million letters. Under the same limits and in the same turn as `previewWorkbook`. */
+export function workbookRows(bytes: Buffer, name: string, signal?: AbortSignal): Promise<SheetRows[] | null> {
+	return workbookTurnFor(bytes, signal, async (held, contentHash, job) => (await workbookAnswer(held, contentHash, { name, rows: true }, job)).rows ?? null);
+}
+
+type WorkbookJob = Pick<ShelfWorkerInput, "signal" | "started">;
+
+function workbookTurnFor<T>(bytes: Buffer, signal: AbortSignal | undefined, work: (bytes: Buffer, contentHash: string, job: WorkbookJob) => Promise<T>): Promise<T> {
 	if (workbookReadsWaiting >= WORKBOOK_READS_WAITING_MAX) return Promise.reject(new PersistentRoomShelfError("busy", "Too many spreadsheets are being read right now. Try again in a minute."));
 	const contentHash = crypto.createHash("sha256").update(bytes).digest("hex");
 	let held: Buffer | null = bytes;
@@ -484,8 +595,8 @@ export function previewWorkbook(bytes: Buffer, name: string, options: WorkbookPr
 			running = true;
 			doneWaiting();
 			try {
-				const preview = await previewWorkbookNow(held, contentHash, name, options, { signal, started: (child) => { gone = once(child, "exit"); } });
-				answer(() => resolve(preview));
+				const found = await work(held, contentHash, { signal, started: (child) => { gone = once(child, "exit"); } });
+				answer(() => resolve(found));
 			} catch (error) {
 				answer(() => reject(error));
 			}
@@ -496,13 +607,12 @@ export function previewWorkbook(bytes: Buffer, name: string, options: WorkbookPr
 
 const workbookStopped = () => new PersistentRoomShelfError("aborted", "Stopped before the workbook was read.");
 
-async function previewWorkbookNow(bytes: Buffer, contentHash: string, name: string, options: WorkbookPreviewOptions, job: Pick<ShelfWorkerInput, "signal" | "started">): Promise<WorkbookPreview> {
+async function workbookAnswer(bytes: Buffer, contentHash: string, request: { name: string; preview?: WorkbookPreviewOptions; results?: true; words?: number; rows?: true; table?: number }, job: WorkbookJob): Promise<ShelfWorkerMessage> {
 	// Looked at once its turn came: the same bytes may have been refused while it waited.
 	const refused = workbookRefusals.get(contentHash);
 	if (refused) throw unreadableError(refused);
-	let message: ShelfWorkerMessage;
 	try {
-		message = await runShelfWorker({ kind: "workbook", name, preview: options, zip: SHELF_ZIP_CAPS }, SHELF_PARSE_TIMEOUT_MS, { bytes, tooLargePastHeap: true, ...job });
+		return await runShelfWorker({ kind: "workbook", ...request, zip: SHELF_ZIP_CAPS }, SHELF_PARSE_TIMEOUT_MS, { bytes, tooLargePastHeap: true, ...job });
 	} catch (error) {
 		const unreadable = shelfUnreadableOf(error);
 		if (unreadable) {
@@ -511,9 +621,6 @@ async function previewWorkbookNow(bytes: Buffer, contentHash: string, name: stri
 		}
 		throw error;
 	}
-	if (message.previewRefused) throw new SpreadsheetPreviewError(message.previewRefused.code, message.previewRefused.message);
-	if (typeof message.preview?.text !== "string") throw new PersistentRoomShelfError("parse_failed", "The workbook could not be previewed.");
-	return message.preview;
 }
 
 export interface ShelfFileText {
@@ -528,17 +635,19 @@ export interface ShelfFileText {
 
 const tooLarge = () => new PersistentRoomShelfError("file_too_large", SHELF_UNREADABLE_LINE.too_large);
 const damaged = () => new PersistentRoomShelfError("file_damaged", SHELF_UNREADABLE_LINE.damaged);
-const unreadableError = (reason: ReadUnreadable) => (reason === "too_large" ? tooLarge() : damaged());
+/** What the room is told: the person types the password in the open file, and it must not come to the AI by way of the chat. */
+const locked = () => new PersistentRoomShelfError("file_locked", "This PDF has a password. The person opens the file in this room and types it there; then the room can read it. Never ask for the password in the chat.");
+const unreadableError = (reason: ReadUnreadable) => (reason === "too_large" ? tooLarge() : reason === "locked" ? locked() : damaged());
 
 /** Why a read found the room can't read a file, kept with the file until its bytes change; null for any other failure. */
 export function shelfUnreadableOf(error: unknown): ReadUnreadable | null {
 	if (!(error instanceof PersistentRoomShelfError)) return null;
-	return error.code === "file_too_large" ? "too_large" : error.code === "file_damaged" ? "damaged" : null;
+	return error.code === "file_too_large" ? "too_large" : error.code === "file_damaged" ? "damaged" : error.code === "file_locked" ? "locked" : null;
 }
 
 /**
  * Keeps what a read found in the reading cache: the text, or that the file is
- * too large to read or damaged. Kept only while
+ * too large to read, damaged or locked. Kept only while
  * the file is the one that was read: the document, or its whole room, may be
  * gone by now, and another of its name in its place. The cache is an
  * optimization; a failed write never fails the read.
@@ -599,8 +708,19 @@ export async function readShelfFileText(roomIdRaw: string, rawName: string, opti
 	const contentHash = crypto.createHash("sha256").update(bytes).digest("hex");
 	const paths = readingCachePaths(String(roomIdRaw), resolved.name, options);
 	const cachedMeta = readCachedMeta(paths.metaPath);
-	const cached = cachedMeta && cachedMeta.name === resolved.name && cachedMeta.contentHash === contentHash && cachedMeta.kind === sniff.kind && (sniff.kind === "pdf" || cachedMeta.reader === OFFICE_READER_VERSION) ? cachedMeta : null;
-	if (cached?.unreadable) throw unreadableError(cached.unreadable);
+	const cached = cachedMeta && cachedMeta.name === resolved.name && cachedMeta.contentHash === contentHash && cachedMeta.kind === sniff.kind && cachedMeta.reader === OFFICE_READER_VERSION ? cachedMeta : null;
+	/** Null unless the person typed this file's password: kept by the room whose file it is, for its private conversations too. */
+	const openedPdf = (): ShelfFileText | null => {
+		const opened = unlockedPdf(persistentRoomReadingCacheDirPath(String(roomIdRaw), options), contentHash);
+		if (!opened) return null;
+		if (shelfPdfExtractionIsBlank("pdf", opened.text)) throw new PersistentRoomShelfError("no_text_layer", NOTE_PDF_NO_TEXT_LAYER);
+		return { name: resolved.name, kind: "pdf", ...opened, slides: null };
+	};
+	if (cached?.unreadable) {
+		const opened = cached.unreadable === "locked" ? openedPdf() : null;
+		if (opened) return opened;
+		throw unreadableError(cached.unreadable);
+	}
 	const kept = (found: { pages: number | null; truncated: boolean; slides?: number; unreadable?: ReadUnreadable }, text: string | null) => keepReading(resolved, paths, { contentHash, kind: sniff.kind, ...found }, text);
 
 	if (cached) {
@@ -624,6 +744,8 @@ export async function readShelfFileText(roomIdRaw: string, rawName: string, opti
 	} catch (error) {
 		const unreadable = shelfUnreadableOf(error);
 		if (unreadable) kept({ pages: null, truncated: false, unreadable }, null);
+		const opened = unreadable === "locked" ? openedPdf() : null;
+		if (opened) return opened;
 		throw error;
 	}
 	// A workbook's preview names the file, so its text is not kept: a rename would show the old name.
@@ -634,10 +756,24 @@ export async function readShelfFileText(roomIdRaw: string, rawName: string, opti
 	return { name: resolved.name, kind: sniff.kind, text: parsed.text, pages: parsed.pages, truncated: parsed.truncated, slides: parsed.slides };
 }
 
+/** One shelf file's whole text for a search: as `readShelfFileText` gives it, and of a workbook every sheet. */
+export async function shelfFileWords(roomId: string, rawName: string, options: PersistentRoomShelfStorageOptions = {}, signal?: AbortSignal): Promise<{ name: string; text: string; truncated: boolean }> {
+	const resolved = resolveShelfFilePath(roomId, rawName, options);
+	if (sniffShelfFile(resolved.absolutePath, resolved.name).kind !== "xlsx") return readShelfFileText(roomId, rawName, options, signal);
+	if (resolved.stat.size > MAX_SPREADSHEET_BYTES) throw tooLarge();
+	let bytes: Buffer;
+	try {
+		bytes = fs.readFileSync(resolved.absolutePath);
+	} catch {
+		throw new PersistentRoomShelfError("not_readable", "File cannot be read in this room's Files.");
+	}
+	return { name: resolved.name, ...(await workbookWords(bytes, resolved.name, signal)) };
+}
+
 /** A workbook's preview as the chat files read it, under the file's name: the window asked for, or its first sheet's opening rows. */
 async function shelfWorkbookText(bytes: Buffer, name: string, window: WorkbookPreviewOptions, signal: AbortSignal | undefined): Promise<Awaited<ReturnType<typeof runShelfParseWorker>>> {
 	try {
-		return { text: (await previewWorkbook(bytes, name, window, signal)).text, pages: null, truncated: false, slides: null };
+		return { text: (await previewWorkbook(bytes, name, window, signal)).text, pages: null, truncated: false, slides: null, headings: [] };
 	} catch (error) {
 		if (error instanceof SpreadsheetPreviewError) throw new PersistentRoomShelfError("parse_failed", error.message);
 		throw error;
@@ -688,6 +824,21 @@ export async function readShelfImageForVision(roomIdRaw: string, rawName: string
 	};
 }
 
+/** A picture sent to be changed keeps this much detail: what comes back is no larger. */
+const PICTURE_TO_SEND_MAX_DIMENSION = 2048;
+
+/** What the worker says of a picture it doesn't open, for its size alone (shelf-parse-worker.mjs, assertDecodableImageBudget). */
+export const PICTURE_TOO_MANY_PIXELS = /megapixel budget/;
+
+/** A picture's bytes drawn anew, upright and without what a camera writes beside them (where it was taken), to go to a company that changes pictures. */
+export async function pictureDrawnAnew(bytes: Buffer, name: string): Promise<{ bytes: Buffer; mimeType: "image/png" | "image/jpeg"; width: number; height: number }> {
+	const sniff = sniffShelfFileBuffer(bytes.subarray(0, 8192), name);
+	if (sniff.kind !== "image" || !sniff.imageMimeType) throw new PersistentRoomShelfError("not_image", "This file is not an image.");
+	const { image } = await runShelfWorker({ kind: "picture-to-send", picture: { maxDimension: PICTURE_TO_SEND_MAX_DIMENSION, photo: sniff.imageMimeType === "image/jpeg" } }, SHELF_VISION_TIMEOUT_MS, { bytes });
+	if (!image?.imageBase64) throw new PersistentRoomShelfError("parse_failed", "The image could not be prepared.");
+	return { bytes: Buffer.from(image.imageBase64, "base64"), mimeType: image.mimeType === "image/jpeg" ? "image/jpeg" : "image/png", width: image.width, height: image.height };
+}
+
 export interface ShelfPdfRasterForVision {
 	name: string;
 	pages: Array<{ page: number; mimeType: string; dataBase64: string }>;
@@ -710,30 +861,40 @@ export async function rasterizeShelfPdfForVision(roomIdRaw: string, rawName: str
 	const sniff = sniffShelfFile(resolved.absolutePath, resolved.name);
 	if (sniff.kind !== "pdf") throw new PersistentRoomShelfError("not_pdf", "This file is not a PDF.");
 	const start = Number.isFinite(firstPage) && firstPage >= 1 ? Math.floor(firstPage) : 1;
+	let found: Awaited<ReturnType<typeof rasterizePdfPages>>;
+	try {
+		found = await rasterizePdfPages(resolved.absolutePath, start);
+	} catch (error) {
+		if (shelfUnreadableOf(error) !== "locked") throw error;
+		const cacheDir = persistentRoomReadingCacheDirPath(String(roomIdRaw), options);
+		const hash = crypto.createHash("sha256").update(fs.readFileSync(resolved.absolutePath)).digest("hex");
+		const pages = unlockedPages(cacheDir, hash, start, SHELF_RASTER_PAGES_PER_READ);
+		if (pages.length === 0) throw start === 1 ? error : new PersistentRoomShelfError("invalid_offset", "Only the first pages of a scan with a password can be read.");
+		found = { pages, totalPages: unlockedPageCount(cacheDir, hash) ?? pages.length };
+	}
+	return { name: resolved.name, ...found, firstPage: found.pages[0]!.page, lastPage: found.pages[found.pages.length - 1]!.page };
+}
+
+/** A window of a PDF's pages as pictures, from `firstPage` on. */
+export async function rasterizePdfPages(absolutePath: string, firstPage: number, password?: string): Promise<Pick<ShelfPdfRasterForVision, "pages" | "totalPages">> {
 	const message = await runShelfWorker({
-		absolutePath: resolved.absolutePath,
+		absolutePath,
 		kind: "pdf-raster",
-		raster: { firstPage: start, pageCount: SHELF_RASTER_PAGES_PER_READ, targetWidth: SHELF_RASTER_TARGET_WIDTH, maxPixels: SHELF_RASTER_MAX_PIXELS },
-	}, SHELF_VISION_TIMEOUT_MS);
+		raster: { firstPage, pageCount: SHELF_RASTER_PAGES_PER_READ, targetWidth: SHELF_RASTER_TARGET_WIDTH, maxPixels: SHELF_RASTER_MAX_PIXELS },
+	}, SHELF_VISION_TIMEOUT_MS, { password });
 	const raster = message.raster;
 	if (!raster || !Array.isArray(raster.pages) || raster.pages.length === 0) throw new PersistentRoomShelfError("parse_failed", "The document's pages could not be rendered for visual reading.");
 	const pages = raster.pages
 		.filter((page) => typeof page?.imageBase64 === "string" && page.imageBase64 && typeof page?.page === "number")
 		.map((page) => ({ page: page.page, mimeType: String(page.mimeType || "image/jpeg"), dataBase64: page.imageBase64 }));
 	if (pages.length === 0) throw new PersistentRoomShelfError("parse_failed", "The document's pages could not be rendered for visual reading.");
-	return {
-		name: resolved.name,
-		pages,
-		totalPages: raster.totalPages,
-		firstPage: pages[0]!.page,
-		lastPage: pages[pages.length - 1]!.page,
-	};
+	return { pages, totalPages: raster.totalPages };
 }
 
-/** The Office kinds the side panel draws, by their extension; null for any other file. */
+/** The Office kinds the side panel draws, by their extension; null for any other file. A PowerPoint template is drawn as a deck. */
 export function shelfOfficeKind(name: string): "docx" | "xlsx" | "pptx" | null {
 	const extension = path.posix.extname(name).toLowerCase().slice(1);
-	return extension === "docx" || extension === "xlsx" || extension === "pptx" ? extension : null;
+	return extension === "docx" || extension === "xlsx" || extension === "pptx" ? extension : extension === "potx" ? "pptx" : null;
 }
 
 const officeCap = (kind: "docx" | "xlsx" | "pptx") => (kind === "xlsx" ? MAX_SPREADSHEET_BYTES : SHELF_READ_MAX_FILE_BYTES);

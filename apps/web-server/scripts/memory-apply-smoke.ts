@@ -19,7 +19,7 @@
 //
 // Offline: a local stand-in model on 127.0.0.1, no provider.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -27,7 +27,8 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { OLD_NOTES_TASK, SUMMARIES_TASK } from "./smoke-learn-model.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -777,12 +778,9 @@ await row("on a shared server only the pages of people who may use the room hear
 	const output: string[] = [];
 	const pages: Page[] = [];
 	try {
-		server = spawn("npx", ["tsx", "--import", teamEntry, "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: path.resolve(scriptDir, ".."),
+		server = startSmokeServer({
 			env: smokeHomeEnv(sharedHome, { PORT: String(sharedPort), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: path.join(sharedHome, ".exxperts", "agent"), EXXETA_PERSISTENT_AGENTS_ROOT: sharedRoot, TEAM_ROOM_LINE: "1" }) as NodeJS.ProcessEnv,
-		});
+		}, { imports: [teamEntry] });
 		server.stdout.on("data", (chunk) => output.push(String(chunk)));
 		server.stderr.on("data", (chunk) => output.push(String(chunk)));
 		await waitForServer(server, sharedBase, 30_000);

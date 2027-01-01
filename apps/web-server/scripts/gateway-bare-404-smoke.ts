@@ -79,6 +79,11 @@ try {
 	check(codes.errorStatus === 404, `the runtime keeps the 404, got ${JSON.stringify({ words, codes })}`);
 	check(turn404("gw-gone") === "gateway-not-found", `a gateway's bare 404 is its own cause, got ${turn404("gw-gone")}`);
 	check(turn404("openai") === "not-offered", `a built-in provider's bare 404 still reads no longer offered, got ${turn404("openai")}`);
+	// LiteLLM says it with a 400: the same cause, at a gateway only, and no other 400 is it.
+	const turn400 = (provider: string, said: string) => causes.turnFailureOf(`400 ${said}`, false, provider, false, { errorStatus: 400 });
+	const notThere = "/chat/completions: Invalid model name passed in model=acme-model. Call `/v1/models` to view available models for your key.";
+	check(turn400("gw-gone", notThere) === "gateway-not-found", `a gateway without the model that says so with a 400, got ${turn400("gw-gone", notThere)}`);
+	check(turn400("openai", notThere) !== "gateway-not-found" && turn400("gw-gone", "Invalid request") !== "gateway-not-found", "another provider's 400, or another reason, is not that");
 	check(causes.providerFailureLogFields(causes.failedMessageError(words, codes), "gw-gone")?.cause === "unreachable:gateway-not-found", "the log line reads a gateway's bare 404 the same way");
 
 	// One look at each gateway's list.

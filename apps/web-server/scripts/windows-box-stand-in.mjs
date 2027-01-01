@@ -286,7 +286,7 @@ class StandInProcess {
 			try {
 				ok = await this.statement(args, out, err);
 			} catch (error) {
-				err(`${error instanceof Denied ? error.message : `stand-in: ${error.message}`}\n`);
+				if (flag(args, "-ErrorAction")?.toLowerCase() !== "silentlycontinue") err(`${error instanceof Denied ? error.message : `stand-in: ${error.message}`}\n`);
 				ok = false;
 			}
 		}

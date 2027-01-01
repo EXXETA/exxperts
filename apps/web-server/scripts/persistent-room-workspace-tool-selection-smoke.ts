@@ -210,14 +210,6 @@ try {
 	assert(persistentRoomBlockedToolLeaks(toolPolicy, ["memory_write", "kb_search", "bash"]).join(",") === "memory_write,kb_search,bash", "every other memory, kb and shell tool is still read as a leak");
 	assert(persistentRoomBlockedToolLeaks(toolPolicy, ["web_search", "read_file", "ls"]).length === 0, "an allowed tool is never a leak");
 
-	// The floor under specialists is independent of this policy: a template that
-	// asked for the archive read is refused outright.
-	const { assertSpecialistTemplateTools, listSpecialistTemplates } = await import("../src/specialist-templates.js");
-	for (const template of listSpecialistTemplates()) {
-		assert(!template.toolNames.some((toolName: string) => (PERSISTENT_ROOM_MEMORY_TOOL_NAMES as readonly string[]).includes(toolName)), `specialist template ${template.id} must not grant a memory tool`);
-	}
-	expectReject(() => assertSpecialistTemplateTools({ ...listSpecialistTemplates()[0], toolNames: ["memory_recall"] }), "a specialist template granting memory_recall");
-
 	const localFilesPolicy = createPersistentRoomCapabilityPolicy({
 		...baseInput,
 		conversationId: "local_files_standard_tools",

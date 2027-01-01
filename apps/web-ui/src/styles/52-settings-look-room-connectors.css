@@ -1,7 +1,6 @@
-/* The settings windows' new look: a room's Connectors -------------------------
-   Loaded after the look's other page files, and built while the switch is off
-   as they are: every rule starts with .settings-dialog.settings-look-next, so
-   with the switch off nothing here applies. This page's rows share
+/* The settings windows' look: a room's Connectors -------------------------
+   Loaded after the look's other page files, and every rule starts as in
+   44-settings-look.css. This page's rows share
    .room-skills-row and its parts with a room's Skills, and the tile and the dot
    with Settings, Connectors, so every rule names this page's own holder,
    .room-connectors-section. The group titles, the rows with a switch, the
@@ -34,26 +33,49 @@
 	margin: 0;
 }
 
-/* A row: tile 32 | 12 | name over its second line | 12 | the switch, or the
-   button in its place, at the card's right padding and centred on the row.
-   64 tall with a second line, 48 with none. */
+/* A row, 48 tall as the apps to add under it: tile 28 | 12 | name over its line | 12 | the switch, or the button in
+   its place. All of it up to the switch opens the connector's page. */
 .settings-dialog.settings-look-next .room-connectors-section .room-skills-row {
 	display: grid;
-	grid-template-columns: 32px minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
 	column-gap: 12px;
 	box-sizing: border-box;
+	min-height: 48px;
+	padding: 0;
 	border-right: 0;
 	border-bottom: 0;
 	border-left: 0;
 	border-radius: 0;
 }
-.settings-dialog.settings-look-next .room-connectors-section .room-skills-row:has(.room-connector-line) {
-	padding: 12px 0;
+.settings-dialog.settings-look-next .room-connectors-section .room-connector-open {
+	display: grid;
+	grid-template-columns: 28px minmax(0, 1fr);
+	align-items: center;
+	column-gap: 12px;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 48px;
+	padding: 4px 0;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
 }
-/* The line between two rows counts toward the lower one's height. */
-.settings-dialog.settings-look-next .room-connectors-section .room-skills-row:has(.room-connector-line) + .room-skills-row:has(.room-connector-line) {
-	padding-top: 11px;
+.settings-dialog.settings-look-next .room-connectors-section button.room-connector-open {
+	cursor: pointer;
+}
+@media (hover: hover) {
+	.settings-dialog.settings-look-next .room-connectors-section button.room-connector-open:hover .room-skills-name {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+}
+.settings-dialog.settings-look-next .room-connectors-section button.room-connector-open:focus-visible {
+	outline: 2px solid var(--exx-focus);
+	outline-offset: -2px;
 }
 .settings-dialog.settings-look-next .room-connectors-section .room-skills-row-main {
 	display: grid;
@@ -63,7 +85,7 @@
 .settings-dialog.settings-look-next .room-connectors-section .room-skills-name {
 	overflow: hidden;
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 	text-overflow: ellipsis;
@@ -83,20 +105,20 @@
 	margin: 0;
 }
 
-/* The tile: 32, radius 8; a service's mark at 20, else two initials 12/16 at 700 in soft text. */
+/* The tile: 28, radius 8; a service's mark at 18, else two initials 12/16 at 700 in soft text. */
 .settings-dialog.settings-look-next .room-connectors-section .connector-avatar {
-	width: 32px;
-	height: 32px;
+	width: 28px;
+	height: 28px;
 	border-radius: 8px;
 	background: var(--look-room-connectors-tile);
 	color: var(--fg-soft);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 16px;
 	font-weight: 700;
 }
 .settings-dialog.settings-look-next .room-connectors-section .connector-avatar > svg {
-	width: 20px;
-	height: 20px;
+	width: 18px;
+	height: 18px;
 	color: var(--fg);
 }
 
@@ -110,7 +132,7 @@
 	align-items: center;
 	min-width: 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	white-space: nowrap;
 }
@@ -122,30 +144,6 @@
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-.settings-dialog.settings-look-next .room-connectors-section .room-connector-open {
-	position: relative;
-	flex: none;
-	margin-left: 8px;
-	color: var(--fg);
-	font-size: 13px;
-	line-height: 18px;
-	font-weight: 500;
-	text-decoration: none;
-	border-radius: 4px;
-}
-@media (hover: hover) {
-	.settings-dialog.settings-look-next .room-connectors-section .room-connector-open:hover {
-		text-decoration: underline;
-	}
-}
-.settings-dialog.settings-look-next .room-connectors-section .room-connector-open:active {
-	opacity: 0.7;
-}
-.settings-dialog.settings-look-next .room-connectors-section .room-connector-open:focus-visible {
-	text-decoration: underline;
-	outline: 2px solid var(--exx-focus);
-	outline-offset: 2px;
 }
 /* A name rooms can't take and a connector removed: its reason wraps, the dot on its first line, and the row grows. */
 .settings-dialog.settings-look-next .room-connectors-section .room-skills-row.is-wrapping .room-connector-line {
@@ -212,14 +210,14 @@
 }
 .settings-dialog.settings-look-next .room-connectors-section .room-connector-tool {
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 }
 .settings-dialog.settings-look-next .room-connectors-section .room-connector-of {
 	flex: 1 1 120px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
@@ -239,7 +237,7 @@
 	border-radius: 12px;
 	background: var(--look-room-connectors-tile);
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	/* Brought into view below the page's sticky 56 px header, 12 under it. */
 	scroll-margin-top: 68px;
@@ -269,42 +267,12 @@
 	border-radius: 0;
 	background: none;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
-/* Phone: the name with its control at its right, the second line under it,
-   the tile centred on the row. "Open connectors" takes a line of its own
-   under the words, on their edge, 44 to the finger. */
+/* Phone: the same row, its second line on as many lines as it needs. */
 @media (max-width: 760px) {
-	.settings-dialog.settings-look-next .room-connectors-section .room-skills-row {
-		grid-template-rows: auto auto;
-		row-gap: 2px;
-	}
-	.settings-dialog.settings-look-next .room-connectors-section .room-skills-row > .connector-avatar {
-		grid-row: 1 / span 2;
-	}
-	.settings-dialog.settings-look-next .room-connectors-section .room-skills-row-main {
-		display: contents;
-	}
-	.settings-dialog.settings-look-next .room-connectors-section .room-skills-name {
-		grid-column: 2;
-		grid-row: 1;
-	}
-	/* Line 2 runs under the control, to the card's right padding: a phone has no tip for what a cut would hide. */
-	.settings-dialog.settings-look-next .room-connectors-section .room-connector-line {
-		grid-column: 2 / -1;
-		grid-row: 2;
-	}
-	.settings-dialog.settings-look-next .room-connectors-section .room-skills-row:not(:has(.room-connector-line)) .room-skills-row-actions {
-		grid-row: 1;
-	}
-	/* Centred on the name's line: the switch's 32 and a button's 44 overhang it. */
-	.settings-dialog.settings-look-next .room-connectors-section .room-skills-row:has(.room-connector-line) .room-skills-row-actions {
-		grid-column: 3;
-		grid-row: 1;
-		margin: -12px 0;
-	}
 	/* A phone shows no tip: a broken connector's words wrap, the dot on their first line. */
 	.settings-dialog.settings-look-next .room-connectors-section .room-connector-line.is-broken {
 		align-items: start;
@@ -313,32 +281,9 @@
 	.settings-dialog.settings-look-next .room-connectors-section .room-connector-line.is-broken .connector-dot {
 		height: 18px;
 	}
-	/* A row's Remove keeps the button family's 44 on a phone: it sits in the row's padding, clear of the row's line, and line 2 starts under it. */
-	.settings-dialog.settings-look-next .room-connectors-section .room-skills-row:has(.room-skills-row-actions > .rs-btn) .room-skills-row-actions {
-		margin: 0;
-	}
-	.settings-dialog.settings-look-next .room-connectors-section .room-connector-line:has(.room-connector-open) {
-		display: grid;
-		grid-template-columns: 18px minmax(0, 1fr);
-	}
-	.settings-dialog.settings-look-next .room-connectors-section .room-connector-open {
-		grid-column: 2;
-		justify-self: start;
-		margin: 4px 0 0;
-	}
-	.settings-dialog.settings-look-next .room-connectors-section .room-connector-open::after {
-		content: "";
-		position: absolute;
-		inset: -13px -8px;
-	}
 }
 
 :root:root .settings-dialog.settings-look-next {
-	& .room-connectors-section .room-skills-row { min-height: 60px; }
-	& .room-connectors-section .room-connector-answer { min-height: 64px; padding-block: 10px; }
-}
-@media (max-width: 760px) {
-	:root:root .settings-dialog.settings-look-next {
-		& .room-connectors-section .room-skills-row:has(> .room-skills-row-main > :only-child) { row-gap: 0; & > .room-skills-row-main > .room-skills-name, & > .room-skills-row-actions { grid-row: 1 / span 2; align-self: center; } }
-	}
+	& .room-connectors-section .room-skills-row { min-height: 48px; }
+	& .room-connectors-section .room-connector-answer { min-height: 48px; padding-block: 6px; }
 }

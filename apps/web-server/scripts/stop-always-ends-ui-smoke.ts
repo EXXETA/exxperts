@@ -34,9 +34,12 @@ const STOPPED_WORDS = "You stopped this answer.";
 const FAST = FAST_ANSWER_CHUNKS.join("");
 const WIDTHS = [{ name: "Desktop", viewport: { width: 1280, height: 900 } }, { name: "Phone", viewport: { width: 390, height: 844 } }];
 
+/** Looked for in the room itself: its line in the sidebar repeats the answer's first words. */
+const inRoom = (page: Page) => page.getByRole("main");
+
 /** The stopped answer as the conversation shows it: its line once, its words once, and no other word on why. */
 async function readsStopped(page: Page, label: string): Promise<void> {
-	const said = async (text: string) => page.getByText(text, { exact: false }).filter({ visible: true }).count();
+	const said = async (text: string) => inRoom(page).getByText(text, { exact: false }).filter({ visible: true }).count();
 	await waitUntil(async () => (await said(STOPPED_WORDS)) === 1, `${label}: the line says once that it was stopped`);
 	assert((await said("Words before the stop.")) === 1, `${label}: the words on screen are there once`);
 	const text = await page.locator("body").innerText();
@@ -45,7 +48,7 @@ async function readsStopped(page: Page, label: string): Promise<void> {
 
 async function send(page: Page, text: string): Promise<void> {
 	await page.locator("textarea").first().fill(text);
-	await page.locator('.send-btn:enabled[title="Send"]').first().click();
+	await page.locator(':is(.send-btn[title="Send"], .send-btn[title^="Send,"], .voice-talk-btn):enabled').first().click();
 }
 
 async function enter(page: Page, name: string): Promise<void> {
@@ -55,7 +58,7 @@ async function enter(page: Page, name: string): Promise<void> {
 	await card.getByRole("link").waitFor({ timeout: 15_000 });
 	if (await dismiss.count()) await dismiss.click();
 	await card.getByRole("link").click();
-	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 }
 
 const preload = new URL(`file://${path.join(scriptDir, "smoke-ignores-stop-preload.mjs")}`).href;
@@ -71,22 +74,27 @@ try {
 		await enter(page, `Stop ${name} Room`);
 
 		await send(page, `Never stop. ${DEAF_MARKER}:ui${name}`);
-		await page.getByText("Words before the stop.").first().waitFor({ timeout: 15_000 });
+		await inRoom(page).getByText("Words before the stop.").first().waitFor({ timeout: 15_000 });
 		await page.locator(".stop-btn").first().click();
 		await waitUntil(async () => (await getStatus(roomId)).activeThread?.cancelling === true, `${name}: the Stop is taken`);
 		await waitUntil(async () => (await getStatus(roomId)).activeThread?.inFlight !== true, `${name}: the room is idle`);
 		assert(!gatewayRequests.find((row) => row.played === `${DEAF_MARKER}:ui${name}`)!.finished, `${name}: the model call still hangs`);
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+		// The call button comes where Stop stood: a second press meant for Stop starts no call, one a moment later does.
+		const call = page.locator(".voice-talk-btn");
+		await call.waitFor({ timeout: 15_000 });
+		await call.evaluate((button: HTMLElement) => button.click());
+		await page.waitForTimeout(1100);
+		assert(await call.isVisible(), `${name}: a second press where Stop stood starts no call`);
 		await readsStopped(page, name);
 		console.log(`ok 1 ${name}: the stopped answer reads as stopped, and Send is back`);
 
 		await send(page, "And now?");
-		await page.getByText(FAST).first().waitFor({ timeout: 20_000 });
+		await inRoom(page).getByText(FAST).first().waitFor({ timeout: 20_000 });
 		await waitUntil(async () => (await getStatus(roomId)).activeThread?.inFlight !== true, `${name}: the next answer settled`);
 		await readsStopped(page, `${name}, after the next answer`);
 		await page.reload();
 		await enter(page, `Stop ${name} Room`);
-		await page.getByText(FAST).first().waitFor({ timeout: 15_000 });
+		await inRoom(page).getByText(FAST).first().waitFor({ timeout: 15_000 });
 		await readsStopped(page, `${name}, after a reload`);
 		console.log(`ok 2 ${name}: the next message is answered, and a reload reads the same`);
 
@@ -95,30 +103,30 @@ try {
 		const queuedId = await createRoom(`Queued ${name} Room`);
 		const queuedContext = await browser.newContext({ viewport });
 		const queued = await queuedContext.newPage();
-		const shown = (text: string) => queued.getByText(text, { exact: true }).filter({ visible: true }).count();
+		const shown = (text: string) => inRoom(queued).getByText(text, { exact: true }).filter({ visible: true }).count();
 		const box = queued.locator("textarea").first();
 		const boxSays = (placeholder: string) => queued.waitForFunction((words) => document.querySelector("textarea")?.placeholder === words, placeholder, { polling: 20, timeout: 15_000 });
 		await queued.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await enter(queued, `Queued ${name} Room`);
 		await send(queued, `Never stop. ${DEAF_MARKER}:queued${name}`);
-		await queued.getByText("Words before the stop.").first().waitFor({ timeout: 15_000 });
+		await inRoom(queued).getByText("Words before the stop.").first().waitFor({ timeout: 15_000 });
 		await queued.locator(".stop-btn").first().click();
 		await boxSays("Stopping current response…");
 		await send(queued, "Sent while stopping");
-		await boxSays("Waiting for the connection…");
+		await queued.locator('button[title="Waiting for the connection"]').first().waitFor({ timeout: 15_000 });
 		await box.fill("Typed while it reconnects");
 		const heard = gatewayRequests.length;
-		await queued.locator('.send-btn:enabled[title="Send"]').first().waitFor({ timeout: 15_000 });
-		// The room's own word that it caught up: everything it opens with is on screen by now.
-		await queued.getByText("Connected again.").first().waitFor({ timeout: 15_000 });
+		await queued.locator(':is(.send-btn[title="Send"], .send-btn[title^="Send,"], .voice-talk-btn):enabled').first().waitFor({ timeout: 15_000 });
+		// Everything the room opens with is on screen by then.
+		await queued.waitForTimeout(1_000);
 		assert((await shown("Sent while stopping")) === 1 && gatewayRequests.length === heard, `${name}: the message sent while stopping waits above the box, once, and went nowhere, got ${await shown("Sent while stopping")} on screen and ${gatewayRequests.length - heard} calls`);
 		assert((await box.inputValue()) === "Typed while it reconnects", `${name}: the words typed while it reconnected are still in the box, got ${await box.inputValue()}`);
 		await queued.getByRole("button", { name: "Send now" }).first().click();
 		await waitUntil(async () => gatewayRequests.length === heard + 1 && (await getStatus(queuedId)).activeThread?.inFlight !== true, `${name}: the message sent while stopping is answered`);
-		await queued.locator('.send-btn:enabled[title="Send"]').first().click();
+		await queued.locator(':is(.send-btn[title="Send"], .send-btn[title^="Send,"], .voice-talk-btn):enabled').first().click();
 		await waitUntil(async () => gatewayRequests.length === heard + 2 && (await getStatus(queuedId)).activeThread?.inFlight !== true, `${name}: the typed words are answered`);
 		await enter(queued, `Queued ${name} Room`);
-		await queued.getByText("Typed while it reconnects", { exact: true }).first().waitFor({ timeout: 15_000 });
+		await inRoom(queued).getByText("Typed while it reconnects", { exact: true }).first().waitFor({ timeout: 15_000 });
 		assert((await shown("Sent while stopping")) === 1 && (await shown("Typed while it reconnects")) === 1 && (await queued.getByRole("button", { name: "Send now" }).count()) === 0, `${name}: after a reload each is there once and nothing waits`);
 		assert(gatewayRequests.length === heard + 2, `${name}: each went out once, got ${gatewayRequests.length - heard} calls`);
 		console.log(`ok 4 ${name}: a message sent while stopping waits, and goes out once`);
@@ -128,7 +136,7 @@ try {
 		const reloadedId = await createRoom(`Reloaded ${name} Room`);
 		const reloadedContext = await browser.newContext({ viewport });
 		const reloaded = await reloadedContext.newPage();
-		const line = () => reloaded.getByText(STOP_CUT_ANSWER_SENTENCE.split(". ")[0]!, { exact: false }).filter({ visible: true }).count();
+		const line = () => inRoom(reloaded).getByText(STOP_CUT_ANSWER_SENTENCE.split(". ")[0]!, { exact: false }).filter({ visible: true }).count();
 		await reloaded.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await enter(reloaded, `Reloaded ${name} Room`);
 		await send(reloaded, `Never stop. ${DEAF_MARKER} QUIET_STREAM_MARKER:reloaded${name}`);
@@ -138,11 +146,13 @@ try {
 		await reloaded.reload();
 		await waitUntil(async () => (await getStatus(reloadedId)).activeThread?.inFlight !== true, `${name}: the room is idle`);
 		await reloaded.locator("textarea").first().fill("And after the reload?");
-		await reloaded.locator('.send-btn:enabled[title="Send"]').first().click({ timeout: 15_000 });
-		await reloaded.getByText(FAST).first().waitFor({ timeout: 20_000 });
+		await reloaded.locator(':is(.send-btn[title="Send"], .send-btn[title^="Send,"], .voice-talk-btn):enabled').first().click({ timeout: 15_000 });
+		await inRoom(reloaded).getByText(FAST).first().waitFor({ timeout: 20_000 });
 		await waitUntil(async () => (await getStatus(reloadedId)).activeThread?.inFlight !== true, `${name}: the reloaded page's answer settled`);
 		await enter(reloaded, `Reloaded ${name} Room`);
-		await reloaded.getByText(FAST).first().waitFor({ timeout: 15_000 });
+		await inRoom(reloaded).getByText(FAST).first().waitFor({ timeout: 15_000 });
+		// The pointer rests where it opened the room, and a message under it shows its buttons in the line's place.
+		await reloaded.mouse.move(1, 1);
 		assert((await line()) === 1, `${name}: the line the end left is there once, got ${await line()}`);
 		console.log(`ok 6 ${name}: a page reloaded while the room was stopping keeps the line the end left`);
 		await reloadedContext.close();

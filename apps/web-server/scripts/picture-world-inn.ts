@@ -1,0 +1,31 @@
+// The made-up website the room books on in the pictures (picture-world.ts): a small guesthouse with one room to book.
+// Drawn by hand, without a photo or a name that belongs to anybody; .example is a name no real site can have.
+import http from "node:http";
+
+export const INN = "casa-do-mirante.example";
+
+const view = `<svg viewBox="0 0 900 340" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f9b27c"/><stop offset=".55" stop-color="#fcd9ae"/><stop offset="1" stop-color="#fdeed8"/></linearGradient><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fb4c4"/><stop offset="1" stop-color="#4c8ba3"/></linearGradient></defs>
+<rect width="900" height="340" fill="url(#s)"/><circle cx="640" cy="120" r="42" fill="#fff4dc"/><rect y="176" width="900" height="60" fill="url(#w)"/><path d="M560 200h160M600 212h90M615 222h60" stroke="#fff4dc" stroke-width="3" opacity=".7"/>
+<path d="M0 180C120 150 210 172 330 158S560 176 900 150V182H0Z" fill="#b98f86" opacity=".55"/>
+${Array.from({ length: 22 }, (_, at) => { const x = at * 43 - 10, h = 58 + ((at * 37) % 46), y = 300 - h; const wall = ["#fff7ec", "#fbe3c8", "#f6cdb0", "#fdf0dd", "#e9b79a"][at % 5]; return `<path d="M${x} 340V${y + 14}L${x + 22} ${y - 4}L${x + 44} ${y + 14}V340Z" fill="${wall}"/><path d="M${x - 3} ${y + 16}L${x + 22} ${y - 6}L${x + 47} ${y + 16}L${x + 44} ${y + 20}L${x + 22} ${y + 1}L${x} ${y + 20}Z" fill="#c8623f"/><rect x="${x + 9}" y="${y + 28}" width="8" height="12" rx="1" fill="#5b7f8c"/><rect x="${x + 27}" y="${y + 28}" width="8" height="12" rx="1" fill="#5b7f8c"/>`; }).join("")}</svg>`;
+const bed = `<svg viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="320" height="200" fill="#f3e3cd"/><rect x="176" y="22" width="112" height="92" rx="56" fill="#f9b27c"/><path d="M176 84C200 70 240 92 288 76V114H176Z" fill="#4c8ba3"/><rect x="176" y="22" width="112" height="92" rx="4" fill="none" stroke="#fffaf1" stroke-width="7"/><path d="M232 22V114" stroke="#fffaf1" stroke-width="5"/><rect y="158" width="320" height="42" fill="#c99a6c"/><rect x="24" y="92" width="14" height="78" rx="4" fill="#8a5a3a"/><rect x="30" y="122" width="150" height="42" rx="8" fill="#fffaf1"/><rect x="40" y="110" width="46" height="22" rx="8" fill="#fff"/><rect x="92" y="122" width="88" height="42" rx="6" fill="#1f6f78"/></svg>`;
+
+const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>
+*{box-sizing:border-box}body{font:17px/1.5 Georgia,serif;margin:0;color:#3a2a22;background:#fffaf1}header{display:flex;align-items:center;justify-content:space-between;padding:18px 34px}header b{font-size:22px;letter-spacing:.01em}nav{display:flex;gap:22px;font-size:15px}a{color:#1f6f78}nav a{text-decoration:none;color:#3a2a22}
+.view{height:230px;overflow:hidden}.view svg{width:100%;height:100%;display:block}main{max-width:820px;margin:0 auto;padding:26px 34px 40px}h1{font-size:34px;line-height:1.2;margin:0 0 8px}p{margin:0 0 14px}
+.room{display:grid;grid-template-columns:240px 1fr;gap:22px;background:#fff;border:1px solid #ecdcc4;border-radius:14px;overflow:hidden;margin-top:18px}.room svg{width:100%;height:100%;display:block}.room div{padding:18px 20px 18px 0}.room h2{margin:0 0 4px;font-size:21px}
+.go,button{display:inline-block;font:600 16px system-ui;background:#1f6f78;color:#fff;border:0;border-radius:9px;padding:11px 20px;text-decoration:none;cursor:pointer}form{background:#fff;border:1px solid #ecdcc4;border-radius:14px;padding:22px;display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}
+label{font:14px system-ui;color:#6d584b;display:block}input{font:17px system-ui;width:100%;padding:10px 12px;border:1px solid #d9c6ab;border-radius:8px;margin-top:4px;color:#3a2a22;background:#fffdf9}.sum{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;border-top:1px solid #ecdcc4;padding-top:16px}.sum strong{font-size:21px}@media(max-width:560px){header{padding:14px 18px}nav{display:none}main{padding:18px}.view{height:150px}h1{font-size:27px}.room{grid-template-columns:1fr}.room svg{height:120px}.room div{padding:0 16px 16px}form{gap:10px;padding:16px}}
+</style></head><body><header><b>Casa do Mirante</b><nav><a href="/">Rooms</a><a href="/">Breakfast</a><a href="/">How to find us</a></nav></header>${body}</body></html>`;
+
+export function innSite(): http.Server {
+	return http.createServer((req, res) => {
+		const send = (html: string, status = 200) => void res.writeHead(status, { "content-type": "text/html; charset=utf-8" }).end(html);
+		const route = `${req.method} ${new URL(req.url ?? "/", "http://x").pathname}`;
+		req.resume();
+		if (route === "GET /") return send(page("Casa do Mirante, Lisbon", `<div class="view">${view}</div><main><h1>A quiet house above Alfama</h1><p>Six rooms on a side street in Graça. Breakfast on the terrace from eight.</p><section class="room">${bed}<div><h2>The room with a view</h2><p>A double bed, a balcony over the river, breakfast for two.<br><strong>€128 a night</strong></p><a class="go" href="/book">Choose the room with a view</a></div></section></main>`));
+		if (route === "GET /book") return send(page("Book your room", `<div class="view" style="height:110px">${view}</div><main><h1>The room with a view</h1><p>Free on your dates. You can cancel until a week before.</p><form method="post" action="/book"><label>Arrive<input name="arrive" autocomplete="off"></label><label>Leave<input name="leave" autocomplete="off"></label><label>Name<input name="name" autocomplete="off"></label><label>Guests<input name="guests" autocomplete="off"></label><div class="sum"><span>4 nights with breakfast, <strong>€512</strong><br><small>Pay when you arrive</small></span><button>Book now</button></div></form></main>`));
+		if (route === "POST /book") return send(page("Booked", `<div class="view">${view}</div><main><h1>See you in May, Robin</h1><p>The room with a view is yours from 8 to 12 May, for two, with breakfast. You pay €512 when you arrive.</p></main>`));
+		return send(page("Not found", "<main><h1>Not found</h1></main>"), 404);
+	});
+}

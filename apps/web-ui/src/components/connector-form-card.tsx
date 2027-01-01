@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { FORM_PICK_PROMPT, FORM_REQUIRED, type ConnectorFormField, type ConnectorFormValue } from "../../../web-server/src/connector-form-ask";
+import { FORM_PICK_PROMPT, FORM_REQUIRED, type ConnectorFormField, type ConnectorFormValue, isOneChoice } from "../../../web-server/src/connector-form-ask";
 import type { ChatItem } from "../types";
+import { said } from "../words";
 
 type ApprovalItem = Extract<ChatItem, { kind: "approval" }>;
 /** What the person has typed, ticked or picked so far, by field: on this page only, never saved and never sent but by Send. */
@@ -61,7 +62,7 @@ const INPUT_TYPES: Partial<Record<ConnectorFormField["kind"], string>> = { email
 const INPUT_MODES: Partial<Record<ConnectorFormField["kind"], "decimal" | "numeric" | "email" | "url">> = { number: "decimal", integer: "numeric", email: "email", url: "url" };
 
 /** One field's control, by its kind. Enter in a single-line field sends nothing: only Send does. */
-function FieldControl({ field, value, describedBy, onChange }: { field: ConnectorFormField; value: ConnectorFormValue | undefined; describedBy: string | undefined; onChange: (value: ConnectorFormValue | undefined) => void }) {
+function FieldControl({ field, open, value, describedBy, onChange }: { field: ConnectorFormField; /** Every answer in view, not in a list to unfold. */ open: boolean; value: ConnectorFormValue | undefined; describedBy: string | undefined; onChange: (value: ConnectorFormValue | undefined) => void }) {
 	const id = `form-field-${field.name}`;
 	if (field.kind === "yes-no") return null;
 	if (field.kind === "many") {
@@ -77,10 +78,22 @@ function FieldControl({ field, value, describedBy, onChange }: { field: Connecto
 			</div>
 		);
 	}
+	if (field.kind === "one" && open) {
+		return (
+			<div className="ask-form-choices" role="radiogroup" aria-labelledby={`${id}-label`} aria-describedby={describedBy} aria-required={field.required}>
+				{(field.choices ?? []).map((choice) => (
+					<label key={choice.value} className="ask-form-check">
+						<input type="radio" name={id} checked={value === choice.value} onChange={() => onChange(choice.value)} />
+						<span>{choice.label}</span>
+					</label>
+				))}
+			</div>
+		);
+	}
 	if (field.kind === "one") {
 		return (
 			<select id={id} className="launcher-path-input" value={typeof value === "string" ? value : ""} aria-describedby={describedBy} aria-required={field.required} onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value)}>
-				<option value="">{FORM_PICK_PROMPT}</option>
+				<option value="">{said(FORM_PICK_PROMPT)}</option>
 				{(field.choices ?? []).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
 			</select>
 		);
@@ -127,6 +140,7 @@ export function ConnectorFormFields({ ask, values, onChange }: { ask: ApprovalIt
 		field?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true });
 		field?.scrollIntoView({ block: "nearest" });
 	}, [ask.fieldLines]);
+	const open = isOneChoice(ask.fields ?? []);
 	return (
 		<div className="ask-form" ref={formRef}>
 			{(ask.fields ?? []).map((field) => {
@@ -136,7 +150,7 @@ export function ConnectorFormFields({ ask, values, onChange }: { ask: ApprovalIt
 				const name = (
 					<span id={`${id}-label`} className="ask-form-name">
 						{field.label}
-						{field.required && <span className="ask-form-required">{FORM_REQUIRED}</span>}
+						{field.required && <span className="ask-form-required">{said(FORM_REQUIRED)}</span>}
 					</span>
 				);
 				return (
@@ -146,10 +160,10 @@ export function ConnectorFormFields({ ask, values, onChange }: { ask: ApprovalIt
 								<input type="checkbox" checked={values[field.name] === true} aria-describedby={describedBy} onChange={(event) => change(field.name, event.target.checked)} />
 								{name}
 							</label>
-						) : field.kind === "many" ? name : <label htmlFor={id}>{name}</label>}
+						) : field.kind === "many" || open ? name : <label htmlFor={id}>{name}</label>}
 						{field.description && <span id={`${id}-about`} className="ask-form-about">{field.description}</span>}
-						<FieldControl field={field} value={values[field.name]} describedBy={describedBy} onChange={(value) => change(field.name, value)} />
-						{line && <span id={`${id}-line`} className="ask-form-line" role="status">{line}</span>}
+						<FieldControl field={field} open={open} value={values[field.name]} describedBy={describedBy} onChange={(value) => change(field.name, value)} />
+						{line && <span id={`${id}-line`} className="ask-form-line" role="status">{said(line)}</span>}
 					</div>
 				);
 			})}

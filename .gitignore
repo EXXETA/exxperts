@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 dist-release/
 .env
@@ -8,10 +8,8 @@ dist-release/
 *.tgz
 .DS_Store
 
-# Personal AI-session context (each contributor can have their own); only the
-# shared session files under the top .claude/ are tracked
-AGENTS.md
-CLAUDE.md
+# Personal AI-session context (each contributor can have their own). The rules
+# for everybody are AGENTS.md at the top; of .claude/ only what is shared is tracked
 CLAUDE.local.md
 .claude/*
 !.claude/rules/

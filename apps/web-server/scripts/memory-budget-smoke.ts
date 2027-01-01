@@ -26,6 +26,7 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = root;
 const { createPersistentAgentFromScaffoldInput, getPersistentAgentStatus, readPersistentAgentReviewTargetEstimatedTokens } = await import("../src/persistent-agents.js");
 const { persistentRoomMaintenanceSettingsPath, readPersistentRoomMaintenanceSettings, writePersistentRoomMaintenanceSettings, MEMORY_BUDGET_MAX_TOKENS, MEMORY_BUDGET_MIN_TOKENS } = await import("../src/persistent-room-maintenance-settings.js");
 const { estimateTokens } = await import("../src/token-estimate.js");
+const { renderDesktopMemory } = await import("../src/memory-entries.js");
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -72,7 +73,7 @@ try {
 	// --- Push-back case: fat RC + slim review target reads UNDER budget ---
 	writeL1b(2_000, 8, 700);
 	const under = getPersistentAgentStatus(agentId);
-	assert(under.promptBudget && estimateTokens(fs.readFileSync(l1bPath, "utf-8")) === under.promptBudget.l1bEstimatedTokens, "whole-L1b estimate should ride the status prompt budget");
+	assert(under.promptBudget && estimateTokens(renderDesktopMemory(fs.readFileSync(l1bPath, "utf-8"), "")) === under.promptBudget.l1bEstimatedTokens, "the estimate of the whole memory, as the room reads it, should ride the status prompt budget");
 	assert(under.promptBudget!.l1bEstimatedTokens > budget, `fixture should put the WHOLE L1b over budget (got ${under.promptBudget?.l1bEstimatedTokens} vs ${budget})`);
 	assert(under.memoryBudget, "status should carry the memoryBudget block");
 	assert(under.memoryBudget!.budgetTokens === budget, "memoryBudget should carry the room's budget");

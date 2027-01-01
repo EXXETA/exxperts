@@ -35,7 +35,7 @@ export function CopyIcon() {
 	);
 }
 
-const writeText = (text: string) => navigator.clipboard?.writeText(text);
+export const writeText = (text: string) => navigator.clipboard?.writeText(text);
 
 // Copy a piece of text to the clipboard. The button flips to a checkmark for
 // a moment so the click is acknowledged without a toast. One control for the

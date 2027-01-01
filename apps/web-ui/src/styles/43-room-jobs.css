@@ -1,0 +1,315 @@
+/* LONG JOBS (room-jobs.tsx): one line for each, which opens to its steps, what it needs and what came of it. The same line above the
+   message box while it works, in the chat once it has ended, on All rooms and on Scheduled. */
+.jobs-dock {
+	container-type: inline-size;
+	align-self: center;
+	box-sizing: border-box;
+	width: calc(100% - 36px);
+	max-width: min(var(--chat-rail-width), calc(100% - 36px));
+	max-height: calc((100dvh - var(--phone-keyboard-lift, 0px)) / 2);
+	margin: 0 18px 8px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	/* On the page itself: only a question has a frame (below). */
+	border: 1px solid transparent;
+	border-radius: 20px;
+	color: var(--fg);
+	animation: wk-fade 200ms both;
+}
+:is(.jobs-dock, .task-steps) ul { margin: 0; padding: 0; list-style: none; }
+.job-in-chat { container-type: inline-size; align-self: center; box-sizing: border-box; width: 100%; max-width: var(--chat-rail-width); margin: 0; padding: 0; border-radius: 20px; background: var(--calm-raised); list-style: none; }
+.job-in-chat { --exx-surface-card: var(--calm-raised); }
+.job-in-chat .job-name::after { border-radius: 20px; }
+
+/* Opened by a press, its top comes up to be read (room-jobs.tsx), a little clear of the edge. */
+.job-row { scroll-margin: 16px; }
+.job-line { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 16px; }
+.job-text { flex: 1; min-width: 0; padding-block: 8px; }
+.job-title, .job-second { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.job-name { flex: 0 1 auto; min-width: 0; overflow: hidden; margin: 0; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: var(--size-body); font-weight: 500; line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.job-name:disabled { cursor: default; }
+/* The whole line opens the job; its buttons stand above it. */
+.job-name:not(:disabled)::after { content: ""; position: absolute; inset: 0; border-radius: 12px; transition: background var(--move-small); }
+.job-name:not(:disabled):hover::after { background: var(--exx-row-hover); }
+/* One ring, around the line. */
+:root:root:root:root .job-title .job-name:focus-visible { outline: none !important; }
+.job-name:focus-visible::after { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.job-now { min-width: 0; overflow: hidden; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.job-row.is-needs_you:not([data-open]) .job-now { color: var(--exx-text); }
+/* A phone cuts off why it failed, or whom the mail goes to: those have a second line there. */
+@media (max-width: 760px) { .job-row:is(.is-failed, .is-needs_you):not([data-open]) .job-now { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; } }
+.job-row.is-needs_you[data-open] .job-now { color: var(--exx-input-needed); }
+.job-kind { flex: none; margin-right: -4px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; white-space: nowrap; }
+.job-kind::after { content: " ·" / ""; }
+/* Beside why it failed or what it waits for, a phone has no room for it: those are what the person has to read. */
+@media (max-width: 760px) { .job-row:is(.is-failed, .is-needs_you) .job-kind { display: none; } }
+.job-room { flex: 0 10 auto; min-width: 0; overflow: hidden; color: var(--exx-text-muted); font-size: var(--size-small); text-overflow: ellipsis; white-space: nowrap; }
+.job-ended { flex: none; color: var(--exx-text-muted); font-size: var(--size-small); }
+/* On a phone the button to go on with, or into the report, is worth more than when it ended. */
+@media (max-width: 760px) { .job-line:has(.job-side > .rs-btn:not(.rs-btn-icon)) > .job-ended { display: none; } }
+.job-bars { flex: none; color: var(--exx-text-muted); font: var(--type-meta); font-variant-numeric: tabular-nums; }
+/* A press beside the buttons goes through to the line; they take their own. */
+.job-side { position: relative; z-index: 1; display: flex; flex: none; align-items: center; gap: 2px; pointer-events: none; }
+.job-side > * { pointer-events: auto; }
+.job-side:has([aria-expanded="true"]) { z-index: 5; }
+
+/* Above the message box a job is one line: its name, what it does, how far it is. */
+.jobs-dock .job-line { min-height: 36px; padding: 0 4px 0 12px; }
+.jobs-dock .job-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding-block: 6px; }
+.jobs-dock .job-title { flex: 0 1 auto; max-width: 100%; }
+.jobs-dock .job-second { flex: 1 1 0; min-width: 120px; }
+.jobs-dock .job-apart { flex: 1 0 100%; }
+/* Its question says which step it is about. */
+.jobs-dock .job-row:has(.job-ask) .job-bars { display: none; }
+.jobs-dock .job-name::after { border-radius: 8px; }
+.jobs-dock .job-body { padding: 4px 12px 12px 38px; }
+
+/* Where it stands: a turning ring, an amber dot, a tick, a red dot, a grey one, an empty ring. */
+.job-mark { display: grid; flex: none; place-items: center; box-sizing: border-box; width: 14px; height: 14px; }
+.job-mark::before { content: ""; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--fg) 34%, transparent); }
+.job-mark:is(.is-working, .is-waiting, .is-next)::before { width: 13px; height: 13px; border: 1.75px solid color-mix(in srgb, var(--fg) 22%, transparent); background: none; }
+.job-mark.is-working::before { border-color: color-mix(in srgb, var(--exx-working) 26%, transparent); border-top-color: var(--exx-working); animation: job-turn 900ms linear infinite; }
+.job-mark.is-needs_you::before { background: var(--exx-input-needed); }
+.job-mark.is-failed::before { background: var(--exx-danger); }
+.job-mark.is-done { color: var(--exx-success); }
+.job-mark.is-done::before { content: none; }
+@keyframes job-turn { to { transform: rotate(1turn); } }
+
+.job-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 4px 16px 16px 42px; font-size: var(--size-body); line-height: 22px; animation: wk-fade 160ms both; }
+.job-body p { margin: 0; }
+.job-steps { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; font-size: var(--size-body); line-height: 20px; }
+.job-steps li { display: flex; gap: 10px; color: var(--fg); }
+.job-steps li .job-mark { margin-top: 3px; }
+.job-steps li em { font-style: normal; font-size: var(--size-small); }
+/* Neither done nor still to come: a dash. */
+.job-mark:is(.is-left_out, .is-unsaid)::before { width: 9px; height: 1.75px; border-radius: 1px; background: color-mix(in srgb, var(--fg) 45%, transparent); }
+.job-body .job-unsaid { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.job-steps li:is(.is-done, .is-next) { color: var(--exx-text-muted); }
+.job-steps .job-mark:is(.is-working, .is-next)::before { width: 11px; height: 11px; }
+.job-how summary { display: inline-flex; align-items: center; gap: 5px; color: var(--exx-text-muted); font-size: var(--size-small); list-style: none; cursor: pointer; }
+.job-how summary::-webkit-details-marker { display: none; }
+.job-how summary:hover { color: var(--fg); }
+.job-how .job-steps { margin-top: 9px; }
+
+/* What it asks: the room's own question (43-ask-panel.css), inside the job's card, which scrolls as one. */
+.job-ask { container-type: inline-size; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.job-ask .ask-panel-in { min-height: 0; margin: 0; overflow: visible; }
+.job-ask .ask-fade { display: none; }
+/* The answers to pick from read in their own order, side by side where they fit. */
+.job-ask .job-options { flex-flow: row wrap; justify-content: flex-start; }
+.job-ask .job-options > .rs-btn { width: auto; }
+@container (max-width: 420px) {
+	/* Several whole addresses need the whole width, or each breaks in the middle of a word. */
+	.job-ask.has-more-pages .ask-facts { grid-template-columns: minmax(0, 1fr); }
+	.job-ask.has-more-pages .ask-fact:not(.ask-fact-with-answer) > dd { grid-column: 1; }
+}
+/* While it waits for the person its card has the edge and the ground of the room's own question. */
+.jobs-dock:has(> ul > .job-row.is-needs_you[data-open]) { --exx-surface-card: var(--exx-ask-ground, #fff); background: var(--exx-surface-card); max-height: calc((100dvh - var(--phone-keyboard-lift, 0px)) * 0.66); border-color: var(--calm-edge); box-shadow: var(--exx-ask-shadow); }
+/* Its words stand under the job's name. The job's amber dot is its mark. */
+.job-ask .ask-title > .wk-ic { display: none; }
+.job-body .job-why { color: var(--exx-text-muted); font-size: var(--size-body); line-height: 20px; overflow-wrap: anywhere; }
+.job-options, .job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.job-gap { flex: 1; }
+.job-actions > .rs-btn:is(.rs-btn-quiet, .rs-btn-danger):first-child { margin-left: calc(-1 * var(--exx-btn-inset-sm)); }
+.job-reply { display: flex; align-items: flex-end; gap: 8px; margin: 0; padding: 5px 5px 5px 13px; border: 1px solid color-mix(in srgb, var(--fg) 13%, transparent); border-radius: 12px; background: var(--exx-surface-box); }
+.job-reply:focus-within { border-color: color-mix(in srgb, var(--fg) 34%, transparent); }
+.job-reply textarea { flex: 1; min-width: 0; min-height: 28px; max-height: 120px; box-sizing: border-box; margin: 0; padding: 4px 0; border: 0; outline: 0; background: none; box-shadow: none; color: var(--fg); font: inherit; font-size: var(--size-body); line-height: 20px; resize: none; field-sizing: content; }
+.job-reply textarea::placeholder { color: var(--exx-text-muted); opacity: 0.85; }
+/* A long letter scrolls under the answers, which stay in sight, and fades where it goes on. Where one yes covers several
+   pages the answers come after the last of them instead: an address hidden under the button would be allowed unseen. */
+.jobs-dock .job-ask:not(.has-more-pages) > .ask-actions:last-child { position: sticky; z-index: 1; bottom: 0; margin-bottom: -16px; padding: 4px 0 16px; background: var(--exx-surface-card); }
+.jobs-dock .job-ask:not(.has-more-pages) > .ask-actions:last-child::before { content: ""; position: absolute; inset: -10px 0 100%; background: linear-gradient(transparent, var(--exx-surface-card)); pointer-events: none; }
+.job-letter, .job-how > .ask-facts { display: grid; gap: 12px; margin-top: 8px; }
+.job-letter .everyday-call-text { max-height: min(16lh, 44dvh); overflow-y: auto; overscroll-behavior: contain; }
+.job-overtaken { display: grid; justify-items: start; gap: 8px; padding: 0 16px 14px 42px; font-size: var(--size-body); line-height: 20px; }
+.job-overtaken p { margin: 0; overflow-wrap: anywhere; }
+.job-overtaken .job-reply { width: 100%; }
+:is(.job-overtaken, .job-refused) > .rs-btn { margin-left: calc(-1 * var(--exx-btn-inset-sm)); }
+.job-refused { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.job-apart { overflow: hidden; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.job-way { display: grid; gap: 12px; }
+.job-answers { display: grid; gap: 8px; margin: 0; font-size: var(--size-small); line-height: 18px; }
+.job-answers dt { color: var(--exx-text-muted); }
+.job-answers dd { margin: 0; overflow-wrap: anywhere; }
+
+/* THE REPORT: what was asked of it, the words, what to do with it. */
+.job-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.job-report .job-actions { gap: 4px; margin-left: calc(-1 * var(--exx-btn-inset-sm)); }
+.job-report .job-actions > .rs-btn:first-child { margin-left: 0; }
+.job-asked { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.job-asked .job-unchanged { flex-basis: 100%; color: var(--exx-text); font-weight: 500; }
+.job-asked q { color: var(--exx-text); overflow-wrap: anywhere; }
+.job-paper { min-width: 0; }
+/* The card is narrower than an answer: a comparison of three things fits it whole with narrower columns. */
+@container (min-width: 481px) { .job-paper .assistant-markdown :is(th, td).md-cell-prose { min-width: 10.5em; } }
+.report-site { color: var(--exx-text-muted); font-size: var(--size-small); overflow-wrap: anywhere; }
+.job-paper[data-longer] { max-height: 360px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 56px), transparent); mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
+.job-paper.is-old { opacity: .6; }
+.job-whole { justify-self: start; margin-left: calc(-1 * var(--exx-btn-inset-sm)); }
+.job-changes { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: var(--size-body); line-height: 22px; }
+.job-changes li { padding: 0 8px; border-radius: 6px; overflow-wrap: anywhere; }
+.job-changes li.is-same { color: var(--exx-text-muted); }
+.job-changes li.is-new { background: color-mix(in srgb, var(--exx-success) 14%, transparent); }
+.job-changes .is-skipped { line-height: 16px; }
+.job-changes ins { text-decoration: none; }
+.job-changes li.is-gone { color: var(--exx-text-muted); }
+/* All rooms and Scheduled set their own headings and lists; a report reads there as an answer does in the chat (14-answer-content.css). */
+.job-paper .job-result.md.assistant-markdown :is(h1, h2, h3, h4) { display: block; margin: 1.15em 0 .35em; padding: 0; color: var(--fg); font-weight: 700; letter-spacing: -.01em; line-height: 1.28; }
+.job-paper .job-result.md.assistant-markdown h1 { font-size: var(--size-window); }
+.job-paper .job-result.md.assistant-markdown h2 { font-size: var(--size-window); }
+.job-paper .job-result.md.assistant-markdown h3 { font-size: var(--size-body); }
+.job-paper .job-result.md.assistant-markdown h4 { font-size: var(--size-body); }
+.job-paper .job-result.md.assistant-markdown p { max-width: none; margin: .62em 0; color: inherit; }
+.job-paper .job-result.md.assistant-markdown :is(ul, ol) { margin: .62em 0; padding-left: 1.45em; list-style: disc; }
+.job-paper .job-result.md.assistant-markdown ol { list-style: decimal; }
+.job-paper .job-result.md.assistant-markdown li > p { margin: .28em 0; }
+.job-paper .job-result.md.assistant-markdown li > :is(ul, ol) { margin: .22em 0 .28em; }
+.job-paper .job-result.md.assistant-markdown > :first-child { margin-top: 0; }
+.job-paper .job-result.md.assistant-markdown > :last-child { margin-bottom: 0; }
+/* As wide as the chat has it: a table drawn over a whole page is a row of gaps. */
+.task-steps :is(.job-report, .job-reply, .job-ask) { max-width: 720px; }
+/* A name that stays while its table scrolls lies on what the report lies on, not on the page. */
+.report-pane .job-paper :is(.figure-table, .md-table-frame) { --exx-surface-card: var(--bg); }
+
+/* The whole report beside the chat, in a file's frame (31-viewer.css). */
+.report-pane .job-page-words { flex: 1; outline-offset: -3px; }
+:root:root .report-pane .job-page-words[data-opened] { outline: none !important; }
+.report-pane .job-page-words > * { box-sizing: border-box; width: 100%; max-width: 720px; justify-self: center; }
+.report-pane-said { margin: 0; padding: 8px 14px 0 32px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.job-page-words { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-height: 0; padding: 24px 32px 40px; overflow-y: auto; overscroll-behavior: contain; }
+.job-problem { margin: 0; color: var(--error-text); font-size: var(--size-small); }
+.job-row > .job-problem { padding: 0 16px 10px 42px; }
+
+/* In a narrow place the bars go under the words, and what opens takes the whole width. */
+@container (max-width: 480px) {
+	.job-line { gap: 10px; padding-left: 12px; }
+	.job-room { display: none; }
+	.job-body, .jobs-dock .job-body:has(> .job-ask) { padding: 4px 14px 14px; }
+	.jobs-dock .job-body:has(> .job-ask) > :is(.job-how, .job-refused) { padding-left: 0; }
+	.job-overtaken { padding: 0 14px 14px; }
+	/* The bars on its line say how far it is, and every answer stays in sight. */
+	.job-body:has(.job-ask > .ask-actions-end, .job-ask .ask-actions-end) > .job-how { display: none; }
+	/* One row: the two with a known sign keep it alone, and their words for who listens. */
+	.job-report .job-actions { gap: 0; margin-left: -8px; }
+	.job-report .job-actions > .rs-btn { padding-inline: 8px; }
+	.job-report .job-short { min-width: 42px; justify-content: center; }
+	/* All four in one line: beside its word a picture says nothing more. */
+	.job-report .job-actions > .rs-btn:not(.job-short) > svg { display: none; }
+	.job-report .job-short > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	.job-asked > .rs-btn { margin-left: calc(-1 * var(--exx-btn-inset-sm)); }
+}
+
+/* On Scheduled the steps its tasks left stand on the page itself. */
+.task-steps { container-type: inline-size; }
+.task-steps > h2 { min-height: 24px; margin: 0 0 4px; color: var(--exx-text-muted); font: var(--type-small); }
+.task-steps .job-row { margin-inline: -8px; }
+.task-steps .job-line { min-height: 48px; padding: 0 8px; }
+.task-steps .job-text { padding-block: 5px; }
+.task-steps :is(.job-body, .job-overtaken) { padding-left: 48px; }
+/* The room's door says how it stands; the mark beside it stays for who can't see the door. */
+.task-steps .job-second > .job-mark { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.task-steps .job-row.is-failed .job-now { color: var(--error-text); }
+.task-steps .job-row.is-needs_you .job-now.job-now { color: var(--exx-input-needed); }
+/* One that asks leads with what it asks, whole; whose it is stands under it. */
+.task-steps .job-row.leads .job-now.job-now { overflow: visible; color: var(--exx-text); font-size: var(--size-body); font-weight: 500; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+.task-steps .job-row.leads .job-name { color: var(--exx-text-muted); font-size: var(--size-small); font-weight: 400; line-height: 18px; }
+.task-steps .job-row.leads .job-side { gap: 6px; }
+@container (max-width: 480px) {
+	.task-steps :is(.job-body, .job-overtaken) { padding-left: 14px; }
+	/* Beside its buttons a name has little room: two lines before it is cut. */
+	.task-steps :is(.job-name, .job-now) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+	.task-steps .job-row.leads .job-now { display: block; }
+}
+@container (max-width: 600px) {
+	/* The question takes the line, and its buttons the one under it: so there is room for which room asks. */
+	.task-steps .job-row.leads > .job-line { flex-wrap: wrap; row-gap: 0; padding-bottom: 12px; }
+	.task-steps .job-row.leads .job-text { flex: 1 1 calc(100% - 100px); }
+	.task-steps .job-row.leads .job-side { flex: 1 1 100%; justify-content: flex-end; }
+	.task-steps .job-row.leads .job-room { display: block; flex: 0 1 auto; max-width: 50%; }
+}
+
+@media (max-width: 760px) {
+	.jobs-dock { width: calc(100% - 28px); max-width: calc(100% - 28px); margin: 0 14px 8px; }
+	.above-composer-dock:has(.jobs-dock) { background: var(--bg); }
+	.job-page-words { padding: 16px 16px 32px; }
+	.job-reply textarea { min-height: 44px; padding-block: 12px; font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .job-mark.is-working::before { animation-duration: 3s; } .job-row.is-working .job-bars .is-now { animation: none; } }
+
+/* The job's question, answered in the message box under it. */
+.job-body .job-below { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+/* A phone gives a job's many addresses its whole width, so they stand in view together above the answers. */
+@media (max-width: 760px) {
+	.ask-panel .ask-facts:has(code + code) { display: block; }
+	.ask-panel .ask-fact:has(code + code) { display: block; }
+	.ask-panel .ask-fact:has(code + code) dt { margin-bottom: 4px; }
+}
+.job-in-chat { scroll-margin-top: 16px; }
+.job-body .job-below > .rs-btn { margin-left: calc(-1 * var(--exx-btn-inset-sm)); }
+/* A question on a phone is read and answered above the keyboard: the steps are behind it, and the bars say how far it is. */
+@media (max-width: 760px) {
+	.job-body:has(> .job-ask) > :is(.job-way, .job-how) { display: none; }
+	/* Its edge and the room's top say that it waits: the room is the chat's. */
+	.jobs-dock .job-row:has(.job-ask) .job-second { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.job-row:has(.job-ask) .job-name { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
+/* Narrow, the button has a line of its own, so its words start where the text above them does. */
+@media (max-width: 760px) { .job-body .job-below { display: grid; justify-items: start; } .job-body .job-below > .rs-btn { margin-left: calc(-1 * var(--exx-btn-inset-sm)); } }
+
+/* An answer the person gave a job, in the chat: a message of theirs, with the question it went to under it. */
+.job-answer-to { max-width: 100%; margin: 4px 0 0; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; text-align: right; overflow-wrap: anywhere; }
+
+/* A CARD UNDER AN ANSWER, only where a press is needed (task-offer.tsx and the like): the answer's grey and its words' edge, no frame. */
+.task-offer { align-self: flex-start; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; box-sizing: border-box; width: fit-content; min-width: min(360px, 100%); max-width: min(100%, 620px); margin-inline-start: max(0px, (100% - var(--chat-rail-width)) / 2); padding: 13px var(--said-inset, 15px) 15px; border-radius: 20px; background: var(--calm-raised); }
+/* Only as the answer brings it: in a room that opens it stands there like the words. */
+.transcript-turn.reserved .task-offer { animation: wk-fade 200ms both; }
+.task-offer header { display: grid; gap: 2px; }
+.task-offer h3 { margin: 0; color: var(--exx-text); font-size: var(--size-body); font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
+.task-offer :is(p, ul) { margin: 0; padding: 0; list-style: none; }
+.task-offer :is(header p, .sched-line, .task-offer-note) { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.task-offer ul { color: var(--exx-text); font-size: var(--size-body); line-height: 22px; overflow-wrap: anywhere; }
+/* What the room wrote for itself, whole, and quieter than what the person asked for. */
+.task-offer-words { max-height: 12lh; overflow-y: auto; color: var(--exx-text-soft); font-size: var(--size-small); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-offer-wrote { color: var(--exx-text); font-size: var(--size-small); line-height: 18px; }
+.task-offer-wrote > .learned-act { padding: 0; line-height: 18px; }
+.task-offer footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+/* What is done is a line, as a note's (task-line.tsx): its words stand after the text, wherever that ends. */
+.task-line .memory-line-words { & > * { margin-inline-end: 14px; padding: 0; } & b { color: var(--exx-text); font-weight: 500; } & s b { color: inherit; } & .learned-act { white-space: nowrap; } }
+.task-line .learned-line > :is(p, form, .sched-sure, .sched-line) { margin: 0 0 6px 24px; }
+
+/* What was added to the job while it worked, over its report. */
+/* Whether the computer stays awake for what works. */
+.awake-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 0; padding: 0 12px 4px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.awake-line > span:first-child { flex: 1 1 280px; }
+.jobs-dock > .awake-line { margin: 0; padding: 0 12px 8px 38px; }
+.job-added { margin: 0 0 8px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.job-added q { color: var(--exx-text); overflow-wrap: anywhere; }
+
+/* A report that is ready while its card is out of sight: one quiet line in the box's column, with the way to it. */
+.job-pointer { align-self: center; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: calc(100% - 36px); max-width: min(var(--chat-rail-width), calc(100% - 36px)); min-height: 44px; margin: 0 18px 8px; padding: 6px 8px 6px 16px; border-radius: 22px; background: var(--calm-raised); font-size: var(--size-body); line-height: 20px; animation: wk-fade 200ms both; }
+.job-pointer > svg { flex: none; color: var(--exx-success); }
+.job-pointer > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-pointer > .rs-btn { flex: none; }
+@media (max-width: 760px) { .job-pointer > span { white-space: normal; overflow-wrap: anywhere; } }
+
+/* Sent before the room could take it (held-bubbles.tsx): right above the box, where it was written. */
+.held-bubbles { max-height: 40dvh; margin-bottom: 12px; overflow-y: auto; overscroll-behavior: contain; }
+.held-bubbles > .queued-messages { width: 100%; margin-top: 0; }
+
+/* The files a job made (job-made.tsx), over its report. */
+.job-made { margin: 0 0 12px; }
+.job-made > .made-files { margin: 0; }
+.job-made > p { margin: 6px 0 0; font-size: var(--size-small); line-height: 18px; color: var(--exx-text-muted); }
+
+/* What it searched the web for (job-searches.tsx), as it was sent. */
+.job-searches { font-size: var(--size-small); line-height: 18px; }
+.job-searches p { margin: 8px 0 4px; color: var(--exx-text-muted); }
+.job-searches ul { display: grid; gap: 2px; margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.job-page-words > .job-searches { margin-top: 16px; }
+
+/* The file a job was asked for and didn't make (job-file-left.tsx), over the report it is made from. */
+.job-file-left { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--exx-border); border-radius: var(--exx-radius-control); }
+.job-file-left > p:first-child { flex: 1 1 240px; margin: 0; font-size: var(--size-body); line-height: 20px; }
+
+/* The private words in an address a question shows (asked-address.tsx). */
+.asked-word { background: none; color: var(--exx-text); font-weight: 600; text-decoration: underline; text-decoration-color: var(--exx-input-needed); text-decoration-thickness: 2px; text-underline-offset: 3px; }

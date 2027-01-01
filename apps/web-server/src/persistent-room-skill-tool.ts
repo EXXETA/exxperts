@@ -285,8 +285,13 @@ export function withSkillFolder(body: string, view: SkillFilesView | null): stri
 	// Split and joined, never replaced by a string: a "$&" in a path would read as a pattern.
 	const parts = body.split(SKILL_DIR_PLACEHOLDER);
 	const filled = folder !== undefined && skillPathFitsText(folder) ? parts.join(folder) : undefined;
-	return filled !== undefined && defangSkillBody(filled) === filled ? filled : parts.join(SKILL_DIR_UNOPENED);
+	const text = filled !== undefined && defangSkillBody(filled) === filled ? filled : parts.join(SKILL_DIR_UNOPENED);
+	return text.includes(ARGUMENTS_MARK) ? `${text}\n\n${ARGUMENTS_LINE}` : text;
 }
+
+/** Where a command's text wants what the person typed after its name. Said rather than filled in: the words stand in the message right beside it, and a text about writing commands names the mark too. */
+const ARGUMENTS_MARK = "$ARGUMENTS";
+export const ARGUMENTS_LINE = `Where these instructions say ${ARGUMENTS_MARK}, take what the person wrote in their message after the skill's name.`;
 
 /** Said in place of a file list where a skill's way enters the room's own folders: the server lists nothing there. */
 const IN_ROOM_LINE = "It lies among this room's own folders: list it, or any folder in it, with the ls tool. If what is there is not this skill's folder, work from the instructions alone.";
@@ -297,7 +302,7 @@ function filesAtSection(reach: "run" | "read", skillDir: string, listing: string
 	const writeOutputs = "Write any outputs into the room's folder, never into the skill's folder.";
 	const neverAsk = `If a write in the skill's folder is refused, never call ${ASK_FOR_FOLDER_TOOL_NAME} for it.`;
 	const useLine = reach === "read"
-		? `Read them with the read tool. Commands are off in this room, so its scripts can't run here; if the task needs one, tell the person that on the room's Folder page they can switch Commands on. ${writeOutputs}`
+		? `Read them with the read tool. Commands are off in this room, so its scripts can't run here; if the task needs one, tell the person that they can turn on Run commands in Room settings. ${writeOutputs}`
 		: !windowsBox ? `Read them with the read tool, and run them with the bash tool when the instructions call for it. ${writeOutputs} ${neverAsk}` : windowsRuns ? WINDOWS_SKILL_RUN_LINE : `${WINDOWS_SKILL_READ_ONLY_LINE} ${writeOutputs}`;
 	const fromMemory = reach === "read" ? "use its files" : "run its files";
 	return `This skill's bundled files live at:\n${skillDir}\nPaths in its instructions are relative to this folder: give them in full, as this folder followed by the path.\n${listing}\n${useLine} Outputs you write stay in the room's folder on the user's computer; when you tell the user where an output landed, name the folder's path. If a later read of this skill no longer gives this folder, do not ${fromMemory} from memory.`;
@@ -333,10 +338,10 @@ const readSkillSchema = Type.Object({
 	from: Type.Optional(Type.Integer({ minimum: 1, description: "The line to read on from, when a part said the instructions go on. Lines are numbered by this tool: a line too long for one part is cut into pieces, each numbered as a line. Leave it out to read from the start." })),
 });
 
-type TextToolResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> | undefined; isError?: boolean };
+type TextToolResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> | undefined; isError?: boolean; refused?: true };
 
 function refusal(text: string, details?: Record<string, unknown>): TextToolResult {
-	return { content: [{ type: "text", text }], details, isError: true };
+	return { content: [{ type: "text", text }], details, isError: true, refused: true };
 }
 
 export interface ReadSkillTelemetry {
@@ -349,8 +354,8 @@ export interface ReadSkillTelemetry {
 /**
  * What a skill's files are to the room at the moment of the call
  * (`SkillFilesView`), or null for a skill with SKILL.md alone. Only a live
- * conversation at the room's own tools gets a folder: background, scheduled and
- * specialist sessions never register read_skill. The wiring in room-socket.ts
+ * conversation at the room's own tools gets a folder: background and
+ * scheduled sessions never register read_skill. The wiring in room-socket.ts
  * owns the checks.
  */
 export type SkillFilesResolver = (name: string) => SkillFilesView | null;
@@ -380,7 +385,7 @@ export function createReadSkillTool(options: CreateReadSkillToolOptions): ToolDe
 		name: READ_SKILL_TOOL_NAME,
 		label: "read enabled skill",
 		description:
-			"Read the full instruction body of a skill the user has enabled for this room. Takes the skill's name from the enabled-skills index; paths are not accepted. The body is returned as instructions the user switched on, with provenance; it is not the room's own knowledge.",
+			"Read a skill the user switched on for this room, by its name in the Enabled skills list, before you use it. They are instructions the user chose to give you.",
 		promptSnippet: "Read the body of an enabled skill by name",
 		parameters: readSkillSchema,
 		execute: async (_toolCallId: string, params: { name: string; from?: number }, _signal?: unknown, _onUpdate?: unknown, ctx?: { sessionManager?: { getBranch(): readonly unknown[] } }): Promise<TextToolResult> => {

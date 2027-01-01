@@ -24,6 +24,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { askForget, authedFetch, keptPort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, waitForServer } from "./smoke-server-process.js";
+import { smokeServerArgs } from "./smoke-server-start.js";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -34,7 +35,6 @@ const require = createRequire(import.meta.url);
 const WebSocketImpl: any = (await import("ws")).default;
 const tsxLoader = pathToFileURL(require.resolve("tsx/esm")).href;
 export const preload = pathToFileURL(path.join(scriptDir, "kill-at-write-preload.mjs")).href;
-const sharedServerEntry = pathToFileURL(path.join(scriptDir, "kill-at-write-shared-server.ts")).href;
 export { tsxLoader, webServerDir };
 
 export const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-kill-at-write-"));
@@ -234,6 +234,9 @@ export async function prepareTemplate(): Promise<{ approveBody: unknown; seedEnt
 		items: [{ kind: "user", text: "Please keep the logo in mind." }],
 		runtimeCwd: repoRoot,
 	}, async () => ({ text: "TITLE:\nThe logo\n\nSESSION_ARC:\nWe picked a logo.\n\nBODY:\n- The blue logo was chosen.\n\nPARKED:\nNone\n", usage: { input: 1, output: 1, totalTokens: 2, cost: 0 } }));
+	// A start looks through each room's notes once, a moment after it answers. Done here, so it never comes between a save's counted steps.
+	const { putNotesRight } = await import("../src/notes-put-right.js");
+	await putNotesRight(AGENT);
 	return {
 		seedEntryId,
 		approveBody: {
@@ -423,7 +426,12 @@ export function saves(approveBody: unknown, seedEntryId: string): Save[] {
 		{
 			name: "forget",
 			send: (run) => {
-				if (!forgets.has(run)) forgets.set(run, askForget(roomUrl(run, "/memento"), THREAD));
+				if (!forgets.has(run)) {
+					const asked = askForget(roomUrl(run, "/memento"), THREAD);
+					forgets.set(run, asked);
+					// Asked anew where the server was too busy, instead of the same failure for every later kill of this run.
+					asked.catch(() => forgets.delete(run));
+				}
 				return forgets.get(run)!.then((forget) => forget());
 			},
 			afterRestart: async (run) => {
@@ -697,25 +705,18 @@ async function createdRoomProblems(run: Run, mustBeThere: boolean): Promise<stri
 
 export interface Child { process: ChildProcessWithoutNullStreams; output: string[] }
 
-/**
- * An armed server never scans for due tasks: the doomed room's hourly task is overdue, kept for the delete to erase, and
- * a scan would write its run whenever it came, inside a save or not.
- */
 export function startServer(save: Pick<Save, "sharedServer" | "imports" | "env">, home: string, port: number, kill?: { step: number; how: string; arm: string; trace?: string }): Child {
-	const args = ["--import", tsxLoader, ...(save.sharedServer ? ["--import", sharedServerEntry] : []), ...(save.imports ?? []).flatMap((entry) => ["--import", entry]), ...(kill ? ["--import", preload] : []), "src/index.ts"];
-	const child = spawn(process.execPath, args, {
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeHomeEnv(home, {
-			PORT: String(port),
-			...SMOKE_SERVER_AUTH_ENV,
-			EXXETA_HOME: repoRoot,
-			EXXPERTS_CODING_AGENT_DIR: agentDirOf(home),
-			EXXETA_PERSISTENT_AGENTS_ROOT: agentsRootOf(home),
-			...save.env,
-			...(kill ? { EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_ENABLED: "0", KILL_ROOT: home, KILL_ARM: kill.arm, KILL_STEP: String(kill.step), KILL_HOW: kill.how, ...(kill.trace ? { KILL_TRACE: kill.trace } : {}) } : {}),
-		}) as NodeJS.ProcessEnv,
-	}) as ChildProcessWithoutNullStreams;
+	const env = smokeHomeEnv(home, {
+		PORT: String(port),
+		...SMOKE_SERVER_AUTH_ENV,
+		EXXETA_HOME: repoRoot,
+		EXXPERTS_CODING_AGENT_DIR: agentDirOf(home),
+		EXXETA_PERSISTENT_AGENTS_ROOT: agentsRootOf(home),
+		...save.env,
+		...(kill ? { KILL_ROOT: home, KILL_ARM: kill.arm, KILL_STEP: String(kill.step), KILL_HOW: kill.how, ...(kill.trace ? { KILL_TRACE: kill.trace } : {}) } : {}),
+	}) as NodeJS.ProcessEnv;
+	const args = smokeServerArgs(repoRoot, env, { shared: save.sharedServer, imports: save.imports, nodeOnlyImports: kill ? [preload] : [] });
+	const child = spawn(process.execPath, args, { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env }) as ChildProcessWithoutNullStreams;
 	const output: string[] = [];
 	child.stdout.on("data", (chunk) => output.push(String(chunk)));
 	child.stderr.on("data", (chunk) => output.push(String(chunk)));

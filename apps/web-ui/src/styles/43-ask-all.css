@@ -1,0 +1,120 @@
+/* ASK ALL ROOMS (ask-all-rooms.tsx): the search's window, with a chat in it: its bar, what was said, which alone scrolls, and
+   the box at the foot. */
+.ask-bar { position: relative; z-index: 3; display: flex; flex: none; align-items: center; gap: 8px; box-sizing: border-box; height: 56px; padding: 0 12px; border-bottom: 1px solid var(--exx-border-card); }
+.ask-bar .ask-menu-btn { --btn-font: var(--size-body); }
+.ask-bar .ask-menu-btn > svg:first-child { color: var(--exx-text-muted); }
+.memory-chat-thread > .ask-empty { display: grid; justify-items: center; align-content: center; gap: 16px; flex: 1 0 auto; text-align: center; }
+.ask-empty h2 { margin: 0; font: var(--type-title); letter-spacing: normal; }
+.ask-empty p { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--exx-text-muted); font: var(--type-small); }
+.ask-empty > .memory-ask-ideas { justify-content: center; margin: 0; }
+.ask-window > .memory-ask-box { padding: 0 16px 12px; }
+.ask-reads { margin: 8px 0 0; color: var(--exx-text-muted); font: var(--type-meta); text-align: center; }
+
+/* THE BOX: a room's message box, here and in the small chat (43-side-chat.css). */
+.memory-ask-box .composer-box { gap: 8px; min-height: 0; padding: 10px; }
+.memory-ask-box.composer textarea { flex: none; box-sizing: border-box; width: 100%; min-height: 28px; max-height: 200px; padding: 4px 8px; border: 0; background: none; box-shadow: none; color: var(--fg); font: var(--type-body); resize: none; outline: none; }
+.memory-ask-box .send-btn { position: static; flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-left: 4px; padding: 0; }
+.memory-ask-box .ask-menu-btn { --btn-fg: var(--exx-text-muted); }
+.ask-menu-btn > :is(svg:first-child, .room-mark) { margin: 0 6px 0 0; }
+/* Questions to begin with: each goes into the box. */
+.memory-ask-ideas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.memory-ask-ideas button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: var(--exx-radius-control); background: var(--exx-row-hover); color: var(--exx-text-soft); font: var(--type-small); text-align: left; cursor: pointer; }
+.memory-ask-ideas button:hover { background: var(--exx-row-press); color: var(--fg); }
+
+/* The box's foot: whom to ask, how they answer and which AI, each a button that opens its choices. */
+.ask-under-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ask-gap { flex: 1; }
+.ask-menu { position: relative; min-width: 0; }
+/* What a choice is about is read out; the model stands without a word before it, as in a room's box. */
+.ask-menu-btn > small { display: none; }
+.ask-menu-btn > span { display: inline-block; max-width: 200px; overflow: hidden; vertical-align: top; text-overflow: ellipsis; }
+.ask-menu-btn > svg { margin: 0 0 0 4px; }
+/* How many characters are left, once a question nears the most it can hold. */
+.ask-count { padding: 0 8px; color: var(--exx-text-muted); font-size: var(--size-small); }
+.ask-count.is-over { color: var(--error); }
+:root:root .ask-menu-list { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 230px; max-height: 380px; overflow: auto; }
+:root:root .is-rooms > .ask-menu-list { right: auto; left: 0; min-width: 240px; max-width: 340px; }
+/* On a phone the room menu takes the row under the box, edge to edge, so a long name never carries it off the screen. */
+@media (max-width: 600px) {
+	.ask-under-row { position: relative; gap: 0; }
+	/* Ask one room, under an answer: right under its button, not at the page's end. */
+	.ask-go-on { position: relative; }
+	.ask-menu.ask-menu { position: static; }
+	.ask-under-row .ask-menu-btn { max-width: 100%; }
+	/* Where all three don't fit, their words give way and never the arrow, which says there is more to choose. */
+	.ask-under-row .ask-menu-btn { --btn-pad: 4px; }
+	.ask-menu-btn > span { flex: 0 1 auto; min-width: 0; max-width: 23vw; white-space: nowrap; }
+	/* Without the words before them they start a line of their own. */
+	.ask-menu-btn > span::first-letter { text-transform: uppercase; }
+	.ask-menu-btn > svg { flex: none; margin-left: 2px; }
+	:root:root .ask-menu > .ask-menu-list.ask-menu-list { right: 0; left: 0; min-width: 0; max-width: none; }
+}
+.ask-menu-list button > span:last-of-type { overflow: hidden; text-overflow: ellipsis; }
+.ask-menu-label { margin: 0; padding: 8px 10px 4px; color: var(--exx-text-muted); font: var(--type-meta); }
+/* The choice under the rooms stays in sight while a long list goes by behind it, and the arrow keys stop above it. */
+:root:root .is-rooms > .ask-menu-list { scroll-padding-bottom: calc(var(--exx-btn-h, 32px) + 24px); }
+:root:root .ask-menu-list > .ask-menu-foot { position: sticky; bottom: 0; background: var(--exx-menu-bg); box-shadow: 0 0 0 6px var(--exx-menu-bg), 0 -6px 0 6px var(--exx-menu-bg); }
+:root:root .ask-menu-list > .ask-menu-foot:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--exx-text) 8%, var(--exx-menu-bg)); }
+/* In a low window it would leave no line for the rooms, so it scrolls with them. */
+@media (max-height: 600px) { :root:root .is-rooms > .ask-menu-list { scroll-padding-bottom: 0; } :root:root .ask-menu-list > .ask-menu-foot { position: relative; bottom: auto; } }
+
+/* WHAT WAS SAID */
+.memory-chat-thread { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 28px; min-height: 0; padding: 24px 24px 28px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
+.memory-chat-thread > * { flex: none; box-sizing: border-box; width: min(var(--chat-rail-width), 100%); }
+.memory-chat-turn { display: flex; flex-direction: column; gap: 18px; scroll-margin-top: 24px; }
+/* The newest question stands at the top, with the height under it for its answer: what is read never moves. */
+.memory-chat-turn.is-newest:not(:first-child) { min-height: 100%; }
+/* The question's own marks (copy) stand in the space under it, not in a row of their own. */
+@media (hover: hover) { .memory-chat-turn > .bubble-row.user { margin-bottom: -18px; } }
+.memory-chat-turn p { max-width: none; color: inherit; }
+.memory-chat > .memory-ask-box { flex: none; z-index: 2; }
+.memory-chat > .memory-ask-box > * { box-sizing: border-box; width: min(var(--chat-rail-width), 100%); margin-inline: auto; }
+:root:root .memory-chat .memory-ask-box .ask-menu-list { top: auto; bottom: calc(100% + 6px); }
+.memory-chat-line, .memory-chat-turn .memory-chat-line { margin: 0; color: var(--exx-text-muted); font: var(--type-body); }
+.ask-go-on > .memory-chat-line { font: var(--type-small); }
+.memory-chat-line button { padding: 0; border: 0; background: none; color: var(--exx-text-muted); font: var(--type-small); text-decoration: underline; cursor: pointer; }
+.memory-chat-line.is-asking::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 10px; border-radius: 50%; background: var(--exx-plan); animation: ask-works 1.2s ease-in-out infinite alternate-reverse; }
+@keyframes ask-works { to { opacity: .3; } }
+.memory-chat-day { max-width: none; margin: 0; color: var(--exx-text-muted); font: var(--type-meta); text-align: center; }
+/* Each fact ends with the door of the room it came from. */
+.said-in { position: relative; padding-left: 20px; border-radius: 4px; text-decoration: none; }
+.said-in > span { position: absolute; bottom: 0; left: 1px; line-height: 0; }
+.said-in:hover { filter: brightness(1.12); }
+.said-in:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+/* An answer from before facts had their doors names its rooms under it. */
+.memory-chat-from { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; }
+.memory-chat-from button { padding: 3px 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--exx-plan) 14%, transparent); color: var(--exx-plan); font: var(--type-meta); cursor: pointer; }
+.ask-go-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: -8px; }
+.ask-go-on > .memory-chat-line { flex: 1 1 100%; }
+.ask-go-on .ask-menu-list { right: auto; left: 0; }
+
+/* DUE REMINDERS (due-reminders.tsx), on top of All rooms and over the message box of their room. */
+.due-on-top { display: grid; grid-template-columns: minmax(0, 1fr); margin-bottom: 4px; }
+.due-on-top:empty { display: none; }
+.due-on-top .list-row-title, .due-here .list-row-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+/* A reminder says all its words there: two lines, the rest with a press. */
+.due-here .due-reminder:not(.is-open) .list-row-title { -webkit-line-clamp: 2; }
+.due-here .due-reminder.is-open .list-row-title { -webkit-line-clamp: none; }
+.due-reminder.is-done .list-row-title { color: var(--exx-text-muted); text-decoration: line-through; }
+.due-reminder form { margin: 4px 0; }
+/* Two of them show, the others with a press; then they scroll, so the chat over them stays. */
+.jobs-dock.due-here { animation: none; }
+.due-here { max-height: 176px; overflow-y: auto; overscroll-behavior: contain; }
+/* In one line where it fits, as a job at work beside it. */
+.due-here .list-row { margin-inline: 0; }
+.due-here > .due-more { margin: 0 0 4px 41px; padding: 4px 0; line-height: 18px; }
+.due-here .list-row.has-second > .list-row-line { min-height: 44px; padding: 4px 4px 4px 12px; }
+.due-here .list-row-words { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+
+@media (max-width: 760px) {
+	.ask-bar { padding: 0 4px 0 8px; }
+	.memory-chat-thread { padding: 20px 16px; scrollbar-gutter: auto; }
+	.ask-window > .memory-ask-box { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+	.list.is-asking .list-row-end { display: none; }
+	/* Two buttons go under the words. */
+	.list.is-asking .list-row-line:has(.reminder-buttons) { flex-wrap: wrap; row-gap: 8px; }
+	.list-row-line:has(.reminder-buttons) > .list-row-words { flex-basis: calc(100% - 40px); }
+	.list-row-control:has(.reminder-buttons) { margin-left: 40px; }
+	.due-here .list-row-control:has(.reminder-buttons) { margin-left: 30px; }
+}
+@media (prefers-reduced-motion: reduce) { .memory-chat-line.is-asking::before { animation: none; } }

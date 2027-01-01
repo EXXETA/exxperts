@@ -5,38 +5,28 @@ import {
   openWorkbook,
   toTsv,
   type SheetInfo,
-  type WorkbookHandle,
   type XlsxRangeTarget,
 } from "@betteroffice/xlsx";
 import type { CellRange } from "@betteroffice/xlsx/headless";
-import {
-  anchorRange,
-  attempt,
-  isSignedNumberDisplay,
-  lastCell,
-  parseRange,
-  parseSpans,
-} from "./sheet-cells";
-import type { WorkbookView } from "./officePreviewProtocol";
+import { attempt, isSignedNumberDisplay, lastCell } from "./sheet-cells";
+import { acrossFrozen } from "./sheet-across";
+import { sayNotDrawn } from "./sheet-charts";
 import { chartFonts, drawFrame, paintFrame } from "./sheet-frame";
+import { end, layout, type OpenSheets, visibleTabs } from "./sheet-layout";
 import { maximumColumnWidth, maximumRowHeight, minimumTrackSize } from "./sheet-sizing";
 import { sheetFonts } from "./sheet-fonts";
 import { frozenSize } from "./sheet-paint";
-import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
+import type { SheetLayout, SheetMethods } from "./sheet-protocol";
 import { serveWorker, Transfer } from "./worker-rpc";
 
 // One worker holds one open workbook: its engine, recalculation, display lists and the painting of its cells. The
 // window terminates the worker when the workbook closes, which is the only way the engine's memory is given back.
 
-type Opened = {
-  readonly workbook: WorkbookHandle;
+type Opened = OpenSheets & {
   /** The active sheet's metadata; the engine draws only the active sheet. */
   info: SheetInfo;
-  /** Where each sheet's last cell ends, by sheet and frozen panes' size; measured once, as it costs a frame. */
-  readonly ends: Map<string, { readonly x: number; readonly y: number } | undefined>;
   /** The one canvas every frame paints on and hands over as a bitmap. */
   readonly surface: OffscreenCanvas;
-  readonly view: WorkbookView;
 };
 
 /** The workbook this worker opened, once it has. */
@@ -66,6 +56,9 @@ void enginePort().then((port) =>
       ends: new Map(),
       surface: new OffscreenCanvas(1, 1),
       view: input.view,
+      unfilled: new Map(),
+      notDrawn: { ids: new Set(), places: [] },
+      merges: [],
     };
 
     const tabs = visibleTabs(workbook, info);
@@ -116,7 +109,7 @@ void enginePort().then((port) =>
       : { type: "setRowHeight", sheet: input.sheet, row: input.index, height: size * 0.75 };
     opened.info = opened.workbook.applyOps([operation]).sheetInfo;
     opened.ends.clear();
-    const { chartWidth, chartHeight } = layout(opened.workbook, input.sheet);
+    const { chartWidth, chartHeight } = layout(opened, input.sheet);
     return { info: opened.info, chartWidth, chartHeight };
   },
   frame: async (input) => {
@@ -127,7 +120,7 @@ void enginePort().then((port) =>
 
     if (!frame) return undefined;
 
-    const drawn = chartFonts(frame, opened.view.themeFonts);
+    const drawn = sayNotDrawn(chartFonts(acrossFrozen(opened, input.sheet, frame, frozen), opened.view.themeFonts), opened.notDrawn);
 
     await loadFonts(drawn.tiles.map((tile) => tile.list));
 
@@ -225,102 +218,7 @@ function show(opened: Opened, sheet: number): SheetLayout {
   opened.workbook.setActiveSheet(sheet);
   opened.info = opened.workbook.sheetInfo();
 
-  return { info: opened.info, ...layout(opened.workbook, sheet) };
-}
-
-/**
- * The used range, the merged cells, the hidden rows and columns, and how far the charts reach, from one export of the
- * sheet's metadata. One cell is enough: the lists before the cells are complete however soon the export stops.
- */
-function layout(workbook: WorkbookHandle, sheet: number) {
-  const result = attempt(() =>
-    workbook.exportStructured({
-      scope: [{ sheet, range: "A1:XFD1048576" }],
-      maxCells: 1,
-      includeDefinedNames: false,
-    }),
-  );
-
-  const exported = result?.ok ? result.content.sheets[0] : undefined;
-
-  const charts = (exported?.objects ?? [])
-    .filter((object) => object.kind === "chart" && !object.hidden)
-    .flatMap((object) => (object.anchor ? anchorRange(object.anchor) : []))
-    // The corner cell holds the chart's edge somewhere inside it, so the cell past it bounds the chart.
-    .flatMap((range) => {
-      const corner = attempt(() =>
-        workbook.cellPosition(
-          sheet,
-          Math.min(range.bottom + 1, lastCell.row),
-          Math.min(range.right + 1, lastCell.col),
-        ),
-      );
-
-      return corner ? [corner] : [];
-    });
-
-  return {
-    used: exported?.usedRange ? parseRange(exported.usedRange) : undefined,
-    merges: (exported?.merges ?? []).flatMap((merge) => anchorRange(merge.anchor)),
-    hidden: {
-      rows: parseSpans(exported?.hiddenRows ?? [], "rows"),
-      columns: parseSpans(exported?.hiddenColumns ?? [], "columns"),
-    },
-    chartWidth: Math.max(0, ...charts.map((corner) => corner.x)),
-    chartHeight: Math.max(0, ...charts.map((corner) => corner.y)),
-  };
-}
-
-/** Where the sheet's last cell ends, past the frozen panes. A viewport past it makes the engine throw. */
-function end(
-  opened: Opened,
-  sheet: number,
-  frozen: { readonly width: number; readonly height: number },
-) {
-  const key = `${sheet}:${frozen.width}:${frozen.height}`;
-
-  if (opened.ends.has(key)) return opened.ends.get(key);
-
-  const measured = measureEnd(opened.workbook, sheet, frozen);
-
-  opened.ends.set(key, measured);
-
-  return measured;
-}
-
-function measureEnd(
-  workbook: WorkbookHandle,
-  sheet: number,
-  frozen: { readonly width: number; readonly height: number },
-) {
-  const last = attempt(() => workbook.cellPosition(sheet, lastCell.row, lastCell.col));
-
-  if (!last) return undefined;
-
-  // A viewport one pixel past the frozen panes, on the last cell, reports where that cell ends.
-  const grid = attempt(
-    () =>
-      workbook.displayList({
-        x: last.x,
-        y: last.y,
-        width: frozen.width + 1,
-        height: frozen.height + 1,
-      }).grid,
-  );
-
-  // The engine works in single precision there, so stay a little short of the edge.
-  const margin = 2;
-
-  return {
-    x:
-      last.x +
-      Math.max(0, (grid ? (grid.colOffsets[grid.colOffsets.length - 1] ?? 0) : 0) - frozen.width) -
-      margin,
-    y:
-      last.y +
-      Math.max(0, (grid ? (grid.rowOffsets[grid.rowOffsets.length - 1] ?? 0) : 0) - frozen.height) -
-      margin,
-  };
+  return { info: opened.info, ...layout(opened, sheet) };
 }
 
 /** The cells of a range on a sheet as the engine reads them, row by row; undefined when it cannot. */
@@ -338,25 +236,4 @@ function read(opened: Opened, sheet: number, range: CellRange) {
   const result = attempt(() => opened.workbook.readCells({ ranges: [target] }));
 
   return result?.ok ? result.ranges[0]?.cells : undefined;
-}
-
-/** The workbook's sheets but its hidden and very hidden ones, which Excel lists only to unhide. */
-function visibleTabs(workbook: WorkbookHandle, info: SheetInfo): SheetTab[] {
-  const names = info.sheetNames;
-
-  const result = attempt(() =>
-    workbook.exportStructured({
-      includeHiddenSheets: true,
-      includeDefinedNames: false,
-      scope: names.map((_, sheet) => ({ sheet, range: "A1" })),
-    }),
-  );
-
-  const hidden = new Set(
-    (result?.ok ? result.content.sheets : [])
-      .filter((sheet) => sheet.visibility === "hidden" || sheet.visibility === "veryHidden")
-      .flatMap((sheet) => (sheet.anchor.kind === "sheet" ? [sheet.anchor.sheet.index] : [])),
-  );
-
-  return names.flatMap((name, index) => (hidden.has(index) ? [] : [{ index, name }]));
 }

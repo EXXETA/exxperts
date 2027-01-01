@@ -12,6 +12,7 @@ import { type PersistentAgentAiProfileId, getPersistentRoomModelLocks, OPENAI_CO
 import { GATEWAY_PROVIDER_ID_PREFIX } from "./openai-compatible-gateways.js";
 import type { PersistentAgentAiProfileStateSource } from "./persistent-agent-ai-profile-state.js";
 import type { KeyRefusal } from "./model-call-causes.js";
+import type { Unreached } from "../../web-ui/src/turn-failure-line.js";
 import { estimateTokens } from "./token-estimate.js";
 import { app } from "./server-app.js";
 
@@ -62,19 +63,11 @@ const WEB_CHAT_MODEL_LABELS: Record<string, Record<string, string>> = {
 // The key provider serves the Anthropic list, so it shows the same names.
 WEB_CHAT_MODEL_LABELS[ANTHROPIC_API_KEY_PROVIDER] = WEB_CHAT_MODEL_LABELS.anthropic;
 
-// Models Anthropic's API refuses though the runtime's list still names them. AI setup and the Model pickers leave them
-// out for the sign-in and the key; a room already set to one is untouched and keeps its refusal.
-const ANTHROPIC_REFUSED_MODELS = new Set(["claude-opus-4-5", "claude-opus-4-5-20251101", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929"]);
-
-function modelOffered(provider: string, modelId: string): boolean {
-	return !((provider === "anthropic" || provider === ANTHROPIC_API_KEY_PROVIDER) && ANTHROPIC_REFUSED_MODELS.has(modelId));
-}
-
 const DEFAULT_AGENT_SESSION_MAX_TOKENS_CAP = 32000;
 
 type WebChatModelSelection = { provider: string; model: string };
 
-type WebChatModelOption = WebChatModelSelection & { label: string; recommended?: boolean; contextWindow?: number };
+type WebChatModelOption = WebChatModelSelection & { label: string; recommended?: boolean; /** Only its service has named it: this version doesn't know it. */ fromService?: true; contextWindow?: number };
 
 type RegistryModel = NonNullable<ReturnType<ModelRegistry["find"]>>;
 
@@ -134,6 +127,12 @@ type PersistentAgentAiProfileDiagnostic = {
 		label?: string;
 		/** The service refused the saved key, or found the sign-in gone, at the last call; `ready` still says only that it is set up. */
 		keyRefused?: KeyRefusal;
+		/** The last call could not reach it. */
+		unreached?: Unreached;
+		/** An AI at an address that was connected without a key. */
+		needsNoKey?: true;
+		/** The computer's key store doesn't open its saved key or sign-in now; `ready` still says only that it is set up. */
+		closed?: true;
 	};
 	active: boolean;
 	ready: boolean;
@@ -215,8 +214,8 @@ type MemoryModelTooSmallPayload = { provider: string; model: string; room?: stri
 /** A provider's name as AI setup shows it; the curated table when the catalog does not know it. */
 function roomModelProviderLabel(providerId: string, catalog?: RoomModelCatalog): string {
 	const label = catalog?.providers.find((provider) => provider.providerId === providerId)?.label ?? webChatProviderLabel(providerId);
-	// On a shared server a gateway no longer saved has no name left, only its id: the sentences then name the model alone.
-	return isSharedServer() && isGatewayProviderId(providerId) && label === providerId ? "" : label;
+	// A gateway no longer saved has no name left, only its id: the sentences then name the model alone.
+	return isGatewayProviderId(providerId) && label === providerId ? "" : label;
 }
 
 function roomModelLockPayload(lock: PersistentAgentModelLock | null, registry: ModelRegistry, catalog?: RoomModelCatalog): RoomModelLockPayload | null {
@@ -292,10 +291,12 @@ function roomModelsPayload(agentId: string, catalog = createRoomModelCatalog(), 
  * the viewer does not see is read from its agent.json, models file and settings
  * only, never its status, since a status read writes. A linked room is left
  * out: its memory and model are the room it reads, which is counted itself.
+ * `unseenToo` false leaves the rooms the viewer does not see out whole, unread:
+ * a paired device is not told that a hidden room is there.
  */
-function memoryBudgetsOnDefault(viewer: RoomViewer): Array<{ budgetTokens: number; room?: string }> {
+function memoryBudgetsOnDefault(viewer: RoomViewer, unseenToo = true): Array<{ budgetTokens: number; room?: string }> {
 	const seen = new Map(listPersistentAgents(viewer).map((room) => [room.id, room.displayName || room.id]));
-	const unseen = listPersistentAgentIds().filter((id) => !seen.has(id) && !isLinkedRoomId(id) && !isPersistentAgentArchived(createPersistentAgentInstance(id).readAgentJson()));
+	const unseen = !unseenToo ? [] : listPersistentAgentIds().filter((id) => !seen.has(id) && !isLinkedRoomId(id) && !isPersistentAgentArchived(createPersistentAgentInstance(id).readAgentJson()));
 	const budget = (id: string) => readPersistentRoomMaintenanceSettings(id).memoryBudgetTokens;
 	return [
 		...[...seen].filter(([id]) => !readRoomModels(id)?.memory).map(([id, room]) => ({ budgetTokens: budget(id), room })),
@@ -303,9 +304,10 @@ function memoryBudgetsOnDefault(viewer: RoomViewer): Array<{ budgetTokens: numbe
 	];
 }
 
-function aiDefaultsPayload(viewer: RoomViewer, catalog = createRoomModelCatalog(), registry = catalog.registry): Record<RoomModelTask, RoomModelRowPayload> {
+function aiDefaultsPayload(viewer: RoomViewer, catalog = createRoomModelCatalog(), unseenToo = true): Record<RoomModelTask, RoomModelRowPayload> {
+	const registry = catalog.registry;
 	// A Memory default must hold the memory of every room on the default, as the save checks.
-	const onDefault = memoryBudgetsOnDefault(viewer);
+	const onDefault = memoryBudgetsOnDefault(viewer, unseenToo);
 	return {
 		conversation: roomModelRowPayload(resolveAiDefault("conversation", catalog), "conversation", registry, catalog, "defaults"),
 		memory: { ...roomModelRowPayload(resolveAiDefault("memory", catalog), "memory", registry, catalog, "defaults"), tooSmall: memoryModelsTooSmall(catalog, onDefault) },
@@ -402,7 +404,16 @@ function roomEffortStatusPayload(agentId: string, threadId: string, session: any
 	// order, just without the labels or the folding.
 	const supported = (session?.getAvailableThinkingLevels?.() ?? []) as RoomEffortLevel[];
 	const current = chosenLevel ?? effectiveConversationEffortChoice(agentId, threadId) ?? (session?.thinkingLevel as RoomEffortLevel | undefined) ?? "off";
+	if (session) levelsShown.set(session, model?.thinkingLevelMap);
 	return { ...effortOnModel(model, current), supported };
+}
+
+/** The levels each open conversation's dial was last drawn from. */
+const levelsShown = new WeakMap<object, unknown>();
+
+/** Whether the model's levels changed since: a gateway can name the ones it takes in the middle of an answer. */
+function effortDialOutdated(session: any): boolean {
+	return levelsShown.has(session) && levelsShown.get(session) !== session.model?.thinkingLevelMap;
 }
 
 /**
@@ -516,5 +527,5 @@ function memoryModelWindow(lock: PersistentAgentModelLock, registry: ModelRegist
 	}
 }
 
-export { aiDefaultsPayload, memoryBudgetsOnDefault, applyRoomEffortToSession, contextHealthForSession, effectiveDefaultMaxTokens, getWebChatModelRegistry, initialContextHealthForSession, memoryModelWindow, modelContextWindow, modelOffered, modelStatusPayload, parseRoomModelPatch, persistentAgentRoomCuratedModels, providerDisplayNameCache, recordConversationEffortChoice, effortOnModel, roomEffortStatusPayload, roomModelLockPayload, roomModelNames, roomModelRefusal, roomModelsPayload, webChatModelLabel, webChatProviderLabel };
+export { aiDefaultsPayload, memoryBudgetsOnDefault, applyRoomEffortToSession, contextHealthForSession, effectiveDefaultMaxTokens, getWebChatModelRegistry, initialContextHealthForSession, memoryModelWindow, modelContextWindow, modelStatusPayload, parseRoomModelPatch, persistentAgentRoomCuratedModels, providerDisplayNameCache, recordConversationEffortChoice, effortOnModel, effortDialOutdated, roomEffortStatusPayload, roomModelLockPayload, roomModelNames, roomModelRefusal, roomModelsPayload, webChatModelLabel, webChatProviderLabel };
 export type { PersistentAgentAiProfileDiagnostic, PersistentAgentAiProfileSelectionStatus, ProfileModelDiagnostic, RegistryModel, WebChatModelOption };

@@ -2,7 +2,9 @@
 // of the open conversation, and opening a room from Home fetches the thread and
 // saves it again before it opens. Boots the real server against an isolated
 // HOME with a real room, saves a conversation of about 2 MB, reads it back and
-// saves it again the way the open does.
+// saves it again the way the open does. So does one with a step the AI gave a
+// field named as an object's own members are: only that field goes.
+import nodeAssert from "node:assert/strict";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -59,20 +61,23 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
 	const roomId = createPersistentAgentFromScaffoldInput({ displayName: "Long Conversation Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.id;
-	server = startSmokeServer({
-		env: {
-			...process.env,
-			HOME: tempHome, USERPROFILE: tempHome,
-			PORT: String(port),
-			...SMOKE_SERVER_AUTH_ENV,
-			EXXETA_HOME: repoRoot,
-			EXXPERTS_CODING_AGENT_DIR: tempAgentRuntimeRoot,
-			EXXETA_PERSISTENT_AGENTS_ROOT: tempAgentsRoot,
-		},
-	});
-	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
-	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
-	await waitForServer(server, baseUrl, 15000);
+	const start = async () => {
+		server = startSmokeServer({
+			env: {
+				...process.env,
+				HOME: tempHome, USERPROFILE: tempHome,
+				PORT: String(port),
+				...SMOKE_SERVER_AUTH_ENV,
+				EXXETA_HOME: repoRoot,
+				EXXPERTS_CODING_AGENT_DIR: tempAgentRuntimeRoot,
+				EXXETA_PERSISTENT_AGENTS_ROOT: tempAgentsRoot,
+			},
+		});
+		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
+		server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
+		await waitForServer(server, baseUrl, 15000);
+	};
+	await start();
 
 	const threadUrl = `${baseUrl}/api/persistent-agents/${encodeURIComponent(roomId)}/threads/pi_long_conversation01`;
 	const save = (items: unknown[]) => authedFetch(threadUrl, {
@@ -101,6 +106,25 @@ try {
 	const reopened = await save(record.items);
 	assert(reopened.status === 200, `the open's re-save: expected 200, got ${reopened.status}`);
 	console.log("  ok  the room opens again (read back, saved again)");
+
+	// 3. The same conversation with two such fields, as the server keeps a step the AI called that way.
+	const saying = 'Keep "__proto__": 1 as I wrote it.';
+	const whole = record.items.map((item) => (item.id === "u3" ? { ...item, text: saying } : item));
+	assert((await save(whole)).status === 200, "a message about such a name is saved");
+	await stopSmokeServer(server!);
+	const threadFile = path.join(tempAgentsRoot, roomId, "runtime", "threads", "pi_long_conversation01.json");
+	const kept = fs.readFileSync(threadFile, "utf-8");
+	const odd = kept.replace('"path": "part-1.md"', '"path": "part-1.md", "__proto__": { "admin": true }').replace('"path": "part-2.md"', '"path": "part-2.md", "constructor": { "prototype": { "admin": true } }');
+	assert(odd.includes('"__proto__": {') && odd.includes('"constructor": {'), "both fields stand in the saved file");
+	fs.writeFileSync(threadFile, odd);
+	await start();
+	const opened = (await (await authedFetch(threadUrl)).json()) as { thread: { items: unknown[] } };
+	assert(JSON.stringify(opened).includes('"__proto__":{'), "the page is given the step as it was called");
+	const again = await save(opened.thread.items);
+	assert(again.status === 200, `the open's re-save with such fields: expected 200, got ${again.status}`);
+	const after = ((await (await authedFetch(threadUrl)).json()) as { thread: { items: unknown[] } }).thread;
+	nodeAssert.deepEqual(after.items, JSON.parse(kept).items, "only the two fields are gone");
+	console.log("  ok  a step with a field named __proto__ or constructor keeps no room shut: the field goes, all else stays");
 
 	console.log("thread-save-size smoke: PASS");
 } catch (error) {

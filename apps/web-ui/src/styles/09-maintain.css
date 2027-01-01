@@ -41,7 +41,7 @@
 	align-items: center;
 }
 .absorb-workspace-header.compact h1 {
-	font-size: 22px;
+	font-size: var(--size-title);
 	margin: 0;
 }
 .absorb-workspace-header.compact > div > p:not(.card-kicker) {
@@ -75,7 +75,8 @@
 	display: flex;
 	align-items: flex-start;
 }
-.maintain-confirm-backdrop { z-index: 60; }
+/* Over the settings window (70), which asks some of these. */
+.maintain-confirm-backdrop { z-index: 80; }
 /* The app's confirm question (confirm-dialog.tsx) answers for whatever layer
    asked it, room settings and the settings overlay included, so it sits
    above all of them. */
@@ -92,7 +93,7 @@
 	}
 }
 .maintain-confirm-card h2 {
-	font-size: 21px;
+	font-size: var(--size-title);
 	margin: 0;
 }
 .maintain-confirm-card p {
@@ -102,14 +103,14 @@
 }
 /* A question's choices, one of them picked, and its box to tick. */
 .confirm-choices { display: flex; flex-wrap: wrap; gap: 8px; }
-.confirm-choices button { padding: 7px 13px; border: 1px solid color-mix(in srgb, var(--exx-text) 14%, transparent); border-radius: 10px; background: none; color: var(--exx-text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.confirm-choices button { padding: 7px 13px; border: 1px solid color-mix(in srgb, var(--exx-text) 14%, transparent); border-radius: 8px; background: none; color: var(--exx-text); font: inherit; font-size: var(--size-small); cursor: pointer; }
 .confirm-choices button:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); }
 .confirm-choices button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--exx-plan-shape) 70%, var(--exx-text)); background: color-mix(in srgb, var(--exx-plan-shape) 18%, transparent); }
-.confirm-check { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
-.confirm-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--exx-text); }
+.confirm-check { display: flex; align-items: center; gap: 10px; font-size: var(--size-body); cursor: pointer; }
+.confirm-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--exx-on-edge); }
 /* The header's text and button line up with the 900px column the cards use,
  * instead of hugging the window edge while the cards sit in the middle. */
-/* The chooser is laid out like Home: one left-aligned column, the page title
+/* The chooser is laid out like All rooms: one left-aligned column, the page title
  * in the display face, one line under it, the content starting on the same
  * left edge as the title. */
 .maintain-workspace .absorb-workspace-header,
@@ -141,7 +142,7 @@
 }
 .with-product-sidebar > .maintain-workspace .absorb-workspace-header h1 {
 	font-variation-settings: "wght" 760;
-	font-size: 28px;
+	font-size: var(--size-title);
 	letter-spacing: -0.01em;
 	line-height: 1.15;
 	margin: 0 0 6px;
@@ -151,7 +152,7 @@
 }
 .maintain-workspace .absorb-workspace-header p:not(.card-kicker) {
 	max-width: none;
-	font-size: 15px;
+	font-size: var(--size-body);
 }
 .maintain-workspace .absorb-workspace-header .rs-btn {
 	margin-top: 0;
@@ -163,7 +164,7 @@
 .absorb-workspace.maintain-workspace .checkpoint-proposal-heading h2,
 .absorb-workspace.maintain-workspace .checkpoint-generating-state h2 {
 	margin-top: 0;
-	font-size: 28px;
+	font-size: var(--size-title);
 	line-height: 1.1;
 	letter-spacing: -0.02em;
 }
@@ -211,7 +212,7 @@
 }
 .absorb-run-change.compact .absorb-run-change-line {
 	color: var(--muted);
-	font-size: 13.5px;
+	font-size: var(--size-small);
 }
 /* An older value's line sits under its row, not beside it. */
 .absorb-run-change.compact .absorb-run-change-reason {
@@ -230,7 +231,7 @@
 .absorb-run-archive > summary::-webkit-details-marker { display: none; }
 .absorb-run-archive > summary h3 { margin: 0; }
 .absorb-run-archive-toggle {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 	color: var(--fg-soft);
 }
@@ -247,11 +248,11 @@
 .absorb-run-note-editor textarea {
 	width: 100%;
 	font: inherit;
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 1.5;
 	padding: 10px 12px;
 	border: 1px solid var(--border);
-	border-radius: 10px;
+	border-radius: 8px;
 	background: var(--panel-2);
 	color: var(--fg);
 	resize: vertical;
@@ -290,7 +291,7 @@
 	gap: 8px;
 	background: var(--panel-2);
 	border: 1px solid var(--border);
-	border-radius: 18px;
+	border-radius: 12px;
 	padding: 12px 12px 10px;
 }
 .absorb-discussion-box:focus-within {
@@ -308,7 +309,7 @@
 	border: none;
 	border-radius: 0;
 	padding: 2px 6px;
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 1.45;
 	min-height: 46px;
 	max-height: 40vh;
@@ -328,7 +329,7 @@
 .absorb-discussion-box-bottom .absorb-discussion-counter {
 	grid-column: auto;
 	margin: 0;
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .absorb-discussion-actions {
 	display: flex;
@@ -365,18 +366,18 @@
 	background: transparent;
 }
 .absorb-discussion-aside .absorb-assessment-section h3 {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 	margin: 0 0 8px;
 }
 .absorb-discussion-aside li,
 .absorb-discussion-aside p {
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 .absorb-discussion-aside-label {
 	margin: 0;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.5;
 	color: var(--muted);
 	padding-bottom: 12px;
@@ -391,7 +392,7 @@
 	padding-block: 12px;
 }
 .maintain-workspace .absorb-workspace-header.compact h1 {
-	font-size: 22px;
+	font-size: var(--size-title);
 	margin: 0;
 }
 .maintain-chooser-column {
@@ -404,7 +405,7 @@
 /* The room's state is the line under the title: the numbers are the only bold words. */
 .maintain-workspace .absorb-workspace-header p.maintain-status {
 	color: var(--fg-soft);
-	font-size: 16px;
+	font-size: var(--size-body);
 }
 .maintain-status strong {
 	color: var(--fg);
@@ -415,7 +416,7 @@
  * filled "Start". */
 .maintain-actions {
 	border: 1px solid var(--border-soft);
-	border-radius: 16px;
+	border-radius: 12px;
 	background: color-mix(in srgb, var(--panel) 82%, transparent);
 	overflow: hidden;
 	display: flex;
@@ -435,10 +436,6 @@
 	gap: 28px;
 	padding: 24px 26px;
 	transition: background 120ms ease;
-}
-.maintain-action + .maintain-action,
-.maintain-action-row + .maintain-action {
-	border-top: 1px solid var(--border-soft);
 }
 /* A card with a second way in beside it: Discuss first sits next to Start,
    outside the card's own button. */
@@ -490,18 +487,18 @@
 }
 .maintain-action-title {
 	font-weight: 700;
-	font-size: 22px;
+	font-size: var(--size-title);
 	line-height: 1;
 	letter-spacing: -0.02em;
 }
 .maintain-action-text {
 	color: var(--muted);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 1.5;
 	overflow-wrap: anywhere; /* the room's name sits in this sentence and may be one long word */
 }
 .maintain-action-tag {
-	font-size: 11px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 	color: var(--fg);
 	border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent);
@@ -516,7 +513,7 @@
 	box-sizing: border-box;
 	height: 32px;
 	font-weight: 700;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	color: var(--fg);
 	border: 1px solid var(--border);
 	border-radius: 8px;
@@ -544,7 +541,7 @@
 .maintain-footnote {
 	margin: 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 .absorb-workspace .checkpoint-preview-actions {
@@ -584,13 +581,6 @@
 	display: inline;
 	margin: 0;
 }
-.absorb-count-delta {
-	display: block;
-	margin-top: 4px;
-	color: var(--muted);
-	font-size: 11.5px;
-	font-family: var(--exx-font-mono);
-}
 .absorb-assessment-flow {
 	grid-template-columns: 1fr;
 }
@@ -618,7 +608,7 @@
 	gap: 16px;
 }
 .absorb-assessment-section h3 {
-	font-size: 18px;
+	font-size: var(--size-window);
 	line-height: 1.1;
 	margin: 0;
 }
@@ -626,26 +616,15 @@
 	margin: 0;
 	padding-left: 20px;
 	line-height: 1.62;
-	font-size: 15px;
+	font-size: var(--size-body);
 }
-.absorb-assessment-section li + li {
+.absorb-assessment-section li:where(:not(:first-child)) {
 	margin-top: 5px;
 }
 .absorb-assessment-section p {
 	margin: 0;
 	color: var(--muted);
 	line-height: 1.5;
-}
-.absorb-change-block {
-	display: grid;
-	gap: 5px;
-}
-.absorb-change-block + .absorb-change-block {
-	border-top: 1px solid color-mix(in srgb, var(--border-soft) 34%, transparent);
-	padding-top: 12px;
-}
-.absorb-change-block strong {
-	font-size: 12px;
 }
 .absorb-review-strip {
 	display: flex;
@@ -669,34 +648,11 @@
 	color: var(--muted);
 }
 .absorb-review-status strong {
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.1;
 }
 .absorb-review-status.ok strong { color: var(--success); }
 .absorb-review-status.error strong { color: var(--danger); }
-.absorb-result-grid {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 10px;
-	text-align: left;
-}
-.absorb-result-card {
-	border: 1px solid var(--border);
-	border-radius: 14px;
-	padding: 13px 14px;
-	background: var(--panel);
-	display: grid;
-	gap: 5px;
-}
-.absorb-result-card span {
-	font-size: 10px;
-	font-weight: 700;
-	color: var(--muted);
-}
-.absorb-result-card strong {
-	font-size: 14px;
-	line-height: 1.2;
-}
 .absorb-proposal-sections {
 	display: grid;
 	gap: 16px;
@@ -716,7 +672,7 @@
 	background: transparent;
 }
 .absorb-proposal-section h3 {
-	font-size: 20px;
+	font-size: var(--size-title);
 	line-height: 1.1;
 	margin: 0 0 10px;
 }
@@ -731,13 +687,13 @@
 	overflow: auto;
 	white-space: pre-wrap;
 	border: 1px solid var(--border-soft);
-	border-radius: 10px;
+	border-radius: 8px;
 	padding: 10px;
-	font: 12px/1.45 var(--exx-font-mono);
+	font: var(--size-meta)/1.45 var(--exx-font-mono);
 }
 .absorb-candidate-disclosure summary {
 	cursor: pointer;
-	font-size: 13px;
+	font-size: var(--size-small);
 	font-weight: 700;
 	list-style-position: outside;
 }
@@ -750,7 +706,7 @@
 	display: grid;
 	gap: 10px;
 	line-height: 1.62;
-	font-size: 15px;
+	font-size: var(--size-body);
 }
 /* Document-flow reading on the assessment and proposal pages: headings, chips
  * and actions align left with the content instead of zigzagging between
@@ -784,12 +740,6 @@
 	margin: 0 auto;
 	width: 100%;
 }
-.absorb-saved-state .absorb-result-grid {
-	grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-}
-.absorb-change-table tbody tr:nth-child(even) td {
-	background: color-mix(in srgb, var(--fg) 3%, transparent);
-}
 .absorb-candidate-disclosure .absorb-markdown-preview {
 	max-height: 480px;
 	overflow: auto;
@@ -804,52 +754,5 @@
 }
 .absorb-markdown-preview ul {
 	padding-left: 18px;
-}
-.absorb-table-wrap {
-	overflow: auto;
-}
-.absorb-change-table {
-	width: 100%;
-	border-collapse: collapse;
-	font-size: 13px;
-	line-height: 1.45;
-}
-.absorb-change-table th,
-.absorb-change-table td {
-	border: 1px solid var(--border-soft);
-	padding: 11px 12px;
-	vertical-align: top;
-}
-.absorb-change-table th {
-	font-size: 10px;
-	color: var(--muted);
-	background: color-mix(in srgb, var(--panel) 84%, var(--fg) 4%);
-}
-.absorb-action-pill {
-	display: inline-flex;
-	border-radius: 999px;
-	padding: 2px 8px;
-	font-size: 12px;
-	font-weight: 700;
-}
-.absorb-action-pill.drop {
-	color: var(--exx-pill-drop);
-	background: color-mix(in srgb, var(--exx-pill-drop) 16%, transparent);
-}
-.absorb-action-pill.promote {
-	color: var(--success);
-	background: color-mix(in srgb, var(--success) 16%, transparent);
-}
-.absorb-action-pill.update {
-	color: var(--exx-pill-update);
-	background: color-mix(in srgb, var(--exx-pill-update) 16%, transparent);
-}
-.absorb-action-pill.neutral {
-	color: var(--muted);
-	background: color-mix(in srgb, var(--muted) 14%, transparent);
-}
-.absorb-raw-markdown-disclosure {
-	border-top: 1px solid var(--border-soft);
-	padding-top: 10px;
 }
 

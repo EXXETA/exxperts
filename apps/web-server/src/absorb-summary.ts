@@ -105,12 +105,6 @@ function pageFields(text: string): PageFields {
 	};
 }
 
-/** A summary's own lines, as its notes would read them: no heading, comment, field label or empty Parked. */
-export function summaryLines(text: string): string[] {
-	const fields = pageFields(text);
-	return [...fields.arc, ...fields.body, ...fields.parked.filter((line) => !NOTHING_PARKED.test(line.replace(BULLET, "").trim()))];
-}
-
 /** A bullet of a summary with the lines that continue it, the heading above it, and whether it is parked. */
 export interface SummaryGroup {
 	lines: string[];

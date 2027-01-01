@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import fs from "node:fs";
@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { CONSULT_ALREADY_RUNNING, CONSULT_QUESTION_MAX_CHARS } from "../src/consult.js";
 import { CONSULT_TOO_LONG } from "../src/room-live-sessions.js";
 import { askAgainOf, CONSULT_TIME_LIMIT_CODE, consultItemId, createConsultState, readHeldConsult, reduceConsult, type ConsultAction } from "../../web-ui/src/consult-stream.js";
-import { askForget, authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { askForget, authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // Consult MR-2 end-to-end: the consult_* WebSocket family against a real
 // spawned server, with a synthetic OpenAI-compatible SSE gateway standing in
@@ -279,12 +280,7 @@ function smokeEnv(): NodeJS.ProcessEnv {
 
 /** Starts the server; `shared`: as a shared server whose people the smoke names (team-room-shared-server.ts). */
 async function startServer(shared: boolean): Promise<ChildProcessWithoutNullStreams> {
-	const started = spawn("npx", ["tsx", ...(shared ? ["--import", teamEntry] : []), "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeEnv(),
-	});
+	const started = startSmokeServer({ env: smokeEnv() }, { imports: shared ? [teamEntry] : [] });
 	started.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	started.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(started, baseUrl, 20_000);

@@ -58,7 +58,12 @@ describe("generateSummary reasoning options", () => {
 		completeSimpleMock.mockResolvedValue(mockSummaryResponse);
 	});
 
-	it("uses the provided thinking level for reasoning-capable models", async () => {
+	it("keeps nothing in the provider's cache, which charges for it", async () => {
+		await generateSummary(messages, createModel(true), 2000, "test-key");
+		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({ cacheRetention: "none" });
+	});
+
+	it("thinks at most a little, with room for it beside the summary's own words", async () => {
 		await generateSummary(
 			messages,
 			createModel(true),
@@ -73,8 +78,11 @@ describe("generateSummary reasoning options", () => {
 
 		expect(completeSimpleMock).toHaveBeenCalledTimes(1);
 		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({
-			reasoning: "medium",
+			reasoning: "low",
 			apiKey: "test-key",
+			// The room asked for stays inside the model's own output limit.
+			maxTokens: 8192,
+			leaveRetriesOn: [429],
 		});
 	});
 

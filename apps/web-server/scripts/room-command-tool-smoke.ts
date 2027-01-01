@@ -18,14 +18,15 @@
 // - a background run on the same room is offered no bash, a memory worker no tools.
 //
 // The stand-in shells are shell scripts, so this needs a machine that is not Windows.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -142,9 +143,7 @@ function writeHome(label: string, gatewayPort: number): { home: string; agentDir
 async function startServer(label: string, gatewayPort: number, extraEnv: Record<string, string>): Promise<SmokeServer> {
 	const { home, agentDir, agentsRoot } = writeHome(label, gatewayPort);
 	const port = await freePort();
-	const child = spawn("npx", ["tsx", "src/index.ts"], {
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	const child = startSmokeServer({
 		env: smokeHomeEnv(home, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, ...extraEnv }) as NodeJS.ProcessEnv,
 	});
 	const output: string[] = [];
@@ -422,7 +421,7 @@ try {
 	assert(backgroundTools.includes("read") && !backgroundTools.includes("bash"), `a background run has its file tools and no bash, got ${JSON.stringify(backgroundTools)}`);
 	console.log("ok: a background run is offered no bash");
 
-	// 8. Nor is a memory worker offered any tool. Specialist templates can't grant bash: specialist-runtime-smoke holds that.
+	// 8. Nor is a memory worker offered any tool.
 	const { AuthStorage, ModelRegistry } = await import("@exxeta/exxperts-runtime");
 	const { runIsolatedPersistentAgentWorker } = await import("../src/persistent-agent-worker-runtime.js");
 	const workerRegistry = ModelRegistry.create(AuthStorage.create(path.join(agentDir, "auth.json")), path.join(agentDir, "models.json"));
@@ -450,6 +449,13 @@ try {
 		assert(modes.includes("bash sequential") && modes.every((mode) => mode.endsWith(" sequential")), `${where}: every command tool runs its message's calls in order, got ${modes.join(", ")}`);
 	}
 	console.log("ok: the command tool runs its message's calls in order, plain, in the Mac's box and in the Windows box");
+	// Only a command that never started says so: what one printed before it failed was read.
+	const ended = async (tools: typeof offered.plain.tools, name: string, command: string) => tools.find((tool) => tool.name === name)!.execute(`ended-${name}`, { command, reason: "To see", explanation: "To see" }, undefined, undefined, undefined as never).then(() => ({ message: "it ran", refused: undefined }), (error: Error & { refused?: true }) => error);
+	const printed = await ended(offered.plain.tools, "bash", "echo evergreen; exit 1");
+	assert(/evergreen/.test(printed.message) && printed.refused === undefined, `a failed command's error holds what it printed, got ${JSON.stringify(printed)}`);
+	const unasked = await ended(offered.mac.tools, "run_outside_box", "echo evergreen");
+	assert(unasked.refused === true, `a command that never ran is told apart, got ${JSON.stringify(unasked)} ${unasked.message}`);
+	console.log("ok: a command that never started is told apart from one that failed");
 
 	// 10. A folder's shell path can't hide the Windows no-shell line.
 	const programFiles = path.join(tempRoot, "program-files");

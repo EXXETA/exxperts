@@ -126,8 +126,8 @@ describe("the built document packages", () => {
 
 	test("the release's file limits hold unchanged, with the tools counted in the archive and outside the desktop's app folder", () => {
 		const release = fs.readFileSync(path.join(repoRoot, "scripts", "bundle-release.mjs"), "utf8");
-		assert.match(release, /^const MAX_ARCHIVE_FILES = 15_000;$/m);
-		assert.equal(DESKTOP_MAX_FILES, 2_600);
+		assert.match(release, /^const MAX_ARCHIVE_FILES = 16_000;$/m);
+		assert.equal(DESKTOP_MAX_FILES, 2_850);
 		const build = release.indexOf('"bundle-document-tools.mjs"');
 		assert.ok(build !== -1 && build < release.indexOf("const archiveFiles = countFiles(staging);"), "the tools are built before the archive's files are counted");
 		assert.match(release.slice(build, release.indexOf("\n", build)), /path\.join\(stagingTop, "vendor", "document-tools"\)/);
@@ -148,14 +148,11 @@ describe("the built document packages", () => {
 		assert.equal(glob.version, "7.2.3");
 	});
 
-	test("the release's scan and both bills of materials read the list's lockfile", () => {
+	test("both scans and the release's bill of materials read the list's lockfile", () => {
 		const workflow = (name) => fs.readFileSync(path.join(repoRoot, ".github", "workflows", name), "utf8");
-		for (const name of ["release.yml", "sbom.yml"]) {
-			assert.ok(workflow(name).includes(LOCKFILE_ARG), `${name} scans the lockfile`);
-			assert.match(workflow(name), /cd \.\.\/document-tools && .*--output-file \.\.\/\.\.\/sbom-document-tools\.cdx\.json/);
-		}
+		for (const name of ["release.yml", "weekly.yml"]) assert.ok(workflow(name).includes(LOCKFILE_ARG), `${name} scans the lockfile`);
+		assert.match(workflow("release.yml"), /cd \.\.\/document-tools && .*--output-file \.\.\/\.\.\/sbom-document-tools\.cdx\.json/);
 		assert.match(workflow("release.yml"), /gh release upload .*sbom-document-tools\.cdx\.json/);
-		assert.match(workflow("sbom.yml"), /^\s+sbom-document-tools\.cdx\.json$/m);
 		// What the public pages promise a release carries.
 		for (const page of ["SECURITY.md", "docs/release-pipeline.md"]) {
 			assert.match(fs.readFileSync(path.join(repoRoot, ...page.split("/")), "utf8"), /four CycloneDX SBOMs[^\n]*sbom-document-tools\.cdx\.json/, page);

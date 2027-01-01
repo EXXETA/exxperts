@@ -1,4 +1,4 @@
-import { applyCuts, cutAnswerPart, isShared, itemsAsShown, keyOfId, landTurnItems, legacyInsertIndex, mergeSaveById, pickAnswerPart, readRemovedIds, readShownPrompt, readTurnKey, REMOVED_IDS_CAP, SERVER_ID_FORMS, storedFailureOwner, type ThreadItem, type TurnPlace, withFailureLinesOf } from "../src/thread-items-by-id.js";
+import { withAnswersKept, applyCuts, cutAnswerPart, isShared, itemsAsShown, keyOfId, landTurnItems, legacyInsertIndex, mergeSaveById, pickAnswerPart, readRemovedIds, readShownPrompt, readTurnKey, REMOVED_IDS_CAP, SERVER_ID_FORMS, storedFailureOwner, type ThreadItem, type TurnPlace, withFailureLinesOf } from "../src/thread-items-by-id.js";
 import { STOP_CUT_ANSWER_FIRST, STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
 import { createTurnStepLog, withFrameIds } from "../src/persistent-room-turn-steps.js";
 import { createTurnFrameCoalescer } from "../src/turn-frame-coalescer.js";
@@ -98,6 +98,19 @@ row("on a shared server a stale save keeps what another page saved and the serve
 	assert(ids(kept) === "k1,k1-a1,i_other", `the other page's item and the landing stay, the removed one goes, got ${ids(kept)}`);
 	const desktop = mergeSaveById(file, stale, new Set(["i_gone"]), always);
 	assert(ids(desktop) === "k1,k1-a1", `on the desktop only landed items come back, got ${ids(desktop)}`);
+});
+
+row("what a scheduled run said comes back to a page that read the conversation before it ended", () => {
+	const asked = { kind: "user", id: "scheduled-user-run_1", text: "Look after the money." };
+	const step = { kind: "tool", id: "scheduled-step-run_1-1", name: "edit", status: "done" };
+	const answer = { kind: "assistant", id: "scheduled-assistant-run_1", text: "The flights went up." };
+	const file = [q("i_old", "Before"), asked, step, answer];
+	for (const [read, saved] of [["before it began", [q("i_old", "Before"), q("k2", "Next")]], ["while it ran", [q("i_old", "Before"), asked, q("k2", "Next")]]] as const) {
+		const kept = ids(mergeSaveById(file, saved, none, always));
+		assert(kept === "i_old,scheduled-user-run_1,scheduled-step-run_1-1,scheduled-assistant-run_1,k2", `read ${read}, got ${kept}`);
+	}
+	const deleted = ids(mergeSaveById(file, [q("i_old", "Before")], new Set([asked.id, step.id, answer.id]), always));
+	assert(deleted === "i_old", `what the person deleted stays out, got ${deleted}`);
 });
 
 // What the server makes under each of its own forms of id (SERVER_ID_FORMS), written by hand: the kind, null where
@@ -517,6 +530,20 @@ row("the server stop's line asks only the person whose turn it cut to send again
 	assert(!("askedBy" in forged[0]!), "a page's save never sets who asked");
 	const saved = mergeSaveById([{ ...line, askedBy: anna }], [{ kind: "system", id: "k1-partial", level: "error", text: STOP_CUT_ANSWER_FIRST }], new Set(), always);
 	assert(saved[0]?.text === STOP_CUT_ANSWER_SENTENCE && JSON.stringify(saved[0]?.askedBy) === JSON.stringify(anna), `a save from a page shown the first sentence keeps the server's line, got ${JSON.stringify(saved[0])}`);
+});
+
+row("a question's answer stays through the save of a page that only watched it", () => {
+	const asked = { kind: "approval", id: "i_card", requestId: "ui_1", uiKind: "confirm", title: "Run this command?" };
+	const answered = { ...asked, done: "Run once" };
+	const step = { kind: "tool", id: "k1-t1", landed: true }, words = { kind: "assistant", id: "k1-a2", text: "Counted.", landed: true };
+	const file = [step, answered, words];
+	const kept = (save: object[], removed: string[] = []) => JSON.stringify(withAnswersKept(file, save, new Set(removed)));
+	assert(kept([step, { ...asked, id: "i_other" }, words]) === JSON.stringify(file), "one it still holds as asking takes the answer");
+	assert(kept([step, words]) === JSON.stringify(file), "one it lacks goes back after its step");
+	assert(kept([step, words], ["i_card"]) === JSON.stringify([step, words]), "one that was deleted stays out");
+	assert(kept([words]) === JSON.stringify([words]), "one whose step is gone goes with it");
+	const other = { ...asked, done: "Don't run" };
+	assert(kept([step, other, words]) === JSON.stringify([step, other, words]), "a page's own answer is left alone");
 });
 
 if (failed.length > 0) {

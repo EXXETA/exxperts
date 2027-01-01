@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a Linux system's software centre says about exxperts once the .deb is installed. -->
+<component type="desktop-application">
+  <id>com.exxeta.exxperts</id>
+  <name>exxperts</name>
+  <summary>Rooms that know your work</summary>
+  <summary xml:lang="de">Räume, die deine Arbeit kennen</summary>
+  <summary xml:lang="fr">Des salons qui connaissent votre travail</summary>
+  <summary xml:lang="es">Salas que conocen tu trabajo</summary>
+  <summary xml:lang="it">Stanze che conoscono il tuo lavoro</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="com.exxeta">
+    <name>Exxeta AG</name>
+  </developer>
+  <description>
+    <p>Make a room for a client, a trip or your finances. It learns as you chat, and you see and edit the notes it keeps.</p>
+    <p xml:lang="de">Mach einen Raum für einen Kunden, eine Reise oder deine Finanzen. Er lernt, während ihr schreibt, und du siehst und änderst die Notizen, die er behält.</p>
+    <p xml:lang="fr">Créez un salon pour un client, un voyage ou vos finances. Il apprend au fil de la discussion, et vous voyez et modifiez les notes qu’il garde.</p>
+    <p xml:lang="es">Crea una sala para un cliente, un viaje o tus finanzas. Aprende mientras chateas, y tú ves y cambias las notas que guarda.</p>
+    <p xml:lang="it">Crea una stanza per un cliente, un viaggio o le tue finanze. Impara mentre chatti, e tu vedi e modifichi le note che conserva.</p>
+    <p>Your notes live in a file on your computer, and you choose the AI that answers.</p>
+    <p xml:lang="de">Deine Notizen liegen in einer Datei auf deinem Computer, und du wählst die KI, die antwortet.</p>
+    <p xml:lang="fr">Vos notes restent dans un fichier sur votre ordinateur, et vous choisissez l’IA qui répond.</p>
+    <p xml:lang="es">Tus notas están en un archivo en tu ordenador, y tú eliges la IA que responde.</p>
+    <p xml:lang="it">Le tue note stanno in un file sul tuo computer, e scegli tu l’IA che risponde.</p>
+  </description>
+  <launchable type="desktop-id">com.exxeta.exxperts.desktop</launchable>
+  <icon type="stock">exxperts</icon>
+  <categories>
+    <category>Office</category>
+  </categories>
+  <url type="homepage">https://github.com/EXXETA/exxperts</url>
+  <url type="bugtracker">https://github.com/EXXETA/exxperts/issues</url>
+  <url type="help">https://github.com/EXXETA/exxperts/tree/main/docs</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#fafafa</color>
+    <color type="primary" scheme_preference="dark">#2f2f2f</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+</component>

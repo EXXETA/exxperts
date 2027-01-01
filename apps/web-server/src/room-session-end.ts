@@ -203,6 +203,40 @@ export function summaryUnderWay(sessionId: string | undefined): Promise<void> | 
 	return under?.session.isCompacting ? under.written : undefined;
 }
 
+/** How long the runtime may take to begin asking again, once it said it would. */
+const ASK_AGAIN_START_MS = 3000;
+
+/** Each conversation the runtime asks again after shortening the chat, by its session id, until it has asked. */
+const asksAgain = new Map<string, Promise<void>>();
+
+/**
+ * Called as a shortening ends and the runtime said it asks the model again, within the same turn. Until it has asked,
+ * the session takes no message, not even into the answer; from then on it takes one as any running answer does.
+ */
+export function askAgainBegins(session: AgentSession): void {
+	const { sessionId } = session;
+	const ended = askedAgain(session);
+	asksAgain.set(sessionId, ended);
+	void ended.then(() => { if (asksAgain.get(sessionId) === ended) asksAgain.delete(sessionId); });
+}
+
+async function askedAgain(session: AgentSession): Promise<void> {
+	const startsBy = Date.now() + ASK_AGAIN_START_MS;
+	let started = false;
+	const unsubscribe = session.agent.subscribe((event) => { if (event.type === "agent_start") started = true; });
+	try {
+		// A Stop or an end of the session in between means it never begins.
+		while (!started && !session.isStreaming && Date.now() < startsBy) await new Promise<void>((resolve) => { setTimeout(resolve, 50).unref?.(); });
+	} finally {
+		unsubscribe();
+	}
+}
+
+/** What a message to this conversation waits for, also when no turn runs: a summary being written, and the model being asked again after it. */
+export function roomStillAnswers(sessionId: string | undefined): Promise<void> | undefined {
+	return summaryUnderWay(sessionId) ?? (sessionId ? asksAgain.get(sessionId) : undefined);
+}
+
 /**
  * Each conversation's end still under way, by its session id. A session opened on that conversation meanwhile shares
  * what the model's provider keeps under the id, which the end's dispose closes, so it asks the model after the end.

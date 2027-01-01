@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { AuthStorage, getAgentDir } from "@exxeta/exxperts-runtime";
+import { AuthStorage, getAgentDir, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_AGENT_AI_PROFILE_ID, getAvailablePersistentAgentAiProfiles, getPersistentAgentAiProfile, isPersistentAgentAiProfileId } from "./persistent-agent-ai-profiles.js";
 import type { PersistentAgentAiProfile, PersistentAgentAiProfileId } from "./persistent-agent-ai-profiles.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
+import { savedJsonOrThrow } from "./saved-text.js";
 
 // Global platform state: one active persistent-agent AI profile is shared by all
 // persistent agents. Do not copy this file into personalized-agents/* room objects.
@@ -143,24 +144,19 @@ export function clearSavedPersistentAgentAiProfileState(): boolean {
 }
 
 // The state file's other keys (the defaults for new rooms), or null when it
-// does not parse, in which case there is nothing to keep.
+// does not parse, in which case there is nothing to keep. Throws where the
+// disk doesn't give it just now, or a save would drop them.
 function readProfileStateFileWithout(keys: string[]): Record<string, unknown> | null {
-	try {
-		const raw = JSON.parse(fs.readFileSync(PERSISTENT_AGENT_AI_PROFILE_FILE, "utf-8"));
-		if (!raw || typeof raw !== "object") return null;
-		const rest: Record<string, unknown> = { ...raw };
-		for (const key of keys) delete rest[key];
-		return rest;
-	} catch {
-		return null;
-	}
+	const raw = savedJsonOrThrow(PERSISTENT_AGENT_AI_PROFILE_FILE);
+	if (!raw || typeof raw !== "object") return null;
+	const rest: Record<string, unknown> = { ...raw };
+	for (const key of keys) delete rest[key];
+	return rest;
 }
 
 function writeProfileStateFile(payload: Record<string, unknown>): void {
 	fs.mkdirSync(path.dirname(PERSISTENT_AGENT_AI_PROFILE_FILE), { recursive: true, mode: 0o700 });
-	const tmpPath = `${PERSISTENT_AGENT_AI_PROFILE_FILE}.${process.pid}.tmp`;
-	fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { mode: 0o600 });
-	fs.renameSync(tmpPath, PERSISTENT_AGENT_AI_PROFILE_FILE);
+	writeFileAtomic(PERSISTENT_AGENT_AI_PROFILE_FILE, JSON.stringify(payload, null, 2));
 }
 
 export function writePersistentAgentAiProfileState(profileId: PersistentAgentAiProfileId): PersistentAgentAiProfileState {

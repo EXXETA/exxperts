@@ -1,0 +1,170 @@
+/* A CALL WITH THE ROOM (components/call-view.tsx): a bar over the message box, as wide as it and of its shape, whole at every edge.
+   What is said, and what is changed in a call, open upwards from it, so the box never moves. */
+.voice-panel {
+	position: relative;
+	box-sizing: border-box;
+	container-type: inline-size;
+	margin: 0 0 8px;
+	border: 1px solid var(--calm-box-edge);
+	border-radius: 23px;
+	background: var(--calm-box);
+	box-shadow: var(--calm-box-shadow);
+	animation: voice-panel-in var(--move-large) var(--move-ease);
+}
+@keyframes voice-panel-in { from { opacity: 0; transform: translateY(12px); } }
+/* What is left of it for a moment once it is hung up. */
+.voice-panel.is-over { position: absolute; z-index: 0; margin: 0; animation: none; pointer-events: none; }
+.call-strip { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 7px 0 16px; overflow: hidden; }
+.call-strip > .call-door { flex: none; }
+/* The line both voices run along (components/call-wave.tsx). */
+.call-wave { flex: none; width: 118px; height: 24px; margin-left: 4px; color: var(--exx-link); }
+.call-clock { flex: none; font-size: var(--size-small); line-height: 18px; color: var(--exx-text); font-variant-numeric: tabular-nums; }
+.call-word { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--size-small); line-height: 18px; color: var(--exx-text-muted); font-variant-numeric: tabular-nums; }
+.is-asking .call-word { color: var(--exx-input-needed); }
+.call-word.only-lasting { animation: call-word-in var(--move-large) 1.2s backwards; }
+@keyframes call-word-in { from { opacity: 0; } }
+.call-strip > .voice-progress { flex: 0 1 120px; margin: 0; }
+
+/* THE BUTTONS: marks, and Hang up in red at the end. */
+.call-btns { flex: none; display: flex; align-items: center; gap: 4px; }
+.composer .call-btn, .call-elsewhere .call-btn { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: none; border-radius: 50%; background: transparent; color: var(--exx-text-soft); }
+.composer .call-btn:hover, .call-elsewhere .call-btn:hover, .composer .call-btn[aria-expanded="true"] { background: var(--exx-surface-hover); color: var(--exx-text); }
+.composer .call-btn[aria-pressed="true"], .composer .call-btn[aria-pressed="true"]:hover { background-color: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--exx-text); }
+/* The microphone off is the one to notice. */
+:is(.composer, .call-elsewhere) .call-btn.is-off, :is(.composer, .call-elsewhere) .call-btn.is-off:hover { background-color: var(--exx-text); color: var(--exx-surface-box); }
+:is(.composer, .call-elsewhere) .voice-end-btn, :is(.composer, .call-elsewhere) .voice-end-btn:hover { margin-left: 4px; background: var(--exx-action-danger-bg); color: var(--exx-action-danger-fg); }
+:is(.composer, .call-elsewhere) .voice-end-btn:hover { background: color-mix(in srgb, var(--exx-action-danger-bg) 86%, #ffffff); }
+
+/* In a call every sentence is answered, and the door stops it: a blue Stop would flash with each. */
+.composer:has(.voice-panel) .stop-btn:not(:disabled), .composer:has(.voice-panel) .stop-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.composer:has(.voice-panel) .stop-btn:not(:disabled) > span { background: var(--exx-text); }
+
+/* What has to be known, and what waits to be said, in a line over the strip. */
+.call-note { display: flex; align-items: center; gap: 4px; margin: 0; padding: 10px 16px 2px; font-size: var(--size-small); line-height: 18px; color: var(--exx-text-muted); }
+.call-next > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer .call-next > .icon-btn { flex: none; display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; margin-block: -3px; padding: 0; border: none; border-radius: 50%; background: transparent; color: inherit; }
+.composer .call-next > .icon-btn:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--exx-text); }
+
+/* WHAT IS SAID: both sides, small, the newest at the bottom. What is to be read stands in the chat. */
+.call-words { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; max-height: min(200px, 30vh); overflow-y: auto; padding: 18px 16px 12px; border-bottom: 1px solid var(--exx-border-soft); border-radius: 22px 22px 0 0; mask-image: linear-gradient(to bottom, transparent, #000 20px); font-size: var(--size-small); line-height: 18px; color: var(--exx-text); overflow-wrap: anywhere; }
+.call-words > :first-child { margin-top: auto; }
+.call-words > * { max-width: 80%; margin: 0; }
+.call-words > .is-mine { align-self: flex-end; padding: 6px 10px; border-radius: 12px; background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.call-words > .is-coming, .call-words > .call-words-none { color: var(--exx-text-muted); }
+.call-words:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* WHAT IS CHANGED IN A CALL: it floats over the chat, at the strip's end. */
+.call-settings { position: absolute; z-index: 30; right: 8px; bottom: calc(100% + 8px); box-sizing: border-box; display: grid; gap: 4px; width: 288px; max-width: calc(100% - 16px); padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow); font-size: var(--size-body); line-height: 20px; color: var(--exx-text); }
+.call-settings > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+.call-settings select { height: 32px; padding: 0 8px; border: 1px solid var(--exx-border-field); border-radius: 8px; background: var(--exx-surface-box); font: inherit; color: inherit; }
+.call-settings > p { margin: 0; font-size: var(--size-small); color: var(--exx-text-muted); }
+/* Its words under the others. */
+.call-settings > .rs-btn { justify-self: start; margin-left: calc(-1px - var(--btn-pad)); }
+
+/* THE DOOR (components/call-door.tsx): the room's own (43-room-look.css), with a light round it that moves with the voices. */
+.composer .call-face-btn { display: grid; flex: none; margin: 0; padding: 0; border: none; border-radius: 8px; background: none; cursor: pointer; }
+.composer .call-face-btn:focus-visible { outline: var(--focus-ring); outline-offset: 4px; }
+.call-door { position: relative; display: grid; isolation: isolate; transition: scale var(--move-small) var(--move-ease); }
+.call-face-btn:active > .call-door { scale: .97; }
+/* The door's own outline, drawn with a line that grows: as wide on every side. */
+.call-door-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: var(--room-fill-top); stroke: var(--room-fill-top); stroke-width: 18; stroke-linejoin: round; opacity: .42; }
+.call-door-ring.is-far { opacity: 0; }
+.call-door > .room-mark { transition: filter var(--move-large); }
+/* It doesn't hear you: its colour is gone. */
+.call-door:is(.does-muted, .does-paused) > .room-mark { filter: grayscale(1); }
+.call-door:is(.does-muted, .does-paused, .does-thinks) > .call-door-ring { opacity: 0; }
+/* It rings, and it asks: rings that go out by themselves. */
+.call-door:is(.does-rings, .does-asks) > .call-door-ring { animation: call-rings 1.8s ease-out infinite; }
+.call-door:is(.does-rings, .does-asks) > .call-door-ring.is-far { animation-delay: .9s; }
+@keyframes call-rings { from { opacity: .5; stroke-width: 6; } to { opacity: 0; stroke-width: 46; } }
+.call-door.does-asks > .call-door-ring { fill: var(--exx-input-needed); stroke: var(--exx-input-needed); }
+
+@container (max-width: 560px) {
+	.call-strip { gap: 8px; padding: 0 1px 0 14px; }
+	.call-wave { width: 58px; margin-left: 2px; }
+	/* A word that matters has the wave's place, and how a call works is said only where all of it fits. */
+	.call-strip:has(> .call-word > [role]:not(.sr-only)) > :is(.call-wave, .call-clock) { display: none; }
+	.call-btns { gap: 0; }
+	/* As wide as a finger, with the round behind a mark no larger than on a computer. */
+	.composer .call-btn, .composer .call-btn:hover { width: 44px; height: 44px; margin-left: 0; border: 4px solid transparent; background-clip: padding-box; }
+}
+
+/* On the narrowest screens the wave gives way, so that Hang up stays inside. */
+@container (max-width: 345px) {
+	.call-strip > .call-wave { display: none; }
+}
+@container (max-width: 460px) {
+	.call-begins { display: none; }
+	/* What it does stands whole, and the line beside it says how far, without the numbers. */
+	.call-strip:has(> .voice-progress) > .call-word { flex: 0 1 auto; }
+	.call-strip > .voice-progress { flex: 1 1 24px; min-width: 24px; }
+	.call-strip:has(> .voice-progress) > .voice-bar-status { display: none; }
+}
+
+/* A CALL WHOSE ROOM ISN'T ON THE SCREEN (components/call-elsewhere.tsx): it floats over every page and window, in the free
+   middle of a room's bar, or at the top of any other page. */
+.call-elsewhere {
+	position: fixed; z-index: 97; top: calc(4px + env(safe-area-inset-top, 0px)); left: 50%; translate: -50% 0;
+	box-sizing: border-box; display: flex; align-items: center; gap: 4px; max-width: min(400px, calc(100vw - 24px)); height: 40px; padding: 0 3px 0 0;
+	border: 1px solid var(--exx-border-soft); border-radius: 12px; box-shadow: var(--exx-shadow-popover);
+	background: var(--exx-surface-box); color: var(--exx-text);
+	animation: call-elsewhere-in var(--move-large) var(--move-ease);
+}
+@keyframes call-elsewhere-in { from { opacity: 0; transform: translateY(-8px); } }
+@media (min-width: 761px) { .call-elsewhere { left: calc(50% + var(--side-open) / 2); } html.sidebar-collapsed .call-elsewhere { left: calc(50% + var(--side-fold) / 2); } }
+.call-elsewhere.is-asking { border-color: var(--exx-input-needed); }
+.call-elsewhere-back { display: flex; align-items: center; gap: 10px; min-width: 0; height: 100%; margin: 0; padding: 0 8px 0 14px; overflow: hidden; border: none; border-radius: 11px; background: none; font: 400 var(--size-small)/18px var(--exx-font-sans); color: inherit; cursor: pointer; }
+.call-elsewhere-back:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.call-elsewhere-back:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.call-elsewhere-back > .call-door { flex: none; }
+.call-elsewhere-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.call-elsewhere .call-wave { width: 44px; height: 20px; margin: 0; }
+.call-elsewhere .call-word { flex: none; }
+.call-elsewhere .call-btn { flex: none; }
+/* Another room asks meanwhile: under it. */
+.call-elsewhere ~ .room-asks-note.room-asks-note.is-shown { margin-top: 48px; }
+/* In a room between its name and the bar's marks, so it covers neither; under the bar where that leaves too little. */
+@media (min-width: 761px) {
+	@supports (position-try-fallbacks: --call-under-the-bar) {
+		html[data-shows-bar] .call-elsewhere.call-elsewhere {
+			left: calc(anchor(--room-name right, 50%) + 16px); right: calc(anchor(--room-actions left, 16px) + 12px); width: fit-content; min-width: 252px; justify-self: center; translate: none;
+			position-try-fallbacks: --call-under-the-bar;
+		}
+		@position-try --call-under-the-bar { top: 56px; left: calc(anchor(--room-name left, 60px) - 48px); right: calc(anchor(--room-actions right, 12px) + 4px); }
+	}
+}
+/* On a phone its marks are as wide as a finger. It lies between the marks of a page's bar; in a room under the bar and its
+   places, and in Settings, which fill the screen, at the foot. */
+@media (max-width: 760px) {
+	.call-elsewhere { height: 46px; padding: 0; gap: 0; max-width: calc(100vw - 104px); top: calc(1px + env(safe-area-inset-top, 0px)); }
+	.call-elsewhere .call-btn, .call-elsewhere .call-btn:hover { width: 44px; height: 44px; margin-left: 0; border: 4px solid transparent; background-clip: padding-box; }
+	.call-elsewhere-back { gap: 8px; padding: 0 4px 0 14px; }
+	html:not([data-shows-bar]) .call-elsewhere { width: 100%; }
+	html:not([data-shows-bar]) .call-elsewhere .call-wave { display: none; }
+	.call-elsewhere-back { flex: 1; }
+	html[data-shows-bar] .call-elsewhere { top: calc(var(--room-bar-h, 48px) + var(--room-places-h, 48px) + var(--phone-lost-line, 0px) + 8px + env(safe-area-inset-top, 0px)); max-width: calc(100vw - 24px); }
+	/* It has a row of its own there: in so narrow a chat it would lie on what is read. */
+	.call-elsewhere ~ * .messages-frame { margin-top: 56px; }
+	html .settings-dialog-backdrop ~ .call-elsewhere.call-elsewhere { width: auto; top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 24px); }
+}
+
+/* A CALL IN THE CHAT (components/call-entry.tsx): one quiet line, and every word of it in a box that scrolls by itself. */
+.call-entry { width: min(var(--chat-rail-width), 100%); margin-inline: auto; }
+.call-entry-head { display: flex; align-items: center; gap: 8px; }
+.call-entry { scroll-margin-top: 12px; }
+.call-entry-length { font-variant-numeric: tabular-nums; }
+/* The person's words are on grey here, not on the room's colour, so they are in the page's ink. */
+/* The room's words lie on the page's own ground here, as the box has their grey. */
+.call-said { --user-fg: var(--exx-text); --calm-raised: var(--calm-ground); position: relative; margin: 4px 0 10px; border-radius: 12px; text-align: start; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.call-said-words { display: flex; flex-direction: column; gap: var(--told-gap); max-height: min(420px, 56vh); overflow-y: auto; box-sizing: border-box; padding: 16px; border-radius: inherit; mask-image: linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 18px), transparent); }
+.call-said-about { margin: 0; font-size: var(--size-meta); line-height: 18px; color: var(--exx-text-muted); text-align: center; text-wrap: balance; }
+.call-said .transcript-turn { gap: var(--told-gap); }
+.call-said .bubble-row.user .bubble { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+.call-said-words:focus-visible { outline: none; }
+.call-said:has(> :focus-visible) { outline: var(--focus-ring); outline-offset: -2px; }
+
+@media (prefers-reduced-motion: reduce) {
+	.voice-panel, .call-elsewhere, .call-door-ring, .call-word.only-lasting { animation: none !important; }
+	.call-door:is(.does-rings, .does-asks) > .call-door-ring { opacity: .3; }
+	.call-door:is(.does-rings, .does-asks) > .call-door-ring.is-far { opacity: .16; stroke-width: 34; }
+}

@@ -6,13 +6,19 @@
 <script>
 "use strict";
 // The sealed frame a web page of the room's files runs in. It takes the page's text from the app that framed it and
-// becomes that page, on the terms the server serves this file on (PAGE_FRAME_SECURITY_HEADERS): they stay with it.
+// becomes that page, on the terms the server serves this file on (PAGE_FRAME_SECURITY_HEADERS): they stay
+// with it, and a form only reaches the page's own script. A browser keeps this file for good with the terms it came on,
+// so new terms need a change here too, which gives it a new name.
 addEventListener("message", function take(event) {
 	if (event.source !== parent || typeof event.data !== "string") return;
 	removeEventListener("message", take);
-	document.open();
-	document.write(event.data);
-	document.close();
+	// Once this event is over: a page written during it reads its own text in window.event, and with it what only the app may know.
+	const text = event.data;
+	setTimeout(() => {
+		document.open();
+		document.write(text);
+		document.close();
+	});
 });
 parent.postMessage({ pageFrame: "ready" }, "*");
 </script>

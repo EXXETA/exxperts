@@ -63,6 +63,35 @@ function shownWords(item: ThinkingItem): string {
 	return item.redacted ? "" : thinkingTextStore.get(item.id).trim();
 }
 
+/** Longer than this it is no heading that one line can hold. */
+const SUBJECT_MAX = 64;
+
+/**
+ * What a thought is about just now: the newest heading its AI gave it ("Comparing the three prices"), once it stands whole on a
+ * line of its own. Not every AI gives any: "" then.
+ */
+export function thoughtSubject(words: string): string {
+	let subject = "";
+	for (const line of words.split("\n")) {
+		const heading = /^\s*(?:\*\*([^*]+)\*\*:?|#{1,4}\s+(.+?))\s*$/.exec(line);
+		const text = (heading?.[1] ?? heading?.[2] ?? "").replace(/[`*]/g, "").replace(/[.:…]+$/, "").trim();
+		if (text && text.length <= SUBJECT_MAX && !/:\/\//.test(text)) subject = text;
+	}
+	return subject;
+}
+
+/** The same of a row's running thought, read once: a card asks as it draws, on its own tick. */
+export const subjectNow = (group: ThoughtGroup): string => { const last = group.at(-1); return last && last.ms === undefined ? thoughtSubject(shownWords(last)) : ""; };
+
+/** And for what says it outside the chat, drawn again only as the subject changes. */
+export function useSubjectNow(item: ThinkingItem | null): string {
+	const id = item?.id ?? "";
+	return useSyncExternalStore(useCallback((listener: () => void) => (id ? thinkingTextStore.subscribe(id, listener) : () => {}), [id]), () => (item ? subjectNow([item]) : ""));
+}
+
+/** Whether a thought has words to open now, read once: a card asks as it draws, on its own tick. */
+export const thoughtHasWords = (group: ThoughtGroup): boolean => group.some((item) => shownWords(item) !== "");
+
 /** One thought of a row, opened: its words, and whether they are still being written. */
 export type Thought = { words: string; live: boolean };
 
@@ -197,7 +226,7 @@ export function useOpenThought<T extends HTMLElement>(id: string, words: readonl
 	return { open: open && words.length > 0, toggle, ref, onScroll };
 }
 
-/** "Thought for 1.7 s", "Thought for 12 s", "Thought for 1 min 5 s", rounded as a card's head is so the two agree, or "Thought briefly" for a short block with words. Under 50 ms it reads "<0.1 s", as a step's own time does, where a head of that length would say "0.0 s". */
-export function thoughtForText(ms: number, hasText: boolean): string {
-	return ms < 1000 && hasText ? "Thought briefly" : `Thought for ${tookText(ms)}`;
+/** "Thought for 1.7 s", "Thought for 12 s", "Thought for 1 min 5 s", rounded as a card's head is so the two agree, or "Thought briefly" under a second. */
+export function thoughtForText(ms: number): string {
+	return ms < 1000 ? "Thought briefly" : `Thought for ${tookText(ms)}`;
 }

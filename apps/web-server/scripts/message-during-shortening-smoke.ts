@@ -13,18 +13,17 @@ import { AgentSession } from "@exxeta/exxperts-runtime";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, keptPort } from "./smoke-server-process.js";
 import { smokeServerArgs, startSmokeServer } from "./smoke-server-start.js";
 import { modelGateway } from "./smoke-model-gateway.js";
-import { chooseDeleteConversation, chooseForget, openAppHome } from "./smoke-open-app.js";
+import { chooseDeleteConversation, chooseForget, openAppHome, openRoomPanel } from "./smoke-open-app.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { SHORTENING_REFUSED_FILES } from "../../web-ui/src/outgoing-messages.js";
 import { DELETE_CONVERSATION } from "../../web-ui/src/forget-clears-words.js";
-import { MEMORY_PAUSED, MEMORY_SWITCH_LABEL, MEMORY_SWITCH_OFF_LABEL } from "../../web-ui/src/memory-surface-copy.js";
+import { learningShown, pressLearning } from "./memory-panel-smoke-parts.js";
+import { fromMore } from "./smoke-message-menu.js";
+import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { HELD_FULL_WORDS, HELD_SENT_ELSEWHERE_CODE, MAX_HELD_MESSAGES } from "../src/held-message-limits.js";
 
 const waitUntil = waitEvery(100);
-// The switch under the message box reads one of these: on, on but paused, or off.
-const SWITCH_ON: string[] = [MEMORY_SWITCH_LABEL, MEMORY_PAUSED];
-const SWITCH_SHOWN = [...SWITCH_ON, MEMORY_SWITCH_OFF_LABEL];
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -77,10 +76,10 @@ async function startServer(shared: boolean | "tabs" = false, killAfterHeld: bool
 	// A page may ask the room to hold its messages a moment before it takes them (testPromptStartDelayMs); on a shared server the
 	// first tab's ask holds every tab's.
 	const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_TEST_INTROSPECTION: "1", ...(killAfterHeld ? { KILL_ROOT: tempHome, KILL_ARM: killArm, ...(typeof killAfterHeld === "number" ? { KILL_HELD_COMMIT: String(killAfterHeld) } : {}) } : {}), ...(awaySilence ? { EXXETA_DETACHED_TURN_SILENCE_MS: String(awaySilence) } : {}) }) as NodeJS.ProcessEnv;
-	const args = smokeServerArgs(path.resolve(scripts, "..", "..", ".."), env);
-	const preload = shared === "tabs" ? "team-room-shared-server.ts" : shared ? "kill-at-write-shared-server.ts" : killAfterHeld ? "kill-after-held-preload.mjs" : undefined;
-	server = !preload ? startSmokeServer({ env })
-		: spawn(process.execPath, [...args.slice(0, -1), "--import", pathToFileURL(path.join(scripts, preload)).href, args.at(-1)!], { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: path.resolve(scripts, ".."), env }) as ReturnType<typeof startSmokeServer>;
+	const load = (file: string) => [pathToFileURL(path.join(scripts, file)).href];
+	const extras = shared === "tabs" ? { imports: load("team-room-shared-server.ts") } : shared ? { shared } : killAfterHeld ? { nodeOnlyImports: load("kill-after-held-preload.mjs") } : undefined;
+	server = !extras ? startSmokeServer({ env })
+		: spawn(process.execPath, smokeServerArgs(path.resolve(scripts, "..", "..", ".."), env, extras), { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: path.resolve(scripts, ".."), env }) as ReturnType<typeof startSmokeServer>;
 	server.stdout.on("data", (chunk) => output.push(String(chunk)));
 	server.stderr.on("data", (chunk) => output.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "the server is ready", 60_000);
@@ -135,8 +134,10 @@ try {
 		const openRoom = async (page: Page) => {
 			const before = await lockTakenAt();
 			await page.goto(`${baseUrl}/#/room/${agentId}`);
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 			await waitUntil(async () => (await lockTakenAt()) > before, "the window's connection is ready");
+			// The server has the connection a moment before the page hears that it is open, and a message sent on it by hand then is refused.
+			await waitUntil(() => page.evaluate(() => (window as any).__socket?.readyState === WebSocket.OPEN), "the window knows that its connection is open");
 		};
 		const shows = (page: Page, text: string) => page.locator(".bubble-row.user:not(.queued)", { hasText: text });
 
@@ -148,6 +149,7 @@ try {
 					super(page.__promptDelay ? `${url}${String(url).includes("?") ? "&" : "?"}testPromptStartDelayMs=${page.__promptDelay}` : url, protocols);
 					page.__socket = this;
 					this.addEventListener("message", (event) => { if (/"type":"ready"/.test(String(event.data))) page.__ready = true; });
+					this.addEventListener("message", (event) => { if (/^\{"type":"ready"/.test(String(event.data))) page.__readyFor = JSON.parse(String(event.data)).conversationId; });
 					this.addEventListener("message", (event) => { if (/"id":"u-many-\d+".*"next":true/.test(String(event.data))) page.__refused += 1; });
 				}
 			};
@@ -164,21 +166,21 @@ try {
 			await sendFromBox(page);
 		};
 		const send = (text: string) => say(a, text);
-		const notSent = async () => (await a.getByText("send your message in a moment").count()) + (await a.getByText("Not sent").count());
+		const notSent = async () => (await a.getByText("send your message in a moment").count()) + (await a.getByText("Not sent", { exact: true }).count());
 		await send("Hello.");
 		await waitUntil(() => gateway.asked === 1, "the first message is answered");
 		await waitForTurnSettled(requestJson, agentId, "the first answer has ended");
 
 		// What a message says while the chat is shortened, held until `release`: two sent, in order, after the next answer.
-		const duringShortening = async (label: string, start: () => Promise<void>) => {
+		const duringShortening = async (label: string, start: () => Promise<void>, askedAgain = false) => {
 			let release = () => {};
 			gateway.others = new Promise<void>((resolve) => { release = resolve; });
-			const summaries = gateway.othersAsked;
+			const summaries = gateway.summariesAsked;
 			const before = shortenings;
 			gateway.readTokens = 195_000;
 			await start();
 			await a.getByText("Shortening the conversation so far").first().waitFor({ timeout: 20_000 });
-			await waitUntil(() => gateway.othersAsked > summaries, `${label}: the summary is asked for`);
+			await waitUntil(() => gateway.summariesAsked > summaries, `${label}: the summary is asked for`);
 			gateway.readTokens = 150;
 			const asked = gateway.asked;
 			const first = `${label}, sent while it shortens.`;
@@ -190,7 +192,20 @@ try {
 			assert(await notSent() === 0, `${label}: nothing says a message sent during the shortening was not sent`);
 			if (label === "After an answer") assert(await a.getByRole("button", { name: "Send now" }).count() === 0, `${label}: no Send now, which could do nothing yet`);
 			assert(gateway.asked === asked, `${label}: the messages wait while the chat is shortened`);
+			// The request that was too long is asked again after the shortening: a model takes its time over it.
+			let answerAgain = () => {};
+			if (askedAgain) gateway.answers = new Promise<void>((resolve) => { answerAgain = resolve; });
 			release();
+			if (askedAgain) {
+				await waitUntil(() => gateway.asked > asked, `${label}: the request is asked again`);
+				await a.waitForTimeout(2500);
+				assert(await notSent() === 0, `${label}: nothing says a message was not sent while the request is asked again`);
+				assert(gateway.asked === asked + 1, `${label}: the messages wait for the answer asked again`);
+				// It is the same answer still: the page keeps Stop, so it sends no message of its own beside it.
+				assert(await a.locator(".stop-btn").count() === 1, `${label}: the answer still runs while the request is asked again`);
+				gateway.answers = Promise.resolve();
+				answerAgain();
+			}
 			await waitUntil(() => (gateway.said.at(-1) ?? "").includes(second), `${label}: the waiting messages are sent once the shortening ends`);
 			await waitForTurnSettled(requestJson, agentId, `${label}: the waiting messages are answered`);
 			const said = gateway.said.at(-1) ?? "";
@@ -209,7 +224,7 @@ try {
 		// A request too long for the model is shortened inside its own answer: a message sent meanwhile waits for it too.
 		gateway.readTokens = 150;
 		gateway.failNext = "prompt is too long: 250000 tokens > 200000 maximum";
-		await duringShortening("After a request too long", () => send("Read this very long thing."));
+		await duringShortening("After a request too long", () => send("Read this very long thing."), true);
 
 		// A Stop pressed as the answer ended, so the server hears it while that shortening runs: nothing is asked of the model any more.
 		let end = () => {};
@@ -217,9 +232,9 @@ try {
 		gateway.legs = [[{ name: "memory_recall", arguments: { query: "code" } }]];
 		gateway.words = [""];
 		gateway.readTokens = 195_000;
-		const summariesBefore = gateway.othersAsked;
+		const summariesBefore = gateway.summariesAsked;
 		await send("Search once more, then say nothing.");
-		await waitUntil(() => gateway.othersAsked > summariesBefore, "the summary before the repeat is asked for");
+		await waitUntil(() => gateway.summariesAsked > summariesBefore, "the summary before the repeat is asked for");
 		gateway.readTokens = 150;
 		const askedBefore = gateway.asked;
 		await a.evaluate(() => (window as any).__socket.send(JSON.stringify({ type: "abort" })));
@@ -234,9 +249,11 @@ try {
 			let release = () => {};
 			gateway.others = new Promise<void>((resolve) => { release = resolve; });
 			gateway.readTokens = 195_000;
-			const summaries = gateway.othersAsked;
+			// The summary alone counts: a server just started also asks which models the gateway has. Taken for the summary, that
+			// set the size back before the answer had told it, and nothing was shortened.
+			const summaries = gateway.summariesAsked;
 			await say(page, text);
-			await waitUntil(() => gateway.othersAsked > summaries, `the summary after "${text}" is asked for`, 60_000);
+			await waitUntil(() => gateway.summariesAsked > summaries, `the summary after "${text}" is asked for`, 60_000);
 			gateway.readTokens = 150;
 			await waitForTurnSettled(requestJson, agentId, `the answer to "${text}" has ended`);
 			return () => { release(); gateway.others = Promise.resolve(); };
@@ -284,8 +301,13 @@ try {
 		await answeredOnce("Edit me later.");
 		const edited = shows(a, "Edit me later.");
 		await waitUntil(async () => (await edited.getByRole("button", { name: "Edit", exact: true }).count()) === 1, "a message that waited for a shortening can be edited once answered", 10_000);
-		await edited.hover();
-		await edited.getByRole("button", { name: "Edit", exact: true }).click();
+		// The chat still follows its newest answer: a hover meanwhile stops it halfway, with the button under the box.
+		await waitUntil(() => a.evaluate(() => { const chat = document.querySelector(".messages")!; return chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 2; }), "the chat stands at its end", 10_000);
+		// On a busy computer it can move once more under the resting mouse, which then lies beside the message: a person points at it again.
+		await waitUntil(async () => {
+			await edited.hover();
+			return edited.getByRole("button", { name: "Edit", exact: true }).click({ timeout: 2_000 }).then(() => true, () => false);
+		}, "the pencil of a message under the mouse can be pressed", 20_000);
 		await a.getByLabel("Edit your message").fill("Edited after the shortening.");
 		await a.getByLabel("Edit your message").press("Enter");
 		await answeredOnce("Edited after the shortening.");
@@ -310,9 +332,9 @@ try {
 		await send("Waits when the page goes.");
 		await queued(a, "Waits when the page goes.").waitFor();
 		await a.reload();
-		await a.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		await queued(a, "Waits when the page goes.").waitFor();
-		assert(await notSent() === 0, "nothing says a message waiting at a reload was not sent");
+		assert(await notSent() === 0, "a message waiting at a reload reads as one that failed");
 		const askedAtReload = gateway.asked;
 		await queued(a, "Waits when the page goes.").getByRole("button", { name: "Send now" }).click();
 		await a.waitForTimeout(2500);
@@ -370,10 +392,13 @@ try {
 		// answer's thinking is left.
 		{
 			const words = "Think about PG8301.";
-			gateway.thoughts = ["Weighing PG8301 quietly"];
+			[gateway.thoughts, gateway.thoughtPauseMs] = [["Weighing PG8301 quietly"], 4_000];
 			await send(words);
+			// Opened while it thinks: a thought that is over has no line of its own.
+			await a.locator('.wk-thought .wk-head[aria-expanded="false"]').click();
 			await answeredOnce(words);
-			await waitUntil(async () => (await a.getByText("Weighing PG8301 quietly").count()) > 0 || (await a.locator('.wk-head[aria-expanded="false"], .wk-open[aria-expanded="false"]').count()) > 0, "the answer shows its thinking");
+			gateway.thoughtPauseMs = 0;
+			await a.getByText("Weighing PG8301 quietly").waitFor();
 			const moved = a.waitForResponse((response) => response.url().includes("/earlier?before="), { timeout: 60_000 });
 			release = await shorten(a, "Read it before the part closes.");
 			release();
@@ -389,8 +414,7 @@ try {
 			};
 			assert((await openThoughts()).includes("Weighing PG8301 quietly"), "the answer's thinking moved with it to the part that closed");
 			const mineHere = a.locator(".bubble-row.user", { hasText: words });
-			await mineHere.hover();
-			await mineHere.getByRole("button", { name: "Delete", exact: true }).click();
+			await fromMore(mineHere, "Delete…");
 			await a.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
 			await mineHere.waitFor({ state: "detached" });
 			assert(!(await openThoughts()).includes("PG8301"), "nothing of the deleted answer's thinking is left after the part closed");
@@ -436,6 +460,10 @@ try {
 			drop();
 			await waitForTurnSettled(requestJson, agentId, "the room is idle after the Forget");
 			// The new conversation needs something to shorten; once it has answered, nothing of the old one is still on its way.
+			// A press while the page still goes over to it leaves the words in the box.
+			await page.locator(".empty-chat").waitFor({ timeout: 30_000 });
+			const newConversationId = (await requestJson(`/api/persistent-agents/${agentId}/status`)).body.activeThread?.threadId;
+			await waitUntil(() => page.evaluate((id) => (window as any).__readyFor === id, newConversationId), "the page is on the new conversation", 30_000);
 			await say(page, "A new start.");
 			await answeredOnce("A new start.");
 			const holding = roomFiles().filter(({ text }) => text.includes(words));
@@ -645,15 +673,11 @@ try {
 		});
 		await openAppHome(first, baseUrl);
 		await openRoom(first);
-		const memoryOf = (page: Page) => ({
-			shown: async () => (await page.locator(".composer-under-row .memory-switch-label").innerText()).trim(),
-			toggle: () => page.locator(".composer-under-row .memory-switch-toggle").click(),
-		});
 		const setMemory = async (page: Page, off: boolean) => {
-			const memory = memoryOf(page);
-			await waitUntil(async () => SWITCH_SHOWN.includes(await memory.shown()), "the room's Memory switch shows");
-			if ((await memory.shown() === MEMORY_SWITCH_OFF_LABEL) !== off) await memory.toggle();
-			await waitUntil(async () => (off ? [MEMORY_SWITCH_OFF_LABEL] : SWITCH_ON).includes(await memory.shown()), `Memory is ${off ? "off" : "on"} in the window`);
+			await openRoomPanel(page, "Memory");
+			await waitUntil(async () => (await learningShown(page)) !== null, "the room's Learning switch shows");
+			if ((await learningShown(page)) === off) await pressLearning(page);
+			await waitUntil(async () => (await learningShown(page)) === !off, `Memory is ${off ? "off" : "on"} in the window`);
 		};
 		await setMemory(first, false);
 		release = await shorten(first, "Read it before the second window sends it on.");
@@ -738,7 +762,7 @@ try {
 		// Loaded again, as a page that held a message only through its connection does not list it yet.
 		const lockBeforeReload = await lockTakenAt();
 		await late.reload();
-		await late.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await late.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		await waitUntil(async () => (await lockTakenAt()) > lockBeforeReload, "the reloaded window's connection is ready");
 		await openAppHome(early, baseUrl);
 		await openRoom(early);
@@ -776,7 +800,9 @@ try {
 		release();
 		await answeredOnce(`Queued ${MAX_HELD_MESSAGES - 1}.`);
 		assert(gateway.said.at(-1)!.includes("Queued 0."), "the first of them reaches the assistant with the last");
-		assert(await many.getByText("Not sent").count() === 0 && await many.getByText(HELD_FULL_WORDS).count() === 0, "nothing says one of them was not sent");
+		assert(await many.getByText("Not sent", { exact: true }).count() === 0 && await many.getByText(HELD_FULL_WORDS).count() === 0, "nothing says one of them was not sent");
+		// The room can answer all fifty before the page has heard that they went: until then they read "Not sent yet", and not after.
+		await waitUntil(async () => await many.getByText("Not sent").count() === 0, "none of them still reads as not sent once they went", 5000);
 		await many.close();
 		await stopSmokeServer(server);
 		await startServer(false, false, 3000);
@@ -805,12 +831,11 @@ try {
 		});
 		await openAppHome(offAtSend, baseUrl);
 		await openRoom(offAtSend);
-		const memoryLabel = offAtSend.locator(".composer-under-row .memory-switch-label");
-		const memoryToggle = offAtSend.locator(".composer-under-row .memory-switch-toggle");
-		const memoryShown = async () => (await memoryLabel.innerText()).trim();
-		await waitUntil(async () => SWITCH_SHOWN.includes(await memoryShown()), "the room's Memory switch shows");
-		if (await memoryShown() !== MEMORY_SWITCH_OFF_LABEL) await memoryToggle.click();
-		await waitUntil(async () => await memoryShown() === MEMORY_SWITCH_OFF_LABEL, "Memory is off in the room");
+		await openRoomPanel(offAtSend, "Memory");
+		const memoryShown = () => learningShown(offAtSend);
+		await waitUntil(async () => (await memoryShown()) !== null, "the room's Memory switch shows");
+		if ((await memoryShown()) !== false) await pressLearning(offAtSend);
+		await waitUntil(async () => (await memoryShown()) === false, "Memory is off in the room");
 		const other = await ctx.newPage();
 		await openAppHome(other, baseUrl);
 		await openRoom(other);
@@ -821,8 +846,8 @@ try {
 		muted = false;
 		for (const { deliver } of mutedFrames.splice(0)) deliver();
 		await queued(offAtSend, "The code word is KESTREL.").waitFor();
-		await memoryToggle.click();
-		await waitUntil(async () => SWITCH_ON.includes(await memoryShown()), "Memory is on again");
+		await pressLearning(offAtSend);
+		await waitUntil(async () => (await memoryShown()) === true, "Memory is on again");
 		const firstKestrel = sentUnder.get("KESTREL");
 		release();
 		await answeredOnce("The code word is KESTREL.");
@@ -834,23 +859,24 @@ try {
 		// With Memory on, Try again under a message an away limit stopped sends it again whole, and the room hands it back to
 		// wait. The message was sent with Memory off, which the room alone knows: the Try again waits as off.
 		await other.close();
-		await memoryToggle.click();
-		await waitUntil(async () => await memoryShown() === MEMORY_SWITCH_OFF_LABEL, "Memory is off for the message an away limit stops");
+		await pressLearning(offAtSend);
+		await waitUntil(async () => (await memoryShown()) === false, "Memory is off for the message an away limit stops");
 		let answerFinch = () => {};
 		gateway.answers = new Promise<void>((resolve) => { answerFinch = resolve; });
 		const askedBeforeFinch = gateway.asked;
 		await say(offAtSend, "The code word is FINCH.");
 		await waitUntil(() => gateway.asked > askedBeforeFinch, "the model is asked about FINCH");
-		await offAtSend.goto(`${baseUrl}/#/`);
+		await offAtSend.goto(`${baseUrl}/#/rooms`);
 		const conversationId = (await requestJson(`/api/persistent-agents/${agentId}/status`)).body.activeThread?.threadId;
 		await waitUntil(async () => ((await requestJson(`/api/persistent-agents/${agentId}/threads/${conversationId}`)).body.thread.items as Array<{ failure?: string }>).some((item) => String(item.failure ?? "").startsWith("away-")), "the answer is stopped while nobody is in the room", 30_000);
 		answerFinch();
 		gateway.answers = Promise.resolve();
 		await waitForTurnSettled(requestJson, agentId, "the stopped answer has ended");
 		await openRoom(offAtSend);
-		await waitUntil(async () => await memoryShown() === MEMORY_SWITCH_OFF_LABEL, "the room's Memory switch shows off again");
-		await memoryToggle.click();
-		await waitUntil(async () => SWITCH_ON.includes(await memoryShown()), "Memory is on for the Try again");
+		await openRoomPanel(offAtSend, "Memory");
+		await waitUntil(async () => (await memoryShown()) === false, "the room's Memory switch shows off again");
+		await pressLearning(offAtSend);
+		await waitUntil(async () => (await memoryShown()) === true, "Memory is on for the Try again");
 		const another = await ctx.newPage();
 		await openAppHome(another, baseUrl);
 		await openRoom(another);
@@ -871,17 +897,18 @@ try {
 		assert(finchOff === true, `a Try again handed back to wait keeps Memory off for a message sent with it off, got ${JSON.stringify(finchOff)}`);
 		// Queued with Memory off while another window shortens, then Memory on and the page reloaded: the message comes back
 		// queued and still goes with Memory off.
-		await memoryToggle.click();
-		await waitUntil(async () => await memoryShown() === MEMORY_SWITCH_OFF_LABEL, "Memory is off for the message that waits over a reload");
+		await pressLearning(offAtSend);
+		await waitUntil(async () => (await memoryShown()) === false, "Memory is off for the message that waits over a reload");
 		release = await shorten(another, "Read it before the reload.");
 		await say(offAtSend, "The code word is WAGTAIL.");
 		await queued(offAtSend, "The code word is WAGTAIL.").waitFor();
 		await waitUntil(() => heldFiles().some(({ text }) => text.includes("WAGTAIL")), "the message that waits over a reload is on disk");
-		await memoryToggle.click();
-		await waitUntil(async () => SWITCH_ON.includes(await memoryShown()), "Memory is on while the message waits");
+		await pressLearning(offAtSend);
+		await waitUntil(async () => (await memoryShown()) === true, "Memory is on while the message waits");
 		await offAtSend.reload();
 		await queued(offAtSend, "The code word is WAGTAIL.").waitFor({ timeout: 30_000 });
-		await waitUntil(async () => SWITCH_ON.includes(await memoryShown()), "Memory shows on after the reload");
+		await openRoomPanel(offAtSend, "Memory");
+		await waitUntil(async () => (await memoryShown()) === true, "Memory shows on after the reload");
 		release();
 		await queued(offAtSend, "The code word is WAGTAIL.").getByRole("button", { name: "Send now" }).click({ timeout: 30_000 });
 		await answeredOnce("The code word is WAGTAIL.");
@@ -921,12 +948,12 @@ try {
 			} else await batching.evaluate((messages) => (window as any).__socket.send(JSON.stringify({ type: "hold", messages })), listed);
 			await waitUntil(() => words.every((text) => heldFiles().some((file) => file.text.includes(text))), "the queued messages are on disk");
 			const other = await ctx.newPage();
+			let sentElsewhereId = "";
+			other.on("websocket", (ws) => ws.on("framesent", (frame) => { if (String(frame.payload).includes('"type":"prompt"') && String(frame.payload).includes(sentElsewhere)) sentElsewhereId = JSON.parse(String(frame.payload)).id; }));
 			await openAppHome(other, baseUrl);
 			await openRoom(other);
 			await queued(other, sentElsewhere).waitFor({ timeout: 30_000 });
 			await setMemory(other, true);
-			// Sent on from the second window, it goes under its held copy's own id.
-			const sentElsewhereId = heldFiles().flatMap(({ text }) => (JSON.parse(text).messages ?? []) as Array<{ id: string; text: string }>).find((message) => message.text.includes(sentElsewhere))!.id;
 			const refusedSends = batchSends.length;
 			release();
 			// Sent once the shortening has been let go: the room holds it as it arrives, longer than the shortening takes to end.
@@ -943,10 +970,11 @@ try {
 			const left = words.filter((text) => !text.includes(sentElsewhere));
 			if (left.length) await answeredOnce(left.at(-1)!);
 			// Its send taken or refused, the first window shows Send again, not Stop, with its box empty.
-			await waitUntil(async () => Date.now() > batchSentAt + batchDelay && await batching.locator(".send-btn.stop-btn").count() === 0 && await batching.locator('button[title="Send"]').first().isVisible(), `${sentElsewhere}: the first window's send has ended`, 30_000);
+			await waitUntil(async () => Date.now() > batchSentAt + batchDelay && await batching.locator(".send-btn.stop-btn").count() === 0 && await batching.locator(':is(button[title="Send"], .voice-talk-btn)').first().isVisible(), `${sentElsewhere}: the first window's send has ended`, 30_000);
 			await waitForTurnSettled(requestJson, agentId, `${sentElsewhere}: the room is idle after the first window's send`);
 			// The asks since, by the newest message each was asked about: the shortening's own ask-again may come among them.
-			const askedAbout = (text: string) => gateway.said.slice(askedOnce).filter((said) => said.slice(said.lastIndexOf('"role":"user"')).includes(text)).length;
+			// The room's state, which the app sends after the words of a message, is no message of the person's.
+			const askedAbout = (text: string) => gateway.said.slice(askedOnce).filter((said) => JSON.stringify((JSON.parse(said) as Array<{ role: string }>).filter((one) => one.role === "user" && !JSON.stringify(one).includes(ROOM_STATE_HEADING)).at(-1) ?? "").includes(text)).length;
 			const askedForIt = askedAbout(sentElsewhere);
 			const askedForLeft = left.length ? askedAbout(left[0]!) : 0;
 			await say(batching, after);
@@ -957,6 +985,7 @@ try {
 			for (const text of left) assert(said.split(text).length === 2, `${sentElsewhere}: "${text}", still queued, reaches the assistant once`);
 			await waitUntil(async () => await shows(batching, sentElsewhere).count() === 1, `${sentElsewhere}: the first window shows it once`);
 			assert(await batching.getByText("Not sent").count() === 0, `${sentElsewhere}: nothing in the first window says a message was not sent`);
+			// Under its held copy's own id, or a new one where that window hadn't heard yet that the shortening was over.
 			const offOnce = roomFiles().filter(({ file }) => file.endsWith(".memory-at-send.json")).flatMap(({ text }) => JSON.parse(text).messages as Array<[string, boolean]>).filter(([id]) => id === sentElsewhereId).map(([, off]) => off);
 			assert(JSON.stringify(offOnce) === "[true]", `${sentElsewhere}: sent on elsewhere, it goes once, with Memory off, got ${JSON.stringify(offOnce)}`);
 			await batching.close();
@@ -1094,7 +1123,7 @@ try {
 			await tab.goto(`${baseUrl}/#/room/${agentId}`);
 			// Home can show its card a moment before the room opens on its own, so Resume is pressed only while it is still there.
 			const resume = tab.locator(".persistent-agent-card").filter({ hasText: "Long Chat Room" }).getByRole("button", { name: /^(Resume|Enter)$/ }).first();
-			const sendButton = tab.locator('button[title="Send"]').first();
+			const sendButton = tab.locator(':is(button[title="Send"], .voice-talk-btn)').first();
 			await waitUntil(async () => {
 				if (await sendButton.isVisible()) return true;
 				if (await resume.isVisible()) await resume.click({ timeout: 2_000 }).catch(() => {});
@@ -1136,7 +1165,7 @@ try {
 		for (const isRemoved of [false, true]) {
 			await say(e, `Something to shorten, ${isRemoved}. ${"word ".repeat(500)}`);
 			await answeredOnce(`Something to shorten, ${isRemoved}.`);
-			const summaries = gateway.othersAsked;
+			const summaries = gateway.summariesAsked;
 			gateway.others = new Promise<void>((resolve) => { release = resolve; });
 			gateway.legs = [[{ name: "memory_recall", arguments: { query: "code" } }]];
 			gateway.callTokens = 195_000;
@@ -1152,7 +1181,7 @@ try {
 			gateway.failNext = true;
 			gateway.answers = Promise.resolve();
 			second();
-			await waitUntil(() => gateway.othersAsked > summaries, "the chat is shortened after the failed answer", 30_000);
+			await waitUntil(() => gateway.summariesAsked > summaries, "the chat is shortened after the failed answer", 30_000);
 			gateway.callTokens = 100;
 			await waitForTurnSettled(requestJson, agentId, "the failed answer has ended");
 			const asked = gateway.asked;

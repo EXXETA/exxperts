@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
@@ -123,7 +124,9 @@ try {
 		const before = readIfExists(storePath);
 		const result = scanPersistentRoomScheduleDueRuns({ roomId, ...input });
 		const after = readIfExists(storePath);
-		assert(after === before, `${label}: due scan must not mutate schedule store`);
+		// All a scan writes there is that a one-time task had its turn.
+		const plain = (store: string | undefined | null) => String(store ?? "").replace(/\s*"hadTurnAt": ?"[^"]*",?/g, "");
+		assert(plain(after) === plain(before), `${label}: due scan must not mutate schedule store`);
 		assertNoPromptLeak(result, promptText, `${label}: result`);
 		return result;
 	}
@@ -168,6 +171,15 @@ try {
 	assert(duplicateResult.summary.created === 0 && duplicateResult.summary.duplicates === 1, "second scan should suppress duplicate once occurrence");
 	assert(duplicateResult.items[0]?.action === "duplicate" && duplicateResult.items[0]?.duplicateRunId === onceRunId, "duplicate item should reference original run");
 	assert(countBackgroundRunFiles(tempHome) === 1, "duplicate scan must not create a second run");
+	{
+		// The folder of the runs is gone, as after a move to another computer: the room's own list still knows.
+		const runs = path.join(tempHome, ".exxperts", "app", "background-runs"), aside = `${runs}-aside`;
+		fs.renameSync(runs, aside);
+		const lost = scanWithStoreUnchanged(onceRoom, { now: scanNow }, "lost runs");
+		assert(lost.summary.created === 0 && lost.items[0]?.reason === "once_ran_before", `a one-time task doesn't run again without its run's record, got ${JSON.stringify(lost.items)}`);
+		fs.rmSync(runs, { recursive: true, force: true });
+		fs.renameSync(aside, runs);
+	}
 
 	const cancelledDuplicateRoom = createRoom("Due Scan Cancelled Duplicate Room");
 	const cancelledDuplicateJob = addSchedule(cancelledDuplicateRoom, "cancelled duplicate");
@@ -352,11 +364,11 @@ try {
 	const presets = await import("../../web-ui/src/persistent-room-schedule-presets.js");
 	const { timingOf, whenOf } = await import("../../web-ui/src/components/scheduled-tasks.js");
 	const patterns = ["0 30 8 * * *", "0 30 8 * * 1,3,5", "0 30 8 * * 1-5", "0 30 8 * * 1-3,5", "0 30 8 * * 0", "0 30 8 * * 7", "0 30 8 * * 0-6", "0 30 8 * * 1-7",
-		"0 */15 * * * *", "0 0 7 1 * *", "0 0 7 * 1 *", "0 0 7 * * 1/2", "0 0 7 * * 5-1", "30 0 7 * * *", "0 0-30 7 * * *", "0 0 7,19 * * *", "0 0 7 * * MON"];
+		"0 */15 * * * *", "0 0 7 1 * *", "0 0 7 31 * *", "0 0 7 32 * *", "0 0 7 1-7 * 0", "0 0 7 25-31 * 5", "0 0 7 2-8 * 0", "0 0 7 1-7 * *", "0 0 7 1-7 * 1,2", "0 0 7 15 * 1", "0 0 7 1,15 * *", "0 0 7 * 1 *", "0 0 7 * * 1/2", "0 0 7 * * 5-1", "30 0 7 * * *", "0 0-30 7 * * *", "0 0 7,19 * * *", "0 0 7 * * MON"];
 	for (const pattern of patterns) {
 		const server = persistentRoomScheduleCanRun("cron", pattern);
 		assert(presets.scheduleCanRun({ type: "cron", schedule: pattern }) === server, `the page and the server agree whether ${pattern} runs (server: ${server})`);
-		if (server) assert(["day", "weekday", "week"].includes(String(whenOf({ type: "cron", schedule: pattern }).repeat)), `${pattern} opens as days and a time`);
+		if (server) assert(["day", "weekday", "week", "month"].includes(String(whenOf({ type: "cron", schedule: pattern }).repeat)), `${pattern} opens as days and a time`);
 	}
 	assert(persistentRoomScheduleCanRun("cron", "0 30 8 * * 1-5") && !persistentRoomScheduleCanRun("cron", "0 */15 * * * *"), "the list holds patterns of both kinds");
 	const range = whenOf({ type: "cron", schedule: "0 30 8 * * 1-5" });
@@ -409,7 +421,7 @@ try {
 	} catch (error) {
 		refusal = error as { message?: string; code?: unknown };
 	}
-	assert(refusal?.code === "schedule_pattern_cannot_run" && refusal.message === "This pattern can't run yet. Use Daily or Weekly, or the Interval type to repeat every few minutes or hours.", `a pattern the server can't run is refused at save, got ${refusal?.message}`);
+	assert(refusal?.code === "schedule_pattern_cannot_run" && refusal.message === "This pattern can't run yet. Use Daily, Weekly or Monthly, or the Interval type to repeat every few minutes or hours.", `a pattern the server can't run is refused at save, got ${refusal?.message}`);
 	assert(readPersistentRoomScheduleStore(unsupportedCronRoom).jobs.length === 0, "a refused pattern is not saved");
 	addSchedule(unsupportedCronRoom, "unsupported cron", { type: "cron", schedule: "0 */15 * * * *", now: baseNow });
 	rememberThreads(unsupportedCronRoom);
@@ -542,6 +554,69 @@ try {
 		} finally {
 			fs.chmodSync(record, 0o600);
 		}
+	}
+
+	// A run its plan's limit stopped runs once more, a minute after the limit ends, and only then: not twice, not for a task
+	// switched off, not after a newer run or half a day, not one that had done more than read, and never after the second try. A restart meanwhile loses nothing.
+	{
+		const { forgetTasksAfterLimits, noteRunFailed, runTasksAfterLimits } = await import("../src/tasks-after-limit.js");
+		const { stillRunsAgainAt } = await import("../src/run-after-limit.js");
+		const { createScheduledPromptBackgroundRunPreflight } = await import("../src/scheduled-prompt-runs.js");
+		const { BackgroundRunTakenError } = await import("../src/background-runs.js");
+		const resets = new Date(scanNow.getTime() + 2 * 3600_000), after = (ms: number) => new Date(resets.getTime() + ms), MINUTE = 60_000;
+		const stopped = (name: string, { enabled = true, trigger = "schedule-due" as "schedule-due" | "manual" | "system", ago = 0, underWay = false } = {}) => {
+			const roomId = createRoom(name), job = addSchedule(roomId, name, { type: "cron", schedule: "0 0 3 * * *", enabled });
+			const run = createBackgroundRun({
+				kind: "scheduled-prompt", scope: { kind: "persistent-room", roomId }, source: { trigger, schedulerJobId: job.id, dueAt: scanNow.toISOString() }, status: "failed", reason: "ai_did_not_answer",
+				error: { code: "ai_did_not_answer", message: "Limit.", ai: { cause: "quota", provider: "anthropic", model: "synthetic", said: "Limit.", ...(underWay ? { underWay: true } : {}), quotaWay: { kind: "sign-in", provider: "Claude", resetsAt: new Date(resets.getTime() - ago).toISOString() } } },
+				now: scanNow,
+			});
+			createdRunIds.push(run.runId);
+			return { roomId, job, run };
+		};
+		const once = stopped("Limit Room"), newer = stopped("Limit Newer Room");
+		stopped("Limit Off Room", { enabled: false });
+		stopped("Limit Second Try Room", { trigger: "system" });
+		stopped("Limit By Hand Room", { trigger: "manual" });
+		stopped("Limit Half Way Room", { underWay: true });
+		stopped("Limit Long Past Room", { ago: 13 * 3600_000 });
+		createBackgroundRun({ kind: "scheduled-prompt", scope: { kind: "persistent-room", roomId: newer.roomId }, source: { trigger: "manual", schedulerJobId: newer.job.id }, status: "succeeded", now: new Date(scanNow.getTime() + MINUTE) });
+		forgetTasksAfterLimits();
+		assert(runTasksAfterLimits(after(0)).length === 0, "a task doesn't run again before its limit has ended");
+		forgetTasksAfterLimits();
+		const again = runTasksAfterLimits(after(MINUTE));
+		assert(again.length === 1 && again[0]!.source.schedulerJobId === once.job.id && again[0]!.source.trigger === "system" && again[0]!.status === "queued", `one task runs again by itself, got ${JSON.stringify(again.map((run) => [run.source.schedulerJobId, run.status, run.reason]))}`);
+		assert(runTasksAfterLimits(after(2 * MINUTE)).length === 0, "and only once");
+		forgetTasksAfterLimits();
+		assert(runTasksAfterLimits(after(3 * MINUTE)).length === 0, "also after a restart");
+		const later = stopped("Limit Told Room");
+		noteRunFailed(later.run);
+		assert(runTasksAfterLimits(after(MINUTE)).length === 1, "a run that fails while exxperts runs is told, not looked for");
+
+		// A second copy of the app on the same data has the same failed run in mind, and looks at the same moment.
+		const twice = stopped("Limit Two Copies Room");
+		const secondTry = { roomId: twice.roomId, scheduleJobId: twice.job.id, trigger: "system" as const, dueAt: scanNow.toISOString(), now: after(MINUTE) };
+		createdRunIds.push(createScheduledPromptBackgroundRunPreflight(secondTry).run.runId);
+		let refused: unknown;
+		try { createScheduledPromptBackgroundRunPreflight(secondTry); } catch (error) { refused = error; }
+		assert(refused instanceof BackgroundRunTakenError, "the second try of a due time is made once, whichever copy comes first");
+
+		// A look that fails, the disk full say, is made up for by the next one.
+		const unlucky = stopped("Limit Full Disk Room");
+		noteRunFailed(unlucky.run);
+		const mkdir = fs.mkdirSync;
+		fs.mkdirSync = ((...args: Parameters<typeof mkdir>) => { if (String(args[0]).includes("bg_")) throw Object.assign(new Error("no space left"), { code: "ENOSPC" }); return mkdir(...args); }) as typeof mkdir;
+		syncBuiltinESMExports();
+		try {
+			assert(runTasksAfterLimits(after(MINUTE)).length === 0, "nothing can be written");
+		} finally {
+			fs.mkdirSync = mkdir;
+			syncBuiltinESMExports();
+		}
+		assert(runTasksAfterLimits(after(2 * MINUTE)).length === 1, "it runs again at the next look");
+
+		// What the page says of it: when it runs again, and nothing of the sort once it is too late for that.
+		assert(stillRunsAgainAt(once.run, after(MINUTE).getTime()) !== null && stillRunsAgainAt(once.run, after(13 * 3600_000).getTime()) === null, "the page stops saying that it runs again");
 	}
 
 	console.log("persistent-room schedule due-scan smoke passed");

@@ -1,11 +1,12 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // What the page is told about the context when an answer ends without having
 // moved usage, against a real spawned server and a synthetic gateway. The
@@ -21,7 +22,7 @@ import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_
 //   4. a message refused before it was sent changes nothing;
 //   5. right after a shortening the reading is unknown, never the old number;
 //   6. a good answer's reading comes once more at its end, the same one.
-// Beside each: no usage row, and no usage or cost in the frame.
+// Beside each: no usage row but an estimated one for words that were written, and no usage or cost in the frame.
 // The last four start with nothing said. A conversation with no good answer
 // has no usage to read, so its reading adds the instructions and the tools the
 // model is sent to its messages, as the model was sent them here:
@@ -332,7 +333,8 @@ async function assertNextAnswerClose(room: Room, before: number): Promise<void> 
 }
 
 function assertOneUsageRow(room: Room): void {
-	const rows = usageRows(room.agentId);
+	// What an answer had written when it broke off is paid for too: its row says that its count is an estimate.
+	const rows = usageRows(room.agentId).filter((row) => !row.estimated);
 	assert(rows.length === 1 && rows[0].output === 40, `only the good answer has a usage row, got ${JSON.stringify(rows)}`);
 }
 
@@ -350,7 +352,7 @@ try {
 	write(path.join(productAppRoot, "openai-compatible-ai-profile.json"), { profileId: "openai-compatible", providerId: "openai-compatible", label: "Synthetic SSE Gateway", roomModels: [{ modelId: "smoke-model", label: "Smoke Model" }], maintenanceModel: "smoke-model" });
 	write(path.join(productAppRoot, "persistent-agent-ai-profile.json"), { profileId: "openai-compatible" });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: smokeEnv() });
+	server = startSmokeServer({ env: smokeEnv() });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 20_000);

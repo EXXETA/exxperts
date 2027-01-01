@@ -1,0 +1,59 @@
+/* Settings, Voice (components/voice-settings-section.tsx). Its rows are those
+   of the settings (44-settings-look.css); the voices, on a page of their own,
+   are a list of choices as a menu has them: one line each, a tick on the one
+   chosen. */
+/* The page's name already keeps its distance to what follows. */
+:root:root .settings-dialog.settings-look-next .settings-voice .ai-setup-section > .settings-group:first-child { margin-top: 0; }
+:root:root .settings-dialog .voice-speakers .settings-row.voice-speaker {
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	padding: 0;
+	border: 0;
+}
+/* The tick says which one it is; the round button stays for the keys and a screen reader. */
+:root:root .voice-speaker input[type="radio"] {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+.voice-speaker .settings-row-label { flex: none; width: 72px; }
+.voice-speaker .settings-row-sub { flex: 1 1 auto; min-width: 0; }
+/* The keys' ring goes round what the pointer fills. */
+.voice-speaker:has(input:focus-visible)::before { outline: 2px solid var(--exx-focus); }
+/* What a press does, and which voice is heard: a triangle at rest, a turning
+   arc while the sound is made, then the wave. */
+.voice-speaker-mark {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+}
+.voice-speaker-sound {
+	color: var(--exx-text-muted);
+	transition: color var(--move-small) var(--move-ease);
+}
+@media (hover: hover) {
+	.voice-speaker:hover .voice-speaker-sound { color: var(--exx-text); }
+}
+.voice-speaker.is-heard .voice-speaker-sound { color: var(--exx-plan); }
+.voice-speaker.is-playing .voice-speaker-sound svg {
+	animation: voice-speaker-sounds var(--move-large) ease-in-out infinite alternate;
+}
+@keyframes voice-speaker-sounds { from { transform: scaleY(.7); } }
+
+.settings-voice .settings-row select {
+	flex-shrink: 0;
+	min-width: 120px;
+}
+
+@media (max-width: 760px) {
+	:root:root .settings-dialog .voice-speakers .settings-row.voice-speaker { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.voice-speaker.is-playing .voice-speaker-sound svg { animation: none; }
+}

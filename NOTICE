@@ -3,3 +3,117 @@ Copyright 2026 EXXETA AG
 
 The bundled runtime under runtime/ is derived from Pi by Mario Zechner,
 licensed under the MIT License. See runtime/LICENSE and runtime/NOTICE.md.
+
+A released copy holds the software and fonts of others built into it. They are
+listed with the full text of their licences in
+apps/web-server/dist/server.mjs.licenses.txt for the server and in
+apps/web-ui/dist/licenses.txt for the page.
+
+The page holds elkjs 0.9.3, under the Eclipse Public License 2.0 and unchanged
+by us but for being packed into the page. Its source code for this version is
+at https://github.com/kieler/elkjs/tree/0.9.3. Its makers generate it from the
+Java code of the Eclipse Layout Kernel, at https://github.com/eclipse-elk/elk.
+
+The page holds mediabunny 1.66.5, under the Mozilla Public License 2.0 and
+unchanged by us but for being packed into the page. Its source code for this
+version is at https://github.com/Vanilagy/mediabunny/tree/v1.66.5.
+
+What comes with a copy as its makers ship it keeps its licence in its own folder:
+Node.js, the document packages and the packages under node_modules. In the
+desktop app, resources/tools/licenses.txt holds the licences of ripgrep and uv,
+and LICENSE.electron.txt and LICENSES.chromium.html those of Electron and
+Chromium.
+
+node-forge comes with the server as its makers ship it, and is used under the
+BSD 3-Clause License.
+
+Logos and names of services and of the makers of AI models, GitHub's among them,
+belong to their owners. They stand in the app only to name the service, say
+nothing of a tie to us, and are not covered by this repository's licence. Most of
+their shapes come from Simple Icons, https://simpleicons.org.
+
+PowerPoint and Word files that ask for the font Aptos are shown in Roboto where
+the computer has no Aptos. Roboto comes with the page, under the SIL Open Font
+License 1.1; its text is in the page's list. While the page runs, a copy of it in
+memory is given the letter widths and the line height of Aptos, and no file of
+that copy is made. Aptos is a font of Microsoft. No Aptos font file and no letter
+shape of it is part of exxperts, only those numbers
+(apps/web-ui/src/components/file-previews/office/aptos-stand-in.ts): the widths of
+191 characters each in regular and bold, the reach above and below a line, and
+the units they are given in. They were read from Aptos.ttf and Aptos-Bold.ttf as
+PowerPoint for Mac brings them.
+
+The symbols on the rooms' doors (apps/web-server/src/room-doors/door-symbols.ts)
+are from Phosphor Icons, https://phosphoricons.com, licensed under the MIT
+License:
+
+MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The MIT License above, with these lines in place of its copyright line, is also
+that of parts whose makers ship no words of it with them:
+
+GitHub's mark in the page, from Octicons, https://primer.style/octicons:
+    Copyright (c) 2026 GitHub Inc.
+ONNX Runtime, which comes with sherpa-onnx (sherpa-onnx-*):
+    Copyright (c) Microsoft Corporation
+abstract-logging: James Sumners
+data-uri-to-buffer: Copyright (c) 2014 Nathan Rajlich
+degenerator: Copyright (c) 2013 Nathan Rajlich
+isarray: Copyright (c) 2013 Julian Gruber
+node-html-markdown: Ron S.
+@pkgr/core: JounQin
+
+sherpa-onnx, by the next-gen Kaldi team, turns speech into text and text into
+speech. It is under the Apache License 2.0, whose words are in LICENSE.
+
+The words of the ISC License for saxes are in the page's list.
+
+@napi-rs/canvas holds Skia, under these words:
+
+Copyright (c) 2011 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+  * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

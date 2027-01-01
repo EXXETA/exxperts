@@ -598,7 +598,7 @@ function signInAdvice(stderr: string, host: string): string | null {
 	if (/returned error: 403/i.test(stderr)) {
 		return `${host} refused access to this repository. Your sign-in there may not include it, or an access token may lack the right to read repositories.`;
 	}
-	if (/could not read (?:Username|Password)|terminal prompts disabled/i.test(stderr)) {
+	if (/could not read (?:Username|Password)|unable to get password from user|terminal prompts disabled/i.test(stderr)) {
 		return `This computer has no sign-in for ${host}, or the address is wrong. Sign in there with git in a terminal, then try again.`;
 	}
 	return null;
@@ -844,7 +844,8 @@ async function downloadFollowing(url: string, signal: AbortSignal, maxBytes: num
 		const chunks: Buffer[] = [];
 		let total = 0;
 		try {
-			for await (const chunk of res.body) {
+			// The page's own types, which read this file too, don't know that a body can be walked.
+			for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
 				total += chunk.byteLength;
 				if (total > maxBytes) throw new ArchiveFailure("too-large", "the repository is too large to download as a zip");
 				chunks.push(Buffer.from(chunk));
@@ -1205,7 +1206,7 @@ const WALK_MAX_FILES = 20_000;
  * the leading tools search, so a dependency's SKILL.md is never a skill; a
  * skill's own files bring it.
  */
-function walkFiles(root: string, withDependencies = false): string[] {
+export function walkFiles(root: string, withDependencies = false): string[] {
 	const out: string[] = [];
 	const stack: string[] = [""];
 	while (stack.length > 0 && out.length < WALK_MAX_FILES) {
@@ -1240,7 +1241,7 @@ function walkFiles(root: string, withDependencies = false): string[] {
  * symlinked SKILL.md/LICENSE into "skill not found" instead of an out-of-checkout
  * file read.
  */
-function readRegularFileWithin(root: string, file: string): string | null {
+export function readRegularFileWithin(root: string, file: string): string | null {
 	const resolvedRoot = path.resolve(root);
 	const resolvedFile = path.resolve(file);
 	if (resolvedFile !== resolvedRoot && !resolvedFile.startsWith(resolvedRoot + path.sep)) return null;
@@ -1356,7 +1357,7 @@ function readPlainScalar(rest: string, lines: string[], start: number): [string,
 /** Whether `raw` opens a front matter and never closes it, as `parseSkillFrontmatter` reads one: a cut head of a SKILL.md whose front matter runs past it. */
 export function frontmatterUnclosed(raw: string): boolean {
 	const normalized = raw.replace(/\r\n?/g, "\n");
-	return normalized.startsWith("---\n") && !FRONTMATTER.test(normalized);
+	return /^\uFEFF?---[ \t]*\n/.test(normalized) && !FRONTMATTER.test(normalized);
 }
 
 export function parseSkillFrontmatter(raw: string): { fm: Record<string, string>; body: string } {
@@ -1366,6 +1367,18 @@ export function parseSkillFrontmatter(raw: string): { fm: Record<string, string>
 		if (line) parsed.fm.description = line;
 	}
 	return parsed;
+}
+
+/** What a strict YAML reader, such as other programs', makes of a front matter; null where it can't read it. */
+export function frontmatterAsYaml(raw: string): Record<string, unknown> | null {
+	const matched = raw.replace(/\r\n?/g, "\n").match(FRONTMATTER);
+	if (!matched) return null;
+	try {
+		const { frontmatter } = parseYamlFrontmatter(`---\n${matched[1]}\n---\n`);
+		return frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter) ? (frontmatter as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** The longest description a skill may have (`validateSkillWritePayload` in skills-library.ts). */
@@ -1388,8 +1401,8 @@ function descriptionFromBody(body: string): string {
 	return "";
 }
 
-/** A SKILL.md's front matter between its fences, and the body after it, once line ends are "\n". */
-const FRONTMATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+/** A SKILL.md's front matter between its fences, and the body after it, once line ends are "\n". Some Windows editors put an invisible mark before the first. */
+const FRONTMATTER = /^\uFEFF?---[ \t]*\n([\s\S]*?)\n---(?:[ \t]*\n)?([\s\S]*)$/;
 /** A front-matter line that starts an entry: a zero-indent `key:`; every line up to the next one is that entry's. */
 const FRONTMATTER_KEY = /^(\w[\w-]*)\s*:\s*(.*)$/;
 
@@ -1501,12 +1514,8 @@ function readFrontmatter(raw: string): { fm: Record<string, string>; body: strin
  */
 export function skillVersion(manifest: string): string | null {
 	const written = parseSkillFrontmatter(manifest).fm.version?.trim();
-	let frontmatter: Record<string, unknown>;
-	try {
-		frontmatter = parseYamlFrontmatter(manifest).frontmatter as Record<string, unknown>;
-	} catch {
-		return written || null;
-	}
+	const frontmatter = frontmatterAsYaml(manifest);
+	if (!frontmatter) return written || null;
 	const top = frontmatter.version;
 	if (typeof top === "string" && top.trim()) return top.trim();
 	// A plain scalar can't hold " #", so what follows one is a comment.
@@ -1879,6 +1888,12 @@ export function getCheckout(token: string): { dir: string; source: string; origi
 	sweepCheckouts();
 	const entry = checkoutCache.get(String(token ?? ""));
 	return entry ? { dir: entry.dir, source: entry.source, ...(entry.origin ? { origin: entry.origin } : {}) } : null;
+}
+
+/** Its time starts again: someone is looking at what it holds and filling in a form for it. */
+export function keepCheckout(token: string): void {
+	const entry = checkoutCache.get(token);
+	if (entry) entry.createdAt = Date.now();
 }
 
 /** Remove every cached checkout from disk (process-exit cleanup). */

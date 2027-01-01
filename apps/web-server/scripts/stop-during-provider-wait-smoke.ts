@@ -1,16 +1,17 @@
 // A room behind a gateway that answers "too many requests" and says how long
-// to wait. The model library waits without a word before it asks again, so,
-// against a real spawned server, a stand-in gateway and a real room websocket:
+// to wait. The room waits that long itself, where a person sees it, and the
+// model library doesn't ask again beneath it. Against a real spawned server, a
+// stand-in gateway and a real room websocket:
 //
 // 1. Stop during the wait ends the answer at once: the room is idle and takes
 //    the next message well under five seconds later, and the stopped message
 //    is never sent again, also once the wait would have ended;
-// 2. a wait of a second is waited for and answered, with no retry shown;
-// 3. a wait of an hour is not waited for: the room asks again itself, which a
-//    person sees, and then says the model is still busy;
+// 2. a wait of a second is waited for and answered, asked again once;
+// 3. a wait of an hour is not waited for: one request, and the answer ends at
+//    once, saying the limit is reached;
 // 4. the same wait with a status the room has no retry for (a 409) ends at
-//    once in a failed answer with the gateway's words, and is asked again
-//    where a person sees it when those words name a busy gateway.
+//    once in a failed answer with the gateway's words, also when those name a
+//    busy gateway.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -74,20 +75,6 @@ const gateway = http.createServer((req, res) => {
 	});
 });
 
-// Each wait a model library begins in the server, written by a hook the server loads first: the libraries wait
-// in this one helper of theirs (its source's name where the stack is mapped), and nothing else shows that a wait
-// has begun.
-const waitsLog = path.join(tempRoot, "waits.log");
-const WAITS_HOOK = `data:text/javascript;base64,${Buffer.from([
-	`import fs from "node:fs";`,
-	`const plain = globalThis.setTimeout;`,
-	`globalThis.setTimeout = Object.defineProperties((...args) => {`,
-	`	if (/[\\\\/]internal[\\\\/]utils[\\\\/]sleep\\.(?:m?js|ts)/.test(new Error().stack ?? "")) fs.appendFileSync(process.env.SMOKE_WAITS_LOG, "wait\\n");`,
-	`	return plain(...args);`,
-	`}, Object.getOwnPropertyDescriptors(plain));`,
-].join("\n")).toString("base64")}`;
-const waitsBegun = () => (fs.existsSync(waitsLog) ? fs.readFileSync(waitsLog, "utf8").split("\n").filter(Boolean).length : 0);
-
 const waitUntil = waitEvery(25);
 
 async function requestJson(pathname: string, init: AuthedFetchInit = {}): Promise<{ status: number; body: any }> {
@@ -98,7 +85,7 @@ async function requestJson(pathname: string, init: AuthedFetchInit = {}): Promis
 
 type Frame = Record<string, any>;
 const WebSocketImpl: any = (await import("ws")).default;
-const isTurnEnd = (frame: Frame) => frame.type === "event" && frame.event?.type === "agent_end" && !frame.event.retrying;
+const isTurnEnd = (frame: Frame) => frame.type === "event" && ((frame.event?.type === "agent_end" && !frame.event.retrying) || (frame.event?.type === "auto_retry_end" && !frame.event.success));
 const eventsOf = (frames: Frame[], type: string) => frames.filter((frame) => frame.type === "event" && frame.event?.type === type).map((frame) => frame.event);
 const answered = (frames: Frame[]) => eventsOf(frames, "message_end").some((event) => event.message?.role === "assistant" && JSON.stringify(event.message.content).includes(ANSWER));
 
@@ -117,7 +104,7 @@ try {
 	write(path.join(productAppRoot, "persistent-agent-ai-profile.json"), { profileId: "openai-compatible" });
 
 	server = startSmokeServer({
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, SMOKE_WAITS_LOG: waitsLog, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${WAITS_HOOK}`.trim() }) as NodeJS.ProcessEnv,
+		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -147,7 +134,7 @@ try {
 	// --- 1. Stop during the wait
 	refusals = [{ retryAfter: String(WAIT_SECONDS) }];
 	send({ type: "prompt", text: "The first question, please." });
-	await waitUntil(() => waitsBegun() === 1, "the library waits");
+	await waitUntil(() => eventsOf(frames, "auto_retry_start").length === 1, "the room waits");
 	const stoppedAt = Date.now();
 	const stopped = send({ type: "abort" });
 	await turnOver(stopped, "the stopped answer", 30_000);
@@ -171,22 +158,20 @@ try {
 	await turnOver(short, "the answer after a short wait", 15_000);
 	assert(answered(short()), "a wait of a second is waited for and answered");
 	assert(requestTimes.length === 2 && requestTimes[1]! - requestTimes[0]! >= 950, `the second request comes after the wait, got ${requestTimes.map((at) => at - requestTimes[0]!).join(", ")} ms`);
-	assert(eventsOf(short(), "auto_retry_start").length === 0, "a short wait shows no retry");
-	console.log("  a wait of a second: waited for and answered, no retry shown");
+	assert(eventsOf(short(), "auto_retry_start").length === 1, "a short wait shows one retry");
+	console.log("  a wait of a second: waited for and answered, asked again once");
 
 	// --- 3. A long wait is not waited for
 	requestTimes.length = 0;
-	refusals = Array.from({ length: 4 }, () => ({ retryAfter: "3600" }));
+	refusals = [{ retryAfter: "3600" }];
 	const longFrom = Date.now();
 	const long = send({ type: "prompt", text: "A question after a long wait, please." });
 	await turnOver(long, "the answer behind a wait of an hour", 15_000);
-	const retries = eventsOf(long(), "auto_retry_start");
-	assert(retries.length === 3 && retries.every((event) => event.failure === "busy"), `the room asks again three times and says the model is busy, got ${JSON.stringify(retries.map((event) => event.failure))}`);
 	const failed = eventsOf(long(), "message_end").filter((event) => event.message?.role === "assistant").at(-1);
-	assert(failed?.failure === "still-busy", `the last try says the model is still busy, got ${JSON.stringify(failed?.failure)}`);
+	assert(failed?.failure === "quota", `the answer says the limit is reached, got ${JSON.stringify(failed?.failure)}`);
 	assert(String(failed.message.errorMessage).includes(BUSY_WORDS), `the gateway's own words are kept, got ${JSON.stringify(failed.message.errorMessage)}`);
-	assert(requestTimes.length === 4, `four requests in all, got ${requestTimes.length}`);
-	console.log(`  a wait of an hour: three retries shown, then the failure line, ${Date.now() - longFrom} ms`);
+	assert(requestTimes.length === 1 && eventsOf(long(), "auto_retry_start").length === 0, `one request, got ${requestTimes.length}`);
+	console.log(`  a wait of an hour: one request, then the failure line, ${Date.now() - longFrom} ms`);
 
 	// --- 4. The same with a status the room has no retry for
 	const lastAnswerOf = (shown: Frame[]) => eventsOf(shown, "message_end").filter((event) => event.message?.role === "assistant").at(-1);
@@ -197,14 +182,14 @@ try {
 	await turnOver(conflict, "the answer behind a conflict and a wait of an hour", 15_000);
 	const conflictTook = Date.now() - conflictFrom;
 	const refused = lastAnswerOf(conflict());
-	assert(refused?.message.stopReason === "error" && refused.failure === "other" && refused.message.errorMessage === `409 ${CONFLICT_WORDS}`, `a 409 ends in a failed answer with the gateway's words, got ${JSON.stringify({ failure: refused?.failure, message: refused?.message })}`);
+	assert(refused?.message.stopReason === "error" && refused.failure === "other" && String(refused.message.errorMessage).startsWith(`409 ${CONFLICT_WORDS}`), `a 409 ends in a failed answer with the gateway's words, got ${JSON.stringify({ failure: refused?.failure, message: refused?.message })}`);
 	assert(requestTimes.length === 1 && eventsOf(conflict(), "auto_retry_start").length === 0, `a 409 in such words is asked once, got ${requestTimes.length} requests`);
 	requestTimes.length = 0;
 	refusals = [{ retryAfter: "3600", status: 409 }];
 	const busyConflict = send({ type: "prompt", text: "A question the gateway is too busy for, please." });
 	await turnOver(busyConflict, "the answer behind a busy conflict", 15_000);
-	assert(eventsOf(busyConflict(), "auto_retry_start").length === 1 && answered(busyConflict()) && requestTimes.length === 2, `a 409 in a busy gateway's words is asked again where a person sees it, got ${requestTimes.length} requests`);
-	console.log(`  a 409 with a wait of an hour: the failure at once (${conflictTook} ms), or the room's own retry when its words name a busy gateway`);
+	assert(eventsOf(busyConflict(), "auto_retry_start").length === 0 && !answered(busyConflict()) && requestTimes.length === 1, `a wait of an hour is not waited for in a busy gateway's words either, got ${requestTimes.length} requests`);
+	console.log(`  a 409 with a wait of an hour: the failure at once (${conflictTook} ms), in a busy gateway's words too`);
 
 	console.log("stop-during-provider-wait-smoke: OK");
 } catch (error) {

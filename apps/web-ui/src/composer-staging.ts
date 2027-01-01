@@ -1,3 +1,4 @@
+import { plural } from "./words";
 
 
 // A composer-staged attachment (files UI slice): already uploaded to the shelf
@@ -16,6 +17,8 @@ type StagedAttachment = {
 	/** "34 pages" · "image · stored…" · a parse-failure reason. */
 	parseNote: string;
 	pages?: number;
+	/** A PDF still waiting for its password: its note opens it, where the password is typed. */
+	locked?: true;
 	/**
 	 * A local object URL of the picture, set only for images: the composer
 	 * shows a staged picture AS a picture, before the upload has even landed.
@@ -34,10 +37,20 @@ const TEXT_FILE_EXTENSIONS: ReadonlySet<string> = new Set([".txt", ".md", ".csv"
 /** A sent message as the failure line weighs it: the typed text and the files it carried. */
 type SentMessage = { text: string; attachments?: ReadonlyArray<{ bytes: number; extension: string }> };
 
+/** The staged files, those that were typed open since they were added with the page count the room's list now has. */
+function unlockedStaged(staged: StagedAttachment[], listed: ReadonlyArray<{ name: string; pages: number | null; unreadable?: unknown }>): StagedAttachment[] {
+	const open = (entry: StagedAttachment) => (entry.locked ? listed.find((file) => file.name === entry.name && !file.unreadable && file.pages !== null) : undefined);
+	if (!staged.some(open)) return staged;
+	return staged.map((entry) => {
+		const pages = open(entry)?.pages;
+		return pages ? { ...entry, locked: undefined, pages, parseNote: plural(pages, "{n} page|{n} pages") } : entry;
+	});
+}
+
 /** Free the preview object URLs of entries leaving the staged row. */
 function releaseStaged(entries: readonly StagedAttachment[]): void {
 	for (const entry of entries) if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
 }
 
-export { STAGED_IMAGE_EXTENSIONS, TEXT_FILE_EXTENSIONS, releaseStaged };
+export { STAGED_IMAGE_EXTENSIONS, TEXT_FILE_EXTENSIONS, releaseStaged, unlockedStaged };
 export type { SentMessage, StagedAttachment };

@@ -37,7 +37,7 @@ import { persistentAgentModelLocksEqual, type PersistentAgentModelLock } from ".
 import { readPersistentAgentAiProfileState } from "./persistent-agent-ai-profile-state.js";
 import { readPersistentRoomPreferredModel, persistentRoomPreferredModelPath } from "./persistent-room-preferred-model.js";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT } from "./persistent-room-workspace-policy.js";
-import { createRoomModelCatalog, derivedAiDefault, parseModelLock, DEFAULT_MOVES, LEGACY_ROOM_MODEL_SELECTION_FILE, readDefaultMove, readRoomModels, readRoomModelsState, readStoredAiDefaults, ROOM_MODEL_TASKS, writeAiDefaults, writeDefaultMove, writeRoomModels, type RoomModelCatalog, type RoomModelTask, type RoomModelUnavailableReason } from "./room-models.js";
+import { createRoomModelCatalog, derivedAiDefault, parseModelLock, DEFAULT_MOVES, LEGACY_ROOM_MODEL_SELECTION_FILE, readDefaultMove, readRoomModels, readRoomModelsState, ROOM_MODEL_TASKS, storedAiDefaultsOrThrow, writeAiDefaults, writeDefaultMove, writeRoomModels, type RoomModelCatalog, type RoomModelTask, type RoomModelUnavailableReason } from "./room-models.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 
 export const ROOM_MODELS_MIGRATION_REPORT_FILE = productAppStatePath("room-models-migration.json");
@@ -102,7 +102,7 @@ export function migrateRoomModels(options: RoomModelsMigrationOptions = {}): Roo
 
 	// 1. The defaults for new rooms, once.
 	try {
-		const stored = readStoredAiDefaults();
+		const stored = storedAiDefaultsOrThrow();
 		if (ROOM_MODEL_TASKS.every((task) => stored[task])) {
 			report.defaults.skipped = "already written";
 		} else {
@@ -130,7 +130,7 @@ export function migrateRoomModels(options: RoomModelsMigrationOptions = {}): Roo
 		}
 		// The old last pick is read by nothing once the defaults are stored, so
 		// it goes, only now that they read back.
-		const complete = readStoredAiDefaults();
+		const complete = storedAiDefaultsOrThrow();
 		if (ROOM_MODEL_TASKS.every((task) => complete[task]) && fs.existsSync(LEGACY_ROOM_MODEL_SELECTION_FILE)) {
 			fs.rmSync(LEGACY_ROOM_MODEL_SELECTION_FILE, { force: true });
 			report.defaults.lastPickRemoved = true;
@@ -149,7 +149,7 @@ export function migrateRoomModels(options: RoomModelsMigrationOptions = {}): Roo
 	const proof = report.defaults.written ? report.defaults : previous?.defaults?.written === true ? previous.defaults : undefined;
 	for (const task of ROOM_MODEL_TASKS) {
 		try {
-			const stored = readStoredAiDefaults()[task];
+			const stored = storedAiDefaultsOrThrow()[task];
 			const written = proof?.[task];
 			const chosen = (task === "conversation" && proof?.conversationFrom === "last-pick") || Boolean(stored && written && !persistentAgentModelLocksEqual(stored, written));
 			// A move whose last record did not save, though the default did, is made.

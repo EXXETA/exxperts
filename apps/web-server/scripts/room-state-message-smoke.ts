@@ -32,6 +32,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOM_STATE_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
+import { allRoomsSection, asksForAllRooms, withoutAllRoomsLead } from "../src/all-rooms-ask.js";
 import { nextRoomStateMessage, roomStateMessageFor, type RoomStateParts } from "../src/room-state-message.js";
 import { agentsRoot, assert, copiesIn, MODEL, openRoom, personsNewest, rename, requestJson, requests, ROOM_STATE_HEADING, RoomSocket, setInstructions, startRoomStateServer, stopRoomStateServer, tempHome, waitUntil, type SentRequest } from "./room-state-setup.js";
 
@@ -62,8 +63,8 @@ async function bootedOnOlderRules(roomId: string, conversationId: string, limits
 	const record = JSON.parse(fs.readFileSync(recordFile, "utf-8"));
 	const snapshotFile = path.join(agentsRoot, roomId, record.runtime.bootPromptSnapshotRelPath);
 	const frozen = fs.readFileSync(snapshotFile, "utf-8");
-	assert(frozen.includes(`${KERNEL_MARKER}\n\n`) && frozen.includes(V6_LIMITS), "a conversation booted on this build carries the marker and the v6 Limits line");
-	const older = frozen.replace(`${KERNEL_MARKER}\n\n`, "").replace(V6_LIMITS, limits);
+	assert(frozen.includes(`${KERNEL_MARKER}\n\n`) && frozen.includes(V6_LIMITS.slice(2)), "a conversation booted on this build carries the marker and the Limits line");
+	const older = frozen.replace(`${KERNEL_MARKER}\n\n`, "").replace(V6_LIMITS.slice(2), limits);
 	fs.writeFileSync(snapshotFile, older);
 	record.runtime.bootPromptSha256 = crypto.createHash("sha256").update(older, "utf-8").digest("hex");
 	fs.writeFileSync(recordFile, JSON.stringify(record, null, 2));
@@ -94,7 +95,7 @@ function only(sent: SentRequest[], text: string): SentRequest {
 /** The copy a request sent right after the person's message, as its last message; fails when there is none. */
 function newCopy(request: SentRequest, label: string): string {
 	const last = request.messages.at(-1);
-	assert(last && copiesIn({ system: "", messages: [last] }).length === 1, `${label}: the request should end on a new room-state copy, got ${JSON.stringify(request.messages.map((message) => `${message.role}: ${message.text.slice(0, 40)}`))}`);
+	assert(last && copiesIn({ system: "", messages: [last], tools: [] }).length === 1, `${label}: the request should end on a new room-state copy, got ${JSON.stringify(request.messages.map((message) => `${message.role}: ${message.text.slice(0, 40)}`))}`);
 	assert(request.messages.at(-2)?.role === "user" && request.messages.at(-2)?.text === personsNewest(request), `${label}: the copy comes right after the person's message`);
 	return last.text;
 }
@@ -135,13 +136,14 @@ try {
 		let room = await RoomSocket.connect(roomId, conversationId);
 		sockets.push(room);
 		const first = only(await room.prompt("Hello one."), "Hello one.");
-		const system = first.system;
-		assert(system.length > 0 && system.includes("\n\n## Room tools\n\n"), "the system prompt carries the room-tools stanza");
+		let system = first.system;
+		assert(system.startsWith("# exxperts\n") && !system.includes("## Room tools"), "the system prompt opens on the short start text, and leaves each tool to its own description");
 		for (const heading of LIVE_HEADINGS) assert(!system.includes(heading), `the system prompt must not carry "${heading}", the live state rides the copy`);
 		const firstCopy = newCopy(first, "the first turn");
-		assert(firstCopy.includes("Your name is now **State Room**"), `the first copy names the room, got:\n${firstCopy}`);
-		assert(firstCopy.includes("This room has no instructions.") && firstCopy.includes("## Current workspace") && firstCopy.includes("No skills are enabled") && firstCopy.includes("The room has no files"), `the first copy is whole, got:\n${firstCopy}`);
-		assert(firstCopy.includes("replaces every earlier room-state message"), "the copy says it replaces earlier room state");
+		assert(firstCopy.includes("Your name is **State Room**"), `the first copy names the room, got:\n${firstCopy}`);
+		assert(firstCopy.includes("## Current workspace") && firstCopy.includes("## How to answer"), `the first copy is whole, got:\n${firstCopy}`);
+		for (const nothing of ["This room has no instructions.", "No skills are enabled", "The room has no files"]) assert(!firstCopy.includes(nothing), `what the room hasn't and never had goes unsaid: ${nothing}`);
+		assert(firstCopy.includes("in place of every earlier room state"), "the copy says it replaces earlier room state");
 		pass("the first turn sends one whole copy after the person's message, and the system prompt carries no live section");
 
 		const second = only(await room.prompt("Hello two."), "Hello two.");
@@ -151,7 +153,15 @@ try {
 
 		const changes: Array<{ label: string; change: () => Promise<void>; carries: (copy: string) => boolean }> = [
 			// The name, and that it wins over an older one, with no word that has the model announce it.
-			{ label: "a rename", change: () => rename(roomId, "Renamed Room"), carries: (copy) => copy.includes("\n\n## Current identity\n\nYour name is now **Renamed Room**. If the constitution or memory call you by another name, they were written before a rename, and this name wins.") },
+			{ label: "a rename", change: () => rename(roomId, "Renamed Room"), carries: (copy) => copy.includes("\n\nYour name is **Renamed Room**, whatever the text above calls you.") },
+			{
+				label: "the person's own name, changed in Settings",
+				change: async () => {
+					const saved = await requestJson("/api/your-name", { method: "PUT", body: JSON.stringify({ name: "Synthetic Newname" }) });
+					assert(saved.status === 200, `the name should be saved, got ${saved.status}: ${JSON.stringify(saved.body)}`);
+				},
+				carries: (copy) => copy.includes("The person you work with is **Synthetic Newname**; call them **Synthetic**."),
+			},
 			{ label: "an instruction edit", change: () => setInstructions(roomId, "Answer in French."), carries: (copy) => copy.includes("these are the instructions this room follows as they stand now") && copy.includes("Answer in French.") },
 			{
 				label: "a skill switch",
@@ -181,14 +191,19 @@ try {
 			await change();
 			const text = `After ${label}.`;
 			const sent = only(await room.prompt(text), text);
-			assert(sent.system === system, `${label} must not change the system prompt`);
+			// Only the person's name stands in it, where the app says whom the room works with.
+			if (label.startsWith("the person's own name")) {
+				assert(system.includes("You work with **Synthetic User** over time."), "the room starts with the name it was made with");
+				system = system.replace("You work with **Synthetic User** over time.", "You work with **Synthetic Newname** over time.");
+			}
+			assert(sent.system === system, `${label} must not change the system prompt otherwise`);
 			const copy = newCopy(sent, label);
 			assert(carries(copy), `the copy after ${label} should carry it, got:\n${copy}`);
 			copies++;
 			assert(copiesIn(sent).length === copies, `${label}: each change adds one copy and the earlier ones stay, got ${copiesIn(sent).length} copies, expected ${copies}`);
-			if (at > 0) assert(copy.includes("Your name is now **Renamed Room**"), `${label}: a later copy is still whole and keeps the rename`);
+			if (at > 0) assert(copy.includes("Your name is **Renamed Room**"), `${label}: a later copy is still whole and keeps the rename`);
 		}
-		pass("a rename, an instruction edit, a skill switch and a new file each send one copy carrying the change, under the same system prompt");
+		pass("a rename, an instruction edit, a skill switch and a new file each send one copy carrying the change, under the same system prompt; a new name of the person changes it there");
 
 		await room.close();
 		room = await RoomSocket.connect(roomId, conversationId);
@@ -241,7 +256,7 @@ try {
 		const instructed = await RoomSocket.connect(booted.roomId, booted.conversationId);
 		sockets.push(instructed);
 		const withA = newCopy(only(await instructed.prompt("First."), "First."), "instructions A at boot");
-		assert(withA.includes("the original ones above") && !withA.includes("Open every answer with Hi."), `with the booted instructions, the copy points at them and does not repeat them, got:\n${withA}`);
+		assert(!withA.includes("instructions") && !withA.includes("Open every answer with Hi."), `with the booted instructions, the first copy says nothing of them: they stand in the start text, got:\n${withA}`);
 		await setInstructions(booted.roomId, "Close every answer with Bye.");
 		const withB = newCopy(only(await instructed.prompt("Second."), "Second."), "instructions B");
 		assert(withB.includes("The user changed the instructions") && withB.includes("Close every answer with Bye."), `the copy after the edit carries B in full, got:\n${withB}`);
@@ -373,6 +388,61 @@ try {
 		assert(copy.includes(SCHEDULED_ALONE) && copy.includes(SCHEDULED_SENDS), `the run is told it is a scheduled run and what it may send, got:\n${copy}`);
 		assert(copy.includes(`${RULES_HEADING}\n\n${RULES_OPENING}`) && copy.includes(LIMITS_NOW), `the run, resuming a conversation on older rules, is told the rows as they read now, got:\n${copy}`);
 		pass("a scheduled run that resumes a conversation on older rules is told the rows as they read now, with its scheduled line");
+	});
+
+	await scenario("the language to answer in is named", async () => {
+		const state = (typed?: string): RoomStateParts => ({ run: "chat", identity: "\n\n## Who", rules: "", instructions: { kind: "silent" }, workspace: "\n\n## Folder", ...(typed === undefined ? {} : { typed }) });
+		const names = (copy: { content: string } | undefined) => /\nIn (\w+), the language of the user's message, unless/.exec(copy?.content ?? "")?.[1];
+		const after = (copy: object) => [{ role: "custom", ...copy }];
+		const english = roomStateMessageFor(state("What did we agree to pay the painters?"), [])!;
+		assert(names(english) === "English" && names(roomStateMessageFor(state("Wer hat den Schlüssel für die Maler?"), [])) === "German", "a message's own language is named");
+		assert(names(roomStateMessageFor(state("納品日はいつですか？"), [])) === "Japanese" && names(roomStateMessageFor(state("Translate this: 納品日はいつですか？"), [])) === undefined, "one told by its letters is named too, but not where the ask is in another");
+		for (const typed of ["Übersetze das bitte ins Englische: The meeting is moved to Friday and we need the slides.", "What does \"Wir sind für Sie da, wenn es sein muss\" mean?", "Danke!", ""]) {
+			const copy = roomStateMessageFor(state(typed), [])!;
+			assert(names(copy) === undefined && copy.content.includes("\nIn the language of the user's message, unless"), `with two languages or too few words none is named, for ${JSON.stringify(typed)}`);
+		}
+		assert(roomStateMessageFor(state("OK."), after(english)) === undefined && roomStateMessageFor(state("And who has the key for it?"), after(english)) === undefined, "a short message, or one more in the same language, sends no copy");
+		assert(names(roomStateMessageFor(state("Und wer hat den Schlüssel für das Haus?"), after(english))) === "German", "another language sends a new copy that names it");
+		const german = roomStateMessageFor(state("Und wer hat den Schlüssel für das Haus?"), [])!;
+		const planned = roomStateMessageFor(state("A plan as a PDF"), after(german));
+		assert(planned && names(planned) === undefined && roomStateMessageFor(state("Kürzer, bitte!"), after(german)) === undefined, "a line plainly not in the language before, too short to name its own, names none");
+		assert(names(roomStateMessageFor(state("Make a chart as a picture from visitors.csv in your folder."), [])) === "English", "a short English line of small words other languages have too is English");
+		pass("the copy names the language the person writes in, last, and a new one only when that changes");
+	});
+
+	await scenario("the address the person wrote is said with what opens it", async () => {
+		const state = (typed: string): RoomStateParts => ({ run: "chat", identity: "\n\n## Who", rules: "", instructions: { kind: "silent" }, workspace: "\n\n## Folder", typed });
+		const after = (copy: object) => [{ role: "custom", ...copy }];
+		const named = roomStateMessageFor(state("What does the red kettle cost on https://corner.shop/kettles?"), [])!;
+		assert(named.content.includes("\n\nhttps://corner.shop/kettles\n") && named.content.includes("instead of searching for it"), `the address stands there as it would be opened, got:\n${named.content}`);
+		assert(roomStateMessageFor(state("Put two of them in the basket on corner.shop, please."), [])!.content.includes("https://corner.shop\n"), "a site named alone too");
+		assert(roomStateMessageFor(state("And what does the blue one cost?"), after(named)) === undefined, "the next message without one sends no copy");
+		assert(!roomStateMessageFor(state("What did Tom write in plan.md, and what did tom@corner.shop say?"), [])!.content.includes("Web address"), "a file's name and a mail address are none");
+		pass("the copy names the web address the person wrote, once, and no file or mail address");
+	});
+
+	await scenario("an ask for all rooms is told what this room can and can't do", async () => {
+		for (const [note, typed, wanted] of [
+			["For all rooms: is vegetarian.", "Remember for all rooms: I'm vegetarian.", "Is vegetarian."],
+			["- In all my rooms, prefers prices in euros.", "In all my rooms I prefer prices in euros, remember that", "- Prefers prices in euros."],
+			["Für alle Räume: isst kein Fleisch.", "Merk dir für alle Räume: ich esse kein Fleisch.", "Isst kein Fleisch."],
+			["For all rooms: check-in is at 3 pm.", "Remember for all rooms: check-in is at 3 pm.", "For all rooms: check-in is at 3 pm."],
+			["For all rooms: is vegetarian.", "What a day.", "For all rooms: is vegetarian."],
+			["Remember this for all my rooms: I like window seats", "Remember this for all my rooms: I like window seats", "I like window seats"],
+			["- Remember for all my rooms that I'm vegetarian.", "Remember for all my rooms that I'm vegetarian.", "- I'm vegetarian."],
+			["I like window seats, please remember that for all my rooms.", "I like window seats, please remember that for all my rooms.", "I like window seats."],
+			["Merk dir das für alle meine Räume: ich sitze gern am Fenster.", "Merk dir das für alle meine Räume: ich sitze gern am Fenster.", "Ich sitze gern am Fenster."],
+			["Recuerda esto para todas mis salas: prefiero la ventana.", "Recuerda esto para todas mis salas: prefiero la ventana.", "Prefiero la ventana."],
+			["Remember this for all my rooms.", "Remember this for all my rooms.", "Remember this for all my rooms."],
+		] as const) assert(withoutAllRoomsLead(note, [typed]) === wanted, `a note says the fact, not where it holds: got ${withoutAllRoomsLead(note, [typed])}`);
+		for (const asks of ["Remember for all my rooms that I'm vegetarian", "I'm vegetarian. Keep that in mind across all rooms!", "All my rooms should answer briefly", "Merke dir für alle Räume, dass ich vegetarisch esse", "Merk dir das bitte in allen meinen Räumen", "Ab jetzt in jedem Raum: kurze Antworten", "Souviens-toi dans toutes mes salles que je suis végétarien", "Recuerda en todas mis salas que soy vegetariano", "Don’t forget in all of my rooms that I live in Zurich"]) assert(asksForAllRooms(asks), `an ask for all rooms: ${asks}`);
+		for (const other of ["Book all rooms at the hotel", "The hotel should always clean all rooms before noon", "Remember that I'm vegetarian", "Delete all my rooms", "Do all my rooms know that?", "Forget in all my rooms that I'm vegetarian"]) assert(!asksForAllRooms(other), `no ask for all rooms: ${other}`);
+		const state = (typed: string): RoomStateParts => ({ run: "chat", identity: "\n\n## Who", rules: "", instructions: { kind: "silent" }, workspace: "\n\n## Folder", everyRoom: allRoomsSection(typed, true), typed });
+		const told = roomStateMessageFor(state("Remember for all my rooms that I'm vegetarian."), [])!;
+		assert(told.content.includes("this room alone") && told.content.includes('never with "Got it"') && told.content.includes('"Remember in all rooms"') && told.content.includes("Settings, Instructions"), `the room is told whose notes these are and where all rooms' text stands, got:\n${told.content}`);
+		assert(roomStateMessageFor(state("Thanks."), [{ role: "custom", ...told }]) === undefined, "the next message sends no copy for it");
+		assert(!allRoomsSection("Remember for all my rooms that I'm vegetarian.", false)!.includes("Remember in all rooms"), "a room that doesn't learn names no button it never shows");
+		pass("asked to remember something for all rooms, the room is told that its notes are its own, and where all rooms' text stands");
 	});
 
 	if (failures.length > 0) throw new Error(`${failures.length} case${failures.length === 1 ? "" : "s"} failed`);

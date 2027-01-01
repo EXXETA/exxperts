@@ -7,8 +7,10 @@ import { resolveShelfFilePath } from "./persistent-room-shelf.js";
 import { listTaskLedgerRecords, appendTaskLedgerExport } from "./persistent-room-task-ledger.js";
 import { SAFE_SEGMENT, validateArtifactPath } from "../../../pi-package/extensions/artifacts/index.js";
 import { app } from "./server-app.js";
+import { attachmentNamed, openedFile } from "./file-downloads.js";
 import { ARTIFACT_SECURITY_HEADERS } from "./request-checks.js";
 import { PLAIN_TEXT_PREVIEW_EXTENSIONS } from "./plain-text-preview.js";
+import { mayUseNamedRoom } from "./rooms-shown.js";
 import { serverHooks } from "./server-hooks.js";
 import { roomIdOfTask } from "./task-room-lookup.js";
 
@@ -115,14 +117,11 @@ app.get("/api/artifacts/:taskId/*", async (req, reply) => {
 	// Unreachable (both resolvers enforce the servable-extension set) but fail closed.
 	if (!type) return reply.code(404).send({ error: "Artifact not found." });
 	if (stat.size > 40_000_000) return reply.code(413).send({ error: "Artifact is too large to serve." });
-	if (String((req.query as any)?.download ?? "") === "1") {
-		// Strip quotes/backslashes/control chars so the basename cannot break out
-		// of the quoted filename or inject additional header directives.
-		const basename = serveName.replace(/["\\\r\n]/g, "").replace(/[\x00-\x1f\x7f]/g, "");
-		reply.header("content-disposition", `attachment; filename="${basename}"`);
-	}
+	const bytes = await openedFile(servePath);
+	if (!bytes) return reply.code(404).send({ error: "Artifact not found." });
+	if (String((req.query as any)?.download ?? "") === "1") reply.header("content-disposition", attachmentNamed(serveName));
 	reply.header("content-length", String(stat.size));
-	return reply.type(type).send(fs.createReadStream(servePath));
+	return reply.type(type).send(bytes);
 });
 
 // A name counts as taken when anything is at it, a link that leads nowhere
@@ -168,10 +167,12 @@ function syncToDisk(fd: number): void {
 	}
 }
 
-// Puts the bytes in as the whole file, from its start, and on the disk.
+// Puts the bytes in as the whole file, from its start, and on the disk. The
+// end is cut only once they stand there, so at no moment the file is empty.
+// Killed in between, a shorter file keeps the old one's end.
 function writeWhole(fd: number, bytes: Buffer): void {
-	fs.ftruncateSync(fd);
 	for (let done = 0; done < bytes.length; ) done += fs.writeSync(fd, bytes, done, bytes.length - done, done);
+	fs.ftruncateSync(fd, bytes.length);
 	syncToDisk(fd);
 }
 
@@ -333,6 +334,8 @@ app.post("/api/artifacts/:taskId/export", async (req, reply) => {
 		sourceBasename = path.basename(shelf.absolutePath);
 		sourceStat = shelf.stat;
 	} else {
+		// As the route above: an edition that answers taskRoomOf never serves the server-wide store.
+		if (serverHooks().taskRoomOf) return reply.code(404).send({ error: "Artifact not found." });
 		const prefix = `tasks/${taskId}/`;
 		if (!relativePath.startsWith(prefix)) return reply.code(400).send({ error: "relativePath must be inside this task." });
 		const rest = relativePath.slice(prefix.length);
@@ -360,11 +363,11 @@ app.post("/api/artifacts/:taskId/export", async (req, reply) => {
 
 	// The room's folder: every conversation exports into its room's. The reader
 	// validates the room id's shape (throws on malformed) and returns null when
-	// the room does not exist or has no folder: every failure surfaces as the
-	// same 400 below.
+	// the room does not exist or has no folder: every failure, a room that isn't
+	// the asker's included, surfaces as the same 400 below.
 	let workspaceRoot: string | null = null;
 	try {
-		const policy = readPersistentRoomDefaultCapabilityPolicy(roomId);
+		const policy = (await mayUseNamedRoom(req, roomId)) ? readPersistentRoomDefaultCapabilityPolicy(roomId) : null;
 		const rootGrant = policy?.roots?.[0];
 		if (rootGrant) {
 			// Prefer the realpath grant; fall back to the stored path. Resolving the

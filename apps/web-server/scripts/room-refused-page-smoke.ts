@@ -5,7 +5,7 @@
 // trying, on a first open and on a reconnect. A lost connection and another 403
 // go on as before. Each row prints how many requests reached the door for its
 // room, and every row runs, so a failing run still shows the counts.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -14,10 +14,11 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type BrowserContextOptions, type Page } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { askOneRoom, openAskAll } from "./smoke-all-rooms.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
-import { openAllRooms } from "./smoke-open-app.js";
-import { keepARoute } from "./smoke-keep-route.js";
+import { keyKept, allRoomsLink, openAllRooms } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(150);
 const waitForQuiet = waitEvery(250);
@@ -135,7 +136,7 @@ const front = http.createServer((req, res) => {
 		port,
 		method: req.method,
 		path: req.url,
-		headers: { ...req.headers, host: `127.0.0.1:${port}`, ...(req.headers.origin ? { origin: baseUrl } : {}) },
+		headers: { ...req.headers, host: `127.0.0.1:${port}`, ...(req.headers.origin ? { origin: baseUrl } : {}), ...(shapesThis ? { "accept-encoding": "identity" } : {}) },
 	}, (answer) => {
 		if (!shapesThis) {
 			res.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -184,10 +185,7 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
 function startServer(): void {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -238,8 +236,6 @@ try {
 	const fromRoomTarget = makeRoom("From Room Target");
 	makeRoom("Draft Room");
 	const lateRoom = makeRoom("Late Room");
-	const lateMemoryRoom = makeRoom("Late Memory Room");
-	const fromMemoryRoom = makeRoom("From Memory Room");
 	const lateCardRoom = makeRoom("Late Card Room");
 	makeRoom("Stays Open Room");
 	const droppedRoom = makeRoom("Dropped Room");
@@ -248,7 +244,7 @@ try {
 	makeRoom("Lost Room");
 	const otherFirstRoom = makeRoom("Other First Room");
 	const otherDroppedRoom = makeRoom("Another Refusal Room");
-	const homeSendRoom = makeRoom("Home Send Room");
+	const sendRoom = makeRoom("Send Room");
 	const setAsideRoom = makeRoom("Set Aside Room");
 	makeRoom("Quay");
 
@@ -257,14 +253,13 @@ try {
 
 	const browser = await chromium.launch();
 	try {
-		// What's new opens on Home only after its own reads, so on a slow machine it
+		// What's new opens only after its own reads, so on a slow machine it
 		// can land over a card or a button a row is about to click. Every window
 		// here has seen this version's, as a person who closed it once has.
 		const whatsNewVersion = String((await (await authedFetch(`${baseUrl}/api/whats-new`)).json()).version ?? "");
 		assert(whatsNewVersion, "the server names its version for What's new");
 		const signedIn = async (device: BrowserContextOptions = { viewport: { width: 1280, height: 900 } }): Promise<BrowserContext> => {
 			const ctx = await browser.newContext(device);
-			await keepARoute(ctx);
 			// The page's clock runs with the wall's until a row moves it. Installed
 			// before any page loads, so the socket's and the retries' timers are on it.
 			await ctx.clock.install();
@@ -298,27 +293,28 @@ try {
 			});
 			const page = await ctx.newPage();
 			await page.goto(`${frontUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await keyKept(page);
 			await page.close();
 			return ctx;
 		};
-		const onHome = async (page: Page) => {
+		const onRooms = async (page: Page) => {
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 		};
-		const openHome = async (ctx: BrowserContext): Promise<Page> => {
+		const openRooms = async (ctx: BrowserContext): Promise<Page> => {
 			const page = await ctx.newPage();
 			await openAllRooms(page, frontUrl);
-			await onHome(page);
+			await onRooms(page);
 			return page;
 		};
 		const enterFromCard = async (page: Page, name: string) => {
 			await page.locator(".persistent-agent-card").filter({ hasText: name }).locator(".door-link").click();
 			await page.locator("textarea").first().waitFor({ timeout: 15000 });
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		};
 		const askAndGetAnswer = async (page: Page) => {
 			await page.locator("textarea").first().fill("A question.");
 			await sendFromBox(page);
-			await page.getByText("Answer from the model.").first().waitFor({ timeout: 15000 });
+			await page.getByRole("main").getByText("Answer from the model.").first().waitFor({ timeout: 15000 });
 		};
 		const openLink = async (ctx: BrowserContext, room: string): Promise<Page> => {
 			const page = await ctx.newPage();
@@ -346,7 +342,7 @@ try {
 		};
 		// The page has stopped: the sentence and the way back, no box, nothing that
 		// says it is still working, and no request for the room in the page's next
-		// QUIET_MS, which holds a retry. Leaving the room sends Home's own reads, the
+		// QUIET_MS, which holds a retry. Leaving the room sends All rooms' own reads, the
 		// refused room's among them, and on a slow machine they reach the door
 		// seconds after the screen, so the count starts once they are quiet. Then
 		// the page's clock runs through QUIET_MS, firing every timer due in it, and
@@ -367,25 +363,25 @@ try {
 		};
 		const backToRooms = async (page: Page) => {
 			await screen(page).getByRole("button", { name: "Back to rooms", exact: true }).click();
-			await onHome(page);
+			await onRooms(page);
 			assert(await screen(page).count() === 0, "the refused screen is gone");
 			await waitUntil(() => new URL(page.url()).hash === "#/rooms", "the address is All rooms'");
 		};
 
 		await row("a waiting conversation is made for the first open", async () => {
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await enterFromCard(page, "Waiting Room");
 			await askAndGetAnswer(page);
-			await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
-			await onHome(page);
+			await allRoomsLink(page).click();
+			await onRooms(page);
 			await ctx.close();
 		});
 
 		await row("the page cannot read the answer to a refused live connection", async () => {
 			doors.set(freshRoom, REFUSED);
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			const seen = await page.evaluate((url) => new Promise<Record<string, unknown>>((resolve) => {
 				const events: string[] = [];
 				const ws = new WebSocket(url);
@@ -411,8 +407,8 @@ try {
 			await backToRooms(page);
 			await enterFromCard(page, "Own Room");
 			await askAndGetAnswer(page);
-			await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
-			await onHome(page);
+			await allRoomsLink(page).click();
+			await onRooms(page);
 			await ctx.close();
 		});
 
@@ -456,7 +452,7 @@ try {
 
 		await row("a reconnect stops", async () => {
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await enterFromCard(page, "Dropped Room");
 			requestsFor.delete(droppedRoom);
 			doors.set(droppedRoom, REFUSED);
@@ -502,7 +498,7 @@ try {
 			doors.set(followedRoom, REFUSED);
 			shapeList = (rows) => rows.filter((status) => status.id !== followedRoom);
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await page.evaluate((room) => { window.location.hash = `#/room/${room}`; }, followedRoom);
 			await expectStopped(page, followedRoom, "address followed, room not in the list");
 			expectOneRead(followedRoom);
@@ -511,16 +507,16 @@ try {
 			await ctx.close();
 		});
 
-		await row("a link followed from inside a room keeps that room's draft and Home's connection", async () => {
+		await row("a link followed from inside a room keeps that room's draft and the live connection", async () => {
 			doors.set(fromRoomTarget, REFUSED);
 			shapeList = (rows) => rows.filter((status) => status.id !== fromRoomTarget);
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await enterFromCard(page, "Draft Room");
 			await page.locator("textarea").first().fill("A draft.");
 			await page.evaluate((room) => { window.location.hash = `#/room/${room}`; }, fromRoomTarget);
 			await expectStopped(page, fromRoomTarget, "link followed from inside a room");
-			assert(passedSockets.size > 0, "Home keeps its live connection");
+			assert(passedSockets.size > 0, "the page keeps its live connection");
 			await backToRooms(page);
 			shapeList = null;
 			await enterFromCard(page, "Draft Room");
@@ -540,21 +536,21 @@ try {
 			letHeldAnswerGo = null;
 		};
 
-		await row("words sent from Home into a room that then refuses show as the unsent message, and Discard drops them", async () => {
-			const WORDS = "Words sent from Home.";
+		/** A question to all rooms, asked again in one of them, which opens with it. */
+		const askOnInRoom = async (page: Page, words: string, room: string) => {
+			const asks = await openAskAll(page);
+			await asks.locator("textarea").fill(words);
+			await asks.locator("textarea").press("Enter");
+			await asks.locator(".memory-chat-turn").last().getByText("Answer from the model.").waitFor();
+			await askOneRoom(page, room);
+		};
+
+		await row("words sent from the window that asks into a room that then refuses show as the unsent message, and Discard drops them", async () => {
+			const WORDS = "Words sent from the search.";
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
-			await page.getByRole("button", { name: "Home", exact: true }).first().click();
-			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
-			doors.set(homeSendRoom, REFUSED);
-			const rooms = page.getByRole("button", { name: /^Rooms to ask: / });
-			await rooms.click();
-			await page.getByRole("menuitemradio", { name: "All rooms" }).click();
-			await rooms.click();
-			await page.getByRole("menuitemcheckbox", { name: "Home Send Room" }).click();
-			await page.keyboard.press("Escape");
-			await page.getByRole("textbox", { name: "Write to Home Send Room" }).fill(WORDS);
-			await page.locator(".memory-ask-home").getByRole("button", { name: "Send", exact: true }).click();
+			const page = await openRooms(ctx);
+			doors.set(sendRoom, REFUSED);
+			await askOnInRoom(page, WORDS, "Send Room");
 			await screen(page).getByText(REFUSED_SENTENCE, { exact: true }).waitFor({ timeout: 12000 });
 			const unsent = screen(page).locator("blockquote");
 			const shown = await unsent.waitFor({ timeout: 5000 }).then(() => unsent.textContent(), () => null);
@@ -562,53 +558,44 @@ try {
 			await screen(page).getByRole("button", { name: "Discard", exact: true }).click();
 			await waitUntil(async () => await unsent.count() === 0, "Discard takes the words off the screen");
 			await backToRooms(page);
-			doors.delete(homeSendRoom);
-			await enterFromCard(page, "Home Send Room");
+			doors.delete(sendRoom);
+			await enterFromCard(page, "Send Room");
 			const box = await page.locator("textarea").first().inputValue();
 			assert(box === "", `the words Discard dropped never reach the room's box, got ${JSON.stringify(box)}`);
 			await ctx.close();
 		});
 
-		await row("a draft set aside for words sent from Home stays for its room, and Discard drops only the Home words it shows", async () => {
+		await row("a draft set aside for words sent from the window that asks stays for its room, and Discard drops only those it shows", async () => {
 			const DRAFT = "Is Friday free?";
-			const EARLIER = "Words sent from Home into a room that did not open.";
-			const WORDS = "Words sent from Home past a draft.";
+			const EARLIER = "Words sent from the search into a room that did not open.";
+			const WORDS = "Words sent from the search past a draft.";
 			const asking = () => page.locator(".composer-asking-name").textContent({ timeout: 1_000 }).catch(() => null);
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await enterFromCard(page, "Set Aside Room");
 			const box = page.locator("textarea").first();
 			await box.click();
 			await box.pressSequentially(`@Quay ${DRAFT}`);
 			await waitUntil(async () => (await asking())?.includes("Quay") === true && (await box.inputValue()) === DRAFT, "the room's draft asks Quay");
-			await page.getByRole("button", { name: "Home", exact: true }).first().click();
-			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
-			// The open Home's words make is saved, and from then on the door refuses the room: the words never go.
+			await page.locator(".sidebar-home-btn").click();
+			await waitUntil(() => new URL(page.url()).hash === "#/rooms", "the page is on All rooms");
+			// The open those words make is saved, and from then on the door refuses the room: the words never go.
 			const THREADS = /\/api\/persistent-agents\/[^/]+\/threads\/[^/?]+$/;
-			const sendFromHome = async (words: string) => {
-				const rooms = page.getByRole("button", { name: /^Rooms to ask: / });
-				await rooms.click();
-				await page.getByRole("menuitemradio", { name: "All rooms" }).click();
-				await rooms.click();
-				await page.getByRole("menuitemcheckbox", { name: "Set Aside Room" }).click();
-				await page.keyboard.press("Escape");
-				await page.getByRole("textbox", { name: "Write to Set Aside Room" }).fill(words);
-				await page.locator(".memory-ask-home").getByRole("button", { name: "Send", exact: true }).click();
-			};
-			// Earlier words from Home whose open failed: the room's conversation can't be read while the room opens, so they stay
-			// parked for it. Every read fails until the page says the open failed: Home's own status read reads the left room's
-			// conversation too, and when it comes first, a single failed read leaves the open to succeed and send the words.
-			const UNREAD = "The stand-in could not read the conversation.";
+			const sendFromSearch = (words: string) => askOnInRoom(page, words, "Set Aside Room");
+			// Earlier words from there whose open failed: the room's conversation can't be read, so they stay parked for it.
+			let failedOpen = false;
 			await page.route(THREADS, async (route) => {
 				const request = route.request();
 				if (request.method() !== "GET" || !request.url().includes(setAsideRoom)) return route.fallback();
-				await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: UNREAD }) });
+				failedOpen = true;
+				await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "The stand-in could not read the conversation." }) });
 			});
-			await sendFromHome(EARLIER);
-			await page.getByText(UNREAD, { exact: true }).waitFor({ timeout: 15000 });
+			await sendFromSearch(EARLIER);
+			await waitUntil(() => failedOpen && new URL(page.url()).hash === "#/rooms", "the earlier words' open is refused");
+			// The address says All rooms while the room opens too: once more, when that open has ended.
+			await page.waitForTimeout(1_500);
+			await page.locator(".home-page").waitFor();
 			await page.unroute(THREADS);
-			await page.getByRole("button", { name: "Home", exact: true }).first().click();
-			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home again");
 			await page.route(THREADS, async (route) => {
 				const request = route.request();
 				if (request.method() !== "PUT" || !request.url().includes(setAsideRoom) || request.postDataJSON()?.state !== "active") return route.fallback();
@@ -616,12 +603,12 @@ try {
 				doors.set(setAsideRoom, REFUSED);
 				await route.fulfill({ response });
 			});
-			await sendFromHome(WORDS);
+			await sendFromSearch(WORDS);
 			await screen(page).getByText(REFUSED_SENTENCE, { exact: true }).waitFor({ timeout: 15000 });
 			const unsent = screen(page).locator("blockquote");
 			const shown = await unsent.waitFor({ timeout: 5000 }).then(() => unsent.textContent(), () => null);
-			// Discard drops every word from Home parked for the room, so the page shows them all: the earlier ones too.
-			assert(shown === `${EARLIER}\n\n${WORDS}`, `every word from Home that Discard drops shows as the unsent message, got ${JSON.stringify(shown)}`);
+			// Discard drops every word sent from there parked for the room, so the page shows them all: the earlier ones too.
+			assert(shown === `${EARLIER}\n\n${WORDS}`, `every word sent from there that Discard drops shows as the unsent message, got ${JSON.stringify(shown)}`);
 			await screen(page).getByRole("button", { name: "Discard", exact: true }).click();
 			await waitUntil(async () => await unsent.count() === 0, "Discard takes the words off the screen");
 			await page.unroute(THREADS);
@@ -639,7 +626,7 @@ try {
 			heldRoom = lateRoom;
 			shapeList = (rows) => rows.filter((status) => status.id !== lateRoom);
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await page.evaluate((room) => { window.location.hash = `#/room/${room}`; }, lateRoom);
 			await waitUntil(() => letHeldAnswerGo !== null, "the read is out");
 			await page.goBack();
@@ -651,38 +638,6 @@ try {
 			await ctx.close();
 		});
 
-		await row("a link followed from Home stops", async () => {
-			doors.set(fromMemoryRoom, REFUSED);
-			shapeList = (rows) => rows.filter((status) => status.id !== fromMemoryRoom);
-			const ctx = await signedIn();
-			const page = await openHome(ctx);
-			await page.getByRole("button", { name: "Home", exact: true }).first().click();
-			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
-			await page.evaluate((room) => { window.location.hash = `#/room/${room}`; }, fromMemoryRoom);
-			await expectStopped(page, fromMemoryRoom, "link followed from Home");
-			expectOneRead(fromMemoryRoom);
-			await backToRooms(page);
-			shapeList = null;
-			await ctx.close();
-		});
-
-		await row("a refusal that lands after a move to Home leaves Home alone", async () => {
-			doors.set(lateMemoryRoom, REFUSED);
-			heldRoom = lateMemoryRoom;
-			shapeList = (rows) => rows.filter((status) => status.id !== lateMemoryRoom);
-			const ctx = await signedIn();
-			const page = await openHome(ctx);
-			await page.evaluate((room) => { window.location.hash = `#/room/${room}`; }, lateMemoryRoom);
-			await waitUntil(() => letHeldAnswerGo !== null, "the read is out");
-			await page.getByRole("button", { name: "Home", exact: true }).first().click();
-			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
-			await letAnswerLand(page);
-			assert(await screen(page).count() === 0, "the late refusal does not cover Home");
-			assert(new URL(page.url()).hash === "#/", "the page stays on Home");
-			shapeList = null;
-			await ctx.close();
-		});
-
 		await row("a refusal that lands after another room opened leaves that room alone", async () => {
 			doors.set(lateCardRoom, REFUSED);
 			heldRoom = lateCardRoom;
@@ -690,10 +645,12 @@ try {
 				? { ...status, runtime: { ...status.runtime, state: "standby", activeThreadId: "c_stand_in" }, activeThread: { ...status.activeThread, threadId: "c_stand_in" } }
 				: status);
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await page.locator(".persistent-agent-card").filter({ hasText: "Late Card Room" }).locator(".door-link").click();
 			await waitUntil(() => letHeldAnswerGo !== null, "the read is out");
-			await enterFromCard(page, "Stays Open Room");
+			// The room pressed shows its frame while it opens: the person goes on from the sidebar.
+			await page.locator("aside.rooms-sidebar a.rooms-sidebar-row").filter({ hasText: "Stays Open Room" }).click();
+			await page.locator('.workbench:not(.room-frame) textarea[placeholder*="Stays Open Room"]').waitFor();
 			await letAnswerLand(page);
 			assert(await screen(page).count() === 0, "the late refusal does not cover the open room");
 			assert(await page.locator("textarea").count() > 0, "the open room stays");
@@ -702,13 +659,13 @@ try {
 			await ctx.close();
 		});
 
-		await row("another 403 on a room the list does not hold lands on Home", async () => {
+		await row("another 403 on a room the list does not hold lands on All rooms", async () => {
 			doors.set(otherUnlistedRoom, OTHER_403);
 			shapeList = (rows) => rows.filter((status) => status.id !== otherUnlistedRoom);
 			const ctx = await signedIn();
 			const page = await openLink(ctx, otherUnlistedRoom);
 			await waitUntil(() => countFor(otherUnlistedRoom) > 0, "the page reads the room");
-			await onHome(page);
+			await onRooms(page);
 			console.log(`another 403, room not in the list: ${JSON.stringify(requestsFor.get(otherUnlistedRoom))}`);
 			expectOneRead(otherUnlistedRoom);
 			assert(await screen(page).count() === 0, "another 403 is not this refusal");
@@ -716,13 +673,13 @@ try {
 			await ctx.close();
 		});
 
-		await row("a room that does not exist on the desktop still lands on Home", async () => {
+		await row("a room that does not exist on the desktop still lands on All rooms", async () => {
 			sharedServer = false;
 			const missing = "no-such-room";
 			const ctx = await signedIn();
 			const page = await openLink(ctx, missing);
 			await waitUntil(() => countFor(missing) > 0, "the page reads the room");
-			await onHome(page);
+			await onRooms(page);
 			console.log(`no such room on the desktop: ${JSON.stringify(requestsFor.get(missing))}`);
 			expectOneRead(missing);
 			assert(await screen(page).count() === 0, "no refusal");
@@ -733,7 +690,7 @@ try {
 
 		await row("a lost connection still reconnects", async () => {
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await enterFromCard(page, "Lost Room");
 			const readsBefore = contextReads;
 			serverDown = true;
@@ -741,25 +698,26 @@ try {
 			await waitUntil(() => contextReads >= readsBefore + 3, "the page tries again while the server is away");
 			console.log(`lost connection: ${contextReads - readsBefore} tries while the server was away`);
 			assert(await screen(page).count() === 0, "a lost connection shows no refusal");
+			await page.locator(".connection-banner").waitFor({ timeout: 10_000 });
 			serverDown = false;
 			await page.getByText("Connected again.").waitFor({ timeout: 30000 });
 			await askAndGetAnswer(page);
 			await ctx.close();
 		});
 
-		await row("another 403 on a first open stays Home's line", async () => {
+		await row("another 403 on a first open stays All rooms' line", async () => {
 			doors.set(otherFirstRoom, OTHER_403);
 			const ctx = await signedIn();
 			const page = await openLink(ctx, otherFirstRoom);
 			await page.getByText(OTHER_SENTENCE).first().waitFor({ timeout: 15000 });
-			await onHome(page);
+			await onRooms(page);
 			assert(await screen(page).count() === 0, "another 403 is not this refusal");
 			await ctx.close();
 		});
 
 		await row("another 403 on a reconnect goes on trying", async () => {
 			const ctx = await signedIn();
-			const page = await openHome(ctx);
+			const page = await openRooms(ctx);
 			await enterFromCard(page, "Another Refusal Room");
 			const before = countFor(otherDroppedRoom);
 			doors.set(otherDroppedRoom, OTHER_403);
@@ -768,6 +726,7 @@ try {
 			console.log(`another 403 on a reconnect: ${countFor(otherDroppedRoom) - before} tries and still going`);
 			assert(await screen(page).count() === 0, "another 403 is not this refusal");
 			assert(await page.locator("textarea").count() > 0, "the box stays");
+			await page.locator(".connection-banner").waitFor({ timeout: 10_000 });
 			doors.delete(otherDroppedRoom);
 			await page.getByText("Connected again.").waitFor({ timeout: 30000 });
 			await ctx.close();

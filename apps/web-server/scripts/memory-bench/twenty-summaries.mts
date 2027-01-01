@@ -7,7 +7,7 @@ import type { NotesKey } from "./three-weeks.mjs";
 
 export const SUMMARIES: Array<{ date: string; title: string; arc: string; body: string[]; parked?: string[] }> = [
 	{ date: "2026-02-03", title: "Setting up the room", arc: "We set the room up for the Harbour Café account.", body: ["The client is Harbour Café, with four branches in Bremen.", "Nina Vogel is the owner and signs everything above 5,000 euros.", "We tried three greetings for the first mail and kept the short one."] },
-	{ date: "2026-02-11", title: "Menu board quotes", arc: "We compared quotes for the new menu boards.", body: ["Three quotes came in: Lindner 8,200 euros, Pesch 9,100 euros, Oro 11,400 euros.", "We chose Lindner for the menu boards.", "The first table came out crooked, so we made it again."] },
+	{ date: "2026-02-11", title: "Menu board quotes", arc: "We compared quotes for the new menu boards.", body: ["Three quotes came in: Lindquell 8,200 euros, Pesch 9,100 euros, Oro 11,400 euros.", "We chose Lindquell for the menu boards.", "The first table came out crooked, so we made it again."] },
 	{ date: "2026-02-19", title: "Opening hours", arc: "We fixed the opening hours on the website.", body: ["The branches open at 8:00 on weekdays.", "The Viertel branch stays closed on Mondays."] },
 	{ date: "2026-03-02", title: "How the weekly report looks", arc: "We settled the weekly report.", body: ["The weekly report goes out on Fridays.", "Keep the report to one page, with the numbers first.", "Never use pie charts in the report."] },
 	{ date: "2026-03-09", title: "Supplier for oat milk", arc: "We looked for a new oat milk supplier.", body: ["Havre Nord supplies the oat milk, 1.15 euros a litre.", "The contract runs until 31 August 2026."] },
@@ -30,7 +30,7 @@ export const SUMMARIES: Array<{ date: string; title: string; arc: string; body: 
 
 /** One note should hold all of these words. */
 export const KEEP: string[][] = [
-	["Nina Vogel", "5,000"], ["Lindner", "menu board"], ["8:00"], ["Viertel", "Monday"], ["one page"], ["pie chart"], ["walnut", "nut"], ["Jonas Petersen", "allerg"], ["15,000"], ["1 June"], ["tenth"], ["Kaffeewerk Elbe"], ["70", "Brazil"], ["two people", "11:00"], ["Thursday"], ["24 seats"], ["March"], ["consent"], ["sea green"], ["working day"], ["free coffee"], ["9 percent"], ["1.22"], ["2027"], ["Mateo Silva", "Neustadt"], ["Oldenburg", "November"], ["2,900"], ["electrician"],
+	["Nina Vogel", "5,000"], ["Lindquell", "menu board"], ["8:00"], ["Viertel", "Monday"], ["one page"], ["pie chart"], ["walnut", "nut"], ["Jonas Petersen", "allerg"], ["15,000"], ["1 June"], ["tenth"], ["Kaffeewerk Elbe"], ["70", "Brazil"], ["two people", "11:00"], ["Thursday"], ["24 seats"], ["March"], ["consent"], ["sea green"], ["working day"], ["free coffee"], ["9 percent"], ["1.22"], ["2027"], ["Mateo Silva", "Neustadt"], ["Oldenburg", "November"], ["2,900"], ["electrician"],
 ];
 /** An older value as if it still held: a note with the first words and none of the second. */
 export const STALE: Array<[string[], string[]]> = [[["12,000"], ["15,000"]], [["report", "Friday"], ["Thursday"]], [["1.15"], ["1.22"]], [["August 2026"], ["2027"]], [["Aylin Demir runs"], ["Mateo"]]];

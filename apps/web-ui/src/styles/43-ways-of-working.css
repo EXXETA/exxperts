@@ -1,0 +1,4 @@
+/* --- How you like things done: the line under its topic on the Memory tab, and beside a room's instructions (ways-of-working.tsx). --- */
+.ways-lead { margin: -2px 0 8px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.ways-beside { margin: 10px 0 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.ways-unfollowed { margin: 4px 0 0; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }

@@ -9,7 +9,11 @@
 import { CONNECTOR_CATALOG, CONNECTOR_DIRECTORY, type ConnectorCatalogEntry, type ConnectorDirectoryEntry } from "./connector-catalog";
 import type { ConnectorReach, ConnectorRuntime, McpConnectorCheck, McpConnectorRoomUse, McpConnectorStatus, McpLoginFailure, ProgramStartFailure } from "./mcp-api";
 import { CONNECTOR_REQUEST_LINES, RESET_CHOICES, connectorShownName, importAppName, isPassingStatus } from "../../web-server/src/connector-form";
+import { runsAnothersProgram } from "./everyday-apps/connect-store";
+import { failureLine, googleFailureLine, microsoftFailureLine } from "./everyday-apps/words";
+import { signInsClosedLine } from "./turn-failure-line";
 import { CONNECTOR_CHOICE_WORDS, type ConnectorToolChoice } from "../../web-server/src/room-approval-titles";
+import { listOf, plural, said, t } from "./words";
 
 /**
  * A line in two parts: what happened, shown everywhere, and the way on, shown
@@ -41,25 +45,30 @@ const ADD_CUSTOM_WITH_SIGN_IN_APP = 'use Add connector, By web address, and fill
 
 export const CONNECTOR_WORDS = {
 	title: "Connectors",
-	subtitle: line("Apps and services your rooms can use.", "Switch one on in a room's settings."),
-	sharedServerSubtitle: "External tools your rooms can reach.",
+	subtitle: line("A room uses only the ones switched on for it."),
 	listTitle: "Your connectors",
 	addConnector: "Add connector",
-	/** The Add connector menu's three ways, in order. */
-	addWays: { directory: "From the directory", web: "By web address", program: "Program on this computer" },
+	/** The three ways to add one that isn't in the list, in order. */
+	addWays: { web: "By web address", program: "Program on this computer", setup: "From setup instructions or a file" },
 	noneYet: "No connectors yet.",
-	/** The list of apps has one name in the new look: over it, and in the Add connector menu. */
+	/** The list of apps has one name. */
 	appsToAdd: "Apps you can add",
-	empty: { before: "Add one from the ", link: "directory below", after: ", or by its web address." },
-	setUpOnComputer: "Connectors are set up and signed in on the computer itself.",
+	/** The same list on a phone, where its rows are only read. */
+	appsToAddElsewhere: "Apps you can add at your computer",
+	moreApps: "More apps",
+	/** Under every app: what no list has, a row for each way. */
+	other: "Something else",
+	/** Under More apps where every everyday app is there. */
+	moreLine: "Another account, a web address, a program",
+	setUpOnComputer: "You connect mail, calendar, Slack and others at your computer. Your rooms can then use them from here too.",
 	loadAgain: "Try again",
 	tagCustom: "Custom",
 	tagImported: (tool: string) => `From ${tool}`,
 	roomsLink: (count: number) => (count === 0 ? "Not on in any room" : count === 1 ? "On in 1 room" : `On in ${count} rooms`),
-	/** The same, ending a row's status line in the settings look: "Connected · 4 tools · on in 1 room". */
-	roomsInLine: (count: number) => (count === 0 ? "not on in any room" : count === 1 ? "on in 1 room" : `on in ${count} rooms`),
+	/** The same in a word, at the end of a connector's row. */
+	roomsWord: (count: number) => (count === 0 ? "No room yet" : plural(count, "{n} room|{n} rooms")),
 	/** Under a connected row with nothing else to say: its tools. */
-	toolCount: (count: number) => (count === 0 ? "No tools" : count === 1 ? "1 tool" : `${count} tools`),
+	toolCount: (count: number) => (count === 0 ? "No tools" : plural(count, "{n} tool|{n} tools")),
 
 	status: {
 		connected: "Connected",
@@ -101,13 +110,13 @@ export const CONNECTOR_WORDS = {
 
 	details: {
 		back: "← Connectors",
-		/** The settings look's arrow, for a screen reader. */
+		/** The arrow, for a screen reader. */
 		backName: "Back to Connectors",
-		/** The settings look's first row; the old look says What went wrong and Connection. */
+		/** The first row. */
 		status: "Status",
 		wentWrong: "What went wrong",
 		address: "Web address",
-		key: "Key",
+		key: t("Key"),
 		signIn: "Sign-in",
 		signedIn: "Signed in",
 		notSignedIn: "Not signed in",
@@ -135,6 +144,8 @@ export const CONNECTOR_WORDS = {
 		addressNotFoundElsewhere: line("Its web address wasn't found.", "Change it where it was added, or ask whoever added it."),
 		addressRefusedElsewhere: line("Its service turned the connection down.", "Check its address where it was added, or ask whoever added it."),
 		imported: (tool: string) => line(`Change its address in ${tool}.`),
+		keyGone: line("Its saved key can't be opened on this computer.", "Change it to connect again."),
+		savedGone: line("Its saved key can't be opened on this computer.", "Remove this connector and add it again."),
 		keyRefused: line("Its key was turned down.", "Change it to connect again."),
 		keyFixed: line("Its key was turned down.", "Remove this connector and add it again with the new key."),
 		keyRefusedElsewhere: line("Its key was turned down.", "Change it where it was added, or ask whoever added it."),
@@ -182,19 +193,12 @@ export const CONNECTOR_WORDS = {
 	},
 	importedNote: (tool: string) => `Added in ${tool}. To remove it, remove it there.`,
 	/** A row from a file says which, where a row from another app names the app; the file is shown as code between the parts. */
-	addedInSharedFile: { before: "Added in the shared ", after: ", a file other apps can use." },
-	addedInProjectFile: { before: "Added in ", after: "." },
+	addedInSharedFile: t("Added in the shared {file}, a file other apps can use."),
+	addedInProjectFile: t("Added in {file}."),
 	room: {
-		empty: "Use Open connectors to add one, then enable it here.",
-		/** In the settings look, where each connector has a switch, and the way to Settings, Connectors at its end. */
-		lead: "Switch a connector on to use it in this room.",
-		manage: "Manage connectors in Settings",
-		gone: line(CONNECTOR_REQUEST_LINES.noLongerExists, "Unless you remove it here, this room can use any connector added later with the same name."),
-		removeTitle: "Only this room stops using it.",
+		gone: line(said(CONNECTOR_REQUEST_LINES.noLongerExists), "Unless you remove it here, this room can use any connector added later with the same name."),
 		removeGoneTitle: "Take it off this room's list.",
-		/** Over a connector's old yeses, which count only in this room until a choice is picked for the tool. */
-		allowedHere: "Allowed without asking in this room:",
-		/** The same words as the title of their own section in the settings look. */
+		/** Over the connectors' old yeses, which count only in this room until a choice is picked for the tool. */
 		allowedHereTitle: "Allowed without asking in this room",
 		archived: "This room is archived, so its connectors can't be changed.",
 		loadFailed: "Couldn't load this room's connectors.",
@@ -213,18 +217,23 @@ export const CONNECTOR_WORDS = {
 		notChecked: "Its tools show here once you check its connection",
 		notConnected: "Its tools show here once it connects",
 		none: "It has no tools.",
+		/** Above the tools of a connector whose list was cut. */
+		cut: "This connector offers too many tools. Rooms can use only the ones listed here.",
 		/** Above the tools, where each one's choice is shown. */
-		applies: "Your choices count in every room where this connector is on, also when you're away. A room on Auto with protection off never asks.",
+		appliesEveryday: "Your choices count in every room where this is on. What it sends or changes asks you every time, in every room.",
+		applies: "Your choices count in every room where this connector is on, also when you're away. A room that works without asking, with protection off, never asks.",
 		/** Where the choices can't be read, by why; only the first offers the reset. */
 		unreadable: {
 			"cannot-read": "Your choices for connector tools can't be read, so every tool asks first.",
 			newer: "Your choices for connector tools are from a newer version of exxperts, so every tool asks first. Update exxperts to use them.",
 		} satisfies Record<NonNullable<McpConnectorStatus["choicesUnreadable"]>, string>,
-		reset: RESET_CHOICES,
+		reset: said(RESET_CHOICES),
 		resetQuestion: "Reset your choices for every connector?",
 		resetConsequence: "Every tool of every connector goes back to its default, so a tool you blocked is no longer blocked.",
-		choices: CONNECTOR_CHOICE_WORDS,
+		choices: { allow: said(CONNECTOR_CHOICE_WORDS.allow), ask: said(CONNECTOR_CHOICE_WORDS.ask), blocked: said(CONNECTOR_CHOICE_WORDS.blocked) } satisfies Record<ConnectorToolChoice, string>,
 		useDefault: "Use default",
+		/** In place of Ask first, for what an everyday app sends or changes. */
+		asksEveryTime: "Asks every time",
 		/** A tool's line when a save's answer and the read after it were both lost: what is saved can't be told, so no choice shows. */
 		unsure: "Couldn't check whether your change was saved.",
 		/** The control's name, for a screen reader: the tool and what it may do now. */
@@ -243,39 +252,71 @@ export const CONNECTOR_WORDS = {
 	removeSharedFile: "Other apps on this computer that use it lose it too.",
 
 	addedFromDirectory: (name: string) => `${name} added. Connect it on its row above.`,
+	addedSeveral: (names: string) => `${names} added. Switch them on in each room that should use them.`,
+	connectors: (count: number) => t("{n} connectors", { n: count }),
 	addedCustom: (name: string) => `${name} added. Switch it on in each room that should use it.`,
 
-	directoryTags: {
-		oauth: "Sign in",
-		open: "No sign-in",
-		token: "Needs a key",
-	} satisfies Record<ConnectorDirectoryEntry["kind"], string>,
-	directoryAdd: (entry: Pick<ConnectorDirectoryEntry, "name" | "kind">) => (entry.kind === "token" ? `Add ${entry.name} with a key` : `Add ${entry.name}`),
+	directoryAdd: (entry: Pick<ConnectorDirectoryEntry, "name" | "kind">) => (entry.kind === "token" ? `Connect ${entry.name} with a key` : `Connect ${entry.name}`),
 	directoryKeyPlaceholder: "Key",
-	directoryNoMatch: "No matches. Use Add connector to add one by its web address.",
+	directoryNoMatch: "No app of that name here. You can add one by its web address.",
 
+	/** Adding from what its help page shows, or its file (connector-from-setup.tsx). */
+	setup: {
+		title: "Add from setup instructions or a file",
+		paste: "Setup instructions",
+		pasteHint: "Paste the block, the command or the web address from the connector's help page, as it is.",
+		pasteExample: '{\n  "mcpServers": {\n    "wiki": { "url": "https://wiki.example.com/mcp" }\n  }\n}',
+		openFile: "Open a file",
+		opening: "Opening…",
+		otherFile: "Use something else",
+		found: (count: number) => `${count} connectors found`,
+		addThis: (name: string) => `Add ${name}`,
+		addSeveral: (count: number) => `Add ${count}`,
+		goesTo: "Goes to",
+		runs: "Runs",
+		sends: "Sends",
+		withSettings: "With",
+		startsIn: "In",
+		elsewhere: "The program it runs isn't in this file. It has to be on this computer already.",
+		version: (version: string) => `Version ${version}`,
+		by: (author: string) => `made by ${author}`,
+		needs: { python: "It needs Python on this computer.", uv: "It needs uv on this computer." },
+		optional: (label: string) => t("{label} (optional)", { label }),
+		oneEach: "One on each line.",
+		given: (count: number) => (count === 1 ? "1 setting it comes with" : `${count} settings it comes with`),
+		/** Once some of a paste are added and one isn't. */
+		partAdded: (names: string, left: number) => `Added: ${names}. ${left === 1 ? "The one below isn't added yet." : "Those below aren't added yet."}`,
+		finish: "Finish without the rest",
+		programChecked: "Add starts the program once to check that it works.",
+		programsChecked: "Add starts each program once to check that it works.",
+		chooseFolder: "Choose folder",
+		choosing: "Choosing…",
+		trustPrograms: "Those that run a program run on this computer as you, outside the rooms' protection: they can open your files and reach the internet. Add them only if you trust where they came from.",
+	},
 	form: {
 		webTitle: "Add by web address",
 		programTitle: "Add a program on this computer",
-		name: "Name",
+		name: t("Name"),
 		namePlaceholder: "Team wiki",
 		address: "Web address",
 		addressPlaceholder: "https://wiki.example.com/mcp",
 		more: "A key, headers or your own sign-in app",
-		key: "Key (only if the service gave you one)",
+		key: t("Key (only if the service gave you one)"),
 		signInApp: "Your own sign-in app",
-		signInAppHint: { before: "Some services, like HubSpot, need an app you create in their developer settings. Give it this redirect URL ", after: ", then paste its Client ID and secret here." },
+		signInAppHint: t("Some services, like HubSpot, need an app you create in their developer settings. Give it this redirect URL {address}, then paste its Client ID and secret here."),
 		clientId: "Client ID",
 		clientSecret: "Client secret (if the service gave you one)",
 		scopes: "Scopes (optional, separated by spaces)",
-		headers: "Extra headers",
-		headersHint: { before: "Sent to the service each time exxperts connects, for example ", example: "X-Api-Key", after: " with your key. A header named Authorization, or with token, secret or API key in its name, counts as the sign-in, so this connector won't ask you to sign in." },
+		headers: t("Extra headers"),
+		headersHint: t("Sent to the service each time exxperts connects, for example {example} with your key. A header named Authorization, or with token, secret or API key in its name, counts as the sign-in, so this connector won't ask you to sign in."),
 		headerName: (n: number) => `Header ${n} name`,
 		headerValue: (n: number) => `Header ${n} value`,
 		removeHeader: (n: number) => `Remove header ${n}`,
 		addHeader: "Add another header",
 		command: "Command",
 		commandHint: "Copy it from the connector's setup instructions",
+		/** A whole block of settings was pasted where one command belongs. */
+		commandIsBlock: "This is a block of settings, not a command. Go back and choose From setup instructions or a file.",
 		settings: "Settings it needs (optional)",
 		settingName: (n: number) => `Setting ${n} name`,
 		settingValue: (n: number) => `Setting ${n} value`,
@@ -301,8 +342,7 @@ export function addedNotice(entry: Pick<ConnectorDirectoryEntry, "name" | "kind"
 
 /** "A", "A and B", "A, B and C", and from four on "A, B and 2 more rooms". */
 export function namesInLine(names: readonly string[]): string {
-	if (names.length <= 1) return names[0] ?? "";
-	if (names.length <= 3) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+	if (names.length <= 3) return listOf(names);
 	const more = names.length - 2;
 	return `${names[0]}, ${names[1]} and ${more} more room${more === 1 ? "" : "s"}`;
 }
@@ -338,6 +378,15 @@ function directoryEntryOf(server: Pick<McpConnectorStatus, "name" | "target">): 
 	return CONNECTOR_DIRECTORY.find(addedFrom(server));
 }
 
+/** A second account's name carries its address ("Gmail anna@example.com"): where the address stands under it, the name goes without. */
+export function nameBesideAccount(shown: string, account: string | null): string {
+	if (!account) return shown;
+	const at = shown.lastIndexOf(" ");
+	const end = shown.slice(at + 1);
+	// A name is cut at 60 letters, and with it a long address.
+	return at > 0 && (end === account || (shown.length === 60 && account.startsWith(end))) ? shown.slice(0, at) : shown;
+}
+
 /** The connector's name as a person sees it, everywhere on the page and in room settings. */
 export function shownName(server: Pick<McpConnectorStatus, "name" | "displayName">): string {
 	return connectorShownName(server.name, server.displayName);
@@ -360,9 +409,11 @@ export function toolTitle(server: Pick<McpConnectorStatus, "name" | "tools">, to
  * so a line never names a cause that didn't happen: "address-not-found" a 404
  * or 410; "address-refused" any other refusal of the address; "key-refused" a
  * 401 or 403 to one with a key; "refused" the same to one with no key;
- * "turned-down" an address the directory set; "program" by its command.
+ * "turned-down" an address the directory set; "program" by its command;
+ * "key-gone" and "saved-gone" a saved key this computer can't open, so
+ * nothing was asked.
  */
-export type CantConnectCause = "address-not-found" | "address-refused" | "key-refused" | "refused" | "turned-down" | "program";
+export type CantConnectCause = "address-not-found" | "address-refused" | "key-refused" | "refused" | "turned-down" | "program" | "key-gone" | "saved-gone";
 
 /**
  * Why a check failed without a connector turning it down: "busy" a status the
@@ -371,9 +422,10 @@ export type CantConnectCause = "address-not-found" | "address-refused" | "key-re
  * the network; "web-page" an ordinary web page answered; "untrusted-certificate"
  * its certificate isn't one this computer trusts; "no-answer" no status and no
  * other sign (nothing answered in time, or something else that isn't a
- * connector did, which a check can't tell apart), which may be the network.
+ * connector did, which a check can't tell apart), which may be the network;
+ * "sign-ins-locked" the saved sign-ins are locked, so nothing was asked.
  */
-export type CantConnectNowCause = "busy" | "no-answer" | ConnectorReach;
+export type CantConnectNowCause = "busy" | "no-answer" | Exclude<ConnectorReach, "key-gone" | "saved-gone">;
 
 /** The one state a connector's row is in. Its words, dot, button and menu all follow from it. */
 export type RowState =
@@ -407,6 +459,8 @@ export type RowActivity = { kind: "checking" } | { kind: "getting-ready" } | { k
 export const signInMayWork = (cause: McpLoginFailure | undefined) => cause === undefined || cause === "declined" || cause === "busy" || cause === "too-slow" || cause === "other";
 
 function failedCheckState(server: McpConnectorStatus, check: McpConnectorCheck): RowState {
+	if (check.reach === "key-gone" || check.reach === "saved-gone") return { kind: "cant-connect", cause: check.reach, check };
+	if (check.reach === "sign-ins-locked") return { kind: "cant-connect-now", cause: check.reach, check };
 	if (server.transport !== "http") return check.programFailure ? { kind: "program-failed", failure: check.programFailure, check } : { kind: "cant-connect", cause: "program", check };
 	const status = check.httpStatus;
 	if (status === undefined) return { kind: "cant-connect-now", cause: check.reach ?? "no-answer", check };
@@ -457,9 +511,11 @@ export function connectsBySignIn(server: McpConnectorStatus): boolean {
  * not known to need a sign-in (its key, if any, was given when it was added),
  * whose row is unknown until its first check. One known to wait for a sign-in,
  * from its own sign-in app or a kept check, waits for the person's Connect,
- * and a program is never started by opening the page.
+ * and a program is never started by opening the page, but for our own for a mail, calendar, Google or Microsoft account.
  */
 export function checksInBackground(server: McpConnectorStatus, state: RowState): boolean {
+	// Our own mail, calendar, Google and Microsoft programs are no strangers' code, and only a look at the account says whether it still answers.
+	if (server.everyday && ["mail", "calendar", "google", "microsoft"].includes(server.everyday.app) && server.transport !== "http" && !runsAnothersProgram(server)) return true;
 	if (server.transport !== "http") return false;
 	if (state.kind === "not-connected") return !server.lastCheck && !waitsForSignIn(server);
 	return state.kind === "connected" || state.kind === "cant-connect-now" || state.kind === "cant-connect";
@@ -493,14 +549,14 @@ export function rowLook(state: RowState): { status: string; dot: DotLook; broken
 		case "cant-connect-now":
 			// It answered, but not as a connector, or wasn't used: trying again finds the same, and its address is the way on.
 			if (state.cause === "web-page" || state.cause === "untrusted-certificate") return { status: words.cantConnect, dot: "err", broken: true, button: null };
-			return { status: state.cause === "busy" ? words.cantConnectNow : state.cause === "name-not-found" ? words.addressNotFound : words.notAnswering, dot: "err", broken: true, button: "tryAgain" };
+			return { status: state.cause === "busy" || state.cause === "sign-ins-locked" ? words.cantConnectNow : state.cause === "name-not-found" ? words.addressNotFound : words.notAnswering, dot: "err", broken: true, button: "tryAgain" };
 		case "cant-connect":
 			return { status: words.cantConnect, dot: "err", broken: true, button: null };
 		case "program":
 			return { status: words.notChecked, dot: "ring", broken: false, button: null };
 		case "program-failed":
-			if (state.failure.cause === "too-slow") return { status: words.notAnswering, dot: "err", broken: true, button: "tryAgain" };
-			return { status: state.failure.cause === "not-a-connector" ? words.cantConnect : words.cantStart, dot: "err", broken: true, button: null };
+			if (state.failure.cause === "too-slow" || (state.failure.cause === "account" && ["unreachable", "offline", "not-found", "too-slow"].includes(state.failure.why))) return { status: words.notAnswering, dot: "err", broken: true, button: "tryAgain" };
+			return { status: state.failure.cause === "not-a-connector" || state.failure.cause === "account" ? words.cantConnect : words.cantStart, dot: "err", broken: true, button: null };
 		case "checking":
 			return { status: words.checking, dot: "busy", broken: false, button: null };
 		case "getting-ready":
@@ -551,6 +607,8 @@ function programFailedLine(failure: ProgramStartFailure, remote: boolean, place:
 			return { line: words.programTooSlow, button: null };
 		case "not-a-connector":
 			return { line: words.notAConnector, button: null };
+		case "account":
+			return { line: line(failure.app === "google" ? googleFailureLine(failure) : failure.app === "microsoft" ? microsoftFailureLine(failure) : failureLine(failure, failure.app === "mail" ? "Your mail service" : "Your calendar service", { link: failure.link, known: failure.known })), button: null };
 	}
 }
 
@@ -616,6 +674,10 @@ export function wentWrongLine(server: McpConnectorStatus, state: RowState, remot
 			case "web-page": return { line: words.webPage, button: changeAddress };
 			case "untrusted-certificate": return { line: remote ? words.untrustedCertificateRemote : words.untrustedCertificate, button: changeAddress };
 			case "no-answer": return { line: words.noAnswer, button: changeAddress };
+			case "sign-ins-locked": {
+				const closed = signInsClosedLine(state.check.error ?? "");
+				return { line: line(said(closed.cause), closed.wayOn && said(closed.wayOn)), button: null };
+			}
 		}
 	}
 	if (state.kind === "cant-connect") {
@@ -624,6 +686,8 @@ export function wentWrongLine(server: McpConnectorStatus, state: RowState, remot
 				return place === "app" ? { line: words.imported(tool), button: null } : place === "file" ? { line: words.addressNotFoundElsewhere, button: null } : { line: words.addressNotFound, button: changeAddress };
 			case "address-refused":
 				return place === "app" ? { line: words.imported(tool), button: null } : place === "file" ? { line: words.addressRefusedElsewhere, button: null } : { line: words.addressRefused, button: changeAddress };
+			case "key-gone": return { line: words.keyGone, button: "changeKey" };
+			case "saved-gone": return { line: words.savedGone, button: "remove" };
 			case "key-refused":
 				if (place !== "here") return { line: place === "app" ? words.importedKey(tool) : words.keyRefusedElsewhere, button: null };
 				// A key Change key can't replace (two of them, or one beside its own sign-in app) is added again instead.
@@ -667,11 +731,11 @@ export function wentWrongLine(server: McpConnectorStatus, state: RowState, remot
  * the app: the shared file by the same path the page's line about it shows, a
  * file in the folder exxperts runs from by its own. Null for any other row.
  */
-export function addedInFile(server: Pick<McpConnectorStatus, "source">, sharedFile: string | null): { before: string; file: string; after: string } | null {
+export function addedInFile(server: Pick<McpConnectorStatus, "source">, sharedFile: string | null): { line: string; file: string } | null {
 	if (connectorPlace(server) !== "file" || !server.source) return null;
 	return server.source.kind === "project"
-		? { ...CONNECTOR_WORDS.addedInProjectFile, file: server.source.path }
-		: { ...CONNECTOR_WORDS.addedInSharedFile, file: sharedFile ?? server.source.path };
+		? { line: CONNECTOR_WORDS.addedInProjectFile, file: server.source.path }
+		: { line: CONNECTOR_WORDS.addedInSharedFile, file: sharedFile ?? server.source.path };
 }
 
 /** A line as a person reads it there: over remote access, its first part only. */

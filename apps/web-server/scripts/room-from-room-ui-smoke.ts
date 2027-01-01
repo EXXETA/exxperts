@@ -1,9 +1,9 @@
-// New room from this room in the browser (new-room-from-room.tsx, room-menu.tsx), on a real server with a stand-in
+// Copy this room in the browser (new-room-from-room.tsx, room-menu.tsx), on a real server with a stand-in
 // model and Chromium.
 //
-// R1  the room's ⋯ menu offers "New room from this room…" on the computer, and there is no ⋯ on a view-only device
+// R1  the room's settings offer "Copy this room" on the computer, and there is none on a view-only device
 //     or on a shared server
-// R2  the dialog, filled in: what comes along with its counts, the folder choices, the models it starts with, no
+// R2  the dialog, filled in: what comes along with its counts, the folder choices, no model and no
 //     working style, and Good to know where the new room starts with less; none where it doesn't
 // R3  a taken name gives the design's line and Create stays off; a free one turns it on
 // R3b a folder no room may use: the dialog says why in the server's words, and no room is made
@@ -23,31 +23,27 @@
 //     asked again, and nothing is sent to the room once it is gone
 // R7  a room from a hidden room: Good to know says the new room won't show on the phone
 // R8  on a paired phone the dialog has no folder, connectors or skills
-// R9  the card: Set up a room opens the dialog with the topic's name; Not now takes it away for good
 // R10 a copied note in the new room's Memory tab is the new room's own, by its id, reads "from ‹room›, ‹day›",
 //     she can edit it there while the old room's stays as it was, and the room's name opens that room
 // R11 the new room's quote reads as the old room's chat showed it: a file attached there as its chip, never the line
 //     the model reads about it, and the room's Markdown drawn; the new room's model gets the quote word for word as it was
-// R12 a room on another model than the default: the dialog's Memory names the model the new room learns with
+// R12 a room on another model than the default: the new room keeps it and learns with it
 //
 // Run: npx tsx apps/web-server/scripts/room-from-room-ui-smoke.ts
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { pathToFileURL } from "node:url";
 import { chromium, type Page } from "playwright";
 import { closeBrowser } from "./smoke-close-context.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { closeRoomPanel, closeSettings, newRoomFromThis, openAppHome, openRoomPanel, roomMenuButton, withPanelClosed } from "./smoke-open-app.js";
 import { pairDevice } from "./smoke-pairing.js";
-import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { ifItComes, waitEvery } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
 import * as copy from "../../web-ui/src/new-room-from-room-copy.js";
-import { OPEN_EVERY_TOPIC, memoryPanel, openNote, toMemory } from "./memory-panel-smoke-parts.js";
+import { noteSource, openNote, toMemory } from "./memory-panel-smoke-parts.js";
 
 const waitUntil = waitEvery(150);
 
@@ -99,7 +95,6 @@ const alsoAllowed = await import("../src/room-box/also-allowed.js");
 const policyStore = await import("../src/persistent-room-workspace-policy.js");
 const schedules = await import("../../../pi-package/extensions/schedule-prompt/index.js");
 const scheduledRuns = await import("../src/scheduled-prompt-runs.js");
-const fromRoom = await import("../src/room-from-room.js");
 const mcp = await import("../src/persistent-room-mcp-settings.js");
 const { remoteRoomExposure } = await import("../src/request-checks.js");
 const { openConversation } = await import("../src/room-change-line.js");
@@ -198,16 +193,12 @@ plantConversation(standSource, 1, 40, (_at, who) => (who === "Asked" ? STAND_ASK
 const OTHER_MODEL = { provider: "fake-gpt", model: "gpt-fake-two" };
 const otherSource = newRoom("Other Model Source");
 roomModels.writeRoomModels(otherSource, { conversation: OTHER_MODEL, memory: null });
-const carded = newRoom("Card Room");
-plantConversation(carded, 1);
-assert(fromRoom.showNewRoomCard(carded, { scheduled: false, atAnswerEnd: true, topics: [{ title: "Warehouse", isNew: true, notes: 3 }] }), "the card is written");
 
 /** The server's scheduler loops off: the busy room's planted run stays queued for R4, whatever the rows before it take. */
 const NO_SCHEDULER = { EXXPERTS_SCHEDULER_EXECUTION_LOOP_ENABLED: "false", EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_ENABLED: "false" };
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
-const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm")).href;
-const server = spawn(process.execPath, ["--import", tsxLoader, "src/index.ts"], { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: path.join(repoRoot, "apps", "web-server"), env: smokeHomeEnv(home, { PORT: String(port), EXXPERTS_REMOTE_TEST_ADDRESS: "::1", EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXETA_HOME: repoRoot, LOG_LEVEL: "warn", ...NO_SCHEDULER }) as NodeJS.ProcessEnv });
+const server = startSmokeServer({ env: smokeHomeEnv(home, { PORT: String(port), EXXPERTS_REMOTE_TEST_ADDRESS: "::1", EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXETA_HOME: repoRoot, LOG_LEVEL: "warn", ...NO_SCHEDULER }) as NodeJS.ProcessEnv });
 const serverOutput: string[] = [];
 server.stdout?.on("data", (chunk) => serverOutput.push(String(chunk)));
 server.stderr?.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -215,99 +206,91 @@ server.stderr?.on("data", (chunk) => serverOutput.push(String(chunk)));
 const ok = (row: string) => console.log(`  ok   ${row}`);
 const api = async (url: string) => (await authedFetch(`${base}${url}`)).json() as Promise<any>;
 const roomList = async (): Promise<any[]> => { const answer = await api("/api/persistent-agents"); return Array.isArray(answer) ? answer : answer.agents; };
-/** The quote's messages in a room's open conversation, as the server shows them. */
+/** The quote's messages in a room's open conversation, as the server shows them. A new room's page may stand before its first conversation does. */
 async function quotedIn(roomId: string): Promise<number | undefined> {
-	const status = (await roomList()).find((room) => room.id === roomId);
+	const read = async () => (await roomList()).find((room) => room.id === roomId);
+	await waitUntil(async () => Boolean((await read())?.runtime.activeThreadId), "the room has its first conversation");
+	const status = await read();
 	const answer = await api(`/api/persistent-agents/${roomId}/threads/${status.runtime.activeThreadId}`);
 	return (answer.thread?.items as any[]).find((item) => item.quote)?.quote.messages.length;
 }
-const menuButton = (page: Page) => page.getByRole("button", { name: copy.ROOM_MENU_LABEL });
 const dialog = (page: Page) => page.getByRole("dialog");
 
 async function openRoom(page: Page, roomId: string, origin = base, viaHome = true): Promise<void> {
-	// Through Home, so the room waited for is this one and not the one before it.
+	// Through All rooms, so the room waited for is this one and not the one before it.
 	if (viaHome) {
-		await page.goto(`${origin}/#/`);
+		await page.goto(`${origin}/#/rooms`);
 		await page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 30_000 });
 	}
 	await page.goto(`${origin}/#/room/${roomId}`);
-	await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 }).catch(async (error) => {
+	// Not the frame of a room still opening: All rooms may lie under it, whose first room's settings would open instead.
+	await page.locator('.workbench:not(.room-frame) :is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 }).catch(async (error) => {
 		throw new Error(`room ${roomId} did not open; the page reads: ${(await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 600)}`, { cause: error });
 	});
 }
 async function openDialog(page: Page, roomId: string, origin = base): Promise<void> {
 	await openRoom(page, roomId, origin);
-	await menuButton(page).click();
-	await page.getByRole("menuitem", { name: copy.NEW_ROOM_FROM_ROOM_ENTRY }).click();
-	await dialog(page).getByText(copy.STARTS_HEADING, { exact: true }).waitFor({ timeout: 15_000 });
+	await (await newRoomFromThis(page)).click();
+	await dialog(page).locator(".nrfr-sub").waitFor({ timeout: 15_000 });
 }
 const dialogText = async (page: Page) => (await dialog(page).innerText()).replace(/\s+/g, " ");
 
 try {
 	await waitForServer(server as any, base, 60_000);
 	assert((await authedFetch(`${base}/api/remote/enable`, { method: "POST" })).status === 200, "remote access is on");
-	const browser = await chromium.launch();
+	const browser = withPanelClosed(await chromium.launch());
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		await keepARoute(ctx);
-		await ctx.addInitScript(OPEN_EVERY_TOPIC);
 		const page = await ctx.newPage();
-		// A route the page keeps for its whole life. The rows below route its requests and then remove their routes, and
-		// removing a page's last route turns the browser's interception off: a request starting at that moment is never sent
-		// (the driver drops its pause), as the new room's opening was after R3d's and R3g's Create, which then never opened.
-		await page.route("**/api/**", (route) => route.fallback());
-		// Home with the rooms listed: a room opened by its address before the list is in stays on Home.
+		// All rooms listed: a room opened by its address before the list is in stays there.
 		await openAppHome(page, base, page.locator(".persistent-agent-card").filter({ hasText: "Plain Room" }));
 
-		// R1 the menu, and none on a shared server.
+		// R1 the room's settings, and none on a shared server.
 		await openRoom(page, plain);
-		await menuButton(page).click();
-		assert(await page.getByRole("menuitem", { name: copy.NEW_ROOM_FROM_ROOM_ENTRY }).isVisible(), "the computer's ⋯ offers the entry");
-		await page.keyboard.press("Escape");
+		assert(await (await newRoomFromThis(page)).isVisible(), "the room's settings offer it on the computer");
+		await closeSettings(page);
 		const shared = await ctx.newPage();
 		await shared.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true, person: { id: "11111111-1111-4111-8111-111111111111", name: "Sample Member", admin: false } }) }));
 		await openRoom(shared, plain, base, false);
-		// The ⋯ itself stays for Forget: only the entry is absent.
-		if (await menuButton(shared).count() > 0) {
-			await menuButton(shared).click();
-			await shared.getByRole("menu", { name: copy.ROOM_MENU_LABEL }).waitFor({ timeout: 15_000 });
-		}
-		assert(await shared.getByRole("menuitem", { name: copy.NEW_ROOM_FROM_ROOM_ENTRY }).count() === 0, "no New room from this room on a shared server");
+		assert(await (await newRoomFromThis(shared)).count() === 0, "no Copy this room on a shared server");
 		await shared.close();
 		const viewOnly = await pairDevice(port, "View phone", "read-only");
 		const viewCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		await viewCtx.addCookies([{ name: viewOnly.cookie.split("=")[0], value: viewOnly.cookie.split("=")[1], url: `http://[::1]:${port}` }]);
 		const viewPage = await viewCtx.newPage();
 		await viewPage.goto(`http://[::1]:${port}/#/rooms`);
-		// A view-only device opens no room on main: its room's door shows the room's memory over the room list, with no
-		// room bar and so no ⋯.
+		// A view-only device opens no room: its room's door shows it as a page to read, with no message box and so no menu.
 		await viewPage.getByRole("link", { name: "Open Plain Room" }).click();
-		await memoryPanel(viewPage).waitFor({ timeout: 10_000 }).catch(async (error) => {
-			throw new Error(`the door showed no memory; at ${viewPage.url()} the page reads: ${(await viewPage.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 800)}`, { cause: error });
+		await viewPage.locator(".look-room .messages").waitFor({ timeout: 10_000 }).catch(async (error) => {
+			throw new Error(`the door showed no room to read; at ${viewPage.url()} the page reads: ${(await viewPage.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 800)}`, { cause: error });
 		});
-		assert(viewPage.url().endsWith("#/rooms") && await viewPage.locator('button[title="Send"]').count() === 0, `the view-only device opened the room: ${viewPage.url()}`);
-		assert(await menuButton(viewPage).count() === 0, "no ⋯ on a view-only device");
+		assert(await viewPage.locator(':is(button[title="Send"], .voice-talk-btn)').count() === 0, `the view-only device opened the room: ${viewPage.url()}`);
+		assert(await roomMenuButton(viewPage).count() === 0, "no menu on a view-only device");
 		await viewCtx.close();
-		ok("R1 the ⋯ menu offers New room from this room on the computer; none on a shared server, nor on a view-only device, which opens no room");
+		ok("R1 the room's settings offer Copy this room on the computer; none on a shared server, nor on a view-only device, which opens no room");
 
 		// R2 the dialog, filled in.
 		await openDialog(page, full);
 		const filled = await dialogText(page);
 		for (const line of [
 			copy.newRoomTitle("Northwind Review"), copy.newRoomSubtitle("Northwind Review"),
-			copy.sameFolder("Northwind-Supplier-Review"), copy.INSIDE_FOLDER, copy.OTHER_FOLDER, copy.LATER_FOLDER, copy.FOLDER_NEVER_COPIED,
+			copy.sameFolder("Northwind-Supplier-Review"), copy.INSIDE_FOLDER, copy.OTHER_FOLDER, copy.OWN_FOLDER,
 			`${copy.BRING_FILES} 2 files`, `${copy.BRING_NOTES} ${copy.notesCount(2, 1)}`, copy.BRING_INSTRUCTIONS, copy.bringQuote(2),
-			copy.staysHere("Northwind Review", { items: true, tasks: true }),
-			"GPT Fake", copy.memoryModel("GPT Fake"), copy.CHANGE_IN_NEW_ROOM, copy.allowedAskedAgain({ places: true, connectors: false }),
+			copy.staysHere("Northwind Review", { items: true, tasks: true, files: false }),
+			copy.allowedAskedAgain({ places: true, connectors: false }),
 		]) assert(filled.includes(line), `the dialog says "${line}": ${filled}`);
 		// A new room asks for no working style: it keeps the old room's, so the dialog names none.
+		assert(!filled.includes("GPT Fake"), `the dialog names no model, which nobody can choose there: ${filled}`);
+		// The files of the old room's folder stay there, and are the new room's too only in the same folder.
+		await dialog(page).getByRole("radio", { name: copy.OWN_FOLDER }).check();
+		assert((await dialogText(page)).includes(copy.staysHere("Northwind Review", { items: true, tasks: true, files: true })), `the files in its folder stay: ${await dialogText(page)}`);
 		assert(!filled.includes("Working style") && !filled.includes("Sharp thinking partner"), `the dialog names no working style: ${filled}`);
 		assert(!filled.includes(copy.COMMANDS_START_AS_NEW), "commands as a new room's start no less, so Good to know says nothing of them");
 		assert(await dialog(page).getByRole("checkbox", { name: copy.BRING_FILES }).isChecked() , "Bring along is ticked");
 		await page.keyboard.press("Escape");
 		await openDialog(page, plain);
 		assert(!(await dialogText(page)).includes(copy.GOOD_TO_KNOW_HEADING), "no Good to know where the new room starts with no less");
-		ok("R2 the dialog lists what comes along with its counts, the folder choices, what it starts with and no working style, and Good to know only where the new room starts with less");
+		ok("R2 the dialog lists what comes along with its counts, the folder choices, no model and no working style, and Good to know only where the new room starts with less");
 
 		// R3 a taken name.
 		const name = dialog(page).getByRole("textbox", { name: copy.NAME_LABEL });
@@ -439,6 +422,8 @@ try {
 		await page.locator('[data-line="started-from"]').getByRole("button", { name: copy.UNDO }).click();
 		await waitUntil(async () => undoAsked, "the Undo is asked");
 		await openRoom(page, lostId, base, false);
+		// Home has a Send too: only the title says that she has arrived.
+		await waitUntil(async () => (await page.title()) === "Lost Answer Room - exxperts", "she is in Lost Answer Room");
 		await page.locator("textarea").first().fill("DRAFTR6B half written");
 		const undoAnswered = page.waitForResponse((response) => response.url().includes("/new-room/undo"));
 		releaseUndo();
@@ -454,8 +439,7 @@ try {
 		// R3e a draft in the old room's box is still there when she comes back after a Create.
 		await openRoom(page, plain);
 		await page.locator("textarea").first().fill("DRAFTR3E half written");
-		await menuButton(page).click();
-		await page.getByRole("menuitem", { name: copy.NEW_ROOM_FROM_ROOM_ENTRY }).click();
+		await (await newRoomFromThis(page)).click();
 		await dialog(page).getByRole("textbox", { name: copy.NAME_LABEL }).fill("Draft Room");
 		const draftCreate = dialog(page).getByRole("button", { name: copy.CREATE_ROOM });
 		await waitUntil(async () => !(await draftCreate.isDisabled()), "Create turns on for a free name");
@@ -481,7 +465,7 @@ try {
 		await dialog(page).getByRole("button", { name: copy.CREATE_ROOM }).click();
 		await page.keyboard.press("Escape");
 		await dialog(page).waitFor({ state: "detached", timeout: 5_000 });
-		assert(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) === copy.ROOM_MENU_LABEL, "closing the dialog gives focus back to the ⋯ button");
+		assert(await page.evaluate(() => document.activeElement?.classList.contains("room-name-button")), "closing the dialog gives focus back to the room's name");
 		await openRoom(page, busy);
 		await waitUntil(async () => (await page.title()) === "Busy Room - exxperts", "the room she went to is shown", 10_000);
 		const answered = page.waitForResponse((response) => response.url().endsWith(`/${plain}/new-room`) && response.request().method() === "POST");
@@ -502,10 +486,31 @@ try {
 		assert(await dialog(page).count() === 0, "the dialog she left doesn't open again by itself");
 		ok("R3c a Create answered after the dialog closed leaves her in the room she went to, and the dialog stays closed when she comes back; closing gives focus back to ⋯");
 
+		// R3h Copy this room from the list, while another room is open; and what overtook it opens nothing later.
+		const copyFromList = async () => {
+			await page.locator(".rooms-sidebar-row").filter({ hasText: "Plain Room" }).hover();
+			await page.getByRole("button", { name: "More for Plain Room" }).click();
+			await page.getByRole("menuitem", { name: "Room settings", exact: true }).click();
+			await page.locator(".settings-dialog").getByRole("button", { name: "Copy this room", exact: true }).click();
+		};
+		await openRoom(page, busy);
+		await copyFromList();
+		await waitUntil(async () => (await page.title()) === "Plain Room - exxperts", "the room to copy opens");
+		await dialog(page).getByRole("textbox", { name: copy.NAME_LABEL }).waitFor({ timeout: 10_000 });
+		assert((await dialogText(page)).includes(copy.newRoomTitle("Plain Room")), "the dialog is the pressed room's");
+		await page.keyboard.press("Escape");
+		await openRoom(page, busy);
+		await copyFromList();
+		await page.evaluate(() => { location.hash = "#/rooms"; });
+		await page.getByRole("heading", { level: 1, name: "All rooms" }).waitFor({ timeout: 15_000 });
+		await openRoom(page, plain, base, false);
+		assert(!(await ifItComes("the dialog of the Copy she left", () => dialog(page).waitFor({ timeout: 2_000 }))), "a Copy she went away from opens no dialog when she comes to the room later");
+		ok("R3h Copy this room from the list opens its dialog while another room is open; one she went away from opens nothing later");
+
 		// R4 a room whose task is running.
 		await openDialog(page, busy);
 		const busyOffer = await api(`/api/persistent-agents/${busy}/new-room`);
-		const busyStays = copy.staysHere("Busy Room", { items: busyOffer.items > 0, tasks: true });
+		const busyStays = copy.staysHere("Busy Room", { items: busyOffer.items > 0, tasks: true, files: true });
 		assert(busyOffer.tasks === 1 && (await dialogText(page)).includes(busyStays) && await dialog(page).getByRole("checkbox", { name: /task/i }).count() === 0 && await dialog(page).getByRole("checkbox", { name: new RegExp(`^${copy.BRING_CONNECTORS}`) }).count() === 1, `the dialog says the task stays, with no tick for it beside the connectors' tick: ${await dialogText(page)}`);
 		assert((await dialogText(page)).includes(copy.allowedAskedAgain({ places: false, connectors: true })), `Good to know names the connector actions: ${await dialogText(page)}`);
 		await page.keyboard.press("Escape");
@@ -519,7 +524,7 @@ try {
 		await page.keyboard.press("Escape");
 		await openDialog(page, full);
 		await dialog(page).getByRole("textbox", { name: copy.NAME_LABEL }).fill("Northwind Warehouse");
-		await dialog(page).getByRole("radio", { name: copy.LATER_FOLDER }).check();
+		await dialog(page).getByRole("radio", { name: copy.OWN_FOLDER }).check();
 		await dialog(page).getByRole("button", { name: copy.CREATE_ROOM }).click();
 		const first = page.locator('[data-line="started-from"]');
 		await first.waitFor({ timeout: 20_000 });
@@ -540,6 +545,8 @@ try {
 		// The reload opens the room it was in again; an address given before that is undone by it.
 		await page.locator('[data-line="started-from"]').waitFor({ timeout: 30_000 });
 		await openRoom(page, longRoom.roomId);
+		// Its box takes words while the room still opens; the quote on the page says that its conversation is there.
+		await page.locator('[data-line="quote"]').waitFor({ timeout: 20_000 });
 		assert(await quotedIn(longRoom.roomId) === offer.quote, "a capped quote holds the count the dialog showed");
 		ok("R5 the quote's count is what fits under its cap and the new room's quote holds that many; the new room opens on its first line with Undo and the quote, with the old room's notes and without its open item or task");
 
@@ -575,9 +582,6 @@ try {
 		let undoAnswersLost = 0;
 		await page.route("**/new-room/undo", async (undoRoute) => {
 			if (undoAnswersLost++ > 0) return undoRoute.continue();
-			// The server lets go of the new room a moment after the page has left it, and until then refuses Undo as
-			// room_lock, which the page asks again for: the answer lost here is that of an Undo the server acts on.
-			await waitUntil(async () => !(await roomList()).find((room) => room.id === made.id)?.activeLock, "the server has let go of the new room", 10_000);
 			await undoRoute.fetch();
 			await undoRoute.abort("connectionreset");
 		});
@@ -590,7 +594,7 @@ try {
 		await waitUntil(async () => !fs.existsSync(roomDir(made.id)), "the new room is gone", 20_000);
 		page.on("response", listen);
 		await waitUntil(async () => (await page.locator(".sidebar, nav").first().innerText().catch(() => "")).length > 0 && page.url().includes(full), "the old room opens", 20_000);
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 20_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 20_000 });
 		await page.getByText("Answered 0").first().waitFor({ timeout: 20_000 });
 		page.off("response", listen);
 		await page.unroute("**/new-room/undo");
@@ -602,7 +606,7 @@ try {
 		assert(schedules.readPersistentRoomScheduleStore(full).jobs.some((job) => job.id === weekly.id), "the task is still in the old room");
 		// The chat files were copied: the old room's Files still list both, as before the Create.
 		// Beside the room's folder its Files entry shows no number, so the panel's rows are what she sees.
-		await page.locator(".attachments-entry").first().click();
+		await openRoomPanel(page, "Files");
 		const files = page.locator(".attachments-panel");
 		await waitUntil(async () => {
 			const rows = await files.locator(".att-row").allInnerTexts().catch(() => [] as string[]);
@@ -610,7 +614,7 @@ try {
 		}, "the old room's Files list both chat files after Undo", 10_000).catch(async (error) => {
 			throw new Error(`${error}: rows ${JSON.stringify(await files.locator(".att-row").allInnerTexts().catch(() => []))}; on disk ${fs.readdirSync(shelf.persistentRoomShelfDirPath(full)).join(", ")}`);
 		});
-		await files.getByRole("button", { name: "Close files" }).click();
+		await closeRoomPanel(page);
 		await files.waitFor({ state: "detached", timeout: 5_000 });
 		ok("R6 Undo opens the old room without its line, its task where it was, and the new room is gone; an answer lost is asked again, and nothing is written to the room once it is gone");
 
@@ -627,12 +631,11 @@ try {
 		const phonePage = await phoneCtx.newPage();
 		await phonePage.goto(`http://[::1]:${port}/#/rooms`);
 		await phonePage.getByRole("link", { name: "Open Northwind Review" }).click();
-		await phonePage.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
-		await menuButton(phonePage).click();
-		await phonePage.getByRole("menuitem", { name: copy.NEW_ROOM_FROM_ROOM_ENTRY }).click();
-		await dialog(phonePage).getByText(copy.STARTS_HEADING, { exact: true }).waitFor({ timeout: 15_000 });
+		await phonePage.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+		await (await newRoomFromThis(phonePage)).click();
+		await dialog(phonePage).locator(".nrfr-sub").waitFor({ timeout: 15_000 });
 		const onPhone = await dialogText(phonePage);
-		assert(await dialog(phonePage).getByRole("heading", { name: copy.FOLDER_HEADING, exact: true }).count() === 0 && await dialog(phonePage).getByRole("radio").count() === 0 && !onPhone.includes(copy.FOLDER_NEVER_COPIED), `no Folder on a phone: ${onPhone}`);
+		assert(await dialog(phonePage).getByRole("heading", { name: copy.FOLDER_HEADING, exact: true }).count() === 0 && await dialog(phonePage).getByRole("radio").count() === 0 && !onPhone.includes("folder"), `no Folder on a phone: ${onPhone}`);
 		assert(await dialog(phonePage).getByRole("checkbox", { name: copy.BRING_CONNECTORS }).count() === 0 && await dialog(phonePage).getByRole("checkbox", { name: copy.BRING_SKILLS }).count() === 0, "no connectors or skills on a phone");
 		assert(onPhone.includes(copy.BRING_NOTES) && onPhone.includes(copy.BRING_FILES), "a phone still brings notes and files");
 		ok("R8 on a paired phone the dialog has no folder, connectors or skills");
@@ -641,13 +644,12 @@ try {
 		await phonePage.keyboard.press("Escape");
 		await phonePage.goto(`http://[::1]:${port}/#/rooms`);
 		await phonePage.getByRole("link", { name: "Open Phone Topics" }).click();
-		await phonePage.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
-		await menuButton(phonePage).click();
-		await phonePage.getByRole("menuitem", { name: copy.NEW_ROOM_FROM_ROOM_ENTRY }).click();
-		await dialog(phonePage).getByText(copy.STARTS_HEADING, { exact: true }).waitFor({ timeout: 15_000 });
+		await phonePage.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+		await (await newRoomFromThis(phonePage)).click();
+		await dialog(phonePage).locator(".nrfr-sub").waitFor({ timeout: 15_000 });
 		await dialog(phonePage).getByRole("textbox", { name: copy.NAME_LABEL }).fill("Phone Topics Made");
 		await waitUntil(async () => (await dialogText(phonePage)).includes(`${copy.BRING_NOTES} 3 notes`), "three notes, as the new room's budget holds them");
-		assert((await dialogText(phonePage)).includes(copy.staysHere("Phone Topics", { items: true, tasks: false })), "the open item stays in the old room");
+		assert((await dialogText(phonePage)).includes(copy.staysHere("Phone Topics", { items: true, tasks: false, files: false })), "the open item stays in the old room");
 		await phonePage.keyboard.press("Escape");
 		ok("R8b on a phone the notes count is what a new room's budget holds, and the open item stays");
 
@@ -655,10 +657,9 @@ try {
 		// and unticked it stays behind.
 		await phonePage.goto(`http://[::1]:${port}/#/rooms`);
 		await phonePage.getByRole("link", { name: "Open Phone Late Note" }).click();
-		await phonePage.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
-		await menuButton(phonePage).click();
-		await phonePage.getByRole("menuitem", { name: copy.NEW_ROOM_FROM_ROOM_ENTRY }).click();
-		await dialog(phonePage).getByText(copy.STARTS_HEADING, { exact: true }).waitFor({ timeout: 15_000 });
+		await phonePage.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+		await (await newRoomFromThis(phonePage)).click();
+		await dialog(phonePage).locator(".nrfr-sub").waitFor({ timeout: 15_000 });
 		const notesTick = dialog(phonePage).getByRole("checkbox", { name: copy.BRING_NOTES });
 		assert(await notesTick.count() === 0, "no notes, no notes tick");
 		lateNoteMemory(["Pallets go out on Tuesdays LATENOTECODE."]);
@@ -672,32 +673,15 @@ try {
 		await phoneCtx.close();
 		ok("R8c on a phone the notes tick shows from the count Create sends: a note that came after the dialog opened has its tick, and unticked it stays behind");
 
-		// R9 the card.
-		await openRoom(page, carded);
-		const card = page.locator('[data-line="room-card"]');
-		await card.waitFor({ timeout: 20_000 });
-		assert((await card.innerText()).includes(copy.cardText("Warehouse")), "the card's words");
-		await card.getByRole("button", { name: copy.SET_UP_A_ROOM }).click();
-		await dialog(page).getByText(copy.STARTS_HEADING, { exact: true }).waitFor({ timeout: 15_000 });
-		assert(await dialog(page).getByRole("textbox", { name: copy.NAME_LABEL }).inputValue() === "Warehouse", "Set up a room fills in the topic's name");
-		await page.keyboard.press("Escape");
-		await card.getByRole("button", { name: copy.NOT_NOW }).click();
-		await waitUntil(async () => await card.count() === 0, "Not now takes the card away");
-		await page.reload();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
-		await page.getByText("Answered 0").first().waitFor({ timeout: 20_000 });
-		assert(await card.count() === 0, "the card stays gone after a reload");
-		ok("R9 the card: Set up a room opens the dialog with the topic's name; Not now takes it away for good");
-
 		// R10 a copied note in the new room's Memory tab: "from ‹room›, ‹day›", the room a link back to it.
 		const copiedMade = await authedFetch(`${base}/api/persistent-agents/${copiedSource}/new-room`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Copied Note Target", folder: { kind: "same" }, bring: { notes: true } }) });
 		assert(copiedMade.status === 201, `Create: ${copiedMade.status}`);
 		const copiedTo = ((await copiedMade.json()) as { roomId: string }).roomId;
 		// A page reload learns of a room made behind it.
 		await page.reload();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		await openRoom(page, copiedTo);
-		await page.locator(".attachments-entry").first().click();
+		await openRoomPanel(page, "Files");
 		await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 		await toMemory(page).catch(async (error) => {
 			throw new Error(`the panel has no Memory tab; it reads: ${(await page.locator(".attachments-browser").first().innerHTML()).slice(0, 800)}`, { cause: error });
@@ -709,15 +693,16 @@ try {
 		const shownId = await copiedRow.getAttribute("data-note");
 		const listed = await noteIn(copiedTo, "Delivery takes a week.");
 		assert(listed && listed.id === shownId && shownId !== "m-0011", `the copied note is the new room's own, by its id: shown ${shownId}, listed ${listed?.id}`);
-		const copiedLine = copiedRow.locator(".nrfr-copied");
+		const copiedLine = (await noteSource(copiedRow)).locator(".nrfr-copied");
 		await copiedLine.waitFor({ timeout: 15_000 });
-		assert((await copiedLine.innerText()).replace(/\s+/g, " ").startsWith(`${copy.NOTE_FROM} Copied Note Source,`), `the copied note's line: ${await copiedLine.innerText()}`);
+		assert((await copiedLine.innerText()).replace(/\s+/g, " ").startsWith("from Copied Note Source,"), `the copied note's line: ${await copiedLine.innerText()}`);
 		// She edits it as any note: the new room's note changes, the old room's stays as it was.
+		await page.keyboard.press("Escape");
 		await copiedRow.locator("textarea").fill("Delivery takes two weeks.");
 		await page.keyboard.press("Enter");
 		await waitUntil(async () => (await noteIn(copiedTo, "Delivery takes two weeks."))?.id === shownId, "her edit of the copied note is saved in the new room");
 		assert((await noteIn(copiedSource, "Delivery takes a week."))?.id === "m-0011", "the old room's note stays as it was");
-		const editedLine = (await openNote(page, "Delivery takes two weeks.")).locator(".nrfr-copied");
+		const editedLine = (await noteSource(await openNote(page, "Delivery takes two weeks."))).locator(".nrfr-copied");
 		await editedLine.getByRole("button", { name: "Copied Note Source" }).click();
 		await waitUntil(async () => page.url().includes(copiedSource), "the room's name opens the room the note came from", 20_000);
 		ok("R10 a copied note in the new room's Memory tab is the new room's own, by its id, reads from its room and day, she can edit it, and the room's name opens that room");
@@ -725,7 +710,7 @@ try {
 		// R11 the quote as the old room's chat showed it; the new room's model gets it as it always did.
 		await openDialog(page, standSource);
 		await dialog(page).getByRole("textbox", { name: copy.NAME_LABEL }).fill("Stand Team");
-		await dialog(page).getByRole("radio", { name: copy.LATER_FOLDER }).check();
+		await dialog(page).getByRole("radio", { name: copy.OWN_FOLDER }).check();
 		await dialog(page).getByRole("button", { name: copy.CREATE_ROOM }).click();
 		const standQuote = page.locator('[data-line="quote"]');
 		await standQuote.waitFor({ timeout: 20_000 });
@@ -743,18 +728,16 @@ try {
 		assert(quoteEntry?.content === sentQuote, `the new room's model gets the quote word for word as before: ${JSON.stringify(quoteEntry?.content)}`);
 		ok("R11 the new room's quote shows the attached file as its chip and the room's Markdown drawn, with no line meant for the model; the model gets the quote word for word as before");
 
-		// R12 a room on another model than the default: Memory names the model the new room learns with.
+		// R12 a room on another model than the default: the new room learns with that one.
 		await openDialog(page, otherSource);
-		const startsWith = (await dialog(page).locator(".nrfr-starts span").allInnerTexts()).map((text) => text.trim());
 		await dialog(page).getByRole("textbox", { name: copy.NAME_LABEL }).fill("Other Model Copy");
-		await dialog(page).getByRole("radio", { name: copy.LATER_FOLDER }).check();
+		await dialog(page).getByRole("radio", { name: copy.OWN_FOLDER }).check();
 		await dialog(page).getByRole("button", { name: copy.CREATE_ROOM }).click();
 		await page.locator('[data-line="started-from"]').waitFor({ timeout: 20_000 });
 		const otherMade = (await roomList()).find((room) => room.displayName === "Other Model Copy");
 		const learnsWith = learnModelOf(otherMade.id, openConversation(otherMade.id)!.threadId);
-		assert(learnsWith.lock?.model === OTHER_MODEL.model, `the control: the new room learns with its chat model: ${JSON.stringify(learnsWith)}`);
-		assert(startsWith.includes(copy.memoryModel("GPT Fake Two")) && !startsWith.includes(copy.memoryModel("GPT Fake")), `Memory names the model the new room learns with: ${JSON.stringify(startsWith)}`);
-		ok("R12 a room on another model than the default: the dialog's Memory names the model the new room learns with");
+		assert(learnsWith.lock?.model === OTHER_MODEL.model, `the new room learns with its chat model: ${JSON.stringify(learnsWith)}`);
+		ok("R12 a room on another model than the default: the new room keeps it and learns with it");
 	} finally {
 		await closeBrowser(browser);
 	}

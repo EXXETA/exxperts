@@ -18,7 +18,7 @@ import path from "node:path";
 
 import { SMOKE_SERVER_AUTH_ENV } from "./smoke-server-process.js";
 
-const FREE_CONFIRM_SENTENCE = "Anything this room can read or remembers could be sent to a website, also while a scheduled task runs.";
+const COULD_BE_SENT = "anything the room can read or remembers could still be sent to a website, also while a scheduled task runs.";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -44,7 +44,7 @@ const { createRoomWebReaderExtension } = await import("../src/room-web-reader.js
 const { AnswerSites, readAlsoAllowed } = await import("../src/room-box/also-allowed.js");
 const { LOCAL_REFUSAL } = await import("../src/room-box/site-asks.js");
 const { windowsSiteDecision } = await import("../src/room-box/windows/site-decision.js");
-const { ANSWER_FLOOR_MS, FREE_CONFIRM_BODY, NOBODY_TO_OPEN_PAGE, PAGE_DECLINED } = await import("../src/room-box/card-text.js");
+const { ANSWER_FLOOR_MS, NOBODY_TO_OPEN_PAGE, OPEN_SITES_ON_LINE, PAGE_DECLINED } = await import("../src/room-box/card-text.js");
 const { createWebUiContext } = await import("../src/web-ui-context.js");
 const { createPersistentRoomWorkspaceTools } = await import("../src/persistent-room-workspace-tools.js");
 const { outsideFence } = await import("../src/room-files.js");
@@ -179,7 +179,7 @@ async function beforeCommand(roomId: string, folder: string, yes: boolean): Prom
 
 console.log("asks first hard line");
 try {
-	await row("1 a new room's first folder, where the sandbox runs, on a Mac and on Windows: its commands are on and run without asking, inside the sandbox, and a website still asks; where the sandbox can't run its commands start off", async () => {
+	await row("1 a new room's first folder, where the sandbox runs, on a Mac and on Windows: it works by itself: its commands are on and run without asking, inside the sandbox, and public websites open; where the sandbox can't run its commands start off", async () => {
 		for (const [computer, acted] of [["a Mac", { platform: "darwin", windows: null }], ["Windows", { platform: "win32", windows: "on" }]] as const) {
 			setRoomBoxForTests(acted);
 			const { id } = newRoom(`New room on ${computer}`);
@@ -188,9 +188,11 @@ try {
 			const protection = persistentRoomProtection(id);
 			assert(policy?.bashEnabled === true, `${computer}: commands on at the first folder, got ${JSON.stringify(policy?.bashEnabled)}`);
 			assert(protection.state === "on", `${computer}: inside the sandbox, got ${JSON.stringify(protection)}`);
-			assert(settings.autoApprove === true && settings.automatic === true && settings.free === undefined, `${computer}: runs without asking and isn't Auto, got ${JSON.stringify(settings)}`);
+			assert(settings.autoApprove === true && settings.automatic === true && settings.opensSites === true, `${computer}: works by itself, got ${JSON.stringify(settings)}`);
 			assert(bashSettings.commandRunsWithoutAsking(id, protection), `${computer}: a command runs without asking`);
-			assert(!bashSettings.roomReachesFreely(id, "conversation-a"), `${computer}: a website opens without asking`);
+			assert(bashSettings.roomReachesFreely(id), `${computer}: a public website asks`);
+			bashSettings.writePersistentRoomBashSettings(id, { sites: "ask", protection });
+			assert(!bashSettings.roomReachesFreely(id) && bashSettings.commandRunsWithoutAsking(id, protection), `${computer}: told to ask for websites, it opens one`);
 		}
 		setRoomBoxForTests({ platform: "linux", windows: null });
 		const { id } = newRoom("New room with no sandbox");
@@ -198,7 +200,7 @@ try {
 		assert(!bashSettings.readPersistentRoomBashSettings(id).autoApprove, "and nothing runs without asking there");
 	});
 
-	await row("2 a website the room hasn't used asks first and a no refuses it; Allow for this room opens that site's port with no card next time, and another port of it asks again", async () => {
+	await row("2 in a room that asks for websites, one it hasn't used asks first and a no refuses it; Allow for this room opens that site's port with no card next time, and another port of it asks again", async () => {
 		setRoomBoxForTests({ platform: "darwin", windows: null });
 		const { id } = newRoom("Site room");
 		const says = person("decline");
@@ -220,8 +222,8 @@ try {
 		setRoomBoxForTests({ platform: "darwin", windows: null });
 		const { id } = newRoom("Guarded room", true);
 		const protection = persistentRoomProtection(id);
-		bashSettings.writePersistentRoomBashSettings(id, { autoApprove: true, free: true, protection });
-		const free = () => bashSettings.roomReachesFreely(id, "conversation-a");
+		bashSettings.writePersistentRoomBashSettings(id, { autoApprove: true, protection });
+		const free = () => bashSettings.roomReachesFreely(id);
 		const asksNothing = () => bashSettings.unprotectedRoomOnAuto(id, "conversation-a");
 		assert(protection.state === "on" && free() && !asksNothing(), `the protected room on Auto: ${JSON.stringify({ protection, free: free(), asksNothing: asksNothing() })}`);
 		const nobodyAsked = person("decline");
@@ -250,8 +252,10 @@ try {
 		}
 	});
 
-	await row("5 the confirm before Auto in a protected room says, whole, that anything the room can read or remembers could be sent to a website, also during a scheduled task", () => {
-		assert(FREE_CONFIRM_BODY === FREE_CONFIRM_SENTENCE, `it reads: ${FREE_CONFIRM_BODY}`);
+	await row("5 under the choice for public websites stands that the question can miss some words, and the guide says whole what that means: anything the room can read or remembers could be sent to a website, also during a scheduled task", () => {
+		assert(OPEN_SITES_ON_LINE.endsWith("but it can miss some."), `it reads: ${OPEN_SITES_ON_LINE}`);
+		const guide = fs.readFileSync(new URL("../../../docs/workspace-and-bash.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+		assert(guide.includes(COULD_BE_SENT), "the guide says what it can mean");
 	});
 
 	await macRow("6 live, on a Mac: a command in a new room's sandbox that reaches a website the room hasn't used shows the person a card while it waits, and a no refuses it", async () => {

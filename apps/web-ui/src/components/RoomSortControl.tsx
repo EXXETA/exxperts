@@ -5,14 +5,15 @@ import type { HomeRoomOrder } from "../home-room-order";
 import type { HomeRoomOrderFailedSave } from "../use-home-room-order";
 import { ROOM_ARRANGE_DONE_FAILED, ROOM_ARRANGE_FAILED_AWAY, ROOM_ARRANGE_HINT_POINTER, ROOM_ARRANGE_HINT_TOUCH } from "../home-room-arrange";
 import { isTouchScreen } from "../platform";
-import { SortIcon } from "./icons";
+import { CheckIcon, SortIcon } from "./icons";
+import { said } from "../words";
 
 /** What each order is called, in the control and in its menu. Total over the modes: a new mode does not compile without its name. */
 export const ROOM_ORDER_LABELS: Record<RoomOrderMode, string> = {
-	recent: "Last used",
+	recent: "Last used first",
 	"name-asc": "Name A→Z",
 	"name-desc": "Name Z→A",
-	custom: "Custom",
+	custom: "My own order",
 };
 
 /** The arrange line's hint: every card in arrange mode is described by it (aria-describedby), so a screen reader hears how to move one. */
@@ -22,8 +23,8 @@ export const ROOM_ARRANGE_HINT_ID = "room-arrange-hint";
 export const ROOM_SORT_MIN_ROOMS = 2;
 
 /**
- * The home screen's order, as one quiet line of text at the right of the title:
- * it says which order the rooms are in, and a click offers the others. It
+ * The home screen's order, as one quiet symbol at the right of the title: a
+ * click shows which order the rooms are in and offers the others. It
  * draws what it is given and owns nothing but its menu being open: the order,
  * the save in flight and a failed save's sentence belong to the home screen's
  * controller (home-room-order.ts), which outlives this control. A choice is
@@ -56,7 +57,7 @@ export const ROOM_SORT_MIN_ROOMS = 2;
  * keyboard; on a touch screen, a held drag or the cards' arrows), then Done
  * in Arrange's place, and a failed Done's line under them. Done reads
  * "Saving…" and is off while its write is in flight. What Done keeps, and
- * what Escape and the ways out of Home do, is the home screen's (landing.tsx,
+ * what Escape and the ways out of All rooms do, is the home screen's (landing.tsx,
  * Landing); the line only draws it. The line is drawn whatever the room
  * count: a room gone elsewhere mid-arrange must not take Done with it.
  *
@@ -76,9 +77,9 @@ export const ROOM_SORT_MIN_ROOMS = 2;
  */
 export function roomOrderLine(order: HomeRoomOrder, failedSave: HomeRoomOrderFailedSave | null, readOnly: boolean): { line: string | null; failed: boolean } {
 	const { unreadable, saveBlocked, loadFailed } = order;
-	const wayOut = readOnly ? "" : saveBlocked ? " Remove that folder, then choose an order." : " Choosing an order saves a new one.";
+	const why = unreadable && said(unreadable), wayOut = readOnly ? "" : saveBlocked ? "Remove that folder, then choose an order." : "Choosing an order saves a new one.";
 	const problem: string | null = unreadable
-		? `The saved order could not be used (${unreadable}), so your rooms are shown A to Z.${wayOut}`
+		? `The saved order could not be used (${why}), so your rooms are shown A to Z.${wayOut ? ` ${wayOut}` : ""}`
 		: loadFailed
 			? "The saved order could not be loaded, so your rooms are shown A to Z."
 			: null;
@@ -164,7 +165,7 @@ export function RoomSortControl({ order, saving, failedSave, onChoose, onArrange
 					<button
 						type="button"
 						ref={buttonRef}
-						className="rs-btn rs-btn-icon room-sort-btn"
+						className="rs-btn rs-btn-icon rs-btn-quiet room-sort-btn"
 						aria-haspopup="menu"
 						aria-expanded={open}
 						aria-label="Order of your rooms"
@@ -182,14 +183,13 @@ export function RoomSortControl({ order, saving, failedSave, onChoose, onArrange
 							key={option}
 							type="button"
 							role="menuitemradio"
-							className={`room-sort-option${option === mode ? " is-current" : ""}`}
 							aria-checked={option === mode}
 							disabled={saving}
 							onClick={() => void select(option)}
-						>{ROOM_ORDER_LABELS[option]}</button>
+						><span>{ROOM_ORDER_LABELS[option]}</span>{option === mode && <CheckIcon size={16} />}</button>
 					))}
 					{/* As in the sidebar's menu: with a mouse a door is dragged, so only a touch screen needs it. */}
-					{isTouchScreen() && <button type="button" role="menuitem" className="room-sort-option room-menu-apart" disabled={saving} onClick={() => { setOpen(false); onArrange(); }}>Arrange…</button>}
+					{isTouchScreen() && <button type="button" role="menuitem" className="room-menu-apart" disabled={saving} onClick={() => { setOpen(false); onArrange(); }}>Arrange…</button>}
 					{line && <p className={`room-sort-menu-error${failedLine ? "" : " is-note"}`} role={failedLine ? "alert" : "status"}>{line}</p>}
 				</div>
 			)}

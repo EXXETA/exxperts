@@ -26,7 +26,7 @@
 // routes are answered in the page, and so are the checks of the directory's
 // real addresses. The programs are stand-ins written here; nothing is
 // downloaded.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
@@ -36,10 +36,11 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page, type Route } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { holdClock } from "./settings-look-smoke-parts.js";
-import { clickSidebarGear } from "./smoke-open-app.js";
+import { openAddConnector, openSettingsFromSidebar } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(100);
 /** How long a program that downloads at its first start checks before its row says it is getting ready (GETTING_READY_AFTER_MS in ConnectorsPage.tsx). */
@@ -264,7 +265,7 @@ async function answerInPage(page: Page): Promise<void> {
 			return route.fulfill({ json: slow.answer }).catch(() => undefined);
 		}
 		// The directory's own addresses are on the internet: answered here, as an open one answers.
-		if (["context7", "notion", "github"].includes(name)) return route.fulfill({ json: { ok: true, toolCount: 0, toolNames: [] } });
+		if (["context7", "canva", "github"].includes(name)) return route.fulfill({ json: { ok: true, toolCount: 0, toolNames: [] } });
 		return route.fallback();
 	});
 }
@@ -276,8 +277,7 @@ async function signIn(page: Page): Promise<void> {
 	if (await dismiss.count()) await dismiss.click();
 }
 async function openConnectors(page: Page): Promise<void> {
-	await clickSidebarGear(page);
-	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+	await openSettingsFromSidebar(page);
 	await page.waitForSelector(".settings-overlay", { timeout: 10000 });
 	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 	await page.locator(".connector-list .connector-item").first().waitFor({ timeout: 15000 });
@@ -289,40 +289,34 @@ async function closeSettings(page: Page): Promise<void> {
 const row = (page: Page, name: string) => page.locator(".connector-list .connector-item").filter({ has: page.locator(".connector-item-name-text", { hasText: new RegExp(`^${name}$`) }) });
 /** The pane foot's strip of a connector signing in or getting ready, with its line and its Cancel. */
 const footStrip = (page: Page, name: string) => page.locator(".connector-waiting-foot .connector-waiting").filter({ has: page.locator(".connector-waiting-name", { hasText: new RegExp(`^${name}$`) }) });
-/** How many rooms have a connector on, as a row's line ends with it; no row here is on in more than three. */
-const ROOMS_LINES = [0, 1, 2, 3].map((rooms) => WORDS.roomsInLine(rooms));
-/** What a row shows: its one line under the name (without the rooms it ends with, kept apart), whether it reads as broken, its button, and, while it signs in or gets
+/** What a row shows: its one line under the name, how many rooms have it on (at the end of one that works), whether it reads as broken, its button, and, while it signs in or gets
  * ready, the pane foot's strip for it (its line and its Cancel, which the row then leaves to the foot). */
-const rowRead = async (page: Page, name: string) => row(page, name).evaluate((item, roomsLines) => {
+const rowRead = async (page: Page, name: string) => row(page, name).evaluate((item) => {
 	const shown = item.querySelector(".connector-item-name-text")?.textContent;
 	const strip = [...document.querySelectorAll(".connector-waiting-foot .connector-waiting")].find((one) => one.querySelector(".connector-waiting-name")?.textContent === shown);
 	const button = (item.querySelector(".connector-item-slot .connector-slot-label, .connector-item-slot a") as HTMLElement | null)?.textContent ?? null;
 	const line = item.querySelector(".connector-item-status")?.textContent ?? null;
-	const rooms = roomsLines.find((words) => line?.endsWith(` · ${words}`)) ?? null;
 	return {
-		line: line !== null && rooms !== null ? line.slice(0, -` · ${rooms}`.length) : line,
-		rooms,
+		line,
+		rooms: item.querySelector(".connector-rooms-word")?.textContent ?? null,
 		broken: item.querySelector(".connector-item-state")?.classList.contains("is-broken") ?? false,
 		button: button ?? strip?.querySelector(".connector-slot-label")?.textContent ?? null,
 		footNote: strip?.querySelector(".connector-waiting-line")?.textContent ?? null,
 	};
-}, ROOMS_LINES);
+});
 type RowWant = { status: string; note?: string | null; button?: string | null };
 /** The statuses of a row that went wrong: its line says why in the status's place. */
 const BROKEN_STATUSES: string[] = [WORDS.status.notAnswering, WORDS.status.addressNotFound, WORDS.status.cantConnect, WORDS.status.cantConnectNow, WORDS.status.needsReconnecting, WORDS.status.cantStart, WORDS.status.signInFailed, WORDS.status.cantSignIn];
 /** Whether a row reads as wanted: a status and its note (undefined: any note), and its button. A row that went wrong
- * shows its note in the status's place, a connected one its status then its count, and one signing in or getting
+ * shows its note in the status's place, a connected one ends with the rooms it is on in, and one signing in or getting
  * ready its status, with its note and Cancel in the pane's foot. */
 function rowSays(want: RowWant, now: Awaited<ReturnType<typeof rowRead>>): boolean {
 	if (want.button !== undefined && now.button !== want.button) return false;
-	// The rooms end the line, so a reason keeps no full stop before them.
+	// A status is a word, a reason a sentence: they are compared without the full stop.
 	const stem = (text: string | null) => text?.replace(/\.$/, "") ?? null;
 	if (BROKEN_STATUSES.includes(want.status)) return now.broken && (want.note === undefined || stem(now.line) === stem(want.note ?? want.status));
 	if (now.broken) return false;
-	if (want.status === WORDS.status.connected) {
-		if (want.note === undefined) return now.line === want.status || Boolean(now.line?.startsWith(`${want.status} · `));
-		return now.line === (want.note === null ? want.status : `${want.status} · ${want.note}`);
-	}
+	if (want.status === WORDS.status.connected) return now.rooms !== null;
 	if (want.status === WORDS.status.signingIn || want.status === WORDS.status.gettingReady) return now.line === want.status && (want.note === undefined || now.footNote === want.note);
 	return now.line === want.status && !want.note;
 }
@@ -335,24 +329,6 @@ async function waitForRow(page: Page, name: string, want: RowWant, what: string,
 		}, what, limitMs);
 	} catch (error) {
 		throw new Error(`${(error as Error).message} (the row reads ${JSON.stringify(last)})`);
-	}
-}
-/** The list's notice above its rows: none, or what was just done. */
-const listNotice = (page: Page) => page.locator(".connector-list-section > .connector-notice").allInnerTexts();
-/** Waits for the list's notice to read as wanted. A connector just added gets its notice once its check connected and
- *  the list is read again, a moment after its row says Connected. Adding clears the notice, so until then the list
- *  shows none, and any other notice is wrong at once, even one the wanted notice would replace. */
-async function waitForNotice(page: Page, want: string[], what: string): Promise<void> {
-	let last: string[] = [];
-	try {
-		await waitUntil(async () => {
-			last = await listNotice(page);
-			if (JSON.stringify(last) === JSON.stringify(want)) return true;
-			if (last.some((text) => text.trim() !== "")) throw new Error(`another notice showed before the one wanted: ${what}`);
-			return false;
-		}, what);
-	} catch (error) {
-		throw new Error(`${(error as Error).message} (the notice reads ${JSON.stringify(last)})`);
 	}
 }
 async function backToList(page: Page): Promise<void> {
@@ -386,10 +362,7 @@ try {
 	fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ imports: ["cursor"], mcpServers: { "team-wiki": { displayName: "Team wiki", url: at("/wiki/mcp") } } }));
 	fs.mkdirSync(path.join(tempHome, ".cursor"), { recursive: true });
 	fs.writeFileSync(path.join(tempHome, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { "team-wiki": { url: at("/wiki/mcp") }, "cursor-notes": { command: "never-started-cursor-notes", args: ["--stdio"] } } }));
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
@@ -441,9 +414,9 @@ try {
 		await openConnectors(page);
 
 		// The list: its line, no "⋯", rows that open a page, the rooms each is on in.
-		same((await page.locator(".pane-lead").first().innerText()).trim(), lineText(WORDS.subtitle, false), `the line under the title`);
+		same((await page.locator(".connector-foot-line").innerText()).trim(), lineText(WORDS.subtitle, false), `the line under the card`);
 		same(await page.locator(".connector-list button[aria-haspopup], .connector-list .connector-item-more").count(), 0, `no row has a "⋯" menu`);
-		same((await rowRead(page, "Team wiki")).rooms, WORDS.roomsInLine(2), `Team wiki's line ends on in 2 rooms`);
+		await waitUntil(async () => (await rowRead(page, "Team wiki")).rooms === WORDS.roomsWord(2), `Team wiki's row, once checked, ends with its 2 rooms`);
 		// Only what takes the connection and never answers didn't answer in time, once its 20 s are up. The list is
 		// read again once every check behind it has ended, so the rows that show what it read are looked at after this one.
 		await waitForRow(page, "Silent desk", { status: WORDS.status.notAnswering, note: WORDS.wentWrong.noAnswer.fact, button: WORDS.button.tryAgain }, `an address that never answers didn't answer in time`, 45000);
@@ -536,7 +509,7 @@ try {
 		// The service put right, Check connection finds it, with no change here; gone again, it says so again.
 		TOOLS["/gone/mcp"] = TOOLS["/board/mcp"];
 		await statusRow(page).getByRole("button", { name: WORDS.button.checkConnection, exact: true }).click();
-		await waitUntil(async () => (await statusWords(page)) === WORDS.status.connected, `Check connection checks again: the page says Connected`);
+		await waitUntil(async () => (await statusWords(page)) === `${WORDS.status.connected}, checked just now`, `Check connection checks again: the page says Connected, and that it looked now`);
 		delete TOOLS["/gone/mcp"];
 		await statusRow(page).getByRole("button", { name: WORDS.button.checkConnection, exact: true }).click();
 		await waitUntil(async () => (await statusWords(page)) === lineText(WORDS.wentWrong.addressNotFound, false), `Check connection finds it gone again`);
@@ -601,8 +574,7 @@ try {
 		await page.locator(".confirm-dialog-backdrop").getByRole("button", { name: WORDS.button.remove, exact: true }).click();
 		await page.locator(".connector-list").waitFor();
 		await waitUntil(async () => (await row(page, "Ticket desk").count()) === 0, `Ticket desk is removed`);
-		await page.locator(".pane-head-actions").getByRole("button", { name: WORDS.addConnector, exact: true }).click();
-		await page.getByRole("menuitem", { name: WORDS.addWays.web }).click();
+		await openAddConnector(page, WORDS.addWays.web);
 		const again = page.locator(".connector-custom-form");
 		await again.locator(".connector-form-field", { hasText: WORDS.form.name }).locator("input").fill("Ticket desk");
 		await again.locator(".connector-form-field", { hasText: WORDS.form.address }).locator("input").fill(at("/tickets/mcp"));
@@ -635,19 +607,16 @@ try {
 		await backToList(page);
 		slowChecks.delete("office-files");
 
-		// The Add connector menu, and its three ways.
-		const addButton = page.locator(".pane-head-actions").getByRole("button", { name: WORDS.addConnector, exact: true });
-		await addButton.click();
-		same(await page.locator(".ai-profile-menu [role=menuitem]").allInnerTexts(), [WORDS.appsToAdd, WORDS.addWays.web, WORDS.addWays.program], `the menu's three ways, the directory under the name its list carries`);
-		await page.keyboard.press("Escape");
-		await page.locator(".ai-profile-menu").waitFor({ state: "detached" });
-		assert(await page.locator(".settings-overlay").isVisible(), `Escape closes the menu only`);
-		await addButton.click();
-		await page.getByRole("menuitem", { name: WORDS.appsToAdd }).click();
-		await waitUntil(() => page.locator(".connector-dir-search").evaluate((input) => input === document.activeElement), `From the directory goes to the directory's search`);
+		// The list's last row leads to every app; under them stand the two ways to add what no list has, and the arrow leads back.
+		const moreApps = page.locator(".connector-card > .connector-more-row");
+		await moreApps.click();
+		same(await page.locator(".connector-other-row").allInnerTexts(), [WORDS.addWays.web, WORDS.addWays.program, WORDS.addWays.setup], `the three other ways`);
+		same(await page.locator(".connector-list").count(), 0, `the page of apps stands in the list's place`);
+		await page.locator(".pane-head-back").click();
+		await page.locator(".connector-list").waitFor();
+		assert(await moreApps.evaluate((element) => element === document.activeElement), `back in the list the keys are on what led away`);
 
-		await addButton.click();
-		await page.getByRole("menuitem", { name: WORDS.addWays.web }).click();
+		await openAddConnector(page, WORDS.addWays.web);
 		const webForm = page.locator(".connector-custom-form");
 		const webAdded = { name: "Board files two", id: "board-files-two" };
 		same(await webForm.locator(".pane-head h2").innerText(), WORDS.form.webTitle, `the web form's title`);
@@ -675,16 +644,17 @@ try {
 			await waitForRow(page, webAdded.name, { status: WORDS.status.signInFailed, note: WORDS.wentWrong.busy.fact }, `the sign-in it offered fails`);
 		}
 		assert(rowSays({ status: WORDS.status.checking, note: null, button: null }, whileChecked), `a web connector just added reads Checking… with nothing to press, got ${JSON.stringify(whileChecked)}`);
-		same(await listNotice(page), [], `no notice while it is checked`);
+		same(await page.locator(".connector-list-section > .connector-notice").allInnerTexts(), [], `no notice while it is checked`);
 		releaseWeb();
 		await waitForRow(page, webAdded.name, { status: WORDS.status.connected, note: null, button: null }, `then reads Connected`);
-		await waitForNotice(page, [WORDS.addedCustom(webAdded.name)], `and the notice says it was added`);
+		// It follows the row's word a moment later, once the check has handed its answer over.
+		await page.locator(".connector-list-section > .connector-notice").waitFor({ timeout: 10000 });
+		same(await page.locator(".connector-list-section > .connector-notice").allInnerTexts(), [WORDS.addedCustom(webAdded.name)], `and the notice says it was added`);
 		same(asked.filter((one) => one === `test ${webAdded.id}`).length, 1, `it was checked once`);
 		slowChecks.delete(webAdded.id);
 		signIns.delete(webAdded.id);
 
-		await addButton.click();
-		await page.getByRole("menuitem", { name: WORDS.addWays.program }).click();
+		await openAddConnector(page, WORDS.addWays.program);
 		const programForm = page.locator(".connector-custom-form");
 		same(await programForm.locator(".pane-head h2").innerText(), WORDS.form.programTitle, `the program form's title`);
 		same(await programForm.locator(".connector-form-field > span").allInnerTexts(), [WORDS.form.name, WORDS.form.command, WORDS.form.commandHint, WORDS.form.settings], `the program form asks a name, its command and its settings`);
@@ -694,8 +664,7 @@ try {
 		/** Adds a program by the form, its settings typed one row each, with nothing pressed after Add. */
 		// `held`: the page's clock held from the press on Add, for a row whose getting-ready wait is timed.
 		const addProgram = async (name: string, command: string, settings: Record<string, string> = {}, held = false) => {
-			await addButton.click();
-			await page.getByRole("menuitem", { name: WORDS.addWays.program }).click();
+			await openAddConnector(page, WORDS.addWays.program);
 			const form = page.locator(".connector-custom-form");
 			await form.locator(".connector-form-field", { hasText: WORDS.form.name }).locator("input").fill(name);
 			await form.locator(".connector-form-field", { hasText: WORDS.form.command }).locator("input").fill(command);
@@ -708,7 +677,7 @@ try {
 			await form.getByRole("button", { name: WORDS.form.add, exact: true }).click();
 			await form.waitFor({ state: "detached", timeout: 10000 });
 		};
-		const notice = () => listNotice(page);
+		const notice = () => page.locator(".connector-list-section > .connector-notice").allInnerTexts();
 
 		// A program that works: checked right after Add, its row reads Checking…, then Connected, and the notice follows.
 		const works = { name: "Notes program", id: "notes-program", tools: 2 };
@@ -716,7 +685,8 @@ try {
 		await waitForRow(page, works.name, { status: WORDS.status.checking, note: null, button: null }, `a program just added is checked with no further press`);
 		same(await notice(), [], `no notice while it is checked`);
 		await waitForRow(page, works.name, { status: WORDS.status.connected, note: null, button: null }, `then reads Connected`);
-		await waitForNotice(page, [WORDS.addedCustom(works.name)], `and the notice says it was added`);
+		await page.locator(".connector-list-section > .connector-notice").waitFor({ timeout: 10000 });
+		same(await notice(), [WORDS.addedCustom(works.name)], `and the notice says it was added`);
 		same(asked.filter((one) => one === `test ${works.id}`).length, 1, `it was checked once`);
 
 		// A program started by uvx downloads at its first start: past a few seconds it is getting ready, with Cancel.
@@ -780,15 +750,21 @@ try {
 
 		// From the directory: one that signs in goes to its sign-in page in the same click; one with a key asks for it first; an open one is added and checked.
 		{
-			await page.locator(".connector-dir-row", { hasText: "Notion" }).getByRole("button", { name: WORDS.directoryAdd({ name: "Notion", kind: "oauth" }), exact: true }).click();
-			await waitForRow(page, "Notion", { status: WORDS.status.signingIn, note: WORDS.signingInNote, button: WORDS.button.cancel }, `Add from the directory leaves the new row signing in`);
-			same(asked.filter((one) => one === "POST login notion").length, 1, `one click asked for the sign-in page once`);
-			await footStrip(page, "Notion").getByRole("button", { name: WORDS.button.cancel, exact: true }).click();
-			await waitForRow(page, "Notion", { status: WORDS.status.notConnected }, `Cancel ends it`);
-			await page.locator(".connector-dir-row", { hasText: "GitHub" }).getByRole("button", { name: WORDS.directoryAdd({ name: "GitHub", kind: "token" }), exact: true }).click();
+			const offered = async (name: string) => {
+				const search = page.getByRole("searchbox", { name: "Search connectors" });
+				if ((await search.count()) === 0) await moreApps.click();
+				await search.fill(name);
+				return page.locator(".connector-dir-row", { hasText: name });
+			};
+			await (await offered("Canva")).getByRole("button", { name: WORDS.directoryAdd({ name: "Canva", kind: "oauth" }), exact: true }).click();
+			await waitForRow(page, "Canva", { status: WORDS.status.signingIn, note: WORDS.signingInNote, button: WORDS.button.cancel }, `Add from the directory leaves the new row signing in`);
+			same(asked.filter((one) => one === "POST login canva").length, 1, `one click asked for the sign-in page once`);
+			await footStrip(page, "Canva").getByRole("button", { name: WORDS.button.cancel, exact: true }).click();
+			await waitForRow(page, "Canva", { status: WORDS.status.notConnected }, `Cancel ends it`);
+			await (await offered("GitHub")).getByRole("button", { name: WORDS.directoryAdd({ name: "GitHub", kind: "token" }), exact: true }).click();
 			await page.locator(".connector-dir-token-input").waitFor();
 			assert(!(await statusOf("github")) && !asked.includes("POST login github"), `a directory entry that needs a key asks for it before it is added`);
-			await page.locator(".connector-dir-row", { hasText: "Context7" }).getByRole("button", { name: WORDS.directoryAdd({ name: "Context7", kind: "open" }), exact: true }).click();
+			await (await offered("Context7")).getByRole("button", { name: WORDS.directoryAdd({ name: "Context7", kind: "open" }), exact: true }).click();
 			await row(page, "Context7").waitFor();
 			await waitUntil(async () => asked.includes("test context7"), `an open directory entry is checked once added`);
 			assert(!asked.includes("POST login context7"), `an open one opens no sign-in`);
@@ -807,11 +783,11 @@ try {
 		for (const [what, selector] of [["way back", ".connector-page-back"], ["name", ".connector-page-head h2"]]) assert(await wordsInView(page, selector), `a page opened from a scrolled list shows its ${what}`);
 		same(await page.locator(".connector-page-back").getAttribute("aria-label"), WORDS.details.backName, `the page's way back`);
 		same(await page.locator(".connector-page .connector-facts .settings-row-label").allInnerTexts(), [WORDS.details.status, WORDS.details.address, WORDS.details.key, WORDS.details.signIn, WORDS.details.usedIn], `a web connector's facts: one added here with no key takes a first one, and one with no sign-in stored offers it`);
-		same(await statusWords(page), WORDS.status.connected, `its connection's state, in its first row`);
+		same((await statusWords(page)).split(",")[0], WORDS.status.connected, `its connection's state, in its first row`);
 		same(await fact(page, "Rooms").locator("a").allInnerTexts(), ["Board papers", "Monthly reporting"], `the rooms it is on in, each a link`);
 		await waitUntil(async () => (await page.locator(".connector-tools-kicker").count()) === 2, `its tools show`);
 		same(await page.locator(".connector-tools-kicker").allInnerTexts(), ["Read-only tools", "Tools that may change things"], `the two groups`);
-		same(await page.locator(".connector-tools-line").innerText(), "Your choices count in every room where this connector is on, also when you're away. A room on Auto with protection off never asks.", `the line above the tools`);
+		same(await page.locator(".pane-foot").innerText(), "Your choices count in every room where this connector is on, also when you're away. A room that works without asking, with protection off, never asks.", `the line above the tools`);
 		const group = (index: number) => page.locator(".connector-tools").nth(index).locator(".settings-row-label").allInnerTexts();
 		same(await group(0), ["Search pages", "Get page"], `read-only: marked read-only and not destructive`);
 		same(await group(1), ["Create page", "Wipe space"], `the rest, an unmarked tool and a destructive one included, may change things`);
@@ -950,7 +926,7 @@ try {
 		await openPage(page, "Notes desk");
 		await statusRow(page).getByRole("button", { name: WORDS.button.checkConnection, exact: true }).click();
 		await toolsShown(page);
-		same(await page.locator(".connector-tools-line").innerText(), WORDS.tools.applies, "choices: the line above the tools");
+		same(await page.locator(".pane-foot").innerText(), WORDS.tools.applies, "choices: the line under the tools");
 		const groupTools = (index: number) => page.locator(".connector-page .connector-tools").nth(index).locator(".connector-tool").evaluateAll((lines) => lines.map((line) => (line as HTMLElement).dataset.tool));
 		same(JSON.stringify(await groupTools(0)), JSON.stringify(["read_note", "get_notes"]), "choices: a resource is listed with the read-only tools, by the name a room calls it");
 		same(JSON.stringify(await groupTools(1)), JSON.stringify(["write_note", "purge_notes", "old_export"]), "choices: the rest, the one switched off by hand included");
@@ -1099,7 +1075,7 @@ try {
 		const resetButton = unreadableLine.getByRole("button", { name: WORDS.tools.reset, exact: true });
 		same(await unreadableLine.locator("p").innerText(), WORDS.tools.unreadable["cannot-read"], "choices: unreadable, the page says so");
 		same(await resetButton.count(), 1, "choices: unreadable, Reset choices is offered beside it");
-		same(await page.locator(".connector-tools-line").count(), 0, "choices: unreadable, no line says a room on Auto with protection off doesn't ask, as every tool asks");
+		same(await page.locator(".pane-foot").count(), 0, "choices: unreadable, no line says a room on Auto with protection off doesn't ask, as every tool asks");
 		for (const name of ["read_note", "get_notes", "write_note", "purge_notes"]) same(JSON.stringify(await drawn(page, name)), JSON.stringify({ mark: null, words: CHOICE.ask, control: 0 }), `choices: unreadable, ${name} reads Ask first with no control`);
 		same(JSON.stringify(await drawn(page, "old_export")), JSON.stringify({ mark: null, words: CHOICE.blocked, control: 0 }), "choices: unreadable, the one switched off by hand still reads Blocked");
 		same(fs.readFileSync(choicesFile, "utf-8"), "{ not json", "choices: unreadable, nothing is written over the file");
@@ -1151,7 +1127,7 @@ try {
 		assert(!fs.existsSync(choicesFile) && setAside().length === 1 && fs.readFileSync(path.join(agentDir, setAside()[0]), "utf-8") === "{ not json", `choices: the reset keeps the old file beside it, got ${JSON.stringify(setAside())}`);
 		same(JSON.stringify(await drawn(page, "write_note")), JSON.stringify({ mark: null, words: CHOICE.ask, control: 1 }), "choices: after the reset each tool is back to its default, with its control");
 		same(await page.locator(".connector-page-error").count(), 0, "choices: after the reset the removal's line goes");
-		same(await page.locator(".connector-tools-line").innerText(), WORDS.tools.applies, "choices: after the reset the line above the tools is back");
+		same(await page.locator(".pane-foot").innerText(), WORDS.tools.applies, "choices: after the reset the line under the tools is back");
 		await pickIn(page, "write_note", CHOICE.blocked);
 		await waitUntil(async () => (await choicesNow()) === JSON.stringify({ write_note: "blocked" }), "choices: after the reset a choice saves");
 		await context.close();

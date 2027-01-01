@@ -1,0 +1,499 @@
+{
+	"lock-version": "1.0",
+	"created-by": "uv",
+	"requires-python": ">=3.14",
+	"packages": [
+		{
+			"name": "cffi",
+			"version": "2.1.1",
+			"marker": "platform_python_implementation != 'PyPy'",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/e9/02/4e7d553a7ac4b4238b38b3c1b80d486e9d4436f8d2acbf87a0997fe3f402/cffi-2.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					"upload-time": "2026-08-03 21:20:25+00:00",
+					"size": 221525,
+					"hashes": {
+						"sha256": "b0431303acaea1089ad4b3e9ce4e6518193def1118d4073ca848635ee4ea2e96"
+					}
+				}
+			]
+		},
+		{
+			"name": "charset-normalizer",
+			"version": "3.5.3",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/aa/a8/0fed9cde3b8197c99b0981bc53ee7f84cc38a3805a4c5f1c1003cda50588/charset_normalizer-3.5.3-cp314-cp314-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+					"upload-time": "2026-11-23 02:44:48+00:00",
+					"size": 257076,
+					"hashes": {
+						"sha256": "ee9de080e8d6221bbe4ba2667367b1cee0f47a53f60ffc5e431b698cd2f2b214"
+					}
+				},
+				{
+					"url": "https://files.pythonhosted.org/packages/5f/02/b01868added37f27a6b0fd29e7fa19d0ae52b3fdbfc6fde6b9c98ef377ec/charset_normalizer-3.5.3-cp37-abi3-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+					"upload-time": "2026-11-23 02:46:10+00:00",
+					"size": 234407,
+					"hashes": {
+						"sha256": "26c6ad87bb79628954b52f8f7b9e18ab5cd9667546712ded9689fb7677e630d6"
+					}
+				},
+				{
+					"url": "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl",
+					"upload-time": "2026-11-23 02:46:50+00:00",
+					"size": 68878,
+					"hashes": {
+						"sha256": "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132"
+					}
+				}
+			]
+		},
+		{
+			"name": "contourpy",
+			"version": "1.4.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/cf/8c/9677dad226e5aaac5b823d5b09d881ebc32ff1648af417597649841e516c/contourpy-1.4.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-09-11 19:03:44+00:00",
+					"size": 384850,
+					"hashes": {
+						"sha256": "e439ab450c93455feb0218532ded3e946ec7a9b5f459069f122cfa44b89229f6"
+					}
+				}
+			]
+		},
+		{
+			"name": "cryptography",
+			"version": "50.0.2",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/21/69/64cef1f702bf6657e0cc186ed1a2891d50d29fb41586b254e1c07adea261/cryptography-50.0.2-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					"upload-time": "2026-09-30 14:43:49+00:00",
+					"size": 4719841,
+					"hashes": {
+						"sha256": "630ebfea3bf689d075f82316324ff7433dc447fe6bc1bfc76524b74b4a9567d2"
+					}
+				},
+				{
+					"url": "https://files.pythonhosted.org/packages/1a/f1/b474e930c4d910328780e3940da76f5aa5cbc48ce1fc14e44d239d9ea9db/cryptography-50.0.2-cp311-abi3-manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-09-30 14:43:55+00:00",
+					"size": 4753050,
+					"hashes": {
+						"sha256": "4061c0079120205fb760c58acab6443e217307dcf05e3702cf970e0689972856"
+					}
+				},
+				{
+					"url": "https://files.pythonhosted.org/packages/bf/f1/1c1f6874e8550cfddd4b688ceb38cefb6ed15ceed224d56f133f3d88c214/cryptography-50.0.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					"upload-time": "2026-09-30 15:29:26+00:00",
+					"size": 4749145,
+					"hashes": {
+						"sha256": "ee247f5c245c9a2fe7c8e2214e295918838e44e00a45a6718451e4004219e767"
+					}
+				},
+				{
+					"url": "https://files.pythonhosted.org/packages/4f/87/ef344a9e616871f2519c22d6afcda79ddd5d35e9592d95eb6e677608d055/cryptography-50.0.2-cp39-abi3-manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-09-30 15:29:32+00:00",
+					"size": 4781387,
+					"hashes": {
+						"sha256": "f21e8a22c8605750c7af886bab299a363721264061b4ac0a30efb73cfd58efc5"
+					}
+				}
+			]
+		},
+		{
+			"name": "cycler",
+			"version": "0.12.1",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/e7/05/c19819d5e3d95294a6f5947fb9b9629efb316b96de511b418c53d245aae6/cycler-0.12.1-py3-none-any.whl",
+					"upload-time": "2023-10-07 05:32:16+00:00",
+					"size": 8321,
+					"hashes": {
+						"sha256": "85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30"
+					}
+				}
+			]
+		},
+		{
+			"name": "defusedxml",
+			"version": "0.7.1",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl",
+					"upload-time": "2021-03-08 10:59:24+00:00",
+					"size": 25604,
+					"hashes": {
+						"sha256": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61"
+					}
+				}
+			]
+		},
+		{
+			"name": "et-xmlfile",
+			"version": "2.0.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+					"upload-time": "2024-10-25 17:25:39+00:00",
+					"size": 18059,
+					"hashes": {
+						"sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
+					}
+				}
+			]
+		},
+		{
+			"name": "fonttools",
+			"version": "4.69.1",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/1b/d2/c1833090bc2598fd907bd30ead74d40460542232e4962a416590880262ca/fonttools-4.69.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					"upload-time": "2026-11-25 17:03:13+00:00",
+					"size": 6634523,
+					"hashes": {
+						"sha256": "b8049f31d648732458a4b1c7b2e68b5ce90c7f033961990bf3dbfecfe688343c"
+					}
+				},
+				{
+					"url": "https://files.pythonhosted.org/packages/43/ef/3575cacafe63d7d78b639e815bb3637cd0a66c6365efc5aed636a92cdb12/fonttools-4.69.1-py3-none-any.whl",
+					"upload-time": "2026-11-25 17:04:19+00:00",
+					"size": 1301769,
+					"hashes": {
+						"sha256": "20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835"
+					}
+				}
+			]
+		},
+		{
+			"name": "kiwisolver",
+			"version": "1.5.1",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/a1/13/08188f0cafa3a800403e4ff62b9aad4e7a17f9c4c7e080dc8f18c64794cf/kiwisolver-1.5.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					"upload-time": "2026-08-28 10:26:26+00:00",
+					"size": 1475867,
+					"hashes": {
+						"sha256": "18a0cfb124546a4c2e6087c5f3029c7f44b37c85b142e0ced71f73a7599ac208"
+					}
+				}
+			]
+		},
+		{
+			"name": "lxml",
+			"version": "6.2.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/45/55/4e52834b019ea3f95af571e0ff53e5b53ef5a6117a36b2215041e9101865/lxml-6.2.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					"upload-time": "2026-11-27 15:05:21+00:00",
+					"size": 5109446,
+					"hashes": {
+						"sha256": "165788e049657ee99d7816194dadb270e63b1bdcf5754ee28d3435ecf0083c80"
+					}
+				},
+				{
+					"url": "https://files.pythonhosted.org/packages/11/b1/9f3f2498a72da12cd0f91f795e48d520ca7b73f96add53e38e94edc89394/lxml-6.2.0-cp314-cp314-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-11-27 15:05:27+00:00",
+					"size": 5273531,
+					"hashes": {
+						"sha256": "17ffb9bbb278dee3804723ef4e65ab44d25ef9d357dc006218a8f015eb9b07a8"
+					}
+				}
+			]
+		},
+		{
+			"name": "matplotlib",
+			"version": "3.11.2",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/29/5e/52f56f93d5b20815ee0ae352f7a38eff25580edb180b4fa7df87cfeba68f/matplotlib-3.11.2-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-09-11 19:04:09+00:00",
+					"size": 10954597,
+					"hashes": {
+						"sha256": "8c8255de28f986d935a64c9ca71c0ec2d2f41d355691f5ea684725dc91413f71"
+					}
+				}
+			]
+		},
+		{
+			"name": "numpy",
+			"version": "2.5.5",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/a4/1f/fcdce1061fba2bfb2e9bfda01fbd8132d5f7522a4f7c8e2b2f629d54ee38/numpy-2.5.5-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-11-15 21:31:08+00:00",
+					"size": 15718051,
+					"hashes": {
+						"sha256": "c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe"
+					}
+				}
+			]
+		},
+		{
+			"name": "openpyxl",
+			"version": "3.1.5",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+					"upload-time": "2024-06-28 14:03:41+00:00",
+					"size": 250910,
+					"hashes": {
+						"sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
+					}
+				}
+			]
+		},
+		{
+			"name": "packaging",
+			"version": "26.4",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+					"upload-time": "2026-11-23 21:44:09+00:00",
+					"size": 140049,
+					"hashes": {
+						"sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+					}
+				}
+			]
+		},
+		{
+			"name": "pandas",
+			"version": "3.1.1",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/23/c3/dcf098d687f1f31c97b9c3869809fa2cdb6598039299167f6dfe0cf0c3a5/pandas-3.1.1-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-11-04 15:06:43+00:00",
+					"size": 12029794,
+					"hashes": {
+						"sha256": "326459d8a9be11b5f48c7fc1d63e38ba7cfeaebe5d41bd19e4c5f4f11dc9ac91"
+					}
+				}
+			]
+		},
+		{
+			"name": "pdfminer-six",
+			"version": "20260107",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/20/8b/28c4eaec9d6b036a52cb44720408f26b1a143ca9bce76cc19e8f5de00ab4/pdfminer_six-20260107-py3-none-any.whl",
+					"upload-time": "2026-01-07 13:29:10+00:00",
+					"size": 6592252,
+					"hashes": {
+						"sha256": "366585ba97e80dffa8f00cebe303d2f381884d8637af4ce422f1df3ef38111a9"
+					}
+				}
+			]
+		},
+		{
+			"name": "pdfplumber",
+			"version": "0.11.11",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/25/27/0b40cb094fe566445fef76ff5c458b63031baf17c246b40b116d472ce2ac/pdfplumber-0.11.11-py3-none-any.whl",
+					"upload-time": "2026-11-21 02:21:59+00:00",
+					"size": 60456,
+					"hashes": {
+						"sha256": "81fd7c493ac69a0645a68da49320e4e2cace05d99824439accc7b5b3d955f3bc"
+					}
+				}
+			]
+		},
+		{
+			"name": "pillow",
+			"version": "13.0.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/1d/f2/1371707ce438ba9a43f9d24089828494ec6f9396e28cd7903aa704dd6306/pillow-13.0.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+					"upload-time": "2026-10-16 22:16:39+00:00",
+					"size": 7142574,
+					"hashes": {
+						"sha256": "e91c2b1cbeae768c98752e67e717e283d68dae45717b41f2d91eaee648e37b7d"
+					}
+				}
+			]
+		},
+		{
+			"name": "pycparser",
+			"version": "3.12",
+			"marker": "implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+					"upload-time": "2026-10-22 13:40:02+00:00",
+					"size": 62600,
+					"hashes": {
+						"sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+					}
+				}
+			]
+		},
+		{
+			"name": "pyparsing",
+			"version": "3.3.3",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl",
+					"upload-time": "2026-09-20 20:59:04+00:00",
+					"size": 126420,
+					"hashes": {
+						"sha256": "ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4"
+					}
+				}
+			]
+		},
+		{
+			"name": "pypdf",
+			"version": "7.2.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/9d/b5/36b52010264f40f35fcd469f62586c0d88753c16682f2e156c42347f884b/pypdf-7.2.0-py3-none-any.whl",
+					"upload-time": "2026-11-26 15:38:52+00:00",
+					"size": 428449,
+					"hashes": {
+						"sha256": "5edb9b033dd55cecead9303370e6854c1a3b979669bde1c46024cde0228405b1"
+					}
+				}
+			]
+		},
+		{
+			"name": "pypdfium2",
+			"version": "5.15.2",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/c8/e5/2e668bc1bc6fe22f9006694b5571a2dd2c9b874d6a21d16ee839c8f7f6ea/pypdfium2-5.15.2-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+					"upload-time": "2026-11-09 15:32:50+00:00",
+					"size": 4020833,
+					"hashes": {
+						"sha256": "dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37"
+					}
+				}
+			]
+		},
+		{
+			"name": "python-dateutil",
+			"version": "4.0.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl",
+					"upload-time": "2026-11-01 07:02:40+00:00",
+					"size": 92853,
+					"hashes": {
+						"sha256": "a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c"
+					}
+				}
+			]
+		},
+		{
+			"name": "python-docx",
+			"version": "1.2.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl",
+					"upload-time": "2025-06-16 20:46:22+00:00",
+					"size": 252987,
+					"hashes": {
+						"sha256": "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7"
+					}
+				}
+			]
+		},
+		{
+			"name": "python-pptx",
+			"version": "1.0.2",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl",
+					"upload-time": "2024-08-07 17:33:28+00:00",
+					"size": 472788,
+					"hashes": {
+						"sha256": "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba"
+					}
+				}
+			]
+		},
+		{
+			"name": "reportlab",
+			"version": "5.1.2",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/27/bb/603afbaa72589bd9519bef5d631c099407a6853465814e6a22b77a7b12d3/reportlab-5.1.2-py3-none-any.whl",
+					"upload-time": "2026-11-25 16:07:57+00:00",
+					"size": 2017267,
+					"hashes": {
+						"sha256": "8ec602de18aff4db94f3b5846f877e66edbcb42969c4100b2ae5dd69a7f3e84e"
+					}
+				}
+			]
+		},
+		{
+			"name": "seaborn",
+			"version": "0.13.2",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/83/11/00d3c3dfc25ad54e731d91449895a79e4bf2384dc3ac01809010ba88f6d5/seaborn-0.13.2-py3-none-any.whl",
+					"upload-time": "2024-01-25 13:21:49+00:00",
+					"size": 294914,
+					"hashes": {
+						"sha256": "636f8336facf092165e27924f223d3c62ca560b1f2bb5dff7ab7fad265361987"
+					}
+				}
+			]
+		},
+		{
+			"name": "typing-extensions",
+			"version": "4.16.0",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+					"upload-time": "2026-07-02 08:40:04+00:00",
+					"size": 45571,
+					"hashes": {
+						"sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+					}
+				}
+			]
+		},
+		{
+			"name": "tzdata",
+			"version": "2026.6",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl",
+					"upload-time": "2026-10-28 09:57:07+00:00",
+					"size": 348210,
+					"hashes": {
+						"sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec"
+					}
+				}
+			]
+		},
+		{
+			"name": "xlrd",
+			"version": "2.0.2",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/1a/62/c8d562e7766786ba6587d09c5a8ba9f718ed3fa8af7f4553e8f91c36f302/xlrd-2.0.2-py2.py3-none-any.whl",
+					"upload-time": "2025-06-14 08:46:37+00:00",
+					"size": 96555,
+					"hashes": {
+						"sha256": "ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9"
+					}
+				}
+			]
+		},
+		{
+			"name": "xlsxwriter",
+			"version": "3.3.4",
+			"wheels": [
+				{
+					"url": "https://files.pythonhosted.org/packages/a4/f4/42d98147a0e3e2ae905a1c51bd6fcac1e551e4223b35fbf5d9769f59ffb6/xlsxwriter-3.3.4-py3-none-any.whl",
+					"upload-time": "2026-11-22 12:41:18+00:00",
+					"size": 192178,
+					"hashes": {
+						"sha256": "da62fecb24fdd0f003c874c86109b9e1245ae89533052745ab85a085eb2b04d7"
+					}
+				}
+			]
+		}
+	]
+}

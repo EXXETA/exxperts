@@ -39,16 +39,22 @@ import {
 	formatThrownValue,
 } from "../utils/diagnostics.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
+import { chatGPTDirectToken, isPlainToken } from "../utils/chatgpt-direct-key.js";
+import { tellChatGPTUseOfEvent, tellChatGPTUseOfHeaders } from "../utils/chatgpt-plan-use.js";
 import { headersToRecord } from "../utils/headers.js";
 import { endOpenCalls } from "../utils/streamed-arguments.js";
 import { convertResponsesMessages, convertResponsesTools, processResponsesStream } from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
-import { providerErrorFields } from "../utils/provider-error-fields.js";
+import { endedInSilence, providerErrorFields } from "../utils/provider-error-fields.js";
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
+const CHATGPT_DIRECT_URL = "https://api.openai.com/v1/responses";
+/** What a turn answered through it is filed under. Keep in step with STATUSES_ASKED_BY_PROVIDER in agent-session.ts. */
+const CHATGPT_DIRECT_API = "openai-chatgpt-responses";
+const ROOM_TOOLS = "room";
 const DEFAULT_CODEX_BASE_URL = "https://chatgpt.com/backend-api";
 const JWT_CLAIM_PATH = "https://api.openai.com/auth" as const;
 const MAX_RETRIES = 3;
@@ -103,7 +109,7 @@ interface RequestBody {
 
 function isRetryableError(status: number, errorText: string): boolean {
 	// A spent plan stays spent until it resets: asking again only delays the answer.
-	if (/usage_limit_reached|usage_not_included/i.test(errorText)) return false;
+	if (/usage_limit_reached|usage_not_included|subscription_sharing_usage_limit_exceeded/i.test(errorText)) return false;
 	if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
 		return true;
 	}
@@ -146,12 +152,13 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 	options?: OpenAICodexResponsesOptions,
 ): AssistantMessageEventStream => {
 	const stream = new AssistantMessageEventStream();
+	const direct = chatGPTDirectToken(options?.apiKey ?? "") !== undefined;
 
 	(async () => {
 		const output: AssistantMessage = {
 			role: "assistant",
 			content: [],
-			api: "openai-codex-responses" as Api,
+			api: (direct ? CHATGPT_DIRECT_API : "openai-codex-responses") as Api,
 			provider: model.provider,
 			model: model.id,
 			usage: {
@@ -172,14 +179,20 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 				throw new Error(`No API key for provider: ${model.provider}`);
 			}
 
-			const accountId = extractAccountId(apiKey);
-			let body = buildRequestBody(model, context, options);
+			const directToken = chatGPTDirectToken(apiKey);
+			if (directToken !== undefined && !isPlainToken(directToken)) throw new Error("The saved ChatGPT sign-in can't be read. Sign in again.");
+			const accountId = directToken === undefined ? extractAccountId(apiKey) : "";
+			// What one of the two sign-ins sealed the other can't open, so each sends the other's turns as words.
+			let body = buildRequestBody(direct ? ({ ...model, api: CHATGPT_DIRECT_API } as unknown as typeof model) : model, context, options);
 			const nextBody = await options?.onPayload?.(body, model);
 			if (nextBody !== undefined) {
 				body = nextBody as RequestBody;
 			}
+			if (directToken !== undefined) body = directRequestBody(body);
 			const websocketRequestId = options?.sessionId || createCodexRequestId();
-			const sseHeaders = buildSSEHeaders(model.headers, options?.headers, accountId, apiKey, options?.sessionId);
+			const sseHeaders = directToken === undefined
+				? buildSSEHeaders(model.headers, options?.headers, accountId, apiKey, options?.sessionId)
+				: directHeaders(model.headers, options?.headers, directToken, options?.sessionId);
 			const websocketHeaders = buildWebSocketHeaders(
 				model.headers,
 				options?.headers,
@@ -188,7 +201,7 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 				websocketRequestId,
 			);
 			const bodyJson = JSON.stringify(body);
-			const transport = options?.transport || "auto";
+			const transport = directToken === undefined ? options?.transport || "auto" : "sse";
 			const websocketDisabledForSession = transport !== "sse" && isWebSocketSseFallbackActive(options?.sessionId);
 			if (websocketDisabledForSession) {
 				recordWebSocketSseFallback(options?.sessionId);
@@ -255,12 +268,15 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 				}
 
 				try {
-					response = await fetch(resolveCodexUrl(model.baseUrl), {
+					response = await fetch(directToken === undefined ? resolveCodexUrl(model.baseUrl) : CHATGPT_DIRECT_URL, {
 						method: "POST",
 						headers: sseHeaders,
 						body: bodyJson,
 						signal: options?.signal,
+						// A person's token goes to OpenAI and nowhere it might point to.
+						...(directToken === undefined ? {} : { redirect: "error" as const }),
 					});
+					tellChatGPTUseOfHeaders(response.headers);
 					await options?.onResponse?.(
 						{ status: response.status, headers: headersToRecord(response.headers) },
 						model,
@@ -294,7 +310,7 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 					}
 					lastError = error instanceof Error ? error : new Error(String(error));
 					// Network errors are retryable
-					if (attempt < MAX_RETRIES && !refusedForGood && !lastError.message.includes("usage limit") && !codexModelNotOnAccount(lastError.message)) {
+					if (attempt < MAX_RETRIES && !refusedForGood && !endedInSilence(error) && !lastError.message.includes("usage limit") && !codexModelNotOnAccount(lastError.message)) {
 						const delayMs = BASE_DELAY_MS * 2 ** attempt;
 						await sleep(delayMs, options?.signal);
 						continue;
@@ -412,6 +428,39 @@ function buildRequestBody(
 	return body;
 }
 
+/** A plan's call as OpenAI's public API takes it: the room's tools in a named group, and none of the fields it refuses. */
+function directRequestBody(body: RequestBody): RequestBody {
+	const { temperature: _temperature, previous_response_id: _previous, ...kept } = body;
+	const tools = (body.tools ?? []) as OpenAITool[];
+	const own = tools.filter((tool) => tool.type === "function");
+	return {
+		...kept,
+		...(body.input ? { input: body.input.map((item) => ((item as { type?: string }).type === "function_call" ? { ...item, namespace: ROOM_TOOLS } : item)) as ResponseInput } : {}),
+		...(tools.length > 0
+			? { tools: [...tools.filter((tool) => tool.type !== "function"), ...(own.length > 0 ? [{ type: "namespace", name: ROOM_TOOLS, description: "Everything this assistant can do.", tools: own } as unknown as OpenAITool] : [])] }
+			: {}),
+	};
+}
+
+function directHeaders(modelHeaders: Record<string, string> | undefined, extra: Record<string, string> | undefined, token: string, sessionId?: string): Headers {
+	const headers = new Headers({ ...modelHeaders, ...extra });
+	setChatHeaders(headers, sessionId);
+	headers.set("Authorization", `Bearer ${token}`);
+	headers.set("accept", "text/event-stream");
+	headers.set("content-type", "application/json");
+	return headers;
+}
+
+/**
+ * Which chat a call belongs to. A plan's calls find their way back to the
+ * machine that holds the chat's cache by these headers, not by the body's
+ * prompt_cache_key: without them only the start that every chat shares is read.
+ */
+function setChatHeaders(headers: Headers, sessionId: string | undefined): void {
+	if (!sessionId) return;
+	for (const name of ["session-id", "thread-id", "x-client-request-id"]) headers.set(name, sessionId);
+}
+
 function getServiceTierCostMultiplier(
 	model: Pick<Model<"openai-codex-responses">, "id">,
 	serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
@@ -516,6 +565,7 @@ async function* mapCodexEvents(events: AsyncIterable<Record<string, unknown>>): 
 	for await (const event of events) {
 		const type = typeof event.type === "string" ? event.type : undefined;
 		if (!type) continue;
+		tellChatGPTUseOfEvent(event);
 
 		if (type === "error") {
 			const code = (event as { code?: string }).code || "";
@@ -1245,7 +1295,7 @@ async function parseErrorResponse(response: Response): Promise<{ message: string
 
 	try {
 		const parsed = JSON.parse(raw) as {
-			error?: { code?: string; type?: string; message?: string; plan_type?: string; resets_at?: number };
+			error?: { code?: string; type?: string; message?: string; param?: string | null; plan_type?: string; resets_at?: number };
 			detail?: unknown;
 		};
 		const err = parsed?.error;
@@ -1262,6 +1312,8 @@ async function parseErrorResponse(response: Response): Promise<{ message: string
 				const when = mins !== undefined ? ` Try again in ~${mins} min.` : "";
 				friendlyMessage = `You have hit your ChatGPT usage limit${plan}.${when}`.trim();
 			}
+			// Said as Codex's backend says it, so that every screen reads it as a model this account can't use.
+			if (code === "subscription_sharing_unsupported_capability" && err.param === "model") friendlyMessage = "The model is not supported when using Codex with a ChatGPT account.";
 			message = err.message || friendlyMessage || message;
 			return { message, friendlyMessage, error: err };
 		}
@@ -1324,10 +1376,8 @@ function buildSSEHeaders(
 	headers.set("accept", "text/event-stream");
 	headers.set("content-type", "application/json");
 
-	if (sessionId) {
-		headers.set("session_id", sessionId);
-		headers.set("x-client-request-id", sessionId);
-	}
+	if (sessionId) headers.set("session_id", sessionId);
+	setChatHeaders(headers, sessionId);
 
 	return headers;
 }
@@ -1345,7 +1395,7 @@ function buildWebSocketHeaders(
 	headers.delete("OpenAI-Beta");
 	headers.delete("openai-beta");
 	headers.set("OpenAI-Beta", OPENAI_BETA_RESPONSES_WEBSOCKETS);
-	headers.set("x-client-request-id", requestId);
 	headers.set("session_id", requestId);
+	setChatHeaders(headers, requestId);
 	return headers;
 }

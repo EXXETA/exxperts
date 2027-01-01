@@ -1,0 +1,151 @@
+/* THE FIRST RUN (first-run.tsx), under Welcome to exxperts: which AI, then the first job. */
+/* Nothing in the sidebar leads anywhere before there is an AI and a room, so the page has the window to itself. */
+.landing-shell:has(> .landing.is-first .first-run) { grid-template-columns: minmax(0, 1fr); }
+.landing-shell:has(> .landing.is-first .first-run) > :is(.sidebar, .kept-place),
+html[data-shows-first-run] .sidebar-toggle-floating { display: none; }
+.landing.is-first:has(.first-run) { padding-left: 24px; padding-right: 24px; }
+/* The light behind the doors reaches past a narrow window, and the page scrolled sideways to it. */
+.landing.is-first { overflow-x: hidden; }
+.landing.is-first .landing-hero:has(> .first-run) { grid-template-columns: minmax(0, 1fr); margin-top: 8vh; }
+/* The doors stand over the heading, which leaves them their room. The light of the middle one falls on the page. */
+.landing.is-first .landing-hero:has(> .first-run) { position: relative; padding-top: 132px; }
+.first-run-doors { position: absolute; isolation: isolate; top: 0; left: 50%; display: flex; align-items: flex-end; gap: 14px; translate: -50% 0; }
+.first-run-doors::before { content: ""; position: absolute; z-index: -1; inset: -56px -90px -40px; background: radial-gradient(closest-side, oklch(.82 .15 75 / .16), transparent); transition: opacity var(--move-large) var(--move-ease); opacity: .55; }
+.first-run-doors.is-open::before { background: radial-gradient(closest-side, oklch(.82 .15 75 / .34), transparent); opacity: 1; }
+.first-run-doors::after { content: ""; position: absolute; inset: auto -48px -1px; height: 1px; background: linear-gradient(90deg, transparent, var(--exx-border-card) 18% 82%, transparent); }
+.landing.is-first .landing-hero-head:has(+ .first-run) h1 { margin-bottom: 0; font-weight: 700; }
+.landing.is-first .landing-hero-head:has(+ .first-run) { margin-bottom: 0; }
+.first-run { width: min(660px, 100%); }
+.first-run[data-step="connect"] { width: min(460px, 100%); }
+.landing.is-first .first-run-line { margin: 12px auto 0; color: var(--exx-text); font-size: var(--size-body); line-height: 22px; text-wrap: balance; }
+.landing.is-first .first-run-ask { margin: 8px 0 24px; color: var(--exx-text); font-size: var(--size-window); line-height: 24px; }
+
+/* One card for each way in. The one to start with has the colour of doing. */
+.first-run-ways { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; text-align: left; }
+.first-run-line + .first-run-do > .first-run-ways { margin-top: 28px; }
+.first-run-ways.is-asking { visibility: hidden; }
+.first-run-way { display: flex; align-items: center; gap: 16px; box-sizing: border-box; width: 100%; min-height: 60px; margin: 0; padding: 10px 14px 10px 18px; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); color: var(--exx-text); font: inherit; text-align: left; transition: background var(--move-small); }
+.first-run-ways > .claude-code-setup { border-radius: 12px; }
+button.first-run-way { cursor: pointer; }
+button.first-run-way.is-lead { border-color: transparent; background: var(--exx-action-primary-bg); color: var(--exx-action-primary-fg); }
+/* A finger leaves its hover behind on the row it pressed. */
+@media (hover: hover) {
+	button.first-run-way:hover:not(:disabled) { background: var(--exx-surface-hover); }
+	button.first-run-way.is-lead:hover:not(:disabled) { background: var(--exx-action-primary-hover-bg); }
+}
+button.first-run-way:disabled { cursor: default; }
+/* While one is being connected the others step back. */
+.first-run-ways:has(> .is-open) > :is(button, form) { opacity: .45; }
+.first-run-way > svg { flex: none; }
+.first-run-way > svg:last-child { margin-left: auto; color: var(--exx-text-muted); }
+.first-run-way.is-lead > svg:last-child { color: inherit; }
+button.first-run-way > svg:last-child:not(.ui-spinner) { transform: rotate(-90deg); }
+.first-run-way > .rs-btn { flex: none; margin-left: auto; }
+.first-run-way-words { display: grid; gap: 1px; min-width: 0; }
+.first-run-way-words b { font-size: var(--size-body); font-weight: 500; line-height: 22px; }
+.first-run-way-words small { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.first-run-way-go { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.first-run-way-words small.is-price { color: var(--exx-text); text-wrap: pretty; }
+.first-run-way.is-lead small { color: inherit; }
+.first-run-way-words a { color: var(--exx-text); text-underline-offset: 3px; }
+
+/* The key: a line to paste into. Whose it is, and Connect, come once something stands in it. */
+.first-run-key { display: grid; grid-template-columns: minmax(0, 1fr); border: 1px solid var(--exx-divider); border-radius: 12px; }
+.first-run-key:focus-within { border-color: var(--exx-focus); }
+.first-run-key input { box-sizing: border-box; width: 100%; height: 44px; margin: 0; padding: 0 20px; border: 0; background: none; box-shadow: none; color: var(--exx-text); font: inherit; font-size: var(--size-body); outline: 0; }
+.first-run-key input::placeholder { color: var(--exx-text-muted); }
+.first-run-key input + input { border-top: 1px solid var(--exx-divider); }
+.first-run-key-end { display: flex; justify-content: flex-end; gap: 8px; padding: 0 8px 8px; }
+.first-run-key select { flex: 1; min-width: 0; height: 40px; padding: 0 30px 0 12px; appearance: none; border: 0; border-radius: 12px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23999' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") right 12px center / 10px no-repeat var(--exx-surface-hover); color: var(--exx-text); font: inherit; font-size: var(--size-body); }
+/* The first steps' one action, at their size. */
+.first-run-key .rs-btn { --btn-h: 40px; --btn-pad: 16px; --btn-radius: 10px; }
+
+.landing.is-first .first-run-error { margin: 14px 0 0; color: var(--error-text); font-size: var(--size-small); line-height: 18px; }
+.landing.is-first .first-run-foot { margin: 20px 0 0; font-size: var(--size-small); line-height: 18px; }
+.landing.is-first .first-run-foot + .first-run-foot { margin-top: 8px; }
+.first-run-foot button { padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--exx-text) 35%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.first-run-foot button:hover { text-decoration-color: currentColor; }
+/* Two of them side by side, or one under the other, stand in the middle. */
+.first-run-foot button:not(:only-child) { margin-inline: 10px; }
+
+/* The first job: the message box every room has. */
+.first-run-box { text-align: left; }
+/* The one thing to do here gets the room for it. */
+.first-run .first-run-box .composer-box { padding: 10px; border-radius: 26px; }
+.first-run .first-run-box.composer textarea { min-height: 56px; padding: 6px 8px; }
+.first-run .first-run-ideas { display: flex; justify-content: center; margin-top: 16px; }
+.first-run .first-run-ideas button { min-height: 34px; padding: 0 14px; background: var(--calm-raised); color: var(--exx-text); }
+.first-run .first-run-ideas button:hover { background: var(--exx-surface-hover); }
+.first-run-line + .first-run-do > .first-run-box { margin-top: 28px; }
+.landing.is-first .first-run-unchecked { max-width: 480px; margin: 0 auto 28px; color: var(--exx-text-muted); font: var(--type-small); text-wrap: balance; }
+.first-run .first-run-box .send-btn { order: 3; align-self: flex-end; }
+.first-run-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 30px; color: var(--exx-text-muted); font-size: var(--size-body); }
+.first-run-name input { box-sizing: border-box; width: 190px; height: 34px; padding: 0 12px; border: 1px solid var(--exx-border-card); border-radius: 8px; background: var(--exx-surface-card); box-shadow: none; color: var(--exx-text); font: inherit; outline: 0; }
+.first-run-name input:focus { border-color: var(--exx-focus); }
+.first-run-name label { display: inline-flex; align-items: center; gap: 10px; }
+.first-run-name.is-asked { color: var(--exx-text); font-size: var(--size-body); }
+/* One button to go on with: beside the name, while it is asked for. */
+.first-run-do:has(> .is-asked) .send-btn { visibility: hidden; }
+.first-run :is(button, a, select):focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+
+/* What another assistant knows, under the first job: a card as the ways to connect are, and as wide. */
+.first-run-memory { width: min(460px, 100%); margin: 32px auto 0; }
+.first-run-memory .first-run-way-words { flex: 1; & small { text-wrap: balance; } }
+.first-run-memory > .rs-btn { margin-left: 0; }
+
+/* Past the first job: the app itself, its list at the side, and what to make first. */
+.landing.is-first .landing-hero:has(> .first-later) { position: relative; margin-top: 12vh; padding-top: 132px; }
+.landing.is-first .first-later .first-run-ask { max-width: 460px; margin: 0 auto; color: var(--exx-text-muted); font-size: var(--size-body); line-height: 22px; text-wrap: balance; }
+.first-later-ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 28px; }
+
+/* What appears under the typing is scrolled to with some air below it. */
+.first-run-key-end, .landing.is-first .first-run-error { scroll-margin-block: 24px; }
+
+/* A laptop's window is wide and low: the welcome stands beside what there is to do, so all of it is in sight. */
+@media (min-width: 960px) and (max-height: 860px) {
+	.landing.is-first .landing-hero:has(> .first-run) { grid-template-columns: minmax(0, 420px) minmax(0, 460px); grid-template-rows: 1fr auto auto auto 1fr; justify-content: center; column-gap: clamp(48px, 7vw, 112px); min-height: calc(100vh - 48px); margin-top: 0; padding-top: 0; }
+	.landing.is-first:has(.first-run) { padding-top: 24px; padding-bottom: 24px; }
+	.first-run { display: contents; }
+	.first-run > .first-run-doors { position: relative; left: auto; grid-area: 2 / 1; margin-bottom: 28px; translate: none; }
+	.landing.is-first .landing-hero-head:has(+ .first-run) { grid-area: 3 / 1; margin-bottom: 0; }
+	.landing.is-first .first-run-line { grid-area: 4 / 1; }
+	.first-run-do { grid-area: 1 / 2 / -1; align-self: center; width: 100%; }
+	.first-run-line + .first-run-do > :is(.first-run-ways, .first-run-box) { margin-top: 0; }
+	/* As wide as the box above it. */
+	.first-run-memory { width: min(424px, 100%); margin-top: 28px; }
+}
+
+/* The first job on its way: it stands in the chat, so the box that keeps it until it is sent looks empty. */
+.first-words { display: contents; }
+/* A class on the page, not :has(): that would make every key in a long chat dearer. */
+.first-words-wait .earlier-more { display: none; }
+.first-words-wait .workbench .composer textarea { max-height: 48px; overflow: hidden; color: transparent; }
+
+@media (max-width: 760px) {
+	.landing.is-first .landing-hero:has(> .first-run) { margin-top: 0; }
+	.landing.is-first:has(.first-run) { padding: 40px 16px 24px; }
+	.landing.is-first .landing-hero:has(> .first-run) { padding-top: 124px; }
+	.landing.is-first .landing-hero:has(> .first-later) { margin-top: 0; padding-top: 124px; }
+	.first-run-doors { zoom: .82; gap: 10px; }
+	.first-run-foot button { line-height: 32px; }
+	.landing.is-first .first-run-ask { margin: 4px 0 20px; font-size: 16px; }
+	/* A finger's 44 px, and text a phone doesn't zoom into. */
+	.first-run-name input { height: 44px; }
+	.first-run-name.is-asked { display: grid; grid-template-columns: minmax(0, 1fr) auto; justify-content: stretch; text-align: left; }
+	.first-run-name.is-asked label { display: contents; }
+	.first-run-name.is-asked span { grid-column: 1 / -1; }
+	.first-run-name.is-asked input { width: 100%; }
+	.first-run :is(input, select, textarea) { font-size: 16px; }
+	.first-run .first-run-ideas button { min-height: 44px; }
+	.first-run-memory { gap: 10px; }
+	.first-run .composer.first-run-box { padding-inline: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .first-run-way { transition: none; } }
+/* A low window too narrow for that: the doors are smaller and stand higher, so that the ways to connect and their button fit under them. */
+@media (max-height: 760px) and (min-width: 761px) and (max-width: 959px) {
+	.landing.is-first .landing-hero:has(> .first-run) { margin-top: 0; padding-top: 92px; }
+	.first-run-doors { zoom: .7; }
+	.landing.is-first:has(.first-run) { padding-top: 24px; }
+	.first-run-way { min-height: 58px; padding-block: 8px; }
+	.first-run-key { scroll-margin-bottom: 16px; }
+}

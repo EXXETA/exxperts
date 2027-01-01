@@ -1,3 +1,4 @@
+import { allRoomsRoomGone } from "./all-rooms-notes.js";
 import fs from "node:fs";
 import path from "node:path";
 import { syncFolder } from "@exxeta/exxperts-runtime";
@@ -6,16 +7,23 @@ import { migrateMemoryDocument, parseMemoryDocument } from "./memory-entries.js"
 import { taskLedgerRecordFrom } from "./persistent-room-task-ledger.js";
 import { backgroundRunsDirectoryPath, damagedRunHead, isValidBackgroundRunId, RUN_FILES_NAMING_ITS_ROOM, wholeBackgroundRunRecord } from "./background-runs.js";
 import { artifactRoot } from "../../../pi-package/extensions/artifacts/index.js";
-import { abortAllSpecialistTasks, runningSpecialistCount } from "./persistent-room-specialist-registry.js";
-import { readPersistentRoomScheduleStore, parsePersistentRoomSchedule, computePersistentRoomScheduleDueOccurrence, writePersistentRoomScheduleStore } from "../../../pi-package/extensions/schedule-prompt/index.js";
+import { endNotesOf } from "./call-notes/live.js";
+import { restRoomJobs, roomJobsRunningIn } from "./room-jobs/jobs-running.js";
+import { listRoomJobs } from "./room-jobs/jobs-store.js";
+import { readPersistentRoomScheduleStore, parsePersistentRoomSchedule, computePersistentRoomScheduleDueOccurrence, onceJobRan, writePersistentRoomScheduleStore } from "../../../pi-package/extensions/schedule-prompt/index.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import type { PersistentAgentId } from "./persistent-agent-types.js";
-import { activePersistentRoomLock, type AgentJson, createPersistentAgentInstance, ensureDir, isPersistentAgentArchived, PERSISTENT_AGENTS_ROOT, persistentAgentActiveTurns, persistentRoomLock, writeFileAtomic } from "./persistent-agent-store.js";
-import { writePersistentAgentRuntimeState } from "./persistent-agent-threads.js";
+import { activePersistentRoomLock, type AgentJson, createPersistentAgentInstance, ensureDir, getPersistentAgentRuntimeState, isPersistentAgentArchived, PERSISTENT_AGENTS_ROOT, persistentAgentActiveTurns, persistentRoomLock, writeFileAtomic } from "./persistent-agent-store.js";
+import { oneChatOn } from "./one-chat-switch.js";
+import { getPersistentAgentThread, writePersistentAgentRuntimeState } from "./persistent-agent-threads.js";
 import { forgetPersistentRoomProtection } from "./persistent-room-protection.js";
 import { clearPersistentAgentUnseenLandedAnswer, hasPersistentAgentTurnInFlight } from "./persistent-agent-turns.js";
 import { assertPersistentAgentDisplayNameAvailable, collapseHumanWhitespace, PURGE_TOMBSTONE_INFIX, roomStepLockOwner } from "./persistent-agent-create.js";
 import { type RoomViewer, roomIdsForViewer } from "./persistent-agent-status.js";
+import { dropRoomLinux } from "./room-linux/room-linux.js";
+import { dropAnswersCiting } from "./ask-chat-store.js";
+import { deleteFolderAtNextStart, ownFolderOf, ownFolderToDelete, putOwnFolderAway, removeEmptyOwnFolder } from "./room-own-folder.js";
+import { endWorkOfDeletedRoom } from "./room-deleted.js";
 import { settleRoom } from "./room-settle.js";
 import { invalidateRoomCorpus } from "./memory-search-sources.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
@@ -56,13 +64,14 @@ export function archivePersistentAgent(agentIdRaw: string, options: PersistentAg
 		(error as any).statusCode = 409;
 		throw error;
 	}
+	if (meta.temporary) throw Object.assign(new Error("A temporary chat can't be archived. It is deleted when you end it."), { statusCode: 409 });
 	if (meta.id && meta.id !== instance.agentId) {
 		const error = new Error(`agent.json id mismatch: ${meta.id}`);
 		(error as any).statusCode = 409;
 		throw error;
 	}
 	if (isPersistentAgentArchived(meta)) {
-		const error = new Error(`persistent agent is already archived: ${instance.agentId}`);
+		const error = new Error("This room is archived already. You find it under Archived rooms.");
 		(error as any).statusCode = 409;
 		throw error;
 	}
@@ -83,18 +92,18 @@ export function archivePersistentAgent(agentIdRaw: string, options: PersistentAg
 	if (options.detachedCooking) {
 		throw purgeBusyError(`persistent room is still finishing a background answer; wait for it to land before deleting: ${instance.agentId}`, "detached_cooking");
 	}
-	// Option 4 lets specialist workers outlive their connection; an archived
-	// room has no panel, run view, or task_abort left to stop them from, so
-	// the archive itself is the last stop surface.
-	abortAllSpecialistTasks(instance.agentId);
+	restRoomJobs(instance.agentId);
+	endNotesOf(instance.agentId);
 	const archivedAt = Date.now();
 	const archivedReason = typeof options.reason === "string" ? collapseHumanWhitespace(options.reason).slice(0, 500) : "";
+	const openChatId = oneChatOn(instance.agentId) ? getPersistentAgentRuntimeState(instance.agentId).activeThreadId : null;
 	const updatedMeta: AgentJson = {
 		...(meta as AgentJson),
 		status: "archived",
 		archivedAt,
 		archivedBy: typeof options.archivedBy === "string" && options.archivedBy.trim() ? options.archivedBy.trim().slice(0, 80) : "local-user",
 		...(archivedReason ? { archivedReason } : {}),
+		...(openChatId ? { archivedChatId: openChatId } : {}),
 		updatedAt: archivedAt,
 	};
 	ensureDir(path.dirname(instance.runtimeStatePath()));
@@ -129,6 +138,8 @@ function linkedRoomsLive(roomId: string): string[] {
 export interface PersistentAgentLifecycleCounts {
 	conversations: number;
 	memories: number;
+	/** Jobs that ran beside the chat, ended ones too. */
+	jobs: number;
 	scheduledTasks: number;
 	files: number;
 	documents: number;
@@ -174,6 +185,7 @@ export function getPersistentAgentLifecycleCounts(agentIdRaw: string): { counts:
 		// The reader answers a missing store with no jobs, so a throw is an unreadable one.
 		complete = false;
 	}
+	const jobs = listRoomJobs(instance.agentId).length;
 	let files = 0;
 	let documents = 0;
 	try {
@@ -184,7 +196,7 @@ export function getPersistentAgentLifecycleCounts(agentIdRaw: string): { counts:
 	} catch {
 		complete = false;
 	}
-	return { counts: { conversations, memories, scheduledTasks, files, documents }, complete };
+	return { counts: { conversations, memories, jobs, scheduledTasks, files, documents }, complete };
 }
 
 export interface ArchivedPersistentAgentSummary {
@@ -196,7 +208,19 @@ export interface ArchivedPersistentAgentSummary {
 }
 
 // The archived shadow of listPersistentAgents: everything that listing hides.
-// Rows carry the counts the Home section states, newest archive first.
+// Rows carry the counts the All rooms section states, newest archive first.
+/** The archived rooms this person may see, by name alone, for a search that runs on every letter. */
+export function archivedRoomsToSearch(viewer: RoomViewer): Array<{ id: string; displayName?: string; lastUsedAt: null; status: "ready" }> {
+	return roomIdsForViewer(viewer).flatMap((id) => {
+		try {
+			const meta = createPersistentAgentInstance(id).readAgentJson();
+			return meta && isPersistentAgentArchived(meta) ? [{ id, ...(typeof meta.displayName === "string" ? { displayName: meta.displayName } : {}), lastUsedAt: null, status: "ready" as const }] : [];
+		} catch {
+			return [];
+		}
+	});
+}
+
 export function listArchivedPersistentAgents(viewer: RoomViewer): ArchivedPersistentAgentSummary[] {
 	const rows: ArchivedPersistentAgentSummary[] = [];
 	for (const id of roomIdsForViewer(viewer)) {
@@ -249,6 +273,8 @@ function reanchorPersistentRoomSchedulesOnRestore(agentId: PersistentAgentId, re
 		for (const job of store.jobs) {
 			if (!job.enabled) continue;
 			if (job.type === "once") {
+				// It ran before the room was put away: nothing was missed.
+				if (job.nextRunAt && onceJobRan(job, new Date(job.nextRunAt).toISOString())) continue;
 				const at = job.nextRunAt ? Date.parse(job.nextRunAt) : NaN;
 				if (!Number.isFinite(at) || at <= restoredAt) {
 					job.enabled = false;
@@ -310,6 +336,17 @@ function reanchorPersistentRoomSchedulesOnRestore(agentId: PersistentAgentId, re
 	return { enabledSchedules, missedOnceSchedules };
 }
 
+/** The room is one chat: it goes on where it was, and the lists say its last words. One that can't be read stays above, as an earlier part. */
+function reopenChat(agentId: string, chatId: string): void {
+	try {
+		const chat = getPersistentAgentThread(agentId, chatId);
+		if (!oneChatOn(agentId) || !chat || chat.state === "closed") return;
+		writePersistentAgentRuntimeState(agentId, { state: "standby", activeThreadId: chatId, model: chat.model });
+	} catch (error) {
+		console.warn(`The chat of a restored room could not be opened again: ${(error as Error).message}`);
+	}
+}
+
 export function restorePersistentAgent(agentIdRaw: string, options: { viewer?: RoomViewer } = {}): PersistentAgentRestoreResult {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	if (!fs.existsSync(instance.rootDir)) {
@@ -335,7 +372,7 @@ export function restorePersistentAgent(agentIdRaw: string, options: { viewer?: R
 	}
 	// Creation only guards against ACTIVE names, so an archived room's name can
 	// have been re-taken since — restoring then would put two identical names
-	// on Home, exactly what the uniqueness rule exists to prevent.
+	// on All rooms, exactly what the uniqueness rule exists to prevent.
 	if (typeof meta.displayName === "string") {
 		try {
 			assertPersistentAgentDisplayNameAvailable(meta.displayName, { excludeAgentId: instance.agentId, viewer: options.viewer });
@@ -352,9 +389,10 @@ export function restorePersistentAgent(agentIdRaw: string, options: { viewer?: R
 	// that is still archived. The cost is a milliseconds-wide window in which
 	// a scan tick could see stale anchors — chosen over the alternative,
 	// where a failed restore silently rewires an archived room's schedules.
-	const { archivedAt: _archivedAt, archivedBy: _archivedBy, archivedReason: _archivedReason, ...rest } = meta as AgentJson;
+	const { archivedAt: _archivedAt, archivedBy: _archivedBy, archivedReason: _archivedReason, archivedChatId, ...rest } = meta as AgentJson;
 	const updatedMeta: AgentJson = { ...rest, status: "ready", updatedAt: restoredAt };
 	writeFileAtomic(instance.agentJsonPath(), JSON.stringify(updatedMeta, null, 2) + "\n");
+	if (archivedChatId) reopenChat(instance.agentId, archivedChatId);
 	const { enabledSchedules, missedOnceSchedules, scheduleNotice } = reanchorPersistentRoomSchedulesOnRestore(instance.agentId, restoredAt);
 	return { agentId: instance.agentId, restoredAt, status: "ready", enabledSchedules, missedOnceSchedules, ...(scheduleNotice ? { scheduleNotice } : {}) };
 }
@@ -409,6 +447,8 @@ export interface PersistentAgentPurgeOptions {
 	confirmation: string;
 	/** In-process signal from the web server: a detached turn is still cooking for this room. */
 	detachedCooking?: boolean;
+	/** The person said to delete the room's own folder with what is in it (ownFolderToDelete says where that may be). */
+	withOwnFolder?: boolean;
 }
 
 export interface PersistentAgentPurgeResult {
@@ -417,6 +457,9 @@ export interface PersistentAgentPurgeResult {
 	status: "purged";
 	removedTaskFolders: number;
 	removedBackgroundRuns: number;
+	/** What became of the room's own folder where its files were to go too: "later" where the disk refused, so the next start deletes it, "kept" where it may not be deleted and is still at `keptAt`. */
+	ownFolder?: "deleted" | "later" | "kept";
+	keptAt?: string;
 	/**
 	 * Targets the OS refused to remove after the room dir was already gone
 	 * (locked file, permissions) — the purge continues past them and reports
@@ -442,6 +485,7 @@ function purgeBusyError(message: string, reason: PersistentAgentPurgeBusyReason)
  * their own store roots; workspace roots named in the room's workspace
  * policies are ordinary user folders elsewhere on disk and are never touched
  * (removing the room only removes the policy files that pointed at them),
+ * the room's own folder goes with its files only when the person said so,
  * and nothing under the agent-state side (~/.exxperts/agent) is involved.
  * Works on active rooms (after the busy guards) and archived rooms alike.
  */
@@ -475,19 +519,17 @@ export function purgePersistentAgent(agentIdRaw: string, options: PersistentAgen
 	if (options.detachedCooking) {
 		throw purgeBusyError(`persistent room is still finishing a background answer; wait for it to land before deleting: ${instance.agentId}`, "detached_cooking");
 	}
-	// Specialist workers deliberately survive their connection (option 4), so
-	// none of the guards above sees them — and a worker finishing AFTER the
-	// purge would recreate the room dir as a ghost when it shelves its files.
-	// A cooking task therefore refuses the purge outright; the abort below is
-	// only the belt for anything that slips in between check and delete.
-	if (runningSpecialistCount(instance.agentId) > 0) {
+	// None of the guards above sees a job running on in the background, and one that
+	// finished after the purge would make the room's folder again as a ghost.
+	if (roomJobsRunningIn(instance.agentId) > 0) {
 		throw purgeBusyError(`persistent room still has a task working in the background; stop it or wait for it to finish before deleting: ${instance.agentId}`, "specialist_running");
 	}
-	abortAllSpecialistTasks(instance.agentId);
 	const deleteEnds = roomHosts.get(instance.agentId)?.deleteBegins();
 	// Read while the room is there: once it went, no private conversation reads it.
 	const linked = linkedRoomsLive(instance.agentId);
 
+	const ownFolder = ownFolderOf(instance.agentId);
+	const folderToGo = options.withOwnFolder ? ownFolderToDelete(instance.agentId) : null;
 	const createdAt = instance.readAgentJson()?.createdAt; // inside the room dir too: the server hook below is told it
 
 	// The guards above are advisory without a lock of our own: a scheduler tick
@@ -516,6 +558,7 @@ export function purgePersistentAgent(agentIdRaw: string, options: PersistentAgen
 		deleteEnds?.(false);
 		throw new Error("persistent agent root escaped the agents root; refusing to delete");
 	}
+	endNotesOf(instance.agentId);
 	const tombstone = `${instance.rootDir}${PURGE_TOMBSTONE_INFIX}${Date.now()}`;
 	try {
 		fs.renameSync(instance.rootDir, tombstone);
@@ -531,6 +574,7 @@ export function purgePersistentAgent(agentIdRaw: string, options: PersistentAgen
 		// a disk that cannot flush still has the room detached
 	}
 	deleteEnds?.(true);
+	endWorkOfDeletedRoom(instance.agentId);
 	// The search's indexes and copies of its words in this process go with the folder, and a build of them under way ends.
 	invalidateRoomCorpus(instance.agentId);
 	// A consult asked from this room, or of it, ends: its card wasn't added to any conversation.
@@ -542,6 +586,12 @@ export function purgePersistentAgent(agentIdRaw: string, options: PersistentAgen
 		roomHosts.get(roomId)?.roomGone("deleted");
 	}
 	forgetPersistentRoomProtection(instance.agentId);
+	allRoomsRoomGone(instance.agentId);
+	// Only now that the room is gone: a stop in between keeps the files.
+	const folderGone = folderToGo !== null && putOwnFolderAway(folderToGo);
+	if (folderToGo && !folderGone) deleteFolderAtNextStart(folderToGo);
+	if (!folderGone) removeEmptyOwnFolder(ownFolder);
+	dropRoomLinux(instance.agentId);
 	// A deletion the server hook could not note keeps the detached folder as its proof, which the next start notes before its boot sweep removes it.
 	const noted = serverHooks().deletionLanded?.({ kind: "room", roomId: instance.agentId, createdAt, at: new Date().toISOString() }) !== false;
 
@@ -551,7 +601,7 @@ export function purgePersistentAgent(agentIdRaw: string, options: PersistentAgen
 		if (key.startsWith(turnKeyPrefix)) persistentAgentActiveTurns.delete(key);
 	}
 
-	return { agentId: instance.agentId, purgedAt: Date.now(), status: "purged", ...finishPurge(instance.agentId, tombstone, purgeLockOwner, noted) };
+	return { agentId: instance.agentId, purgedAt: Date.now(), status: "purged", ...(options.withOwnFolder ? folderGone ? { ownFolder: "deleted" as const } : folderToGo ? { ownFolder: "later" as const } : ownFolder && fs.existsSync(ownFolder) ? { ownFolder: "kept" as const, keptAt: ownFolder } : {} : {}), ...finishPurge(instance.agentId, tombstone, purgeLockOwner, noted) };
 }
 
 const failureReason = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? "unknown";
@@ -636,6 +686,14 @@ function finishPurge(agentId: PersistentAgentId, tombstone: string, purgeLockOwn
 	};
 	removeStoreDir(productAppStatePath("persistent-room-schedules"), "schedule store");
 	removeStoreDir(productAppStatePath("stream-traces"), "stream traces");
+	// What Ask your rooms answered from its notes. On a shared server each person's chat is their own, and stays.
+	if (!isSharedServer()) {
+		try {
+			if (!dropAnswersCiting(productAppStatePath("ask-your-rooms"), agentId)) failed.push({ target: "answers in Ask your rooms", reason: "unreadable" });
+		} catch (error) {
+			failed.push({ target: "answers in Ask your rooms", reason: failureReason(error) });
+		}
+	}
 
 	// 4. Background-run records scoped to this room. The store is global with the
 	//    room only named inside each record, so this is a scan, not a dir drop.

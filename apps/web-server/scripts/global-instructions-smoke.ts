@@ -59,12 +59,12 @@ const model = { provider: "anthropic", model: "claude-sonnet-5" };
 const stamp = new Date("2026-09-17T10:00:00.000Z");
 
 /** The framing's sentence on memory, word for word, and where it must stand: after the working-style sentence, before the kernel and Limits sentence. */
-const OVER_MEMORY = "Where a note in this room's memory disagrees with these instructions about how to work (language, format, style, when to ask), these instructions apply; memory still decides what is true.";
+const OVER_MEMORY = "and over a note on how to work (language, format, style, when to ask); your notes still decide what is true";
 function ranksOverMemoryInOrder(layerText: string): boolean {
-	const style = layerText.indexOf("these instructions win.");
+	const style = layerText.indexOf("They win over the tone above");
 	const memory = layerText.indexOf(OVER_MEMORY);
-	const kernel = layerText.indexOf("The platform kernel and the constitution's Limits still come first");
-	const latest = layerText.indexOf("the user's latest message in the conversation takes precedence over any standing instruction");
+	const kernel = layerText.indexOf("The rules that always hold come first");
+	const latest = layerText.indexOf("so does the user's latest message");
 	return style >= 0 && memory > style && kernel > memory && latest > kernel && layerText.indexOf(OVER_MEMORY, memory + 1) === -1;
 }
 
@@ -146,21 +146,21 @@ try {
 
 	// --- Composition: every permutation of the two texts and the switch, on the boot ---
 	const neither = boot(roomA);
-	assert(neither.layers.map((layer) => layer.id).join(",") === "l0,l1a,l1b,l2" && parsePersistentRoomInstructionsMarker(neither.systemPrompt) === null, "no text anywhere: the four classic layers, no marker");
+	assert(neither.layers.map((layer) => layer.id).join(",") === "l0,l1a,l1b" && parsePersistentRoomInstructionsMarker(neither.systemPrompt) === null, "no text anywhere: the three layers every room has, no marker");
 	assert(neither.instructionsParts.includesGlobal === false && neither.instructionsParts.layerEstimatedTokens === null && neither.instructionsParts.globalEstimatedTokens === null && neither.instructionsParts.roomEstimatedTokens === null, "and the parts say so");
 	const composedNeither = composePersistentRoomInstructions(roomA);
 	assert(composedNeither.body === "" && composedNeither.fingerprint === null && composedNeither.includesGlobal === false && composedNeither.globalEnabled === true, "nothing composes to nothing");
 
 	writeGlobalInstructions(globalText, {}, stamp);
 	const globalOnly = boot(roomA);
-	assert(globalOnly.layers.map((layer) => layer.id).join(",") === "l0,l1a,instructions,l1b,l2", "the global text alone gives the room an instructions layer in the usual place");
+	assert(globalOnly.layers.map((layer) => layer.id).join(",") === "l0,l1a,instructions,l1b", "the global text alone gives the room an instructions layer in the usual place");
 	const globalOnlyLayer = instructionsLayer(globalOnly)!;
 	const composedGlobalOnly = composePersistentRoomInstructions(roomA);
 	assert(ranksOverMemoryInOrder(globalOnlyLayer), "global only: the framing ranks the instructions over a memory note about how to work, once and in its place");
 	assert(composedGlobalOnly.includesGlobal && composedGlobalOnly.body === `${GLOBAL_INSTRUCTIONS_SECTION_HEADING}\n\n${globalText}` && composedGlobalOnly.fingerprint === fingerprintPersistentRoomInstructions(composedGlobalOnly.body), "every-room only: the body is the global section, the fingerprint is the body's");
 	assert(globalOnlyLayer.startsWith(`# Global Instructions Smoke A Instructions\n\n${persistentRoomInstructionsMarkerLine(composedGlobalOnly.fingerprint!)}\n`), "the layer opens with the room's heading and the composed fingerprint's marker");
 	assert(parsePersistentRoomInstructionsMarker(globalOnly.systemPrompt) === composedGlobalOnly.fingerprint, "the boot prompt carries that marker");
-	assert(globalOnlyLayer.includes("written in Settings for every room that has not switched them off; this room has none of its own on top"), "the framing says the text is for every room and this room adds nothing");
+	assert(globalOnlyLayer.includes("Written by the user in Settings, for every room; this room has none of its own."), "the framing says the text is for every room and this room adds nothing");
 	assert(globalOnlyLayer.includes(`${GLOBAL_INSTRUCTIONS_SECTION_HEADING}\n\n${globalText}`) && !globalOnlyLayer.includes(ROOM_INSTRUCTIONS_SECTION_HEADING) && !globalOnlyLayer.includes("## Instructions\n\n"), "one section, headed for every room; no bare Instructions heading");
 	assert(globalOnly.instructionsParts.includesGlobal && globalOnly.instructionsParts.globalEstimatedTokens! > 0 && globalOnly.instructionsParts.roomEstimatedTokens === null, "the parts name the global text and no room text");
 	assert(globalOnly.promptBudget.l1aEstimatedTokens > neither.promptBudget.l1aEstimatedTokens && globalOnly.promptBudget.l1bEstimatedTokens === neither.promptBudget.l1bEstimatedTokens, "counted under the constitution's share, not the memory's");
@@ -173,7 +173,7 @@ try {
 	assert(ranksOverMemoryInOrder(bothLayer), "both: the framing ranks the instructions over a memory note about how to work, once and in its place");
 	assert(composedBoth.body === `${GLOBAL_INSTRUCTIONS_SECTION_HEADING}\n\n${globalText}\n\n${ROOM_INSTRUCTIONS_SECTION_HEADING}\n\n${roomText}`, "both: the global section first, this room's second");
 	assert(bothLayer.indexOf(GLOBAL_INSTRUCTIONS_SECTION_HEADING) < bothLayer.indexOf(ROOM_INSTRUCTIONS_SECTION_HEADING), "and the prompt keeps that order");
-	assert(bothLayer.includes("Where the two disagree, this room's own instructions apply.") && bothLayer.includes("say whether a rule is global or this room's own"), "the framing says the room's own wins and that the room can say which section a rule came from");
+	assert(bothLayer.includes("Where the two disagree, this room's own apply.") && bothLayer.includes("whether it is global or the room's own"), "the framing says the room's own wins and that the room can say which section a rule came from");
 	assert(both.instructionsParts.globalEstimatedTokens! > 0 && both.instructionsParts.roomEstimatedTokens! > 0 && both.instructionsParts.layerEstimatedTokens! > both.instructionsParts.globalEstimatedTokens! + both.instructionsParts.roomEstimatedTokens!, "the parts carry both texts and the layer is more than their sum (framing)");
 	assert(both.promptBudget.l1aEstimatedTokens > globalOnly.promptBudget.l1aEstimatedTokens, "the room's text grows the same share");
 	const bothB = instructionsLayer(boot(roomB))!;
@@ -185,7 +185,7 @@ try {
 	assert(ranksOverMemoryInOrder(instructionsLayer(roomOnly)!), "room only: the framing ranks the instructions over a memory note about how to work, once and in its place");
 	assert(composedRoomOnly.includesGlobal === false && composedRoomOnly.globalEnabled === false && composedRoomOnly.global.text === globalText, "switched off: the global text is read but not composed");
 	assert(composedRoomOnly.body === roomText && composedRoomOnly.fingerprint === fingerprintPersistentRoomInstructions(roomText), "room only: the body is the bare text and the fingerprint is the text's own, as thread records from before the global text already store");
-	assert(instructionsLayer(roomOnly)!.includes("## Instructions\n\n" + roomText) && !instructionsLayer(roomOnly)!.includes(GLOBAL_INSTRUCTIONS_SECTION_HEADING), "the layer is the one a room always had");
+	assert(instructionsLayer(roomOnly)!.endsWith("\n\n" + roomText + "\n") && !instructionsLayer(roomOnly)!.includes(GLOBAL_INSTRUCTIONS_SECTION_HEADING), "the layer is the one a room always had");
 	assert(roomOnly.instructionsParts.includesGlobal === false && roomOnly.instructionsParts.globalEnabled === false && roomOnly.instructionsParts.globalEstimatedTokens === null, "the parts say the global text is off here");
 	assert(instructionsLayer(boot(roomB))!.includes(globalText), "room B still follows it: the switch is this room's alone");
 	writeGlobalInstructions("");
@@ -280,7 +280,7 @@ try {
 	assert(consulted.prompt.includes(GLOBAL_INSTRUCTIONS_SECTION_HEADING) && consulted.prompt.includes(ROOM_INSTRUCTIONS_SECTION_HEADING), "the consult prompt carries both sections");
 	const parts = { roomEstimatedTokens: consultBoot.instructionsParts.roomEstimatedTokens, globalEstimatedTokens: consultBoot.instructionsParts.globalEstimatedTokens };
 	const consultBoth = overflowMessage(() => buildConsultPrompt({ ...base, instructions: consultLayer, instructionsParts: parts, promptTokenBudget: 10 }));
-	assert(/The consulted room's instructions and the global instructions are ~\d+ of those tokens together \(~\d+ that room's, ~\d+ global\)/.test(consultBoth) && consultBoth.includes("Settings → Instructions") && consultBoth.includes("switching the global instructions off for that room"), "consult refusal with both: each text with its size, both panes, and the switch");
+	assert(/The consulted room's instructions and the global instructions are ~\d+ of those tokens together \(~\d+ that room's, ~\d+ global\)/.test(consultBoth) && consultBoth.includes("Settings → General → Instructions for all rooms") && consultBoth.includes("switching the global instructions off for that room"), "consult refusal with both: each text with its size, both panes, and the switch");
 	const consultGlobalOnly = overflowMessage(() => buildConsultPrompt({ ...base, instructions: globalOnlyLayer, instructionsParts: { roomEstimatedTokens: null, globalEstimatedTokens: 7 }, promptTokenBudget: 10 }));
 	assert(/The global instructions are ~\d+ of those tokens/.test(consultGlobalOnly) && consultGlobalOnly.includes("switching them off for that room"), "consult refusal with the global text alone: its pane and the room's switch");
 	const consultRoomOnly = overflowMessage(() => buildConsultPrompt({ ...base, instructions: consultLayer, promptTokenBudget: 10 }));
@@ -291,18 +291,19 @@ try {
 	// room: the refusal says so in one sentence. The sizes, the panes and Forget stay where Maintain does, on a shared
 	// server, which this process is from here on.
 	const desktopOverflow = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: roomA, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
-	assert(desktopOverflow === `${rememberSentenceModelName(model)} can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.`, `on the desktop the boot refusal names no Maintain, got ${desktopOverflow}`);
+	assert(desktopOverflow === `${rememberSentenceModelName(model)} can't read this room's rules and instructions at once. Continue on a model that can read more at once.`, `on the desktop the boot refusal names no Maintain, got ${desktopOverflow}`);
 	const { registerServerHooks } = await import("../src/server-hooks.js");
 	registerServerHooks({});
 	const bootBoth = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: roomA, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
-	assert(/This room's instructions and the global instructions are ~\d+ of those tokens together \(~\d+ this room's, ~\d+ global\)/.test(bootBoth) && bootBoth.includes("Room settings → Instructions") && bootBoth.includes("Settings → Instructions") && bootBoth.includes("switching the global instructions off for this room") && bootBoth.includes("then choosing Forget"), "the boot refusal with both: each text with its size, both panes, the switch, and Forget");
+	assert(/This room's instructions and the global instructions are ~\d+ of those tokens together \(~\d+ this room's, ~\d+ global\)/.test(bootBoth) && bootBoth.includes("Room settings → General") && bootBoth.includes("Settings → General → Instructions for all rooms") && bootBoth.includes("switching the global instructions off for this room") && bootBoth.includes("then choosing Forget"), "the boot refusal with both: each text with its size, both panes, the switch, and Forget");
+	const sharedLayerTokens = boot(roomA).instructionsParts.layerEstimatedTokens!;
 	savePersistentRoomInstructions(roomA, "");
 	const bootGlobalOnly = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: roomA, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
-	assert(/The global instructions are ~\d+ of those tokens/.test(bootGlobalOnly) && bootGlobalOnly.includes("switching them off for this room in Room settings → Instructions"), "the boot refusal with the global text alone: its pane and this room's switch");
+	assert(/The global instructions are ~\d+ of those tokens/.test(bootGlobalOnly) && bootGlobalOnly.includes("switching them off for this room in Room settings → General"), "the boot refusal with the global text alone: its pane and this room's switch");
 	const namedTokens = Number(/global instructions are ~(\d+) of those tokens/.exec(bootGlobalOnly)![1]);
 	assert(Math.abs(namedTokens - boot(roomA).instructionsParts.layerEstimatedTokens!) <= 1, "the size named is the layer's, framing included");
 	const bothTotal = Number(/are ~(\d+) of those tokens together/.exec(bootBoth)![1]);
-	assert(Math.abs(bothTotal - consultBoot.instructionsParts.layerEstimatedTokens!) <= 1, "with both texts the size named first is the layer's too, the parts in parentheses");
+	assert(Math.abs(bothTotal - sharedLayerTokens) <= 1, "with both texts the size named first is the layer's too, the parts in parentheses");
 	writePersistentRoomGlobalInstructionsEnabled(roomA, false);
 	const bootNone = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: roomA, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
 	assert(!bootNone.includes("instructions are ~") && !bootNone.includes("global instructions are ~"), "switched off with no text of its own: the refusal speaks of memory alone");

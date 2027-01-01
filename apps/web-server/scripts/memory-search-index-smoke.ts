@@ -490,21 +490,24 @@ try {
 			many.push(note(`p${position}`, `topic${position % 50}`, "2026-07-01", words.join(" ")));
 		}
 
-		const buildStarted = performance.now();
+		// The processor time this takes, not the clock's, which other programs stretch. GitHub's machines are slower.
+		const slower = Number(process.env.SMOKE_SLOW_MACHINE_FACTOR ?? 1);
+		const spent = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+		const buildStarted = spent();
 		const big = buildIndex(many);
-		const buildMs = performance.now() - buildStarted;
-		const queryStarted = performance.now();
+		const buildMs = spent() - buildStarted;
+		const queryStarted = spent();
 		const hits = search(big, `${pool[3]} ${pool[400]} ${pool[800]}`);
-		const queryMs = performance.now() - queryStarted;
-		const filteredStarted = performance.now();
+		const queryMs = spent() - queryStarted;
+		const filteredStarted = spent();
 		const filtered = search(big, `${pool[3]} ${pool[400]}`, { filters: { topic: "topic7", since: "2026-07" } });
-		const filteredMs = performance.now() - filteredStarted;
+		const filteredMs = spent() - filteredStarted;
 
 		assert(big.size === 10_000, `the big index holds every document (${big.size})`);
 		assert(hits.length === 10, `a query over ten thousand notes still answers with a page of results (${hits.length})`);
 		assert(filtered.every((hit) => hit.doc.topic === "topic7"), "the filters hold at that size too");
-		assert(buildMs < 1000, `building ten thousand notes took ${buildMs.toFixed(0)} ms, which is far past the few hundred milliseconds this is built for`);
-		assert(queryMs < 100 && filteredMs < 100, `a query took ${queryMs.toFixed(1)} ms and a filtered one ${filteredMs.toFixed(1)} ms, far past the 20 ms this is built for`);
+		assert(buildMs < 1000 * slower, `building ten thousand notes took ${buildMs.toFixed(0)} ms, which is far past the few hundred milliseconds this is built for`);
+		assert(queryMs < 100 * slower && filteredMs < 100 * slower, `a query took ${queryMs.toFixed(1)} ms and a filtered one ${filteredMs.toFixed(1)} ms, far past the 20 ms this is built for`);
 		pass(`ten thousand notes of forty words: ${buildMs.toFixed(0)} ms to build, ${queryMs.toFixed(1)} ms to answer, ${filteredMs.toFixed(1)} ms filtered`);
 	}
 

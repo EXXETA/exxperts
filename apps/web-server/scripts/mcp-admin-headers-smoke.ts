@@ -131,7 +131,7 @@ async function main(): Promise<void> {
 }
 
 // The connection test's own 20 s timer would keep the process alive.
-main().then(
+await main().then(
 	() => process.exit(0),
 	(err) => {
 		console.error(err);

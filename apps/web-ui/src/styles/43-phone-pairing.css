@@ -1,0 +1,110 @@
+/* Pairing a phone at the computer, the phone's own settings page, and the card a new phone starts with. */
+
+/* A phone that asks, above everything else on Phone access. */
+.remote-pending-row {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: 4px 16px;
+	margin: 0 0 20px;
+	padding: 18px 20px;
+	border: 1.5px solid var(--fg);
+	border-radius: 16px;
+	background: var(--exx-surface);
+	scroll-margin: 24px;
+	animation: remote-pending-in 260ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.settings-dialog.settings-look-next .remote-pending-row { background: var(--exx-settings-card); }
+@keyframes remote-pending-in {
+	from { opacity: 0; transform: translateY(-8px); }
+}
+.remote-pending-words {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.remote-pending-name {
+	font-weight: 600;
+	font-size: 16px;
+	line-height: 22px;
+	overflow-wrap: anywhere;
+}
+.remote-pending-line {
+	color: var(--muted);
+	font-size: 13.5px;
+	line-height: 20px;
+}
+.remote-pending-actions {
+	grid-column: 1 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	margin-top: 14px;
+}
+.remote-pending-actions > .remote-capability-seg { margin-right: auto; }
+
+/* With no phone paired yet the code leads the page, above the rows. */
+.remote-pairing-panel:has(+ .settings-rows) { margin: 0 0 20px; }
+:root:root:root .settings-dialog.settings-look-next .remote-pairing-panel:has(+ .settings-rows):first-child { margin: 0 0 20px; }
+.remote-pairing-title {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 22px;
+}
+.remote-pairing-steps {
+	margin: 0;
+	padding-left: 20px;
+	color: var(--fg-soft);
+	font-size: 14px;
+	line-height: 24px;
+}
+.remote-pairing-steps li { padding-left: 4px; }
+.remote-pairing-panel :is(.remote-pairing-qr, .remote-pairing-qr-pending) {
+	width: 184px;
+	height: 184px;
+}
+.remote-pairing-side .remote-address {
+	justify-content: space-between;
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 20px;
+}
+.remote-pairing-side .remote-address + .remote-address { margin-top: 6px; }
+.settings-dialog .remote-pairing-side .remote-master-footnote { color: var(--exx-text-muted); }
+.remote-pairing-side .remote-address code { font-size: 12.5px; }
+
+.settings-dialog .this-phone .this-phone-note {
+	margin: 14px 4px 0;
+	color: var(--exx-text-muted);
+	font-size: 13.5px;
+	line-height: 20px;
+	text-wrap: pretty;
+}
+
+/* What a new phone is offered: a card on All rooms, as quiet as they are. */
+.phone-welcome {
+	box-sizing: border-box;
+	padding: 14px 16px;
+	border-radius: var(--calm-card, 14px);
+	background: var(--calm-raised, var(--exx-surface));
+	color: var(--exx-text);
+}
+.phone-welcome-top { display: flex; align-items: flex-start; gap: 12px; }
+.phone-welcome-top > div { min-width: 0; }
+.phone-welcome-top img { flex: none; width: 28px; height: 28px; border-radius: 7px; }
+.phone-welcome-bell { flex: none; display: grid; place-items: center; width: 28px; height: 24px; color: var(--exx-text-muted); }
+.phone-welcome strong { display: block; font: var(--type-row); }
+.phone-welcome p { margin: 2px 0 0; color: var(--exx-text-muted); font: var(--type-small); text-wrap: pretty; }
+.phone-welcome .phone-welcome-problem { margin-top: 10px; color: var(--error-text); }
+.phone-welcome-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+@media (max-width: 760px) {
+	.remote-pending-actions > .remote-capability-seg { flex: 1 0 100%; }
+	.remote-pending-actions > .remote-capability-seg button { flex: 1; min-height: 44px; }
+	.remote-pending-actions > .rs-btn { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.remote-pending-row { animation: none; }
+}

@@ -2,6 +2,8 @@ import {
 	processScheduledPromptBackgroundRunExecutionOnce,
 	type ScheduledPromptBackgroundExecutionSummary,
 } from "./scheduled-prompt-background-execution.js";
+import { stillWaking } from "./asleep.js";
+import { wakesSoon } from "./schedule-soon.js";
 
 const DEFAULT_EXECUTION_LOOP_ENABLED = true;
 const DEFAULT_EXECUTION_LOOP_INTERVAL_MS = 15_000;
@@ -201,6 +203,9 @@ export function startScheduledPromptBackgroundExecutionLoop(
 	// The runs a tick set aside while their card waits, until each has recorded its end.
 	const parkedRuns = new Set<Promise<unknown>>();
 	let timer: ReturnType<typeof setTimeout> | null = null;
+	// Asked for while a look was under way: the next one follows at once (schedule-soon.ts).
+	let again = false;
+	let letGo = (): void => {};
 
 	const clearTimer = (): void => {
 		if (timer) {
@@ -245,12 +250,16 @@ export function startScheduledPromptBackgroundExecutionLoop(
 
 	const runTick = async (): Promise<void> => {
 		if (stopped) return;
+		// Just awake: a run that began now would find no network yet.
+		if (stillWaking()) return scheduleNext(1_000);
 		try {
 			await runWithGuard();
 		} catch (error) {
 			resolved.logger?.error?.({ error: safeErrorMessage(error) }, "Scheduled prompt background execution loop tick failed");
 		} finally {
-			if (!stopped) scheduleNext(resolved.intervalMs);
+			const next = again ? 0 : resolved.intervalMs;
+			again = false;
+			if (!stopped) scheduleNext(next);
 		}
 	};
 
@@ -266,6 +275,10 @@ export function startScheduledPromptBackgroundExecutionLoop(
 			},
 			"Scheduled prompt background execution loop started",
 		);
+		letGo = wakesSoon("run", () => {
+			if (running) again = true;
+			else scheduleNext(0);
+		});
 		scheduleNext(resolved.runOnStart ? 0 : resolved.intervalMs);
 	}
 
@@ -273,6 +286,7 @@ export function startScheduledPromptBackgroundExecutionLoop(
 		stop(): void {
 			if (stopped) return;
 			stopped = true;
+			letGo();
 			clearTimer();
 			resolved.logger?.info?.({ intervalMs: resolved.intervalMs }, "Scheduled prompt background execution loop stopped");
 		},

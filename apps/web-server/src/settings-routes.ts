@@ -1,8 +1,9 @@
+import { allRoomsLines, allRoomsTextSaved, givenToChange, withoutLineBefore } from "./all-rooms-notes.js";
 import type { FastifyRequest } from "fastify";
 import { readGlobalInstructions, ROOM_INSTRUCTIONS_MAX_CHARS, writeGlobalInstructions } from "./persistent-room-instructions.js";
 import { type HiddenRooms, type RoomOrderStorageOptions, roomOrderPayload, readRoomOrder, saveRoomOrder, ROOM_ORDER_SAVE_FAILED_SENTENCE } from "./room-order-store.js";
 import { readWebSearchSettings, writeWebSearchSettings, WebSearchSettingsError, WebSearchSettingsUnreadableError } from "./web-search-settings.js";
-import { resolveWhatsNew, acknowledgeWhatsNew } from "./whats-new.js";
+import { acknowledgeWhatsNew, newsAgain, resolveWhatsNew } from "./whats-new.js";
 import { startSearxngSetup, searxngSetupStatus } from "./searxng-setup.js";
 import { REPO_ROOT } from "./server-install-root.js";
 import { app } from "./server-app.js";
@@ -38,10 +39,24 @@ function webSearchSettingsPayload() {
 // refusals, same three states). Which rooms follow it is each room's switch.
 app.get("/api/settings/instructions", async () => ({ instructions: readGlobalInstructions(), maxChars: ROOM_INSTRUCTIONS_MAX_CHARS }));
 
+// The lines of it that came from a room's note, for that group in every room's Memory. A phone learns nothing of a room it may not see.
+app.get("/api/settings/instructions/notes", async (req) => ({ lines: allRoomsLines((room) => !!(req as any).exxRemoteDevice && remoteRoomExposure.isHidden(room)) }));
+
 app.put("/api/settings/instructions", async (req, reply) => {
 	try {
 		const body = (req.body ?? {}) as any;
-		return { instructions: writeGlobalInstructions(body.text), maxChars: ROOM_INSTRUCTIONS_MAX_CHARS };
+		// `over`: the text the page changed, by its fingerprint, null for none. Another window or a room's note may have changed it since.
+		const now = readGlobalInstructions();
+		if (body.over !== undefined && now.fingerprint !== body.over) return reply.code(409).send({ error: "These instructions were changed somewhere else meanwhile. Save again to replace them with yours, or choose Discard to see them.", code: "changed_meanwhile", now: { instructions: now, maxChars: ROOM_INSTRUCTIONS_MAX_CHARS } });
+		// Read before the text is written, and the text put back where the list can't be: a failed save changes nothing.
+		const lines = givenToChange(), instructions = writeGlobalInstructions(withoutLineBefore(body.text, body.given));
+		try {
+			allRoomsTextSaved(instructions.text, body.given, lines);
+		} catch (error) {
+			if (!now.unreadable) writeGlobalInstructions(now.text);
+			throw error;
+		}
+		return { instructions, maxChars: ROOM_INSTRUCTIONS_MAX_CHARS };
 	} catch (e) {
 		const statusCode = (e as any).statusCode;
 		if (statusCode === 400) return reply.code(400).send({ error: (e as Error).message });
@@ -92,7 +107,8 @@ app.get("/api/settings/web-search", async () => webSearchSettingsPayload());
 
 // The GET can record: a fresh install, or an update with nothing to show, is
 // recorded quietly. The POST records the running version and is idempotent.
-app.get("/api/whats-new", async () => resolveWhatsNew());
+// With ?again it is asked for by a person, and neither counts as seen nor records.
+app.get("/api/whats-new", async (req) => "again" in (req.query as Record<string, unknown>) ? newsAgain() : resolveWhatsNew());
 
 app.post("/api/whats-new/seen", async () => {
 	acknowledgeWhatsNew();

@@ -75,7 +75,8 @@ function writeFolderConnectorFile(workspace: string, file: ".mcp.json" | ".pi/mc
 
 // The person's own connectors: `github` over HTTP (a recorder counts every
 // request that reaches it), `cwd-probe`, a command that records the folder
-// it was started in, and `eager-probe`, started with every session: it exits
+// it was started in, and `eager-probe`, given to every room here and started
+// with each of its sessions: it exits
 // at once, so the adapter logs its failed start once the session's eager
 // starts are all done, a folder file's eager connector among them.
 let githubHits = 0;
@@ -164,6 +165,7 @@ async function createRoom(displayName: string, workspace: string, workspaceAcces
 	const agentId = String(room.body?.agent?.id ?? room.body?.agent?.agentId ?? "");
 	const ws = await requestJson(`/api/persistent-agents/${encodeURIComponent(agentId)}/workspace-default`, { method: "PUT", body: JSON.stringify({ root: workspace, displayLabel: displayName, workspaceAccessMode }) });
 	assert(ws.status === 200, `workspace default PUT: expected 200, got ${ws.status}: ${JSON.stringify(ws.body).slice(0, 300)}`);
+	if (workspaceAccessMode === "localFiles") await grant(agentId, "eager-probe");
 	return agentId;
 }
 
@@ -297,6 +299,7 @@ try {
 	// connectors end with it: `slow-probe` is still starting when the run ends.
 	writePersonalConnectors({ "slow-probe": eagerStandIn("slow-probe", 2_000) });
 	const backgroundRoom = await createRoom("Folder Background", path.join(tempHome, "ws-bg"));
+	await grant(backgroundRoom, "slow-probe");
 	writeFolderConnectorFile(path.join(tempHome, "ws-bg"), ".mcp.json", "background");
 	const backgroundStartsBefore = countLines(serverOutput, EAGER_DONE);
 	await runScheduled(backgroundRoom, "folder check");
@@ -311,6 +314,7 @@ try {
 	// that a slow run still ends before it, so the end gives up waiting and the failed start's own close is what ends it.
 	writePersonalConnectors({ "stuck-probe": eagerStandIn("stuck-probe", 15_000) });
 	const stuckRoom = await createRoom("Folder Stuck", path.join(tempHome, "ws-stuck"));
+	await grant(stuckRoom, "stuck-probe");
 	await runScheduled(stuckRoom, "stuck check");
 	await checkEndedWithRun("stuck-probe");
 	writePersonalConnectors();

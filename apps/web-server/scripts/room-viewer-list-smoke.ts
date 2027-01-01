@@ -39,7 +39,6 @@ fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.str
 
 const { archivePersistentAgent, createPersistentAgentFromScaffoldInput, createPersistentAgentInstance, listArchivedPersistentAgents, listPersistentAgents, writePersistentAgentThread } = await import("../src/persistent-agents.js");
 const { buildMemoryAskContext } = await import("../src/memory-ask.js");
-const { buildMemoryDigest, buildMemoryOverview, searchMemory } = await import("../src/memory-api.js");
 const { aiDefaultsPayload } = await import("../src/ai-models.js");
 const { writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
 
@@ -222,10 +221,7 @@ try {
 	writePersistentRoomMaintenanceSettings(hidden, { memoryBudgetTokens: 20_000 });
 
 	const READERS: Array<{ name: string; roomsSeen: (viewer: RoomViewer) => string[] }> = [
-		{ name: "buildMemoryOverview", roomsSeen: (viewer) => ids(buildMemoryOverview(viewer).rooms) },
-		{ name: "searchMemory", roomsSeen: (viewer) => [...new Set(searchMemory(viewer, "sharedroomword").map((hit) => hit.roomId))] },
 		{ name: "buildMemoryAskContext", roomsSeen: (viewer) => { const { context } = buildMemoryAskContext(viewer, "What was said?"); return [shown, hidden].filter((id) => context.includes(WORDS[id])); } },
-		{ name: "buildMemoryDigest", roomsSeen: (viewer) => ids(buildMemoryDigest(viewer, 0).rooms) },
 	];
 	for (const { name, roomsSeen } of READERS) {
 		check(`${name}: passes the viewer to the list`, () => {
@@ -267,21 +263,13 @@ try {
 	});
 
 	check("a room asked for by name outside the set answers like no room at all", () => {
-		assert.deepEqual(searchMemory(new Set([shown]), "sharedroomword", hidden), []);
-		assert.ok(searchMemory(new Set([hidden]), "sharedroomword", hidden).length > 0, "the same search with the room in the set finds it");
 		assert.equal(buildMemoryAskContext(new Set([shown]), "What was said?", undefined, [hidden]).context, "");
 		assert.ok(buildMemoryAskContext(new Set([hidden]), "What was said?", undefined, [hidden]).context.includes(WORDS[hidden]), "the same ask with the room in the set reads it");
 	});
 
 	check("the memory readers and the AI defaults refuse a forgotten viewer, at the compiler and at run time", () => {
-		// @ts-expect-error a forgotten viewer must fail the type check
-		assert.throws(() => buildMemoryOverview(), /needs a viewer/);
-		// @ts-expect-error a call written before the viewer must fail the type check
-		assert.throws(() => searchMemory("sharedroomword", shown), /needs a viewer/);
 		// @ts-expect-error a call written before the viewer must fail the type check
 		assert.throws(() => buildMemoryAskContext("What was said?"), /needs a viewer/);
-		// @ts-expect-error a call written before the viewer must fail the type check
-		assert.throws(() => buildMemoryDigest(0), /needs a viewer/);
 		// @ts-expect-error a forgotten viewer must fail the type check
 		assert.throws(() => aiDefaultsPayload(), /needs a viewer/);
 	});

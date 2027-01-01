@@ -1,0 +1,23 @@
+/* Settings, Privacy and data, Copy and move (copy-section.tsx): every room in one file, and such a file brought in. */
+.settings-copy .copy-progress { width: 100%; max-width: 360px; margin: 8px 0 2px; }
+.settings-copy .copy-rooms { display: flex; align-items: center; gap: 8px; margin-top: 6px; white-space: nowrap; }
+.settings-copy .copy-line { margin-top: 4px; }
+.settings-copy .copy-line.is-done { color: var(--exx-text); }
+.settings-copy .copy-line.is-done::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--success); }
+.settings-copy .copy-points { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.settings-copy .copy-points strong { color: var(--exx-text); font-weight: 500; }
+/* A room in the list: its tick, its door, then its words, on one line at their middle. */
+.settings-copy .copy-list > label { cursor: pointer; }
+.settings-copy .copy-list .settings-row { align-items: center; gap: 12px; }
+.settings-copy .copy-list .settings-row > input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; }
+.settings-copy .copy-list .settings-row > :is(input[type="checkbox"], .room-mark, .rs-btn) { align-self: center; }
+.settings-copy .copy-list .room-mark { flex: none; }
+.settings-copy .copy-door { --room-mark: 28px; }
+.settings-copy .copy-list .settings-row-main { flex: 1 1 auto; min-width: 0; }
+.settings-copy .copy-list .settings-row-label { overflow-wrap: anywhere; }
+.settings-copy .copy-tag { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--look-tile, var(--exx-surface-hover)); color: var(--exx-text-muted); font-size: var(--size-meta); font-weight: 400; line-height: 16px; white-space: nowrap; }
+.settings-copy .copy-under { display: flex; flex-direction: column; gap: 4px; }
+.settings-copy .copy-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.settings-copy .copy-actions .settings-row-sub { margin-left: 4px; }
+/* A second heading in one section, such as the tasks that came along, stands as far off as a section's own. */
+.settings-copy .settings-group > * + .group-head { margin-top: 24px; }

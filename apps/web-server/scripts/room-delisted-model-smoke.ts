@@ -87,7 +87,7 @@ async function firstSessionFrame(agentId: string, conversationId: string, model:
 try {
 	fs.mkdirSync(agentDir, { recursive: true });
 	fs.mkdirSync(productAppRoot, { recursive: true });
-	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "synthetic-oauth-access-do-not-print", refresh: "synthetic-oauth-refresh-do-not-print", expires: Date.now() + 600_000 } }, null, 2));
+	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ anthropic: { type: "claude_code" } }, null, 2));
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "anthropic" }, null, 2));
 
 	// The room and its conversation, written the way a build that still listed

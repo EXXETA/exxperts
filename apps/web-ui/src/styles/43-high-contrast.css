@@ -1,0 +1,136 @@
+/* HIGH CONTRAST (Settings, Appearance, or the device's own setting; contrast.ts): the same screens with other values. Words
+   stand out from their ground by 7 to 1 or more, and what can be pressed or written in has an edge one can see. */
+
+/* Three times, to stand over each theme's own values and over the calm look's (60-calm.css). */
+:root:root:root[data-contrast="high"] {
+	--calm-ground: #000000;
+	--calm-raised: #161616;
+	--calm-box: #000000;
+	--calm-edge: #7c7c7c;
+	--calm-box-edge: #b4b4b4;
+	--calm-look-edge: #8c8c8c;
+	--calm-own: #c3c6ff;
+	--calm-own-ink: #000000;
+	--calm-grey-said: #3a3a3a;
+	--exx-text: #ffffff;
+	--exx-text-soft: #f0f0f0;
+	--exx-text-muted: #d2d2d2;
+	--exx-text-disabled: #b0b0b0;
+	--exx-icon-quiet: #d2d2d2;
+	--exx-border: #9a9a9a;
+	--exx-border-soft: #7c7c7c;
+	--exx-border-card: #7c7c7c;
+	--exx-border-field: #b4b4b4;
+	--exx-border-field-hover: #ffffff;
+	--exx-hairline: #7c7c7c;
+	--exx-menu-line: #7c7c7c;
+	--exx-divider: #7c7c7c;
+	--exx-settings-line: #7c7c7c;
+	--exx-switch-off: #a8a8a8;
+	--exx-switch-off-hover: #c4c4c4;
+	--exx-focus: #ffffff;
+	--exx-success: #8fe39d;
+	--exx-warning: #ffc861;
+	--exx-input-needed: #ffb070;
+	--exx-unseen: #b9c8ff;
+	--exx-working: #b9c8ff;
+	--exx-plan: #c3cdff;
+	--exx-plan-shape: #b9c8ff;
+	--exx-danger: #ff9c9c;
+	--exx-danger-strong: #ff9c9c;
+	--error-text: #ffa8a8;
+	--exx-action-danger-bg: #ff9c9c;
+	--exx-action-danger-fg: #000000;
+	--exx-pill-drop: #ffc0aa;
+	--exx-pill-update: #b4ceff;
+	--exx-pill-reorganize: #e2c8ff;
+	--exx-tick: #8fe39d;
+	--ring-idle: #7c7c7c;
+}
+:root:root:root[data-contrast="high"][data-theme="light"] {
+	--calm-ground: #ffffff;
+	--calm-raised: #f4f4f4;
+	--calm-box: #ffffff;
+	--calm-edge: #8a8a8a;
+	--calm-box-edge: #5a5a5a;
+	--calm-look-edge: #767676;
+	--calm-own: #33378f;
+	--calm-own-ink: #ffffff;
+	--calm-grey-said: #dcdcdc;
+	--exx-text: #000000;
+	--exx-text-soft: #1a1a1a;
+	--exx-text-muted: #3d3d3d;
+	--exx-text-disabled: #595959;
+	--exx-icon-quiet: #3d3d3d;
+	--exx-border: #6b6b6b;
+	--exx-border-soft: #8a8a8a;
+	--exx-border-card: #8a8a8a;
+	--exx-border-field: #5a5a5a;
+	--exx-border-field-hover: #000000;
+	--exx-hairline: #8a8a8a;
+	--exx-menu-line: #8a8a8a;
+	--exx-divider: #8a8a8a;
+	--exx-settings-line: #8a8a8a;
+	--exx-switch-off: #636363;
+	--exx-switch-off-hover: #4a4a4a;
+	--exx-focus: #000000;
+	--exx-success: #14521f;
+	--exx-warning: #6a4200;
+	--exx-input-needed: #7a3a00;
+	--exx-unseen: #2f42a8;
+	--exx-working: #2f42a8;
+	--exx-plan: #2b3c98;
+	--exx-plan-shape: #2f42a8;
+	--exx-danger: #8f1414;
+	--exx-danger-strong: #8f1414;
+	--warning-text: #6a4200;
+	--error-text: #8f1414;
+	--exx-action-danger-bg: #8f1414;
+	--exx-action-danger-fg: #ffffff;
+	--exx-pill-drop: #74300f;
+	--exx-pill-update: #20408f;
+	--exx-pill-reorganize: #55308a;
+	--exx-tick: #14521f;
+	--ring-idle: #8a8a8a;
+}
+
+/* Inside a room its own colour stays, a good step darker or lighter, with white or black words on it. */
+:root:root:root[data-contrast="high"] .in-room {
+	--calm-own: color-mix(in oklab, var(--room-own-dark) 45%, #ffffff);
+	--calm-own-ink: #000000;
+	--exx-on-edge: var(--calm-own);
+	--room-ink: oklch(.88 calc(.07 * var(--room-strength, 1)) var(--room-hue));
+	--exx-plan-shape: var(--room-ink);
+	--chart-1: color-mix(in oklab, var(--room-own-dark) 62%, #ffffff);
+	--chart-2: color-mix(in oklab, var(--room-chart-2-dark) 62%, #ffffff);
+	--chart-3: color-mix(in oklab, var(--room-chart-3-dark) 62%, #ffffff);
+	--chart-4: color-mix(in oklab, var(--room-chart-4-dark) 62%, #ffffff);
+	--chart-5: color-mix(in oklab, var(--room-chart-5-dark) 62%, #ffffff);
+	--chart-6: color-mix(in oklab, var(--room-chart-6-dark) 62%, #ffffff);
+}
+:root:root:root[data-contrast="high"][data-theme="light"] .in-room {
+	--calm-own: color-mix(in oklab, var(--room-own-light) 55%, #000000);
+	--calm-own-ink: #ffffff;
+	--room-ink: oklch(.34 calc(.1 * var(--room-strength, 1)) var(--room-hue));
+	--chart-1: color-mix(in oklab, var(--room-own-edge) 62%, #000000);
+	--chart-2: color-mix(in oklab, var(--room-chart-2-light) 62%, #000000);
+	--chart-3: color-mix(in oklab, var(--room-chart-3-light) 62%, #000000);
+	--chart-4: color-mix(in oklab, var(--room-chart-4-light) 62%, #000000);
+	--chart-5: color-mix(in oklab, var(--room-chart-5-light) 62%, #000000);
+	--chart-6: color-mix(in oklab, var(--room-chart-6-light) 62%, #000000);
+}
+
+/* What only half shows at rest stands at full strength; a button has an edge, and the row one is on a ground one can't miss. */
+:root:root:root[data-contrast="high"] {
+	& ::placeholder { opacity: 1; }
+	& .image-actions { opacity: 1; }
+	& .rs-btn:not(.rs-btn-quiet, .rs-btn-primary) { --btn-edge: var(--exx-border); }
+	& .rooms-sidebar { --side-here: var(--exx-nav-on); --side-hover: var(--exx-nav-hover); }
+	--exx-nav-on: color-mix(in srgb, var(--exx-text) 24%, var(--calm-ground));
+	--exx-nav-hover: color-mix(in srgb, var(--exx-text) 14%, var(--calm-ground));
+}
+:root:root:root[data-contrast="high"][data-theme="light"] { --exx-nav-on: color-mix(in srgb, var(--exx-text) 15%, var(--calm-ground)); --exx-nav-hover: color-mix(in srgb, var(--exx-text) 8%, var(--calm-ground)); }
+
+/* Its own picture in Settings, the same whichever is on: quiet grey letters, and black or white ones in a frame. */
+.look-picture.look-contrast { display: grid; place-items: center; font: 500 26px/1 var(--exx-font-sans); --look-ground: #121212; color: #8f8f8f; &.is-high { --look-ground: #000000; color: #ffffff; font-weight: 700; } }
+:root[data-theme="light"] .look-picture.look-contrast { --look-ground: #ffffff; color: #8a8a8a; &.is-high { color: #000000; } }

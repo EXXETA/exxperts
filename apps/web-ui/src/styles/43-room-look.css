@@ -1,0 +1,21 @@
+/* A ROOM'S LOOK (room-look.ts, room-door.tsx): each room has a door of its own, the same wherever the room is named.
+   --room-hue and --room-strength (0 for a grey) are its colour's, set on the element; these are the colours made from them. */
+:root :is(.room-mark, .has-room-colour) {
+	--room-fill: oklch(.55 calc(.155 * var(--room-strength, 1)) var(--room-hue));
+	--room-fill-top: oklch(.69 calc(.15 * var(--room-strength, 1)) var(--room-hue));
+	--room-ink: oklch(.8 calc(.1 * var(--room-strength, 1)) var(--room-hue));
+	--room-wash: oklch(.7 calc(.13 * var(--room-strength, 1)) var(--room-hue) / .13);
+}
+:root[data-theme="light"] :is(.room-mark, .has-room-colour) {
+	--room-ink: oklch(.46 calc(.115 * var(--room-strength, 1)) var(--room-hue));
+	--room-wash: oklch(.62 calc(.15 * var(--room-strength, 1)) var(--room-hue) / .09);
+}
+/* The door is loud enough: bars, rows, messages and tiles around it stay grey. */
+.room-mark { position: relative; display: inline-block; flex: none; width: var(--room-mark); height: var(--room-mark); }
+/* The door itself is drawn and painted in door-picture.tsx. */
+.room-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.room-mark text { font-family: var(--exx-font-sans); font-weight: 700; user-select: none; }
+.door-tag.swings { animation: door-tag-swings 1.5s ease-out; }
+@keyframes door-tag-swings { 0% { transform: rotate(26deg); } 18% { transform: rotate(-19deg); } 36% { transform: rotate(13deg); } 54% { transform: rotate(-8deg); } 72% { transform: rotate(4deg); } 88% { transform: rotate(-1.5deg); } }
+@media (prefers-reduced-motion: reduce) { .door-run { display: none; } .door-tag.swings { animation: none; } }
+@media (forced-colors: active) { .room-mark { forced-color-adjust: none; } }

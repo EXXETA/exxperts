@@ -13,7 +13,9 @@
 // leaves them. A file's bytes come only as a
 // download, with the sandbox headers, and none of them for a refused request, a
 // file swapped between the check and the read, or one past the size a chat file
-// is read at. Every refused row has an allowed neighbour.
+// is read at. While a cloud drive brings a file that was only online, everything
+// else in the app goes on, also when it never comes; one it doesn't bring says that
+// it is only online, and a search asks for none. Every refused row has an allowed neighbour.
 //
 // It plants folders in the home it runs under, so it refuses to start anywhere
 // but the throwaway home `npm run smokes` makes.
@@ -25,6 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import JSZip from "jszip";
 
+import { CANT_SHOW, failedLine, ONLY_ONLINE } from "../../web-ui/src/components/file-previews/file-view-words.js";
 import { sheetCell, workbookFile } from "./office-fixtures.js";
 import { SMOKE_SERVER_AUTH_ENV } from "./smoke-server-process.js";
 
@@ -66,7 +69,8 @@ const policyStore = await import("../src/persistent-room-workspace-policy.js");
 const { saveAlsoAllowedFolders } = await import("../src/room-box/also-allowed.js");
 const { realPathOf } = await import("../src/room-box/box-closed.js");
 const { classifyRemoteRoute } = await import("../src/remote-route-policy.js");
-const { afterJudgedReadForTests, aroundWorkerForTests, fileOpens, folderFileCommand, listRoomFolderLevel, pauseAfterCheckForTests, takeFolderFileAction } = await import("../src/room-folder-files.js");
+const { afterJudgedReadForTests, aroundWorkerForTests, driveWaitForTests, fileOpens, folderFileCommand, listRoomFolderLevel, pauseAfterCheckForTests, takeFolderFileAction } = await import("../src/room-folder-files.js");
+const { findFilesOf, readFindFiles } = await import("../src/find-files.js");
 const { FOLDER_LEVEL_LIMIT } = await import("../src/room-folder-shapes.js");
 const { SHELF_READ_MAX_FILE_BYTES } = await import("../src/persistent-room-shelf-reading.js");
 const { registerServerHooks } = await import("../src/server-hooks.js");
@@ -293,7 +297,7 @@ try {
 		const answer = await places(room);
 		assert(answer.status === 200, `places: ${answer.status} ${JSON.stringify(answer.body)}`);
 		assert(same(answer.body.room, { state: "open", name: "Harbour Survey", path: survey }), `the room's folder: ${JSON.stringify(answer.body.room)}`);
-		assert(same(answer.body.alsoAllowed, [{ name: "Finance", path: finance, access: "read" }, { name: "Archive 2025", path: archive, access: "write" }]), `Also allowed: ${JSON.stringify(answer.body.alsoAllowed)}`);
+		assert(same(answer.body.alsoAllowed, [{ name: "Finance", path: finance, access: "read", given: true }, { name: "Archive 2025", path: archive, access: "write" }]), `Also allowed: ${JSON.stringify(answer.body.alsoAllowed)}`);
 		assert(answer.body.system === (mac ? "mac" : windows ? "windows" : null), `system: ${answer.body.system}`);
 	});
 
@@ -303,11 +307,11 @@ try {
 		await refusedWithNoStart("a level of a room with no folder", () => level(noFolderRoom, finance), 400);
 	});
 
-	await row("one level of the room's folder: folders first, links left out, secrets and the app's data hidden and counted", async () => {
+	await row("one level of the room's folder: links left out, secrets and the app's data hidden and counted", async () => {
 		const answer = await level(room, survey);
 		assert(answer.status === 200, `level: ${answer.status} ${JSON.stringify(answer.body)}`);
 		const names = answer.body.entries.map((entry: any) => `${entry.kind === "folder" ? "/" : ""}${entry.name}`);
-		assert(same(names, ["/Helper.app", "/Received", "/Reports", "/Scans.pdf", "budget.xlsx", "chart.pdf", "contract.docx", "Installer.pkg", "macro.docm", "notes.md", "page.html", "run.sh", "shortcut.lnk", "soundings.csv"]), `names: ${JSON.stringify(names)}`);
+		assert(same(names.sort(), ["/Helper.app", "/Received", "/Reports", "/Scans.pdf", "Installer.pkg", "budget.xlsx", "chart.pdf", "contract.docx", "macro.docm", "notes.md", "page.html", "run.sh", "shortcut.lnk", "soundings.csv"]), `names: ${JSON.stringify(names)}`);
 		assert(answer.body.hidden === 3 && answer.body.more === false, `hidden ${answer.body.hidden}, more ${answer.body.more}`);
 		assert(!JSON.stringify(answer.body).includes("linked") && !JSON.stringify(answer.body).includes("Linked Folder"), "a link was listed");
 		const contract = answer.body.entries.find((entry: any) => entry.name === "contract.docx");
@@ -316,13 +320,14 @@ try {
 
 	await row("what each file offers, by its kind: Word, Excel or Open, and Show alone for a kind that runs", async () => {
 		const answer = await level(room, survey);
-		const opens = Object.fromEntries(answer.body.entries.map((entry: any) => [entry.name, entry.opens]));
+		const byName = (all: Record<string, string | null>) => Object.fromEntries(Object.entries(all).sort(([one], [other]) => (one < other ? -1 : 1)));
+		const opens = byName(Object.fromEntries(answer.body.entries.map((entry: any) => [entry.name, entry.opens])));
 		const expected = mac
 			? { "Helper.app": null, Received: null, Reports: null, "Scans.pdf": null, "budget.xlsx": "excel", "chart.pdf": "open", "contract.docx": "word", "Installer.pkg": null, "macro.docm": null, "notes.md": "open", "page.html": null, "run.sh": null, "shortcut.lnk": null, "soundings.csv": "excel" }
 			: windows
 				? { "Helper.app": null, Received: null, Reports: null, "Scans.pdf": null, "budget.xlsx": "open", "chart.pdf": "open", "contract.docx": "open", "Installer.pkg": null, "macro.docm": null, "notes.md": "open", "page.html": null, "run.sh": null, "shortcut.lnk": null, "soundings.csv": "open" }
 				: Object.fromEntries(Object.keys(opens).map((name) => [name, null]));
-		assert(same(opens, expected), `opens: ${JSON.stringify(opens)}`);
+		assert(same(opens, byName(expected)), `opens: ${JSON.stringify(opens)}`);
 	});
 
 	await row("a subfolder opens on request, and an Also allowed folder lists as the room's own does", async () => {
@@ -332,9 +337,12 @@ try {
 		assert(listed.status === 200 && same(listed.body.entries.map((entry: any) => entry.name), ["ledger.xlsx"]), `Finance: ${JSON.stringify(listed.body)}`);
 	});
 
-	await row(`at most ${FOLDER_LEVEL_LIMIT} entries a level, the rest said to be there, the hidden still counted`, async () => {
+	await row(`at most ${FOLDER_LEVEL_LIMIT} entries a level, the newest, the rest said to be there, the hidden still counted`, async () => {
+		const later = new Date(Date.now() + 60_000), newest = `item-${String(FOLDER_LEVEL_LIMIT + 4).padStart(5, "0")}.txt`;
+		fs.utimesSync(path.join(big, newest), later, later);
 		const answer = await level(bigRoom, big);
 		assert(answer.status === 200 && answer.body.entries.length === FOLDER_LEVEL_LIMIT && answer.body.more === true, `${answer.body.entries?.length} entries, more ${answer.body.more}`);
+		assert(answer.body.entries[0].name === newest, `the newest, last by name, is there: ${answer.body.entries[0].name}`);
 		assert(answer.body.hidden === 2, `hidden, the secret sorted last included: ${answer.body.hidden}`);
 		const small = await level(room, reports);
 		assert(small.body.more === false, "a small folder says there is more");
@@ -508,7 +516,7 @@ try {
 		process.env.NODE_OPTIONS = "--require evil --require ./preload.cjs";
 		try {
 			const listed = await level(room, planted);
-			assert(listed.status === 200 && same(listed.body.entries.map((each: any) => each.name), ["node_modules", "brief.docx", "preload.cjs"]), `the folder lists: ${listed.status} ${JSON.stringify(listed.body)}`);
+			assert(listed.status === 200 && same(listed.body.entries.map((each: any) => each.name).sort(), ["brief.docx", "node_modules", "preload.cjs"]), `the folder lists: ${listed.status} ${JSON.stringify(listed.body)}`);
 			assert(!fs.existsSync(marker), "the planted preload ran when the folder was listed");
 		} finally {
 			if (before === undefined) delete process.env.NODE_OPTIONS;
@@ -605,6 +613,15 @@ try {
 		assert(!JSON.stringify(opened).includes("planted") && !JSON.stringify(opened).includes("Helper.app"), "the planted app was named");
 	});
 
+	await row("what Office and the systems put beside a person's files isn't listed, nor counted as left out", async () => {
+		const policy = policyStore.readPersistentRoomDefaultCapabilityPolicy(room)!, before = await listRoomFolderLevel(policy, survey);
+		const helpers = ["~$budget.xlsx", ".DS_Store", "desktop.ini"].map((name) => path.join(survey, name));
+		for (const each of helpers) fs.writeFileSync(each, "x");
+		const after = await listRoomFolderLevel(policy, survey);
+		for (const each of helpers) fs.rmSync(each);
+		assert(same(after, before), `listed: ${after.entries.map(({ name }) => name).join(", ")}, left out: ${after.hidden}`);
+	});
+
 	await row("on Windows a file in a folder whose path has a comma is offered no Open, as Explorer couldn't take it; the same file elsewhere is", async () => {
 		const policy = policyStore.readPersistentRoomDefaultCapabilityPolicy(room)!;
 		const opens = async (folder: string, name: string) => (await listRoomFolderLevel(policy, folder, "win32")).entries.find((each) => each.name === name)?.opens;
@@ -645,8 +662,8 @@ try {
 			assert(same(folderFileCommand("open", "C:\\r\\a.docx", "win32"), { command: "C:\\Windows\\explorer.exe", args: ['"C:\\r\\a.docx"'], verbatim: true }), "windows: open");
 			assert(same(folderFileCommand("show", "C:\\r\\a.exe", "win32"), { command: "C:\\Windows\\explorer.exe", args: ['/select,"C:\\r\\a.exe"'], verbatim: true }), "windows: show");
 			assert(same(folderFileCommand("show", "C:\\a b\\c.txt", "win32"), { command: "C:\\Windows\\explorer.exe", args: ['/select,"C:\\a b\\c.txt"'], verbatim: true }), "windows: show a path with a space");
-			// Explorer splits at a comma: a name holding one could hand it the script before it, so it gets neither action, and no Open in the menu.
-			for (const action of ["open", "show"] as const) assert(folderFileCommand(action, "C:\\r\\run.bat,notes.docx", "win32") === null, `windows: ${action} on run.bat,notes.docx`);
+			// Explorer splits at a comma outside quotes: a name with one is shown, in its quotes, and never opened, as the script before the comma might be.
+			assert(folderFileCommand("open", "C:\\r\\run.bat,notes.docx", "win32") === null && same(folderFileCommand("show", "C:\\r\\run.bat,notes.docx", "win32")?.args, ['/select,"C:\\r\\run.bat,notes.docx"']), "windows: a name with a comma is shown and not opened");
 			assert(fileOpens("C:\\r\\run.bat,notes.docx", "windows") === null && fileOpens("C:\\r\\notes.docx", "windows") === "open", "windows: no Open for a name with a comma, Open beside it");
 			for (const name of ["a.exe", "a.bat", "a.ps1", "a.lnk", "a.msi", "a.xlsm", "a.js", "a.vbs", "a.url"]) assert(folderFileCommand("open", `C:\\r\\${name}`, "win32") === null, `windows: ${name}`);
 		} finally {
@@ -803,6 +820,117 @@ try {
 			servedAsDownload("at the size", await readFolderFile(room, atLimit, "file"), atLimit);
 		} finally {
 			for (const file of [atLimit, over, overSheet]) fs.rmSync(file, { force: true });
+		}
+	});
+
+	await row("a file that is only online: the app goes on while its drive brings it, one it doesn't bring says so, one that never ends holds up no other file, and a search asks for none", async () => {
+		const LATE_MS = 700;
+		const kinds = ["online.pptx", "online.docx", "online.xlsx", "online.pdf", "online.png", "online.txt"].map((name) => path.join(drawn, name));
+		// As a cloud drive leaves them: a size, and no place on the disk.
+		for (const file of kinds) {
+			fs.writeFileSync(file, "");
+			// Else Windows gives a file made longer its place on the disk at once.
+			if (windows) childProcess.execFileSync("fsutil", ["sparse", "setflag", file], { windowsHide: true });
+			fs.truncateSync(file, 5000);
+		}
+		const theirs = new Set(kinds.map((file) => fs.statSync(file).ino));
+		// The drive is asked by the read itself, which waits for it: one that holds the process, or one beside it.
+		let drive: "is off" | "is slow" | "never ends" = "is off";
+		let asked = 0, waiting = 0, most = 0;
+		const atLast: Array<() => void> = [];
+		const offline = () => Object.assign(new Error("ETIMEDOUT: connection timed out, read"), { code: "ETIMEDOUT" });
+		const probe = await fs.promises.open(kinds[0]!, "r");
+		const handles = Object.getPrototypeOf(probe) as { read: (...args: any[]) => Promise<unknown> };
+		await probe.close();
+		const { read } = handles;
+		const { readSync } = fs;
+		handles.read = async function (this: fs.promises.FileHandle, ...args: any[]) {
+			if (!theirs.has(fs.fstatSync(this.fd).ino)) return read.apply(this, args);
+			asked += 1;
+			waiting += 1;
+			most = Math.max(most, waiting);
+			if (drive === "never ends") await new Promise<void>((resolve) => atLast.push(resolve));
+			else await new Promise((resolve) => setTimeout(resolve, LATE_MS));
+			waiting -= 1;
+			if (drive === "is off") throw offline();
+			return read.apply(this, args);
+		};
+		(fs as any).readSync = (fd: number, ...args: any[]) => {
+			if (drive !== "is off" || !theirs.has(fs.fstatSync(fd).ino)) return (readSync as any)(fd, ...args);
+			asked += 1;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LATE_MS);
+			throw offline();
+		};
+		const waitFor = async (holds: () => boolean) => {
+			for (const until = Date.now() + 10_000; !holds(); await new Promise((resolve) => setTimeout(resolve, 10))) assert(Date.now() < until, "the drive's reads never got there");
+		};
+		/** The longest the app stood still while `ask` was answered. */
+		const stoodStill = async (ask: () => Promise<unknown>): Promise<number> => {
+			let last = Date.now(), longest = 0;
+			const look = () => { longest = Math.max(longest, Date.now() - last); last = Date.now(); };
+			const every = setInterval(look, 10);
+			await ask();
+			look();
+			clearInterval(every);
+			return longest;
+		};
+		try {
+			const wrong: string[] = [];
+			for (const file of kinds) {
+				let answer!: Read;
+				const still = await stoodStill(async () => { answer = await readFolderFile(room, file, /\.(pptx|docx|xlsx)$/.test(file) ? "view" : "file"); });
+				if (still > LATE_MS / 2) wrong.push(`${path.basename(file)}: the app stood still for ${still} ms`);
+				if (failedLine(answer.status) !== ONLY_ONLINE || answer.body?.code !== "only_online") wrong.push(`${path.basename(file)}: ${answer.status} ${JSON.stringify(answer.body)}, "${failedLine(answer.status)}"`);
+			}
+			const before = starts.length;
+			const opening = await stoodStill(() => act(room, kinds[0]!, "open"));
+			if (opening > LATE_MS / 2) wrong.push(`Open in its program: the app stood still for ${opening} ms`);
+			assert(starts.length === before, "a presentation that didn't come was handed to a program");
+			asked = 0;
+			// The first search goes on reading behind its answer.
+			let found = findFilesOf(room, true);
+			for (const until = Date.now() + 20_000; Date.now() < until && !found.some(({ name, words }) => name === "notes.md" && words.includes("Harbour")); found = findFilesOf(room, true)) {
+				await readFindFiles([room]);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			assert(found.some(({ name, words }) => name === "notes.md" && words.includes("Harbour")), "a search didn't read the notes, so it tests nothing");
+			if (asked > 0) wrong.push("a search asked the drive for a file");
+			if (!found.some(({ name }) => name === "online.txt")) wrong.push("a search didn't find the file by its name");
+			assert(wrong.length === 0, wrong.join("; "));
+			// So look files that are only online and come late, and small ones that are here but take no place of their own.
+			drive = "is slow";
+			for (const file of kinds.slice(3)) servedAsDownload(path.basename(file), await readFolderFile(room, file, "file"), file);
+			drive = "never ends";
+			most = 0;
+			driveWaitForTests(400);
+			const never = Promise.all(kinds.slice(2).map((file) => readFolderFile(room, file, "file")));
+			await waitFor(() => waiting === 2);
+			servedAsDownload("notes.md, while four files never come", await readFolderFile(room, path.join(drawn, "notes.md"), "file"), path.join(drawn, "notes.md"));
+			for (const answer of await never) assert(failedLine(answer.status) === ONLY_ONLINE, `one that never comes: ${answer.status} ${JSON.stringify(answer.body)}`);
+			assert(most === 2, `${most} files were asked for at once`);
+			drive = "is slow";
+			for (const come of atLast.splice(0)) come();
+			await waitFor(() => waiting === 0);
+			driveWaitForTests(60_000);
+			servedAsDownload("online.txt, once the drive is back", await readFolderFile(room, kinds[5]!, "file"), kinds[5]!);
+			const { open } = fs.promises;
+			(fs.promises as any).open = async (file: string, ...args: any[]) => {
+				if (file === kinds[3]) throw Object.assign(new Error("UNKNOWN: unknown error, open"), { code: "UNKNOWN" });
+				return (open as any)(file, ...args);
+			};
+			try {
+				const shut = await readFolderFile(room, kinds[3]!, "file");
+				assert(failedLine(shut.status) === ONLY_ONLINE, `one that can't even be opened: ${shut.status} ${JSON.stringify(shut.body)}`);
+			} finally {
+				(fs.promises as any).open = open;
+			}
+			assert(failedLine(500) === CANT_SHOW, "another failure isn't said to be the cloud's");
+		} finally {
+			for (const come of atLast) come();
+			driveWaitForTests(60_000);
+			handles.read = read;
+			(fs as any).readSync = readSync;
+			for (const file of kinds) fs.rmSync(file, { force: true });
 		}
 	});
 

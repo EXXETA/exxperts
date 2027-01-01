@@ -1,0 +1,3026 @@
+{
+	"A draft you can change": {
+		"de": "Ein Entwurf, den du ändern kannst",
+		"fr": "Un brouillon que vous pouvez modifier",
+		"es": "Un borrador que puedes cambiar",
+		"it": "Una bozza che puoi modificare"
+	},
+	"A little each day": {
+		"de": "Jeden Tag ein bisschen",
+		"fr": "Un peu chaque jour",
+		"es": "Un poco cada día",
+		"it": "Un po’ ogni giorno"
+	},
+	"A new room": {
+		"de": "Ein neuer Raum",
+		"fr": "Un nouveau salon",
+		"es": "Una sala nueva",
+		"it": "Una stanza nuova"
+	},
+	"A room for each topic": {
+		"de": "Ein Raum für jedes Thema",
+		"fr": "Un salon pour chaque sujet",
+		"es": "Una sala para cada tema",
+		"it": "Una stanza per ogni argomento"
+	},
+	"A room is for one project or topic. It remembers what you tell it.": {
+		"de": "Ein Raum ist für ein Projekt oder Thema da. Er merkt sich, was du ihm sagst.",
+		"fr": "Un salon sert à un seul projet ou sujet. Il se souvient de ce que vous lui dites.",
+		"es": "Una sala es para un proyecto o un tema. Recuerda lo que le cuentas.",
+		"it": "Una stanza serve a un solo progetto o argomento. Ricorda quello che le dici."
+	},
+	"A room is for one thing: a trip, a client, your garden. It remembers what you tell it. Other rooms see none of it, unless you ask them together.": {
+		"de": "Ein Raum ist für eine Sache da: eine Reise, einen Kunden, deinen Garten. Er merkt sich, was du ihm sagst. Andere Räume sehen nichts davon, außer du fragst sie gemeinsam.",
+		"fr": "Un salon sert à une seule chose : un voyage, un client, votre jardin. Il se souvient de ce que vous lui dites. Les autres salons n’en voient rien, sauf si vous les interrogez ensemble.",
+		"es": "Una sala es para una sola cosa: un viaje, un cliente, tu jardín. Recuerda lo que le cuentas. Las demás salas no ven nada de eso, salvo que les preguntes a todas juntas.",
+		"it": "Una stanza serve a una cosa sola: un viaggio, un cliente, il tuo giardino. Ricorda quello che le dici. Le altre stanze non ne vedono nulla, a meno che tu non le interroghi insieme."
+	},
+	"A room notes what matters. You can see each note, change it or delete it.": {
+		"de": "Ein Raum notiert, was wichtig ist. Du kannst jede Notiz sehen, ändern oder löschen.",
+		"fr": "Un salon note ce qui compte. Vous pouvez voir chaque note, la modifier ou la supprimer.",
+		"es": "Una sala anota lo que importa. Puedes ver cada nota, cambiarla o eliminarla.",
+		"it": "Una stanza annota ciò che conta. Puoi vedere ogni nota, modificarla o eliminarla."
+	},
+	"A room rests fully saved. Press Resume to continue where you left off.": {
+		"de": "Verlässt du einen Raum, bleibt alles gespeichert. Drück auf „Fortsetzen“, um dort weiterzumachen, wo du aufgehört hast.",
+		"fr": "Un salon au repos est entièrement enregistré. Appuyez sur Reprendre pour continuer là où vous en étiez.",
+		"es": "Una sala descansa con todo guardado. Pulsa Reanudar para seguir donde lo dejaste.",
+		"it": "Una stanza a riposo è completamente salvata. Premi Riprendi per continuare da dove avevi lasciato."
+	},
+	"A table for two at 19:30?": {
+		"de": "Ein Tisch für zwei um 19:30?",
+		"fr": "Une table pour deux à 19:30 ?",
+		"es": "¿Una mesa para dos a las 19:30?",
+		"it": "Un tavolo per due alle 19:30?"
+	},
+	"A table to fill in as you go": {
+		"de": "Eine Tabelle, die du nach und nach ausfüllst",
+		"fr": "Un tableau à remplir au fur et à mesure",
+		"es": "Una tabla para ir rellenando",
+		"it": "Una tabella da compilare man mano"
+	},
+	"AI accounts and models": {
+		"de": "KI-Konten und Modelle",
+		"fr": "Comptes et modèles d’IA",
+		"es": "Cuentas y modelos de IA",
+		"it": "Account e modelli di IA"
+	},
+	"API key or address": {
+		"de": "API-Schlüssel oder Adresse",
+		"fr": "Clé API ou adresse",
+		"es": "Clave de API o dirección",
+		"it": "Chiave API o indirizzo"
+	},
+	"About {room}, a draft you can change": {
+		"de": "Über {room}, ein Entwurf, den du ändern kannst",
+		"fr": "Au sujet de {room}, un brouillon que vous pouvez modifier",
+		"es": "Sobre {room}, un borrador que puedes cambiar",
+		"it": "Su {room}, una bozza che puoi modificare"
+	},
+	"Add a day or a room to narrow it: “{typed} yesterday”": {
+		"de": "Mit einem Tag oder einem Raum wird es genauer: „{typed} gestern“",
+		"fr": "Ajoutez un jour ou un salon pour affiner : « {typed} hier »",
+		"es": "Añade un día o una sala para acotar: «{typed} ayer»",
+		"it": "Aggiungi un giorno o una stanza per restringere la ricerca: “{typed} ieri”"
+	},
+	"All rooms ask first now.": {
+		"de": "Alle Räume fragen jetzt zuerst.",
+		"fr": "Tous les salons demandent d’abord, désormais.",
+		"es": "Ahora todas las salas preguntan antes.",
+		"it": "Ora tutte le stanze chiedono prima."
+	},
+	"All rooms{whatIsStill}": {
+		"de": "Alle Räume{whatIsStill}",
+		"fr": "Tous les salons{whatIsStill}",
+		"es": "Todas las salas{whatIsStill}",
+		"it": "Tutte le stanze{whatIsStill}"
+	},
+	"Also new": {
+		"de": "Außerdem neu",
+		"fr": "Aussi nouveau",
+		"es": "También nuevo",
+		"it": "Altre novità"
+	},
+	"Alt+": {
+		"de": "Alt+",
+		"fr": "Alt+",
+		"es": "Alt+",
+		"it": "Alt+"
+	},
+	"Alt+Down": {
+		"de": "Alt+↓",
+		"fr": "Alt+Bas",
+		"es": "Alt+Abajo",
+		"it": "Alt+Giù"
+	},
+	"Alt+Up": {
+		"de": "Alt+↑",
+		"fr": "Alt+Haut",
+		"es": "Alt+Arriba",
+		"it": "Alt+Su"
+	},
+	"Another door": {
+		"de": "Andere Tür",
+		"fr": "Une autre porte",
+		"es": "Otra puerta",
+		"it": "Un’altra porta"
+	},
+	"Apr": {
+		"de": "Apr",
+		"fr": "avr.",
+		"es": "abr",
+		"it": "apr"
+	},
+	"Archived rooms": {
+		"de": "Archivierte Räume",
+		"fr": "Salons archivés",
+		"es": "Salas archivadas",
+		"it": "Stanze archiviate"
+	},
+	"Archived rooms could not be loaded.": {
+		"de": "Archivierte Räume konnten nicht geladen werden.",
+		"fr": "Les salons archivés n’ont pas pu être chargés.",
+		"es": "No se han podido cargar las salas archivadas.",
+		"it": "Non è stato possibile caricare le stanze archiviate."
+	},
+	"Archived {fmtMemoryDay}": {
+		"de": "Archiviert {fmtMemoryDay}",
+		"fr": "Archivé le {fmtMemoryDay}",
+		"es": "Archivada: {fmtMemoryDay}",
+		"it": "Archiviata il {fmtMemoryDay}"
+	},
+	"Archived {fmtMemoryDay} {archivedAt}": {
+		"de": "Archiviert {fmtMemoryDay} {archivedAt}",
+		"fr": "Archivé le {fmtMemoryDay} {archivedAt}",
+		"es": "Archivada: {fmtMemoryDay} {archivedAt}",
+		"it": "Archiviata il {fmtMemoryDay} {archivedAt}"
+	},
+	"Archived {span}": {
+		"de": "Archiviert {span}",
+		"fr": "Archivés {span}",
+		"es": "Archivada {span}",
+		"it": "Archiviate {span}"
+	},
+	"Archived ·": {
+		"de": "Archiviert ·",
+		"fr": "Archivé ·",
+		"es": "Archivada ·",
+		"it": "Archiviata ·"
+	},
+	"Ask a builder for a quote": {
+		"de": "Einen Handwerker um ein Angebot bitten",
+		"fr": "Demander un devis à un artisan",
+		"es": "Pedir presupuesto para una obra",
+		"it": "Chiedi un preventivo a un’impresa edile"
+	},
+	"Ask a garage for a quote": {
+		"de": "Eine Werkstatt um ein Angebot bitten",
+		"fr": "Demander un devis à un garage",
+		"es": "Pedir un presupuesto a un taller",
+		"it": "Chiedi un preventivo a un’officina"
+	},
+	"Ask all rooms at once": {
+		"de": "Alle Räume auf einmal fragen",
+		"fr": "Interrogez tous les salons à la fois",
+		"es": "Pregunta a todas las salas a la vez",
+		"it": "Chiedi a tutte le stanze insieme"
+	},
+	"Ask all rooms:": {
+		"de": "Alle Räume fragen:",
+		"fr": "Interroger tous les salons :",
+		"es": "Preguntar a todas las salas:",
+		"it": "Chiedi a tutte le stanze:"
+	},
+	"Ask me first what you need to know.": {
+		"de": "Frag mich zuerst, was du wissen musst.",
+		"fr": "Demandez-moi d’abord ce que vous avez besoin de savoir.",
+		"es": "Pregúntame antes lo que necesites saber.",
+		"it": "Chiedimi prima cosa ti serve sapere."
+	},
+	"Ask me ten questions, one at a time, and tell me after each what was right. The subject is:": {
+		"de": "Stell mir zehn Fragen, eine nach der anderen, und sag mir nach jeder, was richtig war. Das Thema ist:",
+		"fr": "Posez-moi dix questions, une à la fois, et dites-moi après chacune ce qui était juste. Le sujet est :",
+		"es": "Hazme diez preguntas, una cada vez, y dime después de cada una qué era lo correcto. El tema es:",
+		"it": "Fammi dieci domande, una alla volta, e dopo ognuna dimmi che cosa era giusto. La materia è:"
+	},
+	"Asks before a command, which then reaches all your files": {
+		"de": "Fragt vor einem Befehl, der dann alle deine Dateien erreicht",
+		"fr": "Demande avant de lancer une commande, qui accède alors à tous vos fichiers",
+		"es": "Pregunta antes de ejecutar un comando, que luego llega a todos tus archivos",
+		"it": "Chiede prima di eseguire un comando, che poi raggiunge tutti i tuoi file"
+	},
+	"Aug": {
+		"de": "Aug",
+		"fr": "août",
+		"es": "ago",
+		"it": "ago"
+	},
+	"Back to rooms": {
+		"de": "Zurück zu den Räumen",
+		"fr": "Retour aux salons",
+		"es": "Volver a las salas",
+		"it": "Torna alle stanze"
+	},
+	"Back to the first question": {
+		"de": "Zurück zur ersten Frage",
+		"fr": "Revenir à la première question",
+		"es": "Volver a la primera pregunta",
+		"it": "Torna alla prima domanda"
+	},
+	"Book": {
+		"de": "Buchen",
+		"fr": "Réserver",
+		"es": "Reservar",
+		"it": "Prenota"
+	},
+	"Break a feature into small steps": {
+		"de": "Eine Funktion in kleine Schritte zerlegen",
+		"fr": "Découper une fonctionnalité en petites étapes",
+		"es": "Dividir una función en pasos pequeños",
+		"it": "Dividi una funzione in piccoli passi"
+	},
+	"Bring rooms from another computer": {
+		"de": "Räume von einem anderen Computer holen",
+		"fr": "Importer des salons d’un autre ordinateur",
+		"es": "Traer salas de otro ordenador",
+		"it": "Importa stanze da un altro computer"
+	},
+	"Can use all your files, runs no commands": {
+		"de": "Kann alle deine Dateien benutzen, führt keine Befehle aus",
+		"fr": "Peut utiliser tous vos fichiers, n’exécute aucune commande",
+		"es": "Puede usar todos tus archivos, no ejecuta comandos",
+		"it": "Può usare tutti i tuoi file, non esegue comandi"
+	},
+	"Can't use its folder": {
+		"de": "Kann seinen Ordner nicht benutzen",
+		"fr": "Ne peut pas utiliser son dossier",
+		"es": "No puede usar su carpeta",
+		"it": "Non può usare la sua cartella"
+	},
+	"Changes files in its folder": {
+		"de": "Ändert Dateien in seinem Ordner",
+		"fr": "Modifie des fichiers dans son dossier",
+		"es": "Cambia archivos en su carpeta",
+		"it": "Modifica i file nella sua cartella"
+	},
+	"Checking…": {
+		"de": "Wird geprüft…",
+		"fr": "Vérification…",
+		"es": "Comprobando…",
+		"it": "Controllo…"
+	},
+	"Checks, tyres and insurance, with dates": {
+		"de": "Kontrollen, Reifen und Versicherung, mit Terminen",
+		"fr": "Contrôles, pneus et assurance, avec des dates",
+		"es": "Revisiones, neumáticos y seguro, con fechas",
+		"it": "Controlli, pneumatici e assicurazione, con le date"
+	},
+	"Choose the AI for your rooms": {
+		"de": "Wähl die KI für deine Räume",
+		"fr": "Choisissez l’IA de vos salons",
+		"es": "Elige la IA para tus salas",
+		"it": "Scegli l’IA per le tue stanze"
+	},
+	"Client": {
+		"de": "Kunde",
+		"fr": "Client",
+		"es": "Cliente",
+		"it": "Cliente"
+	},
+	"Come back any time.": {
+		"de": "Komm jederzeit zurück.",
+		"fr": "Revenez quand vous voulez.",
+		"es": "Vuelve cuando quieras.",
+		"it": "Torna quando vuoi."
+	},
+	"Compare three e-bikes in a table": {
+		"de": "Drei E-Bikes in einer Tabelle vergleichen",
+		"fr": "Comparer trois vélos électriques dans un tableau",
+		"es": "Comparar tres bicis eléctricas en una tabla",
+		"it": "Confronta tre e-bike in una tabella"
+	},
+	"Compare three garages near me": {
+		"de": "Drei Werkstätten in meiner Nähe vergleichen",
+		"fr": "Comparer trois garages près de chez moi",
+		"es": "Comparar tres talleres cercanos",
+		"it": "Confronta tre officine vicino a me"
+	},
+	"Compare three libraries": {
+		"de": "Drei Bibliotheken vergleichen",
+		"fr": "Comparer trois bibliothèques logicielles",
+		"es": "Comparar tres bibliotecas de código",
+		"it": "Confronta tre librerie"
+	},
+	"Compare three moving companies": {
+		"de": "Drei Umzugsfirmen vergleichen",
+		"fr": "Comparer trois déménageurs",
+		"es": "Comparar tres empresas de mudanzas",
+		"it": "Confronta tre ditte di traslochi"
+	},
+	"Compare three places for the party": {
+		"de": "Drei Orte für das Fest vergleichen",
+		"fr": "Comparer trois lieux pour la fête",
+		"es": "Comparar tres sitios para la fiesta",
+		"it": "Confronta tre posti per la festa"
+	},
+	"Compare three places to stay": {
+		"de": "Drei Unterkünfte vergleichen",
+		"fr": "Comparer trois hébergements",
+		"es": "Comparar tres alojamientos",
+		"it": "Confronta tre alloggi"
+	},
+	"Compare three popular city e-bikes": {
+		"de": "Drei beliebte E-Bikes für die Stadt vergleichen",
+		"fr": "Comparer trois vélos électriques de ville appréciés",
+		"es": "Comparar tres bicicletas eléctricas urbanas populares",
+		"it": "Confronta tre bici elettriche da città molto diffuse"
+	},
+	"Compare three savings accounts": {
+		"de": "Drei Sparkonten vergleichen",
+		"fr": "Comparer trois comptes d’épargne",
+		"es": "Comparar tres cuentas de ahorro",
+		"it": "Confronta tre conti di risparmio"
+	},
+	"Compare three vets near me": {
+		"de": "Drei Tierärzte in meiner Nähe vergleichen",
+		"fr": "Comparer trois vétérinaires près de chez moi",
+		"es": "Comparar tres veterinarios cercanos",
+		"it": "Confronta tre veterinari vicino a me"
+	},
+	"Connect mail or calendar": {
+		"de": "Mail oder Kalender verbinden",
+		"fr": "Connecter le mail ou l’agenda",
+		"es": "Conectar correo o calendario",
+		"it": "Collega mail o calendario"
+	},
+	"Connect one on the computer this app runs on, in Settings, AI models.": {
+		"de": "Verbinde eine auf dem Computer, auf dem diese App läuft, unter Einstellungen, KI-Modelle.",
+		"fr": "Connectez-en une sur l’ordinateur où tourne cette app, dans Réglages, Modèles d’IA.",
+		"es": "Conecta una en el ordenador donde funciona esta app, en Ajustes, Modelos de IA.",
+		"it": "Collegane una sul computer su cui gira questa app, in Impostazioni, Modelli di IA."
+	},
+	"Continue": {
+		"de": "Weiter",
+		"fr": "Continuer",
+		"es": "Continuar",
+		"it": "Continua"
+	},
+	"Continue with ChatGPT": {
+		"de": "Weiter mit ChatGPT",
+		"fr": "Continuer avec ChatGPT",
+		"es": "Continuar con ChatGPT",
+		"it": "Continua con ChatGPT"
+	},
+	"Continue with Claude": {
+		"de": "Weiter mit Claude",
+		"fr": "Continuer avec Claude",
+		"es": "Continuar con Claude",
+		"it": "Continua con Claude"
+	},
+	"Could not save it for all rooms": {
+		"de": "Das konnte nicht für alle Räume gespeichert werden",
+		"fr": "Impossible d’enregistrer cela pour tous les salons",
+		"es": "No se ha podido guardar para todas las salas",
+		"it": "Non è stato possibile salvarlo per tutte le stanze"
+	},
+	"Couldn't answer that.": {
+		"de": "Darauf gab es keine Antwort.",
+		"fr": "Impossible de répondre à cela.",
+		"es": "No se ha podido responder a eso.",
+		"it": "Non è stato possibile rispondere."
+	},
+	"Couldn't be read. Open it to try again.": {
+		"de": "Konnte nicht gelesen werden. Öffne ihn, um es nochmal zu versuchen.",
+		"fr": "Lecture impossible. Ouvrez-le pour réessayer.",
+		"es": "No se ha podido leer. Ábrela para volver a intentarlo.",
+		"it": "Non si è potuta leggere. Aprila per riprovare."
+	},
+	"Create a room": {
+		"de": "Raum anlegen",
+		"fr": "Créer un salon",
+		"es": "Crear una sala",
+		"it": "Crea una stanza"
+	},
+	"Create a room.": {
+		"de": "Leg einen Raum an.",
+		"fr": "Créez un salon.",
+		"es": "Crea una sala.",
+		"it": "Crea una stanza."
+	},
+	"Create room": {
+		"de": "Raum anlegen",
+		"fr": "Créer le salon",
+		"es": "Crear sala",
+		"it": "Crea stanza"
+	},
+	"Create your first room": {
+		"de": "Ersten Raum anlegen",
+		"fr": "Créer votre premier salon",
+		"es": "Crea tu primera sala",
+		"it": "Crea la tua prima stanza"
+	},
+	"Creating…": {
+		"de": "Wird angelegt…",
+		"fr": "Création…",
+		"es": "Creando…",
+		"it": "Creazione…"
+	},
+	"Dark theme": {
+		"de": "Dunkles Design",
+		"fr": "Thème sombre",
+		"es": "Tema oscuro",
+		"it": "Tema scuro"
+	},
+	"Dec": {
+		"de": "Dez",
+		"fr": "déc.",
+		"es": "dic",
+		"it": "dic"
+	},
+	"Delete archived rooms": {
+		"de": "Archivierte Räume löschen",
+		"fr": "Supprimer des salons archivés",
+		"es": "Eliminar salas archivadas",
+		"it": "Elimina stanze archiviate"
+	},
+	"Delete forever": {
+		"de": "Für immer löschen",
+		"fr": "Supprimer définitivement",
+		"es": "Eliminar para siempre",
+		"it": "Elimina per sempre"
+	},
+	"Deleting {deleting} of {ids}…": {
+		"de": "{deleting} von {ids} werden gelöscht…",
+		"fr": "Suppression de {deleting} sur {ids}…",
+		"es": "Eliminando {deleting} de {ids}…",
+		"it": "Eliminazione di {deleting} su {ids}…"
+	},
+	"Don't show again": {
+		"de": "Nicht mehr zeigen",
+		"fr": "Ne plus afficher",
+		"es": "No volver a mostrar",
+		"it": "Non mostrare più"
+	},
+	"Don't show ideas again": {
+		"de": "Keine Ideen mehr zeigen",
+		"fr": "Ne plus afficher d’idées",
+		"es": "No volver a mostrar ideas",
+		"it": "Non mostrare più idee"
+	},
+	"Done, next and stuck, for you to change": {
+		"de": "Was erledigt ist, was kommt, wo es hakt",
+		"fr": "Fait, à venir, bloqué : un texte à modifier",
+		"es": "Hecho, próximo y atascado, para que lo cambies",
+		"it": "Fatto, prossimo e bloccato, da modificare"
+	},
+	"Drag rooms into order, or use Tab and the arrow keys.": {
+		"de": "Zieh Räume in die Reihenfolge, oder nimm Tab und die Pfeiltasten.",
+		"fr": "Faites glisser les salons dans l’ordre voulu, ou utilisez Tab et les touches fléchées.",
+		"es": "Arrastra las salas para ordenarlas, o usa Tab y las teclas de flecha.",
+		"it": "Trascina le stanze nell’ordine che vuoi, o usa Tab e i tasti freccia."
+	},
+	"Drag to change the width, double click for the usual one": {
+		"de": "Zieh, um die Breite zu ändern, Doppelklick für die übliche",
+		"fr": "Faites glisser pour changer la largeur, double-cliquez pour la largeur habituelle",
+		"es": "Arrastra para cambiar el ancho, haz doble clic para el habitual",
+		"it": "Trascina per cambiare la larghezza, doppio clic per quella abituale"
+	},
+	"Drag to open the sidebar": {
+		"de": "Zieh, um die Seitenleiste zu öffnen",
+		"fr": "Faites glisser pour ouvrir la barre latérale",
+		"es": "Arrastra para abrir la barra lateral",
+		"it": "Trascina per aprire la barra laterale"
+	},
+	"Each one small, and how to check it": {
+		"de": "Jeder klein, und wie man ihn prüft",
+		"fr": "De petites étapes, et comment les vérifier",
+		"es": "Cada uno pequeño, y cómo comprobarlo",
+		"it": "Ognuno piccolo, e come verificarlo"
+	},
+	"Every conversation": {
+		"de": "Bei jeder Unterhaltung",
+		"fr": "À chaque conversation",
+		"es": "Cada conversación",
+		"it": "A ogni conversazione"
+	},
+	"Every room stands as it did before.": {
+		"de": "Jeder Raum ist wieder so eingestellt wie vorher.",
+		"fr": "Chaque salon est de nouveau comme avant.",
+		"es": "Todas las salas están como antes.",
+		"it": "Ogni stanza è rimasta com’era."
+	},
+	"Every weekday at 08:00": {
+		"de": "Montag bis Freitag um 08:00",
+		"fr": "En semaine à 08:00",
+		"es": "De lunes a viernes a las 08:00",
+		"it": "Dal lunedì al venerdì alle 08:00"
+	},
+	"Every weekday at 7:30": {
+		"de": "Montag bis Freitag um 7:30",
+		"fr": "En semaine à 7:30",
+		"es": "De lunes a viernes a las 7:30",
+		"it": "Dal lunedì al venerdì alle 7:30"
+	},
+	"Explain a medical word to me in plain words, and tell me what to ask my doctor about it. Keep to health services and doctors. {SOURCES} The word is:": {
+		"de": "Erklär mir ein medizinisches Wort in einfachen Worten und sag mir, was ich meine Ärztin oder meinen Arzt dazu fragen soll. Bleib bei Gesundheitsdiensten und Ärzten. {SOURCES} Das Wort ist:",
+		"fr": "Expliquez-moi un mot médical en termes simples, et dites-moi quoi demander à mon médecin à ce sujet. Tenez-vous-en aux services de santé et aux médecins. {SOURCES} Le mot est :",
+		"es": "Explícame un término médico con palabras sencillas y dime qué preguntarle a mi médico sobre ello. Cíñete a servicios de salud y médicos. {SOURCES} El término es:",
+		"it": "Spiegami un termine medico in parole semplici, e dimmi che cosa chiedere al mio medico in proposito. Attieniti a servizi sanitari e medici. {SOURCES} Il termine è:"
+	},
+	"Explain something to me in plain words, with one example, and tell me where I can read more. {SOURCES} I want to understand:": {
+		"de": "Erklär mir etwas in einfachen Worten, mit einem Beispiel, und sag mir, wo ich mehr lesen kann. {SOURCES} Ich möchte verstehen:",
+		"fr": "Expliquez-moi quelque chose en mots simples, avec un exemple, et dites-moi où je peux en lire plus. {SOURCES} Je veux comprendre :",
+		"es": "Explícame algo con palabras sencillas y un ejemplo, y dime dónde puedo leer más. {SOURCES} Quiero entender:",
+		"it": "Spiegami una cosa in parole semplici, con un esempio, e dimmi dove posso leggere di più. {SOURCES} Voglio capire:"
+	},
+	"Failed to create room.": {
+		"de": "Der Raum konnte nicht angelegt werden.",
+		"fr": "Le salon n’a pas pu être créé.",
+		"es": "No se ha podido crear la sala.",
+		"it": "Non è stato possibile creare la stanza."
+	},
+	"Failed to restore room.": {
+		"de": "Der Raum konnte nicht wiederhergestellt werden.",
+		"fr": "Le salon n’a pas pu être restauré.",
+		"es": "No se ha podido restaurar la sala.",
+		"it": "Non è stato possibile ripristinare la stanza."
+	},
+	"Feb": {
+		"de": "Feb",
+		"fr": "févr.",
+		"es": "feb",
+		"it": "feb"
+	},
+	"Find a room or a note": {
+		"de": "Raum oder Notiz suchen",
+		"fr": "Trouver un salon ou une note",
+		"es": "Buscar una sala o una nota",
+		"it": "Trova una stanza o una nota"
+	},
+	"Find a room, a note or a message ({findKeys})": {
+		"de": "Raum, Notiz oder Nachricht suchen ({findKeys})",
+		"fr": "Trouver un salon, une note ou un message ({findKeys})",
+		"es": "Buscar una sala, una nota o un mensaje ({findKeys})",
+		"it": "Trova una stanza, una nota o un messaggio ({findKeys})"
+	},
+	"Find a room, a note, a file or a message": {
+		"de": "Raum, Notiz, Datei oder Nachricht suchen",
+		"fr": "Trouver un salon, une note, un fichier ou un message",
+		"es": "Buscar una sala, una nota, un archivo o un mensaje",
+		"it": "Trova una stanza, una nota, un file o un messaggio"
+	},
+	"Find a warm-up of ten minutes": {
+		"de": "Ein Aufwärmprogramm von zehn Minuten finden",
+		"fr": "Trouver un échauffement de dix minutes",
+		"es": "Encontrar un calentamiento de diez minutos",
+		"it": "Trova un riscaldamento di dieci minuti"
+	},
+	"Find an answer, with its sources": {
+		"de": "Eine Antwort finden, mit ihren Quellen",
+		"fr": "Trouver une réponse, avec ses sources",
+		"es": "Encontrar una respuesta, con sus fuentes",
+		"it": "Trova una risposta, con le sue fonti"
+	},
+	"Find out how a company treats its people": {
+		"de": "Herausfinden, wie eine Firma mit ihren Leuten umgeht",
+		"fr": "Savoir comment une entreprise traite ses employés",
+		"es": "Averiguar cómo trata una empresa a su gente",
+		"it": "Scopri come un’azienda tratta chi ci lavora"
+	},
+	"Find out how the company is doing": {
+		"de": "Herausfinden, wie es der Firma geht",
+		"fr": "Savoir comment va l’entreprise",
+		"es": "Averiguar cómo va la empresa",
+		"it": "Scopri come va l’azienda"
+	},
+	"Find out what I can deduct": {
+		"de": "Herausfinden, was ich abziehen kann",
+		"fr": "Savoir ce que je peux déduire",
+		"es": "Averiguar qué puedo deducir",
+		"it": "Scopri cosa posso detrarre"
+	},
+	"Find out what it usually costs": {
+		"de": "Herausfinden, was es normalerweise kostet",
+		"fr": "Savoir ce que cela coûte d’habitude",
+		"es": "Averiguar cuánto suele costar",
+		"it": "Scopri quanto costa di solito"
+	},
+	"Find out what others pay": {
+		"de": "Herausfinden, was andere zahlen",
+		"fr": "Savoir ce que paient les autres",
+		"es": "Averiguar cuánto pagan otros",
+		"it": "Scopri quanto pagano gli altri"
+	},
+	"Find out what the rules are": {
+		"de": "Herausfinden, welche Regeln gelten",
+		"fr": "Connaître les règles",
+		"es": "Averiguar qué dicen las normas",
+		"it": "Scopri quali sono le regole"
+	},
+	"Find plants that suit the place": {
+		"de": "Pflanzen finden, die dort gedeihen",
+		"fr": "Trouver des plantes adaptées à l’endroit",
+		"es": "Encontrar plantas que encajen en el sitio",
+		"it": "Trova piante adatte al posto"
+	},
+	"Find something easy to read": {
+		"de": "Etwas Leichtes zum Lesen finden",
+		"fr": "Trouver quelque chose de facile à lire",
+		"es": "Encontrar algo fácil de leer",
+		"it": "Trova qualcosa di facile da leggere"
+	},
+	"Find something out on the web for “{room}”. {SOURCES} I want to know:": {
+		"de": "Finde im Web etwas für „{room}“ heraus. {SOURCES} Ich möchte wissen:",
+		"fr": "Trouvez quelque chose sur le web pour « {room} ». {SOURCES} Je veux savoir :",
+		"es": "Averigua algo en la web para «{room}». {SOURCES} Quiero saber:",
+		"it": "Cerca una cosa nel web per “{room}”. {SOURCES} Voglio sapere:"
+	},
+	"Find something to do this weekend": {
+		"de": "Etwas für dieses Wochenende finden",
+		"fr": "Trouver quoi faire ce week-end",
+		"es": "Encontrar algo que hacer este fin de semana",
+		"it": "Trova qualcosa da fare questo fine settimana"
+	},
+	"Find three books like one I love": {
+		"de": "Drei Bücher finden wie eines, das ich liebe",
+		"fr": "Trouver trois livres proches d’un livre que j’adore",
+		"es": "Encontrar tres libros como uno que me encanta",
+		"it": "Trova tre libri come uno che amo"
+	},
+	"Find three pieces at my level": {
+		"de": "Drei Stücke für mein Niveau finden",
+		"fr": "Trouver trois morceaux à mon niveau",
+		"es": "Encontrar tres piezas de mi nivel",
+		"it": "Trova tre brani al mio livello"
+	},
+	"Find three quick dinners": {
+		"de": "Drei schnelle Abendessen finden",
+		"fr": "Trouver trois dîners rapides",
+		"es": "Encontrar tres cenas rápidas",
+		"it": "Trova tre cene veloci"
+	},
+	"Finish in the new tab": {
+		"de": "Mach im neuen Tab fertig",
+		"fr": "Terminez dans le nouvel onglet",
+		"es": "Termina en la pestaña nueva",
+		"it": "Completa nella nuova scheda"
+	},
+	"Finish in your browser": {
+		"de": "Mach in deinem Browser fertig",
+		"fr": "Terminez dans votre navigateur",
+		"es": "Termina en tu navegador",
+		"it": "Completa nel browser"
+	},
+	"Finished": {
+		"de": "Fertig",
+		"fr": "Terminé",
+		"es": "Terminado",
+		"it": "Finito"
+	},
+	"First job": {
+		"de": "Erster Auftrag",
+		"fr": "Première mission",
+		"es": "Primer trabajo",
+		"it": "Primo lavoro"
+	},
+	"Five": {
+		"de": "Fünf",
+		"fr": "Cinq",
+		"es": "Cinco",
+		"it": "Cinque"
+	},
+	"Folded": {
+		"de": "Eingeklappt",
+		"fr": "Repliée",
+		"es": "Plegada",
+		"it": "Chiusa"
+	},
+	"Food, time outside, what is due": {
+		"de": "Futter, Zeit draußen, was ansteht",
+		"fr": "Nourriture, sorties, ce qui est à faire",
+		"es": "Comida, tiempo fuera, lo que toca",
+		"it": "Cibo, tempo all’aperto, scadenze"
+	},
+	"For example: find a hotel in Lisbon": {
+		"de": "Zum Beispiel: ein Hotel in Lissabon finden",
+		"fr": "Par exemple : trouver un hôtel à Lisbonne",
+		"es": "Por ejemplo: encuentra un hotel en Lisboa",
+		"it": "Per esempio: trova un hotel a Lisbona"
+	},
+	"Four": {
+		"de": "Vier",
+		"fr": "Quatre",
+		"es": "Cuatro",
+		"it": "Quattro"
+	},
+	"Free AI models through OpenRouter, for a first try": {
+		"de": "Kostenlose KI-Modelle über OpenRouter, für einen ersten Versuch",
+		"fr": "Des modèles d’IA gratuits via OpenRouter, pour un premier essai",
+		"es": "Modelos de IA gratuitos a través de OpenRouter, para una primera prueba",
+		"it": "Modelli di IA gratuiti tramite OpenRouter, per una prima prova"
+	},
+	"Fridays": {
+		"de": "Freitags",
+		"fr": "Les vendredis",
+		"es": "Viernes",
+		"it": "Venerdì"
+	},
+	"From how you tell it": {
+		"de": "So, wie du es erzählst",
+		"fr": "D’après votre récit",
+		"es": "Tal como lo cuentas",
+		"it": "Da come lo racconti"
+	},
+	"Get a baby question answered": {
+		"de": "Eine Frage zum Baby beantworten lassen",
+		"fr": "Obtenir une réponse à une question sur bébé",
+		"es": "Resolver una duda sobre el bebé",
+		"it": "Rispondi a una domanda sul bebè"
+	},
+	"Get a medical word in plain words": {
+		"de": "Ein medizinisches Wort einfach erklären lassen",
+		"fr": "Comprendre un mot médical en termes simples",
+		"es": "Entender un término médico en palabras sencillas",
+		"it": "Un termine medico in parole semplici"
+	},
+	"Get a page on a client before we meet": {
+		"de": "Eine Seite über einen Kunden, bevor wir uns treffen",
+		"fr": "Obtenir une page sur un client avant de le rencontrer",
+		"es": "Una página sobre un cliente antes de vernos",
+		"it": "Una pagina su un cliente prima di incontrarlo"
+	},
+	"Get ready for an appointment": {
+		"de": "Mich auf einen Arzttermin vorbereiten",
+		"fr": "Me préparer à un rendez-vous médical",
+		"es": "Prepararme para una cita",
+		"it": "Preparami a una visita medica"
+	},
+	"Get ready for an interview": {
+		"de": "Mich auf ein Vorstellungsgespräch vorbereiten",
+		"fr": "Me préparer à un entretien",
+		"es": "Prepararme para una entrevista",
+		"it": "Preparami a un colloquio di lavoro"
+	},
+	"Get ready for the parents' evening": {
+		"de": "Mich auf den Elternabend vorbereiten",
+		"fr": "Me préparer à la réunion de parents",
+		"es": "Prepararme para la reunión de padres",
+		"it": "Preparami alla riunione dei genitori"
+	},
+	"Get something explained, with sources": {
+		"de": "Mir etwas erklären lassen, mit Quellen",
+		"fr": "Me faire expliquer quelque chose, avec les sources",
+		"es": "Pedir una explicación, con fuentes",
+		"it": "Fatti spiegare qualcosa, con le fonti"
+	},
+	"A room for each topic. It works on your computer, remembers what matters, and asks before anything risky.": {
+		"de": "Ein Raum für jedes Thema. Er arbeitet auf deinem Computer, merkt sich, was wichtig ist, und fragt, bevor er etwas Riskantes tut.",
+		"fr": "Un salon pour chaque sujet. Il travaille sur votre ordinateur, retient ce qui compte et vous demande avant toute action risquée.",
+		"es": "Una sala para cada tema. Trabaja en tu ordenador, recuerda lo que importa y pregunta antes de hacer algo arriesgado.",
+		"it": "Una stanza per ogni argomento. Lavora sul tuo computer, ricorda ciò che conta e chiede prima di fare qualcosa di rischioso."
+	},
+	"Go to": {
+		"de": "Gehe zu",
+		"fr": "Aller à",
+		"es": "Ir a",
+		"it": "Vai a"
+	},
+	"Goes through your statements with you.": {
+		"de": "Geht deine Kontoauszüge mit dir durch.",
+		"fr": "Passe vos relevés en revue avec vous.",
+		"es": "Repasa contigo tus extractos.",
+		"it": "Guarda i tuoi estratti conto insieme a te."
+	},
+	"Good to know": {
+		"de": "Gut zu wissen",
+		"fr": "Bon à savoir",
+		"es": "Conviene saber",
+		"it": "Buono a sapersi"
+	},
+	"Has no folder": {
+		"de": "Hat keinen Ordner",
+		"fr": "N’a pas de dossier",
+		"es": "No tiene carpeta",
+		"it": "Non ha una cartella"
+	},
+	"Help me break a feature into small steps that each work on their own, with how to check each one. The feature is:": {
+		"de": "Hilf mir, eine Funktion in kleine Schritte aufzuteilen, die jeder für sich funktionieren, und sag bei jedem, wie man ihn prüft. Die Funktion ist:",
+		"fr": "Aidez-moi à découper une fonctionnalité en petites étapes qui fonctionnent chacune seule, en précisant comment vérifier chacune. La fonctionnalité est :",
+		"es": "Ayúdame a dividir una función en pasos pequeños que funcionen cada uno por separado, con cómo comprobar cada uno. La función es:",
+		"it": "Aiutami a dividere una funzione in piccoli passi che funzionano ognuno da solo, e come verificarli uno per uno. La funzione è:"
+	},
+	"Help me get ready for a doctor's appointment: what to tell, in a few lines, and what to ask. Ask me first what it is about.": {
+		"de": "Hilf mir, mich auf einen Arzttermin vorzubereiten: was ich erzählen soll, in ein paar Zeilen, und was ich fragen soll. Frag mich zuerst, worum es geht.",
+		"fr": "Aidez-moi à me préparer à un rendez-vous chez le médecin : quoi dire, en quelques lignes, et quoi demander. Demandez-moi d’abord de quoi il s’agit.",
+		"es": "Ayúdame a prepararme para una cita médica: qué contar, en pocas líneas, y qué preguntar. Pregúntame antes de qué se trata.",
+		"it": "Aiutami a prepararmi per una visita medica: cosa dire, in poche righe, e cosa chiedere. Chiedimi prima di cosa si tratta."
+	},
+	"Help me get ready for a parents' evening: what to ask, what to bring up, and what to find out before. Ask me first about the class and what is on my mind.": {
+		"de": "Hilf mir, mich auf einen Elternabend vorzubereiten: was ich fragen, was ich ansprechen und was ich vorher herausfinden soll. Frag mich zuerst nach der Klasse und was mich beschäftigt.",
+		"fr": "Aidez-moi à me préparer à une réunion de parents d’élèves : quoi demander, quoi aborder et quoi vérifier avant. Interrogez-moi d’abord sur la classe et sur ce qui me préoccupe.",
+		"es": "Ayúdame a prepararme para una reunión de padres: qué preguntar, qué plantear y qué averiguar antes. Pregúntame antes por la clase y por lo que me preocupa.",
+		"it": "Aiutami a prepararmi per una riunione dei genitori: cosa chiedere, quali temi portare e cosa scoprire prima. Chiedimi prima della classe e di cosa mi preoccupa."
+	},
+	"Help me get ready for an interview: the questions they are likely to ask, and good answers from what I have done. Ask me first for the advert.": {
+		"de": "Hilf mir, mich auf ein Vorstellungsgespräch vorzubereiten: die Fragen, die wahrscheinlich kommen, und gute Antworten aus dem, was ich bisher gemacht habe. Frag mich zuerst nach der Stellenanzeige.",
+		"fr": "Aidez-moi à me préparer à un entretien d’embauche : les questions probables, et de bonnes réponses tirées de ce que j’ai fait. Demandez-moi d’abord l’annonce.",
+		"es": "Ayúdame a prepararme para una entrevista: las preguntas que probablemente me hagan, y buenas respuestas a partir de lo que he hecho. Pregúntame antes por la oferta.",
+		"it": "Aiutami a prepararmi per un colloquio di lavoro: le domande che probabilmente faranno, e buone risposte partendo da ciò che ho fatto. Chiedimi prima l’annuncio."
+	},
+	"Help me list the papers I need for my tax return, with what each is for and where to get it. Ask me first which country and year it is, and how I earn my money.": {
+		"de": "Hilf mir, die Unterlagen für meine Steuererklärung aufzulisten, und wofür jede ist und woher ich sie bekomme. Frag mich zuerst, um welches Land und welches Jahr es geht und wie ich mein Geld verdiene.",
+		"fr": "Aidez-moi à lister les documents dont j’ai besoin pour ma déclaration d’impôts, en précisant à quoi sert chacun et où l’obtenir. Demandez-moi d’abord de quel pays et de quelle année il s’agit, et comment je gagne ma vie.",
+		"es": "Ayúdame a hacer una lista de los papeles que necesito para mi declaración de impuestos, con para qué sirve cada uno y dónde conseguirlo. Pregúntame antes qué país y qué año son, y cómo gano mi dinero.",
+		"it": "Aiutami a elencare i documenti che mi servono per la dichiarazione dei redditi, a cosa serve ognuno e dove procurarselo. Chiedimi prima di quale paese e anno si tratta, e come guadagno."
+	},
+	"Help me make a budget for one month, in a table: what comes in, what goes out for sure, and what is left. Ask me first for the numbers.": {
+		"de": "Hilf mir, ein Budget für einen Monat zu machen, in einer Tabelle: was hereinkommt, was sicher hinausgeht und was übrig bleibt. Frag mich zuerst nach den Zahlen.",
+		"fr": "Aidez-moi à faire un budget pour un mois, dans un tableau : ce qui rentre, ce qui sort à coup sûr et ce qui reste. Demandez-moi d’abord les chiffres.",
+		"es": "Ayúdame a hacer un presupuesto para un mes, en una tabla: lo que entra, lo que sale seguro y lo que queda. Pregúntame antes las cifras.",
+		"it": "Aiutami a preparare il bilancio di un mese, in una tabella: cosa entra, cosa esce di sicuro e cosa resta. Chiedimi prima i numeri."
+	},
+	"Help me make a list for the baby: what we need, what can wait, and what we can borrow. Ask me first how old the baby is and what we have.": {
+		"de": "Hilf mir, eine Liste für das Baby zu machen: was wir brauchen, was warten kann und was wir ausleihen können. Frag mich zuerst, wie alt das Baby ist und was wir schon haben.",
+		"fr": "Aidez-moi à faire une liste pour le bébé : ce qu’il nous faut, ce qui peut attendre et ce que nous pouvons emprunter. Demandez-moi d’abord l’âge du bébé et ce que nous avons.",
+		"es": "Ayúdame a hacer una lista para el bebé: qué necesitamos, qué puede esperar y qué podemos pedir prestado. Pregúntame antes qué edad tiene el bebé y qué tenemos.",
+		"it": "Aiutami a fare un elenco per il bebè: cosa ci serve, cosa può aspettare e cosa possiamo farci prestare. Chiedimi prima quanto ha il bebè e cosa abbiamo già."
+	},
+	"Help me pick what to read next, three books in order. Ask me first what I liked lately and how much time I have.": {
+		"de": "Hilf mir auszusuchen, was ich als Nächstes lese, drei Bücher der Reihe nach. Frag mich zuerst, was mir in letzter Zeit gefallen hat und wie viel Zeit ich habe.",
+		"fr": "Aidez-moi à choisir mes prochaines lectures, trois livres dans l’ordre. Demandez-moi d’abord ce que j’ai aimé dernièrement et de combien de temps je dispose.",
+		"es": "Ayúdame a elegir qué leer ahora, tres libros por orden. Pregúntame antes qué me ha gustado últimamente y cuánto tiempo tengo.",
+		"it": "Aiutami a scegliere cosa leggere dopo, tre libri in ordine. Chiedimi prima cosa mi è piaciuto di recente e quanto tempo ho."
+	},
+	"Help me plan a day out for the family, hour by hour, with something for bad weather too. Ask me first how old everyone is and where we live.": {
+		"de": "Hilf mir, einen Ausflug für die Familie zu planen, Stunde für Stunde, auch mit etwas für schlechtes Wetter. Frag mich zuerst, wie alt alle sind und wo wir wohnen.",
+		"fr": "Aidez-moi à planifier une journée de sortie en famille, heure par heure, avec aussi de quoi faire par mauvais temps. Demandez-moi d’abord l’âge de chacun et où nous vivons.",
+		"es": "Ayúdame a planear un día fuera con la familia, hora a hora, con algo también para mal tiempo. Pregúntame antes qué edad tiene cada uno y dónde vivimos.",
+		"it": "Aiutami a pianificare una giornata fuori con la famiglia, ora per ora, con qualcosa anche per il brutto tempo. Chiedimi prima quanti anni hanno tutti e dove viviamo."
+	},
+	"Help me plan a dinner for eight on a budget: the menu, one shopping list with prices, and what to cook when. Ask me first what nobody eats and what it may cost.": {
+		"de": "Hilf mir, ein Essen für acht mit kleinem Budget zu planen: das Menü, eine Einkaufsliste mit Preisen und was wann gekocht wird. Frag mich zuerst, was jemand nicht isst und was es kosten darf.",
+		"fr": "Aidez-moi à planifier un dîner pour huit à petit budget : le menu, une seule liste de courses avec les prix, et quoi cuisiner quand. Demandez-moi d’abord ce que personne ne mange et combien cela peut coûter.",
+		"es": "Ayúdame a planear una cena para ocho con poco presupuesto: el menú, una sola lista de la compra con precios y qué cocinar cuándo. Pregúntame antes qué no come nadie y cuánto puede costar.",
+		"it": "Aiutami a pianificare una cena economica per otto: il menu, un’unica lista della spesa con i prezzi e cosa cucinare e quando. Chiedimi prima cosa qualcuno non mangia e quanto può costare."
+	},
+	"Help me plan a trip. Ask me where to, when and what I like, then suggest a plan for each day.": {
+		"de": "Hilf mir, eine Reise zu planen. Frag mich, wohin, wann und was ich mag, und schlag dann für jeden Tag einen Plan vor.",
+		"fr": "Aidez-moi à organiser un voyage. Demandez-moi où, quand et ce que j’aime, puis proposez un programme pour chaque jour.",
+		"es": "Ayúdame a planear un viaje. Pregúntame adónde, cuándo y qué me gusta, y luego propón un plan para cada día.",
+		"it": "Aiutami a organizzare un viaggio. Chiedimi dove, quando e che cosa mi piace, poi proponi un programma per ogni giorno."
+	},
+	"Help me plan four weeks of training, day by day. Ask me first what I want to reach, how often I can train and what hurts.": {
+		"de": "Hilf mir, vier Wochen Training zu planen, Tag für Tag. Frag mich zuerst, was ich erreichen will, wie oft ich trainieren kann und was wehtut.",
+		"fr": "Aidez-moi à planifier quatre semaines d’entraînement, jour par jour. Demandez-moi d’abord mon objectif, combien de fois je peux m’entraîner et où j’ai mal.",
+		"es": "Ayúdame a planear cuatro semanas de entrenamiento, día a día. Pregúntame antes qué quiero conseguir, con qué frecuencia puedo entrenar y qué me duele.",
+		"it": "Aiutami a pianificare quattro settimane di allenamento, giorno per giorno. Chiedimi prima cosa voglio raggiungere, quanto spesso posso allenarmi e cosa mi fa male."
+	},
+	"Help me plan my first thirty days in a new job, week by week: who to meet, what to learn, and what to get done. Ask me first what the job is and when I start.": {
+		"de": "Hilf mir, meine ersten dreißig Tage in einer neuen Stelle zu planen, Woche für Woche: wen ich treffen, was ich lernen und was ich schaffen soll. Frag mich zuerst, was für eine Stelle es ist und wann ich anfange.",
+		"fr": "Aidez-moi à planifier mes trente premiers jours dans un nouvel emploi, semaine par semaine : qui rencontrer, quoi apprendre et quoi accomplir. Demandez-moi d’abord quel est cet emploi et quand je commence.",
+		"es": "Ayúdame a planear mis primeros treinta días en un trabajo nuevo, semana a semana: a quién conocer, qué aprender y qué dejar hecho. Pregúntame antes cuál es el trabajo y cuándo empiezo.",
+		"it": "Aiutami a pianificare i miei primi trenta giorni in un nuovo lavoro, settimana per settimana: chi incontrare, cosa imparare e cosa portare a termine. Chiedimi prima qual è il lavoro e quando inizio."
+	},
+	"Help me plan my move, week by week and with dates, from giving notice to the first night. {ASK_FIRST}": {
+		"de": "Hilf mir, meinen Umzug zu planen, Woche für Woche und mit Terminen, von der Kündigung bis zur ersten Nacht. {ASK_FIRST}",
+		"fr": "Aidez-moi à planifier mon déménagement, semaine par semaine et avec des dates, du préavis à la première nuit. {ASK_FIRST}",
+		"es": "Ayúdame a planear mi mudanza, semana a semana y con fechas, desde avisar de que dejo el piso hasta la primera noche. {ASK_FIRST}",
+		"it": "Aiutami a pianificare il mio trasloco, settimana per settimana e con le date, dalla disdetta alla prima notte. {ASK_FIRST}"
+	},
+	"Help me plan the party, from today up to the day itself, with dates and who does what. {ASK_FIRST}": {
+		"de": "Hilf mir, das Fest zu planen, von heute bis zum Tag selbst, mit Terminen und wer was macht. {ASK_FIRST}",
+		"fr": "Aidez-moi à planifier la fête, d’aujourd’hui jusqu’au jour même, avec des dates et qui fait quoi. {ASK_FIRST}",
+		"es": "Ayúdame a planear la fiesta, desde hoy hasta el mismo día, con fechas y quién hace qué. {ASK_FIRST}",
+		"it": "Aiutami a pianificare la festa, da oggi fino al giorno stesso, con le date e chi fa cosa. {ASK_FIRST}"
+	},
+	"Help me plan the week with my pet: food, time outside, and what is due. Ask me first what animal it is, how old, and who helps.": {
+		"de": "Hilf mir, die Woche mit meinem Haustier zu planen: Futter, Zeit draußen und was ansteht. Frag mich zuerst, was für ein Tier es ist, wie alt und wer hilft.",
+		"fr": "Aidez-moi à planifier la semaine avec mon animal : la nourriture, les sorties et ce qui est à faire. Demandez-moi d’abord quel animal c’est, son âge et qui aide.",
+		"es": "Ayúdame a planear la semana con mi mascota: comida, tiempo fuera y lo que toca. Pregúntame antes qué animal es, qué edad tiene y quién ayuda.",
+		"it": "Aiutami a pianificare la settimana con il mio animale: cibo, tempo all’aperto e cosa c’è in scadenza. Chiedimi prima che animale è, quanti anni ha e chi aiuta."
+	},
+	"Help me plan the work at home in the right order, with dates and what each step waits for. {ASK_FIRST}": {
+		"de": "Hilf mir, die Arbeiten zu Hause in der richtigen Reihenfolge zu planen, mit Terminen und worauf jeder Schritt wartet. {ASK_FIRST}",
+		"fr": "Aidez-moi à planifier les travaux chez moi dans le bon ordre, avec des dates et ce que chaque étape attend. {ASK_FIRST}",
+		"es": "Ayúdame a planear las obras de casa en el orden correcto, con fechas y qué espera cada paso. {ASK_FIRST}",
+		"it": "Aiutami a pianificare i lavori in casa nell’ordine giusto, con le date e da cosa dipende ogni fase. {ASK_FIRST}"
+	},
+	"Help me plan two weeks of practice, a little each day. Ask me first what I play, how long I have played, and what I want to be able to play.": {
+		"de": "Hilf mir, zwei Wochen Üben zu planen, jeden Tag ein bisschen. Frag mich zuerst, was ich spiele, wie lange ich schon spiele und was ich spielen können will.",
+		"fr": "Aidez-moi à planifier deux semaines de pratique, un peu chaque jour. Demandez-moi d’abord ce que je joue, depuis combien de temps, et ce que je veux arriver à jouer.",
+		"es": "Ayúdame a planear dos semanas de práctica, un poco cada día. Pregúntame antes qué toco, cuánto tiempo llevo tocando y qué quiero poder tocar.",
+		"it": "Aiutami a pianificare due settimane di esercizio, un po’ ogni giorno. Chiedimi prima cosa suono, da quanto tempo suono e cosa voglio riuscire a suonare."
+	},
+	"Help me plan what is to be done for my lease, with dates: letters, handing over the keys, and the deposit. {ASK_FIRST}": {
+		"de": "Hilf mir zu planen, was für meinen Mietvertrag zu tun ist, mit Terminen: Briefe, Schlüsselübergabe und Kaution. {ASK_FIRST}",
+		"fr": "Aidez-moi à planifier ce qu’il faut faire pour mon bail, avec des dates : les lettres, la remise des clés et le dépôt de garantie. {ASK_FIRST}",
+		"es": "Ayúdame a planear lo que hay que hacer con mi alquiler, con fechas: cartas, entrega de llaves y fianza. {ASK_FIRST}",
+		"it": "Aiutami a pianificare cosa c’è da fare per il mio contratto d’affitto, con le date: lettere, consegna delle chiavi e cauzione. {ASK_FIRST}"
+	},
+	"Help me plan what my car needs this year, with dates: checks, tyres, insurance. Ask me first how old it is and what was done last.": {
+		"de": "Hilf mir zu planen, was mein Auto dieses Jahr braucht, mit Terminen: Kontrollen, Reifen, Versicherung. Frag mich zuerst, wie alt es ist und was zuletzt gemacht wurde.",
+		"fr": "Aidez-moi à planifier ce qu’il faut à ma voiture cette année, avec des dates : contrôles, pneus, assurance. Demandez-moi d’abord son âge et ce qui a été fait en dernier.",
+		"es": "Ayúdame a planear lo que necesita mi coche este año, con fechas: revisiones, neumáticos, seguro. Pregúntame antes qué antigüedad tiene y qué fue lo último que se le hizo.",
+		"it": "Aiutami a pianificare di cosa ha bisogno la mia auto quest’anno, con le date: controlli, pneumatici, assicurazione. Chiedimi prima quanti anni ha e cosa è stato fatto l’ultima volta."
+	},
+	"Help me plan what to sow, plant and cut, month by month. Ask me first what grows there, how much sun it gets and where I live.": {
+		"de": "Hilf mir zu planen, was ich wann säen, pflanzen und schneiden soll, Monat für Monat. Frag mich zuerst, was dort wächst, wie viel Sonne er bekommt und wo ich wohne.",
+		"fr": "Aidez-moi à planifier quoi semer, planter et tailler, mois par mois. Demandez-moi d’abord ce qui y pousse, combien de soleil il reçoit et où je vis.",
+		"es": "Ayúdame a planear qué sembrar, plantar y podar, mes a mes. Pregúntame antes qué crece allí, cuánto sol recibe y dónde vivo.",
+		"it": "Aiutami a pianificare cosa seminare, piantare e potare, mese per mese. Chiedimi prima cosa ci cresce, quanto sole prende e dove vivo."
+	},
+	"Help me plan what to study, week by week, up to the exam. Ask me first when it is, what it covers and how much time I have.": {
+		"de": "Hilf mir zu planen, was ich lernen soll, Woche für Woche bis zur Prüfung. Frag mich zuerst, wann sie ist, was drankommt und wie viel Zeit ich habe.",
+		"fr": "Aidez-moi à planifier quoi étudier, semaine par semaine, jusqu’à l’examen. Demandez-moi d’abord quand il a lieu, sur quoi il porte et de combien de temps je dispose.",
+		"es": "Ayúdame a planear qué estudiar, semana a semana, hasta el examen. Pregúntame antes cuándo es, qué entra y cuánto tiempo tengo.",
+		"it": "Aiutami a pianificare cosa studiare, settimana per settimana, fino all’esame. Chiedimi prima quando è, cosa comprende e quanto tempo ho."
+	},
+	"Help me plan “{room}”, day by day and with dates. {ASK_FIRST}": {
+		"de": "Hilf mir, „{room}“ zu planen, Tag für Tag und mit Daten. {ASK_FIRST}",
+		"fr": "Aidez-moi à planifier « {room} », jour par jour et avec des dates. {ASK_FIRST}",
+		"es": "Ayúdame a planear «{room}», día a día y con fechas. {ASK_FIRST}",
+		"it": "Aiutami a pianificare “{room}”, giorno per giorno e con le date. {ASK_FIRST}"
+	},
+	"Help me put my week in order: what matters most, what can wait, and what I should hand on. This is on my list:": {
+		"de": "Hilf mir, meine Woche zu ordnen: was am wichtigsten ist, was warten kann und was ich abgeben sollte. Das steht auf meiner Liste:",
+		"fr": "Aidez-moi à mettre de l’ordre dans ma semaine : ce qui compte le plus, ce qui peut attendre et ce que je devrais confier à d’autres. Voici ma liste :",
+		"es": "Ayúdame a poner orden en mi semana: qué es lo más importante, qué puede esperar y qué debería delegar. Esto es lo que tengo en la lista:",
+		"it": "Aiutami a mettere ordine nella mia settimana: che cosa conta di più, che cosa può aspettare e che cosa dovrei affidare ad altri. Questa è la mia lista:"
+	},
+	"Help me put the costs for “{room}” in a table: what for, how much, when, and the total. Ask me first for the numbers.": {
+		"de": "Hilf mir, die Kosten für „{room}“ in eine Tabelle zu setzen: wofür, wie viel, wann und die Summe. Frag mich zuerst nach den Zahlen.",
+		"fr": "Aidez-moi à mettre les coûts de « {room} » dans un tableau : pour quoi, combien, quand, et le total. Demandez-moi d’abord les chiffres.",
+		"es": "Ayúdame a poner los costes de «{room}» en una tabla: para qué, cuánto, cuándo y el total. Pregúntame antes las cifras.",
+		"it": "Aiutami a mettere in una tabella i costi per “{room}”: per cosa, quanto, quando e il totale. Chiedimi prima i numeri."
+	},
+	"Help me see where my money goes. Tell me which statements you need and how I add them here.": {
+		"de": "Hilf mir zu sehen, wohin mein Geld geht. Sag mir, welche Kontoauszüge du brauchst und wie ich sie hier hinzufüge.",
+		"fr": "Aidez-moi à voir où va mon argent. Dites-moi de quels relevés vous avez besoin et comment les ajouter ici.",
+		"es": "Ayúdame a ver en qué se va mi dinero. Dime qué extractos necesitas y cómo los añado aquí.",
+		"it": "Aiutami a capire dove vanno i miei soldi. Dimmi quali estratti conto ti servono e come li aggiungo qui."
+	},
+	"Help me write down a recipe of mine in clear steps, with what it needs. This is how I make it:": {
+		"de": "Hilf mir, ein Rezept von mir in klaren Schritten aufzuschreiben, mit allem, was man dafür braucht. So mache ich es:",
+		"fr": "Aidez-moi à écrire une de mes recettes en étapes claires, avec ce qu’il faut. Voici comment je la fais :",
+		"es": "Ayúdame a escribir una receta mía en pasos claros, con lo que hace falta. La hago así:",
+		"it": "Aiutami a scrivere una mia ricetta in passaggi chiari, con tutto l’occorrente. Io la faccio così:"
+	},
+	"Help me write down what I thought of a book, in five sentences I'll still understand in a year. The book is:": {
+		"de": "Hilf mir, aufzuschreiben, wie ich ein Buch fand, in fünf Sätzen, die ich auch in einem Jahr noch verstehe. Das Buch ist:",
+		"fr": "Aidez-moi à écrire ce que j’ai pensé d’un livre, en cinq phrases que je comprendrai encore dans un an. Le livre est :",
+		"es": "Ayúdame a escribir qué me pareció un libro, en cinco frases que siga entendiendo dentro de un año. El libro es:",
+		"it": "Aiutami ad annotare che cosa ho pensato di un libro, in cinque frasi che capirò ancora tra un anno. Il libro è:"
+	},
+	"Hide sidebar": {
+		"de": "Seitenleiste ausblenden",
+		"fr": "Masquer la barre latérale",
+		"es": "Ocultar barra lateral",
+		"it": "Nascondi barra laterale"
+	},
+	"Hide sidebar ({keys})": {
+		"de": "Seitenleiste ausblenden ({keys})",
+		"fr": "Masquer la barre latérale ({keys})",
+		"es": "Ocultar barra lateral ({keys})",
+		"it": "Nascondi barra laterale ({keys})"
+	},
+	"Hold a room and drag it, or tap its arrows.": {
+		"de": "Halte einen Raum und zieh ihn, oder tipp auf seine Pfeile.",
+		"fr": "Maintenez un salon et faites-le glisser, ou touchez ses flèches.",
+		"es": "Mantén pulsada una sala y arrástrala, o toca sus flechas.",
+		"it": "Tieni premuta una stanza e trascinala, o tocca le sue frecce."
+	},
+	"Hour by hour, with a plan for rain": {
+		"de": "Stunde für Stunde, mit einem Plan für Regen",
+		"fr": "Heure par heure, avec un plan en cas de pluie",
+		"es": "Hora a hora, con un plan por si llueve",
+		"it": "Ora per ora, con un piano in caso di pioggia"
+	},
+	"House move": {
+		"de": "Umzug",
+		"fr": "Déménagement",
+		"es": "Mudanza",
+		"it": "Trasloco"
+	},
+	"House move{onThisComputer}": {
+		"de": "Umzug{onThisComputer}",
+		"fr": "Déménagement{onThisComputer}",
+		"es": "Mudanza{onThisComputer}",
+		"it": "Trasloco{onThisComputer}"
+	},
+	"How a conversation becomes memory": {
+		"de": "Wie aus einer Unterhaltung Gedächtnis wird",
+		"fr": "Comment une conversation devient mémoire",
+		"es": "Cómo una conversación se convierte en memoria",
+		"it": "Come una conversazione diventa memoria"
+	},
+	"How a new room starts": {
+		"de": "Wie ein neuer Raum startet",
+		"fr": "Comment démarre un nouveau salon",
+		"es": "Cómo empieza una sala nueva",
+		"it": "Come inizia una stanza nuova"
+	},
+	"How exxperts works": {
+		"de": "So funktioniert exxperts",
+		"fr": "Comment fonctionne exxperts",
+		"es": "Cómo funciona exxperts",
+		"it": "Come funziona exxperts"
+	},
+	"How it works": {
+		"de": "So funktioniert es",
+		"fr": "Comment ça marche",
+		"es": "Cómo funciona",
+		"it": "Come funziona"
+	},
+	"I'm learning a language. Ask me which one and how much I know, then start with a short exercise.": {
+		"de": "Ich lerne eine Sprache. Frag mich, welche und wie viel ich schon kann, und beginn dann mit einer kurzen Übung.",
+		"fr": "J’apprends une langue. Demandez-moi laquelle et mon niveau, puis commencez par un court exercice.",
+		"es": "Estoy aprendiendo un idioma. Pregúntame cuál y cuánto sé, y luego empieza con un ejercicio corto.",
+		"it": "Sto imparando una lingua. Chiedimi quale e quanto ne so, poi inizia con un breve esercizio."
+	},
+	"I'm looking for a job. Ask me what I do and what I'm looking for, then tell me which files to add.": {
+		"de": "Ich suche eine Stelle. Frag mich, was ich mache und was ich suche, und sag mir dann, welche Dateien ich hinzufügen soll.",
+		"fr": "Je cherche un emploi. Demandez-moi ce que je fais et ce que je cherche, puis dites-moi quels fichiers ajouter.",
+		"es": "Busco trabajo. Pregúntame a qué me dedico y qué busco, y luego dime qué archivos añadir.",
+		"it": "Sto cercando lavoro. Chiedimi che cosa faccio e che cosa cerco, poi dimmi quali file aggiungere."
+	},
+	"I'm moving house. Ask me for the date and both addresses, then list what to do and by when.": {
+		"de": "Ich ziehe um. Frag mich nach dem Datum und beiden Adressen und schreib dann auf, was bis wann zu tun ist.",
+		"fr": "Je déménage. Demandez-moi la date et les deux adresses, puis listez ce qu’il faut faire et pour quand.",
+		"es": "Me mudo de casa. Pregúntame la fecha y las dos direcciones, y luego haz una lista de lo que hay que hacer y para cuándo.",
+		"it": "Sto traslocando. Chiedimi la data ed entrambi gli indirizzi, poi elenca che cosa fare ed entro quando."
+	},
+	"Ideas for another room": {
+		"de": "Ideen für einen weiteren Raum",
+		"fr": "Idées pour un autre salon",
+		"es": "Ideas para otra sala",
+		"it": "Idee per un’altra stanza"
+	},
+	"In clear steps, from how you tell it": {
+		"de": "In klaren Schritten, so wie du es erzählst",
+		"fr": "En étapes claires, d’après votre récit",
+		"es": "En pasos claros, tal como la cuentas",
+		"it": "In passaggi chiari, da come la racconti"
+	},
+	"In exxperts": {
+		"de": "In exxperts",
+		"fr": "Dans exxperts",
+		"es": "En exxperts",
+		"it": "In exxperts"
+	},
+	"In short sentences, then a quiz": {
+		"de": "In kurzen Sätzen, dann ein Quiz",
+		"fr": "Dans des phrases courtes, puis un quiz",
+		"es": "En frases cortas, y luego un test",
+		"it": "In frasi brevi, poi un quiz"
+	},
+	"Introduce myself to the team": {
+		"de": "Mich dem Team vorstellen",
+		"fr": "Me présenter à l’équipe",
+		"es": "Presentarme al equipo",
+		"it": "Presentami al team"
+	},
+	"It asks first where it matters": {
+		"de": "Er fragt zuerst, wo es darauf ankommt",
+		"fr": "Il demande d’abord quand c’est important",
+		"es": "Pregunta antes cuando importa",
+		"it": "Chiede prima, quando è importante"
+	},
+	"It passes your messages on to free AI models. They are weaker than a paid plan's, and there is a limit each day.": {
+		"de": "Es gibt deine Nachrichten an kostenlose KI-Modelle weiter. Sie sind schwächer als die eines bezahlten Abos, und pro Tag gibt es eine Grenze.",
+		"fr": "Il transmet vos messages à des modèles d’IA gratuits. Ils sont moins performants que ceux d’un abonnement payant, et il y a une limite par jour.",
+		"es": "Pasa tus mensajes a modelos de IA gratuitos. Son menos potentes que los de una suscripción de pago, y hay un límite diario.",
+		"it": "Passa i tuoi messaggi a modelli di IA gratuiti. Sono meno capaci di quelli di un abbonamento a pagamento, e c’è un limite giornaliero."
+	},
+	"It remembers": {
+		"de": "Er merkt sich Dinge",
+		"fr": "Il se souvient",
+		"es": "Recuerda",
+		"it": "Ricorda"
+	},
+	"It works while you're away": {
+		"de": "Er arbeitet, während du weg bist",
+		"fr": "Il travaille en votre absence",
+		"es": "Trabaja mientras no estás",
+		"it": "Lavora mentre non ci sei"
+	},
+	"Its commands reach all your files and any website": {
+		"de": "Seine Befehle erreichen alle deine Dateien und jede Website",
+		"fr": "Ses commandes accèdent à tous vos fichiers et à n’importe quel site web",
+		"es": "Sus comandos llegan a todos tus archivos y a cualquier sitio web",
+		"it": "I suoi comandi raggiungono tutti i tuoi file e qualsiasi sito web"
+	},
+	"Its folder is gone": {
+		"de": "Seinen Ordner gibt es nicht mehr",
+		"fr": "Son dossier n’existe plus",
+		"es": "Su carpeta ya no existe",
+		"it": "La sua cartella non c’è più"
+	},
+	"Its key, if it has one": {
+		"de": "Der Schlüssel, falls es einen gibt",
+		"fr": "Sa clé, s’il y en a une",
+		"es": "Su clave, si tiene",
+		"it": "La sua chiave, se ne ha una"
+	},
+	"Its {n} scheduled task resumes at the usual time.|Its {n} scheduled tasks resume at the usual times.": {
+		"de": "Seine {n} geplante Aufgabe läuft zur üblichen Zeit weiter.|Seine {n} geplanten Aufgaben laufen zu den üblichen Zeiten weiter.",
+		"fr": "Sa {n} tâche planifiée reprend à l’heure habituelle.|Ses {n} tâches planifiées reprennent aux heures habituelles.",
+		"es": "{n} tarea programada se reanuda a la hora de siempre.|{n} tareas programadas se reanudan a las horas de siempre.",
+		"it": "La sua {n} attività pianificata riprende all’orario consueto.|Le sue {n} attività pianificate riprendono agli orari consueti."
+	},
+	"Jan": {
+		"de": "Jan",
+		"fr": "janv.",
+		"es": "ene",
+		"it": "gen"
+	},
+	"Job search": {
+		"de": "Jobsuche",
+		"fr": "Recherche d’emploi",
+		"es": "Búsqueda de empleo",
+		"it": "Ricerca di lavoro"
+	},
+	"Jul": {
+		"de": "Jul",
+		"fr": "juil.",
+		"es": "jul",
+		"it": "lug"
+	},
+	"Jun": {
+		"de": "Jun",
+		"fr": "juin",
+		"es": "jun",
+		"it": "giu"
+	},
+	"Keep a list of what grows where": {
+		"de": "Eine Liste führen, was wo wächst",
+		"fr": "Tenir une liste de ce qui pousse où",
+		"es": "Llevar una lista de qué crece dónde",
+		"it": "Tieni un elenco di cosa cresce dove"
+	},
+	"Keep the memory tidy.": {
+		"de": "Halte das Gedächtnis in Ordnung.",
+		"fr": "Gardez une mémoire bien rangée.",
+		"es": "Mantén la memoria en orden.",
+		"it": "Tieni in ordine la memoria."
+	},
+	"Keys on 9 January": {
+		"de": "Schlüssel am 9. Januar",
+		"fr": "Clés le 9 janvier",
+		"es": "Llaves el 9 de enero",
+		"it": "Chiavi il 9 gennaio"
+	},
+	"Knows your CV and fits each letter to the job.": {
+		"de": "Kennt deinen Lebenslauf und passt jedes Schreiben an die Stelle an.",
+		"fr": "Connaît votre CV et adapte chaque lettre au poste.",
+		"es": "Conoce tu currículum y adapta cada carta al puesto.",
+		"it": "Conosce il tuo CV e adatta ogni lettera al lavoro."
+	},
+	"Language course": {
+		"de": "Sprachkurs",
+		"fr": "Cours de langue",
+		"es": "Curso de idiomas",
+		"it": "Corso di lingua"
+	},
+	"Last week": {
+		"de": "Letzte Woche",
+		"fr": "La semaine dernière",
+		"es": "La semana pasada",
+		"it": "Settimana scorsa"
+	},
+	"Leave a gap where you need something from me.": {
+		"de": "Lass eine Lücke, wo du etwas von mir brauchst.",
+		"fr": "Laissez un blanc là où il vous faut quelque chose de ma part.",
+		"es": "Deja un hueco donde necesites algo de mí.",
+		"it": "Lascia uno spazio vuoto dove ti serve qualcosa da me."
+	},
+	"Letters, keys and deposit, with dates": {
+		"de": "Briefe, Schlüssel und Kaution, mit Terminen",
+		"fr": "Lettres, clés et dépôt de garantie, avec des dates",
+		"es": "Cartas, llaves y fianza, con fechas",
+		"it": "Lettere, chiavi e cauzione, con le date"
+	},
+	"Light theme": {
+		"de": "Helles Design",
+		"fr": "Thème clair",
+		"es": "Tema claro",
+		"it": "Tema chiaro"
+	},
+	"Likely questions, and your answers": {
+		"de": "Wahrscheinliche Fragen und deine Antworten",
+		"fr": "Les questions probables, et vos réponses",
+		"es": "Preguntas probables, y tus respuestas",
+		"it": "Domande probabili, e le tue risposte"
+	},
+	"List what I need for the return": {
+		"de": "Auflisten, was ich für die Steuererklärung brauche",
+		"fr": "Lister ce qu’il me faut pour la déclaration",
+		"es": "Hacer una lista de lo que necesito para la declaración",
+		"it": "Elenca cosa mi serve per la dichiarazione"
+	},
+	"Look something up about babies, and keep to health services and doctors. {SOURCES} I want to know:": {
+		"de": "Schau etwas über Babys nach, und bleib bei Gesundheitsdiensten und Ärzten. {SOURCES} Ich möchte wissen:",
+		"fr": "Cherchez quelque chose sur les bébés, en vous en tenant aux services de santé et aux médecins. {SOURCES} Je veux savoir :",
+		"es": "Busca algo sobre bebés, y cíñete a servicios de salud y médicos. {SOURCES} Quiero saber:",
+		"it": "Cerca una cosa sui neonati, e attieniti a servizi sanitari e medici. {SOURCES} Voglio sapere:"
+	},
+	"Look up a company I may apply to: what it does, how it is doing, and what people who work there say. {SOURCES} The company is:": {
+		"de": "Recherchier eine Firma, bei der ich mich vielleicht bewerbe: was sie macht, wie es ihr geht und was Leute sagen, die dort arbeiten. {SOURCES} Die Firma ist:",
+		"fr": "Renseignez-vous sur une entreprise où je vais peut-être postuler : ce qu’elle fait, comment elle se porte et ce qu’en disent les gens qui y travaillent. {SOURCES} L’entreprise est :",
+		"es": "Busca información sobre una empresa a la que quizá me presente: qué hace, cómo le va y qué dice la gente que trabaja allí. {SOURCES} La empresa es:",
+		"it": "Cerca informazioni su un’azienda a cui potrei candidarmi: che cosa fa, come va e che cosa ne dice chi ci lavora. {SOURCES} L’azienda è:"
+	},
+	"Look up a company I'm about to meet: what it does, how it is doing, and what was in the news lately. {SOURCES} The company is:": {
+		"de": "Recherchier eine Firma, mit der ich mich bald treffe: was sie macht, wie es ihr geht und was zuletzt über sie in den Nachrichten war. {SOURCES} Die Firma ist:",
+		"fr": "Renseignez-vous sur une entreprise que je vais rencontrer : ce qu’elle fait, comment elle se porte et ce qu’on en a dit récemment dans l’actualité. {SOURCES} L’entreprise est :",
+		"es": "Busca información sobre una empresa con la que voy a reunirme: qué hace, cómo le va y qué ha salido últimamente en las noticias. {SOURCES} La empresa es:",
+		"it": "Cerca informazioni su un’azienda che sto per incontrare: che cosa fa, come va e che cosa se ne è detto di recente nelle notizie. {SOURCES} L’azienda è:"
+	},
+	"Look up a good ten-minute warm-up for what I do, step by step. Ask me first what that is. {SOURCES}": {
+		"de": "Such ein gutes Aufwärmprogramm von zehn Minuten für das, was ich mache, Schritt für Schritt. Frag mich zuerst, was das ist. {SOURCES}",
+		"fr": "Cherchez un bon échauffement de dix minutes pour ce que je pratique, étape par étape. Demandez-moi d’abord ce que c’est. {SOURCES}",
+		"es": "Busca un buen calentamiento de diez minutos para lo que hago, paso a paso. Pregúntame antes qué es. {SOURCES}",
+		"it": "Cerca un buon riscaldamento di dieci minuti per ciò che faccio, passo per passo. Chiedimi prima di cosa si tratta. {SOURCES}"
+	},
+	"Look up five plants that suit my place and need little care. Ask me first about sun, soil and where I live. {SOURCES}": {
+		"de": "Such fünf Pflanzen, die an meinen Platz passen und wenig Pflege brauchen. Frag mich zuerst nach Sonne, Boden und wo ich wohne. {SOURCES}",
+		"fr": "Cherchez cinq plantes adaptées à l’endroit et qui demandent peu de soins. Interrogez-moi d’abord sur le soleil, la terre et l’endroit où je vis. {SOURCES}",
+		"es": "Busca cinco plantas que encajen en mi sitio y necesiten pocos cuidados. Pregúntame antes por el sol, la tierra y dónde vivo. {SOURCES}",
+		"it": "Cerca cinque piante adatte al mio spazio che richiedano poche cure. Chiedimi prima del sole, del terreno e di dove vivo. {SOURCES}"
+	},
+	"Look up five things to do with children near me this weekend, with times and prices. Ask me first where we live and how old they are. {SOURCES}": {
+		"de": "Such fünf Dinge, die man dieses Wochenende in meiner Nähe mit Kindern machen kann, mit Zeiten und Preisen. Frag mich zuerst, wo wir wohnen und wie alt sie sind. {SOURCES}",
+		"fr": "Cherchez cinq choses à faire avec des enfants près de chez moi ce week-end, avec les horaires et les prix. Demandez-moi d’abord où nous vivons et quel âge ils ont. {SOURCES}",
+		"es": "Busca cinco cosas que hacer con niños cerca de mí este fin de semana, con horarios y precios. Pregúntame antes dónde vivimos y qué edad tienen. {SOURCES}",
+		"it": "Cerca cinque cose da fare con i bambini vicino a me questo fine settimana, con orari e prezzi. Chiedimi prima dove viviamo e quanti anni hanno. {SOURCES}"
+	},
+	"Look up places to stay for “{room}” on the web and compare three in a table: price, how to get there, and what people complain about. Ask me first where, when and for how many. {SOURCES}": {
+		"de": "Such im Web Unterkünfte für „{room}“ und vergleich drei in einer Tabelle: Preis, wie man hinkommt und worüber sich Leute beschweren. Frag mich zuerst, wo, wann und für wie viele. {SOURCES}",
+		"fr": "Cherchez sur le web des hébergements pour « {room} » et comparez-en trois dans un tableau : le prix, comment s’y rendre et ce dont les gens se plaignent. Demandez-moi d’abord où, quand et pour combien de personnes. {SOURCES}",
+		"es": "Busca en la web alojamientos para «{room}» y compara tres en una tabla: precio, cómo llegar y de qué se queja la gente. Pregúntame antes dónde, cuándo y para cuántos. {SOURCES}",
+		"it": "Cerca nel web alloggi per “{room}” e confrontane tre in una tabella: prezzo, come arrivarci e di cosa si lamenta la gente. Chiedimi prima dove, quando e per quante persone. {SOURCES}"
+	},
+	"Look up the company I'm joining: what it does, how it is doing, and what was in the news lately. {SOURCES} The company is:": {
+		"de": "Recherchier die Firma, bei der ich anfange: was sie macht, wie es ihr geht und was zuletzt über sie in den Nachrichten war. {SOURCES} Die Firma ist:",
+		"fr": "Renseignez-vous sur l’entreprise que je rejoins : ce qu’elle fait, comment elle se porte et ce qu’on en a dit récemment dans l’actualité. {SOURCES} L’entreprise est :",
+		"es": "Busca información sobre la empresa en la que voy a empezar: qué hace, cómo le va y qué ha salido últimamente en las noticias. {SOURCES} La empresa es:",
+		"it": "Cerca informazioni sull’azienda in cui sto per iniziare: che cosa fa, come va e che cosa se ne è detto di recente nelle notizie. {SOURCES} L’azienda è:"
+	},
+	"Look up three books like one I love and say for each why it fits, without giving the end away. {SOURCES} The book is:": {
+		"de": "Such mir drei Bücher wie eins, das ich liebe, und sag bei jedem, warum es passt, ohne das Ende zu verraten. {SOURCES} Das Buch ist:",
+		"fr": "Cherchez trois livres proches d’un livre que j’adore et dites pour chacun pourquoi il me plairait, sans dévoiler la fin. {SOURCES} Le livre est :",
+		"es": "Busca tres libros parecidos a uno que me encanta y di de cada uno por qué encaja, sin revelar el final. {SOURCES} El libro es:",
+		"it": "Cerca tre libri simili a uno che amo e per ognuno di’ perché è adatto, senza svelare il finale. {SOURCES} Il libro è:"
+	},
+	"Look up three dinners on the web that take under half an hour. Ask me first what I don't eat. {SOURCES}": {
+		"de": "Such im Web drei Abendessen, die unter einer halben Stunde dauern. Frag mich zuerst, was ich nicht esse. {SOURCES}",
+		"fr": "Cherchez sur le web trois dîners qui prennent moins d’une demi-heure. Demandez-moi d’abord ce que je ne mange pas. {SOURCES}",
+		"es": "Busca en la web tres cenas que se hagan en menos de media hora. Pregúntame antes qué no como. {SOURCES}",
+		"it": "Cerca nel web tre cene che richiedono meno di mezz’ora. Chiedimi prima cosa non mangio. {SOURCES}"
+	},
+	"Look up three garages near me and compare them in a table: prices, what they do, and what people complain about. Ask me first where I live and what car it is. {SOURCES}": {
+		"de": "Such drei Autowerkstätten in meiner Nähe und vergleich sie in einer Tabelle: Preise, was sie machen und worüber sich Leute beschweren. Frag mich zuerst, wo ich wohne und was für ein Auto es ist. {SOURCES}",
+		"fr": "Cherchez trois garages près de chez moi et comparez-les dans un tableau : les prix, ce qu’ils font et ce dont les gens se plaignent. Demandez-moi d’abord où je vis et de quelle voiture il s’agit. {SOURCES}",
+		"es": "Busca tres talleres cerca de mí y compáralos en una tabla: precios, qué hacen y de qué se queja la gente. Pregúntame antes dónde vivo y qué coche es. {SOURCES}",
+		"it": "Cerca tre officine vicino a me e confrontale in una tabella: prezzi, cosa fanno e di cosa si lamenta la gente. Chiedimi prima dove vivo e che auto è. {SOURCES}"
+	},
+	"Look up three good e-bikes on the web and compare them in a table: price, how far they go, and what people complain about. Ask me first what I need one for. {SOURCES}": {
+		"de": "Such im Web drei gute E-Bikes und vergleich sie in einer Tabelle: Preis, wie weit sie kommen und worüber sich Leute beschweren. Frag mich zuerst, wofür ich eines brauche. {SOURCES}",
+		"fr": "Cherchez trois bons vélos électriques sur le web et comparez-les dans un tableau : le prix, l’autonomie et ce dont les gens se plaignent. Demandez-moi d’abord à quoi il me servira. {SOURCES}",
+		"es": "Busca en la web tres buenas bicicletas eléctricas y compáralas en una tabla: precio, qué autonomía tienen y de qué se queja la gente. Pregúntame antes para qué la necesito. {SOURCES}",
+		"it": "Cerca nel web tre buone e-bike e confrontale in una tabella: prezzo, autonomia e di cosa si lamenta la gente. Chiedimi prima a cosa me ne serve una. {SOURCES}"
+	},
+	"Look up three libraries for one job and compare them in a table: how alive each is, its size, its licence, and what people complain about. {SOURCES} The job is:": {
+		"de": "Such drei Programmbibliotheken für eine Aufgabe und vergleich sie in einer Tabelle: wie aktiv jede gepflegt wird, ihre Größe, ihre Lizenz und worüber sich Leute beschweren. {SOURCES} Die Aufgabe ist:",
+		"fr": "Cherchez trois bibliothèques pour un même besoin et comparez-les dans un tableau : à quel point chacune est encore activement maintenue, sa taille, sa licence et ce dont les gens se plaignent. {SOURCES} Le besoin est :",
+		"es": "Busca tres bibliotecas para una misma tarea y compáralas en una tabla: qué actividad tiene cada una, su tamaño, su licencia y de qué se queja la gente. {SOURCES} La tarea es:",
+		"it": "Cerca tre librerie software per lo stesso compito e confrontale in una tabella: quanto è attiva ognuna, le dimensioni, la licenza e di cosa si lamenta la gente. {SOURCES} Il compito è:"
+	},
+	"Look up three moving companies on the web and compare them in a table: price, what is included, and what people complain about. Ask me first where I move from and to. {SOURCES}": {
+		"de": "Such im Web drei Umzugsfirmen und vergleich sie in einer Tabelle: Preis, was inbegriffen ist und worüber sich Leute beschweren. Frag mich zuerst, von wo nach wo ich ziehe. {SOURCES}",
+		"fr": "Cherchez trois déménageurs sur le web et comparez-les dans un tableau : le prix, ce qui est compris et ce dont les gens se plaignent. Demandez-moi d’abord d’où et vers où je déménage. {SOURCES}",
+		"es": "Busca en la web tres empresas de mudanzas y compáralas en una tabla: precio, qué incluye y de qué se queja la gente. Pregúntame antes desde dónde y adónde me mudo. {SOURCES}",
+		"it": "Cerca nel web tre ditte di traslochi e confrontale in una tabella: prezzo, cosa è incluso e di cosa si lamenta la gente. Chiedimi prima da dove e verso dove mi trasferisco. {SOURCES}"
+	},
+	"Look up three pieces that fit my level and say for each what makes it easy or hard. Ask me first what I play and what I like to hear. {SOURCES}": {
+		"de": "Such drei Stücke, die zu meinem Niveau passen, und sag bei jedem, was es leicht oder schwer macht. Frag mich zuerst, was ich spiele und was ich gern höre. {SOURCES}",
+		"fr": "Cherchez trois morceaux adaptés à mon niveau et dites pour chacun ce qui le rend facile ou difficile. Demandez-moi d’abord ce que je joue et ce que j’aime écouter. {SOURCES}",
+		"es": "Busca tres piezas que encajen con mi nivel y di de cada una qué la hace fácil o difícil. Pregúntame antes qué toco y qué me gusta escuchar. {SOURCES}",
+		"it": "Cerca tre brani adatti al mio livello e per ognuno di’ cosa lo rende facile o difficile. Chiedimi prima cosa suono e cosa mi piace ascoltare. {SOURCES}"
+	},
+	"Look up three places for a party and compare them in a table: price, how many people fit, and what people complain about. Ask me first where, when and for how many. {SOURCES}": {
+		"de": "Such drei Orte für ein Fest und vergleich sie in einer Tabelle: Preis, wie viele Leute hineinpassen und worüber sich Leute beschweren. Frag mich zuerst, wo, wann und für wie viele. {SOURCES}",
+		"fr": "Cherchez trois lieux pour une fête et comparez-les dans un tableau : le prix, combien de personnes y tiennent et ce dont les gens se plaignent. Demandez-moi d’abord où, quand et pour combien de personnes. {SOURCES}",
+		"es": "Busca tres sitios para una fiesta y compáralos en una tabla: precio, cuánta gente cabe y de qué se queja la gente. Pregúntame antes dónde, cuándo y para cuántos. {SOURCES}",
+		"it": "Cerca tre posti per una festa e confrontali in una tabella: prezzo, quante persone ci stanno e di cosa si lamenta la gente. Chiedimi prima dove, quando e per quante persone. {SOURCES}"
+	},
+	"Look up three savings accounts on the web and compare them in a table: interest, costs and how fast I get at my money. Ask me first which country I live in. {SOURCES}": {
+		"de": "Such im Web drei Sparkonten und vergleich sie in einer Tabelle: Zinsen, Kosten und wie schnell ich an mein Geld komme. Frag mich zuerst, in welchem Land ich wohne. {SOURCES}",
+		"fr": "Cherchez trois comptes d’épargne sur le web et comparez-les dans un tableau : les intérêts, les frais et la rapidité d’accès à mon argent. Demandez-moi d’abord dans quel pays je vis. {SOURCES}",
+		"es": "Busca en la web tres cuentas de ahorro y compáralas en una tabla: interés, costes y con qué rapidez puedo disponer de mi dinero. Pregúntame antes en qué país vivo. {SOURCES}",
+		"it": "Cerca nel web tre conti di risparmio e confrontali in una tabella: interessi, costi e quanto in fretta posso disporre dei miei soldi. Chiedimi prima in quale paese vivo. {SOURCES}"
+	},
+	"Look up three things on the web that are easy to read in the language I'm learning. Ask me first which language, and how much of it I know. {SOURCES}": {
+		"de": "Such im Web drei Texte, die leicht zu lesen sind, in der Sprache, die ich lerne. Frag mich zuerst, welche Sprache und wie viel ich davon schon kann. {SOURCES}",
+		"fr": "Cherchez sur le web trois choses faciles à lire dans la langue que j’apprends. Demandez-moi d’abord quelle langue, et ce que j’en connais. {SOURCES}",
+		"es": "Busca en la web tres cosas fáciles de leer en el idioma que estoy aprendiendo. Pregúntame antes qué idioma es y cuánto sé. {SOURCES}",
+		"it": "Cerca nel web tre cose facili da leggere nella lingua che sto imparando. Chiedimi prima quale lingua, e quanto la conosco. {SOURCES}"
+	},
+	"Look up three vets near me and compare them in a table: opening hours, what they treat, and what people say. Ask me first where I live and what animal it is. {SOURCES}": {
+		"de": "Such drei Tierärzte in meiner Nähe und vergleich sie in einer Tabelle: Öffnungszeiten, was sie behandeln und was Leute sagen. Frag mich zuerst, wo ich wohne und was für ein Tier es ist. {SOURCES}",
+		"fr": "Cherchez trois vétérinaires près de chez moi et comparez-les dans un tableau : les horaires, ce qu’ils soignent et ce que disent les gens. Demandez-moi d’abord où je vis et quel animal c’est. {SOURCES}",
+		"es": "Busca tres veterinarios cerca de mí y compáralos en una tabla: horario, qué tratan y qué dice la gente. Pregúntame antes dónde vivo y qué animal es. {SOURCES}",
+		"it": "Cerca tre veterinari vicino a me e confrontali in una tabella: orari di apertura, cosa curano e cosa dice la gente. Chiedimi prima dove vivo e che animale è. {SOURCES}"
+	},
+	"Look up what costs like those in “{room}” usually are, and where people save. Ask me first what it is about and where. {SOURCES}": {
+		"de": "Schau nach, wie hoch Kosten wie die in „{room}“ normalerweise sind und wo man sparen kann. Frag mich zuerst, worum es geht und wo. {SOURCES}",
+		"fr": "Cherchez à combien s’élèvent d’habitude des coûts comme ceux de « {room} », et où l’on économise. Demandez-moi d’abord de quoi il s’agit et où. {SOURCES}",
+		"es": "Busca cuánto suelen ser costes como los de «{room}» y en qué ahorra la gente. Pregúntame antes de qué se trata y dónde. {SOURCES}",
+		"it": "Cerca a quanto ammontano di solito costi come quelli in “{room}”, e dove si risparmia. Chiedimi prima di cosa si tratta e dove. {SOURCES}"
+	},
+	"Look up what people in my place can usually deduct from their taxes. Ask me first which country and year it is, and how I earn my money. {SOURCES}": {
+		"de": "Schau nach, was Leute in meiner Lage normalerweise von den Steuern abziehen können. Frag mich zuerst, um welches Land und welches Jahr es geht und wie ich mein Geld verdiene. {SOURCES}",
+		"fr": "Cherchez ce que des personnes dans ma situation peuvent d’habitude déduire de leurs impôts. Demandez-moi d’abord de quel pays et de quelle année il s’agit, et comment je gagne ma vie. {SOURCES}",
+		"es": "Busca qué suele poder deducir de sus impuestos la gente en mi situación. Pregúntame antes qué país y qué año son, y cómo gano mi dinero. {SOURCES}",
+		"it": "Cerca cosa possono detrarre di solito dalle tasse le persone nella mia situazione. Chiedimi prima di quale paese e anno si tratta, e come guadagno. {SOURCES}"
+	},
+	"Look up what the law says about a lease like mine: how much notice, the deposit, and who pays for repairs. Ask me first which country I live in. {SOURCES}": {
+		"de": "Schau nach, was das Gesetz zu einem Mietvertrag wie meinem sagt: Kündigungsfrist, Kaution und wer Reparaturen bezahlt. Frag mich zuerst, in welchem Land ich wohne. {SOURCES}",
+		"fr": "Cherchez ce que dit la loi sur un bail comme le mien : la durée du préavis, le dépôt de garantie et qui paie les réparations. Demandez-moi d’abord dans quel pays je vis. {SOURCES}",
+		"es": "Busca qué dice la ley sobre un contrato de alquiler como el mío: con cuánta antelación hay que avisar, la fianza y quién paga las reparaciones. Pregúntame antes en qué país vivo. {SOURCES}",
+		"it": "Cerca cosa dice la legge su un contratto d’affitto come il mio: il preavviso, la cauzione e chi paga le riparazioni. Chiedimi prima in quale paese vivo. {SOURCES}"
+	},
+	"Look up what work like mine usually costs and what makes it dearer. Ask me first what I want done and where. {SOURCES}": {
+		"de": "Schau nach, was Arbeiten wie meine normalerweise kosten und was sie teurer macht. Frag mich zuerst, was ich machen lassen will und wo. {SOURCES}",
+		"fr": "Cherchez ce que coûtent d’habitude des travaux comme les miens et ce qui les rend plus chers. Demandez-moi d’abord ce que je veux faire faire et où. {SOURCES}",
+		"es": "Busca cuánto suelen costar unas obras como las mías y qué las encarece. Pregúntame antes qué quiero hacer y dónde. {SOURCES}",
+		"it": "Cerca quanto costano di solito lavori come i miei e cosa li rende più cari. Chiedimi prima cosa voglio far fare e dove. {SOURCES}"
+	},
+	"Looked up on the web, with the sources": {
+		"de": "Im Web nachgeschlagen, mit den Quellen",
+		"fr": "Cherché sur le web, avec les sources",
+		"es": "Buscado en la web, con las fuentes",
+		"it": "Cercato nel web, con le fonti"
+	},
+	"Make a budget for a month": {
+		"de": "Ein Budget für einen Monat machen",
+		"fr": "Faire un budget pour un mois",
+		"es": "Hacer un presupuesto para un mes",
+		"it": "Prepara un bilancio per un mese"
+	},
+	"Make a list of what we need": {
+		"de": "Eine Liste machen, was wir brauchen",
+		"fr": "Faire la liste de ce qu’il nous faut",
+		"es": "Hacer una lista de lo que necesitamos",
+		"it": "Fai un elenco di ciò che ci serve"
+	},
+	"Make a one-page plan for “{room}”, with dates: what to do first, and what can wait. {ASK_FIRST}": {
+		"de": "Mach für „{room}“ einen Plan auf einer Seite, mit Terminen: was zuerst zu tun ist und was warten kann. {ASK_FIRST}",
+		"fr": "Faites un plan d’une page pour « {room} », avec des dates : quoi faire d’abord, et ce qui peut attendre. {ASK_FIRST}",
+		"es": "Haz un plan de una página para «{room}», con fechas: qué hacer primero y qué puede esperar. {ASK_FIRST}",
+		"it": "Prepara un piano di una pagina per “{room}”, con le date: cosa fare prima, e cosa può aspettare. {ASK_FIRST}"
+	},
+	"Make a one-page plan with dates": {
+		"de": "Einen Plan auf einer Seite machen, mit Terminen",
+		"fr": "Faire un plan d’une page avec des dates",
+		"es": "Hacer un plan de una página con fechas",
+		"it": "Prepara un piano di una pagina con le date"
+	},
+	"Make all rooms ask first": {
+		"de": "Alle Räume zuerst fragen lassen",
+		"fr": "Demander d’abord partout",
+		"es": "Que todas pregunten antes",
+		"it": "Imposta tutte su “chiede prima”"
+	},
+	"Make me a quiz": {
+		"de": "Mir ein Quiz machen",
+		"fr": "Me faire un quiz",
+		"es": "Hacerme un test",
+		"it": "Fammi un quiz"
+	},
+	"Mar": {
+		"de": "Mär",
+		"fr": "mars",
+		"es": "mar",
+		"it": "mar"
+	},
+	"May": {
+		"de": "Mai",
+		"fr": "mai",
+		"es": "may",
+		"it": "mag"
+	},
+	"Memorize": {
+		"de": "Einprägen",
+		"fr": "Mémoriser",
+		"es": "Memorizar",
+		"it": "Memorizza"
+	},
+	"Messages": {
+		"de": "Nachrichten",
+		"fr": "Messages",
+		"es": "Mensajes",
+		"it": "Messaggi"
+	},
+	"Meta": {
+		"de": "Meta",
+		"fr": "Meta",
+		"es": "Meta",
+		"it": "Meta"
+	},
+	"Mondays": {
+		"de": "Montags",
+		"fr": "Les lundis",
+		"es": "Lunes",
+		"it": "Lunedì"
+	},
+	"Money": {
+		"de": "Geld",
+		"fr": "Argent",
+		"es": "Dinero",
+		"it": "Soldi"
+	},
+	"More for {label}": {
+		"de": "Mehr zu {label}",
+		"fr": "Plus d’actions pour {label}",
+		"es": "Más opciones de {label}",
+		"it": "Altro per {label}"
+	},
+	"More for {nameOf}": {
+		"de": "Mehr zu {nameOf}",
+		"fr": "Plus d’actions pour {nameOf}",
+		"es": "Más opciones de {nameOf}",
+		"it": "Altro per {nameOf}"
+	},
+	"More ways to connect": {
+		"de": "Mehr Wege zum Verbinden",
+		"fr": "Autres façons de se connecter",
+		"es": "Más formas de conectar",
+		"it": "Altri modi per collegarti"
+	},
+	"Move earlier": {
+		"de": "Nach vorn",
+		"fr": "Placer avant",
+		"es": "Mover antes",
+		"it": "Sposta prima"
+	},
+	"Move later": {
+		"de": "Nach hinten",
+		"fr": "Placer après",
+		"es": "Mover después",
+		"it": "Sposta dopo"
+	},
+	"Movers cost 1,450": {
+		"de": "Die Umzugsfirma kostet 1450",
+		"fr": "Les déménageurs coûtent 1 450",
+		"es": "La mudanza cuesta 1450",
+		"it": "Il trasloco costa 1.450"
+	},
+	"Name your sources.": {
+		"de": "Nenn deine Quellen.",
+		"fr": "Citez vos sources.",
+		"es": "Indica tus fuentes.",
+		"it": "Indica le tue fonti."
+	},
+	"Named after the job": {
+		"de": "Nach dem Auftrag benannt",
+		"fr": "Nommé d’après la mission",
+		"es": "Con el nombre del trabajo",
+		"it": "Prende il nome dal lavoro"
+	},
+	"New room": {
+		"de": "Neuer Raum",
+		"fr": "Nouveau salon",
+		"es": "Nueva sala",
+		"it": "Nuova stanza"
+	},
+	"New room called {b}": {
+		"de": "Neuer Raum namens {b}",
+		"fr": "Nouveau salon nommé {b}",
+		"es": "Nueva sala llamada {b}",
+		"it": "Nuova stanza chiamata {b}"
+	},
+	"New window": {
+		"de": "Neues Fenster",
+		"fr": "Nouvelle fenêtre",
+		"es": "Nueva ventana",
+		"it": "Nuova finestra"
+	},
+	"News about the client{everyWeekdayAt}": {
+		"de": "Neues über den Kunden{everyWeekdayAt}",
+		"fr": "Actualités du client{everyWeekdayAt}",
+		"es": "Novedades sobre el cliente{everyWeekdayAt}",
+		"it": "Notizie sul cliente{everyWeekdayAt}"
+	},
+	"News about the client{nextRunTomorrow}": {
+		"de": "Neues über den Kunden{nextRunTomorrow}",
+		"fr": "Actualités du client{nextRunTomorrow}",
+		"es": "Novedades sobre el cliente{nextRunTomorrow}",
+		"it": "Notizie sul cliente{nextRunTomorrow}"
+	},
+	"Next run tomorrow": {
+		"de": "Läuft morgen wieder",
+		"fr": "Prochaine exécution demain",
+		"es": "Próxima ejecución mañana",
+		"it": "Prossima esecuzione domani"
+	},
+	"Next trip": {
+		"de": "Nächste Reise",
+		"fr": "Prochain voyage",
+		"es": "Próximo viaje",
+		"it": "Prossimo viaggio"
+	},
+	"No": {
+		"de": "Nein",
+		"fr": "Non",
+		"es": "No",
+		"it": "No"
+	},
+	"No plan? Start free": {
+		"de": "Kein Abo? Kostenlos starten",
+		"fr": "Pas d’abonnement ? Commencer gratuitement",
+		"es": "¿Sin suscripción? Empieza gratis",
+		"it": "Nessun abbonamento? Inizia gratis"
+	},
+	"No rooms yet.": {
+		"de": "Noch keine Räume.",
+		"fr": "Pas encore de salon.",
+		"es": "Aún no hay salas.",
+		"it": "Ancora nessuna stanza."
+	},
+	"Not now": {
+		"de": "Nicht jetzt",
+		"fr": "Pas maintenant",
+		"es": "Ahora no",
+		"it": "Non ora"
+	},
+	"Note": {
+		"de": "Notiz",
+		"fr": "Note",
+		"es": "Nota",
+		"it": "Nota"
+	},
+	"Notes and things to do": {
+		"de": "Notizen und offene Punkte",
+		"fr": "Notes et points en suspens",
+		"es": "Notas y pendientes",
+		"it": "Note e punti aperti"
+	},
+	"Notes, files and messages can't be searched right now. Rooms still open from here.": {
+		"de": "Notizen, Dateien und Nachrichten können gerade nicht durchsucht werden. Räume kannst du von hier aus trotzdem öffnen.",
+		"fr": "Impossible de chercher dans les notes, fichiers et messages pour l’instant. Les salons s’ouvrent toujours d’ici.",
+		"es": "Ahora mismo no se puede buscar en notas, archivos ni mensajes. Las salas se siguen abriendo desde aquí.",
+		"it": "In questo momento non si può cercare tra note, file e messaggi. Le stanze si aprono comunque da qui."
+	},
+	"Nothing found": {
+		"de": "Nichts gefunden",
+		"fr": "Aucun résultat",
+		"es": "No se ha encontrado nada",
+		"it": "Nessun risultato"
+	},
+	"Nothing found for {b}. Try another word, or fewer letters.": {
+		"de": "Nichts gefunden zu {b}. Versuch ein anderes Wort oder weniger Buchstaben.",
+		"fr": "Rien trouvé pour {b}. Essayez un autre mot, ou moins de lettres.",
+		"es": "No se ha encontrado nada para {b}. Prueba otra palabra, o menos letras.",
+		"it": "Nessun risultato per {b}. Prova con un’altra parola, o con meno lettere."
+	},
+	"Nothing found for {b}. Try fewer letters or another word, ask your rooms, or start a room for it.": {
+		"de": "Nichts gefunden zu {b}. Versuch weniger Buchstaben oder ein anderes Wort, frag deine Räume oder leg einen Raum dafür an.",
+		"fr": "Rien trouvé pour {b}. Essayez moins de lettres ou un autre mot, interrogez vos salons, ou créez un salon pour cela.",
+		"es": "No se ha encontrado nada para {b}. Prueba menos letras u otra palabra, pregunta a tus salas, o crea una sala para ello.",
+		"it": "Nessun risultato per {b}. Prova con meno lettere o con un’altra parola, chiedi alle tue stanze, o crea una stanza apposta."
+	},
+	"Nothing found for {b}. Try fewer letters or another word, or start a room for it.": {
+		"de": "Nichts gefunden zu {b}. Versuch weniger Buchstaben oder ein anderes Wort, oder leg einen Raum dafür an.",
+		"fr": "Rien trouvé pour {b}. Essayez moins de lettres ou un autre mot, ou créez un salon pour cela.",
+		"es": "No se ha encontrado nada para {b}. Prueba menos letras u otra palabra, o crea una sala para ello.",
+		"it": "Nessun risultato per {b}. Prova con meno lettere o con un’altra parola, o crea una stanza apposta."
+	},
+	"Nov": {
+		"de": "Nov",
+		"fr": "nov.",
+		"es": "nov",
+		"it": "nov"
+	},
+	"Now and then": {
+		"de": "Ab und zu",
+		"fr": "De temps en temps",
+		"es": "De vez en cuando",
+		"it": "Ogni tanto"
+	},
+	"Oct": {
+		"de": "Okt",
+		"fr": "oct.",
+		"es": "oct",
+		"it": "ott"
+	},
+	"On this computer": {
+		"de": "Auf diesem Computer",
+		"fr": "Sur cet ordinateur",
+		"es": "En este ordenador",
+		"it": "Su questo computer"
+	},
+	"One": {
+		"de": "Ein",
+		"fr": "Un",
+		"es": "Una",
+		"it": "Una"
+	},
+	"One for each, so nothing gets mixed up.": {
+		"de": "Einer für jeden, damit nichts durcheinanderkommt.",
+		"fr": "Un pour chacun, pour que rien ne se mélange.",
+		"es": "Una para cada uno, para que nada se mezcle.",
+		"it": "Una per ciascuno, così non si mescola nulla."
+	},
+	"One question at a time, put right": {
+		"de": "Eine Frage nach der anderen, mit Korrektur",
+		"fr": "Une question à la fois, avec correction",
+		"es": "Una pregunta cada vez, con correcciones",
+		"it": "Una domanda alla volta, con le correzioni"
+	},
+	"One room per project or topic. Press + next to Rooms, give it a name and start talking: ask questions, share files, work things through.": {
+		"de": "Ein Raum pro Projekt oder Thema. Drück auf + neben „Räume“, gib ihm einen Namen und leg los: Stell Fragen, teile Dateien, denk Dinge durch.",
+		"fr": "Un salon par projet ou par sujet. Appuyez sur + à côté de Salons, donnez-lui un nom et commencez à parler : posez des questions, partagez des fichiers, réfléchissez ensemble.",
+		"es": "Una sala por proyecto o tema. Pulsa + junto a Salas, ponle un nombre y empieza a hablar: haz preguntas, comparte archivos, resuelve las cosas paso a paso.",
+		"it": "Una stanza per ogni progetto o argomento. Premi + accanto a Stanze, dalle un nome e inizia a parlare: fai domande, condividi file, ragionate insieme."
+	},
+	"Only reads files in its folder": {
+		"de": "Liest Dateien in seinem Ordner nur",
+		"fr": "Lit seulement les fichiers de son dossier",
+		"es": "Solo lee archivos en su carpeta",
+		"it": "Legge soltanto i file nella sua cartella"
+	},
+	"OpenRouter has the free models. Make a free account there, or sign in, then allow exxperts. There is a limit for each day.": {
+		"de": "OpenRouter hat die kostenlosen Modelle. Leg dort ein kostenloses Konto an oder melde dich an und erlaub dann exxperts. Pro Tag gibt es eine Grenze.",
+		"fr": "OpenRouter propose les modèles gratuits. Créez-y un compte gratuit, ou connectez-vous, puis autorisez exxperts. Il y a une limite par jour.",
+		"es": "OpenRouter tiene los modelos gratuitos. Crea allí una cuenta gratuita, o inicia sesión, y luego da permiso a exxperts. Hay un límite diario.",
+		"it": "OpenRouter ha i modelli gratuiti. Crea lì un account gratuito, o accedi, poi autorizza exxperts. C’è un limite giornaliero."
+	},
+	"Opening {name}…": {
+		"de": "{name} wird geöffnet…",
+		"fr": "Ouverture de {name}…",
+		"es": "Abriendo {name}…",
+		"it": "Apertura di {name}…"
+	},
+	"Or connect GitHub Copilot and others {inSettings}": {
+		"de": "Oder verbinde GitHub Copilot und andere {inSettings}",
+		"fr": "Ou connectez GitHub Copilot et d’autres {inSettings}",
+		"es": "O conecta GitHub Copilot y otros {inSettings}",
+		"it": "Oppure collega GitHub Copilot e altri {inSettings}"
+	},
+	"Other versions": {
+		"de": "Andere Versionen",
+		"fr": "Autres versions",
+		"es": "Otras versiones",
+		"it": "Altre versioni"
+	},
+	"Paste an API key or an address": {
+		"de": "API-Schlüssel oder Adresse einfügen",
+		"fr": "Collez une clé API ou une adresse",
+		"es": "Pega una clave de API o una dirección",
+		"it": "Incolla una chiave API o un indirizzo"
+	},
+	"Pick what to read next": {
+		"de": "Aussuchen, was ich als Nächstes lese",
+		"fr": "Choisir ma prochaine lecture",
+		"es": "Elegir qué leer ahora",
+		"it": "Scegli cosa leggere dopo"
+	},
+	"Plan a day out for everyone": {
+		"de": "Einen Ausflug für alle planen",
+		"fr": "Planifier une sortie pour tout le monde",
+		"es": "Planear una excursión para todos",
+		"it": "Pianifica una giornata fuori per tutti"
+	},
+	"Plan a dinner for eight on a budget": {
+		"de": "Ein günstiges Essen für acht planen",
+		"fr": "Planifier un dîner pour huit à petit budget",
+		"es": "Planear una cena para ocho con poco presupuesto",
+		"it": "Pianifica una cena economica per otto"
+	},
+	"Plan a weekend in Vienna": {
+		"de": "Ein Wochenende in Wien planen",
+		"fr": "Organiser un week-end à Vienne",
+		"es": "Planear un fin de semana en Viena",
+		"it": "Organizza un weekend a Vienna"
+	},
+	"Plan dinners for this week, with one shopping list for all of them. Ask me first who eats with me and what we don't eat.": {
+		"de": "Plan die Abendessen für diese Woche, mit einer Einkaufsliste für alle zusammen. Frag mich zuerst, wer mit mir isst und was wir nicht essen.",
+		"fr": "Planifiez des dîners pour cette semaine, avec une seule liste de courses pour tous. Demandez-moi d’abord qui mange avec moi et ce que nous ne mangeons pas.",
+		"es": "Planea las cenas de esta semana, con una sola lista de la compra para todas. Pregúntame antes quién cena conmigo y qué no comemos.",
+		"it": "Pianifica le cene di questa settimana, con un’unica lista della spesa per tutte. Chiedimi prima chi mangia con me e cosa non mangiamo."
+	},
+	"Plan four weeks of training": {
+		"de": "Vier Wochen Training planen",
+		"fr": "Planifier quatre semaines d’entraînement",
+		"es": "Planear cuatro semanas de entrenamiento",
+		"it": "Pianifica quattro settimane di allenamento"
+	},
+	"Plan my first thirty days": {
+		"de": "Meine ersten dreißig Tage planen",
+		"fr": "Planifier mes trente premiers jours",
+		"es": "Planear mis primeros treinta días",
+		"it": "Pianifica i miei primi trenta giorni"
+	},
+	"Plan the garden, month by month": {
+		"de": "Den Garten planen, Monat für Monat",
+		"fr": "Planifier le jardin, mois par mois",
+		"es": "Planear el jardín, mes a mes",
+		"it": "Pianifica il giardino, mese per mese"
+	},
+	"Plan the lease up to its last day": {
+		"de": "Das Mietende bis zum letzten Tag planen",
+		"fr": "Organiser la fin du bail, jusqu’au dernier jour",
+		"es": "Planear el alquiler hasta el último día",
+		"it": "Pianifica l’affitto fino all’ultimo giorno"
+	},
+	"Plan the move, week by week": {
+		"de": "Den Umzug planen, Woche für Woche",
+		"fr": "Planifier le déménagement, semaine par semaine",
+		"es": "Planear la mudanza, semana a semana",
+		"it": "Pianifica il trasloco, settimana per settimana"
+	},
+	"Plan the party, from today to the day": {
+		"de": "Das Fest planen, von heute bis zum Tag",
+		"fr": "Planifier la fête, d’aujourd’hui au jour J",
+		"es": "Planear la fiesta, desde hoy hasta el día",
+		"it": "Pianifica la festa, da oggi al giorno stesso"
+	},
+	"Plan the trip, day by day": {
+		"de": "Die Reise planen, Tag für Tag",
+		"fr": "Planifier le voyage, jour par jour",
+		"es": "Planear el viaje, día a día",
+		"it": "Pianifica il viaggio, giorno per giorno"
+	},
+	"Plan the week with my pet": {
+		"de": "Die Woche mit meinem Tier planen",
+		"fr": "Planifier la semaine avec mon animal",
+		"es": "Planear la semana con mi mascota",
+		"it": "Pianifica la settimana con il mio animale"
+	},
+	"Plan the weeks to an exam": {
+		"de": "Die Wochen bis zu einer Prüfung planen",
+		"fr": "Planifier les semaines avant un examen",
+		"es": "Planear las semanas hasta un examen",
+		"it": "Pianifica le settimane fino a un esame"
+	},
+	"Plan the work in the right order": {
+		"de": "Die Arbeiten in der richtigen Reihenfolge planen",
+		"fr": "Planifier les travaux dans le bon ordre",
+		"es": "Planear las obras en el orden correcto",
+		"it": "Pianifica i lavori nell’ordine giusto"
+	},
+	"Plan this week's dinners": {
+		"de": "Die Abendessen dieser Woche planen",
+		"fr": "Planifier les dîners de cette semaine",
+		"es": "Planear las cenas de esta semana",
+		"it": "Pianifica le cene di questa settimana"
+	},
+	"Plan two weeks of practice": {
+		"de": "Zwei Wochen Üben planen",
+		"fr": "Planifier deux semaines de pratique",
+		"es": "Planear dos semanas de práctica",
+		"it": "Pianifica due settimane di esercizio"
+	},
+	"Plan what the car needs": {
+		"de": "Planen, was das Auto braucht",
+		"fr": "Planifier ce qu’il faut à la voiture",
+		"es": "Planear lo que necesita el coche",
+		"it": "Pianifica di cosa ha bisogno l’auto"
+	},
+	"Practise a language with me in a short talk. Ask one thing at a time, and after each answer tell me what to say better. Ask me first which language, and how much of it I know.": {
+		"de": "Üb mit mir eine Sprache in einem kurzen Gespräch. Frag immer nur eine Sache und sag mir nach jeder Antwort, was ich besser sagen kann. Frag mich zuerst, welche Sprache und wie viel ich davon schon kann.",
+		"fr": "Entraînez-moi à une langue dans une courte conversation. Posez une question à la fois et, après chaque réponse, dites-moi comment mieux le dire. Demandez-moi d’abord quelle langue, et ce que j’en connais.",
+		"es": "Practica conmigo un idioma en una charla corta. Pregunta una cosa cada vez, y después de cada respuesta dime qué puedo decir mejor. Pregúntame antes qué idioma y cuánto sé.",
+		"it": "Fai pratica di una lingua con me in una breve conversazione. Chiedi una cosa alla volta, e dopo ogni risposta dimmi cosa dire meglio. Chiedimi prima quale lingua, e quanto la conosco."
+	},
+	"Practise a short talk": {
+		"de": "Ein kurzes Gespräch üben",
+		"fr": "S’entraîner avec une courte conversation",
+		"es": "Practicar una charla corta",
+		"it": "Fai pratica con una breve conversazione"
+	},
+	"Put my week in order": {
+		"de": "Meine Woche ordnen",
+		"fr": "Mettre de l’ordre dans ma semaine",
+		"es": "Poner orden en mi semana",
+		"it": "Metti ordine nella mia settimana"
+	},
+	"Put the costs in a table": {
+		"de": "Die Kosten in eine Tabelle setzen",
+		"fr": "Mettre les coûts dans un tableau",
+		"es": "Poner los costes en una tabla",
+		"it": "Metti i costi in una tabella"
+	},
+	"Read the full notes": {
+		"de": "Alle Neuigkeiten lesen",
+		"fr": "Lire toutes les notes de version",
+		"es": "Leer todas las novedades",
+		"it": "Leggi le note complete"
+	},
+	"Recent rooms": {
+		"de": "Letzte Räume",
+		"fr": "Salons récents",
+		"es": "Salas recientes",
+		"it": "Stanze recenti"
+	},
+	"Remember": {
+		"de": "Merken",
+		"fr": "Retenir",
+		"es": "Recordar",
+		"it": "Ricorda"
+	},
+	"Remember what matters.": {
+		"de": "Behalte, was wichtig ist.",
+		"fr": "Retenez ce qui compte.",
+		"es": "Recuerda lo que importa.",
+		"it": "Ricorda ciò che conta."
+	},
+	"Remind someone of a bill": {
+		"de": "Jemanden an eine Rechnung erinnern",
+		"fr": "Relancer quelqu’un pour une facture",
+		"es": "Recordar una factura a alguien",
+		"it": "Ricorda a qualcuno una fattura"
+	},
+	"Report": {
+		"de": "Bericht",
+		"fr": "Rapport",
+		"es": "Informe",
+		"it": "Report"
+	},
+	"Reports and files": {
+		"de": "Berichte und Dateien",
+		"fr": "Rapports et fichiers",
+		"es": "Informes y archivos",
+		"it": "Report e file"
+	},
+	"Resize sidebar": {
+		"de": "Breite der Seitenleiste ändern",
+		"fr": "Redimensionner la barre latérale",
+		"es": "Ajustar la barra lateral",
+		"it": "Ridimensiona la barra laterale"
+	},
+	"Restore": {
+		"de": "Wiederherstellen",
+		"fr": "Restaurer",
+		"es": "Restaurar",
+		"it": "Ripristina"
+	},
+	"Restoring…": {
+		"de": "Wird wiederhergestellt…",
+		"fr": "Restauration…",
+		"es": "Restaurando…",
+		"it": "Ripristino…"
+	},
+	"Review": {
+		"de": "Durchsehen",
+		"fr": "Réviser",
+		"es": "Revisar",
+		"it": "Revisione"
+	},
+	"Rooms and pages": {
+		"de": "Räume und Seiten",
+		"fr": "Salons et pages",
+		"es": "Salas y páginas",
+		"it": "Stanze e pagine"
+	},
+	"Rooms, notes and files stay on this computer. The AI you choose in Settings reads what a room sends it.": {
+		"de": "Räume, Notizen und Dateien bleiben auf diesem Computer. Die KI, die du in den Einstellungen wählst, liest, was ein Raum ihr sendet.",
+		"fr": "Les salons, notes et fichiers restent sur cet ordinateur. L’IA que vous choisissez dans Réglages lit ce qu’un salon lui envoie.",
+		"es": "Las salas, las notas y los archivos se quedan en este ordenador. La IA que eliges en Ajustes lee lo que le envía una sala.",
+		"it": "Stanze, note e file restano su questo computer. L’IA che scegli in Impostazioni legge quello che una stanza le invia."
+	},
+	"Saturdays": {
+		"de": "Samstags",
+		"fr": "Les samedis",
+		"es": "Sábados",
+		"it": "Sabato"
+	},
+	"Say what it should do, or give it a name.": {
+		"de": "Sag, was er tun soll, oder gib ihm einen Namen.",
+		"fr": "Dites ce qu’il doit faire, ou donnez-lui un nom.",
+		"es": "Di qué debe hacer, o ponle un nombre.",
+		"it": "Di’ che cosa deve fare, o dalle un nome."
+	},
+	"Select": {
+		"de": "Auswählen",
+		"fr": "Sélectionner",
+		"es": "Seleccionar",
+		"it": "Seleziona"
+	},
+	"Send this mail to the landlord?": {
+		"de": "Diese Mail an den Vermieter senden?",
+		"fr": "Envoyer ce mail au propriétaire ?",
+		"es": "¿Enviar este correo al casero?",
+		"it": "Inviare questa mail al proprietario di casa?"
+	},
+	"Sep": {
+		"de": "Sep",
+		"fr": "sept.",
+		"es": "sept",
+		"it": "set"
+	},
+	"Set up a log for the day": {
+		"de": "Ein Protokoll für den Tag anlegen",
+		"fr": "Créer un carnet pour la journée",
+		"es": "Crear un registro del día",
+		"it": "Prepara un diario della giornata"
+	},
+	"Set up a log of how I feel": {
+		"de": "Festhalten, wie es mir geht",
+		"fr": "Noter comment je me sens, jour après jour",
+		"es": "Crear un registro de cómo me siento",
+		"it": "Prepara un diario di come mi sento"
+	},
+	"Set up a practice log": {
+		"de": "Ein Übungstagebuch anlegen",
+		"fr": "Créer un carnet de pratique",
+		"es": "Crear un registro de práctica",
+		"it": "Prepara un diario di esercizio"
+	},
+	"Set up a short list of what grows where, with when I planted it and what it needs. I'll tell you what is there:": {
+		"de": "Leg eine kurze Liste an, was wo wächst, wann ich es gepflanzt habe und was es braucht. Ich sage dir, was da ist:",
+		"fr": "Créez une courte liste de ce qui pousse et où, avec la date où je l’ai planté et ce qu’il lui faut. Je vous dis ce qu’il y a :",
+		"es": "Prepara una lista corta de qué crece dónde, con cuándo lo planté y qué necesita. Te cuento lo que hay:",
+		"it": "Prepara un breve elenco di che cosa cresce e dove, con quando l’ho piantato e di che cosa ha bisogno. Ti dico che cosa c’è:"
+	},
+	"Set up a short log I can fill in here: the date, how I feel, and what may have to do with it.": {
+		"de": "Leg ein kurzes Tagebuch an, das ich hier ausfüllen kann: das Datum, wie es mir geht und was damit zu tun haben könnte.",
+		"fr": "Créez un court carnet que je peux remplir ici : la date, comment je me sens et ce qui peut y être lié.",
+		"es": "Crea un registro corto que pueda rellenar aquí: la fecha, cómo me siento y qué puede tener que ver.",
+		"it": "Prepara un breve diario che possa compilare qui: la data, come mi sento e cosa potrebbe entrarci."
+	},
+	"Set up a short log for the baby's day that I can fill in here: sleep, food, and anything new.": {
+		"de": "Leg ein kurzes Protokoll für den Tag des Babys an, das ich hier ausfüllen kann: Schlaf, Essen und alles, was neu ist.",
+		"fr": "Créez un court carnet pour la journée du bébé, que je peux remplir ici : le sommeil, les repas et toute nouveauté.",
+		"es": "Crea un registro corto del día del bebé que pueda rellenar aquí: sueño, comida y cualquier novedad.",
+		"it": "Prepara un breve diario della giornata del bebè che possa compilare qui: sonno, pasti e ogni novità."
+	},
+	"Set up a short practice log I can fill in here: the date, what I practised, and what to do next time.": {
+		"de": "Leg ein kurzes Übungstagebuch an, das ich hier ausfüllen kann: das Datum, was ich geübt habe und was ich nächstes Mal tun soll.",
+		"fr": "Créez un court carnet de pratique que je peux remplir ici : la date, ce que j’ai travaillé et quoi faire la prochaine fois.",
+		"es": "Crea un registro de práctica corto que pueda rellenar aquí: la fecha, qué practiqué y qué hacer la próxima vez.",
+		"it": "Prepara un breve diario di esercizio che possa compilare qui: la data, cosa ho studiato e cosa fare la prossima volta."
+	},
+	"Set up a short training log I can fill in here: the date, what I did and how it felt.": {
+		"de": "Leg ein kurzes Trainingstagebuch an, das ich hier ausfüllen kann: das Datum, was ich gemacht habe und wie es sich angefühlt hat.",
+		"fr": "Créez un court carnet d’entraînement que je peux remplir ici : la date, ce que j’ai fait et comment je me suis senti.",
+		"es": "Crea un registro de entrenamiento corto que pueda rellenar aquí: la fecha, qué hice y cómo me sentí.",
+		"it": "Prepara un breve diario di allenamento che possa compilare qui: la data, cosa ho fatto e com’è andata."
+	},
+	"Set up a training log": {
+		"de": "Ein Trainingstagebuch anlegen",
+		"fr": "Créer un carnet d’entraînement",
+		"es": "Crear un registro de entrenamiento",
+		"it": "Prepara un diario di allenamento"
+	},
+	"Set up once": {
+		"de": "Einmal einrichten",
+		"fr": "À régler une fois",
+		"es": "Configurar una vez",
+		"it": "Una volta sola"
+	},
+	"Settings": {
+		"de": "Einstellungen",
+		"fr": "Réglages",
+		"es": "Ajustes",
+		"it": "Impostazioni"
+	},
+	"Settings, Instructions for all rooms can't be read right now, so nothing was added.": {
+		"de": "Einstellungen, Anweisungen für alle Räume kann gerade nicht gelesen werden, deshalb wurde nichts hinzugefügt.",
+		"fr": "Impossible de lire pour l’instant Réglages, Instructions pour tous les salons : rien n’a donc été ajouté.",
+		"es": "Ajustes, Instrucciones para todas las salas no se puede leer ahora mismo, así que no se ha añadido nada.",
+		"it": "Le Istruzioni per tutte le stanze, in Impostazioni, non si possono leggere in questo momento, quindi non è stato aggiunto nulla."
+	},
+	"Shared with me": {
+		"de": "Mit mir geteilt",
+		"fr": "Partagés avec moi",
+		"es": "Compartidas conmigo",
+		"it": "Condivise con me"
+	},
+	"Short exercises, and what you found hard.": {
+		"de": "Kurze Übungen, und was dir schwerfiel.",
+		"fr": "De courts exercices, et ce que vous avez trouvé difficile.",
+		"es": "Ejercicios cortos, y lo que te ha costado.",
+		"it": "Esercizi brevi, e quello che hai trovato difficile."
+	},
+	"Short, for later": {
+		"de": "Kurz, für später",
+		"fr": "Court, pour plus tard",
+		"es": "Breve, para más adelante",
+		"it": "Breve, per dopo"
+	},
+	"Shortcuts": {
+		"de": "Tastenkürzel",
+		"fr": "Raccourcis",
+		"es": "Atajos",
+		"it": "Scorciatoie"
+	},
+	"Show sidebar": {
+		"de": "Seitenleiste einblenden",
+		"fr": "Afficher la barre latérale",
+		"es": "Mostrar barra lateral",
+		"it": "Mostra barra laterale"
+	},
+	"Show sidebar ({keys})": {
+		"de": "Seitenleiste einblenden ({keys})",
+		"fr": "Afficher la barre latérale ({keys})",
+		"es": "Mostrar barra lateral ({keys})",
+		"it": "Mostra barra laterale ({keys})"
+	},
+	"Show sidebar. {says}": {
+		"de": "Seitenleiste einblenden. {says}",
+		"fr": "Afficher la barre latérale. {says}",
+		"es": "Mostrar barra lateral. {says}",
+		"it": "Mostra barra laterale. {says}"
+	},
+	"Show {left} more": {
+		"de": "{left} weitere zeigen",
+		"fr": "Afficher {left} de plus",
+		"es": "Mostrar {left} más",
+		"it": "Mostra ancora {left}"
+	},
+	"Show {left} more of {hidden}": {
+		"de": "{left} von {hidden} weiteren zeigen",
+		"fr": "Afficher {left} de plus sur {hidden}",
+		"es": "Mostrar {left} más de {hidden}",
+		"it": "Mostra ancora {left} di {hidden}"
+	},
+	"Sign in there and allow it. OpenAI offers this with Plus and Pro, not with a free account.": {
+		"de": "Melde dich dort an und erlaub es. OpenAI bietet das mit Plus und Pro an, nicht mit einem kostenlosen Konto.",
+		"fr": "Connectez-vous là-bas et donnez votre autorisation. OpenAI le propose avec Plus et Pro, pas avec un compte gratuit.",
+		"es": "Inicia sesión allí y permítelo. OpenAI ofrece esto con Plus y Pro, no con una cuenta gratuita.",
+		"it": "Accedi lì e dai il consenso. OpenAI lo offre con Plus e Pro, non con un account gratuito."
+	},
+	"Sign-ins and keys are saved only on this computer.": {
+		"de": "Anmeldungen und Schlüssel werden nur auf diesem Computer gespeichert.",
+		"fr": "Les connexions et les clés sont enregistrées uniquement sur cet ordinateur.",
+		"es": "Los inicios de sesión y las claves se guardan solo en este ordenador.",
+		"it": "Accessi e chiavi vengono salvati solo su questo computer."
+	},
+	"Six": {
+		"de": "Sechs",
+		"fr": "Six",
+		"es": "Seis",
+		"it": "Sei"
+	},
+	"Skip this and look around": {
+		"de": "Überspringen und erst umsehen",
+		"fr": "Passer et jeter un œil",
+		"es": "Omitir esto y echar un vistazo",
+		"it": "Salta e dai un’occhiata in giro"
+	},
+	"Somebody else's: I have an address": {
+		"de": "Von jemand anderem: Ich habe eine Adresse",
+		"fr": "À quelqu’un d’autre : j’ai une adresse",
+		"es": "De otra persona: tengo una dirección",
+		"it": "Di qualcun altro: ho un indirizzo"
+	},
+	"Something went wrong. Try again.": {
+		"de": "Etwas ist schiefgegangen. Versuch es nochmal.",
+		"fr": "Un problème est survenu. Réessayez.",
+		"es": "Algo ha fallado. Inténtalo de nuevo.",
+		"it": "Qualcosa è andato storto. Riprova."
+	},
+	"Start free with {name}": {
+		"de": "Kostenlos starten mit {name}",
+		"fr": "Commencer gratuitement avec {name}",
+		"es": "Empezar gratis con {name}",
+		"it": "Inizia gratis con {name}"
+	},
+	"Step by step, with dates": {
+		"de": "Schritt für Schritt, mit Terminen",
+		"fr": "Étape par étape, avec des dates",
+		"es": "Paso a paso, con fechas",
+		"it": "Passo per passo, con le date"
+	},
+	"Sundays": {
+		"de": "Sonntags",
+		"fr": "Les dimanches",
+		"es": "Domingos",
+		"it": "Domenica"
+	},
+	"Talk": {
+		"de": "Sprechen",
+		"fr": "Parler",
+		"es": "Hablar",
+		"it": "Parla"
+	},
+	"Talk there, add files, and let it work. Each room keeps its own notes.": {
+		"de": "Sprich dort, füg Dateien hinzu und lass ihn arbeiten. Jeder Raum hat seine eigenen Notizen.",
+		"fr": "Parlez-y, ajoutez des fichiers et laissez-le travailler. Chaque salon tient ses propres notes.",
+		"es": "Habla allí, añade archivos y deja que trabaje. Cada sala tiene sus propias notas.",
+		"it": "Parla lì, aggiungi file e lasciala lavorare. Ogni stanza tiene le proprie note."
+	},
+	"Teach me ten useful words": {
+		"de": "Mir zehn nützliche Wörter beibringen",
+		"fr": "M’apprendre dix mots utiles",
+		"es": "Enséñame diez palabras útiles",
+		"it": "Insegnami dieci parole utili"
+	},
+	"Teach me ten useful words in the language I'm learning, each in a short sentence, then ask me for them. Ask me first which language, and what I need it for.": {
+		"de": "Bring mir zehn nützliche Wörter in der Sprache bei, die ich lerne, jedes in einem kurzen Satz, und frag sie mich dann ab. Frag mich zuerst, welche Sprache und wofür ich sie brauche.",
+		"fr": "Apprenez-moi dix mots utiles dans la langue que j’apprends, chacun dans une phrase courte, puis interrogez-moi dessus. Demandez-moi d’abord quelle langue, et pourquoi j’en ai besoin.",
+		"es": "Enséñame diez palabras útiles del idioma que estoy aprendiendo, cada una en una frase corta, y luego pregúntamelas. Pregúntame antes qué idioma es y para qué lo necesito.",
+		"it": "Insegnami dieci parole utili nella lingua che sto imparando, ognuna in una frase breve, poi interrogami. Chiedimi prima quale lingua, e a cosa mi serve."
+	},
+	"Ten questions, one at a time": {
+		"de": "Zehn Fragen, eine nach der anderen",
+		"fr": "Dix questions, une à la fois",
+		"es": "Diez preguntas, una cada vez",
+		"it": "Dieci domande, una alla volta"
+	},
+	"That couldn't be saved. Try again.": {
+		"de": "Das konnte nicht gespeichert werden. Versuch es nochmal.",
+		"fr": "L’enregistrement a échoué. Réessayez.",
+		"es": "No se ha podido guardar. Inténtalo de nuevo.",
+		"it": "Non è stato possibile salvarlo. Riprova."
+	},
+	"The AI companies may train on what you write": {
+		"de": "Die KI-Firmen können das, was du schreibst, zum Trainieren benutzen",
+		"fr": "Les entreprises d’IA peuvent entraîner leurs modèles avec ce que vous écrivez",
+		"es": "Las empresas de IA pueden usar lo que escribes para entrenar",
+		"it": "Le aziende di IA possono usare quello che scrivi per addestrare i loro modelli"
+	},
+	"The address you were given": {
+		"de": "Die Adresse, die du bekommen hast",
+		"fr": "L’adresse qu’on vous a donnée",
+		"es": "La dirección que te han dado",
+		"it": "L’indirizzo che ti hanno dato"
+	},
+	"The answer ended early.": {
+		"de": "Die Antwort endete zu früh.",
+		"fr": "La réponse s’est arrêtée trop tôt.",
+		"es": "La respuesta se ha cortado antes de tiempo.",
+		"it": "La risposta si è interrotta prima della fine."
+	},
+	"The key that came with it": {
+		"de": "Der Schlüssel, der dabei war",
+		"fr": "La clé qui va avec",
+		"es": "La clave que venía con ella",
+		"it": "La chiave ricevuta insieme"
+	},
+	"The list, the dates and who needs to know.": {
+		"de": "Die Liste, die Termine und wer Bescheid wissen muss.",
+		"fr": "La liste, les dates et les personnes à prévenir.",
+		"es": "La lista, las fechas y a quién hay que avisar.",
+		"it": "L’elenco, le date e chi va avvisato."
+	},
+	"The menu, a shopping list, and what to cook when": {
+		"de": "Das Menü, eine Einkaufsliste und was wann gekocht wird",
+		"fr": "Le menu, une liste de courses, et quoi cuisiner quand",
+		"es": "El menú, una lista de la compra y qué cocinar cuándo",
+		"it": "Il menu, la lista della spesa e cosa cucinare e quando"
+	},
+	"The new order didn't save.": {
+		"de": "Die neue Reihenfolge wurde nicht gespeichert.",
+		"fr": "Le nouvel ordre n’a pas été enregistré.",
+		"es": "El nuevo orden no se ha guardado.",
+		"it": "Il nuovo ordine non è stato salvato."
+	},
+	"The notes can't be read right now.": {
+		"de": "Die Neuigkeiten können gerade nicht gelesen werden.",
+		"fr": "Les notes de version ne peuvent pas être lues pour l’instant.",
+		"es": "Las novedades no se pueden leer ahora mismo.",
+		"it": "Le note non si possono leggere in questo momento."
+	},
+	"The old name isn't back.": {
+		"de": "Der alte Name ist nicht zurück.",
+		"fr": "L’ancien nom n’a pas été rétabli.",
+		"es": "No se ha podido recuperar el nombre anterior.",
+		"it": "Il vecchio nome non è tornato."
+	},
+	"The one chosen now can't answer.": {
+		"de": "Die jetzt gewählte kann nicht antworten.",
+		"fr": "Celle qui est choisie ne peut pas répondre.",
+		"es": "La que está elegida ahora no puede responder.",
+		"it": "Quella attuale non può rispondere."
+	},
+	"The papers, and where to get them": {
+		"de": "Die Unterlagen, und woher du sie bekommst",
+		"fr": "Les documents, et où les obtenir",
+		"es": "Los papeles, y dónde conseguirlos",
+		"it": "I documenti, e dove procurarseli"
+	},
+	"The room": {
+		"de": "Der Raum",
+		"fr": "Le salon",
+		"es": "La sala",
+		"it": "La stanza"
+	},
+	"The room is still archived.": {
+		"de": "Der Raum ist immer noch archiviert.",
+		"fr": "Le salon est toujours archivé.",
+		"es": "La sala sigue archivada.",
+		"it": "La stanza è ancora archiviata."
+	},
+	"The rooms you have stay as they are.": {
+		"de": "Die Räume, die du hast, bleiben, wie sie sind.",
+		"fr": "Vos salons actuels restent tels quels.",
+		"es": "Las salas que ya tienes se quedan como están.",
+		"it": "Le stanze che hai restano come sono."
+	},
+	"Theme like this device": {
+		"de": "Design wie auf diesem Gerät",
+		"fr": "Thème comme cet appareil",
+		"es": "Tema como este dispositivo",
+		"it": "Tema come questo dispositivo"
+	},
+	"This is {name}'s other sign-in page.": {
+		"de": "Das ist die andere Anmeldeseite von {name}.",
+		"fr": "C’est l’autre page de connexion de {name}.",
+		"es": "Es la otra página de inicio de sesión de {name}.",
+		"it": "Questa è l’altra pagina di accesso di {name}."
+	},
+	"This room is for one client. Ask me who they are and what we do for them, then tell me how you can help.": {
+		"de": "Dieser Raum ist für einen Kunden. Frag mich, wer das ist und was wir für ihn tun, und sag mir dann, wie du helfen kannst.",
+		"fr": "Ce salon est pour un seul client. Demandez-moi qui c’est et ce que nous faisons pour lui, puis dites-moi comment vous pouvez aider.",
+		"es": "Esta sala es para un solo cliente. Pregúntame quién es y qué hacemos para él, y luego dime cómo puedes ayudar.",
+		"it": "Questa stanza è per un solo cliente. Chiedimi chi è e che cosa facciamo per lui, poi dimmi come puoi aiutare."
+	},
+	"This week": {
+		"de": "Diese Woche",
+		"fr": "Cette semaine",
+		"es": "Esta semana",
+		"it": "Questa settimana"
+	},
+	"Three": {
+		"de": "Drei",
+		"fr": "Trois",
+		"es": "Tres",
+		"it": "Tre"
+	},
+	"Three books, in order": {
+		"de": "Drei Bücher, der Reihe nach",
+		"fr": "Trois livres, dans l’ordre",
+		"es": "Tres libros, por orden",
+		"it": "Tre libri, in ordine"
+	},
+	"Thursdays": {
+		"de": "Donnerstags",
+		"fr": "Les jeudis",
+		"es": "Jueves",
+		"it": "Giovedì"
+	},
+	"Today at {time}": {
+		"de": "Heute um {time}",
+		"fr": "Aujourd’hui à {time}",
+		"es": "Hoy a las {time}",
+		"it": "Oggi alle {time}"
+	},
+	"Tomorrow at {time}": {
+		"de": "Morgen um {time}",
+		"fr": "Demain à {time}",
+		"es": "Mañana a las {time}",
+		"it": "Domani alle {time}"
+	},
+	"Trains, places and opening hours, day by day.": {
+		"de": "Züge, Orte und Öffnungszeiten, Tag für Tag.",
+		"fr": "Trains, lieux et horaires d’ouverture, jour par jour.",
+		"es": "Trenes, lugares y horarios de apertura, día por día.",
+		"it": "Treni, posti e orari di apertura, giorno per giorno."
+	},
+	"Trip": {
+		"de": "Reise",
+		"fr": "Voyage",
+		"es": "Viaje",
+		"it": "Viaggio"
+	},
+	"Try again.": {
+		"de": "Versuch es nochmal.",
+		"fr": "Réessayez.",
+		"es": "Inténtalo de nuevo.",
+		"it": "Riprova."
+	},
+	"Tuesdays": {
+		"de": "Dienstags",
+		"fr": "Les mardis",
+		"es": "Martes",
+		"it": "Martedì"
+	},
+	"Turn my notes from the evening into a short summary with who does what. These are my notes:": {
+		"de": "Mach aus meinen Notizen vom Abend eine kurze Zusammenfassung, und schreib dazu, wer was macht. Das sind meine Notizen:",
+		"fr": "Faites de mes notes de la réunion un court résumé, avec qui fait quoi. Voici mes notes :",
+		"es": "Convierte mis notas de la reunión de esta tarde en un resumen corto con quién hace qué. Estas son mis notas:",
+		"it": "Trasforma i miei appunti della serata in un breve riassunto con chi fa che cosa. Questi sono i miei appunti:"
+	},
+	"Turn my notes into a summary": {
+		"de": "Aus meinen Notizen eine Zusammenfassung machen",
+		"fr": "Faire un résumé de mes notes",
+		"es": "Convertir mis notas en un resumen",
+		"it": "Trasforma i miei appunti in un riassunto"
+	},
+	"Two": {
+		"de": "Zwei",
+		"fr": "Deux",
+		"es": "Dos",
+		"it": "Due"
+	},
+	"Under Scheduled, give a room a task and a time. Your computer has to be awake then, with exxperts open.": {
+		"de": "Unter „Geplant“ gibst du einem Raum eine Aufgabe und eine Zeit. Dein Computer muss dann wach sein und exxperts offen.",
+		"fr": "Sous Planifié, donnez à un salon une tâche et une heure. Votre ordinateur doit alors être actif, avec exxperts ouvert.",
+		"es": "En Programado, da a una sala una tarea y una hora. A esa hora tu ordenador tiene que estar activo, con exxperts abierto.",
+		"it": "In Pianificate, dai a una stanza un’attività e un orario. In quel momento il tuo computer deve essere attivo, con exxperts aperto."
+	},
+	"Usage": {
+		"de": "Verbrauch",
+		"fr": "Consommation",
+		"es": "Consumo",
+		"it": "Consumi"
+	},
+	"Use a subscription you already pay for, an API key, your company's gateway, or a model running on this computer.": {
+		"de": "Nimm ein Abo, für das du schon bezahlst, einen API-Schlüssel, das Gateway deiner Firma oder ein Modell, das auf diesem Computer läuft.",
+		"fr": "Utilisez un abonnement que vous payez déjà, une clé API, la passerelle de votre entreprise ou un modèle qui tourne sur cet ordinateur.",
+		"es": "Usa una suscripción que ya pagas, una clave de API, la pasarela de tu empresa o un modelo que funcione en este ordenador.",
+		"it": "Usa un abbonamento che paghi già, una chiave API, il gateway della tua azienda o un modello che gira su questo computer."
+	},
+	"We get the keys on 9 January": {
+		"de": "Am 9. Januar bekommen wir die Schlüssel",
+		"fr": "On récupère les clés le 9 janvier",
+		"es": "Nos dan las llaves el 9 de enero",
+		"it": "Ci danno le chiavi il 9 gennaio"
+	},
+	"Wednesdays": {
+		"de": "Mittwochs",
+		"fr": "Les mercredis",
+		"es": "Miércoles",
+		"it": "Mercoledì"
+	},
+	"Week by week, from the first day": {
+		"de": "Woche für Woche, ab dem ersten Tag",
+		"fr": "Semaine par semaine, dès le premier jour",
+		"es": "Semana a semana, desde el primer día",
+		"it": "Settimana per settimana, dal primo giorno"
+	},
+	"Week by week, up to the day": {
+		"de": "Woche für Woche, bis zum Tag",
+		"fr": "Semaine par semaine, jusqu’au jour J",
+		"es": "Semana a semana, hasta el día",
+		"it": "Settimana per settimana, fino al giorno"
+	},
+	"Welcome to exxperts": {
+		"de": "Willkommen bei exxperts",
+		"fr": "Bienvenue dans exxperts",
+		"es": "Te damos la bienvenida a exxperts",
+		"it": "Ti diamo il benvenuto in exxperts"
+	},
+	"What all rooms know can't be read right now": {
+		"de": "Was alle Räume wissen, kann gerade nicht gelesen werden",
+		"fr": "Impossible de lire pour l’instant ce que savent tous les salons",
+		"es": "Ahora mismo no se puede leer lo que saben todas las salas",
+		"it": "Quello che tutte le stanze sanno non si può leggere in questo momento"
+	},
+	"What am I working on right now?": {
+		"de": "Woran arbeite ich gerade?",
+		"fr": "Sur quoi est-ce que je travaille en ce moment ?",
+		"es": "¿En qué estoy trabajando ahora?",
+		"it": "A che cosa sto lavorando adesso?"
+	},
+	"What comes in, goes out and is left": {
+		"de": "Was hereinkommt, hinausgeht und übrig bleibt",
+		"fr": "Ce qui rentre, sort et reste",
+		"es": "Lo que entra, sale y queda",
+		"it": "Cosa entra, cosa esce e cosa resta"
+	},
+	"What comes up next?": {
+		"de": "Was steht als Nächstes an?",
+		"fr": "Quelle est la suite ?",
+		"es": "¿Qué viene ahora?",
+		"it": "Che cosa viene dopo?"
+	},
+	"What for, how much, and the total": {
+		"de": "Wofür, wie viel und die Summe",
+		"fr": "Pour quoi, combien, et le total",
+		"es": "Para qué, cuánto y el total",
+		"it": "Per cosa, quanto e il totale"
+	},
+	"What matters, what can wait": {
+		"de": "Was wichtig ist, was warten kann",
+		"fr": "Ce qui compte, ce qui peut attendre",
+		"es": "Lo que importa, lo que puede esperar",
+		"it": "Cosa conta, cosa può aspettare"
+	},
+	"What rooms may do": {
+		"de": "Was Räume dürfen",
+		"fr": "Ce que les salons peuvent faire",
+		"es": "Qué pueden hacer las salas",
+		"it": "Cosa possono fare le stanze"
+	},
+	"What should it call you?": {
+		"de": "Wie soll er dich nennen?",
+		"fr": "Comment doit-il vous appeler ?",
+		"es": "¿Cómo debe llamarte?",
+		"it": "Come deve chiamarti?"
+	},
+	"What should it do first?": {
+		"de": "Was soll er zuerst tun?",
+		"fr": "Que doit-il faire en premier ?",
+		"es": "¿Qué debe hacer primero?",
+		"it": "Che cosa deve fare per prima cosa?"
+	},
+	"What should we do first?": {
+		"de": "Was sollen wir zuerst tun?",
+		"fr": "Que faisons-nous en premier ?",
+		"es": "¿Qué hacemos primero?",
+		"it": "Che cosa facciamo per prima cosa?"
+	},
+	"What to ask, and what to bring up": {
+		"de": "Was du fragen und was du ansprechen kannst",
+		"fr": "Quoi demander, et quoi aborder",
+		"es": "Qué preguntar, y qué plantear",
+		"it": "Cosa chiedere, e quali temi portare"
+	},
+	"What to do first, and what can wait": {
+		"de": "Was zuerst zu tun ist und was warten kann",
+		"fr": "Quoi faire d’abord, et ce qui peut attendre",
+		"es": "Qué hacer primero, y qué puede esperar",
+		"it": "Cosa fare prima, e cosa può aspettare"
+	},
+	"What to do, and when": {
+		"de": "Was zu tun ist, und wann",
+		"fr": "Quoi faire, et quand",
+		"es": "Qué hacer, y cuándo",
+		"it": "Cosa fare, e quando"
+	},
+	"What to tell, and what to ask": {
+		"de": "Was du erzählen und was du fragen kannst",
+		"fr": "Quoi dire, et quoi demander",
+		"es": "Qué contar, y qué preguntar",
+		"it": "Cosa dire, e cosa chiedere"
+	},
+	"What was found": {
+		"de": "Was gefunden wurde",
+		"fr": "Ce qui a été trouvé",
+		"es": "Lo que se ha encontrado",
+		"it": "Risultati trovati"
+	},
+	"What we need, what can wait": {
+		"de": "Was ihr braucht, was warten kann",
+		"fr": "Ce qu’il nous faut, ce qui peut attendre",
+		"es": "Qué necesitamos, qué puede esperar",
+		"it": "Cosa ci serve, cosa può aspettare"
+	},
+	"What your rooms do on their own, and when": {
+		"de": "Was deine Räume von selbst tun, und wann",
+		"fr": "Ce que vos salons font tout seuls, et quand",
+		"es": "Lo que tus salas hacen por su cuenta, y cuándo",
+		"it": "Cosa fanno le tue stanze da sole, e quando"
+	},
+	"What's new": {
+		"de": "Neuigkeiten",
+		"fr": "Nouveautés",
+		"es": "Novedades",
+		"it": "Novità"
+	},
+	"What's new in {shortVersion}": {
+		"de": "Neuigkeiten in {shortVersion}",
+		"fr": "Nouveautés de la version {shortVersion}",
+		"es": "Novedades de {shortVersion}",
+		"it": "Novità della {shortVersion}"
+	},
+	"When a conversation is worth keeping, press Remember. You see what the room will keep before anything is saved, unless you switched that preview off in Room settings, Memory. Forget closes a conversation without keeping it.": {
+		"de": "Wenn es eine Unterhaltung wert ist, behalten zu werden, drück auf „Merken“. Du siehst, was der Raum behält, bevor etwas gespeichert wird, außer du hast diese Vorschau in den Raum-Einstellungen unter „Gedächtnis“ ausgeschaltet. „Vergessen“ beendet eine Unterhaltung, ohne sie zu behalten.",
+		"fr": "Quand une conversation mérite d’être gardée, appuyez sur Retenir. Vous voyez ce que le salon va garder avant que rien ne soit enregistré, sauf si vous avez désactivé cet aperçu dans Réglages du salon, Mémoire. Oublier ferme une conversation sans la garder.",
+		"es": "Cuando una conversación merezca guardarse, pulsa Recordar. Ves lo que guardará la sala antes de que se guarde nada, salvo que hayas desactivado esa vista previa en Ajustes de la sala, Memoria. Olvidar cierra una conversación sin guardarla.",
+		"it": "Quando una conversazione merita di essere conservata, premi Ricorda. Vedi che cosa terrà la stanza prima che venga salvato qualcosa, a meno che tu non abbia disattivato l’anteprima in Impostazioni della stanza, Memoria. Dimentica chiude una conversazione senza conservarla."
+	},
+	"When conversations pile up, press Maintain on the room's card. Memorize turns them into notes, and Review tidies the notes. Nothing changes without your approval, unless you let Memorize apply by itself in Room settings, Memory.": {
+		"de": "Wenn sich Unterhaltungen ansammeln, drück auf der Karte des Raums auf „Pflegen“. „Einprägen“ macht daraus Notizen, und „Durchsehen“ räumt die Notizen auf. Nichts ändert sich ohne deine Zustimmung, außer du lässt in den Raum-Einstellungen unter „Gedächtnis“ automatisch übernehmen, was „Einprägen“ ändert.",
+		"fr": "Quand les conversations s’accumulent, appuyez sur Entretenir sur la carte du salon. Mémoriser en fait des notes, et Réviser range les notes. Rien ne change sans votre accord, sauf si vous laissez Mémoriser s’appliquer tout seul dans Réglages du salon, Mémoire.",
+		"es": "Cuando se acumulen conversaciones, pulsa Mantenimiento en la tarjeta de la sala. Allí, Memorizar las convierte en notas y Revisar ordena las notas. Nada cambia sin tu aprobación, salvo que dejes que Memorizar se aplique por su cuenta en Ajustes de la sala, Memoria.",
+		"it": "Quando le conversazioni si accumulano, premi Manutenzione sulla scheda della stanza. Memorizza le trasforma in note, e Revisione riordina le note. Nulla cambia senza la tua approvazione, a meno che tu non lasci che Memorizza si applichi da solo in Impostazioni della stanza, Memoria."
+	},
+	"Whose key is it?": {
+		"de": "Von wem ist der Schlüssel?",
+		"fr": "À qui est cette clé ?",
+		"es": "¿De quién es la clave?",
+		"it": "Di chi è la chiave?"
+	},
+	"With one shopping list": {
+		"de": "Mit einer Einkaufsliste",
+		"fr": "Avec une seule liste de courses",
+		"es": "Con una sola lista de la compra",
+		"it": "Con un’unica lista della spesa"
+	},
+	"With who does what": {
+		"de": "Auch, wer was macht",
+		"fr": "Avec qui fait quoi",
+		"es": "Con quién hace qué",
+		"it": "Con chi fa cosa"
+	},
+	"Write a clear bug report": {
+		"de": "Einen klaren Fehlerbericht schreiben",
+		"fr": "Écrire un rapport de bug clair",
+		"es": "Escribir un informe de error claro",
+		"it": "Scrivi una segnalazione di bug chiara"
+	},
+	"Write a clear bug report: what I did, what I expected, what happened, and how to see it again. {GAP}": {
+		"de": "Schreib einen klaren Fehlerbericht: was ich gemacht habe, was ich erwartet habe, was passiert ist und wie man den Fehler wieder auslöst. {GAP}",
+		"fr": "Écrivez un rapport de bug clair : ce que j’ai fait, ce que j’attendais, ce qui s’est passé et comment reproduire le problème. {GAP}",
+		"es": "Escribe un informe de error claro: qué hice, qué esperaba, qué pasó y cómo volver a verlo. {GAP}",
+		"it": "Scrivi una segnalazione di bug chiara: cosa ho fatto, cosa mi aspettavo, cosa è successo e come riprodurlo. {GAP}"
+	},
+	"Write a cover letter": {
+		"de": "Ein Bewerbungsschreiben verfassen",
+		"fr": "Écrire une lettre de motivation",
+		"es": "Escribir una carta de presentación",
+		"it": "Scrivi una lettera di presentazione"
+	},
+	"Write a cover letter of half a page that sounds like me. Ask me first for the advert and what I have done. {GAP}": {
+		"de": "Schreib ein Bewerbungsschreiben von einer halben Seite, das nach mir klingt. Frag mich zuerst nach der Stellenanzeige und was ich bisher gemacht habe. {GAP}",
+		"fr": "Écrivez une lettre de motivation d’une demi-page qui me ressemble. Demandez-moi d’abord l’annonce et ce que j’ai fait. {GAP}",
+		"es": "Escribe una carta de presentación de media página que suene a mí. Pregúntame antes por la oferta y por lo que he hecho. {GAP}",
+		"it": "Scrivi una lettera di presentazione di mezza pagina che suoni come me. Chiedimi prima l’annuncio e cosa ho fatto finora. {GAP}"
+	},
+	"Write a mail that cancels a contract": {
+		"de": "Eine Mail schreiben, die einen Vertrag kündigt",
+		"fr": "Écrire un mail pour résilier un contrat",
+		"es": "Escribir un correo para cancelar un contrato",
+		"it": "Scrivi una mail per disdire un contratto"
+	},
+	"Write a mail, ready to send": {
+		"de": "Eine Mail schreiben, fertig zum Senden",
+		"fr": "Écrire un mail, prêt à envoyer",
+		"es": "Escribir un correo, listo para enviar",
+		"it": "Scrivi una mail, pronta da inviare"
+	},
+	"Write a one-page status report": {
+		"de": "Einen Statusbericht auf einer Seite schreiben",
+		"fr": "Écrire un point d’avancement d’une page",
+		"es": "Escribir un informe de estado de una página",
+		"it": "Scrivi un report di una pagina sulla situazione"
+	},
+	"Write a page for the person who looks after my pet while I'm away: food, habits, and who to call. {GAP}": {
+		"de": "Schreib eine Seite für die Person, die auf mein Haustier aufpasst, während ich weg bin: Futter, Gewohnheiten und wen sie anrufen soll. {GAP}",
+		"fr": "Écrivez une page pour la personne qui s’occupe de mon animal en mon absence : la nourriture, les habitudes et qui appeler. {GAP}",
+		"es": "Escribe una página para la persona que cuida de mi mascota mientras no estoy: comida, costumbres y a quién llamar. {GAP}",
+		"it": "Scrivi una pagina per la persona che si occupa del mio animale mentre sono via: cibo, abitudini e chi chiamare. {GAP}"
+	},
+	"Write a polite no to an invitation": {
+		"de": "Eine Einladung höflich absagen",
+		"fr": "Décliner poliment une invitation",
+		"es": "Rechazar una invitación con cortesía",
+		"it": "Rifiuta un invito con garbo"
+	},
+	"Write a short mail that asks a builder for a quote: what is to be done, by when, and what the quote should list. {GAP}": {
+		"de": "Schreib eine kurze Mail, die einen Handwerker um ein Angebot bittet: was zu tun ist, bis wann und was das Angebot aufführen soll. {GAP}",
+		"fr": "Écrivez un court mail pour demander un devis à un artisan : ce qu’il faut faire, pour quand, et ce que le devis doit détailler. {GAP}",
+		"es": "Escribe un correo breve para pedir presupuesto a una empresa de reformas: qué hay que hacer, para cuándo y qué debe detallar el presupuesto. {GAP}",
+		"it": "Scrivi una mail breve per chiedere un preventivo a un’impresa edile: cosa c’è da fare, entro quando e cosa deve elencare il preventivo. {GAP}"
+	},
+	"Write a short mail that asks a garage for a quote: the car, what is wrong, and by when I need it. {GAP}": {
+		"de": "Schreib eine kurze Mail, die eine Autowerkstatt um ein Angebot bittet: das Auto, was nicht stimmt und bis wann ich es brauche. {GAP}",
+		"fr": "Écrivez un court mail pour demander un devis à un garage : la voiture, ce qui ne va pas et pour quand j’en ai besoin. {GAP}",
+		"es": "Escribe un correo breve para pedir un presupuesto a un taller: el coche, qué le pasa y para cuándo lo necesito. {GAP}",
+		"it": "Scrivi una mail breve per chiedere un preventivo a un’officina: l’auto, cosa non va ed entro quando mi serve. {GAP}"
+	},
+	"Write a short, friendly mail about “{room}”. {GAP}": {
+		"de": "Schreib eine kurze, freundliche Mail zu „{room}“. {GAP}",
+		"fr": "Écrivez un mail court et aimable au sujet de « {room} ». {GAP}",
+		"es": "Escribe un correo breve y amable sobre «{room}». {GAP}",
+		"it": "Scrivi una mail breve e cordiale su “{room}”. {GAP}"
+	},
+	"Write a short, friendly mail that cancels a contract. {GAP}": {
+		"de": "Schreib eine kurze, freundliche Mail, die einen Vertrag kündigt. {GAP}",
+		"fr": "Écrivez un mail court et aimable pour résilier un contrat. {GAP}",
+		"es": "Escribe un correo breve y amable para cancelar un contrato. {GAP}",
+		"it": "Scrivi una mail breve e cordiale per disdire un contratto. {GAP}"
+	},
+	"Write a short, friendly mail to my child's school. {GAP} It is about:": {
+		"de": "Schreib eine kurze, freundliche Mail an die Schule meines Kindes. {GAP} Es geht um:",
+		"fr": "Écrivez un mail court et aimable à l’école de mon enfant. {GAP} Il s’agit de :",
+		"es": "Escribe un correo breve y amable al colegio de mi hijo o hija. {GAP} Es sobre:",
+		"it": "Scrivi una mail breve e cordiale alla scuola di mio figlio. {GAP} Si tratta di:"
+	},
+	"Write a short, friendly mail to the people who come along to “{room}”: when, where and what to bring. {GAP}": {
+		"de": "Schreib eine kurze, freundliche Mail an die Leute, die bei „{room}“ mitkommen: wann, wo und was sie mitbringen sollen. {GAP}",
+		"fr": "Écrivez un mail court et aimable aux personnes qui viennent à « {room} » : quand, où et quoi apporter. {GAP}",
+		"es": "Escribe un correo breve y amable a la gente que viene a «{room}»: cuándo, dónde y qué llevar. {GAP}",
+		"it": "Scrivi una mail breve e cordiale alle persone che partecipano a “{room}”: quando, dove e cosa portare. {GAP}"
+	},
+	"Write a short, friendly message that introduces me to my new team. {GAP}": {
+		"de": "Schreib eine kurze, freundliche Nachricht, die mich meinem neuen Team vorstellt. {GAP}",
+		"fr": "Écrivez un message court et aimable qui me présente à ma nouvelle équipe. {GAP}",
+		"es": "Escribe un mensaje breve y amable que me presente a mi nuevo equipo. {GAP}",
+		"it": "Scrivi un messaggio breve e cordiale che mi presenti al mio nuovo team. {GAP}"
+	},
+	"Write a short, friendly message to the other parents of the class. {GAP} It is about:": {
+		"de": "Schreib eine kurze, freundliche Nachricht an die anderen Eltern der Klasse. {GAP} Es geht um:",
+		"fr": "Écrivez un message court et aimable aux autres parents de la classe. {GAP} Il s’agit de :",
+		"es": "Escribe un mensaje breve y amable a los demás padres de la clase. {GAP} Es sobre:",
+		"it": "Scrivi un messaggio breve e cordiale agli altri genitori della classe. {GAP} Si tratta di:"
+	},
+	"Write a short, friendly reminder for a bill that hasn't been paid. {GAP}": {
+		"de": "Schreib eine kurze, freundliche Erinnerung an eine Rechnung, die noch nicht bezahlt ist. {GAP}",
+		"fr": "Écrivez un court rappel aimable pour une facture qui n’a pas été payée. {GAP}",
+		"es": "Escribe un recordatorio breve y amable de una factura que no se ha pagado. {GAP}",
+		"it": "Scrivi un promemoria breve e cordiale per una fattura non ancora pagata. {GAP}"
+	},
+	"Write a short, polite letter to my landlord that ends my lease. {GAP}": {
+		"de": "Schreib einen kurzen, höflichen Brief an meinen Vermieter, der meinen Mietvertrag kündigt. {GAP}",
+		"fr": "Écrivez une lettre courte et polie à mon propriétaire pour mettre fin à mon bail. {GAP}",
+		"es": "Escribe una carta breve y educada a mi casero para terminar mi contrato de alquiler. {GAP}",
+		"it": "Scrivi una lettera breve e cortese al mio padrone di casa per disdire il mio contratto d’affitto. {GAP}"
+	},
+	"Write a short, polite letter to my landlord. Ask me first what it is about: ending the lease, a repair, or the rent. {GAP}": {
+		"de": "Schreib einen kurzen, höflichen Brief an meinen Vermieter. Frag mich zuerst, worum es geht: die Kündigung, eine Reparatur oder die Miete. {GAP}",
+		"fr": "Écrivez une lettre courte et polie à mon propriétaire. Demandez-moi d’abord de quoi il s’agit : la fin du bail, une réparation ou le loyer. {GAP}",
+		"es": "Escribe una carta breve y educada a mi casero. Pregúntame antes de qué se trata: terminar el contrato, una reparación o el alquiler. {GAP}",
+		"it": "Scrivi una lettera breve e cortese al mio padrone di casa. Chiedimi prima di cosa si tratta: disdetta del contratto, una riparazione o l’affitto. {GAP}"
+	},
+	"Write a short, polite letter to the tax office. Ask me first what it is about: more time, a question, or a mistake. {GAP}": {
+		"de": "Schreib einen kurzen, höflichen Brief an die Steuerbehörde. Frag mich zuerst, worum es geht: mehr Zeit, eine Frage oder einen Fehler. {GAP}",
+		"fr": "Écrivez une lettre courte et polie au service des impôts. Demandez-moi d’abord de quoi il s’agit : un délai, une question ou une erreur. {GAP}",
+		"es": "Escribe una carta breve y educada a la oficina de impuestos. Pregúntame antes de qué se trata: más plazo, una pregunta o un error. {GAP}",
+		"it": "Scrivi una lettera breve e cortese all’ufficio delle imposte. Chiedimi prima di cosa si tratta: più tempo, una domanda o un errore. {GAP}"
+	},
+	"Write a short, warm invitation: when, where, and by when to answer. {GAP}": {
+		"de": "Schreib eine kurze, herzliche Einladung: wann, wo und bis wann man antworten soll. {GAP}",
+		"fr": "Écrivez une invitation courte et chaleureuse : quand, où, et pour quand répondre. {GAP}",
+		"es": "Escribe una invitación breve y cálida: cuándo, dónde y hasta cuándo responder. {GAP}",
+		"it": "Scrivi un invito breve e caloroso: quando, dove ed entro quando rispondere. {GAP}"
+	},
+	"Write a status report of one page: what is done, what comes next, and what is stuck. Ask me first for the facts. {GAP}": {
+		"de": "Schreib einen Statusbericht auf einer Seite: was erledigt ist, was als Nächstes kommt und wo es hakt. Frag mich zuerst nach den Fakten. {GAP}",
+		"fr": "Écrivez un point d’avancement d’une page : ce qui est fait, ce qui vient ensuite et ce qui bloque. Demandez-moi d’abord les faits. {GAP}",
+		"es": "Escribe un informe de estado de una página: qué está hecho, qué viene ahora y qué está atascado. Pregúntame antes los datos. {GAP}",
+		"it": "Scrivi un report di una pagina sulla situazione: cosa è fatto, cosa viene dopo e cosa è bloccato. Chiedimi prima i fatti. {GAP}"
+	},
+	"Write down a recipe of mine": {
+		"de": "Ein Rezept von mir aufschreiben",
+		"fr": "Mettre par écrit une de mes recettes",
+		"es": "Escribir una receta mía",
+		"it": "Scrivi una mia ricetta"
+	},
+	"Write down what I thought of a book": {
+		"de": "Aufschreiben, wie ich ein Buch fand",
+		"fr": "Noter ce que j’ai pensé d’un livre",
+		"es": "Escribir qué me pareció un libro",
+		"it": "Annota cosa ho pensato di un libro"
+	},
+	"Write notes for a sitter": {
+		"de": "Notizen für den Tiersitter schreiben",
+		"fr": "Écrire des notes pour la garde",
+		"es": "Escribir notas para quien la cuide",
+		"it": "Scrivi le istruzioni per chi lo accudisce"
+	},
+	"Write the invitation": {
+		"de": "Die Einladung schreiben",
+		"fr": "Écrire l’invitation",
+		"es": "Escribir la invitación",
+		"it": "Scrivi l’invito"
+	},
+	"Write the letter that ends the lease": {
+		"de": "Die Kündigung für die Wohnung schreiben",
+		"fr": "Écrire la lettre qui met fin au bail",
+		"es": "Escribir la carta para dejar el alquiler",
+		"it": "Scrivi la lettera di disdetta dell’affitto"
+	},
+	"Write the mail to everyone who comes": {
+		"de": "Die Mail an alle schreiben, die mitkommen",
+		"fr": "Écrire le mail à tous ceux qui viennent",
+		"es": "Escribir el correo a todos los que vienen",
+		"it": "Scrivi la mail a tutti quelli che vengono"
+	},
+	"Write to my landlord": {
+		"de": "Meinem Vermieter schreiben",
+		"fr": "Écrire à mon propriétaire",
+		"es": "Escribir a mi casero",
+		"it": "Scrivi al mio padrone di casa"
+	},
+	"Write to the other parents": {
+		"de": "Den anderen Eltern schreiben",
+		"fr": "Écrire aux autres parents",
+		"es": "Escribir a los demás padres",
+		"it": "Scrivi agli altri genitori"
+	},
+	"Write to the school": {
+		"de": "Der Schule schreiben",
+		"fr": "Écrire à l’école",
+		"es": "Escribir al colegio",
+		"it": "Scrivi alla scuola"
+	},
+	"Write to the tax office": {
+		"de": "An die Steuerbehörde schreiben",
+		"fr": "Écrire au service des impôts",
+		"es": "Escribir a Hacienda",
+		"it": "Scrivi all’ufficio delle imposte"
+	},
+	"Yesterday {clock}": {
+		"de": "Gestern {clock}",
+		"fr": "Hier {clock}",
+		"es": "Ayer {clock}",
+		"it": "Ieri {clock}"
+	},
+	"You are here": {
+		"de": "Hier bist du",
+		"fr": "Vous êtes ici",
+		"es": "Estás aquí",
+		"it": "Sei qui"
+	},
+	"You choose this room by room. A change in one leaves the others as they are.": {
+		"de": "Das wählst du für jeden Raum einzeln. Eine Änderung bei einem lässt die anderen, wie sie sind.",
+		"fr": "Vous choisissez salon par salon. Modifier l’un ne change rien aux autres.",
+		"es": "Esto se elige sala por sala. Un cambio en una deja las demás como están.",
+		"it": "Lo scegli stanza per stanza. Una modifica in una lascia le altre come sono."
+	},
+	"You're in": {
+		"de": "Du bist drin",
+		"fr": "C’est bon, vous y êtes",
+		"es": "Ya estás dentro",
+		"it": "Ci sei"
+	},
+	"Your Plus or Pro plan": {
+		"de": "Dein Plus- oder Pro-Abo",
+		"fr": "Votre abonnement Plus ou Pro",
+		"es": "Tu suscripción Plus o Pro",
+		"it": "Il tuo abbonamento Plus o Pro"
+	},
+	"Your Pro or Max plan": {
+		"de": "Dein Pro- oder Max-Abo",
+		"fr": "Votre abonnement Pro ou Max",
+		"es": "Tu suscripción Pro o Max",
+		"it": "Il tuo abbonamento Pro o Max"
+	},
+	"Your computer, your AI": {
+		"de": "Dein Computer, deine KI",
+		"fr": "Votre ordinateur, votre IA",
+		"es": "Tu ordenador, tu IA",
+		"it": "Il tuo computer, la tua IA"
+	},
+	"Your new order may not have been saved. If it looks wrong, arrange your rooms again.": {
+		"de": "Deine neue Reihenfolge wurde vielleicht nicht gespeichert. Wenn sie falsch aussieht, ordne deine Räume neu.",
+		"fr": "Votre nouvel ordre n’a peut-être pas été enregistré. S’il semble faux, réorganisez vos salons.",
+		"es": "Puede que tu nuevo orden no se haya guardado. Si no se ve bien, ordena tus salas de nuevo.",
+		"it": "Il tuo nuovo ordine potrebbe non essere stato salvato. Se sembra sbagliato, riordina di nuovo le stanze."
+	},
+	"Your new order may not have been saved. Press Done to try again.": {
+		"de": "Deine neue Reihenfolge wurde vielleicht nicht gespeichert. Drück auf „Fertig“, um es nochmal zu versuchen.",
+		"fr": "Votre nouvel ordre n’a peut-être pas été enregistré. Appuyez sur Terminé pour réessayer.",
+		"es": "Puede que tu nuevo orden no se haya guardado. Pulsa Hecho para volver a intentarlo.",
+		"it": "Il tuo nuovo ordine potrebbe non essere stato salvato. Premi Fatto per riprovare."
+	},
+	"Your rooms can't be shown right now.": {
+		"de": "Deine Räume können gerade nicht angezeigt werden.",
+		"fr": "Vos salons ne peuvent pas s’afficher pour l’instant.",
+		"es": "Tus salas no se pueden mostrar ahora mismo.",
+		"it": "Le tue stanze non si possono mostrare in questo momento."
+	},
+	"Your rooms remember your work, and you decide what they keep.": {
+		"de": "Deine Räume merken sich deine Arbeit, und du entscheidest, was sie behalten.",
+		"fr": "Vos salons se souviennent de votre travail, et c’est vous qui décidez de ce qu’ils gardent.",
+		"es": "Tus salas recuerdan tu trabajo, y tú decides qué guardan.",
+		"it": "Le tue stanze ricordano il tuo lavoro, e decidi tu che cosa conservano."
+	},
+	"abilities plugins": {
+		"de": "fähigkeiten plugins können",
+		"fr": "capacités plugins extensions skills",
+		"es": "capacidades complementos plugins skills",
+		"it": "abilità capacità plugin skill"
+	},
+	"asks before a new website": {
+		"de": "fragt vor einer neuen Website",
+		"fr": "demande avant d’ouvrir un nouveau site web",
+		"es": "pregunta antes de abrir un sitio web nuevo",
+		"it": "chiede prima di aprire un nuovo sito web"
+	},
+	"asks before commands and new websites": {
+		"de": "fragt vor Befehlen und neuen Websites",
+		"fr": "demande avant de lancer une commande ou d’ouvrir un nouveau site web",
+		"es": "pregunta antes de ejecutar comandos y abrir sitios web nuevos",
+		"it": "chiede prima di eseguire comandi e di aprire nuovi siti web"
+	},
+	"asks before commands, opens websites by itself": {
+		"de": "fragt vor Befehlen, öffnet Websites von selbst",
+		"fr": "demande avant de lancer une commande, ouvre les sites web tout seul",
+		"es": "pregunta antes de ejecutar comandos, abre sitios web por su cuenta",
+		"it": "chiede prima di eseguire comandi, apre siti web da sola"
+	},
+	"cost costs money spending tokens price bill statistics": {
+		"de": "kosten geld ausgaben verbrauch tokens preis rechnung statistik cost usage",
+		"fr": "coût coûts argent dépenses tokens prix facture statistiques",
+		"es": "coste costes dinero gasto tokens precio factura estadísticas consumo uso",
+		"it": "costo costi soldi spesa consumi token prezzo fattura statistiche"
+	},
+	"create add make start room chat project": {
+		"de": "anlegen erstellen hinzufügen neu starten raum chat projekt",
+		"fr": "créer ajouter nouveau faire démarrer salon chat projet room",
+		"es": "crear añadir hacer empezar nueva sala chat proyecto create new",
+		"it": "crea aggiungi nuova avvia stanza chat progetto"
+	},
+	"dark mode night black appearance colours colors": {
+		"de": "dunkel dunkelmodus dark mode nacht schwarz aussehen design farben",
+		"fr": "mode sombre nuit noir apparence couleurs dark",
+		"es": "modo oscuro noche negro apariencia aspecto colores dark mode",
+		"it": "scuro modalità notte nero aspetto colori dark mode"
+	},
+	"email e-mail gmail outlook inbox account slack drive google microsoft onedrive sharepoint teams notion linear apps connector connectors integration tools": {
+		"de": "email e-mail mail gmail outlook posteingang postfach konto slack drive google microsoft onedrive sharepoint teams notion linear apps konnektor konnektoren connector verbinden integration werkzeuge tools",
+		"fr": "email e-mail mail courriel messagerie gmail outlook boîte de réception compte agenda calendrier slack drive google microsoft onedrive sharepoint teams notion linear apps connecteur connecteurs intégration outils",
+		"es": "correo email e-mail gmail outlook bandeja de entrada cuenta slack drive google microsoft onedrive sharepoint teams notion linear apps aplicaciones conector conectores integración herramientas",
+		"it": "email e-mail posta gmail outlook account calendario slack drive google microsoft onedrive sharepoint teams notion linear app connettore connettori integrazione strumenti"
+	},
+	"exxperts stopped before this answer finished": {
+		"de": "exxperts wurde beendet, bevor diese Antwort fertig war",
+		"fr": "exxperts s’est arrêté avant la fin de cette réponse",
+		"es": "exxperts se detuvo antes de que terminara esta respuesta",
+		"it": "exxperts si è fermato prima che questa risposta finisse"
+	},
+	"in Settings": {
+		"de": "in den Einstellungen",
+		"fr": "dans Réglages",
+		"es": "en Ajustes",
+		"it": "in Impostazioni"
+	},
+	"in a room": {
+		"de": "in einem Raum",
+		"fr": "dans un salon",
+		"es": "en una sala",
+		"it": "in una stanza"
+	},
+	"it still works by itself": {
+		"de": "er arbeitet immer noch selbstständig",
+		"fr": "il continue de travailler seul",
+		"es": "it still works by itself",
+		"it": "it still works by itself"
+	},
+	"it was changed since": {
+		"de": "er wurde seither geändert",
+		"fr": "il a été modifié entre-temps",
+		"es": "it was changed since",
+		"it": "it was changed since"
+	},
+	"its protection isn't known": {
+		"de": "ob er geschützt ist, ist nicht bekannt",
+		"fr": "sa protection n’est pas connue",
+		"es": "its protection isn't known",
+		"it": "la sua protezione non è nota"
+	},
+	"keeps what matters": {
+		"de": "behält, was wichtig ist",
+		"fr": "garde ce qui compte",
+		"es": "guarda lo que importa",
+		"it": "conserva ciò che conta"
+	},
+	"keys keyboard hotkeys key bindings": {
+		"de": "tasten tastatur tastenkürzel kürzel hotkeys shortcuts tastenbelegung",
+		"fr": "touches clavier raccourcis raccourcis clavier hotkeys",
+		"es": "teclas teclado atajos combinaciones de teclas hotkeys",
+		"it": "tasti tastiera scorciatoie combinazioni hotkey"
+	},
+	"light mode day white bright appearance colours colors": {
+		"de": "hell hellmodus light mode tag weiß aussehen design farben",
+		"fr": "mode clair jour blanc lumineux apparence couleurs light",
+		"es": "modo claro día blanco brillante apariencia aspecto colores light mode",
+		"it": "chiaro modalità giorno bianco luminoso aspetto colori light mode"
+	},
+	"movable room": {
+		"de": "verschiebbarer Raum",
+		"fr": "salon déplaçable",
+		"es": "sala que se puede mover",
+		"it": "stanza spostabile"
+	},
+	"opens websites by itself": {
+		"de": "öffnet Websites von selbst",
+		"fr": "ouvre les sites web tout seul",
+		"es": "abre sitios web por su cuenta",
+		"it": "apre siti web da sola"
+	},
+	"options preferences setup config configuration account": {
+		"de": "einstellungen optionen setup einrichten konfiguration konto settings",
+		"fr": "options préférences configuration réglages paramètres compte config setup",
+		"es": "opciones preferencias configuración configurar ajustes cuenta settings setup config",
+		"it": "opzioni preferenze configurazione impostazioni account setup config"
+	},
+	"private incognito secret once off the record nothing noted forget delete": {
+		"de": "privat inkognito geheim einmalig temporär vorübergehend vertraulich unter uns nichts notieren nicht merken vergessen löschen private incognito temporary",
+		"fr": "privé navigation privée incognito secret éphémère une fois confidentiel sans trace rien noté oublier supprimer",
+		"es": "privado incógnito secreto una vez sin registro sin rastro nada anotado olvidar eliminar borrar private incognito",
+		"it": "privata privato incognito private segreta segreto temporanea una volta sola non annotare niente note senza traccia dimenticare eliminare cancellare"
+	},
+	"provider key api model chatgpt claude login sign in connect ai": {
+		"de": "anbieter schlüssel api key modell chatgpt claude login anmelden verbinden abo ki ai",
+		"fr": "fournisseur clé api modèle chatgpt claude login connexion se connecter identifiant ia",
+		"es": "proveedor clave api key modelo chatgpt claude iniciar sesión login conectar ia ai",
+		"it": "fornitore chiave api modello chatgpt claude login accesso accedi collega ia ai"
+	},
+	"restaurant.example": {
+		"de": "restaurant.example",
+		"fr": "restaurant.example",
+		"es": "restaurante.example",
+		"it": "ristorante.example"
+	},
+	"rooms list archive archived chats": {
+		"de": "räume liste archiv archiviert chats rooms",
+		"fr": "salons liste archives archivé chats rooms",
+		"es": "salas lista archivo archivadas chats archivados rooms",
+		"it": "stanze elenco archivio archiviate chat rooms"
+	},
+	"schedule tasks jobs reminders calendar routine every day automatic timer": {
+		"de": "zeitplan geplant aufgaben aufträge erinnerungen kalender routine jeden tag täglich automatisch timer termin",
+		"fr": "planifier planning tâches missions rappels calendrier routine tous les jours chaque jour automatique minuteur schedule",
+		"es": "programar programado horario tareas trabajos recordatorios calendario rutina cada día automático temporizador schedule",
+		"it": "pianificate attività lavori promemoria calendario routine ogni giorno automatico timer task"
+	},
+	"system automatic appearance": {
+		"de": "system automatisch aussehen design",
+		"fr": "système automatique apparence",
+		"es": "sistema automático apariencia aspecto",
+		"it": "sistema automatico aspetto"
+	},
+	"tidies the notes": {
+		"de": "räumt die Notizen auf",
+		"fr": "range les notes",
+		"es": "ordena las notas",
+		"it": "riordina le note"
+	},
+	"turns it into notes": {
+		"de": "macht daraus Notizen",
+		"fr": "en fait des notes",
+		"es": "lo convierte en notas",
+		"it": "lo trasforma in note"
+	},
+	"{ALWAYS_ASKS_LINE} What else it may do, you choose in Room settings.": {
+		"de": "{ALWAYS_ASKS_LINE} Was er sonst darf, wählst du in den Raum-Einstellungen.",
+		"fr": "{ALWAYS_ASKS_LINE} Ce qu’il peut faire d’autre, vous le choisissez dans Réglages du salon.",
+		"es": "{ALWAYS_ASKS_LINE} Qué más puede hacer lo eliges tú en Ajustes de la sala.",
+		"it": "{ALWAYS_ASKS_LINE} Che cos’altro può fare lo scegli in Impostazioni della stanza."
+	},
+	"{inWords} couldn't be changed. The other rooms ask first now.": {
+		"de": "Ließ sich nicht ändern: {inWords}. Die anderen Räume fragen jetzt zuerst.",
+		"fr": "Modification impossible : {inWords}. Les autres salons demandent maintenant d’abord.",
+		"es": "No se ha podido cambiar: {inWords}. Las demás salas ahora preguntan antes.",
+		"it": "Non è stato possibile modificare {inWords}. Le altre stanze ora chiedono prima."
+	},
+	"{inWords} couldn't be changed. Try again.": {
+		"de": "Ließ sich nicht ändern: {inWords}. Versuch es nochmal.",
+		"fr": "Modification impossible : {inWords}. Réessayez.",
+		"es": "No se ha podido cambiar: {inWords}. Inténtalo de nuevo.",
+		"it": "Non è stato possibile modificare {inWords}. Riprova."
+	},
+	"{inWords} couldn't be set back. Press the room to change it.": {
+		"de": "Nicht zurückgestellt: {inWords}. Drück auf den Raum, um ihn zu ändern.",
+		"fr": "Impossible de rétablir {inWords}. Appuyez sur le salon pour le modifier.",
+		"es": "No se ha podido restaurar {inWords}. Pulsa la sala para cambiarla.",
+		"it": "Non è stato possibile riportare com’era: {inWords}. Premi la stanza per cambiarla."
+	},
+	"{key} to 9": {
+		"de": "{key} bis 9",
+		"fr": "{key} à 9",
+		"es": "{key} a 9",
+		"it": "da {key} a 9"
+	},
+	"{nameOf} is still here.": {
+		"de": "{nameOf} ist noch hier.",
+		"fr": "{nameOf} est toujours là.",
+		"es": "{nameOf} sigue aquí.",
+		"it": "{nameOf} è ancora qui."
+	},
+	"{name} (room {id})": {
+		"de": "{name} (Raum {id})",
+		"fr": "{name} (salon {id})",
+		"es": "{name} (sala {id})",
+		"it": "{name} (stanza {id})"
+	},
+	"{name} is back in Rooms.": {
+		"de": "{name} ist wieder unter „Räume“.",
+		"fr": "{name} est de retour dans Salons.",
+		"es": "{name} vuelve a estar en Salas.",
+		"it": "{name} è di nuovo in Stanze."
+	},
+	"{n} message waits for the connection|{n} messages wait for the connection": {
+		"de": "{n} Nachricht wartet auf die Verbindung|{n} Nachrichten warten auf die Verbindung",
+		"fr": "{n} message attend la connexion|{n} messages attendent la connexion",
+		"es": "{n} mensaje espera la conexión|{n} mensajes esperan la conexión",
+		"it": "{n} messaggio aspetta la connessione|{n} messaggi aspettano la connessione"
+	},
+	"{n} message|{n} messages": {
+		"de": "{n} Nachricht|{n} Nachrichten",
+		"fr": "{n} message|{n} messages",
+		"es": "{n} mensaje|{n} mensajes",
+		"it": "{n} messaggio|{n} messaggi"
+	},
+	"{n} one-time task missed its time while archived and needs a new one.|{n} one-time tasks missed their time while archived and need a new one.": {
+		"de": "{n} einmalige Aufgabe hat ihre Zeit im Archiv verpasst und braucht eine neue.|{n} einmalige Aufgaben haben ihre Zeit im Archiv verpasst und brauchen eine neue.",
+		"fr": "{n} tâche unique a manqué son heure pendant l’archivage et doit en recevoir une nouvelle.|{n} tâches uniques ont manqué leur heure pendant l’archivage et doivent en recevoir une nouvelle.",
+		"es": "{n} tarea de una sola vez pasó de hora mientras estaba archivada y necesita una nueva.|{n} tareas de una sola vez pasaron de hora mientras estaban archivadas y necesitan una nueva.",
+		"it": "{n} attività una tantum ha saltato il suo orario mentre la stanza era archiviata, e gliene serve uno nuovo.|{n} attività una tantum hanno saltato il loro orario mentre la stanza era archiviata, e gliene serve uno nuovo."
+	},
+	"{n} selected|{n} selected": {
+		"de": "{n} ausgewählt|{n} ausgewählt",
+		"fr": "{n} sélectionné|{n} sélectionnés",
+		"es": "{n} seleccionada|{n} seleccionadas",
+		"it": "{n} selezionata|{n} selezionate"
+	},
+	"{price}, so keep private things out.": {
+		"de": "{price}, also gib nichts Privates ein.",
+		"fr": "{price}, n’y mettez donc rien de privé.",
+		"es": "{price}, así que no pongas nada privado.",
+		"it": "{price}, quindi tieni fuori le cose private."
+	},
+	"{room}, position {position} of {count}": {
+		"de": "{room}, Position {position} von {count}",
+		"fr": "{room}, position {position} sur {count}",
+		"es": "{room}, posición {position} de {count}",
+		"it": "{room}, posizione {position} di {count}"
+	}
+}

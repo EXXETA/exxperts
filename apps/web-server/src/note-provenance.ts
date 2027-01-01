@@ -18,7 +18,7 @@
 // Forget on a stretch, or "where it came from", finds it by ids that survive a
 // cut of the conversation.
 //
-// Pure, and it loads no room or model store: absorb-ops.ts imports it, and the
+// Pure, and it and what it reads days and times with load no room or model store: absorb-ops.ts imports it, and the
 // memory bench loads absorb-ops before it sets its own HOME, so a store loaded
 // here would fix its paths in the real home. The run reads a page's messages
 // off disk (absorb-run.ts) and hands them to evidenceFromMessages with the
@@ -26,9 +26,13 @@
 
 import path from "node:path";
 
-import { dropsNoteValue, normalizeNoteText, noteValueTokens } from "./memory-duplicates.js";
+import { ATTACHED_WORDS_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
+import { dropsNoteValue, negationDiffers, normalizeNoteText, noteValueTokens } from "./memory-duplicates.js";
 import type { NoteOrigin, ReadKind } from "./memory-entries.js";
 import type { RememberReadPart } from "./persistent-agent-types.js";
+import { days, sameTime, times } from "./room-browser/when-written.js";
+import { minutesOf, momentWritten } from "./room-jobs/task-from-words.js";
+import { WEEKDAY_OF } from "./years-in-notes.js";
 
 // --- Parts, by stable ids ----------------------------------------------------
 
@@ -137,6 +141,8 @@ export interface ReadText {
 export interface PageEvidence {
 	typed: string[];
 	read: ReadText[];
+	/** Her messages a note rests on, where the learn that wrote it names no other source, each with when it was sent. */
+	told?: Array<{ text: string; ts?: number }>;
 }
 
 /** Words that carry a note without a value: four letters or more, so "the", "and", "für" decide nothing. */
@@ -145,11 +151,17 @@ function contentWords(text: string): string[] {
 }
 
 /** At least half of the note's longer words are in the text. */
-function holdsWords(text: string, note: string): boolean {
+export function holdsWords(text: string, note: string): boolean {
 	const words = contentWords(note);
 	if (words.length === 0) return false;
 	const said = new Set(normalizeNoteText(text).split(" "));
 	return words.filter((word) => said.has(word)).length * 2 >= words.length;
+}
+
+/** Whether one of the note's longer words is in the text. */
+export function sharesAWord(text: string, note: string): boolean {
+	const said = wordsOf(text);
+	return contentWords(note).some((word) => said.has(word));
 }
 
 /**
@@ -163,6 +175,12 @@ function saysNote(text: string, note: string): boolean {
 
 function wordsOf(text: string): Set<string> {
 	return new Set(normalizeNoteText(text).split(" "));
+}
+
+/** Whether a word stands in any of these texts, each read once. */
+function inAnyOf(read: readonly ReadText[]): (word: string) => boolean {
+	const words = read.map((item) => wordsOf(item.text));
+	return (word) => words.some((each) => each.has(word));
 }
 
 /**
@@ -179,14 +197,92 @@ const GRAMMAR_WORDS = new Set([
 ]);
 
 /** The words of a text that can carry what it says, short ones too: "HR" is two letters. */
-function ownWords(text: string): string[] {
+export function tellingWords(text: string): string[] {
 	return [...wordsOf(text)].filter((word) => word !== "" && !GRAMMAR_WORDS.has(word));
 }
 
 /** Those words without the text's values (numbers, dates, negations): what a text says about its values. */
 function factWords(text: string): string[] {
 	const values = new Set(noteValueTokens(text));
-	return ownWords(text).filter((word) => !values.has(word));
+	return tellingWords(text).filter((word) => !values.has(word));
+}
+
+/** A note calls her "the user": no word of what it says. */
+const NOTE_PERSON = new Set(["user", "users", "person", "persons"]);
+
+/** Whether a text gives nothing a note doesn't: each word of it that carries something stands there, and no "not" is new. */
+export function saysNoMoreThan(note: string, text: string): boolean {
+	const there = wordsOf(note);
+	return tellingWords(text).every((word) => there.has(word)) && !negationDiffers(note, text);
+}
+
+/** Words a note joins its facts with, which every page holds: none of them is a page's say. Only for `told`, where each value and half the words are the person's own. */
+const LINKING_WORDS = new Set([
+	"with", "during", "also", "as", "while", "which", "who", "within", "than", "currently", "being", "about", "since", "through",
+	// What a note calls the person's own plan where they said "I want to see": every museum's page holds "plan your visit".
+	"plan", "plans", "planning", "planned", "visit", "visiting", "want", "wants", "going",
+	"plant", "planen", "geplant", "besuch", "besuchen", "möchte", "möchten", "will", "wollen",
+	"mit", "während", "auch", "als", "wobei", "welche", "welcher", "welches", "derzeit", "seit", "durch", "über",
+]);
+
+/** Where one sentence ends and the next begins, and where what the person tells turns into what they ask: "I fly on Monday, can you …?" */
+export const THEN_ASKS = /(?<=[.!?;])\s+|\n+|,\s+(?=(?:(?:can|could|would|will) you|(?:kannst|könntest|würdest) du)(?!\p{L}))/iu;
+
+/** A day named from where the person stood: "next week", "on Thursday", "in drei Wochen". */
+const FROM_TODAY = /(?<!\p{L})(?:today|tonight|tomorrow|yesterday|(?:next|this|last|coming|following) (?:week|month|year|weekend|\p{L}+day)|in (?:a|\d+|\p{L}+) (?:days?|weeks?|months?)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|heute|morgen|gestern|übermorgen|(?:nächste|kommende|diese|letzte)[nrsm]? \p{L}+|in (?:\d+|\p{L}+) (?:tagen|wochen|monaten)|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|demain|hier|aujourd['’]hui|(?:semaine|mois|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)(?: prochaine?)?|mañana|hoy|ayer|(?:próxim|pasad)[oa]|lunes|martes|miércoles|jueves|viernes|domani|oggi|ieri|prossim[oa]|lunedì|martedì|mercoledì|giovedì|venerdì|amanhã|hoje|ontem|segunda|terça|quarta|quinta|sexta|morgen|vandaag|gisteren|volgende \p{L}+)(?!\p{L})/iu;
+const MONTH = "(?:jan|ene|gen|feb|fév|fev|mar|mär|maa|apr|abr|avr|may|mai|mag|mei|maj|jun|giu|jui|jul|lug|aug|ago|aoû|sep|set|oct|okt|ott|out|nov|dec|dez|dic|déc)";
+
+/**
+ * A note without the days the AI worked out: the person said "next week", the note says 2026-03-02, and nothing the room
+ * read gives that day. It is what the person told, so it makes no page the source of the note.
+ */
+function withoutDaysWorkedOut(text: string, messages: readonly string[], read: readonly ReadText[]): string {
+	if (!messages.some((message) => FROM_TODAY.test(message))) return text;
+	return text.replace(/(?<!\d)\d{4}-\d{2}-(\d{2})(?!\d)/g, (day, date: string) => {
+		const n = Number(date);
+		const gives = new RegExp(`${day}|(?<!\\d)0?${n}(?:st|nd|rd|th)?[.\\s]*(?:of |de )?(?:${MONTH}|[/.]\\s?\\d)|${MONTH}\\p{L}*[.\\s]*0?${n}(?!\\d)`, "iu");
+		return read.some((item) => gives.test(item.text)) ? day : " ";
+	});
+}
+
+const NOON = /(?<!\p{L})(?:noon|midday|mittags?|midi|mediodía|mezzogiorno)(?!\p{L})/iu;
+
+/** A note without the days and times that say what one of the messages says: "at noon tomorrow" stands there as "on Monday, 28 December at 12:00". */
+function withoutTheirMoments(note: string, messages: ReadonlyArray<{ text: string; ts?: number }>): string {
+	const moments = messages.filter(({ text }) => text.length <= TYPED_BY_HAND_MOST).map(({ text, ts }) => {
+		const { date, time, likely } = ts === undefined ? { date: null, time: null, likely: null } : momentWritten(text, new Date(ts));
+		return { day: date === null ? null : new Date(`${date}T12:00`), minutes: [...times(text).map(({ minutes }) => minutes), ...[time, likely].flatMap((each) => (each ? [minutesOf(each)] : [])), ...(NOON.test(text) ? [720] : [])] };
+	});
+	const onTheirDay = (says: (day: Date) => boolean) => moments.some(({ day }) => day !== null && says(day));
+	const spans = [
+		...days(note).filter((each) => onTheirDay((day) => day.getDate() === each.day && day.getMonth() + 1 === each.month && (each.year ?? day.getFullYear()) === day.getFullYear())),
+		...times(note).filter((each) => moments.some(({ minutes }) => minutes.some((minute) => sameTime(each, minute)))),
+		...[...note.matchAll(/[\p{L}-]+/gu)].filter(([word]) => onTheirDay((day) => WEEKDAY_OF.get(word.toLowerCase()) === day.getDay())).map((match) => ({ at: match.index, end: match.index + match[0].length })),
+	];
+	return spans.sort((a, b) => b.at - a.at).reduce((left, { at, end }) => `${left.slice(0, at)} ${left.slice(end)}`, note);
+}
+
+/** "Can you remind me to call the plumber?" asks for nothing that could be read somewhere: it tells what there is to do. */
+const ASKS_TO_BE_REMINDED = /(?<!\p{L})(?:remind me|erinner[en]? mich|mich (?:\S+ ){0,12}erinnern|rappel\p{L}*[- ]moi|me rappeler|recuérda(?:me|rme)|recordarme|ricorda(?:mi|rmi))(?!\p{L})/iu;
+
+/**
+ * Whether the messages a note rests on tell it: they give each of its values and half its longer words, in sentences
+ * that say something. What the room then looked up for her speaks of the same things, often in more of the note's words,
+ * and is still not where she got it from. A question or a paste tells nothing. A word of the note that only something the
+ * room read gives is that text's say: the model names the messages a note rests on, and a page can talk it into naming
+ * hers, so a note that puts the page's name or key beside her words is never told by her.
+ */
+function told(note: string, evidence: PageEvidence): boolean {
+	if (!evidence.told?.length) return false;
+	const messages = evidence.told.map((message) => message.text);
+	const text = withoutDaysWorkedOut(withoutTheirMoments(note, evidence.told), messages, evidence.read);
+	const typed = wordsOf([...evidence.typed, ...messages].join("\n"));
+	const others = tellingWords(text).filter((word) => !NOTE_PERSON.has(word) && !LINKING_WORDS.has(word) && !typed.has(word));
+	if (others.length > 0 && others.some(inAnyOf(evidence.read))) return false;
+	const said = messages.filter((message) => message.length <= TYPED_BY_HAND_MOST && !PASTED.test(message)).flatMap((message) => message.split(THEN_ASKS)).filter((sentence) => ASKS_TO_BE_REMINDED.test(sentence) || (!sentence.includes("?") && !ASKS.test(sentence))).join("\n");
+	const words = contentWords(text).filter((word) => !NOTE_PERSON.has(word));
+	const heard = wordsOf(said);
+	return words.length > 0 && !dropsNoteValue(said, text) && words.filter((word) => heard.has(word)).length * 2 >= words.length;
 }
 
 /**
@@ -195,10 +291,12 @@ function factWords(text: string): string[] {
  * words when it has any), when her messages don't give all of the text; else
  * the chat. A read text that holds only its words is no source beside her
  * messages that give every value, where nothing read gives a word of the note
- * she didn't type: her correction of what it says. Unknown without evidence.
+ * she didn't type: her correction of what it says. Nor is one beside the messages the note rests on, where they tell
+ * it (`told`). Unknown without evidence.
  */
 export function readOriginOf(text: string, evidence: PageEvidence | undefined): { origin: Exclude<NoteOrigin, "you">; source?: string } | undefined {
 	if (!evidence) return undefined;
+	if (told(text, evidence)) return { origin: "chat" };
 	const facts = factWords(text);
 	const shares = (item: ReadText) => facts.length === 0 || facts.some((word) => wordsOf(item.text).has(word));
 	// A text that holds the note's values says it before one that only shares its words.
@@ -214,6 +312,33 @@ export function readOriginOf(text: string, evidence: PageEvidence | undefined): 
 	return { origin: read.kind, ...(read.source ? { source: read.source } : {}) };
 }
 
+/** A message longer than a person types about one thing, or with a list or a quote in it, may be a paste. */
+const TYPED_BY_HAND_MOST = 600;
+const PASTED = /^\s*(?:[-*+•>|#]|\d+[.)]\s)|```/mu;
+const QUOTES = /["“”„«»‹›]|(?<!\p{L})['‘][^'’\n]{8,}['’](?!\p{L})/u;
+/** Said of the words, not with them: someone else's, in doubt, or wrong. German and English, as the other word lists here. */
+const NOT_HERS = /(?<!\p{L})(?:wrong|false|untrue|not true|incorrect|nonsense|forget|delete|remove|who (?:wrote|said)|says?|said|claims?|claimed|wrote|writes|according to|apparently|supposedly|chatgpt|claude|grok|if|whether|unless|falsch|stimmt nicht|unsinn|vergiss|lösch\w*|sagt|sagte|behauptet|schreibt|schrieb|laut|angeblich|ob|falls|wenn)(?!\p{L})/iu;
+/** How a question opens, also one without its mark. */
+export const ASKS = /^\W*(?:is|are|was|were|do|does|did|can|could|may|should|shall|will|would|has|have|had|who|what|why|when|where|which|how|ist|sind|war|hat|haben|kann|darf|soll|wird|wer|was|warum|wann|wo|wie|welche\w*|stimmt)(?!\p{L})/iu;
+
+/**
+ * Whether the person states what a note says: one plain sentence of theirs gives each of its words that carries
+ * something, and each value. Words spread over a conversation, a question, a no, a quote or a paste are talk about it.
+ */
+export function personStates(text: string, evidence: PageEvidence | undefined): boolean {
+	const facts = factWords(text);
+	return (evidence?.typed ?? []).some((message, at, all) => {
+		if (message.length > TYPED_BY_HAND_MOST || PASTED.test(message) || QUOTES.test(message) || NOT_HERS.test(message)) return false;
+		// A message right after may take it back: "She does not."
+		if (all[at + 1] !== undefined && noteValueTokens(all[at + 1]!).some((value) => negationDiffers(value, ""))) return false;
+		return message.split(/(?<=[.!?;])\s+|\n+/).some((sentence) => {
+			if (sentence.includes("?") || ASKS.test(sentence) || negationDiffers(sentence, text) || dropsNoteValue(sentence, text)) return false;
+			const said = wordsOf(sentence);
+			return facts.every((word) => said.has(word));
+		});
+	});
+}
+
 function textOfContent(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
@@ -221,6 +346,7 @@ function textOfContent(content: unknown): string {
 }
 
 const MAIL_TOOL = /mail|outlook|inbox/i;
+const LISTS_MAILS = /(?:^|_)(?:(?:list|search|find)_(?!file$)\w+|needs_answer|invitations_in_mail|sent_invitations)$/;
 
 /** The sender's name an email's own header line gives: "Nordwind Supplies <billing@…>" reads "Nordwind Supplies". */
 function emailSender(text: string): string {
@@ -238,16 +364,29 @@ function siteOf(url: unknown): string {
 }
 
 /** A source as a note's one-line metadata keeps it: a file's name may hold a line break. */
-const oneLine = (source: string) => source.replace(/\s+/g, " ").trim().slice(0, 80);
+const oneLine = (source: string, most = 80): string => {
+	const line = source.replace(/\s+/g, " ").trim();
+	if (line.length <= most) return line;
+	const cut = line.slice(0, most - 1), word = cut.lastIndexOf(" ");
+	return `${cut.slice(0, word > most / 2 ? word : undefined).replace(/[\s,]+$/, "")}…`;
+};
+/** Files given together, by the first of them. */
+const filesTogether = (files: readonly string[]): string => (files.length > 1 ? `${oneLine(files[0]!, 64)} and ${files.length - 1} more` : oneLine(files[0] ?? ""));
 
-function readTextOf(toolName: string, args: Record<string, unknown> | undefined, text: string): ReadText {
+function readTextOf(toolName: string, args: Record<string, unknown> | undefined, text: string, details?: Record<string, unknown>): ReadText {
 	if (toolName === "read") return { kind: "file", source: oneLine(path.basename(String(args?.path ?? ""))), text };
 	// The room's Attachments, read by their name (persistent-room-shelf-tools.ts).
 	// Its search names the file when the call keeps to one; across every file it is still a file the room read.
 	if (toolName === "read_file" || toolName === "search_file") return { kind: "file", source: oneLine(path.basename(String(args?.name ?? ""))), text };
 	if (toolName === "fetch_url") return { kind: "web", source: siteOf(args?.url), text };
+	if (toolName === "browser") return { kind: "web", source: siteOf(args?.url ?? details?.url), text };
 	if (toolName === "web_search") return { kind: "web", source: "", text };
-	if (MAIL_TOOL.test(toolName)) return { kind: "email", source: oneLine(emailSender(text)), text };
+	// A connector's tools come through one tool, which names the real one: "mail_read_mail".
+	if (toolName === "mcp" && typeof args?.tool === "string" && args.tool) return readTextOf(args.tool === "mcp" ? "connector" : args.tool, undefined, text);
+	// A list of mails is no mail from anybody.
+	if (LISTS_MAILS.test(toolName)) return { kind: "tool", source: oneLine(toolName), text };
+	// A conversation has several writers, and the first of them didn't write it all.
+	if (MAIL_TOOL.test(toolName)) return { kind: "email", source: /read_conversation$/.test(toolName) ? "" : oneLine(emailSender(text)), text };
 	return { kind: "tool", source: oneLine(toolName), text };
 }
 
@@ -275,13 +414,15 @@ export function evidenceFromMessages(messages: readonly unknown[], typedWords: (
 			if (text) typed.push(text);
 		} else if (message?.role === "toolResult") {
 			const text = textOfContent(message.content);
-			if (text.trim()) read.push(readTextOf(String(message.toolName ?? "tool"), callArgs.get(String(message.toolCallId ?? "")), text));
+			if (text.trim()) read.push(readTextOf(String(message.toolName ?? "tool"), callArgs.get(String(message.toolCallId ?? "")), text, message.details));
 		} else if (message?.role === "bashExecution") {
 			const text = String(message.output ?? "");
 			if (text.trim()) read.push({ kind: "tool", source: "bash", text });
 		} else if (message?.role === "custom") {
 			const text = textOfContent(message.content);
-			if (text.trim()) read.push({ kind: "tool", source: String(message.customType ?? ""), text });
+			// A small file's words the app gave with the message it came with (attached-words.ts) are a file the room read.
+			const files = message.customType === ATTACHED_WORDS_CUSTOM_TYPE ? ((message.details?.files ?? []) as unknown[]).map(String) : null;
+			if (text.trim()) read.push(files ? { kind: "file", source: filesTogether(files), text } : { kind: "tool", source: String(message.customType ?? ""), text });
 		}
 	}
 	return { typed, read };

@@ -4,8 +4,8 @@
 //
 //   node scripts/serve-update-feed.mjs [--dir dist-app] [--port 8060]
 //
-// Serves the packaged artifacts directory (latest-mac.yml / latest.yml, zip,
-// dmg, setup exe, blockmaps) statically, and answers "/" with the
+// Serves the packaged artifacts directory (latest-mac.yml / latest.yml /
+// latest-linux.yml, zip, dmg, setup exe, .deb, AppImage, blockmaps) statically, and answers "/" with the
 // GitHub-API-shaped JSON the update-notice layer expects, its tag taken from
 // the channel file in the directory. Point an OLDER installed build at it:
 //
@@ -31,11 +31,11 @@ const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const dir = path.resolve(desktopRoot, argValue("--dir", "dist-app"));
 const port = Number(argValue("--port", "8060"));
 
-const channelFile = ["latest-mac.yml", "latest.yml"]
+const channelFile = ["latest-mac.yml", "latest.yml", "latest-linux.yml"]
   .map((f) => path.join(dir, f))
   .find((p) => fs.existsSync(p));
 if (!channelFile) {
-  console.error(`[feed] no latest-mac.yml or latest.yml in ${dir}; package a build first (scripts/package.mjs).`);
+  console.error(`[feed] no latest-mac.yml, latest.yml or latest-linux.yml in ${dir}; package a build first (scripts/package.mjs).`);
   process.exit(1);
 }
 const version = /^version:\s*(\S+)/m.exec(fs.readFileSync(channelFile, "utf8"))?.[1];

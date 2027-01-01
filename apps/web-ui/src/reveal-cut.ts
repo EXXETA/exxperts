@@ -226,6 +226,12 @@ export function cutWords(input: CutInput): Cut {
 		if (cut && !atEnd && markerOnlyBefore(shown, waiting, i)) cut = false;
 		if (cut) best = { chars: i, cost };
 	}
+	if (!best.chars && cost <= budget && ahead.length < waiting.length) {
+		// Hundreds of empty lines or bare markers: they show nothing and hold no cut, and waiting for one
+		// would hold back the rest of the answer for good.
+		const more = /^\s*/.exec(waiting.slice(ahead.length))?.[0].length ?? 0;
+		return { chars: ahead.length + more, cost, heldLastWord: false };
+	}
 	if (best.chars > 0 && best.chars < waiting.length && !/\s/.test(waiting[best.chars - 1]) && !/\s/.test(waiting[best.chars] ?? " ")) {
 		// A cut inside a run: move it back to a grapheme boundary.
 		const graphemes = segmenter("grapheme");

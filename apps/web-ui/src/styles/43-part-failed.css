@@ -1,0 +1,8 @@
+/* ONE PART THAT CAN'T BE DRAWN (app-error-boundary.tsx): it says so in its own place, and what is beside it stays. */
+.part-failed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; box-sizing: border-box; margin: 12px auto; padding: 16px 20px; max-width: 100%; color: var(--exx-text-muted); font-size: var(--size-body); line-height: 20px; text-align: center; }
+.part-failed > p { margin: 0; }
+.part-failed-buttons { display: flex; gap: 8px; }
+.part-failed:is(.sidebar, .attachments-panel) { margin: 0; }
+
+/* THE WHOLE PAGE (AppErrorBoundary), drawn as the server's own small pages are (plain-page.ts). */
+.app-error-boundary { display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; min-height: 100dvh; padding: 24px; background: var(--calm-ground); color: var(--exx-text); text-align: center; & h1 { margin: 20px 0 0; font-size: 22px; font-weight: 500; line-height: 28px; } & p { margin: 8px 0 20px; color: var(--exx-text-muted); font: var(--type-body); } }

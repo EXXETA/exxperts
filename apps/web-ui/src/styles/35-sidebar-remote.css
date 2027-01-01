@@ -1,5 +1,5 @@
 .sidebar-toggle,
-.history-arrow {
+.app-menu-button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -8,162 +8,68 @@
 	padding: 0;
 	background: transparent;
 	border: 0;
-	border-radius: 7px;
+	border-radius: 6px;
 	color: var(--muted);
 	cursor: pointer;
 }
 .sidebar-toggle:hover,
 .sidebar-toggle:focus-visible,
-.history-arrow:hover,
-.history-arrow:focus-visible {
+.app-menu-button:hover,
+.app-menu-button:focus-visible {
 	background: color-mix(in srgb, var(--fg) 8%, transparent);
 	color: var(--fg);
 }
-/* One spot at the top left for both buttons, the open sidebar's (first in its
-   header, before the logo) and the floating one, so hiding and showing the
-   sidebar are two clicks in one place. In the browser it sits in the collapsed
-   topbar's left clearance. */
-.sidebar-header .sidebar-toggle,
-.sidebar-toggle-floating {
-	position: fixed;
-	top: 8px;
-	left: 10px;
-	z-index: 40;
-}
-@media (min-width: 761px) {
-	html:not(.desktop-app-mac) .sidebar-header .sidebar-toggle,
-	html:not(.desktop-app-mac) .sidebar-toggle-floating { top: 10px; left: 18px; }
-	html:not(.desktop-app-mac) .history-arrows { top: 10px; left: 48px; }
-	.rooms-sidebar .product-sidebar-footer { padding-left: 18px; }
+/* On a wide window it stands beside Search and New room in the open list, and with them in the foot of the folded one
+   (rooms-sidebar.tsx). Narrow, one spot at the top left for both buttons, the open drawer's and the floating one, so
+   hiding and showing it are two clicks in one place. */
+@media (min-width: 761px) { .sidebar-toggle-floating.sidebar-toggle-floating { display: none; } }
+@media (max-width: 760px) {
+	.sidebar-header .sidebar-toggle,
+	.sidebar-toggle-floating {
+		position: fixed;
+		top: 8px;
+		left: 10px;
+		z-index: 40;
+	}
 }
 /* The floating one comes after the app in the page, so at the level of the
    dialogs' backdrops (40) it would show and click above them. */
 .sidebar-toggle-floating {
 	z-index: 39;
 }
-/* The mac app: on the window-button row, right of the traffic lights (x 18
-   to 78, centre y 25, in window points), above the drag strip and out of it.
-   The lights keep their size and place under page zoom, so the spot and the
-   button's size are set in window points too: as far right of the green light
-   as the lights are apart (9), centred on its row. Fullscreen takes the lights
-   away, so the button slides left until its 16-point glyph, 6 points inside
-   its box, starts on the line the logo and the lists start on. What sits on
-   the toggle's row takes its spot from --mac-toggle-left and --mac-toggle-top;
-   the back and forward arrows follow it, and --mac-row-buttons-end is where
-   the three end, the one width the rest of the row clears. */
+/* The mac app: the folded sidebar is as wide as the traffic lights with 14
+   points on either side, or wider once the page is zoomed in past that: its
+   edge then never runs through them. The open one has room for them and for
+   the row's three buttons. In a narrow window the button stands right of the
+   lights, above the drag strip and out of it; --mac-row-buttons-end is where it
+   ends, the one width the rest of the row clears there. Fullscreen takes the
+   lights away. */
 html.desktop-app-mac {
-	--mac-toggle-size: calc(28 * var(--mac-point));
-	--mac-toggle-left: calc(87 * var(--mac-point));
-	--mac-toggle-top: calc(11 * var(--mac-point));
-	--mac-arrow-gap: calc(2 * var(--mac-point));
-	--mac-row-buttons-end: calc(var(--mac-toggle-left) + 3 * var(--mac-toggle-size) + 2 * var(--mac-arrow-gap));
-	--mac-row-buttons-bottom: calc(var(--mac-toggle-top) + var(--mac-toggle-size));
+	--side-fold: max(56px, var(--mac-lights));
+	--side-open: max(var(--sidebar-width, 264px), calc(var(--mac-lights) + 144px));
+	--mac-toggle-left: calc(var(--side-fold) + 8px);
+	--mac-toggle-top: calc(var(--mac-row-centre) - 14px);
+	--mac-row-buttons-end: calc(var(--mac-toggle-left) + 28px);
+	--mac-row-buttons-bottom: calc(var(--mac-toggle-top) + 28px);
 }
-html.desktop-app-mac.mac-fullscreen {
-	--mac-toggle-left: calc(var(--sidebar-text-left) - 6 * var(--mac-point));
-}
-html.desktop-app-mac .sidebar-header .sidebar-toggle,
-html.desktop-app-mac .sidebar-toggle-floating {
-	top: var(--mac-toggle-top);
-	left: var(--mac-toggle-left);
-	width: var(--mac-toggle-size);
-	height: var(--mac-toggle-size);
-	border-radius: calc(7 * var(--mac-point));
-	-webkit-app-region: no-drag;
-}
-html.desktop-app-mac .sidebar-toggle svg,
-html.desktop-app-mac .history-arrow svg {
-	width: calc(16 * var(--mac-point));
-	height: calc(16 * var(--mac-point));
-}
-/* Under the dialogs' backdrops, as the floating toggle is. The Windows app:
-   on the sidebar button's line, 2px apart as on the mac's row, right after
-   the button while the sidebar is hidden; with it open they end its top line,
-   as far in from its right edge (the sidebar's column, 02-sidebar.css and
-   04-home-shell.css) as the button is from its left. */
-.history-arrows {
-	position: fixed;
-	top: 8px;
-	left: 40px;
-	z-index: 39;
-	display: flex;
-	gap: 2px;
-	-webkit-app-region: no-drag;
-}
-html:not(.desktop-app-mac):not(.sidebar-collapsed):has(.sidebar) .history-arrows {
-	left: calc(var(--sidebar-width, 260px) - 18px - 2 * 28px - 2px);
-}
-/* The mac app: the same place with the sidebar open and closed, so a run of
-   clicks stays on one spot. */
-html.desktop-app-mac .history-arrows {
-	top: var(--mac-toggle-top);
-	left: calc(var(--mac-toggle-left) + var(--mac-toggle-size) + var(--mac-arrow-gap));
-	gap: var(--mac-arrow-gap);
-}
-html.desktop-app-mac .history-arrow {
-	width: var(--mac-toggle-size);
-	height: var(--mac-toggle-size);
-	border-radius: calc(7 * var(--mac-point));
-}
-.history-arrow:disabled {
-	background: transparent;
-	color: color-mix(in srgb, var(--muted) 45%, transparent);
-	cursor: default;
-}
-html:not(:has(.sidebar)) .sidebar-toggle-floating {
-	display: none;
-}
-html.sidebar-collapsed .app,
-html.sidebar-collapsed .landing-shell.with-product-sidebar {
-	/* Single column: display:none takes the sidebar out of grid flow, so a
-	   0-column template would slide the main content into the empty track. */
-	grid-template-columns: minmax(0, 1fr);
-}
-html.sidebar-collapsed .sidebar {
-	display: none;
-}
-/* Collapsed in the browser, the content edge moves under the fixed toggle;
-   clear it (the desktop app gets its own traffic-light clearance in the
-   drag-strip block in 34-desktop-app.css). The Windows app clears the arrows
-   after it too, by the same air. */
-html.sidebar-collapsed:not(.desktop-app-mac) .topbar {
-	padding-left: 58px;
-}
-html.sidebar-collapsed:not(.desktop-app-mac) .landing:not(.settings-dialog .landing) {
-	padding-left: 56px;
-}
-html.desktop-app.sidebar-collapsed:not(.desktop-app-mac) .topbar {
-	padding-left: 120px;
-}
-@media (min-width: 761px) {
-	html.desktop-app.sidebar-collapsed:not(.desktop-app-mac) .landing:not(.settings-dialog .landing) {
-		padding-left: 124px;
+html.desktop-app-mac.mac-fullscreen { --mac-toggle-left: 14px; }
+@media (max-width: 760px) {
+	html.desktop-app-mac .sidebar-header .sidebar-toggle,
+	html.desktop-app-mac .sidebar-toggle-floating {
+		top: var(--mac-toggle-top);
+		left: var(--mac-toggle-left);
+		-webkit-app-region: no-drag;
 	}
 }
-/* A maximized pane takes the chat column's place, and its header the top
-   left: it clears the toggle, and in the mac app the whole row of buttons. */
-html.sidebar-collapsed .workbench.artifact-pane-maximized .artifact-viewer-head {
-	padding-left: 58px;
+html:not([data-shows-rooms]) .sidebar-toggle-floating {
+	display: none;
 }
-html.desktop-app.sidebar-collapsed:not(.desktop-app-mac) .workbench.artifact-pane-maximized .artifact-viewer-head {
-	padding-left: 120px;
+/* Folded on a wide window the sidebar is a strip of doors (02-sidebar.css); at phone width it is gone until opened. */
+@media (min-width: 761px) {
+	html.sidebar-collapsed :is(.app, .landing-shell.with-product-sidebar) { grid-template-columns: var(--side-fold) minmax(0, 1fr); }
 }
-html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artifact-viewer-head {
-	padding-left: calc(var(--mac-row-buttons-end) + 14px);
-}
-
-
-/* The settings gear, a borderless quiet icon control like the sidebar toggle
-   at the top left (.sidebar-toggle-floating above). */
-.sidebar-footer-controls {
-	position: relative;
-	display: flex;
-	align-items: center;
-	gap: 2px;
-}
-/* The config menu anchors to the footer controls, not the gear's own box. */
-.sidebar-footer-controls .sidebar-config {
-	position: static;
+@media (max-width: 760px) {
+	html.sidebar-collapsed .sidebar { display: none; }
 }
 
 /* Remote access (Settings page + sidebar indicator) */
@@ -173,7 +79,7 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 .remote-master-footnote {
 	margin: 0;
 	color: var(--muted);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.5;
 	max-width: 40rem;
 }
@@ -187,7 +93,7 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	gap: 6px;
 	list-style: none;
 	color: var(--muted);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	cursor: pointer;
 	width: fit-content;
 }
@@ -213,7 +119,7 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	gap: 8px;
 }
 .remote-address code {
-	font-size: 13px;
+	font-size: var(--size-small);
 	word-break: break-all;
 }
 .remote-address .message-copy {
@@ -235,7 +141,7 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	border-radius: 999px;
 	background: color-mix(in srgb, var(--success) 8%, transparent);
 	color: var(--fg-soft);
-	font-size: var(--exx-font-size-xs);
+	font-size: var(--size-meta);
 	padding: 3px 10px;
 	cursor: pointer;
 	white-space: nowrap;
@@ -289,7 +195,7 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	border: 1px solid var(--border-soft);
 	border-radius: 999px;
 	padding: 0 6px;
-	font-size: var(--exx-font-size-xs);
+	font-size: var(--size-meta);
 }
 .signed-in-as-out-row {
 	display: flex;
@@ -346,14 +252,6 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 .signed-in-as-out-failed > .signed-in-as-scope {
 	color: var(--fg-soft);
 }
-.menu-item-state {
-	color: var(--muted);
-	font-size: var(--exx-font-size-xs);
-}
-.remote-pairing-copy {
-	margin-bottom: 12px;
-	max-width: 40rem;
-}
 .remote-pairing-panel {
 	display: flex;
 	gap: 22px;
@@ -386,36 +284,6 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	flex: 1 1 260px;
 	max-width: 34rem;
 }
-.remote-pairing-side .remote-pairing-copy {
-	margin: 0;
-}
-.remote-pairing-url {
-	font-size: 12.5px;
-	color: var(--fg-soft);
-	word-break: break-all;
-}
-.remote-pairing-waiting {
-	margin: 0;
-	color: var(--muted);
-}
-.remote-pending-row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 12px;
-	border: 1px solid var(--border);
-	border-radius: 8px;
-	padding: 10px 14px;
-}
-.remote-pending-name {
-	font-weight: 600;
-	font-size: 14px;
-}
-.remote-pending-actions {
-	display: flex;
-	gap: 10px;
-	align-items: center;
-}
 .remote-capability-seg {
 	display: inline-flex;
 	border: 1px solid var(--border);
@@ -426,7 +294,7 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	background: transparent;
 	border: 0;
 	color: var(--fg-soft);
-	font-size: var(--exx-font-size-xs);
+	font-size: var(--size-meta);
 	padding: 4px 10px;
 	cursor: pointer;
 	white-space: nowrap;
@@ -459,57 +327,70 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	flex-shrink: 0;
 	margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 12px));
 }
-/* While remote access is off or not serving, the room names read as
-   waiting; the choices keep full contrast, since they still work. */
-.remote-rooms-off .settings-row-label {
-	color: var(--muted);
-}
-/* The chosen room choice in dark: the shared quiet fill sits too close to
-   the dialog's surface to tell which side is chosen. */
-:root:not([data-theme="light"]) .remote-rooms .settings-segment.active {
-	background: color-mix(in srgb, var(--fg) 20%, var(--panel));
-}
 
+.page-bar { display: none; }
 
 /* ================= Mobile pass (function-first) =================
    One breakpoint for phone-sized screens. Scope: make every screen usable
    and unbroken on a phone; the visual language stays exactly as it is.
-   The one sidebar becomes an overlay drawer on every screen, closed by
+   The one sidebar becomes a screen of its own over every page, closed by
    default on first visit (sidebar-collapse.tsx), opened by the floating
    button at the top left. */
 @media (max-width: 760px) {
-	/* A finger needs more than the tight desktop list's 32px: the drawer's
-	   rows keep a 40px box at this width. */
-	.sidebar .product-nav .list-btn,
-	.rooms-sidebar-row {
-		padding-top: 10px;
-		padding-bottom: 10px;
-	}
 	/* The page owns the full width; its top clears the drawer's button. */
 	.landing-shell.with-product-sidebar { grid-template-columns: minmax(0, 1fr); }
 	.landing { padding: 20px 16px; }
-	.landing-shell > .landing { padding-top: 52px; }
-	html.sidebar-collapsed:not(.desktop-app-mac) .landing:not(.settings-dialog .landing) { padding-left: 16px; }
+	.landing-shell > .landing { padding-top: 60px; scroll-padding-top: 56px; }
+	/* The list's button keeps a bar of its own over the page, which scrolls under it, so it never lies on words. */
+	html:not(.phone-app) .landing-shell.with-product-sidebar:has(> .landing):not(:has(.first-run))::before {
+		content: "";
+		position: fixed;
+		top: 0;
+		right: 0;
+		left: 0;
+		z-index: 38;
+		height: calc(44px + env(safe-area-inset-top, 0px));
+		background: var(--bg);
+	}
+	html.desktop-app-mac .landing-shell.with-product-sidebar:has(> .landing):not(:has(.first-run))::before { height: max(44px, var(--mac-row-height)); }
+	/* The app's name and the finder stand in that bar too. */
+	html:not(.phone-app, .desktop-app)[data-shows-page]:not([data-shows-first-run]) .page-bar {
+		position: fixed;
+		top: env(safe-area-inset-top, 0px);
+		right: 0;
+		left: 52px;
+		z-index: 38;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		height: 44px;
+		padding: 0 4px 0 8px;
+		pointer-events: none;
+	}
+	/* The wordmark in the bar's own ink, so one picture serves both themes. */
+	.page-bar-name { width: 92px; height: 22px; background: var(--exx-text); mask: url("/brand/exxperts-logo.png") left center / contain no-repeat; }
+	/* Beside the icon, not over it. */
+	.sidebar-toggle-floating .sidebar-waiting { top: -3px; right: -10px; box-shadow: 0 0 0 2px var(--bg); }
+	.page-bar > button { pointer-events: auto; }
 
 	/* The chat owns the full width too. The rail, when opened, overlays
-	   as a drawer instead of squeezing the conversation into a sliver. */
+	   as a screen of its own instead of squeezing the conversation into a sliver. */
 	.app { grid-template-columns: minmax(0, 1fr); }
-	:is(.app, .landing-shell) > .sidebar {
+	:is(.app, .landing-shell) > .kept-place .sidebar {
 		position: fixed;
 		top: 0;
 		bottom: 0;
 		left: 0;
-		width: min(82vw, 320px);
+		right: 0;
 		z-index: 60;
-		border-right: 1px solid var(--border);
-		box-shadow: 0 0 40px rgba(0, 0, 0, 0.45);
+		border-right: 0;
 	}
 	.messages { padding: 16px 14px 20px; }
 	/* In a browser tab env() is zero and the browser's own bar already
 	   clears the home indicator, so the composer sits near-flush with the
 	   bottom edge; the home-screen app gets the real inset on top. The
 	   composer box's own border supplies the visual separation. */
-	.composer { padding: 4px 10px calc(2px + env(safe-area-inset-bottom)); }
+	.composer { padding: 4px 14px calc(12px + env(safe-area-inset-bottom)); }
 
 	/* Rows that keep the desktop's one-line shape wrap instead of crushing
 	   their text columns. */
@@ -523,17 +404,10 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	.settings-overlay .ai-profile-row { flex-wrap: nowrap; }
 	.settings-overlay .ai-profile-main { flex-basis: auto; }
 	.settings-overlay .ai-profile-side { margin-left: auto; gap: 8px; }
-	.archived-room-row { flex-wrap: wrap; }
 	.remote-device-row {
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 10px;
 	}
-}
-
-/* Remote rooms exposure section */
-.remote-rooms-copy {
-	margin-bottom: 4px;
-	max-width: 40rem;
 }
 

@@ -14,11 +14,11 @@ process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = tempAgentsRoot;
 
-const { createTaskLedgerRecord, finalizeTaskLedgerRecord, appendTaskLedgerExport, listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
+const { createTaskLedgerRecord, finalizeTaskLedgerRecord } = await import("./old-task-rows.js");
+const { appendTaskLedgerExport, listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
 const { migrateTaskArtifactsToShelves, SHELF_MIGRATION_LOG_FILENAME, SHELF_MIGRATION_MARKER_FILENAME, SHELF_MIGRATION_UNCLASSIFIED_DIR_NAME } = await import("../src/persistent-room-shelf-migration.js");
-const { absorbTaskArtifactsIntoShelf, healShelfMaintenanceAtBoot, persistentRoomShelfDirPath } = await import("../src/persistent-room-shelf.js");
+const { healShelfMaintenanceAtBoot, persistentRoomShelfDirPath } = await import("../src/persistent-room-shelf.js");
 const crypto = await import("node:crypto");
-const { ingestShelfInputs } = await import("../src/persistent-room-specialist-execution.js");
 const { artifactRoot } = await import("../../../pi-package/extensions/artifacts/index.js");
 
 const storeRoot = artifactRoot(); // under the isolated temp HOME
@@ -186,21 +186,6 @@ try {
 	assert(healedRow.artifacts?.[0]?.relativePath === "files/deck (3).html", `crashed record must heal to the journaled shelf name (got ${healedRow.artifacts?.[0]?.relativePath})`);
 	assert(!fs.existsSync(path.join(journalDir, "tsk-crashed.json")), "the journal must be cleared after the rewrite");
 	assert(fs.readFileSync(path.join(shelfDir, "deck (3).html"), "utf-8") === "<p>crashed</p>", "the already-moved bytes must be untouched");
-
-	// ---- Runtime absorb: task completion moves outputs onto the shelf --------
-	writeStoreFile("tasks/tsk-live/summary.md", "fresh output");
-	const absorbed = absorbTaskArtifactsIntoShelf(roomId, storeRoot, [{ relativePath: "tasks/tsk-live/summary.md", bytes: 12, extension: ".md" }], { persistentAgentsRoot: tempAgentsRoot });
-	assert(absorbed[0]?.relativePath === "files/summary.md", "completion absorb must rewrite to the shelf path");
-	assert(fs.existsSync(path.join(shelfDir, "summary.md")), "completion absorb must move the bytes");
-	const untouched = absorbTaskArtifactsIntoShelf(roomId, storeRoot, [{ relativePath: "tasks/tsk-live/vanished.md", bytes: 1, extension: ".md" }], { persistentAgentsRoot: tempAgentsRoot });
-	assert(untouched[0]?.relativePath === "tasks/tsk-live/vanished.md", "a missing source passes through unchanged, never throws");
-
-	// ---- Iterate staging: shelf inputs are copied into the new task ----------
-	const staged = ingestShelfInputs(["files/deck.html", "files/nope.bin"], "tasks/tsk-next", (name) => path.join(shelfDir, name));
-	assert(staged.inputArtifacts.length === 1 && staged.inputArtifacts[0] === "tasks/tsk-next/inputs/deck.html", `shelf input must stage into inputs/ (got: ${staged.inputArtifacts.join(", ")})`);
-	assert(staged.dropped.length === 1 && staged.dropped[0]!.sourceRelativePath === "files/nope.bin", "an unstageable input must be dropped and reported");
-	assert(fs.readFileSync(path.join(storeRoot, "tasks", "tsk-next", "inputs", "deck.html"), "utf-8") === "<p>v1 deck</p>", "staged copy must carry the CURRENT shelf bytes");
-	assert(fs.existsSync(path.join(shelfDir, "deck.html")), "staging copies; the shelf original stays");
 
 	// ---- Move-aside across mounts: EXDEV falls back to copy+remove ----------
 	// A cross-device store must not leave an unclassifiable folder stuck in

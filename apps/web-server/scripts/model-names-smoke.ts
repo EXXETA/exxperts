@@ -7,7 +7,7 @@
 //
 // Run: npm run smokes -- model-names   (or tsx this file)
 
-import { canonicalModelKey, canonicalModelName, distinctModelNames, modelDisplayName, modelIdDate, modelOnProvider, providerDisplayName, realModelName } from "../../web-ui/src/model-names.js";
+import { canonicalModelKey, canonicalModelName, distinctModelNames, modelDisplayName, modelIdDate, modelOnProvider, providerDisplayName, realModelName, undatedTwins } from "../../web-ui/src/model-names.js";
 
 let failures = 0;
 function check(desc: string, actual: unknown, expected: unknown) {
@@ -17,6 +17,8 @@ function check(desc: string, actual: unknown, expected: unknown) {
 		console.error(`FAIL ${desc}\n  expected ${JSON.stringify(expected)}\n  actual   ${JSON.stringify(actual)}`);
 	}
 }
+
+check("two release days of one model tell themselves apart", distinctModelNames([{ model: "deepseek-r1" }, { model: "deepseek-r1-0528" }]), ["DeepSeek R1", "DeepSeek R1 (28 May)"]);
 
 // --- canonical names for every observed persisted shape --------------------
 
@@ -45,6 +47,14 @@ const NAME_CASES: Array<{ model?: string; modelLabel?: string; provider?: string
 	{ model: "deepseek.v3.2", modelLabel: "OpenAI-compatible gateway — deepseek.v3.2", name: "DeepSeek V3.2", providerName: "OpenAI-compatible gateway" },
 	{ model: "gpt-image-1-mini", modelLabel: "OpenAI-compatible gateway — gpt-image-1-mini", name: "GPT Image 1 Mini", providerName: "OpenAI-compatible gateway" },
 	{ model: "all-team-models", modelLabel: "OpenAI-compatible gateway — all-team-models", name: "All Team Models", providerName: "OpenAI-compatible gateway" },
+	// A version cut by a hyphen, and a release day without its year.
+	{ model: "deepseek-v4-1-flash-1017", modelLabel: "Company gateway — deepseek-v4-1-flash-1017", provider: "gateway-company", name: "DeepSeek V4.1 Flash", providerName: "Company gateway" },
+	{ model: "deepseek-ai/DeepSeek-V4-1-Flash-1017", name: "DeepSeek V4.1 Flash" },
+	{ model: "deepseek-r1-0528", name: "DeepSeek R1" },
+	{ model: "kimi-k2-5", name: "Kimi K2.5" },
+	{ model: "gpt-4-0613", name: "GPT-4" },
+	{ model: "mistral-large-2411", name: "Mistral Large 2411" },
+	{ model: "some-embedder-1024", name: "Some Embedder 1024" },
 	// Raw ids alone (thread locks written before labels existed).
 	{ model: "moonshotai.kimi-k2.5", name: "Kimi K2.5" },
 	{ model: "claude-haiku-4.5", name: "Claude Haiku 4.5" },
@@ -56,8 +66,6 @@ const NAME_CASES: Array<{ model?: string; modelLabel?: string; provider?: string
 	{ model: "gpt-6-astra", name: "GPT-6 Astra" },
 	{ model: "claude-opus-5-5", name: "Claude Opus 5.5" },
 	{ model: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
-	{ model: "claude-opus-5-6", name: "Claude Opus 5.6" },
-	{ model: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
 	{ model: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
 	{ model: "claude-haiku-5-5", provider: "anthropic", name: "Claude Haiku 5.5", providerName: "Claude" },
 	{ model: "gpt-6-sol", name: "GPT-6 Sol" },
@@ -158,6 +166,7 @@ check("a dashed date is dropped too", modelDisplayName({ model: "gpt-4o-2024-08-
 check("the date in plain form", modelIdDate("claude-sonnet-4-5-20250929"), "29 Sep 2025");
 check("no date, no date", modelIdDate("claude-opus-5-5"), null);
 check("a list dates only its look-alikes", distinctModelNames([{ model: "claude-sonnet-4-5" }, { model: "claude-sonnet-4-5-20250929" }, { model: "claude-haiku-4-5-20251001" }]), ["Claude Sonnet 4.5", "Claude Sonnet 4.5 (29 Sep 2025)", "Claude Haiku 4.5"]);
+check("a dated model points at its undated name, where the list has it", undatedTwins([{ model: "claude-haiku-4-5-20251001" }, { model: "claude-haiku-4-5" }, { model: "claude-sonnet-4-5-20250929" }, { model: "claude-opus-5-6" }]), [1, null, null, null]);
 
 // The model behind a Bedrock id, for counting real models: region and version
 // shapes are not part of the name, and the date reads as for any dated id.

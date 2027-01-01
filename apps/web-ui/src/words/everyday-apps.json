@@ -1,0 +1,3686 @@
+{
+	"1 event in the next seven days.": {
+		"de": "1 Termin in den nächsten sieben Tagen.",
+		"fr": "1 événement dans les sept prochains jours.",
+		"es": "1 evento en los próximos siete días.",
+		"it": "1 evento nei prossimi sette giorni."
+	},
+	"1 mail in the inbox, all read.": {
+		"de": "1 Mail im Posteingang, alles gelesen.",
+		"fr": "1 mail dans la boîte de réception, tout est lu.",
+		"es": "1 correo en la bandeja de entrada, todo leído.",
+		"it": "1 mail nella posta in arrivo, già letta."
+	},
+	"1 mail in the inbox, {unread} not read yet.": {
+		"de": "1 Mail im Posteingang, {unread} noch nicht gelesen.",
+		"fr": "1 mail dans la boîte de réception, {unread} pas encore lu.",
+		"es": "1 correo en la bandeja de entrada, {unread} sin leer.",
+		"it": "1 mail nella posta in arrivo, {unread} da leggere."
+	},
+	"A mail, an event or a message always waits for your yes, also when a scheduled task wants it.": {
+		"de": "Eine Mail, ein Termin oder eine Nachricht wartet immer auf dein Ja, auch wenn eine geplante Aufgabe sie will.",
+		"fr": "Un mail, un événement ou un message attend toujours votre accord, même quand c’est une tâche planifiée qui le demande.",
+		"es": "Un correo, un evento o un mensaje siempre espera tu aprobación, también cuando lo quiere una tarea programada.",
+		"it": "Una mail, un evento o un messaggio aspetta sempre il tuo sì, anche quando lo vuole un’attività pianificata."
+	},
+	"Account": {
+		"de": "Konto",
+		"fr": "Compte",
+		"es": "Cuenta",
+		"it": "Account"
+	},
+	"Adding": {
+		"de": "Fügt hinzu:",
+		"fr": "Ajoute",
+		"es": "Añadiendo",
+		"it": "Sta aggiungendo"
+	},
+	"Adding, changing or removing an event": {
+		"de": "Einen Termin hinzufügen, ändern oder entfernen",
+		"fr": "Ajouter, modifier ou retirer un événement",
+		"es": "Añadir, cambiar o quitar un evento",
+		"it": "Aggiungere, modificare o rimuovere un evento"
+	},
+	"Adds an event, after your yes. Guests get an invitation.": {
+		"de": "Fügt einen Termin hinzu, nach deinem Ja. Gäste bekommen eine Einladung.",
+		"fr": "Ajoute un événement, après votre accord. Les invités reçoivent une invitation.",
+		"es": "Añade un evento, tras tu aprobación. Los invitados reciben una invitación.",
+		"it": "Aggiunge un evento, dopo il tuo sì. Gli invitati ricevono un invito."
+	},
+	"After that your browser may say that it can't open localhost. That is expected: Microsoft has saved your answer by then.": {
+		"de": "Danach meldet der Browser vielleicht, dass er localhost nicht öffnen kann. Das ist normal: Microsoft hat die Antwort dann schon gespeichert.",
+		"fr": "Ensuite, votre navigateur dira peut-être qu’il ne peut pas ouvrir localhost. C’est normal : à ce moment-là, Microsoft a déjà enregistré votre réponse.",
+		"es": "Después, puede que el navegador diga que no puede abrir localhost. Es lo esperado: para entonces Microsoft ya ha guardado la respuesta.",
+		"it": "Dopo, il browser potrebbe dire che non riesce ad aprire localhost. È normale: a quel punto Microsoft ha già salvato la risposta."
+	},
+	"Already connected on this computer. Switch it on for {span}": {
+		"de": "Auf diesem Computer schon verbunden. Einschalten für {span}",
+		"fr": "Déjà connecté sur cet ordinateur. Activez-le pour {span}",
+		"es": "Ya está conectado en este ordenador. Actívalo para {span}",
+		"it": "Già collegato su questo computer. Attivalo per {span}"
+	},
+	"Also invited": {
+		"de": "Auch eingeladen",
+		"fr": "A aussi invité",
+		"es": "Invitación enviada también a",
+		"it": "Ha invitato anche"
+	},
+	"An app of your own takes the place of ours at Microsoft. It takes about five minutes to register.": {
+		"de": "Eine eigene App tritt bei Microsoft an die Stelle unserer. Sie zu registrieren dauert etwa fünf Minuten.",
+		"fr": "Une app à vous prend la place de la nôtre chez Microsoft. L’enregistrer prend environ cinq minutes.",
+		"es": "Una app propia ocupa el lugar de la nuestra en Microsoft. Registrarla lleva unos cinco minutos.",
+		"it": "Una tua app prende il posto della nostra presso Microsoft. Per registrarla servono circa cinque minuti."
+	},
+	"Another Google Drive": {
+		"de": "Ein weiteres Google Drive",
+		"fr": "Un autre Google Drive",
+		"es": "Otro Google Drive",
+		"it": "Un altro Google Drive"
+	},
+	"Another Google account": {
+		"de": "Ein weiteres Google-Konto",
+		"fr": "Un autre compte Google",
+		"es": "Otra cuenta de Google",
+		"it": "Un altro account Google"
+	},
+	"Another Linear workspace": {
+		"de": "Ein weiterer Linear-Workspace",
+		"fr": "Un autre espace de travail Linear",
+		"es": "Otro espacio de trabajo de Linear",
+		"it": "Un’altra area di lavoro di Linear"
+	},
+	"Another Microsoft account": {
+		"de": "Ein weiteres Microsoft-Konto",
+		"fr": "Un autre compte Microsoft",
+		"es": "Otra cuenta de Microsoft",
+		"it": "Un altro account Microsoft"
+	},
+	"Another Notion workspace": {
+		"de": "Ein weiterer Notion-Workspace",
+		"fr": "Un autre espace de travail Notion",
+		"es": "Otro espacio de trabajo de Notion",
+		"it": "Un’altra area di lavoro di Notion"
+	},
+	"Another Slack workspace": {
+		"de": "Ein weiterer Slack-Workspace",
+		"fr": "Un autre espace de travail Slack",
+		"es": "Otro espacio de trabajo de Slack",
+		"it": "Un’altra area di lavoro di Slack"
+	},
+	"Another calendar": {
+		"de": "Ein weiterer Kalender",
+		"fr": "Un autre agenda",
+		"es": "Otro calendario",
+		"it": "Un altro calendario"
+	},
+	"Another calendar account": {
+		"de": "Ein weiteres Kalenderkonto",
+		"fr": "Un autre compte d’agenda",
+		"es": "Otra cuenta de calendario",
+		"it": "Un altro account di calendario"
+	},
+	"Another calendar link": {
+		"de": "Ein weiterer Kalenderlink",
+		"fr": "Un autre lien d’agenda",
+		"es": "Otro enlace de calendario",
+		"it": "Un altro link di calendario"
+	},
+	"Another mail account": {
+		"de": "Ein weiteres Mailkonto",
+		"fr": "Un autre compte mail",
+		"es": "Otra cuenta de correo",
+		"it": "Un altro account di posta"
+	},
+	"Another server needs the password typed again.": {
+		"de": "Ein anderer Server braucht das Passwort noch einmal.",
+		"fr": "Un autre serveur demande que le mot de passe soit saisi à nouveau.",
+		"es": "Otro servidor necesita que escribas la contraseña de nuevo.",
+		"it": "Un altro server richiede di scrivere di nuovo la password."
+	},
+	"Answered the invitation to": {
+		"de": "Einladung beantwortet zu",
+		"fr": "A répondu à l’invitation",
+		"es": "Ha respondido a la invitación a",
+		"it": "Ha risposto all’invito per"
+	},
+	"Answering the invitation to": {
+		"de": "Beantwortet die Einladung zu",
+		"fr": "Répond à l’invitation",
+		"es": "Respondiendo a la invitación a",
+		"it": "Sta rispondendo all’invito per"
+	},
+	"Answers an invitation by mail, after your yes.": {
+		"de": "Beantwortet eine Einladung per Mail, nach deinem Ja.",
+		"fr": "Répond à une invitation par mail, après votre accord.",
+		"es": "Responde a una invitación por correo, tras tu aprobación.",
+		"it": "Risponde a un invito per mail, dopo il tuo sì."
+	},
+	"Answers an invitation, after your yes. Whoever invited you is told.": {
+		"de": "Beantwortet eine Einladung, nach deinem Ja. Wer dich eingeladen hat, erfährt es.",
+		"fr": "Répond à une invitation, après votre accord. La personne qui vous a invité est prévenue.",
+		"es": "Responde a una invitación, tras tu aprobación. Se avisa a quien te invitó.",
+		"it": "Risponde a un invito, dopo il tuo sì. Chi ti ha invitato viene informato."
+	},
+	"Any": {
+		"de": "Beliebig",
+		"fr": "N’importe lesquels",
+		"es": "Cualquiera",
+		"it": "Qualsiasi"
+	},
+	"Any link that ends in .ics or starts with webcal.": {
+		"de": "Jeder Link, der auf .ics endet oder mit webcal beginnt.",
+		"fr": "Tout lien qui se termine par .ics ou commence par webcal.",
+		"es": "Cualquier enlace que termine en .ics o empiece por webcal.",
+		"it": "Qualsiasi link che finisce con .ics o inizia con webcal."
+	},
+	"Application ID": {
+		"de": "Anwendungs-ID",
+		"fr": "ID d’application",
+		"es": "ID de aplicación",
+		"it": "ID applicazione"
+	},
+	"Archives, marks, labels or moves mails, after your yes. Nothing is deleted for good.": {
+		"de": "Archiviert oder markiert Mails, gibt ihnen Labels oder verschiebt sie, nach deinem Ja. Nichts wird endgültig gelöscht.",
+		"fr": "Archive, marque, étiquette ou déplace des mails, après votre accord. Rien n’est supprimé définitivement.",
+		"es": "Archiva, marca, etiqueta o mueve correos, tras tu aprobación. No se elimina nada definitivamente.",
+		"it": "Archivia, contrassegna, etichetta o sposta mail, dopo il tuo sì. Nulla viene eliminato per sempre."
+	},
+	"Archiving": {
+		"de": "Archiviert gerade:",
+		"fr": "Archive",
+		"es": "Archivando",
+		"it": "Sta archiviando"
+	},
+	"Asks you every time": {
+		"de": "Fragt dich jedes Mal",
+		"fr": "Vous demande à chaque fois",
+		"es": "Te pregunta siempre",
+		"it": "Ti chiede ogni volta"
+	},
+	"Calendar address": {
+		"de": "Kalenderadresse",
+		"fr": "Adresse de l’agenda",
+		"es": "Dirección del calendario",
+		"it": "Indirizzo del calendario"
+	},
+	"Calendar link": {
+		"de": "Kalenderlink",
+		"fr": "Lien de l’agenda",
+		"es": "Enlace del calendario",
+		"it": "Link del calendario"
+	},
+	"Called off": {
+		"de": "Abgesagt:",
+		"fr": "A annulé",
+		"es": "Ha cancelado",
+		"it": "Ha annullato"
+	},
+	"Calling off": {
+		"de": "Sagt ab:",
+		"fr": "Annule",
+		"es": "Cancelando",
+		"it": "Sta annullando"
+	},
+	"Calls off an event by mail, after your yes.": {
+		"de": "Sagt einen Termin per Mail ab, nach deinem Ja.",
+		"fr": "Annule un événement par mail, après votre accord.",
+		"es": "Cancela un evento por correo, tras tu aprobación.",
+		"it": "Annulla un evento per mail, dopo il tuo sì."
+	},
+	"Change the calendar address": {
+		"de": "Kalenderadresse ändern",
+		"fr": "Modifier l’adresse de l’agenda",
+		"es": "Cambiar la dirección del calendario",
+		"it": "Modifica l’indirizzo del calendario"
+	},
+	"Change the servers": {
+		"de": "Server ändern",
+		"fr": "Modifier les serveurs",
+		"es": "Cambiar los servidores",
+		"it": "Modifica i server"
+	},
+	"Changed a draft": {
+		"de": "Einen Entwurf geändert",
+		"fr": "A modifié un brouillon",
+		"es": "Ha cambiado un borrador",
+		"it": "Ha modificato una bozza"
+	},
+	"Changed the draft for": {
+		"de": "Entwurf geändert für",
+		"fr": "A modifié le brouillon pour",
+		"es": "Ha cambiado el borrador para",
+		"it": "Ha modificato la bozza per"
+	},
+	"Changes an event, after your yes. Its guests are told.": {
+		"de": "Ändert einen Termin, nach deinem Ja. Die Gäste erfahren es.",
+		"fr": "Modifie un événement, après votre accord. Ses invités sont prévenus.",
+		"es": "Cambia un evento, tras tu aprobación. Se avisa a sus invitados.",
+		"it": "Modifica un evento, dopo il tuo sì. I suoi invitati vengono informati."
+	},
+	"Changing a draft": {
+		"de": "Ändert einen Entwurf",
+		"fr": "Modifie un brouillon",
+		"es": "Cambiando un borrador",
+		"it": "Sta modificando una bozza"
+	},
+	"Changing the draft for": {
+		"de": "Ändert den Entwurf für",
+		"fr": "Modifie le brouillon pour",
+		"es": "Cambiando el borrador para",
+		"it": "Sta modificando la bozza per"
+	},
+	"Channels and messages": {
+		"de": "Kanäle und Nachrichten",
+		"fr": "Canaux et messages",
+		"es": "Canales y mensajes",
+		"it": "Canali e messaggi"
+	},
+	"Channels and messages you can see in Slack": {
+		"de": "Kanäle und Nachrichten, die du in Slack sehen kannst",
+		"fr": "Les canaux et messages que vous pouvez voir dans Slack",
+		"es": "Los canales y mensajes que puedes ver en Slack",
+		"it": "I canali e i messaggi che puoi vedere in Slack"
+	},
+	"Choose a folder": {
+		"de": "Ordner wählen",
+		"fr": "Choisir un dossier",
+		"es": "Elegir una carpeta",
+		"it": "Scegli una cartella"
+	},
+	"Client secret": {
+		"de": "Client-Secret",
+		"fr": "Code secret du client",
+		"es": "Secreto de cliente",
+		"it": "Client secret"
+	},
+	"Connect Google": {
+		"de": "Google verbinden",
+		"fr": "Connecter Google",
+		"es": "Conectar Google",
+		"it": "Collega Google"
+	},
+	"Connect another account": {
+		"de": "Weiteres Konto verbinden",
+		"fr": "Connecter un autre compte",
+		"es": "Conectar otra cuenta",
+		"it": "Collega un altro account"
+	},
+	"Connect it on the computer exxperts runs on. Its password stays there. After that, rooms can use it from here too.": {
+		"de": "Verbinde es an dem Computer, auf dem exxperts läuft. Das Passwort bleibt dort. Danach können Räume es auch von hier aus nutzen.",
+		"fr": "Connectez-le sur l’ordinateur où tourne exxperts. Son mot de passe y reste. Ensuite, les salons peuvent l’utiliser ici aussi.",
+		"es": "Conéctalo en el ordenador donde funciona exxperts. Su contraseña se queda allí. Después, las salas también pueden usarlo desde aquí.",
+		"it": "Collegalo sul computer su cui è in funzione exxperts. La sua password resta lì. Poi le stanze possono usarlo anche da qui."
+	},
+	"Connect the {calendarName} too": {
+		"de": "Auch den {calendarName} verbinden",
+		"fr": "Connecter aussi : {calendarName}",
+		"es": "Conectar también el {calendarName}",
+		"it": "Collega anche il {calendarName}"
+	},
+	"Connect your calendar": {
+		"de": "Deinen Kalender verbinden",
+		"fr": "Connecter votre agenda",
+		"es": "Conectar tu calendario",
+		"it": "Collega il tuo calendario"
+	},
+	"Connect your mail": {
+		"de": "Deine Mails verbinden",
+		"fr": "Connecter votre mail",
+		"es": "Conectar tu correo",
+		"it": "Collega la tua posta"
+	},
+	"Connect {APPS}": {
+		"de": "{APPS} verbinden",
+		"fr": "Connecter {APPS}",
+		"es": "Conectar {APPS}",
+		"it": "Collega {APPS}"
+	},
+	"Copy message for IT": {
+		"de": "Nachricht für die IT kopieren",
+		"fr": "Copier le message",
+		"es": "Copiar mensaje para informática",
+		"it": "Copia il messaggio per il reparto IT"
+	},
+	"Copy the Secret address in iCal format and paste it here.": {
+		"de": "Kopier die „Privatadresse im iCal-Format“ und füg sie hier ein.",
+		"fr": "Copiez l’Adresse secrète au format iCal et collez-la ici.",
+		"es": "Copia la Dirección secreta en formato iCal y pégala aquí.",
+		"it": "Copia l’indirizzo segreto in formato iCal e incollalo qui."
+	},
+	"Copy the User OAuth Token again. Slack makes a new one each time the app is installed.": {
+		"de": "Kopier das User OAuth Token noch einmal. Slack erstellt jedes Mal ein neues, wenn die App installiert wird.",
+		"fr": "Copiez à nouveau le User OAuth Token. Slack en crée un nouveau chaque fois que l’app est installée.",
+		"es": "Copia de nuevo el User OAuth Token. Slack crea uno nuevo cada vez que se instala la app.",
+		"it": "Copia di nuovo lo User OAuth Token. Slack ne crea uno nuovo ogni volta che l’app viene installata."
+	},
+	"Copy the User OAuth Token and paste it here.": {
+		"de": "Kopier das User OAuth Token und füg es hier ein.",
+		"fr": "Copiez le User OAuth Token et collez-le ici.",
+		"es": "Copia el User OAuth Token y pégalo aquí.",
+		"it": "Copia lo User OAuth Token e incollalo qui."
+	},
+	"Copy the client ID and the client secret here. Google shows the secret only once.": {
+		"de": "Kopier die Client-ID und das Client-Secret hierher. Google zeigt das Secret nur einmal.",
+		"fr": "Copiez ici l’ID client et le code secret du client. Google n’affiche le code secret qu’une seule fois.",
+		"es": "Copia aquí el ID de cliente y el secreto de cliente. Google muestra el secreto una sola vez.",
+		"it": "Copia qui l’ID client e il client secret. Google mostra il secret una volta sola."
+	},
+	"Couldn't add": {
+		"de": "Ließ sich nicht hinzufügen:",
+		"fr": "N’a pas pu ajouter",
+		"es": "No ha podido añadir",
+		"it": "Non ha potuto aggiungere"
+	},
+	"Couldn't answer the invitation to": {
+		"de": "Einladung ließ sich nicht beantworten zu",
+		"fr": "N’a pas pu répondre à l’invitation",
+		"es": "No ha podido responder a la invitación a",
+		"it": "Non ha potuto rispondere all’invito per"
+	},
+	"Couldn't archive": {
+		"de": "Ließ sich nicht archivieren:",
+		"fr": "N’a pas pu archiver",
+		"es": "No ha podido archivar",
+		"it": "Non ha potuto archiviare"
+	},
+	"Couldn't ask you about": {
+		"de": "Konnte dich nicht fragen zu:",
+		"fr": "N’a pas pu vous demander :",
+		"es": "No ha podido preguntarte por:",
+		"it": "Non ha potuto chiederti il sì per:"
+	},
+	"Couldn't call off": {
+		"de": "Konnte nicht absagen:",
+		"fr": "N’a pas pu annuler",
+		"es": "No ha podido cancelar",
+		"it": "Non ha potuto annullare"
+	},
+	"Couldn't change a draft": {
+		"de": "Konnte einen Entwurf nicht ändern",
+		"fr": "N’a pas pu modifier de brouillon",
+		"es": "No ha podido cambiar un borrador",
+		"it": "Non ha potuto modificare una bozza"
+	},
+	"Couldn't change the draft for": {
+		"de": "Entwurf ließ sich nicht ändern für",
+		"fr": "N’a pas pu modifier le brouillon pour",
+		"es": "No ha podido cambiar el borrador para",
+		"it": "Non ha potuto modificare la bozza per"
+	},
+	"Couldn't decline": {
+		"de": "Konnte nicht ablehnen:",
+		"fr": "N’a pas pu décliner",
+		"es": "No ha podido rechazar",
+		"it": "Non ha potuto rifiutare"
+	},
+	"Couldn't fill in an event:": {
+		"de": "Termin ließ sich nicht ausfüllen:",
+		"fr": "N’a pas pu remplir d’événement :",
+		"es": "No ha podido rellenar un evento:",
+		"it": "Non ha potuto compilare un evento:"
+	},
+	"Couldn't invite": {
+		"de": "Konnte nicht einladen:",
+		"fr": "N’a pas pu inviter",
+		"es": "No ha podido invitar a",
+		"it": "Non ha potuto invitare"
+	},
+	"Couldn't label": {
+		"de": "Label ließ sich nicht vergeben:",
+		"fr": "N’a pas pu ajouter de libellé à",
+		"es": "No ha podido etiquetar",
+		"it": "Non ha potuto etichettare"
+	},
+	"Couldn't list your calendars": {
+		"de": "Konnte deine Kalender nicht auflisten",
+		"fr": "N’a pas pu lister vos agendas",
+		"es": "No ha podido mirar qué calendarios tienes",
+		"it": "Non ha potuto elencare i tuoi calendari"
+	},
+	"Couldn't list your mail folders": {
+		"de": "Konnte deine Mailordner nicht auflisten",
+		"fr": "N’a pas pu lister vos dossiers de mail",
+		"es": "No ha podido mirar qué carpetas de correo tienes",
+		"it": "Non ha potuto elencare le tue cartelle di posta"
+	},
+	"Couldn't list your teams": {
+		"de": "Konnte deine Teams nicht auflisten",
+		"fr": "N’a pas pu lister vos équipes",
+		"es": "No ha podido mirar qué equipos tienes",
+		"it": "Non ha potuto elencare i tuoi team"
+	},
+	"Couldn't load what your rooms did.": {
+		"de": "Was deine Räume getan haben, konnte nicht geladen werden.",
+		"fr": "Ce que vos salons ont fait n’a pas pu être chargé.",
+		"es": "No se ha podido cargar lo que han hecho tus salas.",
+		"it": "Non è stato possibile caricare cosa hanno fatto le tue stanze."
+	},
+	"Couldn't load your apps.": {
+		"de": "Deine Apps konnten nicht geladen werden.",
+		"fr": "Vos apps n’ont pas pu être chargées.",
+		"es": "No se han podido cargar tus apps.",
+		"it": "Non è stato possibile caricare le tue app."
+	},
+	"Couldn't look for SharePoint sites": {
+		"de": "Konnte keine SharePoint-Websites suchen",
+		"fr": "N’a pas pu chercher de sites SharePoint",
+		"es": "No ha podido buscar sitios de SharePoint",
+		"it": "Non ha potuto cercare siti di SharePoint"
+	},
+	"Couldn't look for free time": {
+		"de": "Konnte keine freie Zeit suchen",
+		"fr": "N’a pas pu chercher de temps libre",
+		"es": "No ha podido buscar huecos libres",
+		"it": "Non ha potuto cercare tempo libero"
+	},
+	"Couldn't look for invitations in your mail": {
+		"de": "Konnte in deinen Mails nicht nach Einladungen suchen",
+		"fr": "N’a pas pu chercher d’invitations dans vos mails",
+		"es": "No ha podido buscar invitaciones en tu correo",
+		"it": "Non ha potuto cercare inviti nella tua posta"
+	},
+	"Couldn't look for mail that needs an answer": {
+		"de": "Konnte nicht nach Mails suchen, die eine Antwort brauchen",
+		"fr": "N’a pas pu chercher les mails qui attendent une réponse",
+		"es": "No ha podido buscar correos que necesitan respuesta",
+		"it": "Non ha potuto cercare mail che aspettano una risposta"
+	},
+	"Couldn't look for open invitations": {
+		"de": "Konnte keine offenen Einladungen suchen",
+		"fr": "N’a pas pu chercher les invitations sans réponse",
+		"es": "No ha podido buscar invitaciones sin responder",
+		"it": "Non ha potuto cercare inviti in sospeso"
+	},
+	"Couldn't look for the address of": {
+		"de": "Konnte die Adresse nicht suchen von",
+		"fr": "N’a pas pu chercher l’adresse de",
+		"es": "No ha podido buscar la dirección de",
+		"it": "Non ha potuto cercare l’indirizzo di"
+	},
+	"Couldn't look in your calendar": {
+		"de": "Konnte nicht in deinen Kalender schauen",
+		"fr": "N’a pas pu regarder dans votre agenda",
+		"es": "No ha podido mirar en tu calendario",
+		"it": "Non ha potuto guardare nel tuo calendario"
+	},
+	"Couldn't look in your files": {
+		"de": "Konnte nicht in deine Dateien schauen",
+		"fr": "N’a pas pu regarder dans vos fichiers",
+		"es": "No ha podido mirar en tus archivos",
+		"it": "Non ha potuto guardare nei tuoi file"
+	},
+	"Couldn't look through your Teams chats": {
+		"de": "Konnte deine Teams-Chats nicht durchsehen",
+		"fr": "N’a pas pu parcourir vos chats Teams",
+		"es": "No ha podido mirar tus chats de Teams",
+		"it": "Non ha potuto consultare le tue chat di Teams"
+	},
+	"Couldn't look up this address. Try again.": {
+		"de": "Diese Adresse konnte nicht nachgeschlagen werden. Versuch es nochmal.",
+		"fr": "Impossible de vérifier cette adresse. Réessayez.",
+		"es": "No se ha podido buscar esta dirección. Inténtalo de nuevo.",
+		"it": "Non è stato possibile cercare questo indirizzo. Riprova."
+	},
+	"Couldn't look up this room's AI.": {
+		"de": "Die KI dieses Raums konnte nicht ermittelt werden.",
+		"fr": "Impossible de trouver l’IA de ce salon.",
+		"es": "No se ha podido consultar la IA de esta sala.",
+		"it": "Non è stato possibile verificare l’IA di questa stanza."
+	},
+	"Couldn't look who answered your invitations": {
+		"de": "Konnte nicht nachsehen, wer auf deine Einladungen geantwortet hat",
+		"fr": "N’a pas pu regarder qui a répondu à vos invitations",
+		"es": "No ha podido mirar quién ha respondido a tus invitaciones",
+		"it": "Non ha potuto guardare chi ha risposto ai tuoi inviti"
+	},
+	"Couldn't mark as not read:": {
+		"de": "Ließ sich nicht als ungelesen markieren:",
+		"fr": "N’a pas pu marquer comme non lu :",
+		"es": "No ha podido marcar como no leído:",
+		"it": "Non ha potuto segnare come da leggere:"
+	},
+	"Couldn't mark as read:": {
+		"de": "Ließ sich nicht als gelesen markieren:",
+		"fr": "N’a pas pu marquer comme lu :",
+		"es": "No ha podido marcar como leído:",
+		"it": "Non ha potuto segnare come già letto:"
+	},
+	"Couldn't move to the trash:": {
+		"de": "Ließ sich nicht in den Papierkorb verschieben:",
+		"fr": "N’a pas pu mettre à la corbeille :",
+		"es": "No ha podido mover a la papelera:",
+		"it": "Non ha potuto spostare nel cestino:"
+	},
+	"Couldn't open a file": {
+		"de": "Konnte eine Datei nicht öffnen",
+		"fr": "N’a pas pu ouvrir de fichier",
+		"es": "No ha podido abrir un archivo",
+		"it": "Non ha potuto aprire un file"
+	},
+	"Couldn't open what came with a mail": {
+		"de": "Konnte nicht öffnen, was mit einer Mail kam",
+		"fr": "N’a pas pu ouvrir ce qui accompagnait un mail",
+		"es": "No ha podido abrir los adjuntos de un correo",
+		"it": "Non ha potuto aprire gli allegati di una mail"
+	},
+	"Couldn't read a Teams channel": {
+		"de": "Konnte einen Teams-Kanal nicht lesen",
+		"fr": "N’a pas pu lire de canal Teams",
+		"es": "No ha podido leer un canal de Teams",
+		"it": "Non ha potuto leggere un canale di Teams"
+	},
+	"Couldn't read a Teams chat": {
+		"de": "Konnte einen Teams-Chat nicht lesen",
+		"fr": "N’a pas pu lire de chat Teams",
+		"es": "No ha podido leer un chat de Teams",
+		"it": "Non ha potuto leggere una chat di Teams"
+	},
+	"Couldn't read a mail": {
+		"de": "Konnte eine Mail nicht lesen",
+		"fr": "N’a pas pu lire de mail",
+		"es": "No ha podido leer un correo",
+		"it": "Non ha potuto leggere una mail"
+	},
+	"Couldn't read a mail conversation": {
+		"de": "Konnte eine Mail-Unterhaltung nicht lesen",
+		"fr": "N’a pas pu lire d’échange de mails",
+		"es": "No ha podido leer una conversación de correo",
+		"it": "Non ha potuto leggere una conversazione di posta"
+	},
+	"Couldn't remove": {
+		"de": "Ließ sich nicht entfernen:",
+		"fr": "N’a pas pu retirer",
+		"es": "No ha podido quitar",
+		"it": "Non ha potuto rimuovere"
+	},
+	"Couldn't save a draft for": {
+		"de": "Entwurf ließ sich nicht speichern für",
+		"fr": "N’a pas pu enregistrer de brouillon pour",
+		"es": "No ha podido guardar un borrador para",
+		"it": "Non ha potuto salvare una bozza per"
+	},
+	"Couldn't save the change. Try again.": {
+		"de": "Die Änderung konnte nicht gespeichert werden. Versuch es nochmal.",
+		"fr": "La modification n’a pas pu être enregistrée. Réessayez.",
+		"es": "No se ha podido guardar el cambio. Inténtalo de nuevo.",
+		"it": "Non è stato possibile salvare la modifica. Riprova."
+	},
+	"Couldn't save the new link. Try again.": {
+		"de": "Der neue Link konnte nicht gespeichert werden. Versuch es nochmal.",
+		"fr": "Le nouveau lien n’a pas pu être enregistré. Réessayez.",
+		"es": "No se ha podido guardar el enlace nuevo. Inténtalo de nuevo.",
+		"it": "Non è stato possibile salvare il nuovo link. Riprova."
+	},
+	"Couldn't save the new password. Try again.": {
+		"de": "Das neue Passwort konnte nicht gespeichert werden. Versuch es nochmal.",
+		"fr": "Le nouveau mot de passe n’a pas pu être enregistré. Réessayez.",
+		"es": "No se ha podido guardar la contraseña nueva. Inténtalo de nuevo.",
+		"it": "Non è stato possibile salvare la nuova password. Riprova."
+	},
+	"Couldn't say maybe to": {
+		"de": "Konnte nicht mit Vielleicht antworten:",
+		"fr": "N’a pas pu dire peut-être à",
+		"es": "No ha podido decir que quizá a",
+		"it": "Non ha potuto dire forse a"
+	},
+	"Couldn't say yes to": {
+		"de": "Konnte nicht zusagen:",
+		"fr": "N’a pas pu dire oui à",
+		"es": "No ha podido decir que sí a",
+		"it": "Non ha potuto dire sì a"
+	},
+	"Couldn't search your calendar for": {
+		"de": "Dein Kalender ließ sich nicht durchsuchen nach",
+		"fr": "N’a pas pu chercher dans votre agenda",
+		"es": "No ha podido buscar en tu calendario",
+		"it": "Non ha potuto cercare nel tuo calendario"
+	},
+	"Couldn't search your files for": {
+		"de": "Deine Dateien ließen sich nicht durchsuchen nach",
+		"fr": "N’a pas pu chercher dans vos fichiers",
+		"es": "No ha podido buscar en tus archivos",
+		"it": "Non ha potuto cercare nei tuoi file"
+	},
+	"Couldn't search your mail for": {
+		"de": "Deine Mails ließen sich nicht durchsuchen nach",
+		"fr": "N’a pas pu chercher dans vos mails",
+		"es": "No ha podido buscar en tu correo",
+		"it": "Non ha potuto cercare nella tua posta"
+	},
+	"Couldn't send a mail to": {
+		"de": "Mail ließ sich nicht senden an",
+		"fr": "N’a pas pu envoyer de mail à",
+		"es": "No ha podido enviar un correo a",
+		"it": "Non ha potuto inviare una mail a"
+	},
+	"Couldn't take a label off": {
+		"de": "Label ließ sich nicht wegnehmen:",
+		"fr": "N’a pas pu retirer de libellé de",
+		"es": "No ha podido quitar una etiqueta de",
+		"it": "Non ha potuto togliere un’etichetta a"
+	},
+	"Created. It looks every few minutes while your computer is awake and exxperts is open, and tells you in this room.": {
+		"de": "Erstellt. Sie schaut alle paar Minuten nach, solange dein Computer wach und exxperts offen ist, und sagt es dir in diesem Raum.",
+		"fr": "C’est créé. La tâche vérifie à quelques minutes d’intervalle tant que votre ordinateur est actif et exxperts ouvert, et vous prévient dans ce salon.",
+		"es": "Creada. Mira cada pocos minutos mientras tu ordenador está activo y exxperts abierto, y te avisa en esta sala.",
+		"it": "Creata. Guarda ogni pochi minuti mentre il computer è attivo ed exxperts è aperto, e ti avvisa in questa stanza."
+	},
+	"Declined": {
+		"de": "Abgelehnt:",
+		"fr": "A décliné",
+		"es": "Ha rechazado",
+		"it": "Rifiutato"
+	},
+	"Declining": {
+		"de": "Lehnt ab:",
+		"fr": "Décline",
+		"es": "Rechazando",
+		"it": "Sta rifiutando"
+	},
+	"Directory ID": {
+		"de": "Verzeichnis-ID",
+		"fr": "ID de l’annuaire",
+		"es": "ID de directorio",
+		"it": "ID directory"
+	},
+	"Does Microsoft say that an admin has to agree? Send this to your IT, and sign in again once they did.": {
+		"de": "Sagt Microsoft, dass ein Admin zustimmen muss? Schick das hier deiner IT und melde dich nochmal an, sobald sie zugestimmt hat.",
+		"fr": "Microsoft dit qu’un admin doit donner son accord ? Envoyez ceci à votre service informatique, et reconnectez-vous une fois l’accord donné.",
+		"es": "¿Dice Microsoft que un administrador tiene que aceptar? Envía esto a tu departamento de informática, y vuelve a iniciar sesión cuando lo haya hecho.",
+		"it": "Microsoft dice che serve il consenso di un amministratore? Invia questo al tuo reparto IT, e accedi di nuovo quando l’ha dato."
+	},
+	"Download for your calendar": {
+		"de": "Für deinen Kalender herunterladen",
+		"fr": "Télécharger pour votre agenda",
+		"es": "Descargar para tu calendario",
+		"it": "Scarica per il tuo calendario"
+	},
+	"Encryption": {
+		"de": "Verschlüsselung",
+		"fr": "Chiffrement",
+		"es": "Cifrado",
+		"it": "Crittografia"
+	},
+	"Ends": {
+		"de": "Endet",
+		"fr": "Fin",
+		"es": "Termina",
+		"it": "Fine"
+	},
+	"Event": {
+		"de": "Termin",
+		"fr": "Événement",
+		"es": "Evento",
+		"it": "Evento"
+	},
+	"Event, changed by you": {
+		"de": "Termin, von dir geändert",
+		"fr": "Événement, modifié par vous",
+		"es": "Evento, cambiado por ti",
+		"it": "Evento, modificato da te"
+	},
+	"Event: {title}": {
+		"de": "Termin: {title}",
+		"fr": "Événement : {title}",
+		"es": "Evento: {title}",
+		"it": "Evento: {title}"
+	},
+	"Every month on day {date}|Every {n} months on day {date}": {
+		"de": "Jeden Monat am {date}.|Alle {n} Monate am {date}.",
+		"fr": "Chaque mois, le {date}|Tous les {n} mois, le {date}",
+		"es": "Cada mes el día {date}|Cada {n} meses el día {date}",
+		"it": "Ogni mese il giorno {date}|Ogni {n} mesi il giorno {date}"
+	},
+	"Every month on {day}|Every {n} months on {day}": {
+		"de": "Jeden Monat am {day}|Alle {n} Monate am {day}",
+		"fr": "Chaque mois, {day}|Tous les {n} mois, {day}",
+		"es": "Cada mes {day}|Cada {n} meses {day}",
+		"it": "Ogni mese: {day}|Ogni {n} mesi: {day}"
+	},
+	"Every week on {days}|Every {n} weeks on {days}": {
+		"de": "Jede Woche am {days}|Alle {n} Wochen am {days}",
+		"fr": "Chaque semaine : {days}|Toutes les {n} semaines : {days}",
+		"es": "Cada semana el {days}|Cada {n} semanas el {days}",
+		"it": "Ogni settimana: {days}|Ogni {n} settimane: {days}"
+	},
+	"Every year on {date}|Every {n} years on {date}": {
+		"de": "Jedes Jahr am {date}|Alle {n} Jahre am {date}",
+		"fr": "Chaque année, le {date}|Tous les {n} ans, le {date}",
+		"es": "Cada año el {date}|Cada {n} años el {date}",
+		"it": "Ogni anno il {date}|Ogni {n} anni il {date}"
+	},
+	"Everyday apps": {
+		"de": "Apps für den Alltag",
+		"fr": "Apps du quotidien",
+		"es": "Apps de cada día",
+		"it": "App di ogni giorno"
+	},
+	"Everything": {
+		"de": "Alles",
+		"fr": "Tout",
+		"es": "Todo",
+		"it": "Tutto"
+	},
+	"Files and documents": {
+		"de": "Dateien und Dokumente",
+		"fr": "Fichiers et documents",
+		"es": "Archivos y documentos",
+		"it": "File e documenti"
+	},
+	"Filled in an event:": {
+		"de": "Termin ausgefüllt:",
+		"fr": "A rempli un événement :",
+		"es": "Ha rellenado un evento:",
+		"it": "Ha compilato un evento:"
+	},
+	"Filling in an event:": {
+		"de": "Füllt einen Termin aus:",
+		"fr": "Remplit un événement :",
+		"es": "Rellenando un evento:",
+		"it": "Sta compilando un evento:"
+	},
+	"Fills in a new event, for you to add with one press.": {
+		"de": "Füllt einen neuen Termin aus, den du mit einem Klick hinzufügst.",
+		"fr": "Remplit un nouvel événement, que vous ajoutez d’un seul geste.",
+		"es": "Rellena un evento nuevo, para que lo añadas con una pulsación.",
+		"it": "Compila un nuovo evento, che aggiungi con un clic."
+	},
+	"Finds SharePoint sites you can open.": {
+		"de": "Findet SharePoint-Websites, die du öffnen kannst.",
+		"fr": "Trouve les sites SharePoint que vous pouvez ouvrir.",
+		"es": "Busca sitios de SharePoint que puedes abrir.",
+		"it": "Trova siti di SharePoint che puoi aprire."
+	},
+	"Finds events by words.": {
+		"de": "Findet Termine nach Wörtern.",
+		"fr": "Trouve des événements par mots.",
+		"es": "Busca eventos por palabras.",
+		"it": "Trova eventi per parole."
+	},
+	"Finds files in your OneDrive, and in SharePoint where that is on.": {
+		"de": "Findet Dateien in deinem OneDrive, und in SharePoint, wo das eingeschaltet ist.",
+		"fr": "Trouve des fichiers dans votre OneDrive, et dans SharePoint s’il est activé.",
+		"es": "Busca archivos en tu OneDrive, y en SharePoint donde esté activado.",
+		"it": "Trova file nel tuo OneDrive, e in SharePoint dove è attivo."
+	},
+	"Finds mails by words, people, subject or date.": {
+		"de": "Findet Mails nach Wörtern, Leuten, Betreff oder Datum.",
+		"fr": "Trouve des mails par mots, personnes, objet ou date.",
+		"es": "Busca correos por palabras, personas, asunto o fecha.",
+		"it": "Trova mail per parole, persone, oggetto o data."
+	},
+	"Finds somebody's address in your address book and your mails.": {
+		"de": "Findet die Adresse von jemandem in deinem Adressbuch und deinen Mails.",
+		"fr": "Trouve l’adresse de quelqu’un dans votre carnet d’adresses et vos mails.",
+		"es": "Busca la dirección de alguien en tu libreta de direcciones y tus correos.",
+		"it": "Trova l’indirizzo di qualcuno nella tua rubrica e nelle tue mail."
+	},
+	"Finish the sign-in in your browser": {
+		"de": "Schließ die Anmeldung in deinem Browser ab",
+		"fr": "Terminez la connexion dans votre navigateur",
+		"es": "Termina de iniciar sesión en tu navegador",
+		"it": "Completa l’accesso nel tuo browser"
+	},
+	"For the calendar in Outlook. Rooms can change events too.": {
+		"de": "Für den Kalender in Outlook. Räume können auch Termine ändern.",
+		"fr": "Pour le calendrier d’Outlook. Les salons peuvent aussi modifier les événements.",
+		"es": "Para el calendario de Outlook. Las salas también pueden cambiar eventos.",
+		"it": "Per il calendario in Outlook. Le stanze possono anche modificare eventi."
+	},
+	"For {strong}. Its rooms stay.": {
+		"de": "Für {strong}. Die Räume dazu bleiben.",
+		"fr": "Pour {strong}. Ses salons restent.",
+		"es": "Para {strong}. Sus salas se mantienen.",
+		"it": "Per {strong}. Le sue stanze restano."
+	},
+	"For {strong}. What rooms may do and where it is on stay as they are.": {
+		"de": "Für {strong}. Was Räume dürfen und wo es eingeschaltet ist, bleibt, wie es ist.",
+		"fr": "Pour {strong}. Ce que les salons peuvent faire et là où il est activé restent tels quels.",
+		"es": "Para {strong}. Lo que pueden hacer las salas y dónde está activado se quedan como están.",
+		"it": "Per {strong}. Ciò che le stanze possono fare e dove è attivo restano come sono."
+	},
+	"From work or school": {
+		"de": "Von Arbeit oder Schule",
+		"fr": "Du travail ou de l’école",
+		"es": "Del trabajo o de los estudios",
+		"it": "Del lavoro o della scuola"
+	},
+	"From {who}": {
+		"de": "Von {who}",
+		"fr": "De {who}",
+		"es": "De {who}",
+		"it": "Da {who}"
+	},
+	"From {who} with “{subject}” in its subject": {
+		"de": "Von {who} mit „{subject}“ im Betreff",
+		"fr": "De {who} avec « {subject} » dans l’objet",
+		"es": "De {who} con «{subject}» en el asunto",
+		"it": "Da {who} con “{subject}” nell’oggetto"
+	},
+	"Gmail, Calendar, Drive, Docs, Sheets": {
+		"de": "Gmail, Kalender, Drive, Docs, Tabellen",
+		"fr": "Gmail, Agenda, Drive, Docs, Sheets",
+		"es": "Gmail, Calendar, Drive, Docs, Sheets",
+		"it": "Gmail, Calendar, Drive, Documenti, Fogli"
+	},
+	"Gmail, iCloud, GMX and more": {
+		"de": "Gmail, iCloud, GMX und mehr",
+		"fr": "Gmail, iCloud, GMX et d’autres",
+		"es": "Gmail, iCloud, GMX y más",
+		"it": "Gmail, iCloud, GMX e altri"
+	},
+	"Google": {
+		"de": "Google",
+		"fr": "Google",
+		"es": "Google",
+		"it": "Google"
+	},
+	"Google Calendar": {
+		"de": "Google Kalender",
+		"fr": "Google Agenda",
+		"es": "Google Calendar",
+		"it": "Google Calendar"
+	},
+	"Google doesn't know the client ID and secret any more. Remove this connector and connect Google again.": {
+		"de": "Google kennt die Client-ID und das Secret nicht mehr. Entferne diesen Konnektor und verbinde Google neu.",
+		"fr": "Google ne reconnaît plus l’ID client et le code secret. Retirez ce connecteur et connectez Google à nouveau.",
+		"es": "Google ya no reconoce el ID de cliente ni el secreto. Quita este conector y conecta Google de nuevo.",
+		"it": "Google non riconosce più l’ID client e il secret. Rimuovi questo connettore e collega di nuovo Google."
+	},
+	"Google doesn't let other programs into this account. With a work or school account, its admin decides that.": {
+		"de": "Google lässt keine anderen Programme in dieses Konto. Bei einem Konto von Arbeit oder Schule entscheidet das der Admin dort.",
+		"fr": "Google ne laisse pas d’autres programmes accéder à ce compte. Avec un compte professionnel ou scolaire, c’est son admin qui en décide.",
+		"es": "Google no deja entrar a otros programas en esta cuenta. En una cuenta del trabajo o de los estudios, lo decide su administrador.",
+		"it": "Google non lascia entrare altri programmi in questo account. Con un account di lavoro o della scuola, lo decide il suo amministratore."
+	},
+	"Google keeps {both} shut for this account.": {
+		"de": "Google hält für dieses Konto geschlossen: {both}.",
+		"fr": "Google garde {both} fermé pour ce compte.",
+		"es": "Google mantiene cerrado {both} para esta cuenta.",
+		"it": "Google tiene chiuso l’accesso a {both} per questo account."
+	},
+	"Google signed you out. Press Sign in again.": {
+		"de": "Google hat dich abgemeldet. Drück auf „Neu anmelden“.",
+		"fr": "Google vous a déconnecté. Appuyez sur Se reconnecter.",
+		"es": "Google ha cerrado tu sesión. Pulsa Volver a iniciar sesión.",
+		"it": "Google ti ha disconnesso. Premi Accedi di nuovo."
+	},
+	"Google, iCloud and more": {
+		"de": "Google, iCloud und mehr",
+		"fr": "Google, iCloud et d’autres",
+		"es": "Google, iCloud y más",
+		"it": "Google, iCloud e altri"
+	},
+	"Hello,": {
+		"de": "Guten Tag",
+		"fr": "Bonjour,",
+		"es": "Hola:",
+		"it": "Buongiorno,"
+	},
+	"How far back": {
+		"de": "Wie weit zurück",
+		"fr": "Jusqu’où remonter",
+		"es": "Desde cuándo",
+		"it": "Quanto indietro"
+	},
+	"How far back rooms may read": {
+		"de": "Wie weit zurück Räume lesen dürfen",
+		"fr": "Jusqu’où les salons peuvent remonter dans leur lecture",
+		"es": "Desde cuándo pueden leer las salas",
+		"it": "Quanto indietro possono leggere le stanze"
+	},
+	"I would like to use exxperts, an AI assistant that runs on my own computer, with my Microsoft account. Microsoft needs an administrator to agree to that once.": {
+		"de": "Ich möchte exxperts, einen KI-Assistenten, der auf meinem eigenen Computer läuft, mit meinem Microsoft-Konto nutzen. Microsoft verlangt, dass ein Administrator dem einmal zustimmt.",
+		"fr": "J’aimerais utiliser exxperts, un assistant d’IA qui tourne sur mon propre ordinateur, avec mon compte Microsoft. Microsoft demande qu’un administrateur donne son accord une fois.",
+		"es": "Me gustaría usar exxperts, un asistente de IA que se ejecuta en mi propio ordenador, con mi cuenta de Microsoft. Microsoft necesita que un administrador lo acepte una vez.",
+		"it": "vorrei usare exxperts, un assistente IA che funziona sul mio computer, con il mio account Microsoft. Microsoft richiede che un amministratore dia il consenso una volta."
+	},
+	"In a file only your account can read": {
+		"de": "In einer Datei, die nur dein Benutzerkonto lesen kann",
+		"fr": "Dans un fichier que seul votre compte peut lire",
+		"es": "En un archivo que solo tu cuenta puede leer",
+		"it": "In un file che solo il tuo account può leggere"
+	},
+	"In the app's menu open Agents and switch on Model Context Protocol.": {
+		"de": "Öffne im Menü der App „Agents“ und schalte „Model Context Protocol“ ein.",
+		"fr": "Dans le menu de l’app, ouvrez Agents et activez Model Context Protocol.",
+		"es": "En el menú de la app, abre Agents y activa Model Context Protocol.",
+		"it": "Nel menu dell’app apri Agents e attiva Model Context Protocol."
+	},
+	"In this computer's key store": {
+		"de": "Im Schlüsselspeicher dieses Computers",
+		"fr": "Dans le trousseau de clés de cet ordinateur",
+		"es": "En el almacén de claves de este ordenador",
+		"it": "Nel portachiavi di questo computer"
+	},
+	"Incoming server (IMAP)": {
+		"de": "Server für eingehende Mails (IMAP)",
+		"fr": "Serveur entrant (IMAP)",
+		"es": "Servidor de entrada (IMAP)",
+		"it": "Server in arrivo (IMAP)"
+	},
+	"Incoming {host}, port {port}": {
+		"de": "Eingang {host}, Port {port}",
+		"fr": "Réception : {host}, port {port}",
+		"es": "Entrada: {host}, puerto {port}",
+		"it": "In entrata {host}, porta {port}"
+	},
+	"Invited": {
+		"de": "Eingeladen",
+		"fr": "A invité",
+		"es": "Invitación enviada a",
+		"it": "Ha invitato"
+	},
+	"Invites people to an event by mail, after your yes.": {
+		"de": "Lädt Leute per Mail zu einem Termin ein, nach deinem Ja.",
+		"fr": "Invite des personnes à un événement par mail, après votre accord.",
+		"es": "Invita a gente a un evento por correo, tras tu aprobación.",
+		"it": "Invita persone a un evento per mail, dopo il tuo sì."
+	},
+	"Inviting": {
+		"de": "Lädt ein:",
+		"fr": "Invite",
+		"es": "Invitando a",
+		"it": "Sta invitando"
+	},
+	"Is it Gmail, and you want its calendar and files too?": {
+		"de": "Ist es Gmail, und du willst auch Kalender und Dateien davon?",
+		"fr": "C’est Gmail, et vous voulez aussi son agenda et ses fichiers ?",
+		"es": "¿Es Gmail y quieres también su calendario y sus archivos?",
+		"it": "È Gmail, e vuoi anche il suo calendario e i suoi file?"
+	},
+	"Is this your mail service?": {
+		"de": "Ist das dein Mail-Dienst?",
+		"fr": "Est-ce votre service de mail ?",
+		"es": "¿Es este tu servicio de correo?",
+		"it": "È questo il tuo servizio di posta?"
+	},
+	"It is connected, but couldn't be switched on in this room. Switch it on in the room's settings.": {
+		"de": "Es ist verbunden, konnte in diesem Raum aber nicht eingeschaltet werden. Schalte es in den Raum-Einstellungen ein.",
+		"fr": "C’est connecté, mais cela n’a pas pu être activé dans ce salon. Activez-le dans les réglages du salon.",
+		"es": "Está conectado, pero no se ha podido activar en esta sala. Actívalo en los ajustes de la sala.",
+		"it": "È collegato, ma non è stato possibile attivarlo in questa stanza. Attivalo nelle impostazioni della stanza."
+	},
+	"It takes the old link's place. The calendar stays on in the same rooms.": {
+		"de": "Er ersetzt den alten Link. Der Kalender bleibt in denselben Räumen eingeschaltet.",
+		"fr": "Il remplace l’ancien lien. L’agenda reste activé dans les mêmes salons.",
+		"es": "Ocupa el lugar del enlace anterior. El calendario sigue activado en las mismas salas.",
+		"it": "Prende il posto del vecchio link. Il calendario resta attivo nelle stesse stanze."
+	},
+	"It works with my own sign-in, so it only reaches what I can open myself. It asks for:": {
+		"de": "Es arbeitet mit meiner eigenen Anmeldung und erreicht deshalb nur, was ich selbst öffnen kann. Es bittet um:",
+		"fr": "Il utilise ma propre connexion et n’accède donc qu’à ce que je peux ouvrir moi-même. Il demande :",
+		"es": "Funciona con mi propio inicio de sesión, así que solo llega a lo que yo puedo abrir. Pide:",
+		"it": "Funziona con il mio accesso, quindi raggiunge solo ciò che posso aprire io. Richiede:"
+	},
+	"Its key": {
+		"de": "Der Schlüssel",
+		"fr": "Sa clé",
+		"es": "Su clave",
+		"it": "la sua chiave"
+	},
+	"Its page in Settings lists the rooms.": {
+		"de": "Auf der Seite dazu in den Einstellungen stehen die Räume.",
+		"fr": "Sa page dans les Réglages liste les salons.",
+		"es": "Su página en Ajustes muestra las salas.",
+		"it": "La sua pagina in Impostazioni elenca le stanze."
+	},
+	"Its password": {
+		"de": "Das Passwort",
+		"fr": "Son mot de passe",
+		"es": "Su contraseña",
+		"it": "la sua password"
+	},
+	"Its private link": {
+		"de": "Der private Link",
+		"fr": "Son lien privé",
+		"es": "Su enlace privado",
+		"it": "il suo link privato"
+	},
+	"Its sign-in": {
+		"de": "Die Anmeldung",
+		"fr": "Sa connexion",
+		"es": "Su inicio de sesión",
+		"it": "il suo accesso"
+	},
+	"Its token": {
+		"de": "Das Token",
+		"fr": "Son jeton",
+		"es": "Su token",
+		"it": "il suo token"
+	},
+	"Labelled": {
+		"de": "Label vergeben:",
+		"fr": "A ajouté un libellé à",
+		"es": "Ha etiquetado",
+		"it": "Ha etichettato"
+	},
+	"Labelling": {
+		"de": "Gibt ein Label:",
+		"fr": "Ajoute un libellé à",
+		"es": "Etiquetando",
+		"it": "Sta etichettando"
+	},
+	"Last month": {
+		"de": "Letzter Monat",
+		"fr": "Le dernier mois",
+		"es": "Último mes",
+		"it": "Ultimo mese"
+	},
+	"Last year": {
+		"de": "Letztes Jahr",
+		"fr": "La dernière année",
+		"es": "Último año",
+		"it": "Ultimo anno"
+	},
+	"Last {relativeTime}": {
+		"de": "Zuletzt {relativeTime}",
+		"fr": "Dernière fois : {relativeTime}",
+		"es": "Último {relativeTime}",
+		"it": "Ultima {relativeTime}"
+	},
+	"Leave it empty to keep the one you have. {SECRET_HINT}": {
+		"de": "Lass es leer, um das zu behalten, das du hast. {SECRET_HINT}",
+		"fr": "Laissez vide pour garder celui que vous avez. {SECRET_HINT}",
+		"es": "Déjalo vacío para conservar la que tienes. {SECRET_HINT}",
+		"it": "Lascialo vuoto per tenere quella che hai. {SECRET_HINT}"
+	},
+	"Leave out {name}": {
+		"de": "{name} weglassen",
+		"fr": "Laisser {name} de côté",
+		"es": "Dejar fuera {name}",
+		"it": "Escludi {name}"
+	},
+	"Leave this file out": {
+		"de": "Diese Datei weglassen",
+		"fr": "Laisser ce fichier de côté",
+		"es": "Dejar fuera este archivo",
+		"it": "Escludi questo file"
+	},
+	"Let {roomName} use {nameOf}": {
+		"de": "{roomName} darf {nameOf} nutzen",
+		"fr": "Laisser {roomName} utiliser {nameOf}",
+		"es": "Dejar que {roomName} use {nameOf}",
+		"it": "Consenti a {roomName} di usare {nameOf}"
+	},
+	"Lets people you name open a file, after your yes. Microsoft mails them.": {
+		"de": "Lässt Leute, die du nennst, eine Datei öffnen, nach deinem Ja. Microsoft schreibt ihnen eine Mail.",
+		"fr": "Permet aux personnes que vous nommez d’ouvrir un fichier, après votre accord. Microsoft leur envoie un mail.",
+		"es": "Permite que las personas que indiques abran un archivo, tras tu aprobación. Microsoft les envía un correo.",
+		"it": "Permette di aprire un file alle persone che indichi, dopo il tuo sì. Microsoft invia loro una mail."
+	},
+	"Listed your calendars": {
+		"de": "Deine Kalender aufgelistet",
+		"fr": "A listé vos agendas",
+		"es": "Ha mirado qué calendarios tienes",
+		"it": "Ha elencato i tuoi calendari"
+	},
+	"Listed your mail folders": {
+		"de": "Deine Mailordner aufgelistet",
+		"fr": "A listé vos dossiers de mail",
+		"es": "Ha mirado qué carpetas de correo tienes",
+		"it": "Ha elencato le tue cartelle di posta"
+	},
+	"Listed your teams": {
+		"de": "Deine Teams aufgelistet",
+		"fr": "A listé vos équipes",
+		"es": "Ha mirado qué equipos tienes",
+		"it": "Ha elencato i tuoi team"
+	},
+	"Listing your calendars": {
+		"de": "Listet deine Kalender auf",
+		"fr": "Liste vos agendas",
+		"es": "Mirando qué calendarios tienes",
+		"it": "Sta elencando i tuoi calendari"
+	},
+	"Listing your mail folders": {
+		"de": "Listet deine Mailordner auf",
+		"fr": "Liste vos dossiers de mail",
+		"es": "Mirando qué carpetas de correo tienes",
+		"it": "Sta elencando le tue cartelle di posta"
+	},
+	"Listing your teams": {
+		"de": "Listet deine Teams auf",
+		"fr": "Liste vos équipes",
+		"es": "Mirando qué equipos tienes",
+		"it": "Sta elencando i tuoi team"
+	},
+	"Lists the invitations that came by mail and wait for your answer.": {
+		"de": "Listet die Einladungen auf, die per Mail kamen und auf deine Antwort warten.",
+		"fr": "Liste les invitations arrivées par mail qui attendent votre réponse.",
+		"es": "Muestra las invitaciones que llegaron por correo y esperan tu respuesta.",
+		"it": "Elenca gli inviti arrivati per mail che aspettano la tua risposta."
+	},
+	"Lists the invitations you haven't answered.": {
+		"de": "Listet die Einladungen auf, die du noch nicht beantwortet hast.",
+		"fr": "Liste les invitations auxquelles vous n’avez pas répondu.",
+		"es": "Muestra las invitaciones que no has respondido.",
+		"it": "Elenca gli inviti a cui non hai risposto."
+	},
+	"Lists the mails that wait for your answer.": {
+		"de": "Listet die Mails auf, die auf deine Antwort warten.",
+		"fr": "Liste les mails qui attendent votre réponse.",
+		"es": "Muestra los correos que esperan tu respuesta.",
+		"it": "Elenca le mail che aspettano la tua risposta."
+	},
+	"Lists your calendars.": {
+		"de": "Listet deine Kalender auf.",
+		"fr": "Liste vos agendas.",
+		"es": "Muestra tus calendarios.",
+		"it": "Elenca i tuoi calendari."
+	},
+	"Lists your chats in Teams.": {
+		"de": "Listet deine Chats in Teams auf.",
+		"fr": "Liste vos chats dans Teams.",
+		"es": "Muestra tus chats de Teams.",
+		"it": "Elenca le tue chat in Teams."
+	},
+	"Lists your mail folders.": {
+		"de": "Listet deine Mailordner auf.",
+		"fr": "Liste vos dossiers de mail.",
+		"es": "Muestra tus carpetas de correo.",
+		"it": "Elenca le tue cartelle di posta."
+	},
+	"Lists your teams and their channels.": {
+		"de": "Listet deine Teams und ihre Kanäle auf.",
+		"fr": "Liste vos équipes et leurs canaux.",
+		"es": "Muestra tus equipos y sus canales.",
+		"it": "Elenca i tuoi team e i loro canali."
+	},
+	"Looked for SharePoint sites": {
+		"de": "SharePoint-Websites gesucht",
+		"fr": "A cherché des sites SharePoint",
+		"es": "Ha buscado sitios de SharePoint",
+		"it": "Ha cercato siti di SharePoint"
+	},
+	"Looked for free time": {
+		"de": "Freie Zeit gesucht",
+		"fr": "A cherché du temps libre",
+		"es": "Ha buscado huecos libres",
+		"it": "Ha cercato tempo libero"
+	},
+	"Looked for invitations in your mail": {
+		"de": "In deinen Mails nach Einladungen gesucht",
+		"fr": "A cherché des invitations dans vos mails",
+		"es": "Ha buscado invitaciones en tu correo",
+		"it": "Ha cercato inviti nella tua posta"
+	},
+	"Looked for mail that needs an answer": {
+		"de": "Mails gesucht, die eine Antwort brauchen",
+		"fr": "A cherché les mails qui attendent une réponse",
+		"es": "Ha buscado correos que necesitan respuesta",
+		"it": "Ha cercato mail che aspettano una risposta"
+	},
+	"Looked for open invitations": {
+		"de": "Offene Einladungen gesucht",
+		"fr": "A cherché les invitations sans réponse",
+		"es": "Ha buscado invitaciones sin responder",
+		"it": "Ha cercato inviti in sospeso"
+	},
+	"Looked for the address of": {
+		"de": "Adresse gesucht von",
+		"fr": "A cherché l’adresse de",
+		"es": "Ha buscado la dirección de",
+		"it": "Ha cercato l’indirizzo di"
+	},
+	"Looked in your calendar": {
+		"de": "In deinen Kalender geschaut",
+		"fr": "A regardé dans votre agenda",
+		"es": "Ha mirado en tu calendario",
+		"it": "Ha guardato nel tuo calendario"
+	},
+	"Looked in your files": {
+		"de": "In deine Dateien geschaut",
+		"fr": "A regardé dans vos fichiers",
+		"es": "Ha mirado en tus archivos",
+		"it": "Ha guardato nei tuoi file"
+	},
+	"Looked through your Teams chats": {
+		"de": "Deine Teams-Chats durchgesehen",
+		"fr": "A parcouru vos chats Teams",
+		"es": "Ha mirado tus chats de Teams",
+		"it": "Ha consultato le tue chat di Teams"
+	},
+	"Looked who answered your invitations": {
+		"de": "Nachgesehen, wer auf deine Einladungen geantwortet hat",
+		"fr": "A regardé qui a répondu à vos invitations",
+		"es": "Ha mirado quién ha respondido a tus invitaciones",
+		"it": "Ha guardato chi ha risposto ai tuoi inviti"
+	},
+	"Looking for SharePoint sites": {
+		"de": "Sucht SharePoint-Websites",
+		"fr": "Cherche des sites SharePoint",
+		"es": "Buscando sitios de SharePoint",
+		"it": "Sta cercando siti di SharePoint"
+	},
+	"Looking for free time": {
+		"de": "Sucht freie Zeit",
+		"fr": "Cherche du temps libre",
+		"es": "Buscando huecos libres",
+		"it": "Sta cercando tempo libero"
+	},
+	"Looking for invitations in your mail": {
+		"de": "Sucht in deinen Mails nach Einladungen",
+		"fr": "Cherche des invitations dans vos mails",
+		"es": "Buscando invitaciones en tu correo",
+		"it": "Sta cercando inviti nella tua posta"
+	},
+	"Looking for mail that needs an answer": {
+		"de": "Sucht Mails, die eine Antwort brauchen",
+		"fr": "Cherche les mails qui attendent une réponse",
+		"es": "Buscando correos que necesitan respuesta",
+		"it": "Sta cercando mail che aspettano una risposta"
+	},
+	"Looking for open invitations": {
+		"de": "Sucht offene Einladungen",
+		"fr": "Cherche les invitations sans réponse",
+		"es": "Buscando invitaciones sin responder",
+		"it": "Sta cercando inviti in sospeso"
+	},
+	"Looking for the address of": {
+		"de": "Sucht die Adresse von",
+		"fr": "Cherche l’adresse de",
+		"es": "Buscando la dirección de",
+		"it": "Sta cercando l’indirizzo di"
+	},
+	"Looking for your account": {
+		"de": "Dein Konto wird gesucht",
+		"fr": "Recherche de votre compte",
+		"es": "Buscando tu cuenta",
+		"it": "Ricerca del tuo account"
+	},
+	"Looking for your accounts": {
+		"de": "Deine Konten werden gesucht",
+		"fr": "Recherche de vos comptes",
+		"es": "Buscando tus cuentas",
+		"it": "Ricerca dei tuoi account"
+	},
+	"Looking for your accounts.": {
+		"de": "Deine Konten werden gesucht.",
+		"fr": "Recherche de vos comptes.",
+		"es": "Buscando tus cuentas.",
+		"it": "Ricerca dei tuoi account."
+	},
+	"Looking in your calendar": {
+		"de": "Schaut in deinen Kalender",
+		"fr": "Regarde dans votre agenda",
+		"es": "Mirando en tu calendario",
+		"it": "Sta guardando nel tuo calendario"
+	},
+	"Looking in your files": {
+		"de": "Schaut in deine Dateien",
+		"fr": "Regarde dans vos fichiers",
+		"es": "Mirando en tus archivos",
+		"it": "Sta guardando nei tuoi file"
+	},
+	"Looking through your Teams chats": {
+		"de": "Sieht deine Teams-Chats durch",
+		"fr": "Parcourt vos chats Teams",
+		"es": "Mirando tus chats de Teams",
+		"it": "Sta consultando le tue chat di Teams"
+	},
+	"Looking up your mail service": {
+		"de": "Dein Mail-Dienst wird gesucht",
+		"fr": "Recherche de votre service de mail",
+		"es": "Buscando tu servicio de correo",
+		"it": "Ricerca del tuo servizio di posta"
+	},
+	"Looking who answered your invitations": {
+		"de": "Schaut, wer auf deine Einladungen geantwortet hat",
+		"fr": "Regarde qui a répondu à vos invitations",
+		"es": "Mirando quién ha respondido a tus invitaciones",
+		"it": "Sta guardando chi ha risposto ai tuoi inviti"
+	},
+	"Looks for new mail every few minutes, while your computer is awake and exxperts is open.": {
+		"de": "Schaut alle paar Minuten nach neuen Mails, solange dein Computer wach und exxperts offen ist.",
+		"fr": "Guette les nouveaux mails à quelques minutes d’intervalle, tant que votre ordinateur est actif et exxperts ouvert.",
+		"es": "Busca correo nuevo cada pocos minutos, mientras tu ordenador está activo y exxperts abierto.",
+		"it": "Cerca nuove mail ogni pochi minuti, mentre il computer è attivo ed exxperts è aperto."
+	},
+	"Looks for new mail while your computer is awake and exxperts is open.": {
+		"de": "Schaut nach neuen Mails, solange dein Computer wach und exxperts offen ist.",
+		"fr": "Guette les nouveaux mails tant que votre ordinateur est actif et exxperts ouvert.",
+		"es": "Busca correo nuevo mientras tu ordenador está activo y exxperts abierto.",
+		"it": "Cerca nuove mail mentre il computer è attivo ed exxperts è aperto."
+	},
+	"Looks when you are free.": {
+		"de": "Schaut, wann du frei bist.",
+		"fr": "Regarde quand vous êtes libre.",
+		"es": "Mira cuándo tienes tiempo libre.",
+		"it": "Guarda quando hai tempo libero."
+	},
+	"Mail": {
+		"de": "Mail",
+		"fr": "Mail",
+		"es": "Correo",
+		"it": "Posta"
+	},
+	"Mail is off in this room": {
+		"de": "Mail ist in diesem Raum aus",
+		"fr": "Le mail est désactivé dans ce salon",
+		"es": "El correo está desactivado en esta sala",
+		"it": "La posta non è attiva in questa stanza"
+	},
+	"Makes a folder in your OneDrive, after your yes.": {
+		"de": "Erstellt einen Ordner in deinem OneDrive, nach deinem Ja.",
+		"fr": "Crée un dossier dans votre OneDrive, après votre accord.",
+		"es": "Crea una carpeta en tu OneDrive, tras tu aprobación.",
+		"it": "Crea una cartella nel tuo OneDrive, dopo il tuo sì."
+	},
+	"Making or changing an issue, commenting, and anything else that changes Linear": {
+		"de": "Ein Issue erstellen oder ändern, kommentieren und alles andere, was Linear ändert",
+		"fr": "Créer ou modifier un ticket, commenter, et toute autre action qui modifie quelque chose dans Linear",
+		"es": "Crear o cambiar una incidencia, comentar y cualquier otra cosa que cambie Linear",
+		"it": "Creare o modificare una segnalazione, commentare e qualsiasi altra cosa che modifichi Linear"
+	},
+	"Making, changing or sharing a file": {
+		"de": "Eine Datei erstellen, ändern oder teilen",
+		"fr": "Créer, modifier ou partager un fichier",
+		"es": "Crear, cambiar o compartir un archivo",
+		"it": "Creare, modificare o condividere un file"
+	},
+	"Making, changing, moving or removing a page, and anything else that changes Notion": {
+		"de": "Eine Seite erstellen, ändern, verschieben oder entfernen und alles andere, was Notion ändert",
+		"fr": "Créer, modifier, déplacer ou retirer une page, et toute autre action qui modifie quelque chose dans Notion",
+		"es": "Crear, cambiar, mover o quitar una página y cualquier otra cosa que cambie Notion",
+		"it": "Creare, modificare, spostare o rimuovere una pagina e qualsiasi altra cosa che modifichi Notion"
+	},
+	"Marked as not read:": {
+		"de": "Als ungelesen markiert:",
+		"fr": "A marqué comme non lu :",
+		"es": "Ha marcado como no leído:",
+		"it": "Ha segnato come da leggere:"
+	},
+	"Marked as read:": {
+		"de": "Als gelesen markiert:",
+		"fr": "A marqué comme lu :",
+		"es": "Ha marcado como leído:",
+		"it": "Ha segnato come già letto:"
+	},
+	"Marking as not read:": {
+		"de": "Markiert als ungelesen:",
+		"fr": "Marque comme non lu :",
+		"es": "Marcando como no leído:",
+		"it": "Sta segnando come da leggere:"
+	},
+	"Marking as read:": {
+		"de": "Markiert als gelesen:",
+		"fr": "Marque comme lu :",
+		"es": "Marcando como leído:",
+		"it": "Sta segnando come già letto:"
+	},
+	"May have answered": {
+		"de": "Hat vielleicht geantwortet auf",
+		"fr": "A peut-être répondu à",
+		"es": "Puede que haya respondido a",
+		"it": "Potrebbe aver risposto a"
+	},
+	"May have called off": {
+		"de": "Hat vielleicht abgesagt:",
+		"fr": "A peut-être annulé",
+		"es": "Puede que haya cancelado",
+		"it": "Potrebbe aver annullato"
+	},
+	"May have changed": {
+		"de": "Hat vielleicht geändert:",
+		"fr": "A peut-être modifié",
+		"es": "Puede que haya cambiado",
+		"it": "Potrebbe aver modificato"
+	},
+	"May have invited": {
+		"de": "Hat vielleicht eingeladen:",
+		"fr": "A peut-être invité",
+		"es": "Puede que haya invitado a",
+		"it": "Potrebbe aver invitato"
+	},
+	"May have sent a mail to": {
+		"de": "Hat vielleicht eine Mail gesendet an",
+		"fr": "A peut-être envoyé un mail à",
+		"es": "Puede que haya enviado un correo a",
+		"it": "Potrebbe aver inviato una mail a"
+	},
+	"Message": {
+		"de": "Nachricht",
+		"fr": "Message",
+		"es": "Mensaje",
+		"it": "Messaggio"
+	},
+	"Microsoft": {
+		"de": "Microsoft",
+		"fr": "Microsoft",
+		"es": "Microsoft",
+		"it": "Microsoft"
+	},
+	"Microsoft doesn't know the app any more that this was connected with. Remove this connector and connect Microsoft again.": {
+		"de": "Microsoft kennt die App nicht mehr, mit der das verbunden wurde. Entferne diesen Konnektor und verbinde Microsoft neu.",
+		"fr": "Microsoft ne reconnaît plus l’app avec laquelle ceci a été connecté. Retirez ce connecteur et connectez Microsoft à nouveau.",
+		"es": "Microsoft ya no reconoce la app con la que se conectó esto. Quita este conector y conecta Microsoft de nuevo.",
+		"it": "Microsoft non riconosce più l’app con cui è stato fatto il collegamento. Rimuovi questo connettore e collega di nuovo Microsoft."
+	},
+	"Microsoft doesn't let rooms into this account. With a work or school account, its IT decides that.": {
+		"de": "Microsoft lässt keine Räume in dieses Konto. Bei einem Konto von Arbeit oder Schule entscheidet das die IT dort.",
+		"fr": "Microsoft ne laisse pas les salons accéder à ce compte. Avec un compte professionnel ou scolaire, c’est son service informatique qui en décide.",
+		"es": "Microsoft no deja entrar a las salas en esta cuenta. En una cuenta del trabajo o de los estudios, lo decide su departamento de informática.",
+		"it": "Microsoft non lascia entrare le stanze in questo account. Con un account di lavoro o della scuola, lo decide il suo reparto IT."
+	},
+	"Microsoft doesn't let rooms use {apps} with this account.": {
+		"de": "Microsoft lässt Räume das mit diesem Konto nicht benutzen: {apps}.",
+		"fr": "Microsoft n’autorise pas les salons à utiliser {apps} avec ce compte.",
+		"es": "Microsoft no deja que las salas usen {apps} con esta cuenta.",
+		"it": "Con questo account, Microsoft non permette alle stanze di usare {apps}."
+	},
+	"Microsoft only lets in apps that are registered there. exxperts isn't yet, so you register one of your own, once. It takes about five minutes.": {
+		"de": "Microsoft lässt nur Apps herein, die dort registriert sind. exxperts ist es noch nicht, deshalb registrierst du einmal eine eigene. Das dauert etwa fünf Minuten.",
+		"fr": "Microsoft n’accepte que les apps enregistrées chez lui. exxperts ne l’est pas encore, vous enregistrez donc la vôtre, une seule fois. Cela prend environ cinq minutes.",
+		"es": "Microsoft solo deja entrar a apps registradas allí. exxperts aún no lo está, así que registras una propia, una sola vez. Se tarda unos cinco minutos.",
+		"it": "Microsoft lascia entrare solo le app registrate. exxperts non lo è ancora, quindi ne registri una tua, una volta sola. Servono circa cinque minuti."
+	},
+	"Microsoft signed you out. Press Sign in again.": {
+		"de": "Microsoft hat dich abgemeldet. Drück auf „Neu anmelden“.",
+		"fr": "Microsoft vous a déconnecté. Appuyez sur Se reconnecter.",
+		"es": "Microsoft ha cerrado tu sesión. Pulsa Volver a iniciar sesión.",
+		"it": "Microsoft ti ha disconnesso. Premi Accedi di nuovo."
+	},
+	"Most calendars can share a private link in their settings. With it rooms can read the calendar, never change it.": {
+		"de": "Die meisten Kalender können in ihren Einstellungen einen privaten Link teilen. Damit können Räume den Kalender lesen, aber nie ändern.",
+		"fr": "La plupart des agendas peuvent partager un lien privé dans leurs réglages. Avec lui, les salons peuvent lire l’agenda, jamais le modifier.",
+		"es": "La mayoría de los calendarios pueden compartir un enlace privado desde sus ajustes. Con él, las salas pueden leer el calendario, nunca cambiarlo.",
+		"it": "Quasi tutti i calendari possono condividere un link privato dalle loro impostazioni. Con quel link le stanze possono leggere il calendario, mai modificarlo."
+	},
+	"Moved to the trash:": {
+		"de": "In den Papierkorb verschoben:",
+		"fr": "A mis à la corbeille :",
+		"es": "Ha movido a la papelera:",
+		"it": "Ha spostato nel cestino:"
+	},
+	"Moves a file to OneDrive's recycle bin, after your yes.": {
+		"de": "Verschiebt eine Datei in den Papierkorb von OneDrive, nach deinem Ja.",
+		"fr": "Met un fichier dans la corbeille de OneDrive, après votre accord.",
+		"es": "Mueve un archivo a la papelera de reciclaje de OneDrive, tras tu aprobación.",
+		"it": "Sposta un file nel cestino di OneDrive, dopo il tuo sì."
+	},
+	"Moves or renames a file, after your yes.": {
+		"de": "Verschiebt eine Datei oder benennt sie um, nach deinem Ja.",
+		"fr": "Déplace ou renomme un fichier, après votre accord.",
+		"es": "Mueve un archivo o le cambia el nombre, tras tu aprobación.",
+		"it": "Sposta o rinomina un file, dopo il tuo sì."
+	},
+	"Moving to the trash:": {
+		"de": "Verschiebt in den Papierkorb:",
+		"fr": "Met à la corbeille :",
+		"es": "Moviendo a la papelera:",
+		"it": "Sta spostando nel cestino:"
+	},
+	"My own": {
+		"de": "Mein eigenes",
+		"fr": "Le mien",
+		"es": "Mía",
+		"it": "Mio"
+	},
+	"My rooms in exxperts read Slack for me, and write when I agree.": {
+		"de": "Meine Räume in exxperts lesen Slack für mich und schreiben, wenn ich zustimme.",
+		"fr": "Mes salons dans exxperts lisent Slack pour moi, et écrivent quand je suis d’accord.",
+		"es": "Mis salas de exxperts leen Slack por mí, y escriben cuando estoy de acuerdo.",
+		"it": "Le mie stanze in exxperts leggono Slack per me, e scrivono quando dico di sì."
+	},
+	"Name it exxperts, choose Personal Microsoft accounts and press Register.": {
+		"de": "Nenn sie exxperts, wähl die persönlichen Microsoft-Konten und drück auf „Registrieren“.",
+		"fr": "Nommez-la exxperts, choisissez Comptes Microsoft personnels et appuyez sur S’inscrire.",
+		"es": "Ponle el nombre exxperts, elige Cuentas personales de Microsoft y pulsa Registrar.",
+		"it": "Chiamala exxperts, scegli gli account Microsoft personali e premi Registra."
+	},
+	"Name it exxperts, choose the accounts in this organizational directory only and press Register.": {
+		"de": "Nenn sie exxperts, wähl „Nur Konten in diesem Organisationsverzeichnis“ und drück auf „Registrieren“.",
+		"fr": "Nommez-la exxperts, choisissez les comptes de cet annuaire d’organisation uniquement et appuyez sur S’inscrire.",
+		"es": "Ponle el nombre exxperts, elige solo las cuentas de este directorio organizativo y pulsa Registrar.",
+		"it": "Chiamala exxperts, scegli solo gli account in questa directory dell’organizzazione e premi Registra."
+	},
+	"New calendar link": {
+		"de": "Neuer Kalenderlink",
+		"fr": "Nouveau lien de l’agenda",
+		"es": "Nuevo enlace del calendario",
+		"it": "Nuovo link del calendario"
+	},
+	"New link": {
+		"de": "Neuer Link",
+		"fr": "Nouveau lien",
+		"es": "Enlace nuevo",
+		"it": "Nuovo link"
+	},
+	"New password": {
+		"de": "Neues Passwort",
+		"fr": "Nouveau mot de passe",
+		"es": "Contraseña nueva",
+		"it": "Nuova password"
+	},
+	"New private link": {
+		"de": "Neuer privater Link",
+		"fr": "Nouveau lien privé",
+		"es": "Nuevo enlace privado",
+		"it": "Nuovo link privato"
+	},
+	"New secret address": {
+		"de": "Neue Privatadresse",
+		"fr": "Nouvelle adresse secrète",
+		"es": "Nueva dirección secreta",
+		"it": "Nuovo indirizzo segreto"
+	},
+	"New task when a mail comes": {
+		"de": "Neue Aufgabe, wenn eine Mail kommt",
+		"fr": "Nouvelle tâche quand un mail arrive",
+		"es": "Nueva tarea cuando llegue un correo",
+		"it": "Nuova attività quando arriva una mail"
+	},
+	"New {provider}": {
+		"de": "Neu: {provider}",
+		"fr": "Nouveau : {provider}",
+		"es": "Nueva {provider}",
+		"it": "Nuova {provider}"
+	},
+	"Nextcloud, Infomaniak and others with CalDAV.": {
+		"de": "Nextcloud, Infomaniak und andere mit CalDAV.",
+		"fr": "Nextcloud, Infomaniak et d’autres avec CalDAV.",
+		"es": "Nextcloud, Infomaniak y otros con CalDAV.",
+		"it": "Nextcloud, Infomaniak e altri con CalDAV."
+	},
+	"No longer invited": {
+		"de": "Nicht mehr eingeladen",
+		"fr": "N’invite plus",
+		"es": "Ya sin invitación",
+		"it": "Non invita più"
+	},
+	"No page opened?": {
+		"de": "Keine Seite aufgegangen?",
+		"fr": "Aucune page ne s’est ouverte ?",
+		"es": "¿No se ha abierto ninguna página?",
+		"it": "Non si è aperta nessuna pagina?"
+	},
+	"No subject": {
+		"de": "Kein Betreff",
+		"fr": "Sans objet",
+		"es": "Sin asunto",
+		"it": "Senza oggetto"
+	},
+	"Nobody was told": {
+		"de": "Niemand wurde benachrichtigt",
+		"fr": "Personne n’a été prévenu",
+		"es": "No se ha avisado a nadie",
+		"it": "Nessuno è stato avvisato"
+	},
+	"None yet": {
+		"de": "Noch keine",
+		"fr": "Pas encore",
+		"es": "Aún ninguno",
+		"it": "Ancora nessuna"
+	},
+	"Not in your calendar yet. Google shows it filled in, and Save adds it.": {
+		"de": "Noch nicht in deinem Kalender. Google zeigt den Termin ausgefüllt, und „Speichern“ fügt ihn hinzu.",
+		"fr": "Pas encore dans votre agenda. Google l’affiche rempli, et Enregistrer l’ajoute.",
+		"es": "Aún no está en tu calendario. Google lo muestra ya rellenado, y al pulsar Guardar se añade.",
+		"it": "Non è ancora nel tuo calendario. Google lo mostra già compilato, e Salva lo aggiunge."
+	},
+	"Not in your calendar yet. Open the file to add it.": {
+		"de": "Noch nicht in deinem Kalender. Öffne die Datei, um ihn hinzuzufügen.",
+		"fr": "Pas encore dans votre agenda. Ouvrez le fichier pour l’ajouter.",
+		"es": "Aún no está en tu calendario. Abre el archivo para añadirlo.",
+		"it": "Non è ancora nel tuo calendario. Apri il file per aggiungerlo."
+	},
+	"Not in your calendar yet. Outlook shows it filled in, and Save adds it.": {
+		"de": "Noch nicht in deinem Kalender. Outlook zeigt den Termin ausgefüllt, und „Speichern“ fügt ihn hinzu.",
+		"fr": "Pas encore dans votre agenda. Outlook l’affiche rempli, et Enregistrer l’ajoute.",
+		"es": "Aún no está en tu calendario. Outlook lo muestra ya rellenado, y al pulsar Guardar se añade.",
+		"it": "Non è ancora nel tuo calendario. Outlook lo mostra già compilato, e Salva lo aggiunge."
+	},
+	"Nothing in your rooms' chats now.": {
+		"de": "In den Chats deiner Räume steht jetzt nichts.",
+		"fr": "Rien dans les chats de vos salons pour l’instant.",
+		"es": "No hay nada en los chats de tus salas ahora mismo.",
+		"it": "Ora non c’è nulla nelle chat delle tue stanze."
+	},
+	"Nothing on in the next seven days.": {
+		"de": "In den nächsten sieben Tagen steht nichts an.",
+		"fr": "Rien de prévu dans les sept prochains jours.",
+		"es": "No hay nada en los próximos siete días.",
+		"it": "Nessun impegno nei prossimi sette giorni."
+	},
+	"Nothing to ask: rooms can only read here": {
+		"de": "Nichts zu fragen: Räume können hier nur lesen",
+		"fr": "Rien à demander : ici, les salons peuvent seulement lire",
+		"es": "No hay nada que preguntar: las salas aquí solo pueden leer",
+		"it": "Nulla da chiedere: qui le stanze possono solo leggere"
+	},
+	"Nothing to ask: rooms can only read here. They fill in new events, and you add them with one press": {
+		"de": "Nichts zu fragen: Räume können hier nur lesen. Neue Termine füllen sie aus, und du fügst sie mit einem Klick hinzu",
+		"fr": "Rien à demander : ici, les salons peuvent seulement lire. Ils remplissent les nouveaux événements, et vous les ajoutez d’un seul geste",
+		"es": "No hay nada que preguntar: las salas aquí solo pueden leer. Rellenan eventos nuevos, y tú los añades con una pulsación",
+		"it": "Nulla da chiedere: qui le stanze possono solo leggere. Compilano i nuovi eventi, e tu li aggiungi con un clic"
+	},
+	"Older ones are in the rooms' chats.": {
+		"de": "Ältere stehen in den Chats der Räume.",
+		"fr": "Les plus anciens se trouvent dans les chats des salons.",
+		"es": "Lo anterior está en los chats de las salas.",
+		"it": "Quelli più vecchi sono nelle chat delle stanze."
+	},
+	"On in": {
+		"de": "Eingeschaltet in",
+		"fr": "Activé dans",
+		"es": "Activado en",
+		"it": "Attivo in"
+	},
+	"On the left, choose your calendar, then Integrate calendar.": {
+		"de": "Wähl links deinen Kalender und dann „Kalender integrieren“.",
+		"fr": "À gauche, choisissez votre agenda, puis Intégrer l’agenda.",
+		"es": "A la izquierda, elige tu calendario y luego Integrar el calendario.",
+		"it": "A sinistra scegli il tuo calendario, poi Integra calendario."
+	},
+	"One sign-in for Gmail, Calendar, Drive, Docs and Sheets. Google asks you to make an app of your own first, which only your account can use. That takes a few minutes, once.": {
+		"de": "Eine Anmeldung für Gmail, Kalender, Drive, Docs und Tabellen. Google verlangt, dass du zuerst eine eigene App anlegst, die nur dein Konto nutzen kann. Das dauert einmal ein paar Minuten.",
+		"fr": "Une seule connexion pour Gmail, Agenda, Drive, Docs et Sheets. Google vous demande d’abord de créer votre propre app, que seul votre compte peut utiliser. Cela prend quelques minutes, une seule fois.",
+		"es": "Un solo inicio de sesión para Gmail, Calendar, Drive, Docs y Sheets. Google pide que antes crees una app propia, que solo tu cuenta puede usar. Se tarda unos minutos, una sola vez.",
+		"it": "Un solo accesso per Gmail, Calendar, Drive, Documenti e Fogli. Prima Google ti chiede di creare una tua app, che solo il tuo account può usare. Servono alcuni minuti, una volta sola."
+	},
+	"One sign-in for Outlook mail and calendar, OneDrive, and at work SharePoint and Teams.": {
+		"de": "Eine Anmeldung für Mail und Kalender in Outlook, OneDrive und bei der Arbeit SharePoint und Teams.",
+		"fr": "Une seule connexion pour le mail et le calendrier d’Outlook, OneDrive et, au travail, SharePoint et Teams.",
+		"es": "Un solo inicio de sesión para el correo y el calendario de Outlook, OneDrive y, en el trabajo, SharePoint y Teams.",
+		"it": "Un solo accesso per la posta e il calendario di Outlook, OneDrive e, al lavoro, SharePoint e Teams."
+	},
+	"One that ends in outlook.com, hotmail.com or live.com, or another address you use at Microsoft yourself.": {
+		"de": "Eines, das auf outlook.com, hotmail.com oder live.com endet, oder eine andere Adresse, die du selbst bei Microsoft benutzt.",
+		"fr": "Une adresse qui se termine par outlook.com, hotmail.com ou live.com, ou une autre que vous utilisez vous-même chez Microsoft.",
+		"es": "Una que termina en outlook.com, hotmail.com o live.com, u otra dirección que usas tú en Microsoft.",
+		"it": "Uno che finisce con outlook.com, hotmail.com o live.com, o un altro indirizzo che usi personalmente con Microsoft."
+	},
+	"Only read": {
+		"de": "Nur lesen",
+		"fr": "Lire seulement",
+		"es": "Solo leer",
+		"it": "Solo leggere"
+	},
+	"Only want your files? With Google Drive for desktop they are a folder on this computer, and a room needs no sign-in for them.": {
+		"de": "Willst du nur deine Dateien? Mit Google Drive for Desktop sind sie ein Ordner auf diesem Computer, und ein Raum braucht dafür keine Anmeldung.",
+		"fr": "Vous ne voulez que vos fichiers ? Avec Google Drive pour ordinateur, ils sont dans un dossier de cet ordinateur, et un salon n’a pas besoin de connexion pour y accéder.",
+		"es": "¿Solo quieres tus archivos? Con Google Drive para ordenadores son una carpeta en este ordenador, y una sala no necesita iniciar sesión para usarlos.",
+		"it": "Vuoi solo i tuoi file? Con Google Drive per computer sono una cartella su questo computer, e per usarli una stanza non ha bisogno di un accesso."
+	},
+	"Open Authentication and press Add a platform. Choose Mobile and desktop applications, paste this address and press Configure.": {
+		"de": "Öffne „Authentifizierung“ und drück auf „Plattform hinzufügen“. Wähl „Mobilgerät- und Desktopanwendungen“, füg diese Adresse ein und drück auf „Konfigurieren“.",
+		"fr": "Ouvrez Authentification et appuyez sur Ajouter une plateforme. Choisissez Applications mobiles et de bureau, collez cette adresse et appuyez sur Configurer.",
+		"es": "Abre Autenticación y pulsa Agregar una plataforma. Elige Aplicaciones móviles y de escritorio, pega esta dirección y pulsa Configurar.",
+		"it": "Apri Autenticazione e premi Aggiungi una piattaforma. Scegli Applicazioni per dispositivi mobili e desktop, incolla questo indirizzo e premi Configura."
+	},
+	"Open Google": {
+		"de": "Google öffnen",
+		"fr": "Ouvrir Google",
+		"es": "Abrir Google",
+		"it": "Apri Google"
+	},
+	"Open Google Calendar's settings on this computer.": {
+		"de": "Öffne auf diesem Computer die Einstellungen von Google Kalender.",
+		"fr": "Ouvrez les paramètres de Google Agenda sur cet ordinateur.",
+		"es": "Abre la configuración de Google Calendar en este ordenador.",
+		"it": "Apri le impostazioni di Google Calendar su questo computer."
+	},
+	"Open Google's page and sign in with the account rooms should use. Leave what is filled in, agree and press Continue. If it asks for a project, make a new one.": {
+		"de": "Öffne die Seite von Google und melde dich mit dem Konto an, das Räume nutzen sollen. Lass stehen, was ausgefüllt ist, stimm zu und drück auf „Weiter“. Wenn nach einem Projekt gefragt wird, leg ein neues an.",
+		"fr": "Ouvrez la page de Google et connectez-vous avec le compte que les salons doivent utiliser. Ne changez rien à ce qui est déjà rempli, acceptez et appuyez sur Continuer. Si un projet est demandé, créez-en un nouveau.",
+		"es": "Abre la página de Google e inicia sesión con la cuenta que deben usar las salas. Deja lo que ya está rellenado, acepta y pulsa Continuar. Si pide un proyecto, crea uno nuevo.",
+		"it": "Apri la pagina di Google e accedi con l’account che le stanze devono usare. Lascia ciò che è già compilato, accetta e premi Continua. Se ti chiede un progetto, creane uno nuovo."
+	},
+	"Open Microsoft": {
+		"de": "Microsoft öffnen",
+		"fr": "Ouvrir Microsoft",
+		"es": "Abrir Microsoft",
+		"it": "Apri Microsoft"
+	},
+	"Open Microsoft's page and sign in with your work account. Go to App registrations and press New registration.": {
+		"de": "Öffne die Seite von Microsoft und melde dich mit deinem Arbeitskonto an. Geh zu „App-Registrierungen“ und drück auf „Neue Registrierung“.",
+		"fr": "Ouvrez la page de Microsoft et connectez-vous avec votre compte professionnel. Allez dans Inscriptions d’applications et appuyez sur Nouvelle inscription.",
+		"es": "Abre la página de Microsoft e inicia sesión con tu cuenta del trabajo. Ve a Registros de aplicaciones y pulsa Nuevo registro.",
+		"it": "Apri la pagina di Microsoft e accedi con il tuo account di lavoro. Vai a Registrazioni app e premi Nuova registrazione."
+	},
+	"Open Microsoft's page and sign in. With a private account it first wants a free Azure account, with a phone number and a card. Go to App registrations and press New registration.": {
+		"de": "Öffne die Seite von Microsoft und melde dich an. Mit einem privaten Konto verlangt sie zuerst ein kostenloses Azure-Konto, mit Telefonnummer und Karte. Geh zu „App-Registrierungen“ und drück auf „Neue Registrierung“.",
+		"fr": "Ouvrez la page de Microsoft et connectez-vous. Avec un compte personnel, elle demande d’abord un compte Azure gratuit, avec un numéro de téléphone et une carte. Allez dans Inscriptions d’applications et appuyez sur Nouvelle inscription.",
+		"es": "Abre la página de Microsoft e inicia sesión. Con una cuenta privada, antes pide una cuenta gratuita de Azure, con un número de teléfono y una tarjeta. Ve a Registros de aplicaciones y pulsa Nuevo registro.",
+		"it": "Apri la pagina di Microsoft e accedi. Con un account privato, prima richiede un account Azure gratuito, con un numero di telefono e una carta. Vai a Registrazioni app e premi Nuova registrazione."
+	},
+	"Open OAuth & Permissions and press Install to your workspace.": {
+		"de": "Öffne „OAuth & Permissions“ und drück auf „Install to your workspace“.",
+		"fr": "Ouvrez OAuth & Permissions et appuyez sur « Install to » suivi du nom de votre espace de travail.",
+		"es": "Abre OAuth & Permissions y pulsa Install to your workspace.",
+		"it": "Apri OAuth & Permissions e premi Install per la tua area di lavoro."
+	},
+	"Open Overview and copy the Application (client) ID and the Directory (tenant) ID here.": {
+		"de": "Öffne die „Übersicht“ und kopier die Anwendungs-ID (Client) und die Verzeichnis-ID (Mandant) hierher.",
+		"fr": "Ouvrez Vue d’ensemble et copiez ici l’ID d’application (client) et l’ID de l’annuaire (locataire).",
+		"es": "Abre Información general y copia aquí el Id. de aplicación (cliente) y el Id. de directorio (inquilino).",
+		"it": "Apri Panoramica e copia qui l’ID applicazione (client) e l’ID directory (tenant)."
+	},
+	"Open Overview and copy the Application (client) ID here.": {
+		"de": "Öffne die „Übersicht“ und kopier die Anwendungs-ID (Client) hierher.",
+		"fr": "Ouvrez Vue d’ensemble et copiez ici l’ID d’application (client).",
+		"es": "Abre Información general y copia aquí el Id. de aplicación (cliente).",
+		"it": "Apri Panoramica e copia qui l’ID applicazione (client)."
+	},
+	"Open Slack": {
+		"de": "Slack öffnen",
+		"fr": "Ouvrir Slack",
+		"es": "Abrir Slack",
+		"it": "Apri Slack"
+	},
+	"Open Slack, choose your workspace and press Create. The rights are filled in.": {
+		"de": "Öffne Slack, wähl deinen Workspace und drück auf „Create“. Die Rechte sind schon ausgefüllt.",
+		"fr": "Ouvrez Slack, choisissez votre espace de travail et appuyez sur Create. Les autorisations sont déjà remplies.",
+		"es": "Abre Slack, elige tu espacio de trabajo y pulsa Create. Los permisos ya están rellenados.",
+		"it": "Apri Slack, scegli la tua area di lavoro e premi Create. I permessi sono già compilati."
+	},
+	"Open in Google Calendar": {
+		"de": "In Google Kalender öffnen",
+		"fr": "Ouvrir dans Google Agenda",
+		"es": "Abrir en Google Calendar",
+		"it": "Apri in Google Calendar"
+	},
+	"Open in Outlook": {
+		"de": "In Outlook öffnen",
+		"fr": "Ouvrir dans Outlook",
+		"es": "Abrir en Outlook",
+		"it": "Apri in Outlook"
+	},
+	"Open it here": {
+		"de": "Öffne sie hier",
+		"fr": "Ouvrez-la ici",
+		"es": "Ábrela aquí",
+		"it": "Aprila qui"
+	},
+	"Open the file you downloaded to add it.": {
+		"de": "Öffne die heruntergeladene Datei, um ihn hinzuzufügen.",
+		"fr": "Ouvrez le fichier téléchargé pour l’ajouter.",
+		"es": "Abre el archivo que has descargado para añadirlo.",
+		"it": "Apri il file che hai scaricato per aggiungerlo."
+	},
+	"Open {provider}": {
+		"de": "{provider} öffnen",
+		"fr": "Ouvrir {provider}",
+		"es": "Abrir {provider}",
+		"it": "Apri {provider}"
+	},
+	"Opened a file": {
+		"de": "Eine Datei geöffnet",
+		"fr": "A ouvert un fichier",
+		"es": "Ha abierto un archivo",
+		"it": "Ha aperto un file"
+	},
+	"Opened what came with a mail": {
+		"de": "Geöffnet, was mit einer Mail kam",
+		"fr": "A ouvert ce qui accompagnait un mail",
+		"es": "Ha abierto los adjuntos de un correo",
+		"it": "Ha aperto gli allegati di una mail"
+	},
+	"Opening a file": {
+		"de": "Öffnet eine Datei",
+		"fr": "Ouvre un fichier",
+		"es": "Abriendo un archivo",
+		"it": "Sta aprendo un file"
+	},
+	"Opening what came with a mail": {
+		"de": "Öffnet, was mit einer Mail kam",
+		"fr": "Ouvre ce qui accompagnait un mail",
+		"es": "Abriendo los adjuntos de un correo",
+		"it": "Sta aprendo gli allegati di una mail"
+	},
+	"Opening your calendar": {
+		"de": "Dein Kalender wird geöffnet",
+		"fr": "Ouverture de votre agenda",
+		"es": "Abriendo tu calendario",
+		"it": "Apertura del tuo calendario"
+	},
+	"Outgoing server (SMTP)": {
+		"de": "Server für ausgehende Mails (SMTP)",
+		"fr": "Serveur sortant (SMTP)",
+		"es": "Servidor de salida (SMTP)",
+		"it": "Server in uscita (SMTP)"
+	},
+	"Outgoing {host}, port {port}": {
+		"de": "Ausgang {host}, Port {port}",
+		"fr": "Envoi : {host}, port {port}",
+		"es": "Salida: {host}, puerto {port}",
+		"it": "In uscita {host}, porta {port}"
+	},
+	"Outlook's page doesn't take over how it repeats. Set that there.": {
+		"de": "Outlook übernimmt nicht, wie er sich wiederholt. Stell das dort ein.",
+		"fr": "La page d’Outlook ne reprend pas la répétition. Réglez-la là-bas.",
+		"es": "La página de Outlook no recoge cómo se repite. Indícalo allí.",
+		"it": "La pagina di Outlook non riprende la ripetizione. Impostala lì."
+	},
+	"Outlook, OneDrive, SharePoint, Teams": {
+		"de": "Outlook, OneDrive, SharePoint, Teams",
+		"fr": "Outlook, OneDrive, SharePoint, Teams",
+		"es": "Outlook, OneDrive, SharePoint, Teams",
+		"it": "Outlook, OneDrive, SharePoint, Teams"
+	},
+	"Place": {
+		"de": "Ort",
+		"fr": "Lieu",
+		"es": "Lugar",
+		"it": "Luogo"
+	},
+	"Port": {
+		"de": "Port",
+		"fr": "Port",
+		"es": "Puerto",
+		"it": "Porta"
+	},
+	"Press Save in Google Calendar to add it.": {
+		"de": "Drück in Google Kalender auf „Speichern“, um ihn hinzuzufügen.",
+		"fr": "Appuyez sur Enregistrer dans Google Agenda pour l’ajouter.",
+		"es": "Pulsa Guardar en Google Calendar para añadirlo.",
+		"it": "Premi Salva in Google Calendar per aggiungerlo."
+	},
+	"Press Save in Outlook to add it.": {
+		"de": "Drück in Outlook auf „Speichern“, um ihn hinzuzufügen.",
+		"fr": "Appuyez sur Enregistrer dans Outlook pour l’ajouter.",
+		"es": "Pulsa Guardar en Outlook para añadirlo.",
+		"it": "Premi Salva in Outlook per aggiungerlo."
+	},
+	"Private link": {
+		"de": "Privater Link",
+		"fr": "Lien privé",
+		"es": "Enlace privado",
+		"it": "Link privato"
+	},
+	"Puts a copy of a file into the room's Files.": {
+		"de": "Legt eine Kopie einer Datei in die Dateien des Raums.",
+		"fr": "Met une copie d’un fichier dans les Fichiers du salon.",
+		"es": "Pone una copia de un archivo en los Archivos de la sala.",
+		"it": "Mette una copia di un file nei File della stanza."
+	},
+	"Puts a mail into your Drafts, after your yes. It sends nothing.": {
+		"de": "Legt eine Mail in deine Entwürfe, nach deinem Ja. Es wird nichts gesendet.",
+		"fr": "Met un mail dans vos Brouillons, après votre accord. Rien n’est envoyé.",
+		"es": "Pone un correo en tus Borradores, tras tu aprobación. No envía nada.",
+		"it": "Mette una mail nelle tue Bozze, dopo il tuo sì. Non invia nulla."
+	},
+	"Puts files of the room into your OneDrive, after your yes.": {
+		"de": "Legt Dateien des Raums in dein OneDrive, nach deinem Ja.",
+		"fr": "Met des fichiers du salon dans votre OneDrive, après votre accord.",
+		"es": "Pone archivos de la sala en tu OneDrive, tras tu aprobación.",
+		"it": "Mette file della stanza nel tuo OneDrive, dopo il tuo sì."
+	},
+	"Puts what came with a mail into the room's Files.": {
+		"de": "Legt, was mit einer Mail kam, in die Dateien des Raums.",
+		"fr": "Met ce qui accompagnait un mail dans les Fichiers du salon.",
+		"es": "Pone los adjuntos de un correo en los Archivos de la sala.",
+		"it": "Mette gli allegati di una mail nei File della stanza."
+	},
+	"Read a Teams channel": {
+		"de": "Einen Teams-Kanal gelesen",
+		"fr": "A lu un canal Teams",
+		"es": "Ha leído un canal de Teams",
+		"it": "Ha letto un canale di Teams"
+	},
+	"Read a Teams chat": {
+		"de": "Einen Teams-Chat gelesen",
+		"fr": "A lu un chat Teams",
+		"es": "Ha leído un chat de Teams",
+		"it": "Ha letto una chat di Teams"
+	},
+	"Read a mail": {
+		"de": "Eine Mail gelesen",
+		"fr": "A lu un mail",
+		"es": "Ha leído un correo",
+		"it": "Ha letto una mail"
+	},
+	"Read a mail conversation": {
+		"de": "Eine Mail-Unterhaltung gelesen",
+		"fr": "A lu un échange de mails",
+		"es": "Ha leído una conversación de correo",
+		"it": "Ha letto una conversazione di posta"
+	},
+	"Read, and act when I say yes": {
+		"de": "Lesen, und handeln, wenn ich Ja sage",
+		"fr": "Lire, et agir quand je dis oui",
+		"es": "Leer, y actuar cuando digo que sí",
+		"it": "Leggere, e agire quando dico di sì"
+	},
+	"Reading a Teams channel": {
+		"de": "Liest einen Teams-Kanal",
+		"fr": "Lit un canal Teams",
+		"es": "Leyendo un canal de Teams",
+		"it": "Sta leggendo un canale di Teams"
+	},
+	"Reading a Teams chat": {
+		"de": "Liest einen Teams-Chat",
+		"fr": "Lit un chat Teams",
+		"es": "Leyendo un chat de Teams",
+		"it": "Sta leggendo una chat di Teams"
+	},
+	"Reading a mail": {
+		"de": "Liest eine Mail",
+		"fr": "Lit un mail",
+		"es": "Leyendo un correo",
+		"it": "Sta leggendo una mail"
+	},
+	"Reading a mail conversation": {
+		"de": "Liest eine Mail-Unterhaltung",
+		"fr": "Lit un échange de mails",
+		"es": "Leyendo una conversación de correo",
+		"it": "Sta leggendo una conversazione di posta"
+	},
+	"Reading one now": {
+		"de": "Liest gerade eine",
+		"fr": "En lit un maintenant",
+		"es": "Leyendo uno ahora",
+		"it": "Ne sta leggendo una"
+	},
+	"Reads a whole conversation, with your answers.": {
+		"de": "Liest eine ganze Unterhaltung, mit deinen Antworten.",
+		"fr": "Lit un échange entier, avec vos réponses.",
+		"es": "Lee una conversación entera, con tus respuestas.",
+		"it": "Legge un’intera conversazione, con le tue risposte."
+	},
+	"Reads one mail. It stays unread for you.": {
+		"de": "Liest eine Mail. Für dich bleibt sie ungelesen.",
+		"fr": "Lit un mail. Il reste non lu pour vous.",
+		"es": "Lee un correo. Para ti sigue sin leer.",
+		"it": "Legge una mail. Per te resta da leggere."
+	},
+	"Reads one next": {
+		"de": "Liest als Nächstes eine",
+		"fr": "En lit un juste après",
+		"es": "Lee uno a continuación",
+		"it": "Tra poco ne legge una"
+	},
+	"Reads the newest conversations of a channel.": {
+		"de": "Liest die neuesten Unterhaltungen eines Kanals.",
+		"fr": "Lit les conversations les plus récentes d’un canal.",
+		"es": "Lee las conversaciones más recientes de un canal.",
+		"it": "Legge le conversazioni più recenti di un canale."
+	},
+	"Reads the newest messages of a chat.": {
+		"de": "Liest die neuesten Nachrichten eines Chats.",
+		"fr": "Lit les messages les plus récents d’un chat.",
+		"es": "Lee los mensajes más recientes de un chat.",
+		"it": "Legge i messaggi più recenti di una chat."
+	},
+	"Removing": {
+		"de": "Entfernt gerade:",
+		"fr": "Retire",
+		"es": "Quitando",
+		"it": "Sta rimuovendo"
+	},
+	"Rooms also add and change events and invite people. You see each one first, every time, and who hears of it.": {
+		"de": "Räume fügen auch Termine hinzu, ändern sie und laden Leute ein. Du siehst alles zuerst, jedes Mal, und wer davon erfährt.",
+		"fr": "Les salons ajoutent et modifient aussi des événements et invitent des personnes. Vous voyez chaque action d’abord, à chaque fois, et qui en est informé.",
+		"es": "Las salas también añaden y cambian eventos e invitan a gente. Tú ves antes cada cosa, siempre, y quién se entera.",
+		"it": "Le stanze possono anche aggiungere e modificare eventi e invitare persone. Vedi prima ogni cosa, ogni volta, e chi ne viene informato."
+	},
+	"Rooms also make files. You see each one first, every time.": {
+		"de": "Räume erstellen auch Dateien. Du siehst alles zuerst, jedes Mal.",
+		"fr": "Les salons créent aussi des fichiers. Vous voyez chaque action d’abord, à chaque fois.",
+		"es": "Las salas también crean archivos. Tú ves antes cada uno, siempre.",
+		"it": "Le stanze possono anche creare file. Vedi prima ogni cosa, ogni volta."
+	},
+	"Rooms also write mails and messages, change events and tidy files. You see each one first, every time.": {
+		"de": "Räume schreiben auch Mails und Nachrichten, ändern Termine und räumen Dateien auf. Du siehst alles zuerst, jedes Mal.",
+		"fr": "Les salons écrivent aussi des mails et des messages, modifient des événements et rangent des fichiers. Vous voyez chaque action d’abord, à chaque fois.",
+		"es": "Las salas también escriben correos y mensajes, cambian eventos y ordenan archivos. Tú ves antes cada cosa, siempre.",
+		"it": "Le stanze possono anche scrivere mail e messaggi, modificare eventi e mettere in ordine i file. Vedi prima ogni cosa, ogni volta."
+	},
+	"Rooms also write mails, change events and make files. You see each one first, every time. For some, Google then asks you once more.": {
+		"de": "Räume schreiben auch Mails, ändern Termine und erstellen Dateien. Du siehst alles zuerst, jedes Mal. Bei manchem fragt dich Google danach noch einmal.",
+		"fr": "Les salons écrivent aussi des mails, modifient des événements et créent des fichiers. Vous voyez chaque action d’abord, à chaque fois. Pour certaines, Google vous demande ensuite une nouvelle fois.",
+		"es": "Las salas también escriben correos, cambian eventos y crean archivos. Tú ves antes cada cosa, siempre. En algunos casos, Google te pregunta después una vez más.",
+		"it": "Le stanze possono anche scrivere mail, modificare eventi e creare file. Vedi prima ogni cosa, ogni volta. Per alcune, poi, Google te lo chiede un’altra volta."
+	},
+	"Rooms also write, send and tidy up. You see each one first, every time, and nothing goes while you're away: it waits for your yes.": {
+		"de": "Räume schreiben, senden und räumen auch auf. Du siehst alles zuerst, jedes Mal, und nichts geht raus, während du weg bist: Es wartet auf dein Ja.",
+		"fr": "Les salons écrivent, envoient et rangent aussi. Vous voyez chaque action d’abord, à chaque fois, et rien ne part en votre absence : cela attend votre accord.",
+		"es": "Las salas también escriben, envían y ordenan. Tú ves antes cada cosa, siempre, y nada sale mientras no estás: espera tu aprobación.",
+		"it": "Le stanze possono anche scrivere, inviare e fare ordine. Vedi prima ogni cosa, ogni volta, e nulla parte mentre non ci sei: aspetta il tuo sì."
+	},
+	"Rooms can change events too. Gmail and Drive come with it.": {
+		"de": "Räume können auch Termine ändern. Gmail und Drive sind dabei.",
+		"fr": "Les salons peuvent aussi modifier les événements. Gmail et Drive sont compris.",
+		"es": "Las salas también pueden cambiar eventos. Gmail y Drive vienen incluidos.",
+		"it": "Le stanze possono anche modificare eventi. Sono compresi Gmail e Drive."
+	},
+	"Rooms can read": {
+		"de": "Räume können lesen",
+		"fr": "Les salons peuvent lire",
+		"es": "Las salas pueden leer",
+		"it": "Le stanze possono leggere"
+	},
+	"Rooms find and read files. They can't change anything.": {
+		"de": "Räume finden und lesen Dateien. Sie können nichts ändern.",
+		"fr": "Les salons trouvent et lisent les fichiers. Ils ne peuvent rien modifier.",
+		"es": "Las salas buscan y leen archivos. No pueden cambiar nada.",
+		"it": "Le stanze trovano e leggono i file. Non possono modificare nulla."
+	},
+	"Rooms find and read mail. They can't send or change anything.": {
+		"de": "Räume finden und lesen Mails. Sie können nichts senden oder ändern.",
+		"fr": "Les salons trouvent et lisent les mails. Ils ne peuvent rien envoyer ni modifier.",
+		"es": "Las salas buscan y leen correo. No pueden enviar ni cambiar nada.",
+		"it": "Le stanze trovano e leggono le mail. Non possono inviare né modificare nulla."
+	},
+	"Rooms find and read. They can't change anything.": {
+		"de": "Räume finden und lesen. Sie können nichts ändern.",
+		"fr": "Les salons trouvent et lisent. Ils ne peuvent rien modifier.",
+		"es": "Las salas buscan y leen. No pueden cambiar nada.",
+		"it": "Le stanze trovano e leggono. Non possono modificare nulla."
+	},
+	"Rooms may": {
+		"de": "Räume dürfen",
+		"fr": "Les salons peuvent",
+		"es": "Las salas pueden",
+		"it": "Le stanze possono"
+	},
+	"Rooms may use": {
+		"de": "Räume dürfen nutzen",
+		"fr": "Les salons peuvent utiliser",
+		"es": "Las salas pueden usar",
+		"it": "Le stanze possono usare"
+	},
+	"Rooms see your events. They can't change anything.": {
+		"de": "Räume sehen deine Termine. Sie können nichts ändern.",
+		"fr": "Les salons voient vos événements. Ils ne peuvent rien modifier.",
+		"es": "Las salas ven tus eventos. No pueden cambiar nada.",
+		"it": "Le stanze vedono i tuoi eventi. Non possono modificare nulla."
+	},
+	"Said maybe to": {
+		"de": "Mit Vielleicht geantwortet:",
+		"fr": "A dit peut-être à",
+		"es": "Ha dicho que quizá a",
+		"it": "Ha detto forse a"
+	},
+	"Said yes to": {
+		"de": "Zugesagt:",
+		"fr": "A dit oui à",
+		"es": "Ha dicho que sí a",
+		"it": "Ha detto sì a"
+	},
+	"Saved a draft for": {
+		"de": "Entwurf gespeichert für",
+		"fr": "A enregistré un brouillon pour",
+		"es": "Ha guardado un borrador para",
+		"it": "Ha salvato una bozza per"
+	},
+	"Saving a draft for": {
+		"de": "Speichert einen Entwurf für",
+		"fr": "Enregistre un brouillon pour",
+		"es": "Guardando un borrador para",
+		"it": "Sta salvando una bozza per"
+	},
+	"Saying maybe to": {
+		"de": "Antwortet mit Vielleicht:",
+		"fr": "Dit peut-être à",
+		"es": "Diciendo que quizá a",
+		"it": "Sta dicendo forse a"
+	},
+	"Saying yes to": {
+		"de": "Sagt zu:",
+		"fr": "Dit oui à",
+		"es": "Diciendo que sí a",
+		"it": "Sta dicendo sì a"
+	},
+	"Scheduled tasks there go on without it: {named} and {tasks} more.": {
+		"de": "Geplante Aufgaben dort laufen ohne das weiter: {named} und {tasks} weitere.",
+		"fr": "Les tâches planifiées qui s’y trouvent continuent sans lui : {named} et {tasks} de plus.",
+		"es": "Las tareas programadas de allí siguen sin él: {named} y {tasks} más.",
+		"it": "Lì le attività pianificate vanno avanti senza: {named} e altre {tasks}."
+	},
+	"Scheduled tasks there go on without it: {named}.": {
+		"de": "Geplante Aufgaben dort laufen ohne das weiter: {named}.",
+		"fr": "Les tâches planifiées qui s’y trouvent continuent sans lui : {named}.",
+		"es": "Las tareas programadas de allí siguen sin él: {named}.",
+		"it": "Lì le attività pianificate vanno avanti senza: {named}."
+	},
+	"Searched your calendar for": {
+		"de": "Deinen Kalender durchsucht nach",
+		"fr": "A cherché dans votre agenda",
+		"es": "Ha buscado en tu calendario",
+		"it": "Ha cercato nel tuo calendario"
+	},
+	"Searched your files for": {
+		"de": "Deine Dateien durchsucht nach",
+		"fr": "A cherché dans vos fichiers",
+		"es": "Ha buscado en tus archivos",
+		"it": "Ha cercato nei tuoi file"
+	},
+	"Searched your mail for": {
+		"de": "Deine Mails durchsucht nach",
+		"fr": "A cherché dans vos mails",
+		"es": "Ha buscado en tu correo",
+		"it": "Ha cercato nella tua posta"
+	},
+	"Searching your calendar for": {
+		"de": "Durchsucht deinen Kalender nach",
+		"fr": "Cherche dans votre agenda",
+		"es": "Buscando en tu calendario",
+		"it": "Sta cercando nel tuo calendario"
+	},
+	"Searching your files for": {
+		"de": "Durchsucht deine Dateien nach",
+		"fr": "Cherche dans vos fichiers",
+		"es": "Buscando en tus archivos",
+		"it": "Sta cercando nei tuoi file"
+	},
+	"Searching your mail for": {
+		"de": "Durchsucht deine Mails nach",
+		"fr": "Cherche dans vos mails",
+		"es": "Buscando en tu correo",
+		"it": "Sta cercando nella tua posta"
+	},
+	"Secret address": {
+		"de": "Privatadresse",
+		"fr": "Adresse secrète",
+		"es": "Dirección secreta",
+		"it": "Indirizzo segreto"
+	},
+	"Send this to your IT, and sign in again once they agreed.": {
+		"de": "Schick das hier deiner IT und melde dich nochmal an, sobald sie zugestimmt hat.",
+		"fr": "Envoyez ceci à votre service informatique, et reconnectez-vous une fois l’accord donné.",
+		"es": "Envía esto a tu departamento de informática, y vuelve a iniciar sesión cuando haya aceptado.",
+		"it": "Invia questo al tuo reparto IT, e accedi di nuovo quando ha dato il consenso."
+	},
+	"Sending a mail to": {
+		"de": "Sendet eine Mail an",
+		"fr": "Envoie un mail à",
+		"es": "Enviando un correo a",
+		"it": "Sta inviando una mail a"
+	},
+	"Sending a message, and anything else that changes Slack": {
+		"de": "Eine Nachricht senden und alles andere, was Slack ändert",
+		"fr": "Envoyer un message, et toute autre action qui modifie quelque chose dans Slack",
+		"es": "Enviar un mensaje y cualquier otra cosa que cambie Slack",
+		"it": "Inviare un messaggio e qualsiasi altra cosa che modifichi Slack"
+	},
+	"Sending, inviting, sharing, and anything else that changes something at Google": {
+		"de": "Senden, einladen, teilen und alles andere, was bei Google etwas ändert",
+		"fr": "Envoyer, inviter, partager, et toute autre action qui modifie quelque chose chez Google",
+		"es": "Enviar, invitar, compartir y cualquier otra cosa que cambie algo en Google",
+		"it": "Inviare, invitare, condividere e qualsiasi altra cosa che modifichi qualcosa su Google"
+	},
+	"Sending, inviting, sharing, and anything else that changes something at Microsoft": {
+		"de": "Senden, einladen, teilen und alles andere, was bei Microsoft etwas ändert",
+		"fr": "Envoyer, inviter, partager, et toute autre action qui modifie quelque chose chez Microsoft",
+		"es": "Enviar, invitar, compartir y cualquier otra cosa que cambie algo en Microsoft",
+		"it": "Inviare, invitare, condividere e qualsiasi altra cosa che modifichi qualcosa su Microsoft"
+	},
+	"Sending, saving a draft, moving or marking a mail": {
+		"de": "Eine Mail senden, verschieben oder markieren, einen Entwurf speichern",
+		"fr": "Envoyer, enregistrer un brouillon, déplacer ou marquer un mail",
+		"es": "Enviar, guardar un borrador, mover o marcar un correo",
+		"it": "Inviare, salvare una bozza, spostare o contrassegnare una mail"
+	},
+	"Sends a mail from your address, after your yes.": {
+		"de": "Sendet eine Mail von deiner Adresse, nach deinem Ja.",
+		"fr": "Envoie un mail depuis votre adresse, après votre accord.",
+		"es": "Envía un correo desde tu dirección, tras tu aprobación.",
+		"it": "Invia una mail dal tuo indirizzo, dopo il tuo sì."
+	},
+	"Sent a mail to": {
+		"de": "Mail gesendet an",
+		"fr": "A envoyé un mail à",
+		"es": "Ha enviado un correo a",
+		"it": "Ha inviato una mail a"
+	},
+	"Servers": {
+		"de": "Server",
+		"fr": "Serveurs",
+		"es": "Servidores",
+		"it": "Server"
+	},
+	"SharePoint, only to read": {
+		"de": "SharePoint, nur zum Lesen",
+		"fr": "SharePoint, en lecture seule",
+		"es": "SharePoint, solo para leer",
+		"it": "SharePoint, solo lettura"
+	},
+	"Show all {did}": {
+		"de": "Alle {did} zeigen",
+		"fr": "Tout afficher ({did})",
+		"es": "Mostrar todo ({did})",
+		"it": "Mostra tutti ({did})"
+	},
+	"Shows what is in a folder.": {
+		"de": "Zeigt, was in einem Ordner ist.",
+		"fr": "Montre ce que contient un dossier.",
+		"es": "Muestra lo que hay en una carpeta.",
+		"it": "Mostra cosa c’è in una cartella."
+	},
+	"Shows what is in your calendar on the days asked for.": {
+		"de": "Zeigt, was an den gewünschten Tagen in deinem Kalender steht.",
+		"fr": "Montre ce que contient votre agenda aux jours demandés.",
+		"es": "Muestra lo que hay en tu calendario los días que se piden.",
+		"it": "Mostra cosa c’è nel tuo calendario nei giorni richiesti."
+	},
+	"Shows whom you invited by mail, and what they answered.": {
+		"de": "Zeigt, wen du per Mail eingeladen hast und was geantwortet wurde.",
+		"fr": "Montre qui vous avez invité par mail, et ce que ces personnes ont répondu.",
+		"es": "Muestra a quién invitaste por correo y qué respondió.",
+		"it": "Mostra chi hai invitato per mail, e cosa ha risposto."
+	},
+	"Sign in with Google": {
+		"de": "Mit Google anmelden",
+		"fr": "Se connecter avec Google",
+		"es": "Iniciar sesión con Google",
+		"it": "Accedi con Google"
+	},
+	"Sign in with Microsoft": {
+		"de": "Mit Microsoft anmelden",
+		"fr": "Se connecter avec Microsoft",
+		"es": "Iniciar sesión con Microsoft",
+		"it": "Accedi con Microsoft"
+	},
+	"Sign in with {name}": {
+		"de": "Mit {name} anmelden",
+		"fr": "Se connecter avec {name}",
+		"es": "Iniciar sesión con {name}",
+		"it": "Accedi con {name}"
+	},
+	"Signing in": {
+		"de": "Anmeldung läuft",
+		"fr": "Connexion en cours",
+		"es": "Iniciando sesión",
+		"it": "Accesso in corso"
+	},
+	"Signing in to Slack": {
+		"de": "Anmeldung bei Slack läuft",
+		"fr": "Connexion à Slack",
+		"es": "Iniciando sesión en Slack",
+		"it": "Accesso a Slack"
+	},
+	"Signing in to your calendar": {
+		"de": "Anmeldung bei deinem Kalender läuft",
+		"fr": "Connexion à votre agenda",
+		"es": "Iniciando sesión en tu calendario",
+		"it": "Accesso in corso al tuo calendario"
+	},
+	"Signing in to your mail server": {
+		"de": "Anmeldung bei deinem Mailserver läuft",
+		"fr": "Connexion à votre serveur de mail",
+		"es": "Iniciando sesión en tu servidor de correo",
+		"it": "Accesso in corso al tuo server di posta"
+	},
+	"Signing in to {provider}": {
+		"de": "Anmeldung bei {provider} läuft",
+		"fr": "Connexion à {provider}",
+		"es": "Iniciando sesión en {provider}",
+		"it": "Accesso in corso a {provider}"
+	},
+	"Signing in to {service}": {
+		"de": "Anmeldung bei {service} läuft",
+		"fr": "Connexion à {service}",
+		"es": "Iniciando sesión en {service}",
+		"it": "Accesso in corso a {service}"
+	},
+	"Slack only lets in an app of your own workspace, so you make one. It takes about three minutes, and your workspace may ask an admin to agree.": {
+		"de": "Slack lässt nur eine App deines eigenen Workspace herein, also legst du eine an. Das dauert etwa drei Minuten, und vielleicht muss in deinem Workspace ein Admin zustimmen.",
+		"fr": "Slack n’accepte qu’une app propre à votre espace de travail, vous en créez donc une. Il faut environ trois minutes, et votre espace de travail peut demander l’accord d’un admin.",
+		"es": "Slack solo deja entrar a una app de tu propio espacio de trabajo, así que creas una. Se tarda unos tres minutos, y puede que tu espacio de trabajo pida la aprobación de un administrador.",
+		"it": "Slack lascia entrare solo un’app della tua area di lavoro, quindi ne crei una. Servono circa tre minuti, e la tua area di lavoro potrebbe chiedere il consenso di un amministratore."
+	},
+	"Something in these details can't be right. Check them and try again.": {
+		"de": "Etwas an diesen Angaben kann nicht stimmen. Prüf sie und versuch es nochmal.",
+		"fr": "Quelque chose est faux dans ces informations. Vérifiez-les et réessayez.",
+		"es": "Algo en estos datos no puede ser correcto. Compruébalos e inténtalo de nuevo.",
+		"it": "Qualcosa in questi dati non può essere giusto. Controllali e riprova."
+	},
+	"Starts": {
+		"de": "Beginnt",
+		"fr": "Début",
+		"es": "Empieza",
+		"it": "Inizio"
+	},
+	"Starts with xoxp-. Kept in a file on this computer only your account can read. The AI never sees this token.": {
+		"de": "Beginnt mit xoxp-. Liegt in einer Datei auf diesem Computer, die nur dein Benutzerkonto lesen kann. Die KI sieht dieses Token nie.",
+		"fr": "Commence par xoxp-. Gardé dans un fichier de cet ordinateur que seul votre compte peut lire. L’IA ne voit jamais ce jeton.",
+		"es": "Empieza por xoxp-. Se guarda en un archivo de este ordenador que solo tu cuenta puede leer. La IA nunca ve este token.",
+		"it": "Inizia con xoxp-. Conservato in un file su questo computer che solo il tuo account può leggere. L’IA non vede mai questo token."
+	},
+	"Stays on this computer. The AI never sees this password.": {
+		"de": "Bleibt auf diesem Computer. Die KI sieht dieses Passwort nie.",
+		"fr": "Reste sur cet ordinateur. L’IA ne voit jamais ce mot de passe.",
+		"es": "Se queda en este ordenador. La IA nunca ve esta contraseña.",
+		"it": "Resta su questo computer. L’IA non vede mai questa password."
+	},
+	"Stays on this computer. The AI never sees this secret.": {
+		"de": "Bleibt auf diesem Computer. Die KI sieht dieses Secret nie.",
+		"fr": "Reste sur cet ordinateur. L’IA ne voit jamais ce code secret.",
+		"es": "Se queda en este ordenador. La IA nunca ve este secreto.",
+		"it": "Resta su questo computer. L’IA non vede mai questo segreto."
+	},
+	"Subject": {
+		"de": "Betreff",
+		"fr": "Objet",
+		"es": "Asunto",
+		"it": "Oggetto"
+	},
+	"TLS": {
+		"de": "TLS",
+		"fr": "TLS",
+		"es": "TLS",
+		"it": "TLS"
+	},
+	"Takes out an event, after your yes. Its guests are told.": {
+		"de": "Entfernt einen Termin, nach deinem Ja. Die Gäste erfahren es.",
+		"fr": "Retire un événement, après votre accord. Ses invités sont prévenus.",
+		"es": "Quita un evento, tras tu aprobación. Se avisa a sus invitados.",
+		"it": "Rimuove un evento, dopo il tuo sì. I suoi invitati vengono informati."
+	},
+	"Taking a label off": {
+		"de": "Nimmt ein Label weg:",
+		"fr": "Retire un libellé de",
+		"es": "Quitando una etiqueta de",
+		"it": "Sta togliendo un’etichetta a"
+	},
+	"Task when a mail comes: {name}": {
+		"de": "Aufgabe, wenn eine Mail kommt: {name}",
+		"fr": "Tâche à l’arrivée d’un mail : {name}",
+		"es": "Tarea cuando llegue un correo: {name}",
+		"it": "Attività quando arriva una mail: {name}"
+	},
+	"Tells the guests of a change by mail, after your yes.": {
+		"de": "Informiert die Gäste per Mail über eine Änderung, nach deinem Ja.",
+		"fr": "Informe les invités d’un changement par mail, après votre accord.",
+		"es": "Avisa por correo a los invitados de un cambio, tras tu aprobación.",
+		"it": "Informa per mail gli invitati di una modifica, dopo il tuo sì."
+	},
+	"Thank you": {
+		"de": "Vielen Dank",
+		"fr": "Merci",
+		"es": "Gracias",
+		"it": "Grazie"
+	},
+	"The calendar": {
+		"de": "Der Kalender",
+		"fr": "L’agenda",
+		"es": "El calendario",
+		"it": "Il calendario"
+	},
+	"The calendar server": {
+		"de": "Der Kalenderserver",
+		"fr": "Le serveur d’agenda",
+		"es": "El servidor de calendario",
+		"it": "Il server del calendario"
+	},
+	"The company's IT almost always has to agree once. While you sign in, you get a message to send them.": {
+		"de": "Fast immer muss die IT der Firma einmal zustimmen. Während du dich anmeldest, bekommst du eine Nachricht, die du ihr schicken kannst.",
+		"fr": "L’informatique de l’entreprise doit presque toujours donner son accord une fois. Pendant la connexion, vous recevez un message à lui envoyer.",
+		"es": "El departamento de informática de la empresa casi siempre tiene que aceptar una vez. Al iniciar sesión recibes un mensaje para enviárselo.",
+		"it": "Il reparto IT dell’azienda deve quasi sempre dare il consenso una volta. Durante l’accesso ricevi un messaggio da inviargli."
+	},
+	"The files in your Drive": {
+		"de": "Die Dateien in deinem Drive",
+		"fr": "Les fichiers de votre Drive",
+		"es": "Los archivos de tu Drive",
+		"it": "I file nel tuo Drive"
+	},
+	"The issues and projects you can see in Linear": {
+		"de": "Die Issues und Projekte, die du in Linear sehen kannst",
+		"fr": "Les tickets et projets que vous pouvez voir dans Linear",
+		"es": "Las incidencias y proyectos que puedes ver en Linear",
+		"it": "Le segnalazioni e i progetti che puoi vedere in Linear"
+	},
+	"The mail server": {
+		"de": "Der Mailserver",
+		"fr": "Le serveur de mail",
+		"es": "El servidor de correo",
+		"it": "Il server di posta"
+	},
+	"The pages and databases you can see in Notion": {
+		"de": "Die Seiten und Datenbanken, die du in Notion sehen kannst",
+		"fr": "Les pages et bases de données que vous pouvez voir dans Notion",
+		"es": "Las páginas y bases de datos que puedes ver en Notion",
+		"it": "Le pagine e i database che puoi vedere in Notion"
+	},
+	"The room can look there now. Ask it again:": {
+		"de": "Der Raum kann jetzt dort nachsehen. Frag ihn nochmal:",
+		"fr": "Le salon peut maintenant y regarder. Posez-lui à nouveau la question :",
+		"es": "La sala ya puede mirar ahí. Pregúntaselo de nuevo:",
+		"it": "Ora la stanza può guardare lì. Chiediglielo di nuovo:"
+	},
+	"The server couldn't prove who it is, so exxperts stopped there.": {
+		"de": "Der Server konnte nicht beweisen, wer er ist, deshalb hat exxperts dort aufgehört.",
+		"fr": "Le serveur n’a pas pu prouver son identité, exxperts s’est donc arrêté là.",
+		"es": "El servidor no ha podido demostrar quién es, así que exxperts se ha detenido ahí.",
+		"it": "Il server non ha potuto dimostrare la propria identità, quindi exxperts si è fermato lì."
+	},
+	"The service": {
+		"de": "Der Dienst",
+		"fr": "Le service",
+		"es": "El servicio",
+		"it": "Il servizio"
+	},
+	"The service didn't say whether this went through.": {
+		"de": "Der Dienst hat nicht gesagt, ob das durchging.",
+		"fr": "Le service n’a pas dit si cela a abouti.",
+		"es": "El servicio no ha dicho si esto se completó.",
+		"it": "Il servizio non ha detto se l’operazione è andata a buon fine."
+	},
+	"The sign-in didn't finish.": {
+		"de": "Die Anmeldung wurde nicht abgeschlossen.",
+		"fr": "La connexion n’est pas allée jusqu’au bout.",
+		"es": "El inicio de sesión no ha terminado.",
+		"it": "L’accesso non è stato completato."
+	},
+	"The sign-in stays on my computer. What a room reads goes to the AI service I use in exxperts. Changes such as sending a mail wait for my yes each time.": {
+		"de": "Die Anmeldung bleibt auf meinem Computer. Was ein Raum liest, geht an den KI-Dienst, den ich in exxperts nutze. Änderungen wie das Senden einer Mail warten jedes Mal auf mein Ja.",
+		"fr": "La connexion reste sur mon ordinateur. Ce qu’un salon lit est transmis au service d’IA que j’utilise dans exxperts. Les modifications, comme l’envoi d’un mail, attendent mon accord à chaque fois.",
+		"es": "El inicio de sesión se queda en mi ordenador. Lo que lee una sala va al servicio de IA que uso en exxperts. Los cambios, como enviar un correo, esperan cada vez mi aprobación.",
+		"it": "L’accesso resta sul mio computer. Ciò che una stanza legge va al servizio di IA che uso in exxperts. Le modifiche, come inviare una mail, aspettano ogni volta il mio sì."
+	},
+	"The {calendarName}": {
+		"de": "Der {calendarName}",
+		"fr": "{calendarName}",
+		"es": "El {calendarName}",
+		"it": "Il {calendarName}"
+	},
+	"Then a room can find what you need to answer, read a conversation and write the reply with you.": {
+		"de": "Dann kann ein Raum finden, was du beantworten musst, eine Unterhaltung lesen und die Antwort mit dir schreiben.",
+		"fr": "Un salon peut alors trouver ce à quoi vous devez répondre, lire un échange et écrire la réponse avec vous.",
+		"es": "Así una sala puede encontrar lo que tienes que responder, leer una conversación y escribir la respuesta contigo.",
+		"it": "Poi una stanza può trovare ciò a cui devi rispondere, leggere una conversazione e scrivere la risposta con te."
+	},
+	"Then a room can find what your pages say, write a new one and keep a database up to date with you.": {
+		"de": "Dann kann ein Raum finden, was auf deinen Seiten steht, eine neue schreiben und mit dir eine Datenbank aktuell halten.",
+		"fr": "Un salon peut alors trouver ce que disent vos pages, en écrire une nouvelle et tenir une base de données à jour avec vous.",
+		"es": "Así una sala puede encontrar lo que dicen tus páginas, escribir una nueva y mantener al día una base de datos contigo.",
+		"it": "Poi una stanza può trovare cosa dicono le tue pagine, scriverne una nuova e tenere aggiornato un database con te."
+	},
+	"Then a room can tell you what is assigned to you, write an issue and say where a project stands.": {
+		"de": "Dann kann dir ein Raum sagen, was dir zugewiesen ist, ein Issue schreiben und sagen, wo ein Projekt steht.",
+		"fr": "Un salon peut alors vous dire ce qui vous est attribué, écrire un ticket et dire où en est un projet.",
+		"es": "Así una sala puede decirte qué tienes asignado, escribir una incidencia y decir cómo va un proyecto.",
+		"it": "Poi una stanza può dirti cosa ti è stato assegnato, scrivere una segnalazione e dire a che punto è un progetto."
+	},
+	"Then a room knows what is on, finds free time and prepares you for the next meeting.": {
+		"de": "Dann weiß ein Raum, was ansteht, findet freie Zeit und bereitet dich auf den nächsten Termin vor.",
+		"fr": "Un salon sait alors ce qui est prévu, trouve du temps libre et vous prépare à la prochaine réunion.",
+		"es": "Así una sala sabe qué tienes, encuentra huecos libres y te prepara para la próxima reunión.",
+		"it": "Poi una stanza sa cosa c’è in programma, trova il tempo libero e ti prepara alla prossima riunione."
+	},
+	"There is no calendar at this address. Copy the whole link again.": {
+		"de": "Unter dieser Adresse gibt es keinen Kalender. Kopier den ganzen Link noch einmal.",
+		"fr": "Il n’y a pas d’agenda à cette adresse. Copiez à nouveau le lien entier.",
+		"es": "No hay ningún calendario en esta dirección. Copia de nuevo el enlace completo.",
+		"it": "A questo indirizzo non c’è nessun calendario. Copia di nuovo il link intero."
+	},
+	"There is no server by this name. Check the spelling.": {
+		"de": "Es gibt keinen Server mit diesem Namen. Prüf die Schreibweise.",
+		"fr": "Il n’y a pas de serveur de ce nom. Vérifiez l’orthographe.",
+		"es": "No hay ningún servidor con este nombre. Comprueba cómo está escrito.",
+		"it": "Non esiste un server con questo nome. Controlla come è scritto."
+	},
+	"This account couldn't be read. Close this window and try again.": {
+		"de": "Dieses Konto konnte nicht gelesen werden. Schließ dieses Fenster und versuch es nochmal.",
+		"fr": "Ce compte n’a pas pu être lu. Fermez cette fenêtre et réessayez.",
+		"es": "No se ha podido leer esta cuenta. Cierra esta ventana e inténtalo de nuevo.",
+		"it": "Questo account non si è potuto leggere. Chiudi questa finestra e riprova."
+	},
+	"This account is connected already. Connecting it again gives it the new password. Its rooms stay.": {
+		"de": "Dieses Konto ist schon verbunden. Wenn du es noch einmal verbindest, bekommt es das neue Passwort. Seine Räume bleiben.",
+		"fr": "Ce compte est déjà connecté. Le connecter à nouveau lui donne le nouveau mot de passe. Ses salons restent.",
+		"es": "Esta cuenta ya está conectada. Si la conectas de nuevo, recibe la contraseña nueva. Sus salas se quedan.",
+		"it": "Questo account è già collegato. Se lo colleghi di nuovo, riceve la nuova password. Le sue stanze restano."
+	},
+	"This can't start yet: new mail isn't looked for in an account from Google. It takes one connected under Mail, in Settings, under Connectors.": {
+		"de": "Das kann noch nicht starten: In einem Konto von Google wird nicht nach neuen Mails geschaut. Dafür braucht es ein Konto, das unter Mail verbunden ist, in den Einstellungen unter Konnektoren.",
+		"fr": "Cette tâche ne peut pas encore commencer : l’arrivée de nouveaux mails n’est pas surveillée dans un compte Google. Il faut un compte connecté sous Mail, dans Réglages, sous Connecteurs.",
+		"es": "Esto aún no puede empezar: en una cuenta de Google no se busca correo nuevo. Hace falta una conectada en Correo, en Ajustes, en Conectores.",
+		"it": "Questa attività non può ancora partire: le nuove mail non vengono cercate in un account di Google. Ne serve uno collegato come Posta, in Impostazioni, Connettori."
+	},
+	"This computer doesn't seem to be online. Check the internet connection, then try again.": {
+		"de": "Dieser Computer scheint nicht online zu sein. Prüf die Internetverbindung und versuch es dann nochmal.",
+		"fr": "Cet ordinateur ne semble pas être en ligne. Vérifiez la connexion internet, puis réessayez.",
+		"es": "Parece que este ordenador no tiene conexión. Comprueba la conexión a internet e inténtalo de nuevo.",
+		"it": "Questo computer non sembra essere online. Controlla la connessione a internet, poi riprova."
+	},
+	"This computer has no key store exxperts can use.": {
+		"de": "Dieser Computer hat keinen Schlüsselspeicher, den exxperts nutzen kann.",
+		"fr": "Cet ordinateur n’a pas de trousseau de clés qu’exxperts puisse utiliser.",
+		"es": "Este ordenador no tiene ningún almacén de claves que exxperts pueda usar.",
+		"it": "Questo computer non ha un portachiavi che exxperts possa usare."
+	},
+	"This is another question. The room has what you wrote about the one before.": {
+		"de": "Das ist eine andere Frage. Was du zur vorigen geschrieben hast, hat der Raum.",
+		"fr": "C’est une autre question. Le salon a ce que vous avez écrit au sujet de la précédente.",
+		"es": "Esta es otra pregunta. La sala tiene lo que escribiste sobre la anterior.",
+		"it": "Questa è un’altra domanda. La stanza ha ricevuto quello che hai scritto per la precedente."
+	},
+	"This is where {domain} says its mail is, and where your password will go. If you don't know the name, look for it on your provider's help page first.": {
+		"de": "Hier liegen laut {domain} die Mails, und hierher geht dein Passwort. Wenn du den Namen nicht kennst, such ihn zuerst auf der Hilfeseite deines Anbieters.",
+		"fr": "C’est là que {domain} dit héberger son mail, et là que votre mot de passe sera envoyé. Si vous ne connaissez pas ce nom, cherchez-le d’abord sur la page d’aide de votre fournisseur.",
+		"es": "Aquí es donde {domain} dice que está su correo, y adonde irá tu contraseña. Si no conoces el nombre, búscalo antes en la página de ayuda de tu proveedor.",
+		"it": "È qui che {domain} dice di avere la posta, ed è qui che andrà la tua password. Se non conosci il nome, cercalo prima nella pagina di aiuto del tuo fornitore."
+	},
+	"This link doesn't open a calendar. Copy the whole link again, as it is on the calendar's page now. For an account's server address, go back and choose Another calendar account.": {
+		"de": "Dieser Link öffnet keinen Kalender. Kopier den ganzen Link noch einmal, so wie er jetzt auf der Seite des Kalenders steht. Für die Serveradresse eines Kontos geh zurück und wähl „Ein weiteres Kalenderkonto“.",
+		"fr": "Ce lien n’ouvre pas d’agenda. Copiez à nouveau le lien entier, tel qu’il figure maintenant sur la page de l’agenda. Pour l’adresse du serveur d’un compte, revenez en arrière et choisissez Un autre compte d’agenda.",
+		"es": "Este enlace no abre ningún calendario. Copia de nuevo el enlace completo, tal como está ahora en la página del calendario. Para la dirección del servidor de una cuenta, vuelve atrás y elige Otra cuenta de calendario.",
+		"it": "Questo link non apre un calendario. Copia di nuovo il link intero, così com’è ora nella pagina del calendario. Per l’indirizzo server di un account, torna indietro e scegli Un altro account di calendario."
+	},
+	"This list is read from your rooms' chats. What was changed in a conversation you deleted isn't in it.": {
+		"de": "Diese Liste stammt aus den Chats deiner Räume. Was in einer Unterhaltung geändert wurde, die du gelöscht hast, steht hier nicht.",
+		"fr": "Cette liste provient des chats de vos salons. Ce qui a été modifié dans une conversation que vous avez supprimée n’y figure pas.",
+		"es": "Esta lista se lee de los chats de tus salas. Lo que se cambió en una conversación que eliminaste no aparece.",
+		"it": "Questo elenco viene letto dalle chat delle tue stanze. Ciò che è stato modificato in una conversazione che hai eliminato non c’è."
+	},
+	"This list is read from your rooms' chats. What was changed in a conversation you deleted isn't in it. A mail that was sent stays in your Sent folder.": {
+		"de": "Diese Liste stammt aus den Chats deiner Räume. Was in einer Unterhaltung geändert wurde, die du gelöscht hast, steht hier nicht. Eine gesendete Mail bleibt in deinem Ordner „Gesendet“.",
+		"fr": "Cette liste provient des chats de vos salons. Ce qui a été modifié dans une conversation que vous avez supprimée n’y figure pas. Un mail envoyé reste dans votre dossier des messages envoyés.",
+		"es": "Esta lista se lee de los chats de tus salas. Lo que se cambió en una conversación que eliminaste no aparece. Un correo que se envió sigue en tu carpeta Enviados.",
+		"it": "Questo elenco viene letto dalle chat delle tue stanze. Ciò che è stato modificato in una conversazione che hai eliminato non c’è. Una mail inviata resta nella tua cartella Inviati."
+	},
+	"This list is read from your rooms' chats. What was written in a conversation you deleted isn't in it, but stays in Slack.": {
+		"de": "Diese Liste stammt aus den Chats deiner Räume. Was in einer Unterhaltung geschrieben wurde, die du gelöscht hast, steht hier nicht, bleibt aber in Slack.",
+		"fr": "Cette liste provient des chats de vos salons. Ce qui a été écrit dans une conversation que vous avez supprimée n’y figure pas, mais reste dans Slack.",
+		"es": "Esta lista se lee de los chats de tus salas. Lo que se escribió en una conversación que eliminaste no aparece, pero sigue en Slack.",
+		"it": "Questo elenco viene letto dalle chat delle tue stanze. Ciò che è stato scritto in una conversazione che hai eliminato non c’è, ma resta in Slack."
+	},
+	"This list is read from your rooms' chats. What went out in a conversation you deleted isn't in it, but stays in your Sent folder.": {
+		"de": "Diese Liste stammt aus den Chats deiner Räume. Was in einer Unterhaltung rausging, die du gelöscht hast, steht hier nicht, bleibt aber in deinem Ordner „Gesendet“.",
+		"fr": "Cette liste provient des chats de vos salons. Ce qui est parti dans une conversation que vous avez supprimée n’y figure pas, mais reste dans votre dossier des messages envoyés.",
+		"es": "Esta lista se lee de los chats de tus salas. Lo que salió en una conversación que eliminaste no aparece, pero sigue en tu carpeta Enviados.",
+		"it": "Questo elenco viene letto dalle chat delle tue stanze. Ciò che è partito in una conversazione che hai eliminato non c’è, ma resta nella tua cartella Inviati."
+	},
+	"This page of Microsoft's shows what is asked for, and is where you can agree:": {
+		"de": "Diese Seite von Microsoft zeigt, worum gebeten wird, und dort lässt sich zustimmen:",
+		"fr": "Cette page de Microsoft montre ce qui est demandé, et c’est là que vous pouvez donner votre accord :",
+		"es": "Esta página de Microsoft muestra lo que se pide, y es donde se puede aceptar:",
+		"it": "Questa pagina di Microsoft mostra cosa viene richiesto, e lì si può dare il consenso:"
+	},
+	"This sign-in was ended by another one.": {
+		"de": "Diese Anmeldung wurde durch eine andere beendet.",
+		"fr": "Cette connexion a été interrompue par une autre.",
+		"es": "Otro inicio de sesión ha puesto fin a este.",
+		"it": "Questo accesso è stato chiuso da un altro."
+	},
+	"Tick every box on Google's page. No page opened?": {
+		"de": "Setz auf der Seite von Google jeden Haken. Keine Seite aufgegangen?",
+		"fr": "Cochez toutes les cases sur la page de Google. Aucune page ne s’est ouverte ?",
+		"es": "Marca todas las casillas en la página de Google. ¿No se ha abierto ninguna página?",
+		"it": "Spunta tutte le caselle nella pagina di Google. Non si è aperta nessuna pagina?"
+	},
+	"To use it again, connect it again.": {
+		"de": "Um es wieder zu nutzen, verbinde es neu.",
+		"fr": "Pour l’utiliser à nouveau, connectez-le à nouveau.",
+		"es": "Para volver a usarlo, conéctalo de nuevo.",
+		"it": "Per usarlo di nuovo, collegalo di nuovo."
+	},
+	"Told": {
+		"de": "Benachrichtigt",
+		"fr": "A prévenu",
+		"es": "Aviso enviado a",
+		"it": "Ha avvisato"
+	},
+	"Took a label off": {
+		"de": "Label weggenommen:",
+		"fr": "A retiré un libellé de",
+		"es": "Ha quitado una etiqueta de",
+		"it": "Ha tolto un’etichetta a"
+	},
+	"Type another server": {
+		"de": "Anderen Server eingeben",
+		"fr": "Saisir un autre serveur",
+		"es": "Escribir otro servidor",
+		"it": "Scrivi un altro server"
+	},
+	"Use another address": {
+		"de": "Andere Adresse nehmen",
+		"fr": "Utiliser une autre adresse",
+		"es": "Usar otra dirección",
+		"it": "Usa un altro indirizzo"
+	},
+	"Use your own": {
+		"de": "Eigene nehmen",
+		"fr": "Utiliser la vôtre",
+		"es": "Usar la tuya",
+		"it": "Usa la tua"
+	},
+	"User OAuth Token": {
+		"de": "User OAuth Token",
+		"fr": "User OAuth Token",
+		"es": "User OAuth Token",
+		"it": "User OAuth Token"
+	},
+	"User name": {
+		"de": "Benutzername",
+		"fr": "Nom d’utilisateur",
+		"es": "Nombre de usuario",
+		"it": "Nome utente"
+	},
+	"What a room reads in {APPS} goes to that room's AI, and so to the company behind it, unless the AI runs on this computer. Each room can have another AI.": {
+		"de": "Was ein Raum in {APPS} liest, geht an die KI dieses Raums und damit an die Firma dahinter, außer die KI läuft auf diesem Computer. Jeder Raum kann eine andere KI haben.",
+		"fr": "Ce qu’un salon lit dans {APPS} est transmis à l’IA de ce salon, et donc à l’entreprise qui la propose, sauf si l’IA tourne sur cet ordinateur. Chaque salon peut avoir une autre IA.",
+		"es": "Lo que una sala lee en {APPS} va a la IA de esa sala, y por tanto a la empresa que hay detrás, salvo que la IA se ejecute en este ordenador. Cada sala puede tener otra IA.",
+		"it": "Quello che una stanza legge in {APPS} va all’IA di quella stanza, e quindi all’azienda che la gestisce, a meno che l’IA non sia in funzione su questo computer. Ogni stanza può avere un’altra IA."
+	},
+	"What did I miss in Slack today?": {
+		"de": "Was habe ich heute in Slack verpasst?",
+		"fr": "Qu’est-ce que j’ai manqué sur Slack aujourd’hui ?",
+		"es": "¿Qué me he perdido hoy en Slack?",
+		"it": "Cosa mi sono perso oggi su Slack?"
+	},
+	"What do I need to answer today?": {
+		"de": "Was muss ich heute beantworten?",
+		"fr": "À quoi dois-je répondre aujourd’hui ?",
+		"es": "¿Qué tengo que responder hoy?",
+		"it": "A cosa devo rispondere oggi?"
+	},
+	"What is assigned to me in Linear?": {
+		"de": "Was ist mir in Linear zugewiesen?",
+		"fr": "Qu’est-ce qui m’est attribué dans Linear ?",
+		"es": "¿Qué tengo asignado en Linear?",
+		"it": "Cosa mi è stato assegnato in Linear?"
+	},
+	"What is on today, and which mails need an answer?": {
+		"de": "Was steht heute an, und welche Mails brauchen eine Antwort?",
+		"fr": "Qu’y a-t-il de prévu aujourd’hui, et quels mails attendent une réponse ?",
+		"es": "¿Qué hay hoy, y qué correos necesitan respuesta?",
+		"it": "Cosa c’è in programma oggi, e quali mail aspettano una risposta?"
+	},
+	"What is on today?": {
+		"de": "Was steht heute an?",
+		"fr": "Qu’y a-t-il de prévu aujourd’hui ?",
+		"es": "¿Qué hay hoy?",
+		"it": "Cosa c’è in programma oggi?"
+	},
+	"What may rooms do?": {
+		"de": "Was dürfen Räume tun?",
+		"fr": "Que peuvent faire les salons ?",
+		"es": "¿Qué pueden hacer las salas?",
+		"it": "Cosa possono fare le stanze?"
+	},
+	"What may rooms use?": {
+		"de": "Was dürfen Räume nutzen?",
+		"fr": "Que peuvent utiliser les salons ?",
+		"es": "¿Qué pueden usar las salas?",
+		"it": "Cosa possono usare le stanze?"
+	},
+	"What should the room do with the mail?": {
+		"de": "Was soll der Raum mit der Mail tun?",
+		"fr": "Que doit faire le salon avec le mail ?",
+		"es": "¿Qué debe hacer la sala con el correo?",
+		"it": "Cosa deve fare la stanza con la mail?"
+	},
+	"What this room reads in {what} goes to its AI, which runs on this computer. Another room can have another AI.": {
+		"de": "Was dieser Raum in {what} liest, geht an seine KI, und die läuft auf diesem Computer. Ein anderer Raum kann eine andere KI haben.",
+		"fr": "Ce que ce salon lit dans {what} est transmis à son IA, qui tourne sur cet ordinateur. Un autre salon peut avoir une autre IA.",
+		"es": "Lo que esta sala lee en {what} va a su IA, que se ejecuta en este ordenador. Otra sala puede tener otra IA.",
+		"it": "Quello che questa stanza legge qui ({what}) va alla sua IA, che è in funzione su questo computer. Un’altra stanza può avere un’altra IA."
+	},
+	"What this room reads in {what} goes to {strong}, the company behind its AI. Another room can have another AI.": {
+		"de": "Was dieser Raum in {what} liest, geht an {strong}, die Firma hinter seiner KI. Ein anderer Raum kann eine andere KI haben.",
+		"fr": "Ce que ce salon lit dans {what} est transmis à {strong}, l’entreprise derrière son IA. Un autre salon peut avoir une autre IA.",
+		"es": "Lo que esta sala lee en {what} va a {strong}, la empresa que hay detrás de su IA. Otra sala puede tener otra IA.",
+		"it": "Quello che questa stanza legge qui ({what}) va a {strong}, l’azienda che gestisce la sua IA. Un’altra stanza può avere un’altra IA."
+	},
+	"What this room reads in {what} goes to {strong}, which runs its AI. Another room can have another AI.": {
+		"de": "Was dieser Raum in {what} liest, geht an {strong}, wo seine KI läuft. Ein anderer Raum kann eine andere KI haben.",
+		"fr": "Ce que ce salon lit dans {what} est transmis à {strong}, qui fait tourner son IA. Un autre salon peut avoir une autre IA.",
+		"es": "Lo que esta sala lee en {what} va a {strong}, que gestiona su IA. Otra sala puede tener otra IA.",
+		"it": "Quello che questa stanza legge qui ({what}) va a {strong}, dove è in funzione la sua IA. Un’altra stanza può avere un’altra IA."
+	},
+	"What your rooms did": {
+		"de": "Was deine Räume getan haben",
+		"fr": "Ce que vos salons ont fait",
+		"es": "Lo que han hecho tus salas",
+		"it": "Cosa hanno fatto le tue stanze"
+	},
+	"When a mail comes": {
+		"de": "Wenn eine Mail kommt",
+		"fr": "Quand un mail arrive",
+		"es": "Cuando llegue un correo",
+		"it": "Quando arriva una mail"
+	},
+	"When a mail comes from {who}": {
+		"de": "Wenn eine Mail von {who} kommt",
+		"fr": "Quand un mail arrive de {who}",
+		"es": "Cuando llegue un correo de {who}",
+		"it": "Quando arriva una mail da {who}"
+	},
+	"When a mail comes from {who} with “{subject}” in its subject": {
+		"de": "Wenn eine Mail von {who} mit „{subject}“ im Betreff kommt",
+		"fr": "Quand un mail arrive de {who} avec « {subject} » dans l’objet",
+		"es": "Cuando llegue un correo de {who} con «{subject}» en el asunto",
+		"it": "Quando arriva una mail da {who} con “{subject}” nell’oggetto"
+	},
+	"When a mail comes with “{subject}” in its subject": {
+		"de": "Wenn eine Mail mit „{subject}“ im Betreff kommt",
+		"fr": "Quand un mail arrive avec « {subject} » dans l’objet",
+		"es": "Cuando llegue un correo con «{subject}» en el asunto",
+		"it": "Quando arriva una mail con “{subject}” nell’oggetto"
+	},
+	"Which Notion pages changed this week?": {
+		"de": "Welche Notion-Seiten haben sich diese Woche geändert?",
+		"fr": "Quelles pages Notion ont changé cette semaine ?",
+		"es": "¿Qué páginas de Notion han cambiado esta semana?",
+		"it": "Quali pagine di Notion sono cambiate questa settimana?"
+	},
+	"Which files changed in my Drive this week?": {
+		"de": "Welche Dateien haben sich diese Woche in meinem Drive geändert?",
+		"fr": "Quels fichiers ont changé dans mon Drive cette semaine ?",
+		"es": "¿Qué archivos de mi Drive han cambiado esta semana?",
+		"it": "Quali file sono cambiati nel mio Drive questa settimana?"
+	},
+	"Who gets it": {
+		"de": "Wer es bekommt",
+		"fr": "Qui y a accès",
+		"es": "Quién lo recibe",
+		"it": "Chi lo riceve"
+	},
+	"Whoever has this link can read the calendar. It stays on this computer. The AI never sees this link.": {
+		"de": "Wer diesen Link hat, kann den Kalender lesen. Er bleibt auf diesem Computer. Die KI sieht diesen Link nie.",
+		"fr": "Toute personne qui a ce lien peut lire l’agenda. Il reste sur cet ordinateur. L’IA ne voit jamais ce lien.",
+		"es": "Cualquiera que tenga este enlace puede leer el calendario. Se queda en este ordenador. La IA nunca ve este enlace.",
+		"it": "Chiunque abbia questo link può leggere il calendario. Resta su questo computer. L’IA non vede mai questo link."
+	},
+	"Whose account is it?": {
+		"de": "Wessen Konto ist es?",
+		"fr": "À qui est ce compte ?",
+		"es": "¿De quién es la cuenta?",
+		"it": "Di chi è l’account?"
+	},
+	"With an app password.": {
+		"de": "Mit einem App-Passwort.",
+		"fr": "Avec un mot de passe d’application.",
+		"es": "Con una contraseña de app.",
+		"it": "Con una password per le app."
+	},
+	"With an app-specific password from Apple.": {
+		"de": "Mit einem anwendungsspezifischen Passwort von Apple.",
+		"fr": "Avec un mot de passe pour application d’Apple.",
+		"es": "Con una contraseña de app de Apple.",
+		"it": "Con una password specifica per le app di Apple."
+	},
+	"With its private link. Rooms can read, not change.": {
+		"de": "Mit seinem privaten Link. Räume können lesen, nicht ändern.",
+		"fr": "Avec son lien privé. Les salons peuvent lire, pas modifier.",
+		"es": "Con su enlace privado. Las salas pueden leer, no cambiar.",
+		"it": "Con il suo link privato. Le stanze possono leggere, non modificare."
+	},
+	"With “{subject}” in its subject": {
+		"de": "Mit „{subject}“ im Betreff",
+		"fr": "Avec « {subject} » dans l’objet",
+		"es": "Con «{subject}» en el asunto",
+		"it": "Con “{subject}” nell’oggetto"
+	},
+	"Words in the subject": {
+		"de": "Wörter im Betreff",
+		"fr": "Mots dans l’objet",
+		"es": "Palabras en el asunto",
+		"it": "Parole nell’oggetto"
+	},
+	"Writes in a channel, after your yes. The whole team can read it.": {
+		"de": "Schreibt in einen Kanal, nach deinem Ja. Das ganze Team kann es lesen.",
+		"fr": "Écrit dans un canal, après votre accord. Toute l’équipe peut le lire.",
+		"es": "Escribe en un canal, tras tu aprobación. Todo el equipo puede leerlo.",
+		"it": "Scrive in un canale, dopo il tuo sì. Tutto il team può leggerlo."
+	},
+	"Writes in one of your chats, after your yes.": {
+		"de": "Schreibt in einen deiner Chats, nach deinem Ja.",
+		"fr": "Écrit dans l’un de vos chats, après votre accord.",
+		"es": "Escribe en uno de tus chats, tras tu aprobación.",
+		"it": "Scrive in una delle tue chat, dopo il tuo sì."
+	},
+	"Yes, that's it": {
+		"de": "Ja, das ist er",
+		"fr": "Oui, c’est ça",
+		"es": "Sí, es ese",
+		"it": "Sì, è questo"
+	},
+	"You changed it first.": {
+		"de": "Du hast es vorher geändert.",
+		"fr": "Vous l’avez d’abord modifié.",
+		"es": "Lo cambiaste tú antes.",
+		"it": "Prima l’hai modificato tu."
+	},
+	"You closed the sign-in without allowing it.": {
+		"de": "Du hast die Anmeldung geschlossen, ohne sie zu erlauben.",
+		"fr": "Vous avez fermé la page de connexion sans donner l’autorisation.",
+		"es": "Cerraste el inicio de sesión sin permitirlo.",
+		"it": "Hai chiuso l’accesso senza consentirlo."
+	},
+	"You left {both} unticked on Google's page, so rooms can't use it.": {
+		"de": "Du hast auf der Seite von Google {both} nicht angekreuzt, deshalb können Räume das nicht nutzen.",
+		"fr": "Vous n’avez pas coché {both} sur la page de Google, les salons ne peuvent donc pas l’utiliser.",
+		"es": "En la página de Google dejaste sin marcar {both}, así que las salas no pueden usarlo.",
+		"it": "Nella pagina di Google non hai spuntato {both}, quindi le stanze non possono usarlo."
+	},
+	"You've written to {people} since:": {
+		"de": "Du hast seither an {people} geschrieben:",
+		"fr": "Vous avez écrit à {people} depuis :",
+		"es": "Desde entonces has escrito a {people}:",
+		"it": "Nel frattempo hai scritto a {people}:"
+	},
+	"Your Google account": {
+		"de": "Dein Google-Konto",
+		"fr": "Votre compte Google",
+		"es": "Tu cuenta de Google",
+		"it": "Il tuo account Google"
+	},
+	"Your Microsoft account": {
+		"de": "Dein Microsoft-Konto",
+		"fr": "Votre compte Microsoft",
+		"es": "Tu cuenta de Microsoft",
+		"it": "Il tuo account Microsoft"
+	},
+	"Your address there": {
+		"de": "Deine Adresse dort",
+		"fr": "Votre adresse là-bas",
+		"es": "Tu dirección allí",
+		"it": "Il tuo indirizzo su quel servizio"
+	},
+	"Your company wants an app of its own at Microsoft?": {
+		"de": "Deine Firma will bei Microsoft eine eigene App?",
+		"fr": "Votre entreprise veut sa propre app chez Microsoft ?",
+		"es": "¿Tu empresa quiere una app propia en Microsoft?",
+		"it": "La tua azienda vuole una propria app presso Microsoft?"
+	},
+	"Your events": {
+		"de": "Deine Termine",
+		"fr": "Vos événements",
+		"es": "Tus eventos",
+		"it": "I tuoi eventi"
+	},
+	"Your mail": {
+		"de": "Deine Mails",
+		"fr": "Vos mails",
+		"es": "Tu correo",
+		"it": "La tua posta"
+	},
+	"Your mail address": {
+		"de": "Deine Mailadresse",
+		"fr": "Votre adresse mail",
+		"es": "Tu dirección de correo",
+		"it": "Il tuo indirizzo email"
+	},
+	"Your mail didn't accept the password. Renew it in Settings, Connectors": {
+		"de": "Dein Mail-Dienst hat das Passwort nicht angenommen. Erneuere es in den Einstellungen unter „Konnektoren“",
+		"fr": "Votre mail n’a pas accepté le mot de passe. Renouvelez-le dans Réglages, Connecteurs",
+		"es": "Tu correo no ha aceptado la contraseña. Renuévala en Ajustes, Conectores",
+		"it": "La tua posta non ha accettato la password. Rinnovala in Impostazioni, Connettori"
+	},
+	"Your mail didn't answer. It is tried again": {
+		"de": "Dein Mail-Dienst hat nicht geantwortet. Es wird nochmal versucht",
+		"fr": "Votre mail n’a pas répondu. Un nouvel essai aura lieu",
+		"es": "Tu correo no ha respondido. Se volverá a intentar",
+		"it": "La tua posta non ha risposto. Si riproverà"
+	},
+	"Your mail opens, but sending doesn't work: {reason}": {
+		"de": "Deine Mails öffnen sich, aber das Senden geht nicht: {reason}",
+		"fr": "Vos mails s’ouvrent, mais l’envoi ne marche pas : {reason}",
+		"es": "Tu correo se abre, pero el envío no funciona: {reason}",
+		"it": "La tua posta si apre, ma l’invio non funziona: {reason}"
+	},
+	"Your mail opens, but the server refused to send.": {
+		"de": "Deine Mails öffnen sich, aber der Server wollte nicht senden.",
+		"fr": "Vos mails s’ouvrent, mais le serveur a refusé d’en envoyer.",
+		"es": "Tu correo se abre, pero el servidor se ha negado a enviar.",
+		"it": "La tua posta si apre, ma il server ha rifiutato di inviare."
+	},
+	"Your mails, events and files at Google": {
+		"de": "Deine Mails, Termine und Dateien bei Google",
+		"fr": "Vos mails, événements et fichiers chez Google",
+		"es": "Tus correos, eventos y archivos en Google",
+		"it": "Le tue mail, i tuoi eventi e i tuoi file su Google"
+	},
+	"Your mails, events, files and chats at Microsoft": {
+		"de": "Deine Mails, Termine, Dateien und Chats bei Microsoft",
+		"fr": "Vos mails, événements, fichiers et chats chez Microsoft",
+		"es": "Tus correos, eventos, archivos y chats en Microsoft",
+		"it": "Le tue mail, i tuoi eventi, i tuoi file e le tue chat su Microsoft"
+	},
+	"Your provider calls it the CalDAV address.": {
+		"de": "Dein Anbieter nennt sie CalDAV-Adresse.",
+		"fr": "Votre fournisseur l’appelle l’adresse CalDAV.",
+		"es": "Tu proveedor la llama dirección CalDAV.",
+		"it": "Il tuo fornitore lo chiama indirizzo CalDAV."
+	},
+	"a draft": {
+		"de": "ein Entwurf",
+		"fr": "un brouillon",
+		"es": "un borrador",
+		"it": "una bozza"
+	},
+	"a draft for {to}": {
+		"de": "ein Entwurf für {to}",
+		"fr": "un brouillon pour {to}",
+		"es": "un borrador para {to}",
+		"it": "una bozza per {to}"
+	},
+	"a mail": {
+		"de": "eine Mail",
+		"fr": "un mail",
+		"es": "un correo",
+		"it": "una mail"
+	},
+	"an answer to {event}": {
+		"de": "eine Antwort auf {event}",
+		"fr": "une réponse à {event}",
+		"es": "una respuesta a {event}",
+		"it": "una risposta per {event}"
+	},
+	"an event": {
+		"de": "einen Termin",
+		"fr": "un événement",
+		"es": "un evento",
+		"it": "un evento"
+	},
+	"and {onIn} more": {
+		"de": "und {onIn} weitere",
+		"fr": "et {onIn} de plus",
+		"es": "y {onIn} más",
+		"it": "e altre {onIn}"
+	},
+	"archived {mails}": {
+		"de": "{mails} archiviert",
+		"fr": "a archivé {mails}",
+		"es": "ha archivado {mails}",
+		"it": "ha archiviato {mails}"
+	},
+	"archiving {mails}": {
+		"de": "{mails} archivieren",
+		"fr": "archiver {mails}",
+		"es": "archivar {mails}",
+		"it": "archiviare {mails}"
+	},
+	"calendar": {
+		"de": "Kalender",
+		"fr": "agenda",
+		"es": "calendario",
+		"it": "calendario"
+	},
+	"changed a draft": {
+		"de": "einen Entwurf geändert",
+		"fr": "a modifié un brouillon",
+		"es": "ha cambiado un borrador",
+		"it": "ha modificato una bozza"
+	},
+	"changed by you": {
+		"de": "von dir geändert",
+		"fr": "modifiée par vous",
+		"es": "cambiado por ti",
+		"it": "modificato da te"
+	},
+	"changed drafts {n} time|changed drafts {n} times": {
+		"de": "{n}-mal Entwürfe geändert|{n}-mal Entwürfe geändert",
+		"fr": "a modifié des brouillons {n} fois|a modifié des brouillons {n} fois",
+		"es": "ha cambiado borradores {n} vez|ha cambiado borradores {n} veces",
+		"it": "ha modificato bozze {n} volta|ha modificato bozze {n} volte"
+	},
+	"changed the draft for {to}": {
+		"de": "den Entwurf für {to} geändert",
+		"fr": "a modifié le brouillon pour {to}",
+		"es": "ha cambiado el borrador para {to}",
+		"it": "ha modificato la bozza per {to}"
+	},
+	"changed {what}": {
+		"de": "{what} geändert",
+		"fr": "a modifié {what}",
+		"es": "ha cambiado {what}",
+		"it": "ha modificato {what}"
+	},
+	"changing a draft": {
+		"de": "einen Entwurf ändern",
+		"fr": "la modification d’un brouillon",
+		"es": "cambiar un borrador",
+		"it": "modificare una bozza"
+	},
+	"changing the draft for {to}": {
+		"de": "den Entwurf für {to} ändern",
+		"fr": "la modification du brouillon pour {to}",
+		"es": "cambiar el borrador para {to}",
+		"it": "modificare la bozza per {to}"
+	},
+	"changing {what}": {
+		"de": "{what} ändern",
+		"fr": "modifier {what}",
+		"es": "cambiar {what}",
+		"it": "modificare {what}"
+	},
+	"exxperts doesn't know this mail service. Your provider's help page has these names.": {
+		"de": "exxperts kennt diesen Mail-Dienst nicht. Auf der Hilfeseite deines Anbieters stehen diese Namen.",
+		"fr": "exxperts ne connaît pas ce service de mail. La page d’aide de votre fournisseur indique ces noms.",
+		"es": "exxperts no conoce este servicio de correo. Encontrarás estos nombres en la página de ayuda de tu proveedor.",
+		"it": "exxperts non conosce questo servizio di posta. Trovi questi nomi nella pagina di aiuto del tuo fornitore."
+	},
+	"hotmail exchange office 365 microsoft teams": {
+		"de": "mail e-mail kalender termine hotmail exchange office 365 microsoft teams",
+		"fr": "hotmail exchange office 365 microsoft teams",
+		"es": "hotmail exchange office 365 microsoft teams",
+		"it": "hotmail exchange office 365 microsoft teams"
+	},
+	"iCloud Calendar": {
+		"de": "iCloud-Kalender",
+		"fr": "Agenda iCloud",
+		"es": "Calendario de iCloud",
+		"it": "Calendario iCloud"
+	},
+	"invited {guests} to {event}": {
+		"de": "{guests} zu {event} eingeladen",
+		"fr": "a invité {guests} à {event}",
+		"es": "ha invitado a {guests} a {event}",
+		"it": "ha invitato {guests} a {event}"
+	},
+	"labelled {mails}": {
+		"de": "{mails} mit einem Label versehen",
+		"fr": "a ajouté un libellé à {mails}",
+		"es": "ha etiquetado {mails}",
+		"it": "ha etichettato {mails}"
+	},
+	"labelling {mails}": {
+		"de": "{mails} mit einem Label versehen",
+		"fr": "ajouter un libellé à {mails}",
+		"es": "etiquetar {mails}",
+		"it": "etichettare {mails}"
+	},
+	"looked in your Microsoft account": {
+		"de": "in dein Microsoft-Konto geschaut",
+		"fr": "a regardé dans votre compte Microsoft",
+		"es": "ha mirado en tu cuenta de Microsoft",
+		"it": "ha guardato nel tuo account Microsoft"
+	},
+	"looked in your calendar": {
+		"de": "in deinen Kalender geschaut",
+		"fr": "a regardé dans votre agenda",
+		"es": "ha mirado en tu calendario",
+		"it": "ha guardato nel tuo calendario"
+	},
+	"looked in your mail": {
+		"de": "in deine Mails geschaut",
+		"fr": "a regardé dans vos mails",
+		"es": "ha mirado en tu correo",
+		"it": "ha guardato nella tua posta"
+	},
+	"looking in your Microsoft account": {
+		"de": "in dein Microsoft-Konto schauen",
+		"fr": "regarder dans votre compte Microsoft",
+		"es": "mirar en tu cuenta de Microsoft",
+		"it": "guardare nel tuo account Microsoft"
+	},
+	"looking in your calendar": {
+		"de": "in deinen Kalender schauen",
+		"fr": "regarder dans votre agenda",
+		"es": "mirar en tu calendario",
+		"it": "guardare nel tuo calendario"
+	},
+	"looking in your mail": {
+		"de": "in deine Mails schauen",
+		"fr": "regarder dans vos mails",
+		"es": "mirar en tu correo",
+		"it": "guardare nella tua posta"
+	},
+	"mail": {
+		"de": "Mail",
+		"fr": "mail",
+		"es": "correo",
+		"it": "mail"
+	},
+	"mails": {
+		"de": "Mails",
+		"fr": "des mails",
+		"es": "correos",
+		"it": "mail"
+	},
+	"marked {mails} as not read": {
+		"de": "{mails} als ungelesen markiert",
+		"fr": "a marqué comme non lu : {mails}",
+		"es": "ha marcado como no leído: {mails}",
+		"it": "ha segnato {mails} come da leggere"
+	},
+	"marked {mails} as read": {
+		"de": "{mails} als gelesen markiert",
+		"fr": "a marqué comme lu : {mails}",
+		"es": "ha marcado como leído: {mails}",
+		"it": "ha segnato {mails} come già letto"
+	},
+	"marking {mails} as not read": {
+		"de": "{mails} als ungelesen markieren",
+		"fr": "marquer comme non lu : {mails}",
+		"es": "marcar como no leído: {mails}",
+		"it": "segnare {mails} come da leggere"
+	},
+	"marking {mails} as read": {
+		"de": "{mails} als gelesen markieren",
+		"fr": "marquer comme lu : {mails}",
+		"es": "marcar como leído: {mails}",
+		"it": "segnare {mails} come già letto"
+	},
+	"moved {mails}": {
+		"de": "{mails} verschoben",
+		"fr": "a déplacé {mails}",
+		"es": "ha movido {mails}",
+		"it": "ha spostato {mails}"
+	},
+	"moved {mails} to the trash": {
+		"de": "{mails} in den Papierkorb verschoben",
+		"fr": "a mis à la corbeille : {mails}",
+		"es": "ha movido a la papelera: {mails}",
+		"it": "ha spostato {mails} nel cestino"
+	},
+	"moving {mails}": {
+		"de": "{mails} verschieben",
+		"fr": "déplacer {mails}",
+		"es": "mover {mails}",
+		"it": "spostare {mails}"
+	},
+	"moving {mails} to the trash": {
+		"de": "{mails} in den Papierkorb verschieben",
+		"fr": "mettre à la corbeille : {mails}",
+		"es": "mover a la papelera: {mails}",
+		"it": "spostare {mails} nel cestino"
+	},
+	"no encryption": {
+		"de": "keine Verschlüsselung",
+		"fr": "aucun chiffrement",
+		"es": "sin cifrado",
+		"it": "nessuna crittografia"
+	},
+	"nothing answers at {where}. Check the port.": {
+		"de": "unter {where} antwortet nichts. Prüf den Port.",
+		"fr": "aucune réponse de {where}. Vérifiez le port.",
+		"es": "no responde nada en {where}. Comprueba el puerto.",
+		"it": "su {where} non risponde nulla. Controlla la porta."
+	},
+	"office@school.org, @school.org or a name": {
+		"de": "office@school.org, @school.org oder ein Name",
+		"fr": "office@school.org, @school.org ou un nom",
+		"es": "office@school.org, @school.org o un nombre",
+		"it": "office@school.org, @school.org o un nome"
+	},
+	"saved a draft": {
+		"de": "einen Entwurf gespeichert",
+		"fr": "a enregistré un brouillon",
+		"es": "ha guardado un borrador",
+		"it": "ha salvato una bozza"
+	},
+	"saved a draft for {to}": {
+		"de": "einen Entwurf für {to} gespeichert",
+		"fr": "a enregistré un brouillon pour {to}",
+		"es": "ha guardado un borrador para {to}",
+		"it": "ha salvato una bozza per {to}"
+	},
+	"saved {n} draft|saved {n} drafts": {
+		"de": "{n} Entwurf gespeichert|{n} Entwürfe gespeichert",
+		"fr": "a enregistré {n} brouillon|a enregistré {n} brouillons",
+		"es": "ha guardado {n} borrador|ha guardado {n} borradores",
+		"it": "ha salvato {n} bozza|ha salvato {n} bozze"
+	},
+	"sent a mail": {
+		"de": "eine Mail gesendet",
+		"fr": "a envoyé un mail",
+		"es": "ha enviado un correo",
+		"it": "ha inviato una mail"
+	},
+	"sent a mail to {to}": {
+		"de": "eine Mail an {to} gesendet",
+		"fr": "a envoyé un mail à {to}",
+		"es": "ha enviado un correo a {to}",
+		"it": "ha inviato una mail a {to}"
+	},
+	"sent invitations to {n} event|sent invitations to {n} events": {
+		"de": "Einladungen zu {n} Termin gesendet|Einladungen zu {n} Terminen gesendet",
+		"fr": "a envoyé des invitations à {n} événement|a envoyé des invitations à {n} événements",
+		"es": "ha enviado invitaciones a {n} evento|ha enviado invitaciones a {n} eventos",
+		"it": "ha inviato inviti per {n} evento|ha inviato inviti per {n} eventi"
+	},
+	"sent {n} mail|sent {n} mails": {
+		"de": "{n} Mail gesendet|{n} Mails gesendet",
+		"fr": "a envoyé {n} mail|a envoyé {n} mails",
+		"es": "ha enviado {n} correo|ha enviado {n} correos",
+		"it": "ha inviato {n} mail|ha inviato {n} mail"
+	},
+	"something": {
+		"de": "etwas",
+		"fr": "quelque chose",
+		"es": "algo",
+		"it": "qualcosa"
+	},
+	"taking a label off {mails}": {
+		"de": "ein Label wegnehmen: {mails}",
+		"fr": "retirer un libellé : {mails}",
+		"es": "quitar una etiqueta de {mails}",
+		"it": "togliere un’etichetta a {mails}"
+	},
+	"task {name}": {
+		"de": "Aufgabe {name}",
+		"fr": "tâche {name}",
+		"es": "tarea {name}",
+		"it": "attività {name}"
+	},
+	"the first {day}": {
+		"de": "ersten {day}",
+		"fr": "le premier {day}",
+		"es": "el primer {day}",
+		"it": "{day} (1ª volta nel mese)"
+	},
+	"the fourth {day}": {
+		"de": "vierten {day}",
+		"fr": "le quatrième {day}",
+		"es": "el cuarto {day}",
+		"it": "{day} (4ª volta nel mese)"
+	},
+	"the invitation to {guests}": {
+		"de": "die Einladung an {guests}",
+		"fr": "l’invitation à {guests}",
+		"es": "la invitación a {guests}",
+		"it": "l’invito a {guests}"
+	},
+	"the last {day}": {
+		"de": "letzten {day}",
+		"fr": "le dernier {day}",
+		"es": "el último {day}",
+		"it": "{day} (ultima volta nel mese)"
+	},
+	"the mail to {to}": {
+		"de": "die Mail an {to}",
+		"fr": "le mail à {to}",
+		"es": "el correo a {to}",
+		"it": "la mail a {to}"
+	},
+	"the outgoing server": {
+		"de": "der Server für ausgehende Mails",
+		"fr": "le serveur sortant",
+		"es": "el servidor de salida",
+		"it": "il server in uscita"
+	},
+	"the second {day}": {
+		"de": "zweiten {day}",
+		"fr": "le deuxième {day}",
+		"es": "el segundo {day}",
+		"it": "{day} (2ª volta nel mese)"
+	},
+	"the third {day}": {
+		"de": "dritten {day}",
+		"fr": "le troisième {day}",
+		"es": "el tercer {day}",
+		"it": "{day} (3ª volta nel mese)"
+	},
+	"there is no server called {host}. Check the spelling.": {
+		"de": "es gibt keinen Server namens {host}. Prüf die Schreibweise.",
+		"fr": "il n’y a pas de serveur appelé {host}. Vérifiez l’orthographe.",
+		"es": "no hay ningún servidor llamado {host}. Comprueba cómo está escrito.",
+		"it": "non esiste un server chiamato {host}. Controlla come è scritto."
+	},
+	"took a label off {mails}": {
+		"de": "ein Label weggenommen: {mails}",
+		"fr": "a retiré un libellé : {mails}",
+		"es": "ha quitado una etiqueta de {mails}",
+		"it": "ha tolto un’etichetta a {mails}"
+	},
+	"your Drive": {
+		"de": "deinem Drive",
+		"fr": "votre Drive",
+		"es": "tu Drive",
+		"it": "il tuo Drive"
+	},
+	"your Google account": {
+		"de": "deinem Google-Konto",
+		"fr": "votre compte Google",
+		"es": "tu cuenta de Google",
+		"it": "il tuo account Google"
+	},
+	"your Microsoft account": {
+		"de": "deinem Microsoft-Konto",
+		"fr": "votre compte Microsoft",
+		"es": "tu cuenta de Microsoft",
+		"it": "il tuo account Microsoft"
+	},
+	"your calendar": {
+		"de": "deinem Kalender",
+		"fr": "votre agenda",
+		"es": "tu calendario",
+		"it": "il tuo calendario"
+	},
+	"your mail": {
+		"de": "deinen Mails",
+		"fr": "vos mails",
+		"es": "tu correo",
+		"it": "la tua posta"
+	},
+	"{APPS} always asks you first.": {
+		"de": "{APPS} fragt dich immer zuerst.",
+		"fr": "{APPS} : votre accord est toujours demandé d’abord.",
+		"es": "{APPS}: siempre te pregunta antes.",
+		"it": "{APPS} ti chiede sempre prima."
+	},
+	"{APPS} is connected": {
+		"de": "{APPS} ist verbunden",
+		"fr": "{APPS} est connecté",
+		"es": "{APPS} está conectado",
+		"it": "{APPS} è collegato"
+	},
+	"{APPS} is on": {
+		"de": "{APPS} ist eingeschaltet",
+		"fr": "{APPS} est activé",
+		"es": "{APPS} está activado",
+		"it": "{APPS} è attivo"
+	},
+	"{APPS} is on in this room": {
+		"de": "{APPS} ist in diesem Raum eingeschaltet",
+		"fr": "{APPS} est activé dans ce salon",
+		"es": "{APPS} está activado en esta sala",
+		"it": "{APPS} è attivo in questa stanza"
+	},
+	"{APPS} is on in this room. Ask it again.": {
+		"de": "{APPS} ist in diesem Raum eingeschaltet. Frag nochmal.",
+		"fr": "{APPS} est activé dans ce salon. Redemandez-lui.",
+		"es": "{APPS} está activado en esta sala. Pregúntale de nuevo.",
+		"it": "{APPS} è attivo in questa stanza. Chiedi di nuovo."
+	},
+	"{APPS} is on in {name}": {
+		"de": "{APPS} ist in {name} eingeschaltet",
+		"fr": "{APPS} est activé dans {name}",
+		"es": "{APPS} está activado en {name}",
+		"it": "{APPS} è attivo in {name}"
+	},
+	"{APPS} is on in {room}. Ask it again.": {
+		"de": "{APPS} ist in {room} eingeschaltet. Frag dort nochmal.",
+		"fr": "{APPS} est activé dans {room}. Redemandez-lui.",
+		"es": "{APPS} está activado en {room}. Pregúntale de nuevo.",
+		"it": "{APPS} è attivo in {room}. Chiedi di nuovo."
+	},
+	"{apps} is not on in {room}. Switch it on at the computer exxperts runs on: in the room's settings, under Connectors.|{apps} are not on in {room}. Switch it on at the computer exxperts runs on: in the room's settings, under Connectors.": {
+		"de": "In {room} nicht eingeschaltet: {apps}. Einschalten geht auf dem Computer, auf dem exxperts läuft: in den Einstellungen des Raums unter „Konnektoren“.|In {room} nicht eingeschaltet: {apps}. Einschalten geht auf dem Computer, auf dem exxperts läuft: in den Einstellungen des Raums unter „Konnektoren“.",
+		"fr": "Pas activé dans {room} : {apps}. Activez-le sur l’ordinateur où tourne exxperts : dans les réglages du salon, sous Connecteurs.|Pas activé dans {room} : {apps}. Activez-le sur l’ordinateur où tourne exxperts : dans les réglages du salon, sous Connecteurs.",
+		"es": "Sin activar en {room}: {apps}. Actívalo en el ordenador donde funciona exxperts: en los ajustes de la sala, en Conectores.|Sin activar en {room}: {apps}. Actívalo en el ordenador donde funciona exxperts: en los ajustes de la sala, en Conectores.",
+		"it": "Non attivo in {room}: {apps}. Attivalo sul computer su cui gira exxperts: nelle impostazioni della stanza, sotto Connettori.|Non attivo in {room}: {apps}. Attivalo sul computer su cui gira exxperts: nelle impostazioni della stanza, sotto Connettori."
+	},
+	"{asked}, as it has another title now": {
+		"de": "{asked}, denn der Termin heißt jetzt anders",
+		"fr": "{asked}, car il a maintenant un autre titre",
+		"es": "{asked}, porque ahora tiene otro título",
+		"it": "{asked}, perché ora ha un altro titolo"
+	},
+	"{asked}, as it is at another time": {
+		"de": "{asked}, denn der Termin ist zu einer anderen Zeit",
+		"fr": "{asked}, car il a lieu à un autre moment",
+		"es": "{asked}, porque es a otra hora",
+		"it": "{asked}, perché è a un altro orario"
+	},
+	"{asked}, as it is over already": {
+		"de": "{asked}, denn der Termin ist schon vorbei",
+		"fr": "{asked}, car il est déjà terminé",
+		"es": "{asked}, porque ya ha pasado",
+		"it": "{asked}, perché è già finito"
+	},
+	"{asked}, as it was called off already": {
+		"de": "{asked}, denn der Termin wurde schon abgesagt",
+		"fr": "{asked}, car il a déjà été annulé",
+		"es": "{asked}, porque ya se había cancelado",
+		"it": "{asked}, perché era già stato annullato"
+	},
+	"{did} {n} time|{did} {n} times": {
+		"de": "{did} ({n}-mal)|{did} ({n}-mal)",
+		"fr": "{did} {n} fois|{did} {n} fois",
+		"es": "{did} {n} vez|{did} {n} veces",
+		"it": "{did} {n} volta|{did} {n} volte"
+	},
+	"{did}, and told {guests}": {
+		"de": "{did}, benachrichtigt: {guests}",
+		"fr": "{did}, et a prévenu {guests}",
+		"es": "{did}, y ha avisado a {guests}",
+		"it": "{did}, e ha avvisato {guests}"
+	},
+	"{event} and told {guests}": {
+		"de": "{event}, benachrichtigt: {guests}",
+		"fr": "{event} et a prévenu {guests}",
+		"es": "{event} y ha avisado a {guests}",
+		"it": "{event}, e ha avvisato {guests}"
+	},
+	"{first} and {n} more|{first} and {n} more": {
+		"de": "{first} und noch {n}|{first} und noch {n}",
+		"fr": "{first} et {n} autre|{first} et {n} autres",
+		"es": "{first} y {n} más|{first} y {n} más",
+		"it": "{first} e {n} altro|{first} e altri {n}"
+	},
+	"{from} to {to}": {
+		"de": "{from} bis {to}",
+		"fr": "{from} à {to}",
+		"es": "{from} a {to}",
+		"it": "{from} – {to}"
+	},
+	"{guests} to {event}": {
+		"de": "{guests} zu {event}",
+		"fr": "{guests} à {event}",
+		"es": "{guests} a {event}",
+		"it": "{guests} a {event}"
+	},
+	"{host} couldn't prove who it is, so exxperts stopped there.": {
+		"de": "{host} konnte nicht beweisen, wer er ist, deshalb hat exxperts dort aufgehört.",
+		"fr": "{host} n’a pas pu prouver son identité, exxperts s’est donc arrêté là.",
+		"es": "{host} no ha podido demostrar quién es, así que exxperts se ha detenido ahí.",
+		"it": "{host} non ha potuto dimostrare la propria identità, quindi exxperts si è fermato lì."
+	},
+	"{host}, port {port}": {
+		"de": "{host}, Port {port}",
+		"fr": "{host}, port {port}",
+		"es": "{host}, puerto {port}",
+		"it": "{host}, porta {port}"
+	},
+	"{inbox} mails in the inbox, all read.": {
+		"de": "{inbox} Mails im Posteingang, alle gelesen.",
+		"fr": "{inbox} mails dans la boîte de réception, tous lus.",
+		"es": "{inbox} correos en la bandeja de entrada, todo leído.",
+		"it": "{inbox} mail nella posta in arrivo, tutte lette."
+	},
+	"{inbox} mails in the inbox, {unread} not read yet.": {
+		"de": "{inbox} Mails im Posteingang, {unread} noch nicht gelesen.",
+		"fr": "{inbox} mails dans la boîte de réception, {unread} pas encore lus.",
+		"es": "{inbox} correos en la bandeja de entrada, {unread} sin leer.",
+		"it": "{inbox} mail nella posta in arrivo, {unread} da leggere."
+	},
+	"{left} and others": {
+		"de": "{left} und andere",
+		"fr": "{left} et d’autres",
+		"es": "{left} y otros",
+		"it": "{left} e altri"
+	},
+	"{mayError} So it stays on Only read.": {
+		"de": "{mayError} Es bleibt deshalb bei „Nur lesen“.",
+		"fr": "{mayError} Cela reste donc sur « Lire seulement ».",
+		"es": "{mayError} Así que se queda en Solo leer.",
+		"it": "{mayError} Quindi resta su Solo leggere."
+	},
+	"{name} calendar": {
+		"de": "{name}-Kalender",
+		"fr": "agenda {name}",
+		"es": "calendario de {name}",
+		"it": "calendario {name}"
+	},
+	"{name} is removed. {signIn} is deleted from this computer.": {
+		"de": "{name} ist entfernt. {signIn} ist von diesem Computer gelöscht.",
+		"fr": "{name} est retiré. {signIn} n’est plus sur cet ordinateur.",
+		"es": "{name} se ha quitado. {signIn} se ha eliminado de este ordenador.",
+		"it": "Hai rimosso {name} ed eliminato da questo computer {signIn}."
+	},
+	"{name}'s own page opens in your browser. There you choose the workspace and allow exxperts. Rooms see what you can see there, and ask you before every change.": {
+		"de": "Die Seite von {name} öffnet sich in deinem Browser. Dort wählst du den Workspace und erlaubst exxperts den Zugriff. Räume sehen, was du dort sehen kannst, und fragen dich vor jeder Änderung.",
+		"fr": "La page de {name} s’ouvre dans votre navigateur. Vous y choisissez l’espace de travail et autorisez exxperts. Les salons voient ce que vous pouvez y voir, et vous demandent avant chaque modification.",
+		"es": "La página de {name} se abre en tu navegador. Allí eliges el espacio de trabajo y das permiso a exxperts. Las salas ven lo que tú puedes ver allí, y te preguntan antes de cada cambio.",
+		"it": "Nel tuo browser si apre la pagina di {name}. Lì scegli l’area di lavoro e autorizzi exxperts. Le stanze vedono ciò che puoi vedere tu, e ti chiedono prima di ogni modifica."
+	},
+	"{n} empty line|{n} empty lines": {
+		"de": "{n} leere Zeile|{n} leere Zeilen",
+		"fr": "{n} ligne vide|{n} lignes vides",
+		"es": "{n} línea vacía|{n} líneas vacías",
+		"it": "{n} riga vuota|{n} righe vuote"
+	},
+	"{n} event|{n} events": {
+		"de": "{n} Termin|{n} Termine",
+		"fr": "{n} événement|{n} événements",
+		"es": "{n} evento|{n} eventos",
+		"it": "{n} evento|{n} eventi"
+	},
+	"{n} invitation|{n} invitations": {
+		"de": "{n} Einladung|{n} Einladungen",
+		"fr": "{n} invitation|{n} invitations",
+		"es": "{n} invitación|{n} invitaciones",
+		"it": "{n} invito|{n} inviti"
+	},
+	"{n} line|{n} lines": {
+		"de": "{n} Zeile|{n} Zeilen",
+		"fr": "{n} ligne|{n} lignes",
+		"es": "{n} línea|{n} líneas",
+		"it": "{n} riga|{n} righe"
+	},
+	"{n} mail|{n} mails": {
+		"de": "{n} Mail|{n} Mails",
+		"fr": "{n} mail|{n} mails",
+		"es": "{n} correo|{n} correos",
+		"it": "{n} mail|{n} mail"
+	},
+	"{repeats}, until {day}": {
+		"de": "{repeats}, bis {day}",
+		"fr": "{repeats}, jusqu’au {day}",
+		"es": "{repeats}, hasta el {day}",
+		"it": "{repeats}, fino al {day}"
+	},
+	"{repeats}, without an end": {
+		"de": "{repeats}, ohne Ende",
+		"fr": "{repeats}, sans fin",
+		"es": "{repeats}, sin fecha de fin",
+		"it": "{repeats}, senza una data di fine"
+	},
+	"{repeats}, {n} time in all|{repeats}, {n} times in all": {
+		"de": "{repeats}, insgesamt {n}-mal|{repeats}, insgesamt {n}-mal",
+		"fr": "{repeats}, {n} fois en tout|{repeats}, {n} fois en tout",
+		"es": "{repeats}, {n} vez en total|{repeats}, {n} veces en total",
+		"it": "{repeats}, {n} volta in tutto|{repeats}, {n} volte in tutto"
+	},
+	"{roomName} can't use your {names} yet.": {
+		"de": "{roomName} darf noch nicht nutzen: {names}.",
+		"fr": "{roomName} ne peut pas encore utiliser ceci : {names}.",
+		"es": "{roomName} aún no puede usar tu {names}.",
+		"it": "{roomName} non può ancora usare ciò che hai collegato: {names}."
+	},
+	"{roomName} has no {names} yet, so this task can't use it. Connect it in the room's settings, under Connectors.": {
+		"de": "{roomName} fehlt noch: {names}. Diese Aufgabe kann es deshalb nicht nutzen. Verbinde es in den Einstellungen des Raums unter Konnektoren.",
+		"fr": "{roomName} n’a pas encore ceci : {names}. Cette tâche ne peut donc pas l’utiliser. Connectez-le dans les réglages du salon, sous Connecteurs.",
+		"es": "{roomName} aún no tiene {names}, así que esta tarea no puede usarlo. Conéctalo en los ajustes de la sala, en Conectores.",
+		"it": "{roomName} non ha ancora {names}, quindi questa attività non può usarlo. Collegalo nelle impostazioni della stanza, in Connettori."
+	},
+	"{service} didn't answer. Check the internet connection, then try again.": {
+		"de": "{service} hat nicht geantwortet. Prüf die Internetverbindung und versuch es dann nochmal.",
+		"fr": "{service} n’a pas répondu. Vérifiez la connexion internet, puis réessayez.",
+		"es": "{service} no ha respondido. Comprueba la conexión a internet e inténtalo de nuevo.",
+		"it": "{service} non ha risposto. Controlla la connessione a internet, poi riprova."
+	},
+	"{service} didn't let exxperts in.": {
+		"de": "{service} hat exxperts nicht hereingelassen.",
+		"fr": "{service} n’a pas laissé entrer exxperts.",
+		"es": "{service} no ha dejado entrar a exxperts.",
+		"it": "{service} non ha lasciato entrare exxperts."
+	},
+	"{service} gives each program its own password. You can take it back at any time.": {
+		"de": "{service} gibt jedem Programm sein eigenes Passwort. Du kannst es jederzeit zurücknehmen.",
+		"fr": "{service} donne à chaque programme son propre mot de passe. Vous pouvez le révoquer à tout moment.",
+		"es": "{service} da a cada programa su propia contraseña. Puedes retirarla cuando quieras.",
+		"it": "{service} dà a ogni programma una password propria. Puoi revocarla in qualsiasi momento."
+	},
+	"{service} keeps other programs out of this account. Allow them in its settings, then try again.": {
+		"de": "{service} lässt andere Programme nicht in dieses Konto. Erlaube sie in den Einstellungen dort und versuch es dann nochmal.",
+		"fr": "{service} bloque l’accès des autres programmes à ce compte. Autorisez-les dans ses réglages, puis réessayez.",
+		"es": "{service} no deja entrar a otros programas en esta cuenta. Permítelos en sus ajustes e inténtalo de nuevo.",
+		"it": "{service} tiene gli altri programmi fuori da questo account. Consentili nelle sue impostazioni, poi riprova."
+	},
+	"{service} opens to other programs once you allow it.": {
+		"de": "{service} öffnet sich für andere Programme, sobald du es erlaubst.",
+		"fr": "{service} s’ouvre à d’autres programmes une fois que vous l’autorisez.",
+		"es": "{service} se abre a otros programas cuando lo permites.",
+		"it": "{service} si apre ad altri programmi quando lo consenti."
+	},
+	"{service} refused this password.": {
+		"de": "{service} hat dieses Passwort abgelehnt.",
+		"fr": "{service} a refusé ce mot de passe.",
+		"es": "{service} ha rechazado esta contraseña.",
+		"it": "{service} ha rifiutato questa password."
+	},
+	"{service} took too long to answer. Try again.": {
+		"de": "{service} hat zu lange für eine Antwort gebraucht. Versuch es nochmal.",
+		"fr": "{service} a mis trop de temps à répondre. Réessayez.",
+		"es": "{service} ha tardado demasiado en responder. Inténtalo de nuevo.",
+		"it": "{service} ha impiegato troppo tempo a rispondere. Riprova."
+	},
+	"{shownName} is connected": {
+		"de": "{shownName} ist verbunden",
+		"fr": "{shownName} est connecté",
+		"es": "{shownName} está conectado",
+		"it": "{shownName}: collegato"
+	},
+	"{signIn} is deleted from this computer. {APPS}{APPS2} itself stays as it is.": {
+		"de": "{signIn} wird von diesem Computer gelöscht. {APPS}{APPS2} selbst bleibt, wie es ist.",
+		"fr": "{signIn} disparaît de cet ordinateur. {APPS}{APPS2} ne change pas.",
+		"es": "{signIn} se elimina de este ordenador. {APPS}{APPS2} se queda como está.",
+		"it": "Da questo computer si elimina {signIn}. {APPS}{APPS2} resta com’è."
+	},
+	"{to} with {file}": {
+		"de": "{to} mit {file}",
+		"fr": "{to} avec {file}",
+		"es": "{to} con {file}",
+		"it": "{to} con {file}"
+	},
+	"{to} with {n} file|{to} with {n} files": {
+		"de": "{to} mit {n} Datei|{to} mit {n} Dateien",
+		"fr": "{to} avec {n} fichier|{to} avec {n} fichiers",
+		"es": "{to} con {n} archivo|{to} con {n} archivos",
+		"it": "{to} con {n} file|{to} con {n} file"
+	},
+	"{upcoming} events in the next seven days.": {
+		"de": "{upcoming} Termine in den nächsten sieben Tagen.",
+		"fr": "{upcoming} événements dans les sept prochains jours.",
+		"es": "{upcoming} eventos en los próximos siete días.",
+		"it": "{upcoming} eventi nei prossimi sette giorni."
+	},
+	"{what} as {label}": {
+		"de": "{what} (Label: {label})",
+		"fr": "{what} : {label}",
+		"es": "{what} como {label}",
+		"it": "{what} come {label}"
+	},
+	"{what} to {folder}": {
+		"de": "{what} nach {folder}",
+		"fr": "{what} vers {folder}",
+		"es": "{what} a {folder}",
+		"it": "{what} in {folder}"
+	},
+	"{what} {n} person|{what} {n} people": {
+		"de": "{what} ({n} Person)|{what} ({n} Personen)",
+		"fr": "{what} {n} personne|{what} {n} personnes",
+		"es": "{what} {n} persona|{what} {n} personas",
+		"it": "{what} {n} persona|{what} {n} persone"
+	},
+	"{where} doesn't answer with an encrypted connection. Check the address.": {
+		"de": "{where} antwortet nicht mit einer verschlüsselten Verbindung. Prüf die Adresse.",
+		"fr": "{where} ne répond pas avec une connexion chiffrée. Vérifiez l’adresse.",
+		"es": "{where} no responde con una conexión cifrada. Comprueba la dirección.",
+		"it": "{where} non risponde con una connessione crittografata. Controlla l’indirizzo."
+	},
+	"{where} doesn't answer with {how}. Try another encryption.": {
+		"de": "So antwortet {where} nicht: {how}. Versuch eine andere Verschlüsselung.",
+		"fr": "{where} ne répond pas avec ce chiffrement : {how}. Essayez un autre chiffrement.",
+		"es": "{where} no responde ({how}). Prueba otro cifrado.",
+		"it": "{where} non risponde con {how}. Prova un’altra crittografia."
+	},
+	"{where} doesn't answer with {how}. Try {other}.": {
+		"de": "So antwortet {where} nicht: {how}. Versuch {other}.",
+		"fr": "{where} ne répond pas avec ce chiffrement : {how}. Essayez {other}.",
+		"es": "{where} no responde ({how}). Prueba {other}.",
+		"it": "{where} non risponde con {how}. Prova {other}."
+	},
+	"{where} hung up. Check the port and the encryption.": {
+		"de": "{where} hat die Verbindung beendet. Prüf den Port und die Verschlüsselung.",
+		"fr": "{where} a coupé la connexion. Vérifiez le port et le chiffrement.",
+		"es": "{where} ha cortado la conexión. Comprueba el puerto y el cifrado.",
+		"it": "{where} ha chiuso la connessione. Controlla la porta e la crittografia."
+	},
+	"{where} took too long to answer. Check the port, then try again.": {
+		"de": "{where} hat zu lange für eine Antwort gebraucht. Prüf den Port und versuch es dann nochmal.",
+		"fr": "{where} a mis trop de temps à répondre. Vérifiez le port, puis réessayez.",
+		"es": "{where} ha tardado demasiado en responder. Comprueba el puerto e inténtalo de nuevo.",
+		"it": "{where} ha impiegato troppo tempo a rispondere. Controlla la porta, poi riprova."
+	}
+}

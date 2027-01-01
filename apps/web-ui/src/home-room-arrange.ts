@@ -1,10 +1,10 @@
 /**
  * The arrangement being made in arrange mode: the rooms' ids, in the order
  * the user is putting them, from the moment arrange mode opened until Done,
- * Escape or leaving Home. Plain and immutable (every move returns a new
+ * Escape or leaving All rooms. Plain and immutable (every move returns a new
  * arrangement, or the same one when nothing moved), so the smoke holds it on
  * its own and the home screen keeps it in one piece of state. It knows
- * nothing of the saved order: Done and leaving Home hand `ids()` to the home
+ * nothing of the saved order: Done and leaving All rooms hand `ids()` to the home
  * screen's controller as a choice (home-room-order.ts), and the server
  * merges it (mergeRoomOrderCustomOrder).
  *
@@ -111,7 +111,7 @@ export const ROOM_ARRANGE_MOVE_LATER = "Move later";
  * A failed save of an arrangement. The app cannot tell whether a save whose
  * answer failed landed, so neither line says it was not saved. On Done, with
  * the moves still on screen; at rest, on this visit or the next one when the
- * save was made on the way out of Home.
+ * save was made on the way out of All rooms.
  */
 export const ROOM_ARRANGE_DONE_FAILED = "Your new order may not have been saved. Press Done to try again.";
 export const ROOM_ARRANGE_FAILED_AWAY = "Your new order may not have been saved. If it looks wrong, arrange your rooms again.";

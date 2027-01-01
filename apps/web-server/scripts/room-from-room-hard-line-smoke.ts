@@ -33,8 +33,6 @@
 // L   the old room's line survives a save from a second window
 // H   a room made from a hidden room is hidden, and Undo clears the hide; a
 //     new-folder name that lands outside the old folder is refused
-// D   the card: a new topic of three notes, once, never two, never in a
-//     scheduled run, never after Not now
 // P   a paired phone and a view-only device, through a running server: a phone's
 //     Create that names a folder, connectors, skills or a notes budget is
 //     refused; a room made there takes a new room's notes budget; a phone naming
@@ -65,7 +63,11 @@ import { pathToFileURL } from "node:url";
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
 import { FORGET_WAITS_SENTENCE } from "../src/forget-note-words.js";
 import { LEARN_TASK, plantLearnStart, plantMemoryOn } from "./smoke-learn-model.js";
-import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
+
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -525,7 +527,7 @@ function roomWithCommands(name: string, commands: Commands): string {
 	}
 	if (commands === "free") {
 		policyStore.writePersistentRoomDefaultCapabilityPolicy({ ...policy, bashEnabled: true, commands: "automatic" });
-		bash.writePersistentRoomBashSettings(id, { autoApprove: true, free: true, protection: protection.persistentRoomProtection(id) });
+		bash.writePersistentRoomBashSettings(id, { autoApprove: true, sites: "open", protection: protection.persistentRoomProtection(id) });
 	}
 	if (commands === "unprotected") {
 		policyStore.writePersistentRoomDefaultCapabilityPolicy({ ...policy, bashEnabled: true, commands: "on" });
@@ -562,7 +564,7 @@ for (const [computer, acted] of [["a Mac", { platform: "darwin", windows: null }
 				// Read from the room's own file, as a start reads it: the map alone would answer "on" whatever the copy holds.
 				protection.loadPersistentRoomProtection([to, fresh]);
 				assert(!fs.existsSync(protection.persistentRoomProtectionPath(to)) && protection.persistentRoomProtection(to).state === protection.persistentRoomProtection(fresh).state, `protection starts as a new room's: ${JSON.stringify(protection.persistentRoomProtection(to))}`);
-				assert(bash.readPersistentRoomBashSettings(to).free !== true, "never free");
+				assert(bash.readPersistentRoomBashSettings(to).opensSites === (expected === "without asking" ? true : undefined), `public websites from ${commands}: ${JSON.stringify(bash.readPersistentRoomBashSettings(to))}`);
 				// Choose later: the folder she picks afterwards, with the switch untouched, starts the same.
 				const later = await create(from, { name: `Later ${commands} ${computer}`, folder: { kind: "later" }, bring: BRING_NONE });
 				assert(later.status === 201, `Choose later from ${commands}: ${later.status} ${JSON.stringify(later.body)}`);
@@ -625,7 +627,8 @@ await row("K4 a copy of a room still without its folder keeps whether files can 
 
 // --- Nothing moves ---------------------------------------------------------------------------------------
 
-/** Every file under a folder by its bytes' hash, with the folders listed: what "nothing was written" compares. */
+/** Every file under a folder by its bytes' hash, with the folders listed: what "nothing was written" compares.
+ * Not name-in-notes.json: a start looks through each room's notes by itself, a moment after it answers. */
 function treeOf(root: string): Record<string, string> {
 	const found: Record<string, string> = {};
 	const walk = (dir: string) => {
@@ -641,7 +644,7 @@ function treeOf(root: string): Record<string, string> {
 			if (entry.isDirectory()) {
 				found[`${rel}/`] = "folder";
 				walk(full);
-			} else if (entry.isFile()) found[rel] = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+			} else if (entry.isFile() && entry.name !== "name-in-notes.json") found[rel] = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
 		}
 	};
 	walk(root);
@@ -1028,19 +1031,6 @@ await row("C4 a Create sent again after its answer was lost answers with the roo
 	assert(other.status === 409 && other.body.code === "display_name_taken", `another Create of that name: ${other.status} ${JSON.stringify(other.body)}`);
 });
 
-await row("N1 Not now writes only into a room that is there, with a topic no longer than a topic's name may be", async () => {
-	const room = newRoom("Not Now Source");
-	assert((await route("POST", roomPath(room, "/new-room-card/not-now"), { topic: "Pallets" })).status === 200, "Not now in a room that is there");
-	const long = await route("POST", roomPath(room, "/new-room-card/not-now"), { topic: "x".repeat(5000) });
-	assert(long.status === 400 && !fs.readFileSync(path.join(roomDir(room), "runtime", "new-room-card.json"), "utf-8").includes("x".repeat(200)), `a topic too long: ${long.status} ${JSON.stringify(long.body)}`);
-	const archived = newRoom("Not Now Archived");
-	assert((await route("POST", roomPath(archived, "/archive"), { confirmation: `DELETE ${archived}` })).status === 200, "archived");
-	const refused = await route("POST", roomPath(archived, "/new-room-card/not-now"), { topic: "Pallets" });
-	assert(refused.status === 404 && !fs.existsSync(path.join(roomDir(archived), "runtime", "new-room-card.json")), `an archived room: ${refused.status} ${JSON.stringify(refused.body)}`);
-	const missing = await route("POST", roomPath("not-now-missing", "/new-room-card/not-now"), { topic: "Pallets" });
-	assert(missing.status === 404 && !fs.existsSync(roomDir("not-now-missing")), `a room that doesn't exist: ${missing.status}`);
-});
-
 await row("Q8 the quote starts after what the room last learned: a learned exchange is neither counted nor quoted, while the later ones are", async () => {
 	const from = newRoom("Learned Quote Source");
 	plantConversation(from, [["Asked LEARNEDCODEQ8?", "Answered LEARNEDCODEQ8."], ["Asked LATERCODEQ8A?", "Answered LATERCODEQ8A."], ["Asked LATERCODEQ8B?", "Answered LATERCODEQ8B."]]);
@@ -1243,7 +1233,6 @@ await row("N2 a malformed room id on the new routes is answered 400, as the rout
 		await route("GET", roomPath(bad, "/new-room/name-taken?name=X")),
 		await route("POST", roomPath(bad, "/new-room"), { name: "X", folder: { kind: "later" }, bring: BRING_NONE }),
 		await route("POST", roomPath(bad, "/new-room/undo"), { room: "some-room" }),
-		await route("POST", roomPath(bad, "/new-room-card/not-now"), { topic: "X" }),
 	];
 	assert(asked.every((answer) => answer.status === 400), `a malformed id: ${JSON.stringify(asked.map((answer) => [answer.status, answer.body]))}`);
 	assert((await route("GET", roomPath("no-such-room", "/new-room"))).status === 404, "the control: a well-formed id that isn't there");
@@ -1330,20 +1319,23 @@ await row("L1 the old room's line survives a save from a second open window", as
 });
 
 await row("L2 a save that still holds a line the server removed never brings it back; one holding a line still there keeps it", async () => {
-	const roomId = newRoom("Removed Line Room");
-	const threadId = openConversation(roomId)?.threadId ?? (await openRoom(roomId), openConversation(roomId)!.threadId);
-	const card = (title: string) => ({ scheduled: false, atAnswerEnd: true, topics: [{ title, isNew: true, notes: 3 }] });
-	assert(fromRoom.showNewRoomCard(roomId, card("Pallets")) && fromRoom.showNewRoomCard(roomId, card("Forklifts")), "two cards");
-	const shown = await readThread(roomId, threadId);
-	assert(shown.filter((item) => item?.roomCard).length === 2, `both cards shown: ${JSON.stringify(shown.map((item) => item?.id))}`);
-	const notNow = await route("POST", roomPath(roomId, "/new-room-card/not-now"), { topic: "Pallets" });
-	assert(notNow.status === 200, `Not now: ${notNow.status}`);
-	// The window still shows both cards when it saves.
-	const saved = await route("PUT", roomPath(roomId, `/threads/${threadId}`), { state: "active", origin: "home", items: [...shown, { kind: "user", id: "u-after", text: "Saved after Not now." }] });
+	const from = newRoom("Removed Line Room");
+	plantEverything(from, "L2");
+	const threadId = openConversation(from)!.threadId;
+	const undoneOne = await createAll(from, "Removed Line Target");
+	const kept = await createAll(from, "Kept Line Target");
+	assert(undoneOne.status === 201 && kept.status === 201, `Create: ${undoneOne.status}, ${kept.status}`);
+	const shown = await readThread(from, threadId);
+	assert(shown.filter((item) => item?.startedHere).length === 2, `both lines shown: ${JSON.stringify(shown.map((item) => item?.id))}`);
+	const undone = await undo(undoneOne.body.roomId, from);
+	assert(undone.status === 200, `Undo: ${undone.status}`);
+	// The window still shows both lines when it saves.
+	const saved = await route("PUT", roomPath(from, `/threads/${threadId}`), { state: "active", origin: "home", items: [...shown, { kind: "user", id: "u-after", text: "Saved after Undo." }] });
 	assert(saved.status === 200, `the save: ${saved.status}`);
-	const after = await readThread(roomId, threadId);
-	assert(!after.some((item) => item?.roomCard?.topic === "Pallets"), `the card she said Not now to stays gone: ${JSON.stringify(after.map((item) => item?.id))}`);
-	assert(after.some((item) => item?.roomCard?.topic === "Forklifts") && after.some((item) => item?.id === "u-after"), "the other card and the save stand");
+	const after = await readThread(from, threadId);
+	const lines = after.filter((item) => item?.startedHere);
+	assert(lines.length === 1 && lines[0].startedHere.room?.id === kept.body.roomId, `the undone room's line stays gone and the other stands: ${JSON.stringify(lines)}`);
+	assert(after.some((item) => item?.id === "u-after"), "the save stands");
 });
 
 // --- Hidden rooms and folders -------------------------------------------------------------------------------
@@ -1675,25 +1667,6 @@ await row("U8 an Undo sent again late, after the room was made again under its n
 	assert(undone.status === 200 && !undone.body.alreadyUndone && !roomThere(second.body.roomId), `its own Undo: ${undone.status} ${JSON.stringify(undone.body)}`);
 });
 
-// --- The card ----------------------------------------------------------------------------------------------
-
-await row("D1 the card: a new topic of three notes once, never two, never a scheduled run, never after Not now, with no model call", async () => {
-	const roomId = newRoom("Card Room");
-	openConversation(roomId) ?? (await openRoom(roomId));
-	const heard = requestsHeard.length;
-	const result = (title: string, notes: number, scheduled = false) => ({ scheduled, atAnswerEnd: true, topics: [{ title, isNew: true, notes }] });
-	assert(fromRoom.newRoomCardFor(roomId, result("Two Notes", 2)) === null, "two notes: none");
-	assert(fromRoom.newRoomCardFor(roomId, result("Scheduled", 3, true)) === null, "a scheduled run: none");
-	assert(fromRoom.newRoomCardFor(roomId, { ...result("Mid Answer", 3), atAnswerEnd: false }) === null, "not at the end of an answer: none");
-	assert(fromRoom.newRoomCardFor(roomId, { ...result("Old Topic", 5), topics: [{ title: "Old Topic", isNew: false, notes: 5 }] }) === null, "an old topic: none");
-	assert(fromRoom.showNewRoomCard(roomId, result("Warehouse", 3)) === true, "three notes: the card");
-	assert(fromRoom.showNewRoomCard(roomId, result("Warehouse", 4)) === false, "once per topic");
-	assert(fromRoom.newRoomCardFor(roomId, result("Logistics", 3))?.topic === "Logistics", "another topic: its card");
-	const notNow = await route("POST", roomPath(roomId, "/new-room-card/not-now"), { topic: "Logistics" });
-	assert(notNow.status === 200 && fromRoom.newRoomCardFor(roomId, result("Logistics", 6)) === null, `after Not now: none (${notNow.status})`);
-	assert(requestsHeard.length === heard, "no model call");
-});
-
 // --- Through a running server: a paired phone, a view-only device, and the quote through the stand-in model ------
 
 /** Notes enough that a new room's budget holds only some of them, and a room whose own budget holds them all. */
@@ -1742,7 +1715,7 @@ const base = `http://127.0.0.1:${port}`;
 let server: ReturnType<typeof spawn> | undefined;
 const serverOutput: string[] = [];
 async function startServer(): Promise<void> {
-	server = spawn(process.execPath, ["--import", tsxLoader, "src/index.ts"], { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: path.join(repoRoot, "apps", "web-server"), env: smokeHomeEnv(home, { PORT: String(port), EXXPERTS_REMOTE_TEST_ADDRESS: "::1", EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXETA_HOME: repoRoot, LOG_LEVEL: "warn", ...MAC, ...NO_SCHEDULER }) as NodeJS.ProcessEnv });
+	server = startSmokeServer({ env: smokeHomeEnv(home, { PORT: String(port), EXXPERTS_REMOTE_TEST_ADDRESS: "::1", EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXETA_HOME: repoRoot, LOG_LEVEL: "warn", ...MAC, ...NO_SCHEDULER }) as NodeJS.ProcessEnv });
 	server.stdout?.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr?.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server as any, base, 60_000);
@@ -1799,9 +1772,12 @@ async function openOnServer(roomId: string, threadId: string): Promise<any[]> {
 // nothing for that run to write, so the rows that check a phone's refused Create wrote nothing see only the Create.
 {
 	const { runMemoryUpdatePass } = await import("../src/memory-update-pass.js");
+	const { putNotesRightEverywhere } = await import("../src/notes-put-right.js");
 	await runMemoryUpdatePass();
+	await putNotesRightEverywhere();
 	const before = treeOf(appDir);
 	await runMemoryUpdatePass();
+	await putNotesRightEverywhere();
 	const after = treeOf(appDir);
 	const written = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((rel) => before[rel] !== after[rel]);
 	assert(written.length === 0, `a second update of the rooms wrote: ${written.join(", ")}`);
@@ -1830,7 +1806,8 @@ try {
 		const to = made.body.roomId as string;
 		assert(made.body.carried.notes === offerPhone.body.notes, `the notes copied are the dialog's count: ${made.body.carried.notes} vs ${offerPhone.body.notes}`);
 		assert(maintenance.readPersistentRoomMaintenanceSettings(to).memoryBudgetTokens === maintenance.MEMORY_BUDGET_DEFAULT_TOKENS, "a new room's notes budget");
-		assert(policyStore.readPersistentRoomDefaultCapabilityPolicy(to) === null && mcp.readPersistentRoomMcpSettings(to).grantedConnectors.length === 0 && !fs.existsSync(path.join(roomDir(to), "runtime", "skill-settings.json")), "no folder, connector or skill");
+		// A folder of its own is what any new room may start with (room-own-folder.ts).
+		assert((policyStore.readPersistentRoomDefaultCapabilityPolicy(to)?.roots ?? []).every((root) => (root.source as string) === "own") && mcp.readPersistentRoomMcpSettings(to).grantedConnectors.length === 0 && !fs.existsSync(path.join(roomDir(to), "runtime", "skill-settings.json")), "no folder of the old room, connector or skill");
 	});
 
 	await row("P6 a room made from a phone keeps Undo through the room list's read and an open, and its Undo undoes it", async () => {
@@ -1919,22 +1896,21 @@ try {
 		const plain = { name: "View Made", folder: { kind: "later" }, bring: BRING_NONE };
 		const refused = await fromDevice(viewOnly, "POST", roomPath(phoneRoom, "/new-room"), plain);
 		assert(refused.status === 403, `a view-only device's Create: ${refused.status}`);
-		// Undo deletes a room and Not now writes: a view-only device does neither.
+		// Undo deletes a room: not from a view-only device.
 		const unused = (await api("POST", roomPath(phoneRoom, "/new-room"), { ...plain, name: "View Undo Target" })).body.roomId as string;
 		const viewUndo = await fromDevice(viewOnly, "POST", roomPath(phoneRoom, "/new-room/undo"), { room: unused });
-		const viewNotNow = await fromDevice(viewOnly, "POST", roomPath(phoneRoom, "/new-room-card/not-now"), { topic: "Pallets" });
-		assert(viewUndo.status === 403 && viewNotNow.status === 403 && roomThere(unused), `a view-only device's Undo ${viewUndo.status} and Not now ${viewNotNow.status}; the room is there: ${roomThere(unused)}`);
+		assert(viewUndo.status === 403 && roomThere(unused), `a view-only device's Undo ${viewUndo.status}; the room is there: ${roomThere(unused)}`);
 		// A space after the id too: the handlers trim it, so the guard must see the room it names.
-		for (const pad of ["", " "]) for (const [method, tail, body] of [["GET", "/new-room", undefined], ["POST", "/new-room", { ...plain, name: "Hidden Made" }], ["GET", "/new-room/name-taken?name=Anything", undefined], ["POST", "/new-room/undo", { room: "no-such-other" }], ["POST", "/new-room-card/not-now", { topic: "Pallets" }],
+		for (const pad of ["", " "]) for (const [method, tail, body] of [["GET", "/new-room", undefined], ["POST", "/new-room", { ...plain, name: "Hidden Made" }], ["GET", "/new-room/name-taken?name=Anything", undefined], ["POST", "/new-room/undo", { room: "no-such-other" }],
 			// A body the handler can't read answers as the room does, before the body is read.
-			["POST", "/new-room", {}], ["POST", "/new-room/undo", {}], ["POST", "/new-room-card/not-now", {}]] as const) {
+			["POST", "/new-room", {}], ["POST", "/new-room/undo", {}]] as const) {
 			const hidden = await fromDevice(phone, method, roomPath(hiddenRoom + pad, tail), body);
 			const missing = await fromDevice(phone, method, roomPath("no-such-room" + pad, tail), body);
 			assert(hidden.status === 404 && hidden.status === missing.status && JSON.stringify(hidden.body).replaceAll(hiddenRoom, "X") === JSON.stringify(missing.body).replaceAll("no-such-room", "X"), `${method} ${tail}: hidden ${hidden.status} ${JSON.stringify(hidden.body)}, missing ${missing.status} ${JSON.stringify(missing.body)}`);
 		}
 		const computer = await api("GET", roomPath(hiddenRoom, "/new-room"));
 		assert(computer.status === 200 && computer.body.hidden === true, "the computer reads it, and the dialog says it is hidden");
-		assert(!fs.existsSync(roomDir("no-such-room")), "Not now made no folder for a room that doesn't exist");
+		assert(!fs.existsSync(roomDir("no-such-room")), "nothing made a folder for a room that doesn't exist");
 		const badId = await api("POST", roomPath(phoneRoom, "/new-room/undo"), { room: "../x" });
 		assert(badId.status === 404, `an Undo naming no room id: ${badId.status} ${JSON.stringify(badId.body)}`);
 		// A hidden room's name: taken for the computer, which sees the room; never said to a phone, which doesn't.
@@ -1996,6 +1972,7 @@ try {
 		// A restart: Undo is still offered.
 		await stopSmokeServer(server as any);
 		await startServer();
+		await waitUntil(() => fs.existsSync(path.join(roomDir(to), "runtime", "name-in-notes.json")), "the app has looked for an earlier name in the new room's notes");
 		const afterRestart = (await api("GET", roomPath(to, `/threads/${threadId}`))).body?.thread?.items ?? [];
 		assert(afterRestart.find((item: any) => item.startedFrom)?.startedFrom?.undo === true, `Undo after a restart: ${JSON.stringify(afterRestart)}`);
 		// The old room deleted: every device reads another room.

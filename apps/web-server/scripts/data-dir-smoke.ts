@@ -174,7 +174,12 @@ try {
 	server = null;
 	assert(stateProfiles.readActiveProfile(dataDir) === "Demo", "the active-profile pointer must live inside the data dir");
 	// On a Windows 11 PC the protection's own folder is made in the login home at start, whichever home the data lives under.
-	const leftInHome = fs.readdirSync(decoyHome).filter((name) => name !== BOX_ROOT_NAME);
+	// Windows' own programs, which the app starts, keep their caches in AppData\\Local\\Microsoft there: every other file counts.
+	const windowsOwn = path.join("AppData", "Local", "Microsoft") + path.sep;
+	const leftInHome = fs.readdirSync(decoyHome, { recursive: true, withFileTypes: true })
+		.map((entry) => ({ entry, name: path.relative(decoyHome, path.join(entry.parentPath, entry.name)) }))
+		.filter(({ entry, name }) => name.split(path.sep)[0] !== BOX_ROOT_NAME && !(process.platform === "win32" && (name.startsWith(windowsOwn) || (entry.isDirectory() && name.startsWith("AppData")))))
+		.map(({ name }) => name);
 	assert(leftInHome.length === 0, `the original home must stay byte-untouched: ${leftInHome.join(", ")}`);
 
 	console.log("data-dir smoke: OK");

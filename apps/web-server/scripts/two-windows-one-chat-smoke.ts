@@ -74,7 +74,7 @@ try {
 		const openRoom = async (page: Page, id = agentId) => {
 			const before = await lockTakenAt(id);
 			await page.goto(`${baseUrl}/#/room/${id}`);
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 			await waitUntil(async () => (await lockTakenAt(id)) > before, "the window's connection is ready");
 		};
 		// Sends a message and answers what the model was asked with: the whole chat as the assistant knows it.
@@ -118,7 +118,7 @@ try {
 		await inOrder(b, sentInOrder, "in the second window");
 
 		await a.reload();
-		await a.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		await inOrder(a, sentInOrder, "after a reload");
 		const reloaded = await ask(a, "What is the meeting room code?");
 		for (const text of ["48213", "The second window says hello.", "Back in the first window."]) assert(reloaded.includes(text), `after a reload the assistant knows "${text}"`);
@@ -126,12 +126,13 @@ try {
 		await stopSmokeServer(server);
 		await startServer();
 		await b.reload();
-		await b.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+		await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 		const restarted = await ask(b, "And after a restart?");
 		for (const text of ["48213", "The second window says hello.", "Back in the first window.", "What is the meeting room code?"]) assert(restarted.includes(text), `after a restart the assistant knows "${text}"`);
 
 		// A message edited in one window, with its answer, is gone from the other too.
-		await shows(a, "And after a restart?").first().waitFor({ timeout: 10_000 });
+		// The first window dials back by itself, up to 5 s apart, and reads what it missed: later on a busy machine.
+		await shows(a, "And after a restart?").first().waitFor({ timeout: 30_000 });
 		const asked = gateway.asked;
 		const newest = b.locator(".bubble-row.user").last();
 		await newest.hover();
@@ -164,6 +165,41 @@ try {
 			await late.getByText("The answer the other window waited for.").first().waitFor({ timeout: 10_000 }).catch(async (error) => { throw new Error(`${id}: the window opened meanwhile shows the answer; it reads: ${(await late.locator("main").innerText()).slice(-300)}`, { cause: error }); });
 			await late.close();
 			await asker.close();
+		}
+
+		// Two waiting messages go together from a window that hasn't heard yet that one of them went from another: the
+		// assistant gets that one once, and the window and the saved chat show the message as it went.
+		{
+			const behind = await ctx.newPage();
+			const heard: string[] = [];
+			let tell = (_frame: unknown): void => {};
+			await behind.routeWebSocket(/\/ws\?/, (ws) => {
+				const server = ws.connectToServer();
+				tell = (frame) => server.send(JSON.stringify(frame));
+				server.onMessage((frame) => { heard.push(String(frame)); ws.send(frame); });
+				ws.onMessage((frame) => {
+					const sent = JSON.parse(String(frame));
+					server.send(sent.type === "prompt" && sent.text.includes("\n\n") ? JSON.stringify({ ...sent, sendsOn: ["u_wait_1", "u_wait_2"] }) : frame);
+				});
+			});
+			await openRoom(behind);
+			await waitUntil(() => heard.some((frame) => frame.startsWith('{"type":"ready"')), "the window behind is connected");
+			tell({ type: "hold", messages: [{ id: "u_wait_1", text: "The garage code is 7315." }, { id: "u_wait_2", text: "The cellar code is 9264." }] });
+			await waitUntil(() => heard.some((frame) => frame.startsWith('{"type":"held_changed"') && frame.includes("9264")), "both messages wait");
+			const before = gateway.asked;
+			tell({ type: "prompt", id: "u_wait_1", text: "The garage code is 7315.", sendOn: true });
+			await waitUntil(() => gateway.asked > before, "the first one goes");
+			await waitForTurnSettled(requestJson, agentId, "the first one is answered");
+			const together = await ask(behind, "The garage code is 7315.\n\nThe cellar code is 9264.");
+			assert(together.split("7315").length === 2 && together.includes("9264"), "the assistant gets the first one once");
+			const newest = async (when: string) => waitUntil(async () => (await behind.locator(".bubble-row.user:not(.queued) .bubble").allInnerTexts()).at(-1)?.trim() === "The cellar code is 9264.", `the message shows as it went ${when}`, 10_000);
+			await newest("at once");
+			await behind.waitForTimeout(1_500);
+			await behind.reload();
+			await behind.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
+			await newest("after a reload");
+			assert(await shows(behind, "7315").count() === 1, "the first one stands in the chat once");
+			await behind.close();
 		}
 		await ctx.close();
 	} finally {

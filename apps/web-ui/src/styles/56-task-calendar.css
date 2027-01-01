@@ -1,0 +1,91 @@
+/* SCHEDULED'S CALENDAR (task-calendar.tsx): what ran and what comes, by day. Single things stand out; what runs most days is one quiet
+   line across them. */
+.cal > header { display: flex; align-items: center; gap: 4px; min-height: 28px; margin-bottom: 8px; }
+.landing .cal > header h2 { flex: 1; margin: 0; color: var(--exx-text); font: var(--type-row); font-weight: 500; }
+.cal-names, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-names { color: var(--exx-text-muted); font: var(--type-meta); }
+.cal-names > span { padding: 0 8px 4px; }
+.cal-week { position: relative; row-gap: 4px; border-top: 1px solid var(--exx-divider); }
+.cal-week:last-of-type { border-bottom: 1px solid var(--exx-divider); }
+.cal-day { position: relative; display: flex; grid-row: 1; flex-direction: column; gap: 4px; min-width: 0; min-height: 96px; padding: 6px 4px 8px; }
+.is-month .cal-day { min-height: 92px; }
+/* A week in which all that comes is said across the days keeps no room for more. */
+:not(.is-month) > .cal-week:has(> .cal-habit):not(:has(.cal-chip)) > .cal-day { min-height: 44px; }
+/* The days' own edges go on behind the lines under them. */
+.cal-day + .cal-day::before { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: 100vh; background: var(--exx-divider); }
+.cal-week { overflow: clip; padding-bottom: 8px; }
+.is-month .cal-week { padding-bottom: 0; }
+.cal-day > time { display: flex; align-items: center; gap: 4px; height: 24px; padding-left: 4px; color: var(--exx-text); font: var(--type-small); font-variant-numeric: tabular-nums; }
+.cal-day > time > b { font-weight: 500; }
+.cal-day > time > small { color: var(--exx-text-muted); font: inherit; }
+.cal-day:is(.is-over, .is-other) > time { color: var(--exx-text-muted); }
+.cal-day.is-other > .cal-chip { opacity: .5; }
+.cal-day.is-today > time { padding-left: 0; }
+.cal-day.is-today > time > b { display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 12px; background: var(--exx-text); color: var(--bg); }
+
+.cal-chip { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 0 6px; width: 100%; margin: 0; padding: 6px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); font: var(--type-meta); text-align: left; cursor: pointer; transition: background var(--move-small); }
+.cal-chip:hover { background: color-mix(in srgb, var(--exx-text) 13%, transparent); }
+.cal-chip > .room-mark { grid-row: 1; }
+.cal-chip-name { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; margin-top: 4px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-weight: 500; overflow-wrap: anywhere; }
+.cal-chip > small { display: flex; grid-row: 1; grid-column: 2; align-items: center; gap: 4px; min-width: 0; color: var(--exx-text-muted); font: inherit; white-space: nowrap; }
+/* On a narrow page the time needs the tick's place; what ran is an outline as it is. */
+.cal { container-type: inline-size; }
+@container (max-width: 640px) { .cal-chip > small > svg { display: none; } :not(.is-month) > .cal-week .cal-chip.is-bad::after { top: 4px; right: 4px; } }
+.cal-chip.is-done { background: none; box-shadow: inset 0 0 0 1px var(--exx-divider); color: var(--exx-text-muted); }
+.cal-chip.is-done:hover { background: var(--exx-row-hover); }
+.cal-chip:is(.is-bad, .is-ask)::after, .cal-habit > i { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--exx-danger); }
+.cal-chip:is(.is-bad, .is-ask)::after { position: absolute; top: 13px; right: 8px; }
+/* The room's door says already that it waits. */
+.cal-chip.is-ask:has(> .room-mark)::after { content: none; }
+.cal-chip.is-ask::after, .cal-habit > i.is-ask { background: var(--exx-input-needed); }
+/* Beside the list of rooms in a small window a day is narrow: the time takes the mark's place, or it is cut off. */
+@media (min-width: 761px) { @container (max-width: 540px) { :not(.is-month) > .cal-week .cal-chip { grid-template-columns: minmax(0, 1fr); padding-inline: 4px; & > .room-mark { display: none; } & > small { grid-column: 1; } } } }
+.is-month .cal-chip { grid-template-columns: 16px minmax(0, 1fr); padding: 3px 6px 3px 4px; border-radius: 6px; }
+.is-month .cal-chip > .room-mark { --room-mark: 16px !important; }
+.is-month .cal-chip-name { display: block; grid-column: 2; margin: 0; white-space: nowrap; text-overflow: ellipsis; }
+.is-month .cal-chip > small { display: none; }
+.is-month .cal-chip:is(.is-bad, .is-ask)::after { top: 8px; right: 6px; }
+.cal-doors { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: auto; padding-left: 4px; color: var(--exx-text-muted); font: var(--type-meta); }
+.cal-doors > small { font: inherit; }
+.cal-day:is(.is-over, .is-other) > .cal-doors { opacity: .5; }
+.cal-more { padding-left: 6px; color: var(--exx-text-muted); font: var(--type-meta); }
+
+.cal-new { position: absolute; top: 8px; right: 6px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--exx-text-muted); cursor: pointer; opacity: 0; transition: opacity var(--move-small); }
+.cal-new:hover { background: var(--exx-row-hover); color: var(--exx-text); }
+.cal-day:hover > .cal-new, .cal-new:focus-visible { opacity: 1; }
+
+/* What it did is a little firmer than what comes. */
+.cal-habit { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; margin: 0 4px; padding: 0 8px 0 5px; overflow: hidden; border: 0; border-radius: 6px; background: linear-gradient(90deg, color-mix(in srgb, var(--exx-text) 9%, var(--bg)) var(--ran), color-mix(in srgb, var(--exx-text) 4%, var(--bg)) var(--ran)); color: var(--exx-text); font: var(--type-meta); text-align: left; cursor: pointer; }
+.cal-habit:hover { color: var(--exx-text); filter: brightness(1.12); }
+.cal-habit > span:not(.room-mark) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-habit > small { flex: none; color: var(--exx-text-muted); font: inherit; }
+/* Over the end of a long name it keeps a little air. */
+.cal-habit > i { position: absolute; top: 9px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--exx-text) 9%, var(--bg)); }
+/* In a piece's first day stands its name: the mark comes after it. */
+.cal-habit > i.is-after-name { position: static; flex: none; box-shadow: none; }
+.cal-habit > i.is-now { background: var(--exx-working); }
+.cal-habits { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 0; padding: 0; list-style: none; }
+.cal-habits button { display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none; color: var(--exx-text); font: var(--type-meta); cursor: pointer; }
+.cal-habits small { color: var(--exx-text-muted); font: inherit; }
+.cal-pick, .cal-picked { display: none; }
+
+/* A PHONE: a day shows whose doors have something in it, and its names once it is pressed. */
+@media (max-width: 760px) {
+	.cal-day { min-height: 88px; padding-inline: 2px; }
+	.is-month .cal-day { min-height: 64px; }
+	.cal-day > time { justify-content: center; padding: 0; }
+	.cal-day > time > small { display: none; }
+	.cal-names > span { padding-inline: 0; text-align: center; }
+	.cal-day > .cal-pick { position: absolute; z-index: 1; inset: 0; display: block; margin: 0; padding: 0; border: 0; border-radius: 8px; background: none; }
+	.cal-day.is-picked { border-radius: 8px; background: var(--exx-row-hover); }
+	.cal .cal-chip { display: grid; grid-template-columns: auto; justify-content: center; padding: 2px 0; background: none; box-shadow: none; }
+	.cal .cal-chip > :is(small, .cal-chip-name) { display: none; }
+	.cal .cal-chip:is(.is-bad, .is-ask)::after { top: 0; right: 8px; }
+	.cal-more { padding: 0; text-align: center; }
+	.cal-doors { justify-content: center; gap: 2px; padding: 0; }
+	.cal-day > .cal-new { display: none; }
+	.cal-habit { margin-inline: 2px; }
+	.cal-habit > small { display: none; }
+	.cal-picked { display: block; padding-top: 12px; }
+	.landing .cal-picked h3 { margin: 0 0 4px; color: var(--exx-text-muted); font: var(--type-small); }
+}

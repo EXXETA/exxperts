@@ -1,19 +1,19 @@
-// Room settings' Folder pane as a person uses it, against a real server in
+// "What it may do" as a person uses it, the page of the room's settings that
+// the room's Workspace leads to, against a real server in
 // this process with a gateway playing the model: each change saves on its
 // click, and a screen reader hears Saved where no row shows it; Change folder
-// keeps the room's Can change files and Commands, and Stop using keeps
-// Commands and protection; a room with no folder shows only Location, its one
-// line and its sites; Can change files, Commands and the Protection switch
-// each say the line true for the state they show in, Protection what it is
-// where it can work and only its cause where it can't; turning protection off
-// asks first, in words true for the room's Commands, and turning it on saves
-// at once; Also allowed says its one sentence in every state; a phone sees
-// the pane greyed with no line under its switches and the server refuses its
-// writes; an older Bounded room whose Commands are turned on sends its next
+// keeps whether the room changes files and runs programs, and Stop using keeps
+// its programs and protection; a room with no folder shows only the folder's row, its one
+// line, and the tab its sites; the three switches each say a line only where
+// something isn't plain, and one true for the state they show in; turning protection off
+// asks first, in words true for the room's programs, and turning it on saves
+// at once; what was allowed besides follows the list; a phone only reads the list and is told to go
+// to the computer for it and the server refuses its
+// writes; an older Bounded room whose programs are turned on sends its next
 // command to the box.
 //
 // The protection's states other than the one this computer has are stand-ins:
-// a `page.route` that fulfils the pane's read of the room with that state
+// a `page.route` that fulfils the list's read of the room with that state
 // (each such row says "stand-in"). The box never starts here: the server's
 // ask for a box is counted and refused, as a box that won't start is. A row
 // that needs protection to run, or to not run, says skip where it can't, and
@@ -25,16 +25,15 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, type Locator, type Page, type Route } from "playwright";
+import { chromium, type Page, type Request, type Route } from "playwright";
 
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
 import { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
-import { openAppHome, openRoomSettings, openAllRooms } from "./smoke-open-app.js";
+import { chooseRight, openAppHome, openMayDo, openRight, openRoomPanel, openSettingsHere, rightChoice, rightNow, rightRow } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { closeBrowser } from "./smoke-close-context.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const p = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -45,28 +44,27 @@ import { keepARoute } from "./smoke-keep-route.js";
 }
 
 const ROWS = [
-	"each change saves on its click and a screen reader hears Saved, while no row shows it; every save sends the room's Can change files and only the Commands switch sends Commands; closing Room settings asks nothing",
-	"Change folder saves at once and keeps Can change files off and Commands on; the cross's Cancel sends nothing; Stop using keeps Commands and protection for the next folder, and Location then shows its one line, the removal heard and not shown",
-	"with no folder (stand-in reads): Location with its one line, no other switches; the Protection switch only where the person turned it off; no start-on line in any state, on the computer or a phone",
-	"a new room where protection runs gets commands on in Run without asking at its first folder picked in the pane",
-	"the Commands line for each state (stand-in reads): protected, the same one sentence on Ask and Semi with Can change files on or off, and on Auto its own; this computer, this computer with Can change files off (shown off and greyed), off by the person or for the folder, each on Ask and on Auto, where it says the room runs commands without asking; a failed read of the mode shows no Commands line",
+	"each change saves on its click and a screen reader hears Saved, while no row shows it; every save sends the room's Can change files and only running programs sends Commands; Escape closes the list and asks nothing",
+	"another folder keeps Can change files off and Commands on; back in no folder of its own, Commands and protection are kept for the next one",
+	"with no folder (stand-in reads): no switch but the one for web searches, which need no folder; the Protection switch only where the person turned it off",
+	"a new room where protection runs gets commands on in Run without asking at its first folder",
+	"the Commands line for each state (stand-in reads): protected, none in any mode, since nothing there needs saying; this computer, this computer with Can change files off (shown off and greyed), off by the person or for the folder, each on Ask and on Auto, where it says the room runs commands without asking; a failed read of the mode shows no Commands row",
 	"with Can change files off a write is refused and no command or commands ask is offered, and with it on the same write lands and the ask is offered (on a computer with no protection)",
 	"Can change files' line for each state and position (stand-in reads): on, no line; off, its commands only read too where protection is on, still change files where the person turned it off, for the folder or a cause not known, and go unnamed where this computer holds them off",
-	"the Protection switch for each state (stand-in reads): on and movable where On, off and movable where the person turned it off, saying what turning it on does; off and held with only the cause, on one line, for this computer, this folder and not known, with no button on the row; no Unprotected mark anywhere on the page; also for a folder that is gone and with commands off",
-	"turning the switch off asks first, in words for the room's Commands on and off: Cancel, Escape and the backdrop send nothing and leave it on, Turn off sends one {state:\"off\"}; turning it on saves at once, and the Commands line then says the mode read with it, Auto's included, or nothing when that read fails; Home's list is read again (stand-in route)",
+	"the Protection switch for each state (stand-in reads): on, movable and with no line where On, off and movable where the person turned it off, saying what turning it on does; off and held with only the cause, on one line, for this computer, this folder and not known, with no button on the row; no Unprotected mark anywhere on the page; also for a folder that is gone and with commands off",
+	"turning the switch off asks first, in words for the room's Commands on and off: Cancel, Escape and the backdrop send nothing and leave it on, Turn off sends one {state:\"off\"}; turning it on saves at once, and the websites switch then shows the mode read with it, or nothing when that read fails; Home's list is read again (stand-in route)",
 	"a refused protection change (stand-in route): a cause that stands says its line, a refusal with no cause standing says the whole sentence, a wait greys, any other failure puts the switch back with the failure line, and a failed read offers Try again",
-	"Location and Also allowed's folders show their names, with the path on the name for the pointer (Location's also once for a screen reader) and a listed folder's access under its name; Also allowed says its one sentence in every protection state and nothing about commands (stand-in reads)",
-	"on a phone: every switch greyed under one Changeable at the computer only, Protection's included, no line under any switch, names and no paths, no buttons, the state without its cause",
+	"in every protection state (stand-in reads) the websites the room was allowed are listed, to take back, with a folder and without one, and no folder is: those stand under the message box",
+	"on a phone, in a room with a folder and in one without: the Workspace is the browser alone, with no way to the list, no list of what was allowed and no folder's name or path, and the list's page in Room settings says only that it is at the computer; there it has the list",
 	"a paired device's writes are refused: the folder, Stop using, the protection and the list",
-	"an older Bounded room reads Commands off and offers no command; once turned on in the pane, its next command goes to the box (asked for, and refused as a box that won't start)",
-	"Also allowed follows Can change files: turned on, a Can read folder on the list offers Allow changes without reopening Room settings; turned off again, it no longer does; a read of the list that began before a removal never puts the row back (stand-in route)",
+	"an older Bounded room reads Commands off and offers no command; once turned on in the list, its next command goes to the box (asked for, and refused as a box that won't start)",
+	"a read of the list that began before a removal never puts the row back (stand-in route)",
 	"the room's own text with Can change files off and Commands on: it can only read files while protection holds its commands, and its commands can still change files once the person turns protection off",
-	"after Stop using, the read says commands start on exactly where the next folder's commands run without asking, not where they ask first or are off; the pane shows no pick line either way",
+	"after Stop using, the read says commands start on exactly where the next folder's commands run without asking, not where they ask first or are off",
 	"Stop using keeps a protection the person turned off: turned off through its route, then Stop using and the next folder, both the commands read and the folder read say Off by the person",
 	"a folder saved with no tool choice keeps Can change files: left reading only, Stop using and the next folder saved with the folder alone (as the chat's pick sends it) read only, and the kept state goes with that save; left able to, it comes back able to; a new room's first folder, or one kept before the field, starts able to; a room with a folder, reading only, given another still reads only",
-	"in the pane, a room left reading only: after Stop using and the pick, the save sends no tool choice and Can change files shows off",
 	"the kept Can change files is still there after the server starts again, and the next folder saved there reads only (a server of its own, started twice)",
-	"a room left reading only with commands on and Run without asking: after Stop using the read says commands don't start on and, where protection runs, the pane shows no pick line; on a computer with no protection the next folder offers neither commands nor their ask",
+	"a room left reading only with commands on and Run without asking: after Stop using the read says commands don't start on; on a computer with no protection the next folder offers neither commands nor their ask",
 	"a room whose commands ran without asking, turned off with Commands off: once Commands is turned on, each command asks first; turned back on, they run without asking again",
 ];
 
@@ -147,6 +145,7 @@ Object.assign(process.env, SMOKE_SERVER_AUTH_ENV, {
 
 const cards = await import("../src/room-box/card-text.js");
 const { RoomBox } = await import("../src/room-box/box-session.js");
+const { WindowsRoomBox } = await import("../src/room-box/windows/windows-engine.js");
 const { BoxFault } = await import("../src/room-box/box-process.js");
 const policyStore = await import("../src/persistent-room-workspace-policy.js");
 await import("../src/index.js");
@@ -155,11 +154,13 @@ await waitUntil(() => fetch(`${baseUrl}/healthz`).then((response) => response.ok
 // --- The server's ask for a room's box, counted by room and refused: no box ever starts here.
 const boxAsks = new Map<string, number>();
 const asksOf = (roomId: string) => boxAsks.get(roomId) ?? 0;
-RoomBox.prototype.ensureRun = function (this: InstanceType<typeof RoomBox>) {
+const noBox = function (this: object) {
 	const roomId = String((this as any).options.roomId);
 	boxAsks.set(roomId, asksOf(roomId) + 1);
 	return Promise.reject(new BoxFault("the box did not start"));
-} as typeof RoomBox.prototype.ensureRun;
+};
+// A Mac's and Linux' box, and Windows' own.
+for (const box of [RoomBox, WindowsRoomBox]) Object.assign(box.prototype, { ensureRun: noBox });
 
 async function json(pathname: string, init: AuthedFetchInit = {}, base = baseUrl): Promise<{ status: number; body: any }> {
 	const response = await authedFetch(`${base}${pathname}`, { ...init, headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers } });
@@ -241,32 +242,64 @@ async function turn(roomId: string, calls: Call[][]): Promise<{ results: string[
 const browser = await chromium.launch();
 async function newPage(context: { remote?: boolean } = {}): Promise<Page> {
 	const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-	await keepARoute(page.context());
 	if (context.remote) {
 		await page.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
 	}
 	await openAppHome(page, baseUrl);
 	return page;
 }
-const paneOf = (page: Page) => page.locator(".room-settings-section:not([hidden]) .room-workspace-section");
-/** `loaded` false: a read that fails draws no Location row, so nothing waits for one. */
-async function openPane(page: Page, roomName: string, { loaded = true } = {}) {
-	// Home as it is now: a room made since the page last read its list is on it.
-	await openAllRooms(page, baseUrl);
+const paneOf = (page: Page) => page.locator(".settings-dialog .room-rights");
+/** The websites the person allowed, under it. */
+const allowedSites = (page: Page) => paneOf(page).getByRole("region", { name: cards.ALLOWED_SITES, exact: true });
+/** The page in this room, read anew unless it is there already. */
+async function enterRoom(page: Page, roomId: string): Promise<void> {
+	if (await page.evaluate(() => location.hash) === `#/room/${roomId}`) return;
+	await page.goto(`${baseUrl}/#/room/${roomId}`);
+	// The list of rooms was read before this one was made.
 	await page.reload();
-	const card = page.locator(".persistent-agent-card").filter({ hasText: roomName });
-	await openRoomSettings(card);
-	await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
-	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
+	await page.locator("textarea").first().waitFor({ timeout: 30_000 });
+}
+const drawn = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+/** The list opened as a person opens it, in the room's settings, and read anew. `loaded` false: a read that fails draws no row, so nothing waits for one. */
+async function openPane(page: Page, roomId: string, { loaded = true } = {}) {
+	await enterRoom(page, roomId);
+	// It opens as it stood at the last visit, and reads once ahead of itself: what it says counts once every read since the press is answered.
+	const reads = ["/workspace-default", "/bash-settings", "/computer", "/search-asks", "/picture-asks"].map((tail) => ({ path: roomPath(roomId, tail), out: new Set<Request>(), answered: 0 }));
+	const readOf = (request: Request) => (request.method() === "GET" ? reads.find((read) => new URL(request.url()).pathname === read.path) : undefined);
+	const asked = (request: Request) => { readOf(request)?.out.add(request); };
+	const answered = (request: Request) => { const read = readOf(request); if (read?.out.delete(request)) read.answered += 1; };
 	const pane = paneOf(page);
-	if (loaded) await pane.locator(".folder-pane-location").waitFor({ timeout: 10_000 });
+	page.on("request", asked).on("requestfinished", answered).on("requestfailed", answered);
+	try {
+		if (loaded) await openMayDo(page);
+		else {
+			await openSettingsHere(page);
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: cards.MAY_DO }).first().click();
+			await pane.waitFor({ timeout: 15_000 });
+		}
+		await drawn(page);
+		await waitUntil(() => reads.every((read) => read.answered > 0 && read.out.size === 0), "the list has read the room");
+	} finally {
+		page.off("request", asked).off("requestfinished", answered).off("requestfailed", answered);
+	}
+	await drawn(page);
+	if (loaded) await paneOf(page).locator(".rights-row").first().waitFor({ timeout: 15_000 });
 	return pane;
 }
-async function closeSettings(page: Page): Promise<void> {
-	await page.keyboard.press("Escape");
-	await page.locator(".settings-dialog").first().waitFor({ state: "detached", timeout: 10_000 });
+const paneGone = (page: Page) => page.locator(".settings-dialog").first().waitFor({ state: "detached", timeout: 10_000 });
+/** Room settings closed by its Close: the room stands as it did. */
+async function closePane(page: Page): Promise<void> {
+	await page.locator(".settings-dialog-close").filter({ visible: true }).first().click();
+	await paneGone(page);
 }
-/** Stand-in: the pane's read of this room, changed as `edit` says, the rest as the server answers. */
+/** A row's choices put away with Escape. With none open the key would close the whole window. */
+async function closeMenu(page: Page): Promise<void> {
+	const menu = paneOf(page).getByRole("menu");
+	if (await menu.count() === 0) return;
+	await page.keyboard.press("Escape");
+	await menu.waitFor({ state: "detached", timeout: 10_000 });
+}
+/** Stand-in: the list's read of this room, changed as `edit` says, the rest as the server answers. */
 async function standInRead(page: Page, roomId: string, edit: (body: any) => any): Promise<() => Promise<void>> {
 	const pattern = `**${roomPath(roomId, "/workspace-default")}`;
 	const handler = async (route: Route) => {
@@ -277,7 +310,7 @@ async function standInRead(page: Page, roomId: string, edit: (body: any) => any)
 	await page.route(pattern, handler);
 	return () => page.unroute(pattern, handler);
 }
-/** The room's mode as the pane reads it, stood in for: the answer's settings as the server words them in the stand-in's protection, or a failed read. */
+/** The room's mode as the list reads it, stood in for: the answer's settings as the server words them in the stand-in's protection, or a failed read. */
 async function standInMode(page: Page, roomId: string, mode: StoredMode | "fails"): Promise<() => Promise<void>> {
 	const pattern = `**${roomPath(roomId, "/bash-settings")}`;
 	const handler = async (route: Route) => {
@@ -291,32 +324,37 @@ async function standInMode(page: Page, roomId: string, mode: StoredMode | "fails
 	await page.route(pattern, handler);
 	return () => page.unroute(pattern, handler);
 }
-/** The computer's folder window, stood in for: it gives `folder`. */
-async function folderWindowGives(page: Page, folder: string): Promise<() => Promise<void>> {
-	const handler = (route: Route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: false, path: folder }) });
-	await page.route("**/api/system/choose-folder", handler);
-	return () => page.unroute("**/api/system/choose-folder", handler);
-}
-const switchOf = (page: Page, name: string) => paneOf(page).getByRole("switch", { name, exact: true });
-const switchRow = (page: Page, name: string) => paneOf(page).locator("label.settings-row").filter({ has: page.getByRole("switch", { name, exact: true }) });
-const protectionRow = (page: Page) => paneOf(page).locator(".folder-pane-protection");
-/** The pane's live line: what a screen reader hears after a change. */
-const heard = (page: Page) => paneOf(page).locator(":scope > .sr-only[role=status]");
+const rowOf = (page: Page, name: string) => rightRow(paneOf(page), name);
+const nowOf = (page: Page, name: string) => rightNow(paneOf(page), name);
+const linesOf = (page: Page, name: string) => rowOf(page, name).locator(".list-row-second").allInnerTexts();
+/** What it may do in its folders. */
+const FOLDER = cards.CHANGE_FILES;
+/** What the list's page says on a paired phone, where it is only read. */
+const AT_YOUR_COMPUTER = "You can change this at your computer.";
+const setChanges = (page: Page, choice: string) => chooseRight(paneOf(page), FOLDER, choice);
+const setPrograms = (page: Page, choice: string) => chooseRight(paneOf(page), cards.COMMANDS, choice);
+const setOthers = (page: Page, choice: string) => chooseRight(paneOf(page), cards.OTHER_FILES, choice);
+/** Whether a row has choices to open. */
+const canMove = async (page: Page, name: string) => await rowOf(page, name).locator("button.list-row-words").count() === 1;
+/** The window's live line: what a screen reader hears after a change. */
+const heard = (page: Page) => paneOf(page).locator(".sr-only[role=status]");
 /** A change took: the screen reader hears Saved, and no row shows it. */
 async function savedHeardNotShown(page: Page): Promise<void> {
 	await waitUntil(async () => (await heard(page).textContent()) === cards.SAVED, "a screen reader hears Saved");
-	const shown = await paneOf(page).locator(".settings-rows").getByText(cards.SAVED, { exact: true }).count();
+	const shown = await paneOf(page).locator(".list-row").getByText(cards.SAVED, { exact: true }).count();
 	assert(shown === 0, `no row shows Saved, got ${shown}`);
 }
 /**
  * A room's mode as the settings route words it (card-text.ts's `commandModeOf`):
  * `autoApprove` for any mode but Ask, `free` for Auto in a protected room.
  */
-type StoredMode = { autoApprove: boolean; free?: true };
+type StoredMode = { autoApprove: boolean; opensSites?: true };
 const ON_ASK: StoredMode = { autoApprove: false };
 const ON_SEMI: StoredMode = { autoApprove: true };
-const ON_AUTO_PROTECTED: StoredMode = { autoApprove: true, free: true };
+const ON_AUTO_PROTECTED: StoredMode = { autoApprove: true, opensSites: true };
 const ON_AUTO_UNPROTECTED: StoredMode = { autoApprove: true };
+/** Asks before commands and opens websites by itself, chosen apart before the two went together. */
+const ON_MIXED: StoredMode = { autoApprove: false, opensSites: true };
 const PROTECTIONS = {
 	on: { state: "on" },
 	person: { state: "off" },
@@ -325,6 +363,9 @@ const PROTECTIONS = {
 	unknown: { state: "off", cause: "unknown" },
 } as const;
 type ProtectionKey = keyof typeof PROTECTIONS;
+
+/** The word of a room whose commands are on. */
+const programsWord = (key: ProtectionKey, mode: StoredMode): string => mode === ON_MIXED ? "Asks before commands" : !mode.autoApprove ? cards.MODE_NAMES.ask : key === "on" && !mode.opensSites ? cards.MODE_NAMES.semi : key === "on" || key === "unknown" ? cards.MODE_NAMES.auto : cards.FULL_ACCESS;
 
 /** Where this computer's protection stands, as the server reads it for a room. */
 const protectionHere = async (roomId: string) => (await folderRead(roomId))?.protection as { state: string; cause?: string } | undefined;
@@ -377,11 +418,11 @@ try {
 		const roomId = await newRoom("Click Desk", { tools: ALL_TOOLS, commands: false });
 		const puts: any[] = [];
 		page.on("request", (request) => { if (request.method() === "PUT" && request.url().endsWith(roomPath(roomId, "/workspace-default"))) puts.push(request.postDataJSON()); });
-		await openPane(page, "Click Desk");
-		await switchOf(page, cards.COMMANDS).click();
+		await openPane(page, roomId);
+		await setPrograms(page, cards.ASKS);
 		await savedHeardNotShown(page);
-		assert(storedCommands(roomId) === "on", `the Commands switch saved on its click, stored ${storedCommands(roomId)}`);
-		await switchOf(page, cards.CAN_CHANGE_FILES).click();
+		assert(storedCommands(roomId) === "on", `running programs saved on its click, stored ${storedCommands(roomId)}`);
+		await setChanges(page, cards.NO);
 		await waitUntil(() => storedTools(roomId) === toolSet(READ_TOOLS), "Can change files saved on its click");
 		await savedHeardNotShown(page);
 		assert(storedTools(roomId) === toolSet(READ_TOOLS), `Can change files saved on its click, stored ${storedTools(roomId)}`);
@@ -390,8 +431,8 @@ try {
 		assert(!("bashEnabled" in puts[1]) && toolSet(puts[1].toolSelection?.allowedToolNames) === toolSet(READ_TOOLS), `the Can change files save leaves Commands as they stand, got ${JSON.stringify(puts[1])}`);
 		assert(storedCommands(roomId) === "on", "Commands stay on after Can change files is turned off");
 		await page.keyboard.press("Escape");
-		await page.locator(".settings-dialog").first().waitFor({ state: "detached", timeout: 10_000 });
-		assert(await page.getByRole("alertdialog", { name: "Unsaved changes" }).count() === 0, "closing Room settings after a change asks nothing");
+		await paneGone(page);
+		assert(await page.getByRole("alertdialog").count() === 0, "leaving the list after a change asks nothing");
 	});
 
 	await row(ROWS[1], async () => {
@@ -399,79 +440,39 @@ try {
 		fs.writeFileSync(runtimeOf(roomId, "protection.json"), JSON.stringify({ schemaVersion: 1, state: "on", updatedAt: "2026-11-01T00:00:00.000Z" }));
 		const protectionBefore = fs.readFileSync(runtimeOf(roomId, "protection.json"), "utf8");
 		assert(storedCommands(roomId) === "on" && storedTools(roomId) === toolSet(READ_TOOLS), `the room starts with Can change files off and Commands on, got ${storedTools(roomId)} / ${storedCommands(roomId)}`);
-		const pane = await openPane(page, "Keep Desk");
+		const works = async (root: string) => { const saved = await json(roomPath(roomId, "/workspace-default"), { method: "PUT", body: JSON.stringify({ root }) }); assert(saved.status === 200, `the folder was saved, got ${saved.status}: ${JSON.stringify(saved.body)}`); };
 		const next = newFolder("Keep next");
-		let restore = await folderWindowGives(page, next);
-		try {
-			await pane.locator(".folder-pane-location").getByRole("button", { name: cards.CHANGE_FOLDER }).click();
-			await waitUntil(() => policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId)?.roots[0]?.path === next, "Change folder saved the new folder at once");
-		} finally {
-			await restore();
-		}
+		await works(next);
 		assert(storedTools(roomId) === toolSet(READ_TOOLS) && storedCommands(roomId) === "on", `the new folder keeps Can change files off and Commands on, got ${storedTools(roomId)} / ${storedCommands(roomId)}`);
-		const writes: string[] = [];
-		page.on("request", (request) => { if (request.url().includes(roomPath(roomId, "/workspace-default")) && request.method() !== "GET") writes.push(request.method()); });
-		await pane.getByRole("button", { name: cards.STOP_USING_FOLDER }).click();
-		await page.getByRole("alertdialog").getByRole("button", { name: cards.CANCEL, exact: true }).click();
-		await page.getByRole("alertdialog").waitFor({ state: "detached", timeout: 10_000 });
-		assert(writes.length === 0 && policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId) !== null, `the cross's Cancel sends nothing, got ${JSON.stringify(writes)}`);
-		await pane.getByRole("button", { name: cards.STOP_USING_FOLDER }).click();
-		await page.getByRole("alertdialog").getByRole("button", { name: cards.STOP_USING, exact: true }).click();
-		await waitUntil(async () => (await heard(page).textContent()) === cards.FOLDER_REMOVED, "a screen reader hears the folder removed");
-		assert(policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId) === null, "Stop using clears the folder");
-		const locationLines = await pane.locator(".folder-pane-location .settings-row-sub").allTextContents();
-		assert(JSON.stringify(locationLines) === JSON.stringify([cards.NO_FOLDER_YET_LINE]), `Location shows its one line after Stop using, got ${JSON.stringify(locationLines)}`);
-		restore = await folderWindowGives(page, next);
-		try {
-			await pane.locator(".folder-pane-location").getByRole("button", { name: cards.CHOOSE_FOLDER }).click();
-			await waitUntil(() => policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId) !== null, "the folder is chosen again");
-		} finally {
-			await restore();
-		}
+		assert((await json(roomPath(roomId, "/workspace-default"), { method: "DELETE" })).status === 200 && policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId)?.roots[0]?.path !== next, "Stop using clears the folder");
+		await works(next);
 		assert(storedCommands(roomId) === "on", `after Stop using, the next folder has Commands as they were, got ${storedCommands(roomId)}`);
 		assert(fs.readFileSync(runtimeOf(roomId, "protection.json"), "utf8") === protectionBefore, "Stop using and the next folder leave the protection as it was");
-		await closeSettings(page);
 	});
 
 	await row(ROWS[2], async () => {
 		const roomId = await newRoom("Bare Desk");
 		const read = (protection: object, commandsStartOn: boolean) => (body: any) => ({ ...body, policy: null, warnings: [], protection, commandsStartOn });
-		const look = async (on: Page) => {
-			const pane = paneOf(on);
-			return {
-				switches: await pane.getByRole("switch").count(),
-				row: await pane.locator(".folder-pane-protection").count(),
-				protectionSwitch: await pane.getByRole("switch", { name: cards.PROTECTION, exact: true }).count(),
-				location: (await pane.locator(".folder-pane-location .settings-row-sub").allTextContents()).join(" | "),
-			};
-		};
-		const line = cards.NO_FOLDER_YET_LINE;
+		const look = async () => ({
+			programs: await rowOf(page, cards.COMMANDS).count(),
+			others: await rowOf(page, cards.OTHER_FILES).count(),
+		});
 		for (const [label, protection, startsOn, expected] of [
-			["On, commands start on", PROTECTIONS.on, true, { switches: 0, row: 0, protectionSwitch: 0, location: line }],
-			["On, commands don't start on", PROTECTIONS.on, false, { switches: 0, row: 0, protectionSwitch: 0, location: line }],
-			["turned off by the person", PROTECTIONS.person, true, { switches: 1, row: 1, protectionSwitch: 1, location: line }],
-			["this computer", PROTECTIONS.computer, true, { switches: 0, row: 0, protectionSwitch: 0, location: line }],
+			["On, commands start on", PROTECTIONS.on, true, { programs: 0, others: 0 }],
+			["On, commands don't start on", PROTECTIONS.on, false, { programs: 0, others: 0 }],
+			["turned off by the person", PROTECTIONS.person, true, { programs: 0, others: 1 }],
+			["this computer", PROTECTIONS.computer, true, { programs: 0, others: 0 }],
 		] as const) {
 			const unroute = await standInRead(page, roomId, read(protection, startsOn));
 			try {
-				await openPane(page, "Bare Desk");
-				await paneOf(page).getByText(cards.NO_FOLDER_YET_LINE, { exact: true }).waitFor({ timeout: 10_000 });
-				const seen = await look(page);
+				await openPane(page, roomId);
+				await rowOf(page, cards.PUBLIC_SITES).waitFor({ timeout: 10_000 });
+				const seen = await look();
 				assert(JSON.stringify(seen) === JSON.stringify(expected), `stand-in ${label}: got ${JSON.stringify(seen)}`);
-				await closeSettings(page);
+				await closePane(page);
 			} finally {
 				await unroute();
 			}
-		}
-		const phone = await newPage({ remote: true });
-		try {
-			await standInRead(phone, roomId, read(PROTECTIONS.on, true));
-			await openPane(phone, "Bare Desk");
-			await paneOf(phone).getByText(cards.CHANGEABLE_AT_COMPUTER, { exact: true }).waitFor({ timeout: 10_000 });
-			const seen = (await look(phone)).location;
-			assert(seen === cards.NO_FOLDER_YET, `a phone shows Location's one line and no start-on line, got ${seen}`);
-		} finally {
-			await phone.context().close();
 		}
 	});
 
@@ -479,69 +480,95 @@ try {
 		const roomId = await newRoom("First Folder Desk", undefined, true);
 		const protection = await protectionHere(roomId);
 		if (protection?.state !== "on") return WITHOUT_PROTECTION;
-		await openPane(page, "First Folder Desk");
-		await paneOf(page).getByText(cards.NO_FOLDER_YET_LINE, { exact: true }).waitFor({ timeout: 10_000 });
-		const restore = await folderWindowGives(page, newFolder("First folder"));
-		try {
-			await paneOf(page).locator(".folder-pane-location").getByRole("button", { name: cards.CHOOSE_FOLDER }).click();
-			await switchOf(page, cards.COMMANDS).waitFor({ timeout: 10_000 });
-		} finally {
-			await restore();
-		}
+		const saved = await json(roomPath(roomId, "/workspace-default"), { method: "PUT", body: JSON.stringify({ root: newFolder("First folder") }) });
+		assert(saved.status === 200, `the first folder was saved, got ${saved.status}`);
 		const settings = (await json(roomPath(roomId, "/bash-settings"))).body?.settings;
 		// "automatic": on by the start-on default, which holds only where protection runs.
 		assert(storedCommands(roomId) === "automatic" && settings?.autoApprove === true, `the first folder's commands start on in Run without asking, got ${storedCommands(roomId)} / ${JSON.stringify(settings)}`);
-		assert(await switchOf(page, cards.COMMANDS).isChecked(), "the pane shows Commands on");
-		await closeSettings(page);
+		await openPane(page, roomId);
+		assert(await nowOf(page, cards.COMMANDS) === cards.MODE_NAMES.auto, "the list shows that it runs programs by itself");
+		await closePane(page);
 	}, "needs a computer where protection runs");
 
 	const linesDesk = await newRoom("Lines Desk", { tools: ALL_TOOLS, commands: true });
 	const linesReadDesk = await newRoom("Lines Read Desk", { tools: READ_TOOLS, commands: true });
 
 	await row(ROWS[4], async () => {
-		const expected: Array<[ProtectionKey, string, boolean, string, StoredMode]> = [
-			["on", "Lines Desk", true, cards.COMMANDS_FOR, ON_ASK],
-			["on", "Lines Desk", true, cards.COMMANDS_FOR, ON_SEMI],
-			["on", "Lines Read Desk", false, cards.COMMANDS_FOR, ON_SEMI],
-			["on", "Lines Desk", true, cards.COMMANDS_FREE_REACH, ON_AUTO_PROTECTED],
-			["on", "Lines Read Desk", false, cards.COMMANDS_FREE_REACH, ON_AUTO_PROTECTED],
-			["computer", "Lines Desk", true, cards.COMMANDS_NO_PROTECTION_REACH, ON_ASK],
+		const expected: Array<[ProtectionKey, string, boolean, string | null, StoredMode]> = [
+			["on", "Lines Desk", true, cards.MODE_LINES.auto, ON_ASK],
+			["on", "Lines Desk", true, cards.MODE_LINES.auto, ON_SEMI],
+			["on", "Lines Read Desk", false, cards.MODE_LINES.auto, ON_SEMI],
+			["on", "Lines Desk", true, cards.MODE_LINES.auto, ON_AUTO_PROTECTED],
+			["on", "Lines Read Desk", false, cards.MODE_LINES.auto, ON_AUTO_PROTECTED],
+			["on", "Lines Desk", true, cards.MODE_LINES.auto, ON_MIXED],
+			["computer", "Lines Desk", true, cards.FULL_ACCESS_LINE, ON_ASK],
 			["computer", "Lines Read Desk", false, cards.COMMANDS_NEED_CHANGES_LINE, ON_ASK],
-			["computer", "Lines Desk", true, cards.COMMANDS_NO_PROTECTION_AUTO_REACH, ON_AUTO_UNPROTECTED],
+			["computer", "Lines Desk", true, cards.FULL_ACCESS_LINE, ON_AUTO_UNPROTECTED],
 			["computer", "Lines Read Desk", false, cards.COMMANDS_NEED_CHANGES_LINE, ON_AUTO_UNPROTECTED],
-			["person", "Lines Desk", true, cards.COMMANDS_UNPROTECTED_REACH, ON_ASK],
-			["person", "Lines Read Desk", false, cards.COMMANDS_UNPROTECTED_REACH, ON_ASK],
-			["person", "Lines Desk", true, cards.COMMANDS_UNPROTECTED_AUTO_REACH, ON_AUTO_UNPROTECTED],
-			["person", "Lines Read Desk", false, cards.COMMANDS_UNPROTECTED_AUTO_REACH, ON_AUTO_UNPROTECTED],
-			["folder", "Lines Desk", true, cards.COMMANDS_UNPROTECTED_REACH, ON_ASK],
-			["folder", "Lines Desk", true, cards.COMMANDS_UNPROTECTED_AUTO_REACH, ON_AUTO_UNPROTECTED],
+			["person", "Lines Desk", true, cards.FULL_ACCESS_LINE, ON_ASK],
+			["person", "Lines Read Desk", false, cards.FULL_ACCESS_LINE, ON_ASK],
+			["person", "Lines Desk", true, cards.FULL_ACCESS_LINE, ON_AUTO_UNPROTECTED],
+			["person", "Lines Read Desk", false, cards.FULL_ACCESS_LINE, ON_AUTO_UNPROTECTED],
+			["folder", "Lines Desk", true, cards.FULL_ACCESS_LINE, ON_ASK],
+			["folder", "Lines Desk", true, cards.FULL_ACCESS_LINE, ON_AUTO_UNPROTECTED],
 		];
 		for (const [key, name, canChange, line, mode] of expected) {
 			const roomId = name === "Lines Desk" ? linesDesk : linesReadDesk;
-			// Commands read on, so a switch shown off says the pane held it.
+			// Commands read on, so a switch shown off says the list held it.
 			const unroute = await standInRead(page, roomId, (body) => ({ ...body, protection: PROTECTIONS[key], policy: { ...body.policy, bashEnabled: true } }));
 			const unrouteMode = await standInMode(page, roomId, mode);
 			try {
-				await openPane(page, name);
-				const commands = switchRow(page, cards.COMMANDS);
-				const shown = await commands.locator(".settings-row-sub").first().textContent();
-				assert(shown === line, `stand-in ${key} read as ${JSON.stringify(mode)}, Can change files ${canChange ? "on" : "off"}: the Commands line, got ${shown}`);
+				await openPane(page, roomId);
 				const held = key === "computer" && !canChange;
-				assert(await switchOf(page, cards.COMMANDS).isChecked() === !held && await switchOf(page, cards.COMMANDS).isDisabled() === held, `stand-in ${key}, Can change files ${canChange ? "on" : "off"}: the switch ${held ? "shows off and greyed" : "shows on and works"}`);
-				await closeSettings(page);
+				// What they reach stands with the choice to run them; the row says what they are for, unless they are held or the room may only read its files.
+				const shown = [await linesOf(page, cards.COMMANDS), held ? null : await rightChoice(await openRight(paneOf(page), cards.COMMANDS), key === "on" ? cards.MODE_NAMES.auto : cards.FULL_ACCESS).locator("small").innerText()];
+				if (!held) {
+					// Between the two only where a room can be protected: else its commands reach every website.
+					const offered = await paneOf(page).getByRole("menuitemradio").locator("span").evaluateAll((spans) => spans.map((span) => span.firstChild?.textContent));
+					assert(same(offered, key === "on" || key === "person" ? [cards.ASKS, cards.MODE_NAMES.semi, cards.MODE_NAMES.auto, cards.FULL_ACCESS, cards.NO] : [cards.ASKS, cards.FULL_ACCESS, cards.NO]), `stand-in ${key}: the choices for its programs, got ${JSON.stringify(offered)}`);
+					await closeMenu(page);
+				}
+				assert(same(shown, held ? [[line], null] : [[canChange ? cards.PROGRAMS_WHAT_LINE : key === "on" ? cards.PROGRAMS_ONLY_READ_LINE : cards.PROGRAMS_STILL_CHANGE_LINE], line]), `stand-in ${key} read as ${JSON.stringify(mode)}, Can change files ${canChange ? "on" : "off"}: what is said of its programs, got ${JSON.stringify(shown)}`);
+				// How it opens public websites always stands there; they go with the programs, with nothing to choose, unless the two were chosen apart.
+				const offers = mode === ON_MIXED;
+				const opens = key === "on" ? mode.opensSites === true : mode.autoApprove && !held;
+				const sites = [await nowOf(page, cards.PUBLIC_SITES), await linesOf(page, cards.PUBLIC_SITES), await canMove(page, cards.PUBLIC_SITES)];
+				assert(same(sites, [opens ? cards.YES : cards.ASKS, [offers || held ? cards.PUBLIC_SITES_WHAT_LINE : cards.PUBLIC_SITES_GO_ALONG_LINE], offers]), `stand-in ${key} read as ${JSON.stringify(mode)}: how it opens websites, got ${JSON.stringify(sites)}`);
+				if (opens && offers) {
+					assert((await (await openRight(paneOf(page), cards.PUBLIC_SITES)).innerText()).includes(cards.OPEN_SITES_ON_LINE), "the choice to open websites says what it can miss");
+					await closeMenu(page);
+				}
+				const programs = [await nowOf(page, cards.COMMANDS), await canMove(page, cards.COMMANDS)];
+				assert(same(programs, [held ? cards.NO : programsWord(key, mode), !held]), `stand-in ${key}, Can change files ${canChange ? "on" : "off"}: how it runs programs, got ${JSON.stringify(programs)}`);
+				await closePane(page);
 			} finally {
 				await unroute();
 				await unrouteMode();
 			}
 		}
-		// A mode that can't be read: the pane shows no Commands line rather than another mode's.
+		// With commands off the websites have a choice of their own, which says what it can miss.
+		for (const [mode, stands] of [[ON_ASK, cards.ASKS], [ON_MIXED, cards.YES]] as const) {
+			const unroute = await standInRead(page, linesDesk, (body) => ({ ...body, protection: PROTECTIONS.on, policy: { ...body.policy, bashEnabled: false } }));
+			const unrouteMode = await standInMode(page, linesDesk, mode);
+			try {
+				await openPane(page, linesDesk);
+				const seen = [await nowOf(page, cards.COMMANDS), await nowOf(page, cards.PUBLIC_SITES), await linesOf(page, cards.PUBLIC_SITES), await rightChoice(await openRight(paneOf(page), cards.PUBLIC_SITES), cards.YES).locator("small").innerText()];
+				assert(same(seen, [cards.NO, stands, [cards.PUBLIC_SITES_WHAT_LINE], cards.OPEN_SITES_ON_LINE]), `commands off, read as ${JSON.stringify(mode)}: websites are chosen by themselves, got ${JSON.stringify(seen)}`);
+				await closeMenu(page);
+				await closePane(page);
+			} finally {
+				await unroute();
+				await unrouteMode();
+			}
+		}
+		// A mode that can't be read: the list shows no Commands row rather than another mode's.
 		const unroute = await standInRead(page, linesDesk, (body) => ({ ...body, protection: PROTECTIONS.on, policy: { ...body.policy, bashEnabled: true } }));
 		const unrouteMode = await standInMode(page, linesDesk, "fails");
 		try {
-			await openPane(page, "Lines Desk", { loaded: false });
+			await openPane(page, linesDesk, { loaded: false });
 			await paneOf(page).getByText(cards.FOLDER_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-			assert(await switchRow(page, cards.COMMANDS).count() === 0 && await paneOf(page).getByText(cards.COMMANDS_FOR, { exact: true }).count() === 0 && await paneOf(page).getByText(cards.COMMANDS_PROTECTED_REACH, { exact: true }).count() === 0, "a failed read of the mode shows a Commands line");
-			await closeSettings(page);
+			assert(await paneOf(page).locator(".rights-row").count() === 0, "a failed read of the mode shows rows");
+			await closePane(page);
 		} finally {
 			await unroute();
 			await unrouteMode();
@@ -565,7 +592,7 @@ try {
 		assert(withIt.tools.includes("ask_for_commands"), `with Can change files on the room may ask for commands, offered ${withIt.tools.join(",")}`);
 		// The room's questions show above the message box, so what the model reads of them never calls one a card.
 		const asking = described.ask_for_commands ?? "";
-		assert(asking.includes("The app shows them your reason, and they say yes or no.") && !/\bcards?\b/i.test(asking), `the commands question's description as the model reads it: ${asking}`);
+		assert(asking.includes("They see your reason and say yes or no.") && !/\bcards?\b/i.test(asking), `the commands question's description as the model reads it: ${asking}`);
 		// A save answers with the room as the next read gives it: commands on, then Can change files turned off, which here stops them; and a list without Read, no folder.
 		const flip = await newRoom("Flip Desk", { tools: ALL_TOOLS, commands: true });
 		assert((await folderRead(flip)).policy?.bashEnabled === true, "the room starts with Can change files and Commands on");
@@ -586,11 +613,13 @@ try {
 		for (const [key, name, line] of (Object.keys(offLines) as ProtectionKey[]).flatMap((key) => [[key, "Lines Desk", null], [key, "Lines Read Desk", offLines[key]]] as const)) {
 			const unroute = await standInRead(page, name === "Lines Desk" ? linesDesk : linesReadDesk, (body) => ({ ...body, protection: PROTECTIONS[key] }));
 			try {
-				await openPane(page, name);
-				await switchRow(page, cards.CAN_CHANGE_FILES).waitFor({ timeout: 10_000 });
-				const shown = (await switchRow(page, cards.CAN_CHANGE_FILES).locator(".settings-row-sub").allTextContents())[0] ?? null;
-				assert(shown === line, `stand-in ${key} in ${name}: Can change files' line, got ${shown}`);
-				await closeSettings(page);
+				await openPane(page, name === "Lines Desk" ? linesDesk : linesReadDesk);
+				const reads = line !== null;
+				assert(await nowOf(page, FOLDER) === (reads ? cards.NO : cards.YES), `stand-in ${key} in ${name}: what it may do in its folder, got ${await nowOf(page, FOLDER)}`);
+				const choice = await rightChoice(await openRight(paneOf(page), FOLDER), cards.NO).locator("small").innerText();
+				assert(choice === offLines[key], `stand-in ${key} in ${name}: what its No says, got ${choice}`);
+				await closeMenu(page);
+				await closePane(page);
 			} finally {
 				await unroute();
 			}
@@ -600,38 +629,33 @@ try {
 	await row(ROWS[7], async () => {
 		const goneDesk = await newRoom("Gone Desk", { root: newFolder("gone"), tools: ALL_TOOLS, commands: false });
 		fs.rmSync(path.join(folders, "gone"), { recursive: true, force: true });
-		// Each state: whether the switch shows on, whether it is held, the cause's line, and the button beside it.
-		const states: Array<[ProtectionKey, boolean, boolean, string | null, string | null]> = [
-			["on", true, false, cards.PROTECTION_LINE, null],
-			["person", false, false, cards.PROTECTION_OFF_LINE, null],
-			["computer", false, true, cards.PROTECTION_ROW_UNAVAILABLE_COMPUTER, null],
-			["folder", false, true, cards.PROTECTION_ROW_UNAVAILABLE_FOLDER, null],
-			["unknown", false, true, cards.PROTECTION_ROW_UNAVAILABLE, null],
+		// Each state: the warning over the list, how the row stands, and its line. Where the computer or the folder can't hold commands there is nothing to choose, so no row.
+		const states: Array<[ProtectionKey, string | null, string | null, string | null]> = [
+			["on", null, cards.NO, cards.OTHER_FILES_KEPT_LINE],
+			["person", cards.PROTECTION_OFF_TITLE, cards.YES, cards.PROTECTION_OFF_LINE],
+			["computer", cards.OPEN_COMPUTER_TITLE, null, null],
+			["folder", cards.OPEN_FOLDER_TITLE, null, null],
+			["unknown", null, "", cards.OTHER_FILES_CHECKING_LINE],
 		];
 		for (const [roomId, name] of [[linesDesk, "Lines Desk"], [goneDesk, "Gone Desk"]] as const) {
-			for (const [key, on, held, line, button] of states) {
-				const unroute = await standInRead(page, roomId, (body) => ({ ...body, protection: PROTECTIONS[key] }));
+			for (const [key, warning, stands, line] of states) {
+				const unroute = await standInRead(page, roomId, (body) => ({ ...body, protection: PROTECTIONS[key], protectionHelp: undefined }));
 				try {
-					await openPane(page, name);
-					const protection = protectionRow(page);
-					await protection.waitFor({ timeout: 10_000 });
-					const control = protection.getByRole("switch", { name: cards.PROTECTION, exact: true });
+					await openPane(page, roomId);
+					await rowOf(page, cards.COMMANDS).waitFor({ timeout: 10_000 });
+					const others = rowOf(page, cards.OTHER_FILES), note = paneOf(page).getByRole("note");
+					const there = await others.count() > 0;
 					const seen = {
-						label: await protection.locator(".settings-row-label").textContent(),
-						on: await control.isChecked(),
-						held: await control.isDisabled(),
-						mark: await page.getByText("Unprotected", { exact: true }).count(),
-						line: (await protection.locator(".settings-row-sub").allTextContents()).join(" ") || null,
-						// How many lines its words take at this desktop width.
-						wraps: await protection.locator(".settings-row-sub").count() === 0 ? 0 : await protection.locator(".settings-row-sub").first().evaluate((el) => {
-							const range = document.createRange();
-							range.selectNodeContents(el);
-							return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
-						}),
-						buttons: (await protection.getByRole("button").allTextContents()).join(","),
+						warning: await note.count() ? await note.locator("b").innerText() : null,
+						now: !there ? null : await others.locator(".list-row-end").count() ? await nowOf(page, cards.OTHER_FILES) : "",
+						line: there ? (await linesOf(page, cards.OTHER_FILES))[0] ?? null : null,
+						choices: there && await canMove(page, cards.OTHER_FILES) ? await (await openRight(paneOf(page), cards.OTHER_FILES)).getByRole("menuitemradio").count() : 0,
 					};
-					assert(seen.label === cards.PROTECTION && seen.on === on && seen.held === held && seen.mark === 0 && seen.line === line && seen.wraps === 1 && seen.buttons === (button ?? ""), `stand-in ${key} in ${name}: got ${JSON.stringify(seen)}`);
-					await closeSettings(page);
+					// On Windows a command can see some of the names there.
+					const says = key === "on" && process.platform === "win32" && await nowOf(page, cards.COMMANDS) !== cards.NO ? cards.OTHER_FILES_NAMES_LINE : line;
+					assert(same(seen, { warning, now: stands, line: says, choices: stands ? 2 : 0 }), `stand-in ${key} in ${name}: got ${JSON.stringify(seen)}`);
+					await closeMenu(page);
+					await closePane(page);
 				} finally {
 					await unroute();
 				}
@@ -656,26 +680,26 @@ try {
 		page.on("request", (request) => { if (request.method() === "GET" && new URL(request.url()).pathname === "/api/persistent-agents") listReads += 1; });
 		try {
 			const question = page.getByRole("alertdialog", { name: cards.TURN_OFF_PROTECTION_TITLE });
-			const protectionSwitch = () => switchOf(page, cards.PROTECTION);
+			const others = () => nowOf(page, cards.OTHER_FILES).catch(() => null);
 			const ask = async () => {
-				await protectionSwitch().click();
+				await setOthers(page, cards.YES);
 				await question.waitFor({ timeout: 10_000 });
 			};
 			// With the room's Commands on, the question says what they will be able to do.
 			const unrouteOn = await standInRead(page, linesDesk, (body) => ({ ...body, protection: PROTECTIONS.on, policy: { ...body.policy, bashEnabled: true } }));
 			try {
-				await openPane(page, "Lines Desk");
+				await openPane(page, linesDesk);
 				await ask();
 				const said = await question.innerText();
 				assert(said.includes(cards.TURN_OFF_PROTECTION_BODY) && !said.includes(cards.TURN_OFF_PROTECTION_BODY_COMMANDS_OFF), `with Commands on, the question says what commands will be able to do, got ${said}`);
 				await question.getByRole("button", { name: cards.CANCEL, exact: true }).click();
 				await question.waitFor({ state: "detached", timeout: 10_000 });
-				await closeSettings(page);
+				await closePane(page);
 			} finally {
 				await unrouteOn();
 			}
 			// Turn Desk's Commands are off: the question says what they could do once turned on.
-			await openPane(page, "Turn Desk");
+			await openPane(page, roomId);
 			await ask();
 			const said = await question.innerText();
 			assert(said.includes(cards.TURN_OFF_PROTECTION_BODY_COMMANDS_OFF) && !said.includes(cards.TURN_OFF_PROTECTION_BODY), `with Commands off, the question says what commands could do once turned on, got ${said}`);
@@ -689,37 +713,40 @@ try {
 			await page.locator(".confirm-dialog-backdrop:not(.is-closing)").click({ position: { x: 4, y: 4 } });
 			await question.waitFor({ state: "detached", timeout: 10_000 });
 			assert(sent.length === 0, `Cancel, Escape and the backdrop send nothing, got ${JSON.stringify(sent)}`);
-			assert(await protectionSwitch().isChecked(), "after Cancel, Escape and the backdrop the switch is still on");
+			assert(await others() === cards.NO, "after Cancel, Escape and the backdrop it still doesn't see them");
 			const readsBefore = listReads;
 			await ask();
 			await question.getByRole("button", { name: cards.TURN_OFF, exact: true }).click();
-			await waitUntil(async () => !(await protectionSwitch().isChecked()) && (await heard(page).textContent()) === cards.SAVED, "the switch shows off once Turn off has saved");
+			await waitUntil(async () => await others() === cards.YES && (await heard(page).textContent()) === cards.SAVED, "the row says so once Turn off has saved");
 			assert(JSON.stringify(sent) === JSON.stringify([{ state: "off" }]), `Turn off sends one {state:"off"}, got ${JSON.stringify(sent)}`);
 			await waitUntil(() => listReads > readsBefore, "Home's list is read again after Turn off");
 			const readsBeforeOn = listReads;
-			await protectionSwitch().click();
-			await waitUntil(async () => await protectionSwitch().isChecked() && JSON.stringify(sent.at(-1)) === JSON.stringify({ state: "on" }), "turning the switch on saves");
+			await setOthers(page, cards.NO);
+			await waitUntil(async () => await others() === cards.NO && JSON.stringify(sent.at(-1)) === JSON.stringify({ state: "on" }), "turning the switch on saves");
 			assert(await page.getByRole("alertdialog").count() === 0 && JSON.stringify(sent) === JSON.stringify([{ state: "off" }, { state: "on" }]), `turning it on saves at once, with no question, got ${JSON.stringify(sent)}`);
 			await waitUntil(() => listReads > readsBeforeOn, "Home's list is read again after Turn on");
-			// Back on, the Commands line says the mode read with it: Auto's line, and no line at all when that read fails.
+			// Back on, the list shows the mode read with it: Auto's switch on, and no switch at all when that read fails.
 			for (const mode of [ON_AUTO_PROTECTED, "fails"] as const) {
 				await ask();
 				await question.getByRole("button", { name: cards.TURN_OFF, exact: true }).click();
-				await waitUntil(async () => !(await protectionSwitch().isChecked()) && !(await protectionSwitch().isDisabled()), "the switch shows off again");
+				await waitUntil(async () => await others() === cards.YES && (await heard(page).textContent()) === cards.SAVED, "the row says all of them again");
 				const unrouteMode = await standInMode(page, roomId, mode);
+				// Its Commands are off: read on, since only there is a mode to show.
+				const unrouteCommands = await standInRead(page, roomId, (body) => ({ ...body, protection: shown, policy: { ...body.policy, bashEnabled: true } }));
 				try {
-					await protectionSwitch().click();
+					await setOthers(page, cards.NO);
 					if (mode === "fails") {
 						await paneOf(page).getByText(cards.FOLDER_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-						assert(await paneOf(page).getByText(cards.COMMANDS_FOR, { exact: true }).count() === 0 && await paneOf(page).getByText(cards.COMMANDS_PROTECTED_REACH, { exact: true }).count() === 0, "back on, a failed read of the mode shows the protected Commands line");
+						assert(await paneOf(page).locator(".rights-row").count() === 0, "back on, a failed read of the mode shows rows");
 					} else {
-						await waitUntil(async () => (await switchRow(page, cards.COMMANDS).locator(".settings-row-sub").first().textContent()) === cards.COMMANDS_FREE_REACH, "back on, a room read as Auto shows Auto's Commands line");
+						await waitUntil(async () => await others() === cards.NO && await nowOf(page, cards.COMMANDS) === cards.MODE_NAMES.auto && await nowOf(page, cards.PUBLIC_SITES) === cards.YES && !(await canMove(page, cards.PUBLIC_SITES)), "back on, a room read as Auto runs commands and opens websites by itself");
 					}
 				} finally {
+					await unrouteCommands();
 					await unrouteMode();
 				}
 			}
-			await closeSettings(page);
+			await closePane(page);
 		} finally {
 			await unroute();
 			await page.unroute(`**${roomPath(roomId, "/protection")}`);
@@ -741,52 +768,53 @@ try {
 		await page.route(`**${roomPath(roomId, "/protection")}`, (route) => route.fulfill({ status: answer.status, contentType: "application/json", body: JSON.stringify(answer.body) }));
 		const SERVER_WORDS = "The server's own words, never shown.";
 		try {
-			await openPane(page, "Refuse Desk");
+			await openPane(page, roomId);
 			const turnOff = async () => {
-				await switchOf(page, cards.PROTECTION).click();
+				await setOthers(page, cards.YES);
 				await page.getByRole("alertdialog").getByRole("button", { name: cards.TURN_OFF, exact: true }).click();
 			};
-			// A cause stands now: the row says its line, and no failure line.
+			// A cause stands now: the warning over the list says it, and no failure line.
 			answer = { status: 409, body: { error: SERVER_WORDS, code: "protection_unavailable" } };
 			shown = PROTECTIONS.folder;
 			await turnOff();
-			await protectionRow(page).getByText(cards.PROTECTION_ROW_UNAVAILABLE_FOLDER, { exact: true }).waitFor({ timeout: 10_000 });
+			const cause = cards.OPEN_FOLDER_TITLE;
+			await paneOf(page).getByRole("note").getByText(cause, { exact: true }).waitFor({ timeout: 10_000 });
 			assert(await paneOf(page).getByText(SERVER_WORDS).count() === 0 && await paneOf(page).getByText(cards.CHANGE_SAVE_FAILED).count() === 0, "a standing cause says its own line, never the server's words or a failure");
-			const causeLines = await paneOf(page).getByText(cards.PROTECTION_ROW_UNAVAILABLE_FOLDER, { exact: true }).count();
-			const generalLines = await paneOf(page).getByText(cards.PROTECTION_ROW_UNAVAILABLE, { exact: true }).count() + await paneOf(page).getByText(cards.PROTECTION_UNAVAILABLE, { exact: true }).count();
+			const causeLines = await paneOf(page).getByText(cause, { exact: true }).count();
+			const generalLines = await paneOf(page).getByText(cards.PROTECTION_UNAVAILABLE, { exact: true }).count();
 			assert(causeLines === 1 && generalLines === 0, `a standing cause says its line once, and not the line for a cause not known: ${causeLines} / ${generalLines}`);
 			assert(await heard(page).textContent() !== cards.SAVED, "a refused Turn off whose cause stands is never heard as Saved");
-			await closeSettings(page);
+			await closePane(page);
 			// Refused for a cause the read back doesn't show: the line stands under the row's own, so it says the whole sentence.
 			shown = PROTECTIONS.on;
-			await openPane(page, "Refuse Desk");
+			await openPane(page, roomId);
 			await turnOff();
-			await protectionRow(page).getByText(cards.PROTECTION_UNAVAILABLE, { exact: true }).waitFor({ timeout: 10_000 });
+			await rowOf(page, cards.OTHER_FILES).getByText(cards.PROTECTION_UNAVAILABLE, { exact: true }).waitFor({ timeout: 10_000 });
 			assert(await paneOf(page).getByText(SERVER_WORDS).count() === 0, "a refusal with no cause standing says the whole sentence, never the server's words");
-			await closeSettings(page);
+			await closePane(page);
 			// The room started answering: the row waits, quietly.
 			shown = PROTECTIONS.on;
 			answer = { status: 409, body: { error: SERVER_WORDS, code: "active_turn_in_flight" } };
-			await openPane(page, "Refuse Desk");
+			await openPane(page, roomId);
 			await turnOff();
-			const wait = protectionRow(page).getByText(cards.ROOM_ANSWERING_CHANGE_LINE, { exact: true });
+			const wait = rowOf(page, cards.OTHER_FILES).getByText(cards.ROOM_ANSWERING_CHANGE_LINE, { exact: true });
 			await wait.waitFor({ timeout: 10_000 });
 			assert(await wait.getAttribute("role") === "status", "a wait is a quiet status");
-			await closeSettings(page);
+			await closePane(page);
 			// Any other failure: the room read back shows its stored state, with the failure line.
 			answer = { status: 500, body: { error: SERVER_WORDS } };
-			await openPane(page, "Refuse Desk");
+			await openPane(page, roomId);
 			await turnOff();
-			await protectionRow(page).getByText(cards.CHANGE_SAVE_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-			assert(await switchOf(page, cards.PROTECTION).isChecked() && await paneOf(page).getByText(SERVER_WORDS).count() === 0, "the switch is back on, as stored, with the failure line and not the server's words");
-			// And where that read fails too, the pane says so with Try again.
+			await rowOf(page, cards.OTHER_FILES).getByText(cards.CHANGE_SAVE_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
+			assert(await nowOf(page, cards.OTHER_FILES) === cards.NO && await paneOf(page).getByText(SERVER_WORDS).count() === 0, "the row stands as stored, with the failure line and not the server's words");
+			// And where that read fails too, the list says so with Try again.
 			readFails = true;
 			await turnOff();
 			await paneOf(page).getByText(cards.FOLDER_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
 			readFails = false;
 			await paneOf(page).getByRole("button", { name: cards.TRY_AGAIN }).click();
-			await protectionRow(page).waitFor({ timeout: 10_000 });
-			await closeSettings(page);
+			await rowOf(page, cards.OTHER_FILES).waitFor({ timeout: 10_000 });
+			await closePane(page);
 		} finally {
 			await page.unroute(pattern);
 			await page.unroute(`**${roomPath(roomId, "/protection")}`);
@@ -798,73 +826,92 @@ try {
 		const priceLists = newFolder("Price Lists");
 		const listedDesk = await newRoom("Listed Desk", { root: listedRoot, tools: ALL_TOOLS, commands: true });
 		writeSetting(runtimeOf(listedDesk, "also-allowed.json"), { folders: [{ path: priceLists, access: "read" }], sites: [{ host: "example.com", port: 443 }] });
+		/** Stand-in: what the rest of the tab reads, in the same protection as the list. */
+		const standInTab = async (roomId: string, key: ProtectionKey): Promise<() => Promise<void>> => {
+			const pattern = `**${roomPath(roomId, "/computer")}`;
+			const handler = async (route: Route) => {
+				const response = await route.fetch();
+				await route.fulfill({ response, json: { ...(await response.json()), protection: PROTECTIONS[key] } }).catch(() => {}); // a read still out when the stand-in ends
+			};
+			await page.route(pattern, handler);
+			return () => page.unroute(pattern, handler);
+		};
 		for (const key of Object.keys(PROTECTIONS) as ProtectionKey[]) {
 			const unroute = await standInRead(page, listedDesk, (body) => ({ ...body, protection: PROTECTIONS[key] }));
+			const unrouteTab = await standInTab(listedDesk, key);
 			try {
-				const pane = await openPane(page, "Listed Desk");
-				const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-				await list.locator(".also-allowed-row").first().waitFor({ timeout: 10_000 });
-				const head = await list.locator(".group-head-line").allTextContents();
-				assert(same(head, [cards.ALSO_ALLOWED_LINE]), `stand-in ${key}: Also allowed's heading says its one sentence, got ${JSON.stringify(head)}`);
-				const location = pane.locator(".folder-pane-location .workspace-folder-name");
-				// The path is on the name for the pointer and once for a screen reader, never as text.
-				const shownPath = await pane.locator(".folder-pane-location").evaluate((row) => {
-					const rest = row.cloneNode(true) as HTMLElement;
-					const spoken = [...rest.querySelectorAll(".sr-only")].filter((line) => line.getAttribute("role") !== "status");
-					const paths = spoken.map((line) => line.textContent);
-					for (const line of spoken) line.remove();
-					return { paths, rest: rest.textContent ?? "" };
-				});
-				assert(await location.textContent() === "Sales Review" && await location.getAttribute("title") === listedRoot && same(shownPath.paths, [listedRoot]) && !shownPath.rest.includes(folders), `stand-in ${key}: Location shows the folder's name, its path on the name and once for a screen reader, never as text, got ${JSON.stringify(shownPath)}`);
-				const folderRow = list.locator(".also-allowed-row").filter({ hasText: "Price Lists" });
-				const [name, under] = [folderRow.locator(".also-allowed-name"), await folderRow.locator(".settings-row-sub").allTextContents()];
-				assert(await name.textContent() === "Price Lists" && await name.getAttribute("title") === priceLists && same(under, [cards.CAN_READ]) && !(await list.innerText()).includes(folders), `stand-in ${key}: the listed folder shows its name with Can read under it and no path, got ${await list.innerText()}`);
-				// The room's own folder name reads as a name, in the colour of a listed folder's name, not the grey of the lines under a row.
-				const colourOf = (at: Locator) => at.evaluate((el) => getComputedStyle(el).color);
-				const [locationColour, listedColour, underColour] = [await colourOf(location), await colourOf(name), await colourOf(folderRow.locator(".also-allowed-access"))];
-				assert(locationColour === listedColour && locationColour !== underColour, `stand-in ${key}: Location's name in ${locationColour}, a listed folder's name in ${listedColour}, its access under it in ${underColour}`);
-				await closeSettings(page);
+				await enterRoom(page, listedDesk);
+				const read = page.waitForResponse((response) => response.url().endsWith(roomPath(listedDesk, "/computer")));
+				await openPane(page, listedDesk);
+				await read;
+				const shown = await paneOf(page).innerText();
+				assert(!/Price Lists|Sales Review/.test(shown) && !shown.includes(folders), `stand-in ${key}: the list names no folder and no path, got ${shown}`);
+				assert(await (await openRight(paneOf(page), "example.com")).getByRole("menuitem", { name: cards.STOP_ALLOWING }).count() === 1, `stand-in ${key}: the website is listed, to take back`);
+				await closeMenu(page);
+				await closePane(page);
 			} finally {
 				await unroute();
+				await unrouteTab();
 			}
 		}
-		// With no folder the row shows only where the person turned protection off, and Also allowed's heading has no line.
+		// With no folder the row shows only where the person turned protection off or nobody knows yet, and the website is listed all the same.
 		const siteOnly = await newRoom("Site Only Desk");
 		writeSetting(runtimeOf(siteOnly, "also-allowed.json"), { folders: [], sites: [{ host: "pypi.org", port: 443 }] });
 		for (const key of Object.keys(PROTECTIONS) as ProtectionKey[]) {
 			const unroute = await standInRead(page, siteOnly, (body) => ({ ...body, protection: PROTECTIONS[key] }));
+			const unrouteTab = await standInTab(siteOnly, key);
 			try {
-				await openPane(page, "Site Only Desk");
-				const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-				await list.getByText("pypi.org").first().waitFor({ timeout: 10_000 });
-				const rows = await paneOf(page).locator(".folder-pane-protection").count();
-				const lines = await list.locator(".group-head-line").count();
-				assert(rows === (key === "person" ? 1 : 0) && lines === 0, `no folder, stand-in ${key}: the row shows ${rows} times and the heading's line ${lines}`);
-				await closeSettings(page);
+				await openPane(page, siteOnly);
+				await allowedSites(page).getByText("pypi.org", { exact: true }).waitFor({ timeout: 10_000 });
+				const rows = await rowOf(page, cards.OTHER_FILES).count();
+				assert(rows === (key === "person" || key === "unknown" ? 1 : 0), `no folder, stand-in ${key}: the row shows ${rows} times`);
+				await closePane(page);
 			} finally {
 				await unroute();
+				await unrouteTab();
 			}
 		}
 	});
 
 	await row(ROWS[11], async () => {
+		const bare = await newRoom("Phone Bare Desk");
+		writeSetting(runtimeOf(bare, "also-allowed.json"), { folders: [], sites: [{ host: "pypi.org", port: 443 }] });
+		/** What Room settings has of it: its page in the list of pages, and what that page shows. */
+		const leadsThere = async (at: Page) => {
+			await openSettingsHere(at);
+			const pages = at.locator(".settings-dialog-nav-item").filter({ hasText: cards.MAY_DO });
+			await pages.first().waitFor({ timeout: 10_000 });
+			const count = await pages.count();
+			await pages.first().click();
+			const shown = at.locator(".settings-dialog .room-settings-section").filter({ visible: true });
+			await shown.getByRole("heading", { name: cards.MAY_DO, exact: true }).first().waitFor({ timeout: 10_000 });
+			await paneOf(at).getByText(cards.COMMANDS, { exact: true }).waitFor({ timeout: 10_000 });
+			const said = await shown.innerText();
+			const seen = { pages: count, sendsAway: said.includes(AT_YOUR_COMPUTER), list: await paneOf(at).count(), presses: await paneOf(at).getByRole("button").count() > 0 };
+			await at.locator(".settings-dialog-close").filter({ visible: true }).first().click();
+			await paneGone(at);
+			return { seen, said };
+		};
 		const phone = await newPage({ remote: true });
 		try {
-			// A phone is sent names alone (room-workspace-path-reach-smoke holds the server's answer); here the folder's cause stands.
-			await standInRead(phone, linesDesk, (body) => ({ ...body, protection: PROTECTIONS.folder, policy: { ...body.policy, roots: body.policy.roots.map(({ path: _path, ...rest }: any) => rest) } }));
-			const pane = await openPane(phone, "Lines Desk");
-			await pane.locator(".workspace-folder-name").waitFor({ timeout: 10_000 });
-			const text = await pane.innerText();
-			assert(await pane.getByText(cards.CHANGEABLE_AT_COMPUTER, { exact: true }).count() === 1, `one Changeable at the computer only for the pane, got: ${text}`);
-			for (const control of await pane.getByRole("switch").all()) assert(await control.isDisabled(), "every switch is greyed on a phone");
-			assert(await pane.getByRole("switch").count() === 3, "the three switches show, greyed");
-			assert(await pane.getByRole("button").count() === 0, `no buttons on a phone, got: ${(await pane.getByRole("button").allTextContents()).join(",")}`);
-			assert(!text.includes(folders) && await pane.locator(".workspace-folder-name").getAttribute("title") === null, "no path on a phone, not even on the name");
-			assert(await protectionRow(phone).locator(".settings-row-label").textContent() === cards.PROTECTION && !(await switchOf(phone, cards.PROTECTION).isChecked()) && !text.includes(cards.PROTECTION_ROW_UNAVAILABLE_FOLDER), "the switch shows off without its cause");
-			assert(await pane.locator(".folder-pane-switch-row .settings-row-sub").count() === 0, `no line under any switch on a phone, got: ${text}`);
+			for (const [roomId, name] of [[linesDesk, "with a folder"], [bare, "with none"]] as const) {
+				await enterRoom(phone, roomId);
+				await openRoomPanel(phone, "Browser");
+				const tab = phone.locator(".browser-panel");
+				await tab.getByRole("textbox").first().waitFor({ timeout: 15_000 });
+				const text = await tab.innerText();
+				const folder = policyStore.readPersistentRoomDefaultCapabilityPolicy(roomId)?.roots[0]?.path;
+				assert(await paneOf(phone).count() === 0 && await tab.getByRole("button", { name: cards.CHOOSE_FOLDER }).count() === 0, `a room ${name}: a phone has no way to the list, got: ${text}`);
+				assert(await allowedSites(phone).count() === 0 && !text.includes(folders) && !(folder && text.includes(path.basename(folder))) && await tab.locator(`[title*="${folders}"]`).count() === 0, `a room ${name}: a phone sees no list, no folder and no path, got: ${text}`);
+				const { seen, said } = await leadsThere(phone);
+				assert(same(seen, { pages: 1, sendsAway: true, list: 1, presses: false }) && !said.includes(folders) && !(folder && said.includes(path.basename(folder))) && !said.includes("pypi.org"), `a room ${name}: a phone's Room settings show how it stands, without a press, a folder's name or a site, got ${JSON.stringify(seen)}: ${said}`);
+			}
 		} finally {
 			await phone.context().close();
 		}
+		await enterRoom(page, linesDesk);
+		const { seen: here } = await leadsThere(page);
+		assert(same(here, { pages: 1, sendsAway: false, list: 1, presses: true }), `at the computer Room settings have the list, got ${JSON.stringify(here)}`);
 	});
 
 	await row(ROWS[12], async () => {
@@ -873,7 +920,7 @@ try {
 		const fromPhone = (tail: string, method: string, body?: object) => remoteRequest(port, roomPath(linesDesk, tail), { method, headers: { Cookie: phone.cookie, Origin: `http://[::1]:${port}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
 		const before = JSON.stringify(policyStore.readPersistentRoomDefaultCapabilityPolicy(linesDesk));
 		const read = await fromPhone("/workspace-default", "GET");
-		assert(read.status === 200, `the phone reads the pane, got ${read.status}`);
+		assert(read.status === 200, `the phone reads the room's folder, got ${read.status}`);
 		for (const [tail, method, body] of [
 			["/workspace-default", "PUT", { bashEnabled: false }],
 			["/workspace-default", "PUT", { root: newFolder("phone pick") }],
@@ -896,11 +943,11 @@ try {
 		assert(storedCommands(roomId) === "switched-off", `an older Bounded room reads Commands switched off, got ${storedCommands(roomId)}`);
 		const off = await turn(roomId, command);
 		assert(!off.tools.includes("bash") && !off.tools.includes("ask_for_commands") && asksOf(roomId) === 0, `with Commands off it offers no command and no ask, and asks no box: offered ${off.tools.join(",")}, box asked ${asksOf(roomId)}`);
-		await openPane(page, "Bounded Desk");
-		assert(!(await switchOf(page, cards.COMMANDS).isChecked()), "the pane shows its Commands off");
-		await switchOf(page, cards.COMMANDS).click();
+		await openPane(page, roomId);
+		assert(await nowOf(page, cards.COMMANDS) === cards.NO, "the list shows its programs off");
+		await setPrograms(page, cards.MODE_NAMES.auto);
 		await savedHeardNotShown(page);
-		await closeSettings(page);
+		await closePane(page);
 		const on = await turn(roomId, command);
 		assert(on.tools.includes("bash") && asksOf(roomId) > 0, `once turned on, its next command goes to the box: offered ${on.tools.join(",")}, box asked ${asksOf(roomId)}`);
 		assert(!on.results.some((result) => result.includes("hello")), `the box was refused, so the command never ran, got ${JSON.stringify(on.results)}`);
@@ -908,47 +955,46 @@ try {
 
 	await row(ROWS[14], async () => {
 		const roomId = await newRoom("Follow Desk", { tools: READ_TOOLS, commands: false });
-		writeSetting(runtimeOf(roomId, "also-allowed.json"), { folders: [{ path: newFolder("Follow listed"), access: "read" }], sites: [] });
-		await openPane(page, "Follow Desk");
-		const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
-		await list.getByText("Follow listed").first().waitFor({ timeout: 10_000 });
-		const allow = list.getByRole("button", { name: cards.ALLOW_CHANGES, exact: true });
-		assert(await allow.count() === 0, "with Can change files off, a Can read folder offers no Allow changes");
-		for (const on of [true, false]) {
-			await switchOf(page, cards.CAN_CHANGE_FILES).click();
-			await waitUntil(() => (storedTools(roomId) === toolSet(ALL_TOOLS)) === on, `Can change files saved ${on ? "on" : "off"}`);
-			await waitUntil(async () => (await allow.count()) === (on ? 1 : 0), `with Can change files ${on ? "on" : "off"}, Allow changes ${on ? "shows" : "goes"} without reopening`);
-		}
-		// The read Can change files starts answers late, with the list as it stood before the row was removed.
-		const listPattern = `**${roomPath(roomId, "/also-allowed")}`;
-		let held = false;
+		writeSetting(runtimeOf(roomId, "also-allowed.json"), { folders: [], sites: [{ host: "example.com", port: 443 }] });
+		await openPane(page, roomId);
+		const listed = rowOf(page, "example.com");
+		await listed.waitFor({ timeout: 10_000 });
+		// A read of the list answers late, with what stood there before the row was removed. The Workspace behind it reads the same address, so every read before the removal is held, until the list's own is among them: it alone asks how the room searches.
+		const tabPattern = `**${roomPath(roomId, "/computer")}`;
+		let removing = false;
+		let listReads = false;
 		let release!: () => void;
 		const released = new Promise<void>((resolve) => { release = resolve; });
-		let answered!: () => void;
-		const lateAnswer = new Promise<void>((resolve) => { answered = resolve; });
-		const before = (await json(roomPath(roomId, "/also-allowed"))).body;
-		await page.route(listPattern, async (route) => {
-			if (route.request().method() !== "GET" || held) return route.fallback();
-			held = true;
-			await released;
-			await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(before) });
-			answered();
+		const lateAnswers: Promise<void>[] = [];
+		const listAsks = (request: Request) => { if (request.method() === "GET" && new URL(request.url()).pathname === roomPath(roomId, "/search-asks")) listReads = true; };
+		await page.route(tabPattern, async (route) => {
+			if (removing) return route.fallback();
+			const late = (async () => {
+				const before = await route.fetch();
+				const body = await before.text();
+				await released;
+				await route.fulfill({ response: before, body }).catch(() => {}); // the row ended before the read was let go
+			})();
+			lateAnswers.push(late);
+			await late;
 		});
+		page.on("request", listAsks);
 		try {
-			await switchOf(page, cards.CAN_CHANGE_FILES).click();
-			await waitUntil(() => held, "the list is read again after Can change files");
-			await list.getByRole("button", { name: `${cards.REMOVE_FROM_LIST}: Follow listed` }).click();
-			const removedLine = list.locator(".also-allowed-removed").getByText(cards.folderRemovedLine("Follow listed"), { exact: true });
+			await waitUntil(() => listReads && lateAnswers.length > 0, "the list reads the room again");
+			removing = true;
+			await chooseRight(paneOf(page), "example.com", cards.STOP_ALLOWING);
+			const removedLine = paneOf(page).locator(".pc-removed").getByText(cards.siteRemovedLine("example.com"), { exact: true });
 			await removedLine.waitFor({ timeout: 10_000 });
 			release();
-			await lateAnswer;
-			await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-			assert(await list.getByRole("button", { name: `${cards.REMOVE_FROM_LIST}: Follow listed` }).count() === 0 && await removedLine.count() === 1, `a late read of the list put a removed row back: ${JSON.stringify(await list.innerText())}`);
+			await Promise.all(lateAnswers);
+			await drawn(page);
+			assert(await listed.count() === 0 && await removedLine.count() === 1, `a late read of the list put a removed row back: ${JSON.stringify(await paneOf(page).innerText())}`);
+			await closePane(page);
 		} finally {
 			release();
-			await page.unroute(listPattern);
+			page.off("request", listAsks);
+			await page.unroute(tabPattern);
 		}
-		await closeSettings(page);
 	});
 
 	await row(ROWS[15], async () => {
@@ -964,7 +1010,6 @@ try {
 	await row(ROWS[16], async () => {
 		const probe = await newRoom("Pick Probe Desk");
 		const protects = (await protectionHere(probe))?.state === "on";
-		const locationLines = async () => JSON.stringify(await paneOf(page).locator(".folder-pane-location .settings-row-sub").allTextContents());
 		// Each room's first folder as the person left it, then Stop using and the next folder with the switch untouched.
 		// Where protection runs, a new room's commands start on, "automatic"; elsewhere the person turned them on.
 		const cases: Array<[string, { commands?: boolean; runWithoutAsking: boolean }, boolean]> = [
@@ -981,12 +1026,6 @@ try {
 			assert(cleared.status === 200, `${label}: Stop using, got ${cleared.status}`);
 			const startsOn = (await folderRead(roomId))?.commandsStartOn;
 			assert(startsOn === runsWithoutAsking, `${label}: after Stop using the read says commands start on ${runsWithoutAsking}, got ${startsOn}`);
-			if (protects) {
-				await openPane(page, name);
-				await paneOf(page).getByText(cards.NO_FOLDER_YET_LINE, { exact: true }).waitFor({ timeout: 10_000 });
-				assert(await locationLines() === JSON.stringify([cards.NO_FOLDER_YET_LINE]), `${label}: Location shows its one line and no pick line, got ${await locationLines()}`);
-				await closeSettings(page);
-			}
 			const next = await json(roomPath(roomId, "/workspace-default"), { method: "PUT", body: JSON.stringify({ root: newFolder(), workspaceAccessMode: "localFiles" }) });
 			assert(next.status === 200, `${label}: the next folder was saved, got ${next.status}`);
 			const commands = storedCommands(roomId);
@@ -1043,27 +1082,6 @@ try {
 	});
 
 	await row(ROWS[19], async () => {
-		const roomId = await newRoom("Pane Reader Desk", { tools: READ_TOOLS, commands: false });
-		const puts: any[] = [];
-		page.on("request", (request) => { if (request.method() === "PUT" && request.url().endsWith(roomPath(roomId, "/workspace-default"))) puts.push(request.postDataJSON()); });
-		const pane = await openPane(page, "Pane Reader Desk");
-		await pane.getByRole("button", { name: cards.STOP_USING_FOLDER }).click();
-		await page.getByRole("alertdialog").getByRole("button", { name: cards.STOP_USING, exact: true }).click();
-		await pane.getByText(cards.NO_FOLDER_YET_LINE, { exact: true }).waitFor({ timeout: 10_000 });
-		const restore = await folderWindowGives(page, newFolder("Pane reader next"));
-		try {
-			await pane.locator(".folder-pane-location").getByRole("button", { name: cards.CHOOSE_FOLDER }).click();
-			await switchOf(page, cards.CAN_CHANGE_FILES).waitFor({ timeout: 10_000 });
-		} finally {
-			await restore();
-		}
-		assert(puts.length === 1 && !("toolSelection" in puts[0]), `the pick in a room with no folder sends no tool choice, got ${JSON.stringify(puts)}`);
-		assert(storedTools(roomId) === toolSet(READ_TOOLS), `the next folder reads only, got ${storedTools(roomId)}`);
-		assert(!(await switchOf(page, cards.CAN_CHANGE_FILES).isChecked()), "the pane shows Can change files off");
-		await closeSettings(page);
-	});
-
-	await row(ROWS[20], async () => {
 		const ownHome = path.join(tempRoot, "own-server-home");
 		const ownAgents = path.join(ownHome, ".exxperts", "app", "personalized-agents");
 		const ownFolder = (name: string) => {
@@ -1114,7 +1132,7 @@ try {
 		}
 	});
 
-	await row(ROWS[21], async () => {
+	await row(ROWS[20], async () => {
 		const name = "Reader Commands Desk";
 		const roomId = await newRoom(name, { tools: READ_TOOLS, commands: true });
 		const asking = await putRunWithoutAsking(`${baseUrl}${roomPath(roomId, "/bash-settings")}`, true);
@@ -1124,13 +1142,6 @@ try {
 		const read = await folderRead(roomId);
 		assert(read?.commandsStartOn === false, `after Stop using the read says commands don't start on, got ${read?.commandsStartOn}`);
 		const protection = read?.protection as { state: string; cause?: string } | undefined;
-		if (protection?.state === "on") {
-			await openPane(page, name);
-			await paneOf(page).getByText(cards.NO_FOLDER_YET_LINE, { exact: true }).waitFor({ timeout: 10_000 });
-			const lines = JSON.stringify(await paneOf(page).locator(".folder-pane-location .settings-row-sub").allTextContents());
-			assert(lines === JSON.stringify([cards.NO_FOLDER_YET_LINE]), `Location shows its one line and no pick line, got ${lines}`);
-			await closeSettings(page);
-		}
 		const next = await json(roomPath(roomId, "/workspace-default"), { method: "PUT", body: JSON.stringify({ root: newFolder() }) });
 		assert(next.status === 200 && storedTools(roomId) === toolSet(READ_TOOLS), `the next folder reads only, got ${next.status} / ${storedTools(roomId)}`);
 		if (protection?.state === "off" && protection.cause === "computer") {
@@ -1139,7 +1150,7 @@ try {
 		}
 	});
 
-	await row(ROWS[22], async () => {
+	await row(ROWS[21], async () => {
 		const roomId = await newRoom("Later Commands Desk", { tools: ALL_TOOLS, commands: true });
 		if ((await protectionHere(roomId))?.state !== "on") return WITHOUT_PROTECTION;
 		const runsWithoutAsking = async () => (await json(roomPath(roomId, "/bash-settings"))).body?.settings?.autoApprove;

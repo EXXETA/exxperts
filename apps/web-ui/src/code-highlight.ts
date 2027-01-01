@@ -13,7 +13,8 @@
  * finished line is tokenized once, from the grammar state the line before it
  * left, and keeps its tokens; the line still being written stays plain. A
  * finished block's lines are cached by language and code, so a remount or a
- * room switch paints it coloured at once.
+ * room switch paints it coloured at once. A block that comes finished is
+ * coloured after it is drawn (colours-later.ts).
  */
 
 import type { GrammarState, ThemedToken } from "shiki/core";
@@ -96,6 +97,11 @@ export function highlightVersion(): number {
 export function subscribeHighlight(listener: () => void): () => void {
 	listeners.add(listener);
 	return () => listeners.delete(listener);
+}
+
+/** Whether code in this language can be coloured now. */
+export function highlightReady(language: CodeLanguage): boolean {
+	return engine?.ready(language) ?? false;
 }
 
 /**

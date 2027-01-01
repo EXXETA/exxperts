@@ -2,11 +2,16 @@ import crypto from "node:crypto";
 import type { PersistentRoomScheduleSummary } from "../../../pi-package/extensions/schedule-prompt/index.js";
 import type { L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
 import type { PersistentAgentInstance } from "./persistent-agent-store.js";
-import type { CardClosing } from "./thread-items-by-id.js";
+import type { CardClosing, MessageAuthor } from "./thread-items-by-id.js";
 
 const REQUIRED_L1B_SECTIONS = ["Chronos", "Deep Memory", "Active Items", "Recent Context"] as const;
 
 const STABLE_DURABLE_L1B_SECTIONS = ["Deep Memory", "Active Items"] as const;
+
+/** As the row keeps it: the writer's stored name goes no further than the server (lastMessageFor). */
+export type StoredLastMessage = { from: "person" | "room"; words: string; at: string; author?: MessageAuthor; task?: string; /** What a short answer answered. */ asked?: string; /** The question it ends with. */ question?: string; /** The task it filled in for the person to create, as its call holds it: whether it was created is looked up as the row is told. */ offer?: StoredOffer; /** Every task filled in for the person in this part of the chat, the newest first, while each may still wait for Create. */ offers?: Array<StoredOffer & { /** When it was filled in. */ at: string; /** The day and hour of a one-time task, on this computer's clock. */ once?: string }> };
+/** `mail`: it starts when a mail or a file comes, so there is no task to find it by before one did. */
+export type StoredOffer = { step: string; name: string; instructions: string; mail: boolean };
 
 export type PersistentAgentId = string;
 
@@ -310,8 +315,6 @@ export interface PersistentAgentActiveThreadSummary {
 	preparedByCheckpoint: boolean;
 	/** Still empty, so its first message runs on the room's conversation pick (emptyPersistentAgentThreadModelTarget's rule). */
 	followsConversationPick: boolean;
-	/** The last thing said, as one short line; on the desktop the person's own starts with "You: ". */
-	lastLine?: string;
 	/** What the conversation runs on. */
 	model: { provider: string; model: string };
 	activeTurn: PersistentAgentActiveTurnState;
@@ -335,6 +338,8 @@ export interface PersistentAgentStatus {
 	activeThread: PersistentAgentActiveThreadSummary | null;
 	/** A detached turn landed while nobody was connected; cleared when a session next binds to the room. */
 	unseenLandedAnswer?: PersistentAgentUnseenLandedAnswer;
+	/** exxperts closed before the room's last answer was finished, and nobody has opened the room since. */
+	stoppedEarly?: true;
 	displayName?: string;
 	description?: string;
 	role?: string;
@@ -342,6 +347,8 @@ export interface PersistentAgentStatus {
 	archivedAt?: number;
 	archivedBy?: string;
 	archivedReason?: string;
+	/** A temporary chat (temporary-room.ts). */
+	temporary?: true;
 	/** When the room at this address was made: a room made again at a gone room's address has a new one. */
 	createdAt?: number;
 	/** When a turn last started in this room, through any door (persistent-room-last-used.ts), or the estimate below; null when the room has neither (never used, or archived before it was given an estimate). The home screen's "Recently used" order and each door's "Used" line read it. */
@@ -352,6 +359,8 @@ export interface PersistentAgentStatus {
 	oneChat?: boolean;
 	/** The last message the person put out of view with Clear screen (cleared-screen.ts). */
 	clearedUpTo?: string;
+	/** The newest message its chat shows. The writer's stored name is the server's own: a route words it for who asks (room-last-message.ts). */
+	lastMessage?: StoredLastMessage;
 	l1a: { path: string; exists: boolean; bytes?: number };
 	l1b: { path: string; exists: boolean; bytes?: number; sections: string[]; missingSections: string[] };
 	sectionRegistry: { path: string; exists: boolean; missingSections: string[] };
@@ -372,8 +381,14 @@ export interface PersistentAgentStatus {
 		/** Notes Memorize has work for with no conversation waiting (notesToSortCount): Memorize stays open for them. */
 		notesToSort: number;
 	};
+	/** What the card that waits for this request's person asks, on one line: set by the routes that know who asks, absent while nothing waits. */
+	asks?: string;
 	/** How many open items the room's memory holds (open-items.ts). */
 	openItems?: number;
+	/** The first of them in one line, for the room's card. */
+	firstOpenItem?: string;
+	/** How many notes its Memory tab shows, open items among them. */
+	notes?: number;
 	scheduleSummary: PersistentRoomScheduleSummary;
 	promptBudget?: PersistentAgentPromptBudget;
 	memoryBudgetTokens?: number;
@@ -472,6 +487,10 @@ export interface PersistentAgentUnseenLandedAnswer {
 	firstUnopenedAt: number;
 	/** How many answers have landed since the mark was last cleared, the first included. */
 	unopenedCount: number;
+	/** exxperts closed before the answer was finished, with whatever it still asked. */
+	stoppedEarly?: true;
+	/** All that is unopened is what this due reminder's run said, which is told by itself (due-reminders.ts). */
+	reminder?: { id: string; name: string };
 }
 
 /** A lock a conversation ran on before a switch, and when it stopped. */

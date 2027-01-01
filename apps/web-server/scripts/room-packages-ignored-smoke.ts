@@ -7,8 +7,8 @@
 // server a way to run code. This smoke lists a missing npm package in both
 // settings files, puts a fake npm first on PATH that only writes down how it
 // was called, and opens each kind of room session against a synthetic
-// gateway: the live room over the socket, a scheduled run, a specialist task
-// and a maintenance worker. Each must answer, start no npm, and leave no
+// gateway: the live room over the socket, a scheduled run and
+// a maintenance worker. Each must answer, start no npm, and leave no
 // package folder behind. Throwaway HOME.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -221,16 +221,7 @@ try {
 		return result.assistantText;
 	});
 
-	// --- 3. A specialist task. The server runs it from the install folder;
-	// here it runs from the folder with the project settings.
-	await site("specialist task (persistent-room-specialist-execution)", async () => {
-		const execution = await import("../src/persistent-room-specialist-execution.js");
-		const plan = execution.buildSpecialistSessionPlan({ taskId: "tsk-room-packages", templateId: "document-html", brief: "Write the one-pager." });
-		const result = await execution.runSpecialistWorker({ plan, modelLock: MODEL, resolveExpectedModel: findModel, modelRegistry: registry(), cwd: workspaceRoot, agentDir });
-		return result.text;
-	});
-
-	// --- 4. A maintenance worker (Remember runs it from the room's cwd).
+	// --- 3. A maintenance worker (Remember runs it from the room's cwd).
 	await site("maintenance worker (persistent-agent-worker-runtime)", async () => {
 		const { runIsolatedPersistentAgentWorker } = await import("../src/persistent-agent-worker-runtime.js");
 		const result = await runIsolatedPersistentAgentWorker({

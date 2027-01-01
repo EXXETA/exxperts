@@ -3,6 +3,7 @@
 // two ends of that worker's protocol: typed calls by method name, a key that lets a newer call replace a queued one
 // (as the markdown worker's queue does), transferable payloads, and a worker that fails every pending call when it dies.
 
+import { whenLate } from "../../../seen-time";
 import { PreviewError, type PreviewFailure, previewFailure } from "./previewFailure";
 
 /** What one method takes and returns. */
@@ -134,12 +135,9 @@ export function createWorkerClient<M extends Methods>(worker: EngineWorker) {
       const id = ++state.next;
 
       return new Promise<M[K]["output"]>((resolve, reject) => {
-        const timeout = setTimeout(
-          () => fail(new PreviewError({ code: "office-timeout" })),
-          30_000,
-        );
+        const answered = whenLate(30_000, () => fail(new PreviewError({ code: "office-timeout" })));
         const abort = () => {
-          clearTimeout(timeout);
+          answered();
           pending.delete(id);
           reject(new WorkerClosedError({ message: "The call was aborted" }));
           worker.postMessage({ cancel: id } satisfies Cancel, []);
@@ -148,7 +146,7 @@ export function createWorkerClient<M extends Methods>(worker: EngineWorker) {
         options.signal?.addEventListener("abort", abort, { once: true });
         pending.set(id, {
           settle: (response) => {
-            clearTimeout(timeout);
+            answered();
             options.signal?.removeEventListener("abort", abort);
 
             if (!response.ok)
@@ -164,7 +162,7 @@ export function createWorkerClient<M extends Methods>(worker: EngineWorker) {
             resolve(response.value as M[K]["output"]);
           },
           reject: (error) => {
-            clearTimeout(timeout);
+            answered();
             options.signal?.removeEventListener("abort", abort);
             reject(error);
           },

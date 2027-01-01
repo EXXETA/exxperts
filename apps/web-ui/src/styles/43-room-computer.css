@@ -1,0 +1,51 @@
+/* What a room may do (components/room-rights.tsx) and where it works. */
+.pc-removed .list-row-title { color: var(--exx-text-muted); font: var(--type-small); }
+.pc-failed { color: var(--error-text); }
+
+/* Where the room works, and the window that chooses it (components/room-place.tsx). */
+.place-bar { display: block; height: 4px; margin: 6px 0; border-radius: 2px; background: color-mix(in srgb, var(--exx-text) 12%, transparent); overflow: hidden; }
+.place-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--exx-plan-shape); transition: width 0.4s linear; }
+:root:root:root .maintain-confirm-card.place-window { width: min(480px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; outline: 0; }
+.place-rows { display: grid; gap: 20px; margin: 20px 0 0; padding: 0; list-style: none; }
+.place-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; }
+.place-row > svg { color: var(--exx-text-muted); }
+.place-row b { display: block; font: var(--type-row); }
+:root:root:root .maintain-confirm-card .place-row p { margin: 2px 0 0; color: var(--exx-text-muted); font: var(--type-small); text-wrap: pretty; }
+.place-now { align-self: start; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--exx-text) 10%, transparent); font: var(--type-small); }
+:root:root:root .maintain-confirm-card .place-same { margin: 20px 0 0; color: var(--exx-text); font: var(--type-small); text-wrap: pretty; }
+:root:root:root .maintain-confirm-card .place-same + .place-same { margin-top: 4px; }
+
+/* What a room may do (components/room-rights.tsx): how it stands at the row's end, and its choices right under the row, or
+   over it at the window's foot. It may stand in any page, 320 px wide or 720. */
+.room-rights { display: grid; gap: 24px; }
+:root:root .room-rights .rights-row.has-second::before { content: none; }
+.rights-row .list-row-lead { width: 20px; }
+.rights-row .list-row-end { display: inline-flex; align-items: center; gap: 4px; max-width: 45%; color: var(--exx-text); font: var(--type-small); text-align: right; }
+/* Without an arrow there is nothing to choose, and it is grey. */
+.rights-row .list-row-end:not(:has(.rights-arrow)) { padding-right: 18px; color: var(--exx-text-muted); }
+.rights-arrow { display: inline-flex; flex: none; color: var(--exx-text-muted); }
+.rights-row.is-open { z-index: 2; background: var(--exx-row-hover); }
+.rights-row > .list-row-under:has(> .rights-menu:only-child) { padding: 0; }
+/* Over the list where nothing can keep commands from the person's other files. */
+.rights-open { display: flex; gap: 12px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warning) 12%, transparent); font: var(--type-small); text-wrap: pretty; & > svg { flex: none; margin-top: 2px; color: var(--warning-text); } & > p { margin: 0; } & b { font-weight: 600; } }
+.rights-always { margin: -12px 0 0; padding-inline: 8px; color: var(--exx-text-muted); font: var(--type-small); }
+:root:root .room-menu.rights-menu { top: calc(100% + 2px); right: 0; width: 320px; max-width: calc(100% - 16px); }
+:root:root .room-menu.rights-menu[data-over] { top: auto; bottom: calc(100% + 2px); }
+:root:root .room-menu.rights-menu > button { gap: 12px; padding-block: 6px; white-space: normal; text-wrap: pretty; }
+:root:root .room-menu.rights-menu > button > span { padding: 0; }
+.room-menu.rights-menu > button > span > small { padding: 0; }
+.rights-menu .ui-icon, .rights-menu svg { flex: none; }
+.rights-menu > button > svg:last-child:not(:first-child) { margin-left: auto; }
+.rights-waits { margin: 0; padding: 6px 10px; color: var(--exx-text-muted); font: var(--type-small); }
+.rights-typed { display: grid; justify-items: end; }
+.rights-typed > small { justify-self: start; color: var(--exx-text-muted); font: var(--type-small); }
+.rights-typed > .rs-btn { margin-top: 8px; }
+
+/* The room uses the browser now, on the tab's own mark while another tab shows. */
+.panel-tab-runs { position: absolute; top: 4px; right: 4px; display: grid; }
+.panel-tab-runs::before, .panel-tab-runs::after { content: ""; grid-area: 1 / 1; width: 8px; height: 8px; border-radius: 50%; background: var(--exx-working); }
+.panel-tab-runs::after { animation: pc-pulse 1.6s ease-out infinite; }
+@keyframes pc-pulse { from { transform: scale(1); opacity: 0.55; } to { transform: scale(2.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .panel-tab-runs::after { animation: none; opacity: 0; } }
+
+.att-head:has(> .panel-tabs) { container: panel-head / inline-size; }

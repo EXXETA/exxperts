@@ -2,15 +2,21 @@ name: Release
 
 # Builds the prebuilt per-OS archives (bundled Node runtime, no toolchain
 # needed on the target machine), smoke-tests them on bare runners, and
-# publishes a GitHub Release. workflow_dispatch runs everything except the
-# publish job, so the pipeline can be exercised without shipping anything.
+# makes a draft GitHub Release: nobody is offered it until the signed Mac app
+# is added and it is published by hand. workflow_dispatch runs everything
+# except the publish job, so the pipeline can be exercised without that too.
+#
+# Releases come from the public repository alone. In a private copy of it a run
+# by hand is a rehearsal: everything is built and tried, the Windows app without
+# its signature, and nothing can be published. A tag there stops at once.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
-# Default read-only token for every job; only the publish job elevates to
-# contents: write at the job level.
+# Default read-only token for every job; only the publish job and the one that
+# attaches the SBOMs elevate to contents: write, at the job level, and neither
+# runs a package from npm.
 permissions:
   contents: read
 
@@ -35,6 +41,27 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # The whole history, to see that the tag is on main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: A tag makes a release only in the public repository, and only on main
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "Not a tag run; nothing to guard."
+            exit 0
+          fi
+          if [ "$PRIVATE" != false ]; then
+            echo "Releases are not made from a private repository. Start this workflow by hand for a rehearsal." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "$GITHUB_REF_NAME is not on main. A release is made from a commit of main." >&2
+            exit 1
+          fi
 
       - name: Tag matches package.json version
         run: |
@@ -83,7 +110,7 @@ jobs:
         include:
           # bundle-release.mjs vendors the host platform's Node, so each
           # target must build on its matching runner.
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: linux-x64
           - os: macos-latest
             target: darwin-arm64
@@ -136,8 +163,8 @@ jobs:
   # (GUI works on macOS runners). This mac job is a build-validity check
   # only: its unsigned artifacts upload as a workflow artifact for
   # inspection, but the publish job drops them — the shipped mac app is
-  # signed + notarized locally and attached to the release right after
-  # publish.
+  # signed + notarized locally and added to the draft release before it is
+  # published.
   desktop-app-mac:
     needs: build
     runs-on: macos-latest
@@ -226,7 +253,8 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    environment: production-signing
+    # A rehearsal in a private repository has no such environment and signs nothing.
+    environment: ${{ !github.event.repository.private && 'production-signing' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -235,14 +263,18 @@ jobs:
           node-version: 22
           cache: npm
 
-      # No EXXETA_SKIP_BROWSER_INSTALL here either: generate-icon.mts renders
-      # the icons through the repo's Playwright Chromium.
+      # This job may ask for a sign-in to the signing service, so no package's own
+      # install script runs in it. Packing needs none of them.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      # generate-icon.mts renders the icons through the repo's Playwright Chromium.
+      - name: Fetch the browser that draws the icons
+        run: node node_modules/playwright/cli.js install chromium
 
       - name: Install desktop shell dependencies
         working-directory: apps/desktop
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -250,6 +282,7 @@ jobs:
           path: apps/desktop/build/payload
 
       - name: Azure login (OIDC, for Trusted Signing)
+        if: ${{ !github.event.repository.private }}
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -257,8 +290,14 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Build and sign Windows app (zip + setup exe)
+        if: ${{ !github.event.repository.private }}
         working-directory: apps/desktop
         run: node scripts/package.mjs --target win-x64 --skip-bundle --sign-windows
+
+      - name: Build Windows app without a signature (rehearsal)
+        if: ${{ github.event.repository.private }}
+        working-directory: apps/desktop
+        run: node scripts/package.mjs --target win-x64 --skip-bundle
 
       # The launch test on the signed payload package.mjs just staged and
       # trimmed: the Windows box worker, forked by the payload's own Node from
@@ -301,6 +340,86 @@ jobs:
             apps/desktop/dist-app/*.sha256
             apps/desktop/dist-app/latest.yml
             apps/desktop/dist-app/*.blockmap
+          if-no-files-found: error
+
+  # The Linux app, as a .deb and an AppImage. Both ship unsigned: there is no
+  # signature a desktop would look at. So the .deb never installs its own update
+  # (it opens the download page), and the AppImage compares its update with the
+  # sha512 in latest-linux.yml.
+  #
+  # A release doesn't wait for it: when this job fails nothing of Linux is
+  # uploaded, and publish goes on without those files.
+  #
+  # On Ubuntu 24.04 by name: "latest" moved on to 26.04, and the app is packed
+  # and tried on the oldest system most people have.
+  desktop-app-linux:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # No EXXETA_SKIP_BROWSER_INSTALL here either: generate-icon.mts renders
+      # the icons through the repo's Playwright Chromium.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install desktop shell dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-linux-x64
+          path: apps/desktop/build/payload
+
+      - name: Build Linux app (deb + AppImage)
+        working-directory: apps/desktop
+        run: node scripts/package.mjs --target linux-x64 --skip-bundle
+
+      # Installed as a person would, so the package's own AppArmor profile is
+      # what lets it start on Ubuntu 24.04 with its sandbox on.
+      - name: Smoke-test the installed .deb
+        working-directory: apps/desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11 fuse3 ./dist-app/exxperts-desktop-*.deb
+          EXXPERTS_PACKAGED_APP=/opt/exxperts/exxperts dbus-run-session -- xvfb-run -a npm run smoke:packaged
+
+      # Ubuntu 24.04 lets no AppImage make a sandbox, and the app then refuses
+      # to start. Allowed here, as on the systems the AppImage is for.
+      - name: Smoke-test the AppImage
+        working-directory: apps/desktop
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          EXXPERTS_PACKAGED_APP="$(ls "$PWD"/dist-app/exxperts-desktop-*.AppImage)" dbus-run-session -- xvfb-run -a npm run smoke:packaged
+
+      - name: Checksum the app artifacts
+        working-directory: apps/desktop
+        run: |
+          cd dist-app
+          shopt -s nullglob
+          set -- exxperts-desktop-*.deb exxperts-desktop-*.AppImage
+          test $# = 2 || { echo "expected 2 linux app artifacts (deb + AppImage), found: $*" >&2; exit 1; }
+          for name in "$@"; do
+            sha256sum "$name" | tee "$name.sha256"
+          done
+
+      # latest-linux.yml belongs to the AppImage built here: its sha512 is
+      # what an installed AppImage compares its update with.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-desktop-app-linux
+          path: |
+            apps/desktop/dist-app/exxperts-desktop-*.deb
+            apps/desktop/dist-app/exxperts-desktop-*.AppImage
+            apps/desktop/dist-app/*.sha256
+            apps/desktop/dist-app/latest-linux.yml
           if-no-files-found: error
 
   # Deliberately no setup-node here: the archive must run without any
@@ -369,21 +488,25 @@ jobs:
   # matrix regardless of the chosen ref.
   # SBOMs ride the release pipeline itself: a release created with the
   # workflow token does not fire other workflows' release triggers, so the
-  # standalone SBOM workflow would never see it. Generation lives here,
-  # attachment happens right after publish.
+  # standalone SBOM workflow would never see it. The tool that makes them comes
+  # from npm at that moment, so it runs with a token that can only read, and
+  # the next job, which can write to the release, only passes its files on.
+  # Each names what it needs: without that, GitHub skips a job when any job
+  # further up failed, so a failed Linux app would leave out the SBOMs too.
   sbom:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
-          cache: npm
       # The desktop SBOM keeps dev packages in: Electron is a devDependency
       # by npm convention but ships in every installer.
       - name: Generate SBOMs (CycloneDX)
@@ -391,18 +514,76 @@ jobs:
           # All four SBOMs read the lockfiles directly: no installed tree is
           # needed, so nothing platform-specific (mac-only optionals, runtime
           # workspace links) can make the inventory fail.
-          npx --yes @cyclonedx/cyclonedx-npm@4 --package-lock-only --omit dev --output-format JSON --output-file sbom-app.cdx.json
-          cd runtime && npx --yes @cyclonedx/cyclonedx-npm@4 --package-lock-only --omit dev --output-format JSON --output-file ../sbom-runtime.cdx.json
-          cd ../apps/desktop && npx --yes @cyclonedx/cyclonedx-npm@4 --package-lock-only --output-format JSON --output-file ../../sbom-desktop.cdx.json
-          cd ../document-tools && npx --yes @cyclonedx/cyclonedx-npm@4 --package-lock-only --omit dev --output-format JSON --output-file ../../sbom-document-tools.cdx.json
+          npx --yes @cyclonedx/cyclonedx-npm@4.2.1 --package-lock-only --omit dev --output-format JSON --output-file sbom-app.cdx.json
+          cd runtime && npx --yes @cyclonedx/cyclonedx-npm@4.2.1 --package-lock-only --omit dev --output-format JSON --output-file ../sbom-runtime.cdx.json
+          cd ../apps/desktop && npx --yes @cyclonedx/cyclonedx-npm@4.2.1 --package-lock-only --output-format JSON --output-file ../../sbom-desktop.cdx.json
+          cd ../document-tools && npx --yes @cyclonedx/cyclonedx-npm@4.2.1 --package-lock-only --omit dev --output-format JSON --output-file ../../sbom-document-tools.cdx.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: |
+            sbom-app.cdx.json
+            sbom-runtime.cdx.json
+            sbom-desktop.cdx.json
+            sbom-document-tools.cdx.json
+          if-no-files-found: error
+
+  sbom-attach:
+    if: ${{ !cancelled() && needs.sbom.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    needs: sbom
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sbom
       - name: Attach SBOMs to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" sbom-app.cdx.json sbom-runtime.cdx.json sbom-desktop.cdx.json sbom-document-tools.cdx.json --clobber
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" sbom-app.cdx.json sbom-runtime.cdx.json sbom-desktop.cdx.json sbom-document-tools.cdx.json --clobber
 
-  publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+  # Every check has to be green on this very commit before there is a draft: "All checks" (full.yml), started by hand on
+  # main. It may still run while the apps are built. If it isn't green yet, this fails and says so; once it is, "Re-run
+  # failed jobs" goes on from here. A person who has read what is red and lets it go all the same sets the repository's
+  # variable CHECKS_READ_BY_HAND to the commit.
+  all-checks-green:
+    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && !github.event.repository.private }}
     needs: [bare-machine-smoke, desktop-app-mac, desktop-app-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: All checks are green on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READ_BY_HAND: ${{ vars.CHECKS_READ_BY_HAND }}
+        run: |
+          if [ "$READ_BY_HAND" = "$GITHUB_SHA" ]; then
+            echo "::warning::Somebody read the checks of this commit and lets it go without a green run."
+            exit 0
+          fi
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/full.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100"
+          green="$(gh api "$runs" --jq '[.workflow_runs[] | select(.display_title == "All checks")][0].html_url // empty')"
+          if [ -z "$green" ]; then
+            echo "No green run of \"All checks\" on $GITHUB_SHA, for every system and without words. Start it, wait until it is green, and re-run this job." >&2
+            exit 1
+          fi
+          echo "Green: $green"
+
+  # Waits for the Linux app, but goes on without it when it failed.
+  publish:
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag'
+      && !github.event.repository.private
+      && needs.all-checks-green.result == 'success'
+      && needs.bare-machine-smoke.result == 'success'
+      && needs.desktop-app-mac.result == 'success'
+      && needs.desktop-app-windows.result == 'success' }}
+    needs: [all-checks-green, bare-machine-smoke, desktop-app-mac, desktop-app-windows, desktop-app-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -423,8 +604,8 @@ jobs:
       # The desktop-app-mac job is build-validation only; its unsigned app
       # must never reach the public release. Drop everything it produced
       # before SHA256SUMS.txt is assembled, so no unsigned mac bytes and no
-      # mac checksum lines can ship from CI. The signed replacements arrive
-      # post-publish — see the loud comment at the release-create step.
+      # mac checksum lines can ship from CI. The signed replacements are added
+      # to the draft: see the loud comment at the release-create step.
       - name: Exclude the unsigned CI mac app from the release
         run: |
           cd dist-release
@@ -453,7 +634,7 @@ jobs:
               return [name, hash];
             }));
             const archives = readdirSync(".").filter((f) =>
-              f.endsWith(".tar.gz") || f.endsWith(".zip") || f.endsWith(".dmg") || f.endsWith(".exe"));
+              f.endsWith(".tar.gz") || f.endsWith(".zip") || f.endsWith(".dmg") || f.endsWith(".exe") || f.endsWith(".deb") || f.endsWith(".AppImage"));
             for (const name of sums.keys()) {
               if (!archives.includes(name)) {
                 console.error(`SHA256SUMS.txt lists ${name} but the archive is missing`);
@@ -486,7 +667,7 @@ jobs:
       # download via the stable link verifies by name too. The upload globs
       # below match the alias names as well. The two mac aliases
       # (exxperts-desktop-mac-arm64.dmg / .zip) are NOT created here — they
-      # are byte copies of the signed local mac build, added post-publish
+      # are byte copies of the signed local mac build, added to the draft
       # (see the loud comment at the release-create step).
       - name: Add stable-alias app downloads
         run: |
@@ -494,12 +675,19 @@ jobs:
           cd dist-release
           cp "exxperts-desktop-$version-win-x64.zip" exxperts-desktop-win-x64.zip
           cp "exxperts-setup-$version.exe" exxperts-setup-win-x64.exe
+          # The Linux app may be missing, but never by half.
+          if [ -e latest-linux.yml ]; then
+            cp "exxperts-desktop-$version-linux-amd64.deb" exxperts-desktop-linux-amd64.deb
+            cp "exxperts-desktop-$version-linux-x86_64.AppImage" exxperts-desktop-linux-x86_64.AppImage
+          else
+            echo "::warning::This release has no Linux app: its job failed. See docs/release-pipeline.md before you publish the draft."
+          fi
           # shellcheck disable=SC2016 # single quotes are deliberate: JS, not shell
           node -e '
             const { createHash } = require("crypto");
             const fs = require("fs");
-            const aliases = ["exxperts-desktop-win-x64.zip", "exxperts-setup-win-x64.exe"];
-            for (const name of aliases) {
+            const aliases = ["exxperts-desktop-win-x64.zip", "exxperts-setup-win-x64.exe", "exxperts-desktop-linux-amd64.deb", "exxperts-desktop-linux-x86_64.AppImage"];
+            for (const name of aliases.filter((one) => fs.existsSync(one))) {
               const hash = createHash("sha256").update(fs.readFileSync(name)).digest("hex");
               fs.appendFileSync("SHA256SUMS.txt", `${hash}  ${name}\n`);
               console.log(`${hash}  ${name}`);
@@ -521,13 +709,15 @@ jobs:
           cat > release-notes.md <<'EOF'
           Prebuilt Exxperts archives with a vendored Node runtime. No Node, npm, or Git needs to be installed on the target machine; unpack and run.
 
-          Desktop app (window + tray around the same local server). Both desktop builds are signed — the macOS app is notarized by Apple, the Windows binaries are publisher-signed by Exxeta AG — so neither platform shows an unknown-publisher prompt on first launch:
+          Desktop app (window + tray around the same local server). The macOS and Windows builds are signed — the macOS app is notarized by Apple, the Windows binaries are publisher-signed by Exxeta AG — so neither platform shows an unknown-publisher prompt on first launch. The Linux files are not signed: compare them with `SHA256SUMS.txt`:
 
           | Platform | Download |
           | --- | --- |
           | Windows x64 installer | `exxperts-setup-__VERSION__.exe` |
           | Windows x64 portable | `exxperts-desktop-__VERSION__-win-x64.zip` |
-          | macOS Apple Silicon | `exxperts-desktop-__VERSION__-mac-arm64.dmg` (or the `-mac-arm64.zip`) — the macOS assets are attached within minutes of this release going live (they are uploaded from the signed build) |
+          | macOS Apple Silicon | `exxperts-desktop-__VERSION__-mac-arm64.dmg` (or the `-mac-arm64.zip`) |
+          | Ubuntu, Debian, Mint, x64 | `exxperts-desktop-__VERSION__-linux-amd64.deb` |
+          | Other Linux, x64 | `exxperts-desktop-__VERSION__-linux-x86_64.AppImage` |
 
           The versionless copies of the same files (`exxperts-desktop-mac-arm64.dmg`, `exxperts-setup-win-x64.exe`, ...) exist so `releases/latest/download` links always point at the newest release; they have their own lines in `SHA256SUMS.txt`.
 
@@ -547,10 +737,13 @@ jobs:
 
           (On Windows PowerShell: `(Get-FileHash exxperts-__VERSION__-win-x64.zip -Algorithm SHA256).Hash` and compare against the archive's line in SHA256SUMS.txt.)
 
-          Checksums are computed in CI from the tagged commit; each archive also passed a bare-machine smoke test on its target OS before this release was published. The macOS desktop lines are appended to `SHA256SUMS.txt` when the signed macOS assets are attached.
+          Checksums are computed in CI from the tagged commit; each archive also passed a bare-machine smoke test on its target OS before this release was published. The macOS desktop app is signed and checked on a Mac, and its lines are in `SHA256SUMS.txt` too.
           EOF
           # A semver version has no sed replacement metacharacters (& / \).
           sed -i "s/__VERSION__/$version/g" release-notes.md
+          if [ ! -e dist-release/latest-linux.yml ]; then
+            sed -i -e '/-linux-amd64\.deb/d' -e '/\.AppImage/d' -e 's/ The Linux files are not signed: .*$/:/' -e 's/first launch\.:$/first launch:/' release-notes.md
+          fi
           # latest.yml / *.blockmap feed the desktop apps' user-initiated
           # one-click updater (electron-updater reads them from the latest
           # release). nullglob keeps a missing blockmap from turning into a
@@ -559,7 +752,8 @@ jobs:
           # ============== NO MAC DESKTOP ASSETS ARE UPLOADED HERE ==========
           # The macOS desktop assets are DELIBERATELY absent from this list.
           # They come from the signed local build (Developer ID + notarized +
-          # stapled) and are uploaded to this release right after publish:
+          # stapled) and are added to this draft before it is published
+          # (scripts/release-files.mjs prepares and checks them):
           #   - the signed dmg + zip
           #   - their .sha256 files, with their lines APPENDED to
           #     SHA256SUMS.txt
@@ -571,13 +765,19 @@ jobs:
           # Never attach the CI mac build: it is unsigned and exists only as
           # a build-validity check.
           # =================================================================
+          #
+          # A draft: every installed app looks for the newest release each six
+          # hours, and one published without the Mac files offers Mac users an
+          # update that fails. The install lines don't see a draft either.
           shopt -s nullglob
           gh release create "$GITHUB_REF_NAME" \
+            --draft \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \
             $prerelease_flag \
             dist-release/exxperts-*.tar.gz dist-release/exxperts-*.zip \
             dist-release/exxperts-setup-*.exe \
+            dist-release/exxperts-desktop-*.deb dist-release/exxperts-desktop-*.AppImage \
             dist-release/latest*.yml dist-release/*.blockmap \
             dist-release/SHA256SUMS.txt

@@ -1,6 +1,6 @@
-/* The settings windows' new look: Settings' AI setup -------------------------
-   Loaded after the look's other page files, and built while the switch is off
-   as they are: every rule starts with .settings-dialog.settings-look-next and
+/* The settings windows' look: Settings' AI setup -------------------------
+   Loaded after the look's other page files. Every rule starts as in
+   44-settings-look.css and
    names AI setup's own section (.ai-profile-switcher-section), since
    .ai-setup-section alone also holds Web search and Remote access. The lines
    under the list use app-wide classes (.cli-note, .settings-help,
@@ -42,7 +42,7 @@
 	align-items: center;
 	gap: 2px 12px;
 	box-sizing: border-box;
-	height: 64px;
+	height: 48px;
 	padding: 0;
 }
 .settings-dialog.settings-look-next .ai-profile-switcher-section :is(.ai-profile-main, .ai-profile-text, .ai-profile-side) {
@@ -57,7 +57,7 @@
 	min-width: 0;
 	overflow: hidden;
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 	white-space: nowrap;
@@ -73,7 +73,7 @@
 	flex: none;
 	margin-left: 8px;
 }
-.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-side > .rs-btn {
+.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-side > :is(.rs-btn, .ai-profile-ways) {
 	grid-column: 2;
 	grid-row: 1 / -1;
 }
@@ -101,7 +101,7 @@
 	margin: 0;
 	overflow: hidden;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	white-space: nowrap;
 	text-overflow: ellipsis;
@@ -118,14 +118,16 @@
 	border-radius: 50%;
 	background: var(--exx-success);
 }
-.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub[data-status="signed-out"]::before {
+.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub[data-status="signed-out"]::before,
+.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub[data-status="not-connected"]::before,
+.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub[data-status="no-key"]::before {
 	background: none;
 	border: 1.5px solid var(--muted);
 }
-.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub:is([data-status="setup-needed"], [data-status="refused"], [data-status="refused-no-workspace"]) {
+.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub:is([data-status="setup-needed"], [data-status="refused"], [data-status="refused-no-workspace"], [data-status$="-closed"], [data-status^="no-answer"]) {
 	color: var(--fg-soft);
 }
-.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub:is([data-status="setup-needed"], [data-status="refused"], [data-status="refused-no-workspace"])::before {
+.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-sub:is([data-status="setup-needed"], [data-status="refused"], [data-status="refused-no-workspace"], [data-status$="-closed"], [data-status^="no-answer"])::before {
 	background: var(--exx-warning);
 }
 /* Waiting in the browser: the 12 px spinner, which keeps turning with reduced motion too. */
@@ -153,8 +155,7 @@
 }
 /* "· N room models" ends the status line in its words: the line's muted
    13/18, the full text colour under the pointer, the chevron pointing down
-   while shut and up while open. Kept out of the button family
-   (buttons-look-ui-smoke.ts). */
+   while shut and up while open. Kept out of the button family. */
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-models-toggle {
 	flex: none;
 	display: inline-flex;
@@ -169,7 +170,7 @@
 	background: none;
 	color: var(--muted);
 	font-family: var(--exx-font-sans);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	font-weight: 400;
 	white-space: nowrap;
@@ -207,7 +208,7 @@
 	border: 0;
 	border-radius: 0;
 	background: none;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-models > p {
@@ -242,14 +243,14 @@
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-signin-instructions {
 	overflow-wrap: anywhere;
 	padding: 0 0 16px;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
 /* Copilot's form and a key form's refusal, here and in the panel: the
    field's label a row title's (44-settings-look.css), its help and its red line 13/18. */
 .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-key-form :is(.copilot-address-hint, .add-provider-key-error) {
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
@@ -258,7 +259,7 @@
 /* Until the bars are due, the card keeps their room with no edge, so nothing flashes or jumps. */
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-card-loading:not(:has(> .ai-profile-loading-row)) {
 	box-sizing: border-box;
-	height: calc(3 * 64px + 2px);
+	height: calc(3 * 48px);
 	border-color: transparent;
 	background: none;
 }
@@ -273,10 +274,7 @@
 	align-items: center;
 	gap: 2px;
 	box-sizing: border-box;
-	height: 64px;
-}
-.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-loading-row + .ai-profile-loading-row {
-	border-top: 1px solid var(--exx-hairline);
+	height: 48px;
 }
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-loading-row > span {
 	display: block;
@@ -285,7 +283,7 @@
 	border-radius: 5px;
 	background: var(--look-ai-fill);
 }
-.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-loading-row > span + span {
+.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-loading-row > span:where(:not(:first-child)) {
 	width: 180px;
 	height: 8px;
 	border-radius: 4px;
@@ -300,7 +298,7 @@
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-card:not(.ai-profile-card-loading) > .ai-profile-card-empty {
 	padding: 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
@@ -322,7 +320,7 @@
 	border-radius: 12px;
 	background: var(--look-ai-tile);
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .ai-profile-switcher-section > :is(.checkpoint-proposal-error, .settings-help[role="status"])::before,
@@ -343,7 +341,7 @@
 .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-block > :is(.cli-note, .settings-help) {
 	margin: 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
@@ -353,16 +351,26 @@
 	overflow-wrap: anywhere;
 }
 /* A saved key's buttons go under its provider's name where they would leave it too little. */
-@media (min-width: 761px) {
-	.settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group .settings-row:has(> .settings-row-value > .rs-btn ~ .rs-btn) {
+.settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group .settings-row:has(> .settings-row-value > .rs-btn ~ .rs-btn) {
+	flex-flow: row wrap;
+	row-gap: 8px;
+}
+.settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group .settings-row:has(> .settings-row-value > .rs-btn ~ .rs-btn) > .settings-row-main {
+	flex: 1 1 180px;
+}
+/* On a phone they stand on one line under it. */
+@media (max-width: 760px) {
+	:root .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group .settings-row:has(> .settings-row-value > .rs-btn ~ .rs-btn) > .settings-row-value {
+		display: flex;
 		flex-wrap: wrap;
-		row-gap: 8px;
+		gap: 8px;
+		max-width: 100%;
 	}
-	.settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group .settings-row:has(> .settings-row-value > .rs-btn ~ .rs-btn) > .settings-row-main {
-		flex-basis: 180px;
+	:root .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group .settings-row:has(> .settings-row-value > .rs-btn ~ .rs-btn) > .settings-row-value > .rs-btn {
+		margin-inline: 0;
 	}
 }
-/* Add provider's panel: its rows are the look's form rows already; a key
+/* Connect AI's panel: its rows are the look's form rows already; a key
    form opened under one sits on the name's edge, 16 above the next line. */
 .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-panel {
 	grid-template-columns: minmax(0, 1fr);
@@ -382,7 +390,7 @@
 }
 .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-instructions:not(.ai-profile-signin-instructions) {
 	padding: 0 0 16px;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
@@ -430,10 +438,10 @@
 
 /* A refused key's line under a provider's note: scrolled in far enough that
    the card's end clears the window's bottom by 16. Below the line: the form's
-   6, the note's two lines (38), its 12, the card's edge (1) and one more for
-   the lines' fractions. */
+   6, the note's two lines (38), its 12, the card's own 6 and two more for the
+   lines' fractions. */
 .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group:has(.add-provider-key-note) .add-provider-key-error {
-	scroll-margin-bottom: calc(75px + var(--phone-keyboard-lift, 0px));
+	scroll-margin-bottom: calc(80px + var(--phone-keyboard-lift, 0px));
 }
 /* The phone keyboard covers the pane's bottom without shrinking it: while a
    refused key's line shows, the section ends with the keyboard's height more
@@ -446,5 +454,5 @@
 
 :root:root:root .settings-dialog.settings-look-next {
 	/* AI MODELS: the code to type while a sign-in waits reads like any other line. */
-	& .add-provider-instructions { color: var(--exx-text); font-size: 13.5px; font-weight: 400; line-height: 20px; letter-spacing: normal; }
+	& .add-provider-instructions { color: var(--exx-text); font-size: var(--size-small); font-weight: 400; line-height: 18px; letter-spacing: normal; }
 }

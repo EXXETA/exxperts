@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { productAppStatePath } from "../../product-state-paths.js";
+import { cronOfMonthDay, isMonthDay, type MonthDay, monthDayOfCron } from "./month-day.js";
 
 export type PersistentRoomScheduleType = "once" | "interval" | "cron";
 export type PersistentRoomScheduleStatus = "never_run" | "success" | "error" | "blocked" | "missed";
@@ -16,6 +17,8 @@ export interface PersistentRoomScheduleJob {
 	prompt: string;
 	createdAt: string;
 	updatedAt: string;
+	/** The time a one-time task had its turn, whether or not it went well. Kept here too, as its run lies in another folder. */
+	hadTurnAt?: string;
 	lastRunAt: string | null;
 	lastStatus: PersistentRoomScheduleStatus | null;
 	lastError: string | null;
@@ -30,6 +33,8 @@ export interface PersistentRoomScheduleJob {
 	tellOnlyNew?: true;
 	/** The room learns nothing from this job's runs. Absent: it learns as the room does. */
 	memoryOff?: true;
+	/** The zone its daily or weekly time is read in, where the person's page was in another than the server. Absent: the server's own, so on a person's computer a task goes by the clock they see, wherever they take it. */
+	timeZone?: string;
 	/** The id of the window's Create that made it, so a Create sent again finds it instead of making a second. */
 	requestId?: string;
 }
@@ -76,7 +81,7 @@ export interface ParsedPersistentRoomSchedule {
 	intervalMs?: number;
 }
 
-export type PersistentRoomScheduleDueOccurrenceStrategy = "once_nextRunAt" | "interval_anchor" | "simple_daily_cron" | "simple_weekly_cron";
+export type PersistentRoomScheduleDueOccurrenceStrategy = "once_nextRunAt" | "interval_anchor" | "simple_daily_cron" | "simple_weekly_cron" | "simple_monthly_cron";
 export type PersistentRoomScheduleDueOccurrenceSkipReason =
 	| "disabled"
 	| "not_due"
@@ -102,6 +107,8 @@ export interface AddPersistentRoomScheduleJobInput {
 	setUpBy?: ScheduleSetter;
 	tellOnlyNew?: boolean;
 	memoryOff?: boolean;
+	/** The zone a daily or weekly time is meant in; kept with a time given in the same call, and nothing without one. */
+	timeZone?: string;
 	/** A Create sent again with the same id, by the same sender, gets the job it made back, so a lost answer never makes two. */
 	requestId?: string;
 	/** Who sends it; required with `requestId`. */
@@ -125,6 +132,8 @@ export interface UpdatePersistentRoomScheduleJobInput {
 	setUpBy?: ScheduleSetter;
 	tellOnlyNew?: boolean;
 	memoryOff?: boolean;
+	/** The zone a daily or weekly time is meant in; kept with a time given in the same call, and nothing without one. */
+	timeZone?: string;
 	/** Switches on a one-time job only if, at this write, it is still switched off as missed, so an Off made since stays. */
 	switchOnIfMissed?: boolean;
 	/** The `updatedAt` the caller saw; a task changed since is left as it is, as a move must not undo a later switch. */
@@ -137,7 +146,7 @@ export const SCHEDULE_PATTERN_CANNOT_RUN_CODE = "schedule_pattern_cannot_run";
 export const SCHEDULE_CHANGED_SINCE_CODE = "schedule_changed_since";
 /** A Create sent again whose job has since been moved or deleted: it makes nothing, and says where to no one. */
 export const SCHEDULE_CREATED_THEN_GONE_CODE = "schedule_created_then_gone";
-export const SCHEDULE_PATTERN_CANNOT_RUN_SENTENCE = "This pattern can't run yet. Use Daily or Weekly, or the Interval type to repeat every few minutes or hours.";
+export const SCHEDULE_PATTERN_CANNOT_RUN_SENTENCE = "This pattern can't run yet. Use Daily, Weekly or Monthly, or the Interval type to repeat every few minutes or hours.";
 
 const STORE_VERSION = 1 as const;
 const SCHEDULE_ROOT_DIRNAME = "persistent-room-schedules";
@@ -208,7 +217,8 @@ function atomicWriteJson(file: string, value: unknown): void {
 	writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`, { hiddenTemp: true });
 }
 
-function normalizeStoredJob(value: unknown): PersistentRoomScheduleJob {
+/** A job as a file holds it, checked; throws on one that can't be read. */
+export function normalizeStoredJob(value: unknown): PersistentRoomScheduleJob {
 	if (!value || typeof value !== "object") throw new Error("invalid persistent room schedule job");
 	const raw = value as Partial<PersistentRoomScheduleJob>;
 	if (!JOB_ID_PATTERN.test(String(raw.id ?? ""))) throw new Error("invalid persistent room schedule job id");
@@ -227,6 +237,7 @@ function normalizeStoredJob(value: unknown): PersistentRoomScheduleJob {
 		prompt: requireNonEmptyString(raw.prompt, "prompt"),
 		createdAt: requireIsoDateString(raw.createdAt, "createdAt"),
 		updatedAt: requireIsoDateString(raw.updatedAt, "updatedAt"),
+		...(typeof raw.hadTurnAt === "string" ? { hadTurnAt: requireIsoDateString(raw.hadTurnAt, "hadTurnAt") } : {}),
 		lastRunAt: raw.lastRunAt === null || raw.lastRunAt === undefined ? null : requireIsoDateString(raw.lastRunAt, "lastRunAt"),
 		lastStatus,
 		lastError: raw.lastError === null || raw.lastError === undefined ? null : String(raw.lastError),
@@ -234,6 +245,7 @@ function normalizeStoredJob(value: unknown): PersistentRoomScheduleJob {
 		...(raw.setUpBy === undefined ? {} : { setUpBy: storedSetter(raw.setUpBy) }),
 		...(raw.tellOnlyNew === true ? { tellOnlyNew: true } : {}),
 		...(raw.memoryOff === true ? { memoryOff: true } : {}),
+		...(typeof raw.timeZone === "string" && isTimeZone(raw.timeZone) ? { timeZone: raw.timeZone } : {}),
 		...(typeof raw.requestId === "string" && REQUEST_ID_PATTERN.test(raw.requestId) ? { requestId: raw.requestId } : {}),
 	};
 }
@@ -309,11 +321,12 @@ function upcomingIntervalRunAt(job: PersistentRoomScheduleJob, now: Date): strin
 	return new Date(anchor.getTime() + passed * intervalMs).toISOString();
 }
 
-export function summarizePersistentRoomScheduleJobs(jobs: PersistentRoomScheduleJob[]): PersistentRoomScheduleSummary {
+export function summarizePersistentRoomScheduleJobs(jobs: PersistentRoomScheduleJob[], now = new Date()): PersistentRoomScheduleSummary {
 	const enabledJobs = jobs.filter((job) => job.enabled);
+	// A task that comes once keeps its time after it ran, which is no next one.
 	const nextRunAt = enabledJobs
-		.map((job) => job.nextRunAt)
-		.filter((value): value is string => typeof value === "string" && value.length > 0)
+		.map((job) => nextPersistentRoomScheduleRunAt(job, now))
+		.filter((value): value is string => value !== null)
 		.sort()[0] ?? null;
 	const jobsWithLastRun = jobs
 		.filter((job) => job.lastRunAt)
@@ -349,18 +362,32 @@ function parseIsoDate(value: unknown): Date | null {
 	return date;
 }
 
-// The cron shapes the due calculation runs: second 0, a fixed minute and hour,
-// any day of the month and month, and every day of the week or some of them
-// (a list of days and ranges, 0 and 7 both Sunday). days is null for every day.
-function parseSimpleWeeklyCron(expression: string): { hour: number; minute: number; days: ReadonlySet<number> | null } | null {
+/** When a daily, weekly or monthly task comes. */
+interface SimpleCron {
+	hour: number;
+	minute: number;
+	/** Null for every day, and for a monthly one. */
+	days: ReadonlySet<number> | null;
+	/** The one day of each month it comes on. */
+	month?: MonthDay;
+}
+
+// The cron shapes the due calculation runs: second 0, a fixed minute and hour, any month, and either every day of the
+// week or some of them (a list of days and ranges, 0 and 7 both Sunday), or one day of the month (month-day.ts).
+export function parseSimpleCron(expression: string): SimpleCron | null {
 	const fields = expression.trim().replace(/\s+/g, " ").split(" ");
 	if (fields.length !== 6) return null;
 	const [second, minuteRaw, hourRaw, dayOfMonth, month, dayOfWeek] = fields;
-	if (second !== "0" || dayOfMonth !== "*" || month !== "*") return null;
+	if (second !== "0" || month !== "*") return null;
 	if (!validateCronNumber(minuteRaw, 0, 59) || !validateCronNumber(hourRaw, 0, 23)) return null;
+	const at = { hour: Number(hourRaw), minute: Number(minuteRaw) };
+	if (dayOfMonth !== "*") {
+		const on = monthDayOfCron(dayOfMonth, dayOfWeek);
+		return on && { ...at, days: null, month: on };
+	}
 	const days = dayOfWeek === "*" ? null : parseCronDaysOfWeek(dayOfWeek);
 	if (days === undefined) return null;
-	return { hour: Number(hourRaw), minute: Number(minuteRaw), days: days && days.size === 7 ? null : days };
+	return { ...at, days: days && days.size === 7 ? null : days };
 }
 
 // A day-of-week field of days and ranges, no steps; undefined for anything else.
@@ -378,38 +405,90 @@ function parseCronDaysOfWeek(field: string): Set<number> | undefined {
 	return days;
 }
 
-function sameWeeklyTiming(a: ReturnType<typeof parseSimpleWeeklyCron>, b: ReturnType<typeof parseSimpleWeeklyCron>): boolean {
+function sameTiming(a: SimpleCron | null, b: SimpleCron | null): boolean {
 	if (!a || !b || a.hour !== b.hour || a.minute !== b.minute) return false;
+	if (a.month || b.month) return a.month !== undefined && b.month !== undefined && cronOfMonthDay(a.month) === cronOfMonthDay(b.month);
 	if (!a.days || !b.days) return a.days === b.days;
 	return a.days.size === b.days.size && [...a.days].every((day) => b.days!.has(day));
 }
 
-/** True when the due calculation can run this schedule; only cron patterns outside the daily and weekly shapes cannot. */
+/** True when the due calculation can run this schedule; only cron patterns outside the daily, weekly and monthly shapes cannot. */
 export function persistentRoomScheduleCanRun(type: PersistentRoomScheduleType, schedule: string): boolean {
-	return type !== "cron" || parseSimpleWeeklyCron(schedule) !== null;
+	return type !== "cron" || parseSimpleCron(schedule) !== null;
 }
 
-/** When a job runs next, as ISO, or null: turned off, over, or a pattern the due calculation cannot run. Cron times are the server's own time zone's. */
+/** When a job runs next, as ISO, or null: turned off, over, or a pattern the due calculation cannot run. Cron times are read in the task's zone, else the server's. */
 export function nextPersistentRoomScheduleRunAt(job: PersistentRoomScheduleJob, now = new Date()): string | null {
 	if (!job.enabled) return null;
 	if (job.type !== "cron") {
 		const at = job.type === "interval" ? upcomingIntervalRunAt(job, now) : job.nextRunAt;
 		return at && new Date(at).getTime() > now.getTime() ? at : null;
 	}
-	const weekly = parseSimpleWeeklyCron(job.schedule);
-	if (!weekly) return null;
-	for (let ahead = 0; ahead <= 7; ahead += 1) {
-		const at = new Date(now);
-		at.setDate(at.getDate() + ahead);
-		at.setHours(weekly.hour, weekly.minute, 0, 0);
-		if (at.getTime() > now.getTime() && (!weekly.days || weekly.days.has(at.getDay()))) return at.toISOString();
+	const cron = parseSimpleCron(job.schedule);
+	if (!cron) return null;
+	// From one month's last Sunday to the next one's are five weeks at most.
+	for (let ahead = 0; ahead <= (cron.month ? 36 : 7); ahead += 1) {
+		const day = clockTimeOn(now, ahead, cron, job.timeZone);
+		if (day.at.getTime() > now.getTime() && comesOn(cron, day)) return day.at.toISOString();
 	}
 	return null;
 }
 
-function computeSimpleWeeklyCronDueAt(job: PersistentRoomScheduleJob, now: Date): PersistentRoomScheduleDueOccurrenceResult {
-	const weekly = parseSimpleWeeklyCron(job.schedule);
-	if (!weekly) {
+export const serverTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+const zoneClocks = new Map<string, Intl.DateTimeFormat>();
+
+/** Throws for a zone this computer doesn't know. */
+function zoneClock(timeZone: string): Intl.DateTimeFormat {
+	let clock = zoneClocks.get(timeZone);
+	if (!clock) zoneClocks.set(timeZone, clock = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }));
+	return clock;
+}
+
+export function isTimeZone(value: string): boolean {
+	try {
+		return value.length <= 64 && Boolean(zoneClock(value));
+	} catch {
+		return false;
+	}
+}
+
+/** A zone as a task keeps it, also where it is the server's own today: a laptop travels, and "every morning at 8" stays where it was said. */
+function zoneKept(value: string): { timeZone?: string } {
+	if (!isTimeZone(value)) throw new Error("invalid schedule time zone");
+	return { timeZone: value };
+}
+
+/** What the zone's clocks show at an instant, as if that were UTC. */
+function clockIn(timeZone: string, at: number): number {
+	const parts = Object.fromEntries(zoneClock(timeZone).formatToParts(at).map(({ type, value }) => [type, Number(value)]));
+	return Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!);
+}
+
+interface ClockDay { at: Date; weekday: number; date: number; /** How many days its month has. */ ofMonth: number }
+const comesOn = (cron: SimpleCron, day: ClockDay): boolean => (cron.month ? isMonthDay(cron.month, day) : !cron.days || cron.days.has(day.weekday));
+
+/** A time of day so many days from `from`'s day, and which day that is, in this zone or the server's own. */
+function clockTimeOn(from: Date, days: number, time: { hour: number; minute: number }, timeZone: string | undefined): ClockDay {
+	if (timeZone === undefined) {
+		const at = new Date(from);
+		at.setDate(at.getDate() + days);
+		at.setHours(time.hour, time.minute, 0, 0);
+		return { at, weekday: at.getDay(), date: at.getDate(), ofMonth: new Date(at.getFullYear(), at.getMonth() + 1, 0).getDate() };
+	}
+	const wall = new Date(clockIn(timeZone, from.getTime()));
+	wall.setUTCDate(wall.getUTCDate() + days);
+	wall.setUTCHours(time.hour, time.minute, 0, 0);
+	const shown = wall.getTime();
+	const offsets = [shown - DAY_MS, shown + DAY_MS].map((near) => clockIn(timeZone, near) - near);
+	// An hour the clock shows twice is its first; one it skips is the hour after, as setHours reads both.
+	const at = offsets.map((offset) => shown - offset).find((instant) => clockIn(timeZone, instant) === shown) ?? shown - offsets[0]!;
+	return { at: new Date(at), weekday: wall.getUTCDay(), date: wall.getUTCDate(), ofMonth: new Date(Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth() + 1, 0)).getUTCDate() };
+}
+
+function computeSimpleCronDueAt(job: PersistentRoomScheduleJob, now: Date): PersistentRoomScheduleDueOccurrenceResult {
+	const cron = parseSimpleCron(job.schedule);
+	if (!cron) {
 		try {
 			validateCronExpression(job.schedule);
 			return { due: false, reason: "unsupported_cron_due_calculation" };
@@ -419,27 +498,29 @@ function computeSimpleWeeklyCronDueAt(job: PersistentRoomScheduleJob, now: Date)
 	}
 	const createdAt = parseIsoDate(job.createdAt);
 	if (!createdAt) return { due: false, reason: "invalid_daily_cron" };
-	// The latest occurrence at or before now, in the server's own time zone.
-	const candidate = new Date(now);
-	candidate.setHours(weekly.hour, weekly.minute, 0, 0);
-	if (candidate.getTime() > now.getTime()) candidate.setDate(candidate.getDate() - 1);
-	while (weekly.days && !weekly.days.has(candidate.getDay())) candidate.setDate(candidate.getDate() - 1);
-	// Set again on the chosen day: a time a clock change skipped today moves forward today only.
-	candidate.setHours(weekly.hour, weekly.minute, 0, 0);
+	// A chosen day that passed more than a day ago is skipped, as a daily schedule never runs more than a day late: a
+	// server that was off runs only the latest day, and only within a day. A monthly one waits a week, since the next is
+	// a month off: the 1st may fall on a weekend with the computer off.
+	const late = cron.month ? 7 : 1;
+	// The latest occurrence at or before now, in the task's zone. Each day is set anew: a time a clock change skipped
+	// today moves forward today only.
+	let back = clockTimeOn(now, 0, cron, job.timeZone).at.getTime() > now.getTime() ? 1 : 0;
+	while (back <= late && !comesOn(cron, clockTimeOn(now, -back, cron, job.timeZone))) back += 1;
+	if (back > late) return { due: false, reason: "not_due" };
+	const candidate = clockTimeOn(now, -back, cron, job.timeZone).at;
 	if (candidate.getTime() < createdAt.getTime()) return { due: false, reason: "not_due" };
-	// A chosen day that passed more than a day ago is skipped, as a daily schedule never runs more than
-	// a day late: a server that was off runs only the latest day, and only within a day.
-	if (weekly.days && now.getTime() - candidate.getTime() >= DAY_MS) return { due: false, reason: "not_due" };
-	return { due: true, dueAt: candidate.toISOString(), strategy: weekly.days ? "simple_weekly_cron" : "simple_daily_cron" };
+	if ((cron.days || cron.month) && now.getTime() - candidate.getTime() >= late * DAY_MS) return { due: false, reason: "not_due" };
+	return { due: true, dueAt: candidate.toISOString(), strategy: cron.month ? "simple_monthly_cron" : cron.days ? "simple_weekly_cron" : "simple_daily_cron" };
 }
 
 /**
- * True for a daily or weekly occurrence from before the task's start: one that waited while the task was given a new
- * time or switched off and on again. The due calculation never makes such an occurrence, so a run of it never runs.
+ * True for an occurrence from before the task's start: one that waited while the task was given a new time or switched off
+ * and on again. The due calculation never makes such an occurrence, so a run of it never runs. A task that comes once, or
+ * every so many hours, starts with its first time.
  */
 export function persistentRoomScheduleOccurrenceBeforeStart(job: PersistentRoomScheduleJob, dueAt: string | undefined): boolean {
-	if (job.type !== "cron" || dueAt === undefined) return false;
-	const due = parseIsoDate(dueAt), start = parseIsoDate(job.createdAt);
+	if (dueAt === undefined) return false;
+	const due = parseIsoDate(dueAt), start = parseIsoDate(job.type === "cron" ? job.createdAt : job.nextRunAt);
 	return due !== null && start !== null && due.getTime() < start.getTime();
 }
 
@@ -467,7 +548,7 @@ export function computePersistentRoomScheduleDueOccurrence(
 		const dueAt = new Date(anchor.getTime() + occurrenceIndex * intervalMs);
 		return { due: true, dueAt: dueAt.toISOString(), strategy: "interval_anchor" };
 	}
-	if (job.type === "cron") return computeSimpleWeeklyCronDueAt(job, now);
+	if (job.type === "cron") return computeSimpleCronDueAt(job, now);
 	return { due: false, reason: "unsupported_cron_due_calculation" };
 }
 
@@ -652,6 +733,7 @@ export function addPersistentRoomScheduleJob(roomIdRaw: unknown, input: AddPersi
 		...(input.setUpBy === undefined ? {} : { setUpBy: { person: input.setUpBy.person, space: input.setUpBy.space } }),
 		...(input.tellOnlyNew ? { tellOnlyNew: true } : {}),
 		...(input.memoryOff ? { memoryOff: true } : {}),
+		...(parsed.type === "cron" && input.timeZone !== undefined ? zoneKept(input.timeZone) : {}),
 		...(requestId === undefined ? {} : { requestId }),
 	};
 	store.jobs.push(job);
@@ -681,6 +763,21 @@ function keptCreates(creates: PersistentRoomScheduleCreateRecord[], now: Date): 
 	});
 }
 
+/**
+ * Writes down in the room's own list that a one-time task had its turn. Its run says so too, but lies in another folder: without
+ * that folder, as after a move to a new computer, a mail would go out a second time.
+ */
+export function markPersistentRoomOnceJobRan(roomIdRaw: unknown, jobId: string, dueAt: string): void {
+	const store = readPersistentRoomScheduleStore(roomIdRaw);
+	const job = store.jobs.find((each) => each.id === jobId);
+	if (!job || job.type !== "once" || parseIsoDate(job.nextRunAt)?.toISOString() !== dueAt || job.hadTurnAt === dueAt) return;
+	job.hadTurnAt = dueAt;
+	writePersistentRoomScheduleStore(store);
+}
+
+/** Whether the room's own list says that this one-time task had its turn. */
+export const onceJobRan = (job: PersistentRoomScheduleJob, dueAt: string): boolean => job.type === "once" && job.hadTurnAt === dueAt;
+
 export function updatePersistentRoomScheduleJob(roomIdRaw: unknown, selector: PersistentRoomScheduleJobSelector, input: UpdatePersistentRoomScheduleJobInput): PersistentRoomScheduleJob {
 	const roomId = validatePersistentRoomScheduleRoomId(roomIdRaw);
 	const store = readPersistentRoomScheduleStore(roomId);
@@ -693,22 +790,32 @@ export function updatePersistentRoomScheduleJob(roomIdRaw: unknown, selector: Pe
 	if (input.prompt !== undefined) patch.prompt = requireNonEmptyString(input.prompt, "prompt");
 	if (input.enabled !== undefined) patch.enabled = input.enabled === true;
 	if (input.switchOnIfMissed && current.type === "once" && !current.enabled && current.lastStatus === "missed") patch.enabled = true;
-	// Switched on again, it starts from now, as a new one does.
-	if (patch.enabled && !current.enabled) patch.createdAt = now.toISOString();
+	// Switched on again, it starts from now, as a new one does: every so many hours is counted from here, and no time that
+	// passed while it was off is made up for.
+	const startsAgain = patch.enabled === true && !current.enabled;
+	if (startsAgain) {
+		patch.createdAt = now.toISOString();
+		if (current.type === "interval") patch.nextRunAt = parsePersistentRoomSchedule(current.schedule, "interval", { now }).nextRunAt;
+	}
 	if (input.tellOnlyNew !== undefined) patch.tellOnlyNew = input.tellOnlyNew ? true : undefined;
 	if (input.memoryOff !== undefined) patch.memoryOff = input.memoryOff ? true : undefined;
 	if (input.schedule !== undefined || input.type !== undefined) {
 		const parsed = parsePersistentRoomSchedule(input.schedule ?? current.schedule, input.type ?? current.type, { now });
-		const timingChanged = parsed.type !== current.type || parsed.schedule !== current.schedule;
+		const timeZone = parsed.type !== "cron" ? undefined : input.timeZone === undefined ? current.timeZone : zoneKept(input.timeZone).timeZone;
+		// The same hour in another zone is another time.
+		const zoneChanged = parsed.type === "cron" && (timeZone ?? serverTimeZone()) !== (current.timeZone ?? serverTimeZone());
+		const timingChanged = parsed.type !== current.type || parsed.schedule !== current.schedule || zoneChanged;
 		// A pattern saved before the refusal stays editable as long as it is sent back unchanged.
 		if (input.refuseUnrunnable && timingChanged) refuseUnrunnableSchedule(parsed);
 		// createdAt fences cron occurrences, as restoring an archived room moves it: a task given a new time
 		// never runs late for one that had passed before the change. The same days written another way (the
 		// Weekly form sends 1-5 back as 1,2,3,4,5) are no change.
-		if (timingChanged && parsed.type === "cron" && !sameWeeklyTiming(current.type === "cron" ? parseSimpleWeeklyCron(current.schedule) : null, parseSimpleWeeklyCron(parsed.schedule))) patch.createdAt = now.toISOString();
+		if (timingChanged && parsed.type === "cron" && (zoneChanged || !sameTiming(current.type === "cron" ? parseSimpleCron(current.schedule) : null, parseSimpleCron(parsed.schedule)))) patch.createdAt = now.toISOString();
 		patch.type = parsed.type;
 		patch.schedule = parsed.schedule;
-		patch.nextRunAt = parsed.nextRunAt;
+		patch.timeZone = timeZone;
+		// Saved with its hours as they were, it keeps its rhythm, and a run that waits stays good.
+		if (parsed.type !== "interval" || timingChanged || startsAgain) patch.nextRunAt = parsed.nextRunAt;
 	}
 	// A new time, or a switch on or off, ends what the old time missed: only an archived one-time task's first new time
 	// switches it on by this mark, so one switched off since stays off.

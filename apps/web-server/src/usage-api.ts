@@ -14,33 +14,15 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { calculateCost } from "@exxeta/exxperts-runtime";
 import { requestPrice } from "@exxeta/exxperts-ai";
 import { canonicalModelName, modelIdDate, providerDisplayName, realModelName, vendorFamilyId } from "../../web-ui/src/model-names.js";
 import { GATEWAY_PROVIDER_ID_PREFIX } from "./openai-compatible-gateways.js";
 import { forEachUsageRowYielding, loadUsage } from "./usage-log.js";
+import { priceOfSum, priceOnFile, priceRow, providerOfRow, sourceOfRow, type PricedAt, type PricedUsage, type UsagePrice, type UsageSource } from "./usage-prices.js";
 import { usageSums } from "./usage-sums.js";
 import { remoteRoomExposure } from "./request-checks.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
 import type { UsageRow } from "./usage-log.js";
-
-export type UsageSource = "billed" | "plan" | "unattributed";
-
-/** Subscription-only OAuth channels: rows from these are plan usage even without authType. */
-const OAUTH_ONLY_PROVIDERS = new Set(["openai-codex", "github-copilot"]);
-
-/** Reverse of the curated web-chat provider labels, for rows that only carry a label. */
-const PROVIDER_BY_LABEL_PREFIX: Record<string, string> = {
-	"ChatGPT Plus/Pro": "openai-codex",
-	"OpenAI / ChatGPT subscription": "openai-codex",
-	"GitHub Copilot": "github-copilot",
-	"Anthropic / Claude": "anthropic",
-	"Claude API key": "anthropic-api-key",
-	OpenAI: "openai",
-	"OpenAI-compatible gateway": "openai-compatible",
-	"Google / Gemini": "google",
-	OpenRouter: "openrouter",
-};
 
 // A saved gateway's provider id, or the single gateway the app had before those.
 const isGateway = (provider: string): boolean => provider === "openai-compatible" || provider.startsWith(GATEWAY_PROVIDER_ID_PREFIX);
@@ -71,9 +53,6 @@ export function modelGroupOf(row: { model?: string; modelLabel?: string; provide
 	return group;
 }
 
-/** A model's price in USD per million tokens, the runtime's own unit. */
-export type UsagePrice = { input: number; output: number; cacheRead: number; cacheWrite: number };
-
 export interface UsageApiDeps {
 	/** Resolve a runtime model for price lookups; undefined when unknown. */
 	findModel: (provider: string, modelId: string) => { cost?: UsagePrice } | undefined;
@@ -88,71 +67,14 @@ export interface UsageApiDeps {
 	providerDisplayName: (providerId: string) => string | undefined;
 }
 
-/**
- * Where a row's money came from. "turn" is the cost the ledger stored when
- * the turn ran; "today" is tokens x the price on file now, for a turn that
- * ran before its model had a price; "none" is a turn that moved tokens and
- * still has no price anywhere.
- */
-export type PricedAt = "turn" | "today" | "none";
-
-type PricedUsage = Pick<UsageRow, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h" | "cost" | "provider" | "model" | "modelLabel">;
-
-function tokensOf(row: PricedUsage): number {
-	return row.input + row.output + row.cacheRead + (row.cacheWrite || 0);
-}
-
-/**
- * A row's effective cost. The ledger is never rewritten: a stored cost above
- * zero is the turn's own and stays exact. A zero that moved tokens means the
- * model had no price on file when the turn ran (a gateway whose price was
- * read later, or never), so it is priced at today's rate and marked as an
- * estimate. A price block that is all zeros counts as no price at all: a
- * model declared free looks exactly like a model nobody priced, and the
- * Usage page would rather say "no price" than show a free turn it cannot vouch
- * for. A zero that moved no tokens is an empty turn, exact at zero.
- */
-function priceRow(row: PricedUsage, priceOf: (row: PricedUsage) => UsagePrice | undefined): { cost: number; pricedAt: PricedAt } {
-	if (row.cost > 0 || tokensOf(row) === 0) return { cost: row.cost, pricedAt: "turn" };
-	const price = priceOf(row);
-	if (!price || price.input + price.output + price.cacheRead + price.cacheWrite <= 0) return { cost: 0, pricedAt: "none" };
-	const usage = { input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite || 0, cacheWrite1h: row.cacheWrite1h, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-	return { cost: calculateCost({ cost: price }, usage).total, pricedAt: "today" };
-}
-
 /** Money plus how much of it is read-time estimate or still missing; every aggregate carries it. */
 type PricedTally = { cost: number; turns: number; estimatedTurns: number; unpricedTurns: number };
 const newTally = (): PricedTally => ({ cost: 0, turns: 0, estimatedTurns: 0, unpricedTurns: 0 });
 function tally(agg: PricedTally, priced: { cost: number; pricedAt: PricedAt }): void {
 	agg.cost += priced.cost;
 	agg.turns += 1;
-	if (priced.pricedAt === "today") agg.estimatedTurns += 1;
+	if (priced.pricedAt === "today" || priced.pricedAt === "dearest") agg.estimatedTurns += 1;
 	if (priced.pricedAt === "none") agg.unpricedTurns += 1;
-}
-
-function providerOfRow(row: Pick<UsageRow, "provider" | "modelLabel">): string | undefined {
-	if (row.provider) return row.provider;
-	if (row.modelLabel) {
-		const prefix = row.modelLabel.split(" — ")[0];
-		return PROVIDER_BY_LABEL_PREFIX[prefix];
-	}
-	return undefined;
-}
-
-/**
- * Classify a row's billing reality. Rows recorded since enrichment carry
- * authType and classify exactly. Older rows classify only by what the row
- * itself proves: ChatGPT/Copilot are OAuth-only channels, so their labeled
- * rows are plan usage. Everything else stays unattributed — how a provider
- * is authenticated TODAY says nothing about how a past turn was billed, so
- * we never guess (billed dollars must never be invented or hidden).
- */
-function sourceOfRow(row: Pick<UsageRow, "authType" | "provider" | "modelLabel">): UsageSource {
-	if (row.authType === "api_key") return "billed";
-	if (row.authType === "oauth") return "plan";
-	const provider = providerOfRow(row);
-	if (provider && OAUTH_ONLY_PROVIDERS.has(provider)) return "plan";
-	return "unattributed";
 }
 
 /** The canonical model groups of a set of rows: what the model filter lists, and each group's label. */
@@ -560,7 +482,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 			const provider = providerOfRow(row);
 			if (!provider || !row.model) return undefined;
 			const key = provider + "|" + row.model;
-			if (!cache.has(key)) cache.set(key, deps.findModel(provider, row.model)?.cost);
+			if (!cache.has(key)) cache.set(key, priceOnFile(provider, row.model, deps.findModel));
 			return cache.get(key);
 		};
 	};
@@ -577,9 +499,11 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 
 	// Every row, with money, on the desktop only.
 	const wholeUsage = (req: FastifyRequest, reply: FastifyReply) => {
+		// A paired phone never hears of a room hidden from it: not its name, its turns or its part of a total.
+		const told = (roomId: string): boolean => !(req as any).exxRemoteDevice || !remoteRoomExposure.isHidden(roomId);
 		let rows: UsageRow[];
 		try {
-			rows = loadUsage();
+			rows = loadUsage().filter((row) => told(row.agent));
 		} catch (err) {
 			return usageUnreadable(req, reply, err);
 		}
@@ -652,11 +576,11 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 			totals.cacheWrite += r.cacheWrite || 0;
 			totals.turns += 1;
 			totals.cost[source] += priced.cost;
-			if (priced.pricedAt === "today") totals.estimatedTurns += 1;
+			if (priced.pricedAt === "today" || priced.pricedAt === "dearest") totals.estimatedTurns += 1;
 			if (priced.pricedAt === "none") totals.unpricedTurns += 1;
 
 			const listed = priceOf(r);
-			const price = listed && requestPrice(listed, r.input + r.cacheRead + (r.cacheWrite || 0));
+			const price = listed && requestPrice(listed, r.input + r.cacheRead + (r.cacheWrite || 0), r.ts);
 			if (price && price.input > 0) {
 				totals.cacheSavedEst += (r.cacheRead * (price.input - price.cacheRead)) / 1_000_000;
 				totals.cacheSavedKnownTurns += 1;
@@ -725,7 +649,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 			}
 		}
 
-		const live = deps.liveAgents();
+		const live = new Map([...deps.liveAgents()].filter(([roomId]) => told(roomId)));
 		return {
 			range,
 			model,
@@ -762,7 +686,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 					const priced = priceRow(r, priceOf);
 					// Named as the Usage page's model rows name it, so a gateway's
 					// turn reads as its real model, not the name saved for it.
-					return { ...r, ...(r.model ? { modelName: modelGroupOf(r).name } : {}), cost: priced.cost, estimated: priced.pricedAt === "today" };
+					return { ...r, ...(r.model ? { modelName: modelGroupOf(r).name } : {}), cost: priced.cost, estimated: priced.pricedAt === "today" || priced.pricedAt === "dearest" || r.estimated === true };
 				})
 				.reverse(),
 		};
@@ -789,11 +713,9 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 		const hidden = (req as any).exxRemoteDevice ? read.rooms.filter((id) => remoteRoomExposure.isHidden(id)) : [];
 		const told = hidden.length ? withoutRooms(read, new Set(hidden)) : read;
 		const live = deps.liveAgents(), priceOf = priceLookup();
-		// A sum adds up requests, so no one request's prompt is known: its tokens stored at zero are priced under any
-		// long-prompt size, never above what they cost.
-		const underLongPrompt = (row: PricedUsage): UsagePrice | undefined => {
+		const sumPriceOf = (row: PricedUsage): UsagePrice | undefined => {
 			const price = priceOf(row);
-			return price && { input: price.input, output: price.output, cacheRead: price.cacheRead, cacheWrite: price.cacheWrite };
+			return price && priceOfSum(price);
 		};
 		// What the page has seen covers all its answer is made of beside the log: the names and today's prices. Which rooms are
 		// hidden is not in it: a room hidden before its first use would enter that list with it.
@@ -803,16 +725,20 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 		const at = (req as any).exxRemoteDevice ? version(JSON.stringify([besides, told.rooms, told.sources, told.sums])) : `${read.mark?.at ?? 0}.${version(besides)}`;
 		// The page asks again every few seconds: nothing new is said in a word.
 		if ((req.query as { seen?: unknown } | undefined)?.seen === at) return { at };
-		const sources = told.sources.map((source) => ({ ...source, ...(source.model ? { modelName: modelGroupOf(source).name } : {}) }));
 		const billed = told.sources.map((source) => sourceOfRow(source) === "billed");
+		const sources = told.sources.map((source, at) => {
+			const like = billed[at] ? priceOf(source)?.likeDearest : undefined;
+			return { ...source, ...(source.model ? { modelName: modelGroupOf(source).name } : {}), ...(like ? { like } : {}) };
+		});
 		return {
 			at,
 			rooms: told.rooms.map((id) => ({ id, name: live.get(id) ?? null })),
 			sources,
-			sums: told.sums.map(({ hour, room, source, answers, tokens, cost, unpriced }) => {
-				if (!billed[source]) return [hour, room, source, answers, tokens];
-				const today = unpriced ? priceRow({ ...unpriced, cost: 0, ...told.sources[source]! }, underLongPrompt) : undefined;
-				return [hour, room, source, answers, tokens, cost + (today?.cost ?? 0), today?.pricedAt ?? "turn"];
+			sums: told.sums.map(({ hour, room, source, kind, answers, tokens, cost, told: toldCost, estimated, unpriced }) => {
+				if (!billed[source]) return [hour, room, source, answers, tokens, null, null, kind];
+				const today = unpriced ? priceRow({ ...unpriced, cost: 0, ts: hour, ...told.sources[source]! }, sumPriceOf) : undefined;
+				// Of the money, `toldCost` is the provider's own figure and `estimated` is for answers cut before they were counted; the rest is tokens at the price on file.
+				return [hour, room, source, answers, tokens, cost + (today?.cost ?? 0), today?.pricedAt ?? "turn", kind, toldCost, estimated];
 			}),
 		};
 	});
@@ -853,7 +779,8 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 		const esc = csvCell;
 		// A price only for what is paid per use, as the Usage page shows it: a subscription's
 		// turn, and one from before the log kept how it was paid, have none. priced_at says
-		// whether it is the turn's own, today's, or missing.
+		// whether it is the provider's own figure, the turn's at the price on file, an estimate for an answer cut before it was
+		// counted, today's, the dearest of its family's, or missing.
 		const header = "ts,iso,agent,persona,kind,provider,auth,model,model_label,input,output,cache_read,cache_write,cost_est_usd,priced_at,tools";
 		const lines = rows.map((r) => {
 			const source = sourceOfRow(r), priced = source === "billed" ? priceRow(r, priceOf) : { cost: "", pricedAt: source === "plan" ? "subscription" : "unknown" };
@@ -872,7 +799,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 				r.cacheRead,
 				r.cacheWrite || 0,
 				priced.cost,
-				priced.pricedAt,
+				priced.pricedAt !== "turn" ? priced.pricedAt : r.told ? "provider" : r.estimated ? "estimate" : "turn",
 				esc(r.tools?.join(" ") ?? ""),
 			].join(",");
 		});

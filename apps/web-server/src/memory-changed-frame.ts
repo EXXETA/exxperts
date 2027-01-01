@@ -1,3 +1,4 @@
+import { allRoomsFollow } from "./all-rooms-notes.js";
 import { roomHosts } from "./room-live-sessions.js";
 import { isSharedServer } from "./server-hooks.js";
 
@@ -20,6 +21,8 @@ export function hearMemoryChanges(agentId: string, tell: () => void): () => void
 
 /** Sends { type: "memory_changed", agentId } to every open page of the room; nothing when none is open. No lock: call it after the save lock is let go. */
 export function tellMemoryChanged(agentId: string): void {
+	// Before the pages read again: what every room reads, where the note was given to all of them.
+	allRoomsFollow(agentId);
 	// The host where there is one (a shared server), else each live connection (the desktop): connections are heard on a
 	// shared server too, and its sockets there reach every page of the room, so they never send there.
 	const host = roomHosts.get(agentId);

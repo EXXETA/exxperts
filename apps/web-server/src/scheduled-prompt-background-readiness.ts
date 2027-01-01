@@ -37,6 +37,10 @@ export interface CheckScheduledPromptBackgroundRunExecutionReadinessInput {
 	workerId?: string;
 	registry?: ModelRegistry;
 	expectedSchedulerLockId?: string;
+	/** As if the page that holds the room had left it (room-gives-way.ts). */
+	pageLeaves?: true;
+	/** The conversation a page has just left to this run. */
+	left?: string;
 }
 
 function normalizeNow(now: Date | undefined): Date {
@@ -226,7 +230,7 @@ export function checkScheduledPromptBackgroundRunExecutionReadiness(
 		});
 	}
 
-	const classification = classifyPersistentRoomBackgroundRunTarget(roomId, { expectedSchedulerLockId: input.expectedSchedulerLockId });
+	const classification = classifyPersistentRoomBackgroundRunTarget(roomId, { expectedSchedulerLockId: input.expectedSchedulerLockId, left: input.left, ...(input.pageLeaves ? { pageLeaves: true } : {}) });
 	if (classification.status === "deferred") {
 		return decision({
 			status: "deferred",

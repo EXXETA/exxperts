@@ -166,7 +166,7 @@ try {
 		};
 		await enterRoom();
 		const composer = page.locator("textarea").first();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		await readyAfter(0);
 		// Before any message, Remember's arrow is off like Remember itself and says why.
 		const arrow = page.getByRole("button", { name: "Choose what to keep", exact: true });
@@ -175,13 +175,13 @@ try {
 		assert(arrowBefore.off && arrowBefore.title === "Send a message before remembering", `before any message the arrow is off with "Send a message before remembering", got ${JSON.stringify(arrowBefore)}`);
 		await composer.fill("We moved the launch to May.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, "the answer");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, "the answer");
 		// What Remember reads: an answer more than the page showed before the message, no turn in flight, and the saved conversation holds every answer the page shows.
 		const answerSaved = (shownBefore = 0) => waitUntil(async () => {
 			const active = (await (await authedFetch(`${baseUrl}/api/persistent-agents/${encodeURIComponent(agentId)}/status`)).json())?.activeThread;
 			if (!active?.threadId || active.inFlight !== false) return false;
 			const saved = JSON.stringify(await (await authedFetch(`${baseUrl}/api/persistent-agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(active.threadId)}`)).json()).split("Answer from claude-fake.").length - 1;
-			const shown = await page.getByText("Answer from claude-fake.").count();
+			const shown = await page.getByRole("main").getByText("Answer from claude-fake.").count();
 			return shown > shownBefore && saved >= shown;
 		}, "the answer is saved and no turn runs");
 		await answerSaved();
@@ -240,7 +240,7 @@ try {
 		const pinnedAt = await buttonsAt();
 		for (const place of ["middle", "end"] as const) {
 			await stepCard.evaluate((card, to) => { card.scrollTop = to === "end" ? card.scrollHeight : (card.scrollHeight - card.clientHeight) / 2; }, place);
-			assert(await buttonsAt() === pinnedAt, `the buttons stay where they are with the form scrolled to its ${place}`);
+			assert(Math.abs(await buttonsAt() - pinnedAt) < 0.5, `the buttons stay where they are with the form scrolled to its ${place}`);
 			// The row's own fill, from the card's left edge to its right and down to its end: nothing shows through.
 			const fill = await stepRow.evaluate((row) => {
 				const card = row.parentElement!;
@@ -422,11 +422,11 @@ try {
 		await homeCard("Other Room").waitFor({ timeout: 10000 });
 		await homeCard("Other Room").getByRole("link").click();
 		await waitUntil(async () => (await page.evaluate(() => window.location.hash)) === `#/room/${otherId}` && (await composer.isVisible().catch(() => false)), "the other room is open");
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		await readyAfter(beforeOther);
 		await composer.fill("The venue holds two hundred.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, "the answer in the other room");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, "the answer in the other room");
 		holdRemember = false;
 		for (const release of held.splice(0)) release();
 		await waitUntil(async () => (await progress()).body?.state === "done", "the first room's Remember ends");
@@ -492,7 +492,7 @@ try {
 		await enterFirstRoom();
 		await composer.fill("We moved the launch to May.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, "the answer in the first room's new conversation");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, "the answer in the first room's new conversation");
 		await answerSaved();
 
 		// 4c. One ordinary reviewed Save: the saved page with Keep chatting, which opens the fresh conversation.
@@ -505,7 +505,7 @@ try {
 		await dialog.getByRole("button", { name: "Keep chatting" }).click();
 		await dialog.waitFor({ state: "detached", timeout: 10000 });
 		await waitUntil(async () => (await composer.isVisible().catch(() => false)) && (await activeConversation()) !== conversationId, "Keep chatting opens the fresh conversation");
-		assert(await page.getByText("Answer from claude-fake.").count() === 0, "the fresh conversation starts empty");
+		assert(await page.getByRole("main").getByText("Answer from claude-fake.").count() === 0, "the fresh conversation starts empty");
 		// The card's button went with the card: the cursor is back in the message box, and typing lands there.
 		await waitUntil(async () => page.evaluate(() => !!document.activeElement?.closest(".composer-box")), "after Keep chatting the cursor is in the message box");
 		await page.keyboard.type("typed");
@@ -513,7 +513,7 @@ try {
 		conversationId = await activeConversation();
 		await composer.fill("We moved the launch to May.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, "the answer in the fresh conversation");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, "the answer in the fresh conversation");
 		await answerSaved();
 
 		// 5. Cancel from the dialog stops the provider call.
@@ -554,7 +554,7 @@ try {
 		(await import("../src/persistent-room-maintenance-settings.js")).writePersistentRoomMaintenanceSettings(agentId, { quickCheckpointAutoApply: false });
 		await composer.fill("We moved the launch to May.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, "the answer after the quick save");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, "the answer after the quick save");
 		await answerSaved();
 
 		// 6. A Remember that fills the room: first the quick one, then the reviewed one.
@@ -584,10 +584,10 @@ try {
 		const nineteenHeadsUp = "One more remembered conversation fills this room. Then Memorize before starting a new one.";
 		holdNineteen(18);
 		await reenter();
-		const shownBeforeVenue = await page.getByText("Answer from claude-fake.").count();
+		const shownBeforeVenue = await page.getByRole("main").getByText("Answer from claude-fake.").count();
 		await composer.fill("The venue is booked.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) >= 1, "the answer before the 19th save");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) >= 1, "the answer before the 19th save");
 		await answerSaved(shownBeforeVenue);
 		await openDialog();
 		await dialog.getByRole("button", { name: "Generate memory proposal" }).click();
@@ -601,10 +601,10 @@ try {
 		holdNineteen();
 		await reenter();
 		// The 19th save left a new, empty conversation: say something to remember.
-		const shownBeforeCaterer = await page.getByText("Answer from claude-fake.").count();
+		const shownBeforeCaterer = await page.getByRole("main").getByText("Answer from claude-fake.").count();
 		await composer.fill("The caterer is confirmed.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) >= 1, "the answer before the quick save");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) >= 1, "the answer before the quick save");
 		await answerSaved(shownBeforeCaterer);
 		const closedId = await page.evaluate(async (id) => {
 			const res = await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/status`);
@@ -638,7 +638,7 @@ try {
 		await reenter();
 		await composer.fill("And the budget holds.");
 		await sendFromBox(page);
-		await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, "the answer in the new conversation");
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, "the answer in the new conversation");
 		await answerSaved();
 		await openDialog();
 		await dialog.getByRole("button", { name: "Generate memory proposal" }).click();

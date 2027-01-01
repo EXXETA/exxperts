@@ -2,9 +2,9 @@ import type { DisplayList } from "@betteroffice/xlsx";
 import { loadFace, sheetFace } from "./fonts";
 
 /**
- * The metric-compatible faces a workbook's cells draw with, such as Carlito for Calibri, added to the worker's font set
- * under the family name the painter asks for, so text widths, wrapping and overflow match Excel on machines without
- * Office fonts. A family the app ships no face for stays with the browser's own fallback.
+ * The metric-compatible faces a workbook's cells draw with, such as Carlito for Calibri, added to the fonts of the
+ * worker under the family name the painter asks for, so text widths, wrapping and overflow match Excel on
+ * machines without Office fonts. A family the app ships no face for stays with the browser's own fallback.
  */
 export function sheetFonts() {
   // SAFETY: a worker's global scope is a FontFaceSource, whose `fonts` is a FontFaceSet (CSS Font Loading, exposed to

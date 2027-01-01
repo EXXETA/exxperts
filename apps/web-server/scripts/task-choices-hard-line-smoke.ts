@@ -9,8 +9,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { longAnswer } from "./smoke-long-answer.js";
 import { assert } from "./size-limit-setup.js";
-import { entriesOf, finish, keptAnswer, NOTHING, quietRoom, recordOf, rooms, row, run, waits } from "./task-choices-setup.js";
+import { entriesOf, finish, keptAnswer, longChatRoom, NOTHING, quietRoom, recordOf, rooms, row, run, waits } from "./task-choices-setup.js";
 
 // The server's writes are traced once a row arms it (kill-at-write-preload.mjs, which here only traces): row 7 reads their order.
 const traceDir = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-task-choices-trace-"));
@@ -89,11 +90,11 @@ try {
 	});
 
 	await row("8 a run with nothing new that fills the window, so the room shortens it, still leaves the model her words and nothing of the run", async () => {
-		const room = await quietRoom("Nothing New Shortened", "FACT she said alpha. Please keep that in mind.");
+		const room = await longChatRoom("Nothing New Shortened", "FACT she said alpha. Please keep that in mind.");
 		// The stand-in reports what it reads, so a long answer takes the room past its window and the run's turn ends with a summary.
 		rooms.gateway.windows["room-model"] = 128_000;
 		try {
-			const record = await run(room.id, "Is the price lower than last week?", `${NOTHING}\n${"I read every supplier's page again, line by line. ".repeat(10_000)}`, { tellOnlyNew: true });
+			const record = await run(room.id, "Is the price lower than last week?", `${NOTHING}\nI read every supplier's page again.\n${longAnswer(500_000)}`, { tellOnlyNew: true });
 			assert(record.status === "succeeded", `the run ends well, got ${record.status}`);
 			assert(entriesOf(room).some((entry) => entry.type === "compaction"), "the run's turn ended with a summary");
 		} finally {

@@ -10,10 +10,10 @@
 	display: flex;
 	align-items: flex-start;
 	justify-content: center;
-	max-width: min(calc(var(--chat-rail-width) + 48px), 100%);
+	max-width: min(var(--chat-rail-width), 100%);
 	margin: 0 auto;
 }
-/* One rounded prompt box, a touch wider than the transcript rail. */
+/* One rounded prompt box, as wide as the messages above it. */
 .composer-box {
 	flex: 1 1 auto;
 	min-width: 0;
@@ -22,17 +22,18 @@
 	gap: 8px;
 	background: var(--exx-surface-box);
 	border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
-	border-radius: 18px;
+	border-radius: 12px;
 	padding: 12px 12px 10px 17px;
 	box-sizing: border-box;
 	position: relative; /* anchor for the @-mention consult popover */
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
 }
-/* The box holds focus whenever a room is open, so its edge stays the same and
-   only its shadow deepens. */
 .composer-box:focus-within {
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 20px rgba(0, 0, 0, 0.07);
 }
+/* The keys go into the box: said by its whole edge, for a thin cursor in an empty box is easily missed. A button in the
+   box has its own ring. The box has the keys on most visits all the time, so its edge is calm: the ink's own grey. Black stays with what is pressed. */
+.composer-box:has(textarea:focus) { border-color: color-mix(in srgb, var(--exx-text) 56%, var(--bg)); }
 
 /* The @ list, a small menu above the box. */
 .mention-pop {
@@ -41,17 +42,13 @@
 	left: 10px;
 	width: 330px;
 	max-width: calc(100% - 20px);
-	background: var(--exx-menu-bg);
-	border: 1px solid var(--border);
-	border-radius: 12px;
-	box-shadow: var(--exx-menu-shadow);
 	padding: 5px;
 	z-index: 30;
 }
 .mention-pop .pop-kicker {
 	padding: 6px 10px 4px;
 	color: var(--exx-text-muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .mention-pop .mention-rows {
 	/* Longer lists scroll while the heading and the foot stay. */
@@ -66,7 +63,7 @@
 	min-height: 32px;
 	padding: 5px 10px;
 	box-sizing: border-box;
-	border-radius: 7px;
+	border-radius: 6px;
 	cursor: pointer;
 }
 .mention-row.sel {
@@ -79,21 +76,21 @@
 	min-width: 0;
 }
 .mention-row .m-name {
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	color: var(--exx-text);
 	overflow-wrap: anywhere;
 }
 .mention-row .m-name .hl {
-	font-weight: 600;
+	font-weight: 500;
 }
 .mention-row .m-fresh {
-	font-size: 11.5px;
+	font-size: var(--size-meta);
 	color: var(--exx-text-muted);
 }
 .mention-pop .pop-foot {
 	padding: 6px 10px 5px;
 	color: var(--exx-text-muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .mention-pop-disabled {
 	cursor: default;
@@ -109,7 +106,7 @@
 	border-radius: 0;
 	padding: 2px 6px;
 	font-family: inherit;
-	font-size: 14px;
+	font-size: var(--size-body);
 	/* Whole pixels: with a fraction (1.45 of the phone's 16px is 23.2px) each line rounds to a different pixel. */
 	line-height: 1.45;
 	line-height: round(1.45em, 1px);
@@ -144,8 +141,8 @@
 	border-radius: 6px;
 	background: color-mix(in srgb, var(--exx-plan) 12%, transparent);
 	color: var(--exx-plan);
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 	box-sizing: border-box;
 }
 .composer-asking-name {
@@ -165,7 +162,7 @@
 	background: none;
 	color: var(--fg-soft);
 	font: inherit;
-	font-size: 15px;
+	font-size: var(--size-body);
 	cursor: pointer;
 }
 .composer-asking-off:hover {
@@ -193,8 +190,8 @@
 .composer-edit-line,
 .composer-room-gone {
 	margin: 0 0 6px;
-	padding-left: calc(1px + 17px + 6px);
-	font-size: 12.5px;
+	padding-left: calc(1px + 12px + 6px);
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
 /* The phone box's padding, set in 38-phone.css. */
@@ -203,6 +200,13 @@
 	.composer-edit-line,
 	.composer-room-gone { padding-left: calc(1px + 10px + 6px); }
 }
+/* Whom the words go to while a long job asks, and the press that changes it: one line, whatever the job is called. */
+.composer-goes { display: flex; align-items: center; gap: 8px; min-height: var(--exx-btn-h-sm, 28px); margin-bottom: 4px; }
+.composer-goes > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-goes > .rs-btn { flex: none; }
+/* A press beside the words goes to them too (in-room-chat.tsx, pressInBox). */
+.composer-box { cursor: text; }
+.composer-box :is(button, [role="menu"], [role="listbox"], [role="dialog"]) { cursor: default; }
 .composer-box-bottom {
 	display: flex;
 	align-items: center;
@@ -214,11 +218,6 @@
 	display: flex;
 	align-items: center;
 	min-width: 0;
-}
-/* Manual retry once the auto-reconnect gave up; sits beside the status pill. */
-.composer-reconnect-btn {
-	margin-left: 8px;
-	flex: 0 0 auto;
 }
 .composer-box-controls {
 	display: flex;
@@ -249,7 +248,7 @@
 	font-family: var(--exx-font-sans);
 	font-variant-numeric: tabular-nums;
 	font-size: 10.5px;
-	font-weight: 600;
+	font-weight: 500;
 	line-height: 1.2;
 	cursor: pointer;
 }
@@ -287,7 +286,7 @@
 	color: var(--dim);
 	font-family: var(--exx-font-sans);
 	font-variant-numeric: tabular-nums;
-	font-size: 11px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 }
 .composer-context-popover-row {
@@ -320,41 +319,40 @@
 	background: var(--fg);
 	color: var(--bg);
 	border: none;
-	border-radius: 9px;
+	border-radius: 8px;
 	padding: 0;
-	font-weight: 900;
-	font-size: 16px;
+	font-weight: 700;
+	font-size: var(--size-body);
 	line-height: 1;
-}
-/* Send is the box's one call to act, so it takes the Learning switch's lila
-   with a white arrow, as the switch's white knob on it: a look chosen over
-   contrast. Stop keeps the ink fill above. Under the pointer a step darker,
-   as a coloured fill's. */
-.send-btn:not(.stop-btn) {
-	background: var(--exx-plan-shape);
-	color: #ffffff;
-}
-.send-btn:not(.stop-btn):hover:not(:disabled) {
-	background: color-mix(in srgb, var(--exx-plan-shape) 88%, var(--exx-ink));
-}
-/* While an answer runs Send shrinks into Stop: a bare lila square, three fifths of
-   the button and rounded as it is, on the same centre. The whole box still takes
-   the click and the focus ring. */
-.stop-btn:not(:disabled) {
 	display: grid;
 	place-items: center;
-	background: transparent;
+}
+/* Send is the box's one call to act: the main button's black. */
+.send-btn:not(.stop-btn) {
+	background: var(--exx-action-primary-bg);
+	color: var(--exx-action-primary-fg);
+}
+.send-btn:not(.stop-btn):hover:not(:disabled) {
+	background: var(--exx-action-primary-hover-bg);
+}
+/* While an answer runs Send becomes Stop in the same place and shape: a dark square on the lila of what runs. */
+.stop-btn:not(:disabled) {
+	background: var(--exx-on);
+	box-shadow: inset 0 0 0 1px var(--exx-on-edge);
 }
 .stop-btn:not(:disabled) > span {
-	width: 60%;
-	height: 60%;
-	border-radius: 30%;
-	background: var(--exx-plan-shape);
-	font-size: 0;
+	width: 11px;
+	height: 11px;
+	border-radius: 3px;
+	background: var(--exx-on-ink);
 }
-.stop-btn:hover:not(:disabled) > span {
-	background: color-mix(in srgb, var(--exx-plan-shape) 88%, var(--exx-ink));
+.stop-btn:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--exx-on) 88%, var(--exx-text));
 }
+/* Talking stands in Send's place while the box is empty, but writing comes first: it is as quiet as the microphone beside it. */
+.send-btn.voice-talk-btn,
+.send-btn.voice-talk-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg-soft); }
+.send-btn.voice-talk-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); }
 /* Nothing to send yet: a quiet square, in both themes. */
 .composer .send-btn:disabled {
 	background: color-mix(in srgb, var(--fg) 10%, transparent);
@@ -376,7 +374,7 @@
 	gap: 6px;
 	height: var(--composer-control-size, 34px);
 	padding: 0 11px;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1;
 	text-align: center;
 	background: transparent;
@@ -384,7 +382,7 @@
 	   is drawn on it at rest. Send is the one solid control here, on purpose. */
 	border-color: transparent;
 	color: var(--fg-soft);
-	border-radius: 10px;
+	border-radius: 8px;
 }
 /* Icon-only buttons are squares, so a glyph never sits in a wider slot than
    its neighbours. */
@@ -406,11 +404,11 @@
 }
 /* A file's icon, in the colour people know its kind by. */
 .file-glyph { flex: none; color: var(--exx-text-muted); }
-.file-glyph.is-word { color: var(--exx-working); }
+.file-glyph.is-word { color: var(--exx-kind-blue); }
 .file-glyph.is-excel { color: var(--exx-success); }
 .file-glyph.is-slides { color: var(--exx-input-needed); }
 .file-glyph.is-pdf { color: var(--exx-danger); }
-.file-glyph.is-picture { color: var(--exx-plan); }
+.file-glyph.is-picture { color: var(--exx-kind-blue); }
 .composer-actions .icon-btn:hover:not(:disabled),
 .composer-actions .icon-btn:focus-visible {
 	background: color-mix(in srgb, var(--fg) 12%, transparent);
@@ -439,7 +437,7 @@
 	align-items: stretch;
 	height: var(--composer-control-size, 34px);
 	border: 1px solid transparent;
-	border-radius: 10px;
+	border-radius: 8px;
 	background: transparent;
 }
 /* The divider is a seam between two things being used, so it appears when the
@@ -468,7 +466,7 @@
 /* Inner corners sit one border inside the container's. */
 .composer-actions .checkpoint-split .checkpoint-split-main {
 	flex: 1 1 auto;
-	border-radius: 9px 0 0 9px;
+	border-radius: 8px 0 0 8px;
 	/* Ghost rest shows no divider, so the label-to-chevron air IS the seam:
 	   keep it tight enough to read as one compound control, wide enough that
 	   the hover wash still shows two targets. */
@@ -479,7 +477,7 @@
 	width: 23px;
 	min-width: 0;
 	padding: 0;
-	border-radius: 0 9px 9px 0;
+	border-radius: 0 8px 8px 0;
 	/* The seam, and the only border left inside the control. */
 	border-left: 1px solid var(--split-divider);
 }
@@ -500,9 +498,9 @@
 	color: var(--split-ink);
 	cursor: not-allowed;
 }
-/* The row under the message box (wider screens): the context ring and
-   Remember on the left, the model and effort on the right, quiet text on the
-   page's background. The phone keeps them in the box and the header. */
+/* The row under the message box: the room's folder on the left, or on a
+   shared server the context ring and Remember; the model and effort on the
+   right, and when the room asks. Quiet text on the page's background. */
 .composer-stack {
 	flex: 1 1 auto;
 	min-width: 0;
@@ -521,59 +519,20 @@
 	/* Its words start where the box's do. */
 	padding: 5px 4px 0 24px;
 }
-.composer-under-left,
-.composer-under-right {
+.composer-under-left {
 	display: flex;
 	align-items: center;
 	gap: 4px;
 	min-width: 0;
 }
-/* One type for the whole row, the model name's: the ring's number, Remember,
-   the model and the command mode. The ring's number and the chevrons stay muted. */
+/* One type for the whole row, the model name's: the ring's number, Remember
+   and the model. The ring's number and the chevrons stay muted. */
 .composer-under-row .composer-context-pill,
 .composer-under-actions .icon-btn,
-.composer-under-row .model-pick-trigger,
-.composer-under-row .bash-mode-chip {
+.composer-under-row .model-pick-trigger {
 	font-family: var(--exx-font-sans);
-	font-size: 13px;
+	font-size: var(--size-small);
 	font-weight: 500;
-}
-/* The command-mode chip in the message box's rows, dressed as the model
-   control beside it: flat, borderless, the same type, a wash on hover. The
-   two states differ by their text alone: the room owner asked for no alarm
-   color on auto. Its menu opens upwards, since the chip sits at the foot of
-   the page. Scoped to the composer so these win over the chip's base rules. */
-.composer .bash-mode-chip {
-	gap: 4px;
-	height: 28px;
-	padding: 0 8px;
-	border-radius: 8px;
-	color: var(--fg);
-	font-family: var(--exx-font-sans);
-	font-variant-numeric: normal;
-	font-size: 13px;
-	font-weight: 500;
-	line-height: normal;
-}
-.composer .bash-mode-chip:hover,
-.composer .bash-mode-chip:focus-visible,
-.composer .bash-mode-chip[aria-expanded="true"] {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-.composer .bash-mode-menu {
-	bottom: calc(100% + 8px);
-}
-/* In the phone's box the chip sits beside Remember, so it takes the box
-   buttons' height, corners and type (the phone sizes in 21-approval-preview.css). */
-@media (max-width: 760px) {
-	.composer-box-bottom .bash-mode-chip {
-		height: var(--composer-control-size, 34px);
-		padding: 0 9px;
-		border-radius: 10px;
-		font-size: 11.5px;
-		font-weight: 700;
-		line-height: 1;
-	}
 }
 .composer-under-controls {
 	display: flex;
@@ -587,8 +546,7 @@
    distance apart. At rest only the text shows; a wash shows the box. */
 .composer-under-row .composer-context-pill,
 .composer-under-row .checkpoint-split,
-.composer-under-row .model-pick-trigger,
-.composer-under-row .bash-mode-chip {
+.composer-under-row .model-pick-trigger {
 	height: var(--composer-control-size);
 	border-radius: 8px;
 	line-height: 16px;
@@ -600,8 +558,7 @@
 .composer-under-row .composer-context-pill:focus-visible {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 35%, transparent);
 }
-/* Remember's label in the row's ink, as the model's and the command mode's
-   (the dimmed state still wins). Its frame becomes a focus ring outside the
+/* Remember's label in the row's ink, as the model's (the dimmed state still wins). Its frame becomes a focus ring outside the
    box, as its neighbours', so both halves fill the row's height. */
 .composer-under-row .checkpoint-split {
 	--split-ink: var(--fg);
@@ -669,7 +626,7 @@
 .composer-context-popover-lead {
 	margin: 0 0 2px;
 	color: var(--fg);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 }
 
@@ -692,7 +649,7 @@
 	background: transparent;
 	color: var(--muted);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	white-space: nowrap;
 	cursor: pointer;
 }
@@ -711,9 +668,6 @@
 .model-pick-trigger-static .model-pick-trigger-name {
 	color: var(--muted);
 }
-.model-pick-trigger:focus-visible {
-	box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 35%, transparent);
-}
 .model-pick-trigger-name {
 	min-width: 0;
 	overflow: hidden;
@@ -721,9 +675,8 @@
 	color: var(--fg);
 	font-weight: 500;
 }
-/* The row under the box is one quiet weight: the model, its level, the mode. */
-.composer-under-row .model-pick-trigger-name,
-.composer .composer-under-row .bash-mode-chip {
+/* The row under the box is one quiet weight: the model and its level. */
+.composer-under-row .model-pick-trigger-name {
 	color: var(--fg-soft);
 	font-weight: 400;
 }
@@ -731,38 +684,13 @@
 	color: var(--exx-text-muted);
 	font-weight: 400;
 }
-/* The phone's small speedometer: the arc filled up to the level, the needle on it. */
-.model-pick-trigger .speedometer-icon {
-	flex: 0 0 auto;
-}
-.speedometer-track,
-.speedometer-fill {
-	stroke-width: 2.4;
-}
-.speedometer-track {
-	stroke: color-mix(in srgb, var(--fg) 20%, transparent);
-}
-.speedometer-fill {
-	stroke: color-mix(in oklch, var(--ring-high) calc(clamp(0, var(--effort-at), 1) * 100%), var(--ring-low));
-	stroke-dasharray: 200px 200px;
-	stroke-dashoffset: calc((2 - var(--effort-at)) * 100px);
-}
-.speedometer-needle {
-	fill: var(--fg);
-	transform: rotate(calc((var(--effort-at) * 2 - 1) * 115deg));
-}
-@media (prefers-reduced-motion: no-preference) {
-	.speedometer-icon {
-		transition: --effort-at 450ms linear(0, 0.074, 0.249, 0.463, 0.673, 0.85, 0.983, 1.069, 1.114, 1.126, 1.117, 1.095, 1.068, 1.041, 1.019, 1.002, 0.991, 0.986, 0.984, 0.985, 1);
-	}
-}
 /* In the phone's header, under the room's name: small and muted. */
 .model-pick-in-header .model-pick-trigger {
 	height: auto;
 	gap: 4px;
 	margin-top: 2px;
 	padding: 2px 0;
-	font-size: 11.5px;
+	font-size: var(--size-meta);
 	background: transparent;
 	box-shadow: none;
 	position: relative;
@@ -803,10 +731,6 @@
 	max-height: min(500px, 70vh);
 	overflow-y: auto;
 	padding: 6px;
-	background: var(--exx-menu-bg);
-	border: 1px solid var(--border);
-	border-radius: 14px;
-	box-shadow: var(--exx-menu-shadow);
 	color: var(--fg);
 	font-family: var(--exx-font-sans);
 	white-space: normal;
@@ -828,7 +752,7 @@
 	width: auto;
 	max-height: 75vh;
 	background: var(--panel);
-	border-radius: 16px 16px 0 0;
+	border-radius: 12px 12px 0 0;
 	padding: 8px 0 max(12px, env(safe-area-inset-bottom));
 }
 /* Only the models list scrolls when the panel is short: the grab handle, Back
@@ -862,7 +786,7 @@
 .model-pick-panel:not(.model-pick-sheet):has(.model-pick-effort) {
 	width: 266px;
 	padding: 0;
-	border-radius: 18px;
+	border-radius: 12px;
 	overflow: hidden;
 }
 .model-pick-effort {
@@ -886,8 +810,8 @@
 	transform: translate(-50%, -50%);
 	color: var(--fg);
 	font-family: var(--exx-font-sans);
-	font-size: 19px;
-	font-weight: 600;
+	font-size: var(--size-window);
+	font-weight: 500;
 	line-height: 1.25;
 	white-space: nowrap;
 	cursor: default;
@@ -900,12 +824,11 @@
 	width: 100%;
 	padding: 11px 16px;
 	border: none;
-	border-top: 1px solid var(--border-soft);
-	border-radius: 0 0 18px 18px;
+	border-radius: 0 0 12px 12px;
 	background: none;
 	color: var(--fg);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	text-align: left;
 	cursor: pointer;
 }
@@ -1048,7 +971,7 @@
 	top: calc(100% * 146 / 168);
 	transform: translateY(-50%);
 	color: var(--exx-text-muted);
-	font-size: 11px;
+	font-size: var(--size-meta);
 	pointer-events: none;
 }
 .effort-ring-end.is-low { left: 17px; }
@@ -1086,18 +1009,18 @@
 .model-pick-list-title {
 	padding-left: 8px;
 	color: var(--fg);
-	font-size: 13.5px;
-	font-weight: 600;
+	font-size: var(--size-small);
+	font-weight: 500;
 }
 .model-pick-back + .model-pick-list-title {
 	padding-left: 0;
 }
-/* The models: "Recommended" in lila words after the name, each model's context
-   window at the right (after its mark, when it cannot be used as it is), then a
-   check on the one in use; one line each, so the list fits a laptop's height. */
+/* The models: "Recommended" in lila words after the name, a mark at the right
+   when one cannot be used as it is, then a check on the one in use; one line
+   each, so the list fits a laptop's height. */
 .model-pick-list .room-model-menu-kicker {
 	padding: 10px 10px 5px;
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .model-pick-group + .model-pick-group {
 	margin-top: 4px;
@@ -1106,7 +1029,7 @@
 	margin: 0;
 	padding: 10px 14px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.45;
 }
 .model-pick-list .room-model-error.model-pick-list-note {
@@ -1123,7 +1046,7 @@
 	background: none;
 	color: var(--fg);
 	font: inherit;
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	text-align: left;
 	cursor: pointer;
 }
@@ -1144,7 +1067,9 @@
 	order: 3;
 	justify-content: flex-end;
 	width: 16px;
-	margin-left: 10px;
+	margin-left: auto;
+	padding-left: 10px;
+	box-sizing: content-box;
 	color: var(--exx-plan-shape);
 }
 .model-pick-row-name {
@@ -1153,10 +1078,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-.model-pick-row .room-model-option-tag {
-	margin-left: 8px;
-	font-weight: 400;
 }
 .model-pick-row.is-greyed .model-pick-row-name {
 	color: var(--row-muted);
@@ -1170,23 +1091,14 @@
 }
 .model-pick-row-hint {
 	color: var(--row-muted);
-	font-size: 12px;
-}
-.model-pick-row-context {
-	flex: 0 0 auto;
-	color: var(--row-muted);
-	font-size: 12px;
-	font-variant-numeric: tabular-nums;
-}
-.model-pick-row-hint + .model-pick-row-context::before {
-	content: "· ";
+	font-size: var(--size-meta);
 }
 .model-pick-row[aria-disabled="true"] {
 	cursor: help;
 }
 .model-pick-sheet .model-pick-row {
-	padding: 11px 18px 11px 14px;
-	font-size: 15px;
+	padding: 11px 18px;
+	font-size: var(--size-body);
 }
 .model-pick-sheet .model-pick-effort {
 	padding: 8px 0 0;
@@ -1199,7 +1111,7 @@
 	margin-bottom: 0;
 	padding: 14px 18px;
 	border-radius: 0;
-	font-size: 15px;
+	font-size: var(--size-body);
 }
 .model-pick-sheet .model-pick-list-head {
 	padding: 4px 18px 8px 10px;
@@ -1210,16 +1122,10 @@
 	height: 44px;
 }
 .model-pick-sheet .model-pick-list-title {
-	font-size: 15px;
+	font-size: var(--size-body);
 }
 .model-pick-sheet .room-model-menu-kicker {
 	padding: 10px 18px 4px;
-}
-
-.composer-hint {
-	flex-shrink: 0;
-	color: var(--dim);
-	font-size: 11px;
 }
 
 :root[data-theme="light"] .composer {
@@ -1230,11 +1136,9 @@
 	background: transparent;
 	color: var(--fg);
 }
-:root[data-theme="light"] .composer textarea::placeholder {
-	color: var(--dim);
-}
-:root[data-theme="light"] .composer-hint {
-	color: var(--dim);
+:root .composer textarea::placeholder {
+	color: var(--exx-text-muted);
+	opacity: 1;
 }
 :root[data-theme="light"] .composer-context-pill {
 	background: transparent;
@@ -1252,7 +1156,6 @@
    them is also what removes the specificity trap: nothing theme-level outranks
    the shared button rules any more. */
 
-
 /* A note is words only: the paperclip goes while the box writes one, and
    files already staged stay with a line saying where they go. */
 .composer-box-note .composer-attach-btn {
@@ -1260,7 +1163,7 @@
 }
 .composer-note-files {
 	color: var(--exx-text-muted);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	/* The textarea's own side padding, so the line starts where the hint under it does. */
 	padding: 0 6px 6px;
 }
@@ -1279,102 +1182,8 @@
 	padding-top: 8px;
 }
 .mention-pop .pop-memory-line {
-	font-size: 11px;
+	font-size: var(--size-meta);
 	/* The rooms' own caption, the one line saying a consult leaves that room's memory alone: muted, not the footer's grey. */
 	color: var(--exx-text-muted);
 	padding: 2px 10px 4px;
-}
-/* The Memory switch: a small switch and the model a learn runs on, under the box
-   in the Remember slot's place, and at the foot of the phone's model sheet. */
-.memory-switch {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	min-height: 28px;
-	font-size: 12px;
-	color: var(--muted);
-	cursor: pointer;
-}
-.memory-switch .memory-switch-toggle {
-	width: 28px;
-	height: 16px;
-	/* No checkbox margin: the switch starts on the text edge, as the note under it does. */
-	margin: 0;
-}
-.memory-switch .memory-switch-toggle::before {
-	top: 1px;
-	left: 1px;
-	width: 12px;
-	height: 12px;
-}
-.memory-switch .memory-switch-toggle:checked::before {
-	transform: translateX(12px);
-}
-/* Paused: on, but learning can't run until it is fixed, so it reads neither as working nor as off: the warning's amber, under the box and in the phone's panel alike. */
-.memory-switch-paused .memory-switch-toggle:checked {
-	background: var(--warning);
-	border-color: var(--warning);
-}
-.memory-switch-paused .memory-switch-label {
-	color: var(--warning-text);
-}
-/* It looks the same while the room answers or opens, so it never blinks: its tooltip says why it can't be moved. */
-.memory-switch:has(.memory-switch-toggle:disabled) {
-	cursor: default;
-}
-.memory-switch .memory-switch-toggle:disabled {
-	opacity: 1;
-}
-.composer-under-row .memory-switch {
-	gap: 8px;
-	font-size: 13px;
-}
-.memory-switch-toggle:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 2px;
-}
-.memory-switch-row {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-}
-/* A reason that lasts, on its own line under the switch. */
-.memory-switch-note {
-	flex-basis: 100%;
-	font-size: 12px;
-	color: var(--muted);
-}
-.model-pick-sheet-foot .memory-switch-note {
-	font-size: 14px;
-	padding-bottom: 8px;
-}
-/* Paused: the button that fixes why learning can't run, as a plain link beside the switch. */
-.memory-switch-fix {
-	border: none;
-	background: none;
-	padding: 0;
-	min-height: 28px;
-	font: inherit;
-	font-size: 12px;
-	color: var(--accent);
-	text-decoration: underline;
-	cursor: pointer;
-}
-.memory-switch-fix:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 2px;
-}
-.model-pick-sheet-foot .memory-switch-fix {
-	min-height: 44px;
-	font-size: 14px;
-}
-.model-pick-sheet-foot {
-	border-top: 1px solid var(--border);
-	margin-top: 8px;
-	padding: 10px 16px 0;
-}
-.model-pick-sheet-foot .memory-switch {
-	min-height: 44px;
-	font-size: 14px;
 }

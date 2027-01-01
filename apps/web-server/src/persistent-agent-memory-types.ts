@@ -1,3 +1,4 @@
+import type { CallUsage } from "./call-usage.js";
 import type { MemoryMapRow } from "./memory-shape.js";
 import type { ABSORB_CONSOLIDATION_WORKER_TYPE, AbsorbModelLock, AbsorbAvailability, AbsorbAssessmentFields, AbsorbPromptTelemetry, ABSORB_DISCUSSION_WORKER_TYPE, AbsorbDiscussionMessage, AbsorbDiscussionPromptTelemetry, AbsorbDiscussionTokenBudget, AbsorbAssessmentHandoffInput } from "./absorb-consolidation.js";
 import type { CHECKPOINT_COMPRESSION_WORKER_TYPE, CheckpointCompressionFields, CheckpointProposalPreview, CheckpointCompressionPromptTelemetry } from "./checkpoint-compression.js";
@@ -161,14 +162,7 @@ export interface CheckpointApprovalResponse {
 
 export interface CheckpointCompressionGenerateResult {
 	text: string;
-	usage?: {
-		input?: number;
-		output?: number;
-		cacheRead?: number;
-		cacheWrite?: number;
-		totalTokens?: number;
-		cost?: number;
-	};
+	usage?: CallUsage;
 	/** True when the provider cut the response at its output-token ceiling. */
 	truncated?: boolean;
 	/** The worker model's declared output-token ceiling, when known. */
@@ -177,14 +171,7 @@ export interface CheckpointCompressionGenerateResult {
 
 export interface AbsorbGenerateResult {
 	text: string;
-	usage?: {
-		input?: number;
-		output?: number;
-		cacheRead?: number;
-		cacheWrite?: number;
-		totalTokens?: number;
-		cost?: number;
-	};
+	usage?: CallUsage;
 	/** True when the provider cut the response at its output-token ceiling. */
 	truncated?: boolean;
 	/** The worker model's declared output-token ceiling, when known. */

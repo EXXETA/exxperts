@@ -1,0 +1,404 @@
+{
+	"Add exxperts to your Home Screen first, then open it from there": {
+		"de": "Füg exxperts zuerst zu deinem Home-Bildschirm hinzu und öffne es dann von dort",
+		"fr": "Ajoutez d’abord exxperts à votre écran d’accueil, puis ouvrez-le de là",
+		"es": "Añade antes exxperts a tu pantalla de inicio y ábrelo desde allí",
+		"it": "Prima aggiungi exxperts alla schermata Home, poi aprilo da lì"
+	},
+	"Add to Home Screen": {
+		"de": "Zum Home-Bildschirm",
+		"fr": "Ajouter à l’écran d’accueil",
+		"es": "Añadir a pantalla de inicio",
+		"it": "Aggiungi alla schermata Home"
+	},
+	"Asking Tailscale. The first time can take a minute or two.": {
+		"de": "Tailscale wird gefragt. Beim ersten Mal kann das ein, zwei Minuten dauern.",
+		"fr": "exxperts interroge Tailscale. La première fois, cela peut prendre une minute ou deux.",
+		"es": "Consultando a Tailscale. La primera vez puede tardar un minuto o dos.",
+		"it": "Verifica con Tailscale. La prima volta può richiedere un minuto o due."
+	},
+	"Back to {PAGE_NAMES}": {
+		"de": "Zurück zu {PAGE_NAMES}",
+		"fr": "Retour à {PAGE_NAMES}",
+		"es": "Volver a {PAGE_NAMES}",
+		"it": "Torna a {PAGE_NAMES}"
+	},
+	"Choose “Add to Home screen” in your browser's menu": {
+		"de": "Wähl im Menü deines Browsers „Zum Startbildschirm hinzufügen“",
+		"fr": "Choisissez « Ajouter à l’écran d’accueil » dans le menu de votre navigateur",
+		"es": "Elige «Añadir a pantalla de inicio» en el menú de tu navegador",
+		"it": "Scegli “Aggiungi a schermata Home” nel menu del tuo browser"
+	},
+	"Choose “Add to Home screen” in your browser's menu.": {
+		"de": "Wähl im Menü deines Browsers „Zum Startbildschirm hinzufügen“.",
+		"fr": "Choisissez « Ajouter à l’écran d’accueil » dans le menu de votre navigateur.",
+		"es": "Elige «Añadir a pantalla de inicio» en el menú de tu navegador.",
+		"it": "Scegli “Aggiungi a schermata Home” nel menu del tuo browser."
+	},
+	"Come back here and press “It's on”.": {
+		"de": "Komm hierher zurück und drück auf „Ist eingeschaltet“.",
+		"fr": "Revenez ici et appuyez sur « C’est activé ».",
+		"es": "Vuelve aquí y pulsa «Está activado».",
+		"it": "Torna qui e premi “È attivo”."
+	},
+	"Getting the voice": {
+		"de": "Die Stimme wird geholt",
+		"fr": "Récupération de la voix",
+		"es": "Descargando la voz",
+		"it": "Download della voce"
+	},
+	"Getting the voice, {setupLine}": {
+		"de": "Die Stimme wird geholt, {setupLine}",
+		"fr": "Récupération de la voix, {setupLine}",
+		"es": "Descargando la voz, {setupLine}",
+		"it": "Download della voce, {setupLine}"
+	},
+	"Got it": {
+		"de": "Verstanden",
+		"fr": "Compris",
+		"es": "Entendido",
+		"it": "Ho capito"
+	},
+	"Home Screen": {
+		"de": "Home-Bildschirm",
+		"fr": "Écran d’accueil",
+		"es": "Pantalla de inicio",
+		"it": "Schermata Home"
+	},
+	"It opens like any other app.": {
+		"de": "Es öffnet sich wie jede andere App.",
+		"fr": "Il s’ouvre comme n’importe quelle autre app.",
+		"es": "Se abre como cualquier otra app.",
+		"it": "Si apre come qualsiasi altra app."
+	},
+	"It's on": {
+		"de": "Ist eingeschaltet",
+		"fr": "C’est activé",
+		"es": "Está activado",
+		"it": "È attivo"
+	},
+	"Keep exxperts on your Home Screen": {
+		"de": "Behalte exxperts auf deinem Home-Bildschirm",
+		"fr": "Gardez exxperts sur votre écran d’accueil",
+		"es": "Ten exxperts en tu pantalla de inicio",
+		"it": "Tieni exxperts nella schermata Home"
+	},
+	"Know when a room needs you": {
+		"de": "Erfahre, wenn ein Raum dich braucht",
+		"fr": "Sachez quand un salon a besoin de vous",
+		"es": "Entérate cuando una sala te necesite",
+		"it": "Scopri quando una stanza ha bisogno di te"
+	},
+	"Name of this phone": {
+		"de": "Name dieses Handys",
+		"fr": "Nom de ce téléphone",
+		"es": "Nombre de este móvil",
+		"it": "Nome di questo telefono"
+	},
+	"No connection. What you send waits until it's back.": {
+		"de": "Keine Verbindung. Gesendetes wartet so lange.",
+		"fr": "Pas de connexion. Vos envois attendent.",
+		"es": "Sin conexión. Lo que envíes espera hasta que vuelva.",
+		"it": "Nessuna connessione. Gli invii aspettano."
+	},
+	"Not allowed for exxperts in this phone's settings": {
+		"de": "In den Einstellungen dieses Handys für exxperts nicht erlaubt",
+		"fr": "Pas autorisées pour exxperts dans les réglages de ce téléphone",
+		"es": "No permitidas para exxperts en los ajustes de este móvil",
+		"it": "Non consentite per exxperts nelle impostazioni di questo telefono"
+	},
+	"Not yet: Tailscale has no certificate for this computer. Press “Enable HTTPS” there, then “It's on” again.": {
+		"de": "Noch nicht: Tailscale hat kein Zertifikat für diesen Computer. Drück dort auf „Enable HTTPS“ und dann noch einmal auf „Ist eingeschaltet“.",
+		"fr": "Pas encore : Tailscale n’a pas de certificat pour cet ordinateur. Appuyez-y sur « Enable HTTPS », puis à nouveau sur « C’est activé ».",
+		"es": "Todavía no: Tailscale no tiene certificado para este ordenador. Pulsa «Enable HTTPS» allí y luego «Está activado» de nuevo.",
+		"it": "Non ancora: Tailscale non ha un certificato per questo computer. Premi lì “Enable HTTPS”, poi di nuovo “È attivo”."
+	},
+	"Not yet: this computer has no name in Tailscale. Switch on MagicDNS there, then press “It's on” again.": {
+		"de": "Noch nicht: Dieser Computer hat in Tailscale keinen Namen. Schalte dort MagicDNS ein und drück dann noch einmal auf „Ist eingeschaltet“.",
+		"fr": "Pas encore : cet ordinateur n’a pas de nom dans Tailscale. Activez-y MagicDNS, puis appuyez à nouveau sur « C’est activé ».",
+		"es": "Todavía no: este ordenador no tiene nombre en Tailscale. Activa MagicDNS allí y pulsa «Está activado» de nuevo.",
+		"it": "Non ancora: questo computer non ha un nome in Tailscale. Attiva lì MagicDNS, poi premi di nuovo “È attivo”."
+	},
+	"Nothing is being talked about in {name} right now. What it knows is in its Memory.": {
+		"de": "In {name} wird gerade über nichts gesprochen. Was der Raum weiß, steht in seinem Gedächtnis.",
+		"fr": "Aucune discussion en cours dans {name} pour l’instant. Ce qu’il sait est dans sa Mémoire.",
+		"es": "Ahora mismo no se está hablando de nada en {name}. Lo que sabe está en su Memoria.",
+		"it": "In {name} non si sta parlando di nulla in questo momento. Ciò che sa è nella sua Memoria."
+	},
+	"Notifications": {
+		"de": "Mitteilungen",
+		"fr": "Notifications",
+		"es": "Notificaciones",
+		"it": "Notifiche"
+	},
+	"Notifications and speaking on your phone": {
+		"de": "Mitteilungen und Sprechen auf deinem Handy",
+		"fr": "Notifications et parole sur votre téléphone",
+		"es": "Notificaciones y hablar en tu móvil",
+		"it": "Notifiche e voce sul tuo telefono"
+	},
+	"Notifications couldn't be turned on. Try again.": {
+		"de": "Die Mitteilungen konnten nicht eingeschaltet werden. Versuch es nochmal.",
+		"fr": "Les notifications n’ont pas pu être activées. Réessayez.",
+		"es": "No se han podido activar las notificaciones. Inténtalo de nuevo.",
+		"it": "Non è stato possibile attivare le notifiche. Riprova."
+	},
+	"Notifications on your phone": {
+		"de": "Mitteilungen auf deinem Handy",
+		"fr": "Notifications sur votre téléphone",
+		"es": "Notificaciones en tu móvil",
+		"it": "Notifiche sul tuo telefono"
+	},
+	"Now turn them on on the phone, under More, This phone": {
+		"de": "Schalte sie jetzt auf dem Handy ein, unter „Mehr“, „Dieses Handy“",
+		"fr": "Activez-les maintenant sur le téléphone, sous Plus, Ce téléphone",
+		"es": "Actívalas ahora en el móvil, en Más, Este móvil",
+		"it": "Ora attivale sul telefono, in Altro, Questo telefono"
+	},
+	"On for one phone": {
+		"de": "Auf einem Handy an",
+		"fr": "Activées sur un téléphone",
+		"es": "Activadas en un móvil",
+		"it": "Attive per un telefono"
+	},
+	"On for {phones} phones": {
+		"de": "Auf {phones} Handys an",
+		"fr": "Activées sur {phones} téléphones",
+		"es": "Activadas en {phones} móviles",
+		"it": "Attive per {phones} telefoni"
+	},
+	"Open exxperts like any other app": {
+		"de": "Öffne exxperts wie jede andere App",
+		"fr": "Ouvrez exxperts comme n’importe quelle autre app",
+		"es": "Abre exxperts como cualquier otra app",
+		"it": "Apri exxperts come qualsiasi altra app"
+	},
+	"Open {tailscaleSDns} and sign in. If MagicDNS is off there, switch it on.": {
+		"de": "Öffne {tailscaleSDns} und melde dich an. Wenn MagicDNS dort aus ist, schalte es ein.",
+		"fr": "Ouvrez {tailscaleSDns} et connectez-vous. Si MagicDNS y est désactivé, activez-le.",
+		"es": "Abre {tailscaleSDns} e inicia sesión. Si MagicDNS está desactivado allí, actívalo.",
+		"it": "Apri {tailscaleSDns} e accedi. Se lì MagicDNS non è attivo, attivalo."
+	},
+	"Optional. They need one setting in Tailscale. Everything else works without it.": {
+		"de": "Freiwillig. Sie brauchen eine Einstellung in Tailscale. Alles andere funktioniert auch ohne.",
+		"fr": "Facultatif. Il leur faut un réglage dans Tailscale. Tout le reste marche sans cela.",
+		"es": "Opcional. Necesitan un ajuste en Tailscale. Todo lo demás funciona sin él.",
+		"it": "Facoltativo. Serve un’impostazione in Tailscale. Tutto il resto funziona senza."
+	},
+	"Reading earlier messages…": {
+		"de": "Frühere Nachrichten werden gelesen…",
+		"fr": "Lecture des messages précédents…",
+		"es": "Leyendo mensajes anteriores…",
+		"it": "Lettura dei messaggi precedenti…"
+	},
+	"Reading {name}…": {
+		"de": "{name} wird gelesen…",
+		"fr": "Lecture de {name}…",
+		"es": "Leyendo {name}…",
+		"it": "Lettura di {name}…"
+	},
+	"Reminders and questions wait here until you open exxperts. To be told at once, open Settings, Phone access at your computer.": {
+		"de": "Erinnerungen und Fragen warten hier, bis du exxperts öffnest. Um sofort davon zu erfahren, öffne an deinem Computer die Einstellungen und dort „Zugriff per Handy“.",
+		"fr": "Les rappels et les questions attendent ici jusqu’à ce que vous ouvriez exxperts. Pour être prévenu tout de suite, ouvrez Réglages, Accès mobile sur votre ordinateur.",
+		"es": "Los recordatorios y las preguntas esperan aquí hasta que abras exxperts. Para enterarte enseguida, abre Ajustes, Acceso móvil en tu ordenador.",
+		"it": "Promemoria e domande aspettano qui finché non apri exxperts. Per ricevere subito un avviso, apri Impostazioni, Accesso dal telefono sul tuo computer."
+	},
+	"Rename {name}": {
+		"de": "{name} umbenennen",
+		"fr": "Renommer {name}",
+		"es": "Cambiar el nombre de {name}",
+		"it": "Rinomina {name}"
+	},
+	"Scan the code on this page once more with your phone, because its address changes. If exxperts is on its Home Screen, add it there again.": {
+		"de": "Scanne den Code auf dieser Seite noch einmal mit deinem Handy, denn die Adresse von exxperts ändert sich. Wenn exxperts auf dem Home-Bildschirm ist, füg es dort neu hinzu.",
+		"fr": "Scannez encore une fois le code de cette page avec votre téléphone, car son adresse change. Si exxperts est sur son écran d’accueil, ajoutez-le à nouveau.",
+		"es": "Escanea una vez más con tu móvil el código de esta página, porque su dirección cambia. Si exxperts está en su pantalla de inicio, añádelo allí de nuevo.",
+		"it": "Scansiona ancora una volta con il telefono il codice in questa pagina, perché il suo indirizzo cambia. Se exxperts è nella schermata Home, aggiungilo di nuovo."
+	},
+	"Show me how": {
+		"de": "Zeig mir, wie",
+		"fr": "Me montrer comment",
+		"es": "Ver cómo",
+		"it": "Mostrami come"
+	},
+	"Speaking on your phone": {
+		"de": "Sprechen auf deinem Handy",
+		"fr": "Parler sur votre téléphone",
+		"es": "Hablar en tu móvil",
+		"it": "Voce sul tuo telefono"
+	},
+	"Switch them on at your computer first, in Settings, Phone access": {
+		"de": "Schalte sie zuerst an deinem Computer ein, in den Einstellungen unter „Zugriff per Handy“",
+		"fr": "Activez-les d’abord sur votre ordinateur, dans Réglages, Accès mobile",
+		"es": "Actívalas antes en tu ordenador, en Ajustes, Acceso móvil",
+		"it": "Prima attivale dal tuo computer, in Impostazioni, Accesso dal telefono"
+	},
+	"Tailscale's DNS page": {
+		"de": "DNS-Seite von Tailscale",
+		"fr": "La page DNS de Tailscale",
+		"es": "La página de DNS de Tailscale",
+		"it": "La pagina DNS di Tailscale"
+	},
+	"That wasn't saved. Press Enter to try again.": {
+		"de": "Das wurde nicht gespeichert. Drück Enter, um es nochmal zu versuchen.",
+		"fr": "Cela n’a pas été enregistré. Appuyez sur Entrée pour réessayer.",
+		"es": "No se ha guardado. Pulsa Intro para intentarlo de nuevo.",
+		"it": "Non è stato salvato. Premi Invio per riprovare."
+	},
+	"There it is called “{deviceName}”.": {
+		"de": "Dort heißt es „{deviceName}“.",
+		"fr": "Là-bas, il s’appelle « {deviceName} ».",
+		"es": "Allí se llama «{deviceName}».",
+		"it": "Lì si chiama “{deviceName}”."
+	},
+	"They need one setting first. Your computer says how, in Settings, Phone access": {
+		"de": "Sie brauchen zuerst eine Einstellung. Wie es geht, sagt dein Computer in den Einstellungen unter „Zugriff per Handy“",
+		"fr": "Il leur faut d’abord un réglage. Votre ordinateur vous dit comment, dans Réglages, Accès mobile",
+		"es": "Antes necesitan un ajuste. Tu ordenador explica cómo, en Ajustes, Acceso móvil",
+		"it": "Prima serve un’impostazione. Il tuo computer spiega come fare, in Impostazioni, Accesso dal telefono"
+	},
+	"They wait for the setting in Tailscale below": {
+		"de": "Sie warten auf die Einstellung in Tailscale unten",
+		"fr": "Elles attendent le réglage de Tailscale ci-dessous",
+		"es": "Esperan el ajuste de Tailscale de abajo",
+		"it": "Aspettano l’impostazione in Tailscale qui sotto"
+	},
+	"This browser can't show them": {
+		"de": "Dieser Browser kann sie nicht anzeigen",
+		"fr": "Ce navigateur ne peut pas les afficher",
+		"es": "Este navegador no puede mostrarlas",
+		"it": "Questo browser non può mostrarle"
+	},
+	"This computer can understand speech now.": {
+		"de": "Dieser Computer versteht jetzt Sprache.",
+		"fr": "Cet ordinateur peut maintenant comprendre la parole.",
+		"es": "Este ordenador ya puede entender lo que dices.",
+		"it": "Ora questo computer può capire il parlato."
+	},
+	"This computer understands what you say there. It needs a one-time download of {round} MB first.": {
+		"de": "Dieser Computer versteht, was du dort sagst. Dafür muss er zuerst einmal {round} MB herunterladen.",
+		"fr": "Cet ordinateur comprend ce que vous y dites. Il lui faut d’abord un téléchargement unique de {round} Mo.",
+		"es": "Este ordenador entiende lo que dices allí. Antes necesita una descarga única de {round} MB.",
+		"it": "Questo computer capisce ciò che dici lì. Prima serve un download di {round} MB, una volta sola."
+	},
+	"This phone can chat, give rooms work and answer what they ask": {
+		"de": "Dieses Handy kann chatten, Räumen Arbeit geben und auf ihre Fragen antworten",
+		"fr": "Ce téléphone permet de discuter, de confier du travail aux salons et de répondre à leurs questions",
+		"es": "Este móvil puede chatear, dar trabajo a las salas y responder a lo que preguntan",
+		"it": "Questo telefono può chattare, dare lavoro alle stanze e rispondere a ciò che chiedono"
+	},
+	"This phone can only look. To answer from here, change it in Phone access at the computer.": {
+		"de": "Dieses Handy kann nur ansehen. Um von hier aus zu antworten, ändere das am Computer unter „Zugriff per Handy“.",
+		"fr": "Ce téléphone permet seulement de regarder. Pour répondre d’ici, changez cela dans Accès mobile, sur l’ordinateur.",
+		"es": "Este móvil solo puede mirar. Para responder desde aquí, cámbialo en Acceso móvil en el ordenador.",
+		"it": "Questo telefono può solo guardare. Per rispondere da qui, cambialo in Accesso dal telefono sul computer."
+	},
+	"This phone can only look. To write from here, change it in Phone access at the computer.": {
+		"de": "Dieses Handy kann nur ansehen. Um von hier aus zu schreiben, ändere das am Computer unter „Zugriff per Handy“.",
+		"fr": "Ce téléphone permet seulement de regarder. Pour écrire d’ici, changez cela dans Accès mobile, sur l’ordinateur.",
+		"es": "Este móvil solo puede mirar. Para escribir desde aquí, cámbialo en Acceso móvil en el ordenador.",
+		"it": "Questo telefono può solo guardare. Per scrivere da qui, cambialo in Accesso dal telefono sul computer."
+	},
+	"This phone can read your rooms. It can't write to them, answer their questions or open files": {
+		"de": "Dieses Handy kann deine Räume lesen. Es kann ihnen nicht schreiben, ihre Fragen nicht beantworten und keine Dateien öffnen",
+		"fr": "Ce téléphone permet de lire vos salons. Il ne permet pas de leur écrire, de répondre à leurs questions ni d’ouvrir des fichiers",
+		"es": "Este móvil puede leer tus salas. No puede escribirles, responder a sus preguntas ni abrir archivos",
+		"it": "Questo telefono può leggere le tue stanze. Non può scrivere, rispondere alle loro domande o aprire file"
+	},
+	"This phone doesn't notify you yet": {
+		"de": "Dieses Handy benachrichtigt dich noch nicht",
+		"fr": "Ce téléphone ne vous prévient pas encore",
+		"es": "Este móvil todavía no te avisa",
+		"it": "Questo telefono non ti avvisa ancora"
+	},
+	"This room can't be read from this phone right now.": {
+		"de": "Dieser Raum kann von diesem Handy aus gerade nicht gelesen werden.",
+		"fr": "Ce salon ne peut pas être lu depuis ce téléphone pour l’instant.",
+		"es": "Esta sala no se puede leer desde este móvil ahora mismo.",
+		"it": "Questa stanza non si può leggere da questo telefono in questo momento."
+	},
+	"This room waits for your answer. This phone can only look. To answer from here, change it in Phone access at the computer.": {
+		"de": "Dieser Raum wartet auf deine Antwort. Dieses Handy kann nur ansehen. Um von hier aus zu antworten, ändere das am Computer unter „Zugriff per Handy“.",
+		"fr": "Ce salon attend votre réponse. Ce téléphone permet seulement de regarder. Pour répondre d’ici, changez cela dans Accès mobile, sur l’ordinateur.",
+		"es": "Esta sala espera tu respuesta. Este móvil solo puede mirar. Para responder desde aquí, cámbialo en Acceso móvil en el ordenador.",
+		"it": "Questa stanza aspetta la tua risposta. Questo telefono può solo guardare. Per rispondere da qui, cambialo in Accesso dal telefono sul computer."
+	},
+	"Under “HTTPS Certificates”, press “Enable HTTPS”. The names of your computers in Tailscale then stand in a public list; Tailscale asks you about that.": {
+		"de": "Drück unter „HTTPS Certificates“ auf „Enable HTTPS“. Die Namen deiner Computer in Tailscale stehen dann in einer öffentlichen Liste; Tailscale fragt dich, ob du damit einverstanden bist.",
+		"fr": "Sous « HTTPS Certificates », appuyez sur « Enable HTTPS ». Les noms de vos ordinateurs dans Tailscale figurent alors dans une liste publique ; Tailscale vous pose la question.",
+		"es": "En «HTTPS Certificates», pulsa «Enable HTTPS». Los nombres de tus ordenadores en Tailscale aparecen entonces en una lista pública; Tailscale te pregunta por ello.",
+		"it": "Sotto “HTTPS Certificates”, premi “Enable HTTPS”. I nomi dei tuoi computer in Tailscale compaiono allora in un elenco pubblico; Tailscale te lo chiede."
+	},
+	"What this phone may do, which rooms it shows and removing it are set at your computer, in Settings, Phone access.": {
+		"de": "Was dieses Handy darf, welche Räume es zeigt und wie du es entfernst, legst du an deinem Computer fest, unter Einstellungen, Zugriff per Handy.",
+		"fr": "Ce que ce téléphone peut faire, les salons qu’il affiche et son retrait se règlent sur votre ordinateur, dans Réglages, Accès mobile.",
+		"es": "Lo que puede hacer este móvil, qué salas muestra y cómo quitarlo se decide en tu ordenador, en Ajustes, Acceso móvil.",
+		"it": "Ciò che questo telefono può fare, le stanze che mostra e la sua rimozione si impostano sul tuo computer, in Impostazioni, Accesso dal telefono."
+	},
+	"When a room needs your answer or finishes something": {
+		"de": "Wenn ein Raum deine Antwort braucht oder etwas fertig hat",
+		"fr": "Quand un salon a besoin de votre réponse ou termine quelque chose",
+		"es": "Cuando una sala necesite tu respuesta o termine algo",
+		"it": "Quando una stanza ha bisogno della tua risposta o finisce qualcosa"
+	},
+	"When it asks something or finishes a job.": {
+		"de": "Wenn er etwas fragt oder einen Auftrag fertig hat.",
+		"fr": "Quand il demande quelque chose ou termine une mission.",
+		"es": "Cuando pregunte algo o termine un trabajo.",
+		"it": "Quando chiede qualcosa o finisce un lavoro."
+	},
+	"You hear when a room needs your answer or finishes something": {
+		"de": "Du erfährst es, wenn ein Raum deine Antwort braucht oder etwas fertig hat",
+		"fr": "Vous êtes prévenu quand un salon a besoin de votre réponse ou termine quelque chose",
+		"es": "Te enteras cuando una sala necesita tu respuesta o termina algo",
+		"it": "Ricevi un avviso quando una stanza ha bisogno della tua risposta o finisce qualcosa"
+	},
+	"Your computer didn't answer yet": {
+		"de": "Dein Computer hat noch nicht geantwortet",
+		"fr": "Votre ordinateur n’a pas encore répondu",
+		"es": "Tu ordenador todavía no ha respondido",
+		"it": "Il tuo computer non ha ancora risposto"
+	},
+	"Your computer didn't answer. It goes on by itself once it does.": {
+		"de": "Dein Computer hat nicht geantwortet. Sobald er es tut, geht es von selbst weiter.",
+		"fr": "Votre ordinateur n’a pas répondu. Cela reprendra tout seul dès qu’il répondra.",
+		"es": "Tu ordenador no ha respondido. Seguirá solo en cuanto lo haga.",
+		"it": "Il tuo computer non ha risposto. Appena risponde, la lettura riprende da sola."
+	},
+	"Your computer didn't answer. Try again.": {
+		"de": "Dein Computer hat nicht geantwortet. Versuch es nochmal.",
+		"fr": "Votre ordinateur n’a pas répondu. Réessayez.",
+		"es": "Tu ordenador no ha respondido. Inténtalo de nuevo.",
+		"it": "Il tuo computer non ha risposto. Riprova."
+	},
+	"Your phone is woken through its maker's service (Apple, Google or Mozilla), which learns only that and when. What happened comes straight from this computer.": {
+		"de": "Dein Handy wird über den Dienst seines Herstellers geweckt (Apple, Google oder Mozilla), und der erfährt nur das und wann. Was passiert ist, kommt direkt von diesem Computer.",
+		"fr": "Votre téléphone est réveillé par le service de son fabricant (Apple, Google ou Mozilla), qui apprend seulement qu’il l’est et quand. Ce qui s’est passé vient directement de cet ordinateur.",
+		"es": "Tu móvil se despierta a través del servicio de su fabricante (Apple, Google o Mozilla), que solo sabe eso y cuándo. Lo que ha pasado llega directamente desde este ordenador.",
+		"it": "Il tuo telefono viene svegliato dal servizio del suo produttore (Apple, Google o Mozilla), che viene a sapere solo che è successo qualcosa e quando. Che cosa è successo arriva direttamente da questo computer."
+	},
+	"exxperts can't ask Tailscale on this computer. Everything else on your phone works without it.": {
+		"de": "exxperts kann Tailscale auf diesem Computer nicht fragen. Alles andere auf deinem Handy funktioniert auch ohne.",
+		"fr": "exxperts ne peut pas interroger Tailscale sur cet ordinateur. Tout le reste marche sur votre téléphone sans cela.",
+		"es": "exxperts no puede consultar Tailscale en este ordenador. Todo lo demás funciona en tu móvil sin él.",
+		"it": "exxperts non può interrogare Tailscale su questo computer. Tutto il resto sul tuo telefono funziona senza."
+	},
+	"exxperts is on it": {
+		"de": "exxperts ist darauf",
+		"fr": "exxperts y est",
+		"es": "exxperts está en ella",
+		"it": "exxperts c’è già"
+	},
+	"{PAGE_NAMES}, 1 room waits for your answer": {
+		"de": "{PAGE_NAMES}, 1 Raum wartet auf deine Antwort",
+		"fr": "{PAGE_NAMES}, 1 salon attend votre réponse",
+		"es": "{PAGE_NAMES}, 1 sala espera tu respuesta",
+		"it": "{PAGE_NAMES}, 1 stanza aspetta la tua risposta"
+	},
+	"{PAGE_NAMES}, {count} rooms wait for you": {
+		"de": "{PAGE_NAMES}, {count} Räume warten auf dich",
+		"fr": "{PAGE_NAMES}, {count} salons vous attendent",
+		"es": "{PAGE_NAMES}, {count} salas te esperan",
+		"it": "{PAGE_NAMES}, {count} stanze ti aspettano"
+	}
+}

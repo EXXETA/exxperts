@@ -493,14 +493,14 @@ const PROBES: Record<string, (all: Save[]) => Promise<boolean>> = {
 		await staleSave(run, items, lines);
 		return stopLines(await threadItems(run), "ends_copy").length !== 1;
 	}),
-	"taken-message-ends": () => onServer("ends-taken", {}, async (run, _first, restart) => {
+	"taken-message-stays-told": () => onServer("ends-taken", {}, async (run, _first, restart) => {
 		const id = await takenSteer(run, "ends");
-		// The next turn settles the last one's messages: none is told again.
+		// A window away for longer than one answer still learns that its message went in, so it never sends it a second time.
 		const answer = await sendTurn(run, "A later question.");
 		if (answer.status >= 300) throw new Error(`the later turn failed: ${answer.status}`);
 		await roomIdle(run, "the later turn");
 		await restart();
-		return (await toldAfter(run)).taken.includes(id);
+		return !(await toldAfter(run)).taken.includes(id);
 	}),
 	"stop-note-ends": () => onServer("ends-note", {}, async (run, _first, restart) => {
 		// The message that carries the note is killed mid-answer, before its turn settles: the note went with it.

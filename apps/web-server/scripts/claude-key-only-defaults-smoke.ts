@@ -22,7 +22,7 @@ process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = path.join(appDir, "personalized-agents");
 
 try {
-	// Approve models on the key: Opus 5.5 for rooms, Haiku 5.5 for memory. No sign-in, nothing stored yet.
+	// Choose models on the key: Opus 5.5 for rooms, Haiku 5.5 for memory. No sign-in, nothing stored yet.
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ [KEY_PROVIDER]: { type: "api_key", key: "synthetic-key" } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(appDir, "custom-ai-profiles.json"), JSON.stringify({ version: 1, profiles: [
 		{ id: `custom-${KEY_PROVIDER}`, providerId: KEY_PROVIDER, label: "Claude API key", roomModels: ["claude-opus-5-5"], learnModel: "claude-haiku-5-5", reviewMemoryModel: "claude-haiku-5-5" },

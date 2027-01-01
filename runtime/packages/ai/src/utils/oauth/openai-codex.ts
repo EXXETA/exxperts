@@ -18,6 +18,8 @@ if (typeof process !== "undefined" && (process.versions?.node || process.version
 }
 
 import { oauthErrorHtml, oauthSuccessHtml } from "./oauth-page.js";
+import { asChatGPTDirectKey } from "../chatgpt-direct-key.js";
+import { isChatGPTDirect, refreshChatGPTDirect } from "./openai-chatgpt.js";
 import { generatePKCE } from "./pkce.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthPrompt, OAuthProviderInterface } from "./types.js";
 
@@ -449,10 +451,10 @@ export const openaiCodexOAuthProvider: OAuthProviderInterface = {
 	},
 
 	async refreshToken(credentials: OAuthCredentials): Promise<OAuthCredentials> {
-		return refreshOpenAICodexToken(credentials.refresh);
+		return isChatGPTDirect(credentials) ? refreshChatGPTDirect(credentials) : refreshOpenAICodexToken(credentials.refresh);
 	},
 
 	getApiKey(credentials: OAuthCredentials): string {
-		return credentials.access;
+		return isChatGPTDirect(credentials) ? asChatGPTDirectKey(credentials.access) : credentials.access;
 	},
 };

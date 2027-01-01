@@ -15,6 +15,7 @@
 // that cannot be read reads as no use and a write that fails is dropped: a
 // counter is the one thing in this room that is allowed to be lost.
 
+import { localDay } from "./memory-entries.js";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
@@ -84,11 +85,9 @@ export function memoryUsePath(agentIdRaw: string, options: MemoryUseStorageOptio
 }
 
 // The day a recall is counted on, in the spelling every saved date in the
-// memory file uses (`toISOString().slice(0, 10)`, the store's own isoDay), so
+// memory file uses (the person's own day, as the store's isoDay), so
 // a row's `last` and its `saved` sit on one calendar.
-function dayOf(date: Date): string {
-	return date.toISOString().slice(0, 10);
-}
+const dayOf = localDay;
 
 function isDay(value: unknown): value is string {
 	return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);

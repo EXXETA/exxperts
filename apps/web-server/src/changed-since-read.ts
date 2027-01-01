@@ -5,6 +5,7 @@
  * through a restart too; at the next message they are compared with the file
  * as it is now. No file is watched or read for this.
  */
+import { ATTACHED_WORDS_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
 import { roomFilesAreTheFolder } from "./room-files-folder.js";
 
 /** What a file's contents are known by here: a copy with an old time still differs in size, and an edit of the same size in time. */
@@ -40,14 +41,21 @@ interface ReadFile {
 function filesRead(branch: readonly unknown[]): ReadFile[] {
 	const files = new Map<string, ReadFile>();
 	for (let at = branch.length - 1; at >= 0 && files.size < FILES_COMPARED; at -= 1) {
-		const message = (branch[at] as { message?: { role?: unknown; toolName?: unknown; details?: Record<string, unknown> } }).message;
-		if (message?.role !== "toolResult" || !FILE_TOOLS.has(String(message.toolName))) continue;
+		const entry = branch[at] as { type?: unknown; customType?: unknown; details?: Record<string, unknown>; message?: { role?: unknown; toolName?: unknown; details?: Record<string, unknown> } };
+		// Words the app gave with the message a file came with (attached-words.ts) are read_file's by another way.
+		const given = entry.type === "custom_message" && entry.customType === ATTACHED_WORDS_CUSTOM_TYPE;
+		const message = entry.message;
+		if (!given && (message?.role !== "toolResult" || !FILE_TOOLS.has(String(message.toolName)))) continue;
 		// Where the room's files are its folder, both readers read the same file.
-		const folder = !ATTACHED_TOOLS.has(String(message.toolName)) && !roomFilesAreTheFolder();
-		for (const [name, version] of Object.entries((message.details?.versions ?? {}) as Record<string, Partial<FileVersion>>)) {
-			if (typeof version?.bytes !== "number" || typeof version.mtimeMs !== "number") continue;
-			const key = `${folder}:${name}`;
-			if (!files.has(key)) files.set(key, { name, folder, version: { bytes: version.bytes, mtimeMs: version.mtimeMs } });
+		const folder = !given && !ATTACHED_TOOLS.has(String(message?.toolName)) && !roomFilesAreTheFolder();
+		const details = (given ? entry : message)?.details;
+		// search_file looks through the room's folder too, and names what it found there apart.
+		for (const [versions, below] of [[details?.versions, folder], [details?.folderVersions, true]] as const) {
+			for (const [name, version] of Object.entries((versions ?? {}) as Record<string, Partial<FileVersion>>)) {
+				if (typeof version?.bytes !== "number" || typeof version.mtimeMs !== "number") continue;
+				const key = `${below}:${name}`;
+				if (!files.has(key)) files.set(key, { name, folder: below, version: { bytes: version.bytes, mtimeMs: version.mtimeMs } });
+			}
 		}
 	}
 	return [...files.values()].slice(0, FILES_COMPARED);

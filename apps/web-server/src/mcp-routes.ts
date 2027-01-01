@@ -1,11 +1,16 @@
-import { getMcpConnectorsStatus } from "./mcp-status.js";
+import { getMcpConnectorsStatus, writeMcpConnectorCheck } from "./mcp-status.js";
+import { checkEverydayAccount } from "./everyday-apps/everyday-connect.js";
 import { McpAdminError, McpRoomsKeepConnectorError, addMcpServer, type AddMcpServerInput, changeMcpServerAddress, type ChangeMcpServerAddressInput, removeMcpServer, resetMcpToolChoices, setMcpServerToolChoices, type SetMcpServerToolChoicesInput, startMcpServerLogin, getMcpServerLoginState, cancelMcpServerLogin, logoutMcpServer, testMcpServer } from "./mcp-admin.js";
+import { openWhatWasClosed } from "./saved-sign-ins/start.js";
 import { app } from "./server-app.js";
 import { CONNECTOR_REQUEST_LINES } from "./connector-form.js";
+import { fromPairedDevice, roomShownTo } from "./rooms-shown.js";
 
-app.get("/api/mcp/status", async (_req, reply) => {
+app.get("/api/mcp/status", async (req, reply) => {
 	try {
-		return await getMcpConnectorsStatus();
+		await openWhatWasClosed();
+		const status = await getMcpConnectorsStatus({ toDevice: fromPairedDevice(req) });
+		return { ...status, servers: status.servers.map((server) => ({ ...server, usedIn: server.usedIn && server.usedIn.filter((room) => roomShownTo(req, room.id)) })) };
 	} catch (e) {
 		app.log.warn({ err: (e as Error).message }, "failed to read MCP connector status");
 		return reply.code(500).send({ error: CONNECTOR_REQUEST_LINES.loadFailed });
@@ -112,7 +117,13 @@ app.post("/api/mcp/servers/:name/test", async (req, reply) => {
 		reply.raw.on("close", () => {
 			if (!reply.raw.writableEnded) stop.abort();
 		});
-		return await testMcpServer(String((req.params as { name: string }).name), stop.signal);
+		const name = String((req.params as { name: string }).name);
+		const tested = await testMcpServer(name, stop.signal);
+		const account = tested.ok && !tested.superseded ? await checkEverydayAccount(name) : null;
+		if (account === null || account === "fine" || stop.signal.aborted) return tested;
+		const programFailure = { cause: "account" as const, ...account };
+		writeMcpConnectorCheck(name, { at: Date.now(), ok: false, programFailure });
+		return { ok: false, programFailure };
 	} catch (e) {
 		return sendMcpAdminError(reply, e, "Failed to test the connector.");
 	}

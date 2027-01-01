@@ -3,7 +3,7 @@
 // into the two verdicts the flow needs (which screen a run is on, and whether
 // automatic maintenance may apply it). Keeping it pure means the copy and the
 // gate are checkable without a browser — see
-// apps/web-server/scripts/memory-v2-copy-smoke.ts.
+// apps/web-server/scripts/memory-saves-by-itself-smoke.ts.
 
 import type { AbsorbRun, AbsorbRunChange, AbsorbRunChangeKind, AbsorbRunSession, ArchivedEntryCard, ArchiveRow, EntryCard, EntryKind, MemoryModelStopCause, ReviewDepth, ReviewRun, ReviewRunChange, ReviewRunChangeKind, RunBudget, RunDemotion } from "./types";
 import { fmtMemoryDay } from "./memory-surface-copy";
@@ -11,11 +11,16 @@ import { modelDisplayName } from "./model-names";
 import { knownRemoteClientContext } from "./remote-client-context";
 import { GATEWAY_REFUSED_CAUSE, gatewayNotFoundLine, gatewayRefusedWayOn, quotaCause, quotaWayOn, REGION_OR_PLAN_CAUSE, unreachedCause, unreachedWayOn, type GatewayFind, type QuotaWay, type Unreached } from "./turn-failure-line";
 import { notOnAccountWhy } from "../../web-server/src/model-not-on-account";
+import { isScaffoldText, withoutMarks, withoutScaffold } from "../../web-server/src/memory-shown-words";
+import { isAboutTopic } from "../../web-server/src/about-the-person";
+import { isWaysTopic } from "../../web-server/src/ways-of-working";
+import { forYou } from "./notes-to-you-here";
 import { credentialGoneOf, credentialGoneWhy, credentialGoneWords, sharedCredentialState, type CredentialKey } from "../../web-server/src/model-not-offered";
+import { asItCame, language, languageTag, listOf, plural, said, t } from "./words";
 
 /** Token counts are read, not scanned: group them the way the budget line does. */
 export function fmtTokenCount(value: number): string {
-	return Math.round(value).toLocaleString("en-US");
+	return Math.round(value).toLocaleString(language() === "en" ? "en-US" : languageTag());
 }
 
 /** Which screen a run belongs on. The three working states share one screen. */
@@ -52,10 +57,10 @@ export function absorbRunProgressLine(run: AbsorbRun): string {
 
 function countsClause(summary: AbsorbRunSession["summary"], history: number): string {
 	const parts: string[] = [];
-	if (summary && summary.added > 0) parts.push(`${summary.added} added`);
-	if (summary && summary.updated > 0) parts.push(`${summary.updated} updated`);
-	if (summary && summary.superseded > 0) parts.push(`${summary.superseded} replaced`);
-	if (summary && summary.closed > 0) parts.push(`${summary.closed} closed`);
+	if (summary && summary.added > 0) parts.push(plural(summary.added, "{n} added|{n} added"));
+	if (summary && summary.updated > 0) parts.push(plural(summary.updated, "{n} updated|{n} updated"));
+	if (summary && summary.superseded > 0) parts.push(plural(summary.superseded, "{n} replaced|{n} replaced"));
+	if (summary && summary.closed > 0) parts.push(plural(summary.closed, "{n} closed|{n} closed"));
 	// A page whose text was all older than memory still did something: it is said, not "no changes".
 	if (history > 0) parts.push(history === 1 ? "1 older value kept as history" : `${history} older values kept as history`);
 	return parts.length ? parts.join(", ") : "no changes";
@@ -76,9 +81,9 @@ export function absorbRunSessionLine(session: AbsorbRunSession): string {
 		case "folding": return "Reading this conversation now";
 		case "folded":
 		case "summarized": return `Memorized · ${countsClause(session.summary, session.changes?.filter((change) => change.kind === "history").length ?? 0)}`;
-		case "dropped": return `Nothing to keep · ${session.reason || "this conversation held nothing worth remembering"}`;
+		case "dropped": return `Nothing to keep · ${session.reason ? said(session.reason) : "this conversation held nothing worth remembering"}`;
 		case "failed": return "Waits for the next Memorize.";
-		case "skipped": return `Left out · ${session.reason || "you asked for this conversation to be left out"}`;
+		case "skipped": return `Left out · ${session.reason ? said(session.reason) : "you asked for this conversation to be left out"}`;
 	}
 }
 
@@ -164,21 +169,22 @@ export const ABSORB_NOTHING_READ_SAVE_TITLE = "Nothing to save yet: no conversat
 
 /** The signed-out stop's button: Sign in, or Add key or Replace key on a key connection. */
 export function memoryModelSignInLabel(key?: CredentialKey): string {
-	return credentialGoneWords(credentialGoneOf(key)).button;
+	return said(credentialGoneWords(credentialGoneOf(key)).button);
 }
 
 /** Why a run stopped on its Memory model, as the notice's sentence says it (draft wording). The provider names the account a refusal is about; `key` tells a key connection's missing or refused key from a sign-in; `unreached` says the model could not be reached, as the chat's line does. */
 export function memoryModelStopWhy(cause: MemoryModelStopCause, provider?: string, key?: CredentialKey, unreached?: Unreached, quotaWay?: QuotaWay): string {
 	const shared = knownRemoteClientContext()?.sharedServer === true;
-	if (cause === "not-answering" && unreached) return unreachedCause(unreached, shared);
+	if (cause === "not-answering" && unreached) return said(unreachedCause(unreached, shared));
 	switch (cause) {
 		case "busy": return "is still busy after several tries";
-		case "signed-out": return credentialGoneWhy(credentialGoneOf(key), shared);
-		case "quota": return quotaCause(quotaWay);
+		case "signed-out": return said(credentialGoneWhy(credentialGoneOf(key), shared));
+		case "quota": return said(quotaCause(quotaWay));
 		case "not-offered": return "is no longer offered";
-		case "not-on-account": return notOnAccountWhy(provider, shared);
-		case "region-or-plan": return REGION_OR_PLAN_CAUSE;
-		case "gateway-refused": return GATEWAY_REFUSED_CAUSE;
+		case "not-on-account": return said(notOnAccountWhy(provider, shared));
+		case "region-or-plan": return said(REGION_OR_PLAN_CAUSE);
+		case "gateway-refused": return said(GATEWAY_REFUSED_CAUSE);
+		case "spending-limit": return "costs money, and the monthly limit is reached";
 		default: return "isn't answering right now";
 	}
 }
@@ -186,10 +192,11 @@ export function memoryModelStopWhy(cause: MemoryModelStopCause, provider?: strin
 /** The way on a paused card's line ends with, after what is safe; none where the card's buttons are the way on. Choose another model sits below the line, so the line never names it. On a shared server a gateway's key is the admin's, as the chat's line says, and no button replaces it. */
 export function memoryModelStopWayOn(cause: MemoryModelStopCause, unreached?: Unreached, quotaWay?: QuotaWay, gatewayFind?: GatewayFind): string {
 	const shared = knownRemoteClientContext()?.sharedServer === true;
-	if (cause === "quota") return quotaWayOn(quotaWay);
-	if (cause === "gateway-refused") return shared ? `${gatewayRefusedWayOn(true)}.` : "";
-	if (cause === "gateway-not-found") return gatewayNotFoundLine("", "", gatewayFind, shared).wayOn ?? "";
-	return cause === "not-answering" && unreached ? unreachedWayOn(unreached, shared) : "";
+	if (cause === "quota") return said(quotaWayOn(quotaWay));
+	if (cause === "spending-limit") return "Raise the limit on the Usage page.";
+	if (cause === "gateway-refused") return shared ? said(`${gatewayRefusedWayOn(true)}.`) : "";
+	if (cause === "gateway-not-found") return said(gatewayNotFoundLine("", "", gatewayFind, shared).wayOn ?? "");
+	return cause === "not-answering" && unreached ? said(unreachedWayOn(unreached, shared)) : "";
 }
 
 /**
@@ -200,16 +207,16 @@ export function memoryModelStopWayOn(cause: MemoryModelStopCause, unreached?: Un
 function pausedCause(model: string, cause: MemoryModelStopCause, provider?: string, key?: CredentialKey, unreached?: Unreached, quotaWay?: QuotaWay, gateway?: string, gatewayFind?: GatewayFind): string {
 	if (cause === "signed-out") {
 		const gone = credentialGoneOf(key);
-		const state = knownRemoteClientContext()?.sharedServer === true ? sharedCredentialState(gone) : credentialGoneWords(gone).state;
-		return gateway ? `${gateway} ${state}` : `${model.replace(/\s*\([^()]*\)$/, "")}'s provider ${state}`;
+		const state = said(knownRemoteClientContext()?.sharedServer === true ? sharedCredentialState(gone) : credentialGoneWords(gone).state);
+		return gateway ? `${gateway} ${state}` : t("{model}'s provider {state}", { model: model.replace(/\s*\([^()]*\)$/, ""), state });
 	}
-	if (cause === "gateway-not-found") return gatewayNotFoundLine(gateway || provider || "The gateway", model, gatewayFind, false).cause.replace(/\.$/, "");
+	if (cause === "gateway-not-found") return said(gatewayNotFoundLine(gateway || provider || t("The gateway"), model, gatewayFind, false).cause).replace(/\.$/, "");
 	return `${model} ${memoryModelStopWhy(cause, provider, key, unreached, quotaWay)}`;
 }
 
 /** Why a run paused, after "Memorize paused" or "Review paused": a gone credential follows a colon, never a second "because". */
 function pausedFor(model: string, cause: MemoryModelStopCause, provider?: string, key?: CredentialKey, unreached?: Unreached, quotaWay?: QuotaWay, gateway?: string, gatewayFind?: GatewayFind): string {
-	return `${cause === "signed-out" ? ":" : " because"} ${pausedCause(model, cause, provider, key, unreached, quotaWay, gateway, gatewayFind)}`;
+	return `${cause === "signed-out" ? ": " : ` ${t("because")} `}${pausedCause(model, cause, provider, key, unreached, quotaWay, gateway, gatewayFind)}`;
 }
 
 /** Under a card's "paused" headline: the cause alone, nothing lost, then the way on, as the first read's notice says it. */
@@ -221,9 +228,9 @@ function pausedCauseSentence(model: string, cause: MemoryModelStopCause, provide
 /** The one notice of a run that stopped because its Memory model is not answering, or is busy. It names the conversations still waiting, never "0 conversations". */
 export function absorbRunOutageSentence(model: string, cause: MemoryModelStopCause, waiting: number, provider?: string, key?: CredentialKey, unreached?: Unreached, quotaWay?: QuotaWay, gateway?: string, nothingRead = false, gatewayFind?: GatewayFind): string {
 	if (cause === "restarted" && nothingRead) return `The app restarted. Nothing was lost. Continue reads the ${waiting === 1 ? "waiting conversation" : `${waiting} waiting conversations`}.`;
-	const still = waiting === 0 ? "" : waiting === 1 ? " 1 conversation is still waiting." : ` ${waiting} conversations are still waiting.`;
+	const still = waiting === 0 ? "" : ` ${plural(waiting, "{n} conversation is still waiting.|{n} conversations are still waiting.")}`;
 	const wayOn = memoryModelStopWayOn(cause, unreached, quotaWay, gatewayFind);
-	return `${cause === "restarted" ? "The app restarted. Finished conversations are on this card. Save keeps them." : `Memorize paused${pausedFor(model, cause, provider, key, unreached, quotaWay, gateway, gatewayFind)}.`}${still}${wayOn ? ` ${wayOn}` : ""}`;
+	return `${cause === "restarted" ? "The app restarted. Finished conversations are on this card. Save keeps them." : `${t("Memorize paused")}${pausedFor(model, cause, provider, key, unreached, quotaWay, gateway, gatewayFind)}.`}${still}${wayOn ? ` ${wayOn}` : ""}`;
 }
 
 /** Memorize's paused card, with nothing to save: its headline says "Memorize paused.", so the line is the cause alone, and after a restart Review's words. */
@@ -288,11 +295,6 @@ export function absorbRunAddedNotes(run: AbsorbRun, saved: readonly EntryCard[])
 
 /** The heading over the notes a saved update added, each with Pin (draft). */
 export const SAVED_ADDED_NOTES_HEADING = "New notes";
-
-/** Notes leaving for the archive if the update is saved as it stands. The server counts; the card reads. */
-export function absorbRunArchiveCount(run: AbsorbRun): number {
-	return run.demotion.counts.leaving;
-}
 
 // ── The budget bar over the archive list ────────────────────────────────────
 // One bar on either card says where the budget sits and how much is leaving
@@ -395,8 +397,8 @@ export function archiveLimitSummary(input: { budget: RunBudget; demotion: RunDem
 	return {
 		percent,
 		fits,
-		fillLabel: fits ? `${percent}% full` : typeof demotion.counts.staying === "number" ? `${demotion.counts.staying} ${demotion.counts.staying === 1 ? "note stays" : "notes stay"}` : "full",
-		overflowLabel: leaving > 0 ? `${leaving} ${leaving === 1 ? "note leaves" : "notes leave"}` : "above its budget",
+		fillLabel: fits ? t("{percent}% full", { percent }) : typeof demotion.counts.staying === "number" ? plural(demotion.counts.staying, "{n} note stays|{n} notes stay") : t("full"),
+		overflowLabel: leaving > 0 ? plural(leaving, "{n} note leaves|{n} notes leave") : "above its budget",
 		overflowRatio,
 		countsLine: archiveCountsLine(demotion.counts),
 		fitsSentence: fits ? `Everything fits. Memory is ${percent}% full after saving.` : null,
@@ -417,7 +419,7 @@ export const KEEP_NOTE_HINT = "Keeps this note for this update only. It is not p
 
 /** The tags a row can carry: a replacement, and a row that stopped leaving. */
 export const ARCHIVE_ROW_TAG_INSTEAD = "leaves instead";
-export const ARCHIVE_ROW_TAG_STAYS = "stays";
+export const ARCHIVE_ROW_TAG_STAYS = t("stays");
 
 /** The tag next to a topic the update created. */
 export const NEW_TOPIC_TAG = "new topic";
@@ -447,14 +449,14 @@ export function changeBesideTag(change: Pick<AbsorbRunChange, "beside" | "beside
 	// A tagged note and the one beside it say the day each was learned, when known, so the newer one shows.
 	const dates = [change.besideLearned ? `as of ${fmtMemoryDay(change.besideLearned)}` : "", change.learned ? `new note as of ${fmtMemoryDay(change.learned)}` : ""].filter(Boolean);
 	const quoted = `"${entryFirstLine(change.besideLine)}"${dates.length > 0 ? ` (${dates.join("; ")})` : ""}`;
-	const line = `${pinned ? "May disagree with your pinned note" : "May disagree with"}: ${quoted}`;
+	const line = pinned ? `May disagree with your pinned note: ${quoted}` : `May disagree with: ${quoted}`;
 	// A sentence after the days starts once they are closed with a period.
 	const lead = line.endsWith(")") ? `${line}.` : line;
 	if (change.besideState === "closed") return { tag, line: `${lead} That note is closed by this update.`, replaceLabel: null };
 	if (change.besideState === "self-closed") return { tag, line: `${lead} ${selfClosed}`, replaceLabel: null };
 	if (change.besideState === "leaving") return { tag, line: `${lead} One of the two is going to the archive, so neither can replace the other here.`, replaceLabel: null };
 	// With Replace pressed, the line says what the save will do.
-	const chosen = change.choice === "replace" ? `${pinned ? "Replaces your pinned note" : "Replaces the older note"}: ${quoted}` : line;
+	const chosen = change.choice === "replace" ? (pinned ? `Replaces your pinned note: ${quoted}` : `Replaces the older note: ${quoted}`) : line;
 	return { tag, line: chosen, replaceLabel: pinned ? REPLACE_PINNED_LABEL : REPLACE_OLDER_LABEL };
 }
 
@@ -532,27 +534,28 @@ export function overLimitFirstRead(input: { reviewTargetTokens: number; budgetTo
 
 /** Which run a held change came from, as the card names it. */
 export type HeldRunName = "Memorize" | "Review";
+const RUN_NAMES: Readonly<Record<HeldRunName, string>> = { Memorize: "Memorize", Review: "Review" };
 
 /** A run's change that met a note she changed while it ran: the line above her version and the run's. */
 export function heldChangeLine(run: HeldRunName, deletedByHer: boolean): string {
-	return deletedByHer ? `You deleted this note while ${run} ran.` : `You changed this note while ${run} ran.`;
+	return deletedByHer ? `You deleted this note while ${RUN_NAMES[run]} ran.` : `You changed this note while ${RUN_NAMES[run]} ran.`;
 }
 export const HELD_YOURS_LABEL = "Yours";
 export const HELD_KEEP_YOURS_LABEL = "Keep yours";
-export const heldRunSideLabel = (run: HeldRunName): string => `${run}'s`;
-export const heldUseRunLabel = (run: HeldRunName): string => `Use ${run}'s`;
+export const heldRunSideLabel = (run: HeldRunName): string => `${RUN_NAMES[run]}'s`;
+export const heldUseRunLabel = (run: HeldRunName): string => `Use ${RUN_NAMES[run]}'s`;
 /** A side with no note: hers after she deleted it, the run's when it takes the note out. */
 export const HELD_DELETED_SIDE = "Deleted.";
-export const heldRunTakesOutSide = (run: HeldRunName): string => `${run} takes this note out.`;
+export const heldRunTakesOutSide = (run: HeldRunName): string => `${RUN_NAMES[run]} takes this note out.`;
 export const HELD_KEPT_YOURS_SENTENCE = "Yours is kept.";
 /** Over the other notes a run's version changes with this one (a Review merge), which her pick answers too. */
-export const heldTogetherLine = (run: HeldRunName, count: number): string => (count === 1 ? `${run}'s version also changes this note:` : `${run}'s version also changes these notes:`);
+export const heldTogetherLine = (run: HeldRunName, count: number): string => (count === 1 ? `${RUN_NAMES[run]}'s version also changes this note:` : `${RUN_NAMES[run]}'s version also changes these notes:`);
 export const HELD_TAKEN_OUT_LABEL = "Taken out:";
-export const heldUsedRunSentence = (run: HeldRunName): string => `${run}'s version is saved.`;
+export const heldUsedRunSentence = (run: HeldRunName): string => `${RUN_NAMES[run]}'s version is saved.`;
 /** A save whose every change met a note she changed: nothing landed until she picks. */
 export const HELD_ONLY_KICKER = "Your choice";
-export const heldOnlyHeadline = (count: number, run: HeldRunName): string => (count === 1 ? `Choose yours or ${run}'s.` : "Choose for each note.");
-export const heldOnlySentence = (count: number, run: HeldRunName): string => (count === 1 ? `Your note stays as you left it unless you pick ${run}'s.` : `Each note stays as you left it unless you pick ${run}'s.`);
+export const heldOnlyHeadline = (count: number, run: HeldRunName): string => (count === 1 ? `Choose yours or ${RUN_NAMES[run]}'s.` : "Choose for each note.");
+export const heldOnlySentence = (count: number, run: HeldRunName): string => (count === 1 ? `Your note stays as you left it unless you pick ${RUN_NAMES[run]}'s.` : `Each note stays as you left it unless you pick ${RUN_NAMES[run]}'s.`);
 /** The same screen once every note has her pick: its heading says what memory holds now. */
 export const HELD_DONE_KICKER = "Done";
 export function heldDoneHeadline(run: HeldRunName, usedRun: number, total: number): string {
@@ -560,8 +563,8 @@ export function heldDoneHeadline(run: HeldRunName, usedRun: number, total: numbe
 	if (total === 0) return "Done.";
 	if (total === 1) return usedRun === 1 ? heldUsedRunSentence(run) : HELD_KEPT_YOURS_SENTENCE;
 	if (usedRun === 0) return "Yours are kept.";
-	if (usedRun === total) return `${run}'s versions are saved.`;
-	return `${run}'s version is saved for ${usedRun} of ${total} notes. Yours is kept for the rest.`;
+	if (usedRun === total) return `${RUN_NAMES[run]}'s versions are saved.`;
+	return `${RUN_NAMES[run]}'s version is saved for ${usedRun} of ${total} notes. Yours is kept for the rest.`;
 }
 /** A save that landed beside changes still waiting for her pick, under its counts sentence. */
 export const heldWaitingSentence = (count: number): string => (count === 1 ? "1 note waits for your choice below." : `${count} notes wait for your choice below.`);
@@ -610,7 +613,7 @@ export function absorbRunFastPathBlockers(run: AbsorbRun): string[] {
 	}
 	if (run.budget.overBudgetAfter) blockers.push("saving would leave memory above its budget");
 	const closed = changeRowsOf(run).reduce((sum, session) => sum + absorbSessionChangeCount(session, "closed"), 0);
-	if (closed > 0) blockers.push(closed === 1 ? "1 open item would be closed" : `${closed} open items would be closed`);
+	if (closed > 0) blockers.push(closed === 1 ? "1 thing still to do would be ticked off" : `${closed} things still to do would be ticked off`);
 	const besidePinned = absorbRunBesideCount(run, "pinned");
 	if (besidePinned > 0) blockers.push(besidePinned === 1 ? "1 new note may disagree with a pinned note" : `${besidePinned} new notes may disagree with pinned notes`);
 	const mayDisagree = absorbRunBesideCount(run, "may-disagree");
@@ -634,7 +637,7 @@ export function absorbRunSavedHeadline(result: { foldedSessions?: string[]; note
 	// Conversations that only had nothing to keep were read, not memorized.
 	const folded = result.notedSessions === 0 ? 0 : result.foldedSessions?.length ?? 0;
 	if (folded === 0) return (result.archivedForBudget ?? 0) > 0 ? `${roomName} made room in its memory` : (result.sortedNotes ?? 0) > 0 ? `${roomName} sorted its notes into topics` : `Nothing new for ${roomName} to remember`;
-	return `${roomName} memorized ${folded} ${folded === 1 ? "conversation" : "conversations"}`;
+	return plural(folded, "{room} memorized {n} conversation|{room} memorized {n} conversations", { room: roomName });
 }
 
 /** Topics this update created, counted across every conversation it read. */
@@ -711,7 +714,7 @@ export function changeKindLabel(kind: AbsorbRunChangeKind): string {
 }
 
 const KIND_LABELS: Record<EntryKind, string> = {
-	event: "Conversation",
+	event: t("Conversation"),
 	fact: "Fact",
 	practice: "Practice",
 	item: "Item",
@@ -771,11 +774,12 @@ export const BUDGET_REFUSAL_WAY_ON = "Choose a larger Memory model in General fi
 
 /** The budget refusal as Room settings' Memory pane says it. */
 export function roomSettingsBudgetRefusal(message: string): string {
-	return message.replace(/ Choose one in Room settings, Model first\.$/, ` ${BUDGET_REFUSAL_WAY_ON}`);
+	const lead = asItCame(message).replace(/ Choose one in Room settings, General first\.$/, "");
+	return lead === asItCame(message) ? said(message) : `${said(lead)} ${BUDGET_REFUSAL_WAY_ON}`;
 }
 
 /** The memory file's section names in the app's words, as Memory's legend says them. */
-const SECTION_WORDS: Array<[RegExp, string]> = [[/\bActive Items\b/g, "Open items"], [/\bDeep Memory\b/g, "Notes"], [/\bRecent Context\b/g, "Waiting conversations"]];
+const SECTION_WORDS: Array<[RegExp, string]> = [[/\bActive Items\b/g, "Still to do"], [/\bDeep Memory\b/g, "Notes"], [/\bRecent Context\b/g, "Waiting conversations"]];
 
 /** A first read's line as the person reads it: no must-keep marker, bold or plain, stored days in the app's form, and sections by the app's names. */
 export function plainFirstReadLine(text: string): string {
@@ -811,18 +815,19 @@ const POINT_MARKER = /^\s*[-*+\u2022]\s+/;
  * A note as the person wrote it: each line on its own line, in its order. A
  * line that starts with a point marker is a point, without the marker, and
  * points in a row are one list; every other line is plain. Blank lines in a
- * row are one gap. The first line is the note's own, always plain.
+ * row are one gap. The first line is the note's own, always plain. Markdown's
+ * marks and the scaffold's paragraph are never shown.
  */
 export function noteBlocks(text: string): NoteBlock[] {
 	const blocks: NoteBlock[] = [];
-	for (const raw of plainMemoryText(text).split("\n")) {
+	for (const raw of plainMemoryText(withoutScaffold(text)).split("\n")) {
 		const last = blocks[blocks.length - 1];
 		if (!raw.trim()) {
 			if (last && !("gap" in last)) blocks.push({ gap: true });
 			continue;
 		}
 		const point = blocks.length > 0 && POINT_MARKER.test(raw);
-		const words = (blocks.length === 0 || point ? raw.replace(POINT_MARKER, "") : raw).trim();
+		const words = withoutMarks(blocks.length === 0 || point ? raw.replace(POINT_MARKER, "") : raw).trim();
 		if (!words) continue;
 		if (!point) blocks.push({ line: words });
 		else if (last && "points" in last) last.points.push(words);
@@ -832,16 +837,26 @@ export function noteBlocks(text: string): NoteBlock[] {
 	return blocks;
 }
 
+/** What a review says of the paragraph a new room's memory starts with, whose own words are for the room alone. */
+export const ROOM_START_LINE = "The line this room started with";
+
+/** A note's text as a review shows it, for the Markdown it draws; the scaffold's paragraph only by what it is. */
+export function reviewedNote(text: string | undefined, none = ""): string {
+	if (!text) return none;
+	return isScaffoldText(text) ? `${ROOM_START_LINE}.` : withoutScaffold(text);
+}
+
 /** The first line of an entry, for a row that has no room for the whole text. */
 export function entryFirstLine(text: string): string {
-	const line = text.split("\n").map((part) => part.replace(/^[\s\-*•]+/, "").trim()).find((part) => part.length > 0) ?? "";
+	if (isScaffoldText(text)) return ROOM_START_LINE;
+	const line = forYou(withoutScaffold(text).split("\n").map((part) => withoutMarks(part.replace(/^\s*(?:[-*•]\s+)*/, "")).trim()).find((part) => part.length > 0) ?? "");
 	return line.length > 180 ? `${line.slice(0, 180)}…` : line;
 }
 
 const ARCHIVE_REASONS: Record<ArchivedEntryCard["why"], string> = {
-	budget: "budget",
-	superseded: "replaced",
-	done: "finished",
+	budget: t("budget"),
+	superseded: t("replaced"),
+	done: t("finished"),
 	user: "removed by you",
 	stale: "no longer holds",
 	duplicate: "already said elsewhere",
@@ -878,7 +893,7 @@ export interface EntryTopicGroup<T extends EntryCard = EntryCard> {
 	tokens: number;
 }
 
-const SECTION_ORDER: EntryCard["section"][] = ["Deep Memory", "Active Items"];
+const SECTION_ORDER: EntryCard["section"][] = ["Deep Memory", "Active Items"]; // not shown
 
 /** Section first, then topic in the order the entries arrive, so the card reads like the memory does. */
 export function groupEntriesByTopic<T extends EntryCard>(entries: T[]): EntryTopicGroup<T>[] {
@@ -898,9 +913,12 @@ export function groupEntriesByTopic<T extends EntryCard>(entries: T[]): EntryTop
 	return ordered;
 }
 
+const APP_TOPICS: readonly string[] = ["General", "Decided in calls"]; // not shown
 /** The engine's name for the open-items section, in the words a person reads. */
 export function topicLabel(topic: string): string {
-	return topic.trim().toLowerCase() === "active items" ? "Open items" : topic;
+	if (topic.trim().toLowerCase() === "active items") return "Still to do";
+	// The topics the app itself names; any other is the person's or the model's own word.
+	return isAboutTopic(topic) || isWaysTopic(topic) || APP_TOPICS.includes(topic) ? said(topic) : topic;
 }
 
 /** The one line a closed group shows: what it is, how much of it there is, and what becomes of it. A kept count of zero is not said. */
@@ -908,9 +926,9 @@ export function archiveTopicGroupSummary(group: EntryTopicGroup<ArchiveRow>): st
 	const count = group.entries.length;
 	const kept = group.entries.filter((row) => row.kept).length;
 	const leaving = group.entries.filter((row) => row.leaving).length;
-	const parts = [topicLabel(group.topic), `${count} ${count === 1 ? "note" : "notes"}`];
-	if (kept > 0) parts.push(`${kept} kept`);
-	parts.push(`${leaving} leaving`);
+	const parts = [topicLabel(group.topic), plural(count, "{n} note|{n} notes")];
+	if (kept > 0) parts.push(plural(kept, "{n} kept|{n} kept"));
+	parts.push(plural(leaving, "{n} leaving|{n} leaving"));
 	return parts.join(" · ");
 }
 
@@ -983,12 +1001,6 @@ export function absorbRunNotDoneSentence(text: string, several = false): string 
 		: `Not done: ${text.trim()} Nothing in memory matched it exactly; you can delete the entry on the Memory page.`;
 }
 
-function joinList(items: string[]): string {
-	if (items.length <= 1) return items[0] ?? "";
-	if (items.length === 2) return `${items[0]} and ${items[1]}`;
-	return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
-
 /**
  * Ids are the engine's handle on an entry, never a person's: a pinned id is
  * shown as the line it stands for wherever the card holds that entry, and only
@@ -1012,7 +1024,7 @@ export function absorbRunGuidanceSummary(run: AbsorbRun): AbsorbRunGuidanceSumma
 	const topics = (guidance.topics ?? []).map((topic) => (
 		"create" in topic
 			? `Create the topic "${topic.create}"`
-			: `Merge ${joinList(topic.merge.map((name) => `"${name}"`))} into "${topic.into}"`
+			: `Merge ${listOf(topic.merge.map((name) => `"${name}"`))} into "${topic.into}"`
 	));
 	const summary: AbsorbRunGuidanceSummary = {
 		pins,
@@ -1042,10 +1054,9 @@ export const AUTOMATIC_APPLY_SETTING_LABEL = "Memorize without the first read or
  * look before the save; Discuss first is the way to the first read there.
  */
 export function memorizeChooserText(waiting: number, automatic: boolean): string {
-	const conversations = waiting === 1 ? "remembered conversation" : `${waiting} remembered conversations`;
 	return automatic
-		? `Turn the ${conversations} into lasting notes, with no first read. A clean update is saved without the card; one with anything to weigh waits for you.`
-		: `Turn the ${conversations} into lasting notes. You read what will be kept before it is saved; whatever does not fit in the budget goes to the archive.`;
+		? plural(waiting, "Turn the remembered conversation into lasting notes, with no first read. A clean update is saved without the card; one with anything to weigh waits for you.|Turn the {n} remembered conversations into lasting notes, with no first read. A clean update is saved without the card; one with anything to weigh waits for you.")
+		: plural(waiting, "Turn the remembered conversation into lasting notes. You read what will be kept before it is saved; whatever does not fit in the budget goes to the archive.|Turn the {n} remembered conversations into lasting notes. You read what will be kept before it is saved; whatever does not fit in the budget goes to the archive.");
 }
 /** The card's heading over the notes the one-time sort placed (draft). */
 export function absorbRunSortedTitle(count: number): string {
@@ -1079,8 +1090,8 @@ export const DISCUSS_FIRST_TITLE = "Read the conversations first and talk throug
 /** The confirm before leaving a discussion. It is kept beside its first read, so one on a missing first read is not kept at all. */
 export function discussionKeptSentence(flow: "Memorize" | "Review", firstReadMissing: boolean): string {
 	return firstReadMissing
-		? `With no first read, your discussion is not kept: it does not come back when you open ${flow} again.`
-		: `Your discussion is kept; it comes back when you open ${flow} again, unless your memory or its Memory model changes first.`;
+		? `With no first read, your discussion is not kept: it does not come back when you open ${RUN_NAMES[flow]} again.`
+		: `Your discussion is kept; it comes back when you open ${RUN_NAMES[flow]} again, unless your memory or its Memory model changes first.`;
 }
 
 /** The same fact as a clause, for the sentences that build on it. */
@@ -1196,21 +1207,18 @@ export function reviewTopicName(change: Pick<ReviewChange, "topic" | "section">)
 	return topicLabel(topic);
 }
 
-function plural(n: number, one: string, many: string): string {
-	return `${n} ${n === 1 ? one : many}`;
-}
-
-/** "3 shortened, 1 merged, 2 moved to the archive" — only the parts that happened. */
-export function reviewChangeParts(counts: ReviewChangeCounts): string {
+/** "3 shortened, 1 merged, 2 moved to the archive" — only the parts that happened. `saysNotes`: the first says what is counted, "3 notes shortened". */
+export function reviewChangeParts(counts: ReviewChangeCounts, saysNotes = false): string {
 	const parts: string[] = [];
-	if (counts.shortened > 0) parts.push(`${counts.shortened} shortened`);
-	if (counts.merged > 0) parts.push(`${counts.merged} merged`);
-	if (counts.archived > 0) parts.push(`${counts.archived} moved to the archive`);
-	if (counts.closed > 0) parts.push(`${counts.closed} closed`);
-	if (counts.moved > 0) parts.push(`${counts.moved} filed under another topic`);
-	if (counts.pinned > 0) parts.push(`${counts.pinned} pinned`);
+	const notes = () => saysNotes && parts.length === 0;
+	if (counts.shortened > 0) parts.push(notes() ? plural(counts.shortened, "{n} note shortened|{n} notes shortened") : plural(counts.shortened, "{n} shortened|{n} shortened"));
+	if (counts.merged > 0) parts.push(notes() ? plural(counts.merged, "{n} note merged|{n} notes merged") : plural(counts.merged, "{n} merged|{n} merged"));
+	if (counts.archived > 0) parts.push(notes() ? plural(counts.archived, "{n} note moved to the archive|{n} notes moved to the archive") : plural(counts.archived, "{n} moved to the archive|{n} moved to the archive"));
+	if (counts.closed > 0) parts.push(notes() ? plural(counts.closed, "{n} note closed|{n} notes closed") : plural(counts.closed, "{n} closed|{n} closed"));
+	if (counts.moved > 0) parts.push(notes() ? plural(counts.moved, "{n} note filed under another topic|{n} notes filed under another topic") : plural(counts.moved, "{n} filed under another topic|{n} filed under another topic"));
+	if (counts.pinned > 0) parts.push(notes() ? plural(counts.pinned, "{n} note pinned|{n} notes pinned") : plural(counts.pinned, "{n} pinned|{n} pinned"));
 	// A fold is a topic, not a note, so it comes last and names itself.
-	if (counts.topic_folded > 0) parts.push(`${counts.topic_folded} ${counts.topic_folded === 1 ? "topic" : "topics"} folded`);
+	if (counts.topic_folded > 0) parts.push(plural(counts.topic_folded, "{n} topic folded|{n} topics folded"));
 	return parts.join(", ");
 }
 
@@ -1221,27 +1229,27 @@ export const REVIEW_STOPPED_REPEATING_SENTENCE = "The Memory model failed the sa
 
 /** What Save does on a card where nothing was tidied but notes still leave for the budget. */
 export function reviewBudgetSaveSentence(leavingForBudget: number): string {
-	return `Saving moves ${plural(leavingForBudget, "note", "notes")} to the archive to stay within the budget; nothing else changes.`;
+	return `Saving moves ${plural(leavingForBudget, "{n} note|{n} notes")} to the archive to stay within the budget; nothing else changes.`;
 }
 
 /** No note changed and topics were left as they were: the tidy did not get to them, so the notes are not "already tidy". */
 function reviewNotFinishedSentence(topicsLeft: string[], leavingForBudget = 0, tryAgain = true): string {
-	const left = topicsLeft.length === 1 ? `${topicsLeft[0]} this time, so it was left as it was` : `${topicsLeft.length} topics this time (${reviewTopicNames(topicsLeft)}), so they were left as they were`;
+	const couldnt = topicsLeft.length === 1 ? `The Memory model could not tidy ${topicsLeft[0]} this time, so it was left as it was.` : `The Memory model could not tidy ${topicsLeft.length} topics this time (${reviewTopicNames(topicsLeft)}), so they were left as they were.`;
 	// Notes still leave for the budget, so the card offers Save: say what it saves.
-	if (leavingForBudget > 0) return `The Memory model could not tidy ${left}. ${reviewBudgetSaveSentence(leavingForBudget)}`;
-	return `The Memory model could not tidy ${left}. Nothing was lost.${tryAgain ? " Try again; if it repeats, choose another model." : ""}`;
+	if (leavingForBudget > 0) return `${couldnt} ${reviewBudgetSaveSentence(leavingForBudget)}`;
+	return `${couldnt} Nothing was lost.${tryAgain ? " Try again; if it repeats, choose another model." : ""}`;
 }
 
 /** The topics named in a sentence; a long list names the first three and counts the rest. */
 function reviewTopicNames(topics: string[]): string {
 	const named = topics.slice(0, 3).join(", ");
-	return topics.length > 3 ? `${named} and ${topics.length - 3} more` : named;
+	return topics.length > 3 ? plural(topics.length - 3, "{names} and {n} more|{names} and {n} more", { names: named }) : named;
 }
 
 /** `topicsLeft`: the topics this tidy left as they were (reviewRunTopicsLeft). */
 export function reviewCardHeadline(counts: ReviewChangeCounts, topicsLeft: string[] = []): string {
 	if (counts.notes === 0) return topicsLeft.length > 0 ? REVIEW_NOT_FINISHED_HEADLINE : "Nothing needed changing.";
-	return `${plural(counts.topics, "topic", "topics")} tidied.`;
+	return plural(counts.topics, "{n} topic tidied.|{n} topics tidied.");
 }
 
 /** `leavingForBudget`: the notes the budget sends to the archive if this is saved. */
@@ -1270,18 +1278,13 @@ export function reviewSavedSentence(counts: ReviewChangeCounts, percent: number,
 	}
 	if (counts.notes === 0) return topicsLeft.length > 0 ? reviewNotFinishedSentence(topicsLeft, 0, tryAgain) : `The notes were already tidy. ${memory}`;
 	const left = topicsLeft.length > 0 ? ` ${reviewLeftAsIsSentence(topicsLeft)}${tryAgain ? " Try again; if it repeats, choose another model." : ""}` : "";
-	return `${plural(counts.topics, "topic", "topics")}: ${reviewChangeParts(counts)}. ${memory}${left}`;
+	return `${plural(counts.topics, "{n} topic|{n} topics")}: ${reviewChangeParts(counts)}. ${memory}${left}`;
 }
 
 /** One line for a topic's row on the card: "Incident history · 3 notes shortened, 1 moved to the archive". */
 export function reviewTopicGroupSummary(topic: string, changes: ReviewChange[]): string {
 	const counts = reviewChangeCounts(changes);
-	const parts = reviewChangeParts(counts);
-	// The first part gets the word "notes" unless it is a fold, which already names itself as a topic.
-	const worded = parts
-		? parts.replace(/^(\d+)(?! topics? folded)/, (match) => `${match} ${Number(match) === 1 ? "note" : "notes"}`)
-		: plural(counts.notes, "note", "notes");
-	return `${topicLabel(topic)} · ${worded}`;
+	return `${topicLabel(topic)} · ${reviewChangeParts(counts, true) || plural(counts.notes, "{n} note|{n} notes")}`;
 }
 
 export const REVIEW_DEPTH_ORDER: readonly ReviewDepth[] = ["wording", "tidy"];
@@ -1333,11 +1336,6 @@ export function reviewRunFullPercent(run: ReviewRun): number {
 	return memoryFullPercent(run.budget.after + Math.max(0, run.demotion.overageTokens), run.budget.budgetTokens);
 }
 
-/** Notes the limit sends to the archive if this is saved as it stands. The tidy's own archive moves are listed under Changes. */
-export function reviewRunArchiveCount(run: ReviewRun): number {
-	return run.demotion.counts.leaving;
-}
-
 /**
  * Automatic maintenance for a tidy: apply only when there is nothing for a
  * person to weigh. Anything leaving for the archive — for the budget, or
@@ -1361,7 +1359,7 @@ export function reviewRunFastPathBlockers(run: ReviewRun): string[] {
 	// A merge row is the note that survives; the notes it took in are the ones a person would want to see go.
 	const merged = run.changes.filter((change) => change.kind === "merged").reduce((sum, change) => sum + (change.mergedFrom?.length ?? 2), 0);
 	if (merged > 0) blockers.push(merged === 1 ? "1 note would be merged" : `${merged} notes would be merged`);
-	if (counts.closed > 0) blockers.push(counts.closed === 1 ? "1 open item would be closed" : `${counts.closed} open items would be closed`);
+	if (counts.closed > 0) blockers.push(counts.closed === 1 ? "1 thing still to do would be ticked off" : `${counts.closed} things still to do would be ticked off`);
 	if (counts.topic_folded > 0) blockers.push(counts.topic_folded === 1 ? "1 topic would be folded into another" : `${counts.topic_folded} topics would be folded into another`);
 	// A topic left as it was asks nothing of the person: it never stops the save.
 	return blockers;
@@ -1403,7 +1401,7 @@ export function reviewGuidanceLine(text: string): string {
 	return text
 		.replace(/\s*[([]\s*m-\d{3,}(?:\s*[,·;]\s*(?:m-\d{3,}|pinned))*\s*[)\]]/g, "")
 		.replace(/\s*\bm-\d{3,}\b/g, "")
-		.replace(/\bActive Items\b/g, "Open items")
+		.replace(/\bActive Items\b/g, t("Still to do"))
 		.replace(/\b(?:The person|The user) asked\b/g, "You asked")
 		.replace(/\b(?:the person|the user) asked\b/g, "you asked")
 		.replace(/\s+([.,;:])/g, "$1")

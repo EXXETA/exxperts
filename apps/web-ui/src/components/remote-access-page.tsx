@@ -1,6 +1,6 @@
 import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
-import { Choices } from "./choices";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { clockTime } from "../clock";
 import {
 	approvePairing,
 	broadcastStatus,
@@ -25,8 +25,14 @@ import {
 import { fetchRemoteClientContext, REMOVE_PHONE_LINE, useRemoteClientContext } from "../remote-client-context";
 import { shownRoomName } from "../../../web-server/src/room-name";
 import { confirmDialog } from "./confirm-dialog";
-import { GroupHeader } from "./pane-header";
-import { useSettingsLookNext } from "../settings-look";
+import { PhoneSpeakingRow } from "../phone/speaking-row";
+import { ComputerNoticesRow } from "../phone/notifications";
+import { PhoneName } from "../phone/phone-name";
+import { SecureAddressRow } from "../phone/secure-address";
+import { ThisPhone } from "../phone/this-phone";
+import { formatRelativeTime } from "../message-time";
+import { personLocale } from "../person-locale";
+import { said, t } from "../words";
 
 /**
  * Remote access, managed where the other app-level choices live instead of a
@@ -76,28 +82,32 @@ function lastSeenLabel(iso: string): string {
 	if (!iso) return "never";
 	const then = Date.parse(iso);
 	if (!Number.isFinite(then)) return "never";
-	const minutes = Math.floor((Date.now() - then) / 60_000);
-	if (minutes < 1) return "just now";
-	if (minutes < 60) return `${minutes} min ago`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours} h ago`;
-	return new Date(then).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+	return formatRelativeTime(then);
 }
 
 /** Short pairing date ("Aug 16") so same-named devices stay tellable apart. */
 function pairedLabel(iso: string): string | null {
 	const then = Date.parse(iso);
 	if (!Number.isFinite(then)) return null;
-	return new Date(then).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+	return new Date(then).toLocaleDateString(personLocale(), { day: "numeric", month: "short" });
 }
 
 /** "paired Aug 16 · last seen 10 h ago": pairing date plus the humanized
  * last-seen, joined with a middot so duplicate labels stay distinguishable. */
 function deviceHint(device: RemoteDeviceRow): string {
+	if (device.removed) return "Signed out, but not saved yet. Remove it once more.";
+	if (device.unsaved) return "Viewing only, but not saved yet. Press Viewing only once more.";
 	const paired = pairedLabel(device.createdAt);
 	const seen = lastSeenLabel(device.lastSeenAt);
 	const parts = [paired ? `Paired ${paired}` : null, seen === "never" ? "not seen yet" : `last seen ${seen}`];
 	return parts.filter(Boolean).join(" · ");
+}
+
+/** To the minute: one the person did not add themselves shows by its time. */
+function homeScreenAppLine(addedAt: string): string {
+	const at = new Date(addedAt);
+	const day = at.toDateString() === new Date().toDateString() ? "today" : at.toLocaleDateString(personLocale(), { day: "numeric", month: "short" });
+	return `App on its Home Screen, added ${day} ${clockTime(at)}`;
 }
 
 /** Whether the rooms' choices are in force: remote access serving, off, or on but not serving. */
@@ -110,17 +120,20 @@ const ROOMS_REACH: Record<RoomsReach, { line?: string; allowed: string; allowedN
 	paused: { line: "Rooms become reachable once remote access is serving again.", allowed: "Allowed" },
 };
 
+const ROOM_LIST_LOST_LINE = "Your choice of rooms got damaged, so your phone shows none for now. Switch on the ones it may show.";
+
 /** A room's exposure change, kept as data so its notice is worded for the state on screen, not the state when it was asked. */
 interface ExposureNote {
 	room: string;
 	exposed: boolean;
 }
 
-function CapabilityControl({ value, disabled, onChange }: { value: "full" | "read-only"; disabled: boolean; onChange: (next: "full" | "read-only") => void }) {
+/** `unsaved`: the choice holds but isn't saved, so pressing it once more sends it again. */
+function CapabilityControl({ value, unsaved, disabled, onChange }: { value: "full" | "read-only"; unsaved?: boolean; disabled: boolean; onChange: (next: "full" | "read-only") => void }) {
 	return (
 		<div className="remote-capability-seg" role="group" aria-label="Device access">
 			<button type="button" className={value === "full" ? "on" : ""} aria-pressed={value === "full"} disabled={disabled} onClick={() => value !== "full" && onChange("full")}>Full access</button>
-			<button type="button" className={value === "read-only" ? "on" : ""} aria-pressed={value === "read-only"} disabled={disabled} onClick={() => value !== "read-only" && onChange("read-only")}>Viewing only</button>
+			<button type="button" className={value === "read-only" ? "on" : ""} aria-pressed={value === "read-only"} disabled={disabled} onClick={() => (value !== "read-only" || unsaved) && onChange("read-only")}>Viewing only</button>
 		</div>
 	);
 }
@@ -128,7 +141,7 @@ function CapabilityControl({ value, disabled, onChange }: { value: "full" | "rea
 // Copy the serving address to the clipboard. Same pattern as the message copy
 // button: the icon flips to a checkmark for a moment so the click is
 // acknowledged, and a missing or denied clipboard degrades quietly.
-function CopyUrlButton({ text }: { text: string }) {
+function CopyUrlButton({ text, label }: { text: string; label: string }) {
 	const [copied, setCopied] = useState(false);
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const onCopy = useCallback(() => {
@@ -144,8 +157,8 @@ function CopyUrlButton({ text }: { text: string }) {
 			type="button"
 			className={`message-copy${copied ? " is-copied" : ""}`}
 			onClick={onCopy}
-			title={copied ? "Copied" : "Copy address"}
-			aria-label={copied ? "Copied to clipboard" : "Copy address"}
+			title={copied ? "Copied" : label}
+			aria-label={copied ? "Copied to clipboard" : label}
 		>
 			{copied ? (
 				<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -161,10 +174,11 @@ function CopyUrlButton({ text }: { text: string }) {
 	);
 }
 
+/** The page may be scrolled down to its rooms when a phone asks. */
+const bringIntoView = (row: HTMLElement | null) => row?.scrollIntoView({ block: "center" });
+
 export function RemoteAccessPage() {
 	const remoteClient = useRemoteClientContext();
-	// In the new look, getting the tunnel is the step this page waits for, so it is the page's main button.
-	const lookNext = useSettingsLookNext();
 	// What the page showed last time stands, all of it, while it reads again; nothing on it can be used until that read answers.
 	const [status, setStatus] = useKeptState<RemoteAccessStatus | null>("remote-access-page.tsx:status", null);
 	const [devices, setDevices] = useKeptState<RemoteDeviceRow[] | null>("remote-access-page.tsx:devices", null);
@@ -175,6 +189,8 @@ export function RemoteAccessPage() {
 	const [switching, setSwitching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [note, setNote] = useState<string | ExposureNote | null>(null);
+	// Said in the row of the button that asked: the page's own line stands too far below it.
+	const [secureCheck, setSecureCheck] = useState<"runs" | "not-yet" | null>(null);
 	/** The live pairing code the QR renders; null until the auto-mint lands. */
 	const [code, setCode] = useState<RemotePairingCode | null>(null);
 	/** requestId of the pairing approval mid-flight, if any. */
@@ -244,7 +260,7 @@ export function RemoteAccessPage() {
 		setNote(null);
 		try {
 			adoptStatus(await enableRemote());
-			setNote("Phone access is on. Scan the code below to pair a device.");
+			setNote("Phone access is on. Scan the code with your phone to pair it.");
 		} catch (e) {
 			setError((e as Error).message);
 		} finally {
@@ -262,6 +278,28 @@ export function RemoteAccessPage() {
 			setPending([]);
 			setNote("Phone access is off. Paired devices are blocked until you turn it back on.");
 		} catch (e) {
+			setError((e as Error).message);
+		} finally {
+			setSwitching(false);
+		}
+	}
+
+	/** The certificates are switched on in Tailscale: only a new start of the phone's address asks for one. */
+	async function checkSecure() {
+		setSwitching(true);
+		setSecureCheck("runs");
+		setError(null);
+		setNote(null);
+		try {
+			adoptStatus(await disableRemote());
+			setCode(null);
+			setPending([]);
+			const next = await enableRemote();
+			adoptStatus(next);
+			if (next.scheme === "https") setNote((devices ?? []).length > 0 ? "The setting is on. Now scan the code once more with your phone." : "The setting is on. Phones you pair now can notify you and hear you.");
+			setSecureCheck(next.scheme === "https" ? null : "not-yet");
+		} catch (e) {
+			setSecureCheck(null);
 			setError((e as Error).message);
 		} finally {
 			setSwitching(false);
@@ -302,8 +340,11 @@ export function RemoteAccessPage() {
 				return;
 			}
 			try {
-				const rows = await fetchPendingPairings();
-				if (!stopped) setPending(rows);
+				// The phones too: an app added on one's home screen shows here while the page is open.
+				const [rows, phones] = await Promise.all([fetchPendingPairings(), fetchRemoteDevices()]);
+				if (stopped) return;
+				setPending(rows);
+				setDevices(phones);
 			} catch {
 				// A failed poll tick is retried on the next one.
 			}
@@ -324,7 +365,7 @@ export function RemoteAccessPage() {
 			setPending([]);
 			// The code is single-use; dropping it lets the poll mint a fresh one.
 			setCode(null);
-			setNote(`Approved. "${request.deviceName}" signs itself in within a few seconds.`);
+			setNote(`“${request.deviceName}” is paired. exxperts opens on it by itself.`);
 		} catch (e) {
 			setError((e as Error).message);
 		} finally {
@@ -338,7 +379,7 @@ export function RemoteAccessPage() {
 			await denyPairing(request.requestId);
 			setPending([]);
 			setCode(null);
-			setNote("Declined. That code is used up; a fresh one is on screen.");
+			setNote(`“${request.deviceName}” was not paired. There is a new code to scan.`);
 		} catch (e) {
 			setError((e as Error).message);
 		}
@@ -357,6 +398,8 @@ export function RemoteAccessPage() {
 			);
 		} catch (e) {
 			setError((e as Error).message);
+			// It may only look all the same, and its row says so.
+			await fetchRemoteDevices().then(setDevices, () => {});
 		} finally {
 			setDeviceBusy(null);
 		}
@@ -370,6 +413,7 @@ export function RemoteAccessPage() {
 			await setRemoteRoomExposure(room.id, exposed);
 			setRooms((rows) => (rows ?? []).map((row) => (row.id === room.id ? { ...row, exposed } : row)));
 			setNote({ room: shownRoomName(room.displayName) || room.id, exposed });
+			setStatus((was) => (was ? { ...was, roomListLost: undefined } : was));
 		} catch (e) {
 			setError((e as Error).message);
 		} finally {
@@ -395,9 +439,11 @@ export function RemoteAccessPage() {
 		setNote(null);
 		try {
 			setDevices(await revokeRemoteDevice(device.id));
-			setNote(lookNext ? `${device.name} is signed out.` : `"${device.name}" is revoked. It is signed out and its key no longer works.`);
+			setNote(`${device.name} is signed out.`);
 		} catch (e) {
 			setError((e as Error).message);
+			// It may be signed out all the same, and its row says so.
+			await fetchRemoteDevices().then(setDevices, () => {});
 		} finally {
 			setDeviceBusy(null);
 			setRevokeArmed(null);
@@ -411,14 +457,8 @@ export function RemoteAccessPage() {
 	// Viewed from a remote device, this tab is read-only by design: the route
 	// policy on the server refuses every remote admin call, including the
 	// status reads, so there is nothing live to show and nothing to operate.
-	// One honest line instead, and none of the local-only fetches ever fire.
-	if (remoteClient.remote) {
-		return (
-			<section className="ai-setup-section" aria-label="Phone access">
-				<p className="cli-note">Phone access is managed on the computer itself.</p>
-			</section>
-		);
-	}
+	// The phone's own page instead, and none of the local-only fetches ever fire.
+	if (remoteClient.remote) return <ThisPhone />;
 
 	// Rendering below never invents a state: unknown says unknown.
 	// The page hero (in the shell) already says what this is; the section
@@ -448,19 +488,23 @@ export function RemoteAccessPage() {
 			? roomsReach.allowedNote?.(note.room) ?? null
 			: `"${note.room}" is hidden from remote devices. Not a security control; to keep it truly unreachable, revoke the device.`;
 	const tunnelReady = Boolean(status.tunnelAddress);
+	// No phone gives a page notifications or the microphone without it.
+	const secure = status.scheme === "https";
 	const host = status.scheme === "https" && status.dnsName ? status.dnsName : status.address && status.address.includes(":") ? `[${status.address}]` : status.address;
 	const servingUrl = `${status.scheme ?? "http"}://${host}:${status.port}`;
 
 	const roomName = (room: { id: string; displayName: string }) => shownRoomName(room.displayName) || room.id;
 	const onPhone = (rooms ?? []).filter((room) => room.exposed).length;
+	const listLostLine = status.roomListLost && <p className="archived-rooms-note" role="status">{ROOM_LIST_LOST_LINE}</p>;
 	// Which rooms the phone shows: one row, and the rooms under it once asked for.
-	const roomsRow = lookNext && (rooms ?? []).length > 0 && (
+	const roomsRow = (rooms ?? []).length > 0 && (
 		<>
 			<div className="settings-row">
 				<div className="settings-row-main"><span className="settings-row-label">Rooms on your phone</span></div>
-				<span className="remote-rooms-count">{onPhone === rooms!.length ? "All" : `${onPhone} of ${rooms!.length}`}</span>
+				<span className="remote-rooms-count">{onPhone === rooms!.length ? "All" : t("{count} of {all}", { count: onPhone, all: rooms!.length })}</span>
 				<button type="button" className="rs-btn" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>{choosing ? "Done" : "Choose"}</button>
 			</div>
+			{listLostLine}
 			{choosing && rooms!.map((room) => (
 				<label key={room.id} className="settings-row remote-room-row">
 					<span className="settings-row-main">
@@ -475,29 +519,129 @@ export function RemoteAccessPage() {
 	const tunnelRow = (
 				<div className="settings-row">
 					<div className="settings-row-main">
-						<span className="settings-row-label">{lookNext ? "Tailscale" : "Tunnel"}</span>
+						<span className="settings-row-label">Tailscale</span>
 						<span className="settings-row-sub">
 							{tunnelReady
-								? lookNext ? "Ready. Your phone needs it too, with the same account." : "Found. Your phone needs Tailscale on too, signed in to the same account as this computer."
-								: lookNext ? "Install it here and on your phone, with the same account" : "Not found yet. Install Tailscale here and on your phone, signed in to the same account; this screen notices it by itself, and any other compatible tunnel too."}
+								? "Ready. It links your phone and this computer privately, so your phone needs it too, with the same account."
+								: "The app that links your phone and this computer privately. Install it on both, with the same account."}
 						</span>
 					</div>
-					{!tunnelReady && <a className={lookNext ? "rs-btn rs-btn-sm" : "rs-btn"} href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Get Tailscale</a>}
+					{!tunnelReady && <a className="rs-btn rs-btn-sm" href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Get Tailscale</a>}
 				</div>
 	);
 
+	// A phone that asks comes before everything else on the page: someone holds it and waits.
+	const asks = on && pending.map((request) => (
+		<div key={request.requestId} className="remote-pending-row" role="alert" ref={bringIntoView}>
+			<svg className="remote-pending-phone" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="3" /><path d="M10.5 18.5h3" /></svg>
+			<div className="remote-pending-words">
+				<span className="remote-pending-name">Pair “{request.deviceName}”?</span>
+				<span className="remote-pending-line">Approve only the phone you hold in your hand.</span>
+			</div>
+			<div className="remote-pending-actions">
+				<CapabilityControl
+					value={approveCapability[request.requestId] ?? "full"}
+					disabled={approving !== null}
+					onChange={(next) => setApproveCapability((prev) => ({ ...prev, [request.requestId]: next }))}
+				/>
+				<button className="rs-btn rs-btn-quiet" type="button" disabled={approving !== null} onClick={() => void decline(request)}>Decline</button>
+				<button className="rs-btn rs-btn-primary" type="button" disabled={approving !== null} onClick={() => void approve(request)}>
+					{approving === request.requestId ? "Approving…" : "Approve"}
+				</button>
+			</div>
+		</div>
+	));
+
+	// The code to scan leads the page until a phone is paired; after that it waits below the list of them.
+	const codeLeads = devices?.length === 0;
+	const pairing = on && pending.length === 0 && (
+		<div className="remote-pairing-panel">
+			{code?.matrix ? (
+				<PairingQr matrix={code.matrix} />
+			) : (
+				<div className="remote-pairing-qr-pending" aria-hidden="true" />
+			)}
+			<div className="remote-pairing-side">
+				<p className="remote-pairing-title">{codeLeads ? "Pair a phone" : "Pair another phone"}</p>
+				<ol className="remote-pairing-steps">
+					<li>On the phone, get Tailscale from its app store and sign in with the same account as on this computer.</li>
+					<li>Point its camera at this code.</li>
+					<li>Press Approve here.</li>
+				</ol>
+				{mintFailed && (
+					<p className="settings-row-sub remote-hint-degraded" role="status">
+						Could not create a pairing code. It retries by itself.
+					</p>
+				)}
+				<details className="remote-fold">
+					<summary>Can't scan it?</summary>
+					{code && (
+						<p className="remote-address">
+							<span>Copy the link this code holds, and open it on the phone</span>
+							<CopyUrlButton text={code.url} label="Copy link" />
+						</p>
+					)}
+					<p className="remote-address">
+						<span>A phone that is paired opens <code>{servingUrl}</code></span>
+						<CopyUrlButton text={servingUrl} label="Copy address" />
+					</p>
+					{status.scheme === "http" && status.tlsFallbackReason && <p className="remote-master-footnote">No padlock on it yet: {said(status.tlsFallbackReason)}. Tailscale encrypts everything between the two all the same.</p>}
+				</details>
+			</div>
+		</div>
+	);
+
+	// Once a phone is paired it is what one comes here for, and the code for another one goes last.
+	const phonesLead = (devices ?? []).length > 0;
+	const devicesGroup = (on || (devices ?? []).length > 0) && <div className="remote-devices settings-group">
+				<p className="settings-group-kicker">Devices</p>
+				{devices?.length === 0 && <p className="settings-empty">No devices are paired yet.</p>}
+				{(devices ?? []).length > 0 && <div className="settings-rows">{(devices ?? []).map((device) => (
+					<div key={device.id} className="settings-row remote-device-row">
+						<div className="settings-row-main">
+							<PhoneName device={device} onRenamed={(next) => { setDevices(next); /* It named the phone as it was. */ setNote(null); }} />
+							{/* One block: the row gives its second line one place, and two would be drawn over each other. */}
+							<span className="settings-row-sub">
+								{[deviceHint(device), ...device.homeScreenApps.map(homeScreenAppLine)].map((line) => <span key={line} className="remote-device-app">{line}</span>)}
+							</span>
+							{revokeArmed === device.id && (
+								<span className="settings-row-sub remote-device-armed" role="alert">
+									Sign this device out everywhere and remove it? Pairing it again needs a fresh code.
+								</span>
+							)}
+						</div>
+						<div className="remote-device-actions">
+							{!device.removed && <CapabilityControl value={device.capability} unsaved={device.unsaved} disabled={deviceBusy === device.id} onChange={(next) => void changeCapability(device, next)} />}
+							{revokeArmed === device.id ? (
+								<>
+									<button className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => setRevokeArmed(null)}>Keep it</button>
+									<button className="rs-btn rs-btn-danger rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => void revoke(device)}>
+										{deviceBusy === device.id ? "Revoking…" : "Revoke"}
+									</button>
+								</>
+							) : (
+								<button className="rs-btn rs-btn-danger rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => void askRemove(device)}>Remove</button>
+							)}
+						</div>
+					</div>
+				))}</div>}
+				{!codeLeads && !phonesLead && pairing}
+			</div>;
+
 	return (
 		<section className="ai-setup-section" aria-label="Phone access" {...waitingWhile(loading)}>
+			{asks}
+			{codeLeads && pairing}
+			{phonesLead && devicesGroup}
 			<div className="settings-rows">
-				{lookNext && !tunnelReady && tunnelRow}
+				{!tunnelReady && tunnelRow}
 				<label className="settings-row">
 					<div className="settings-row-main">
 						<span className="settings-row-label">Phone access{switching ? " (switching…)" : ""}</span>
-						<span className="settings-row-sub">{lookNext ? (on || degraded ? "Switch it off to keep every other device out" : "On a company computer, first check that your company allows it") : "Turning it off blocks every device until you turn it back on. If this is a company-managed computer, check your company's policy before enabling remote access."}</span>
+						<span className="settings-row-sub">{on || degraded ? "Switch it off to keep every other device out. Your phones stay paired." : "On a company computer, first check that your company allows it"}</span>
 						{degraded && (
 							<span className="settings-row-sub remote-hint-degraded" role="status">
-								{lookNext ? `Your phone can't reach exxperts right now. ${tunnelReady ? "It keeps trying by itself." : "Switch Tailscale on here."}` :<>On, but not serving right now: {status.degradedReason || "waiting for the tunnel address"}. Local
-								use is unaffected; remote is available again when your VPN is back on.</>}
+								{`Your phone can't reach exxperts right now. ${tunnelReady ? "It keeps trying by itself." : "Switch Tailscale on here."}`}
 							</span>
 						)}
 					</div>
@@ -510,7 +654,7 @@ export function RemoteAccessPage() {
 						aria-label="Phone access"
 					/>
 				</label>
-				{(!lookNext || tunnelReady) && tunnelRow}
+				{tunnelReady && tunnelRow}
 				{on && (
 					<label className="settings-row">
 						<div className="settings-row-main">
@@ -527,127 +671,20 @@ export function RemoteAccessPage() {
 						/>
 					</label>
 				)}
+				{on && secure && <PhoneSpeakingRow />}
+				{on && <ComputerNoticesRow secure={secure} />}
 				{roomsRow}
+				{/* The check itself switches the phone's address off and on: its steps stay open meanwhile. */}
+				{(on || secureCheck === "runs") && !secure && <SecureAddressRow checking={secureCheck === "runs"} refused={secureCheck === "not-yet"} reason={status.tlsFallbackReason} paired={(devices ?? []).length > 0} onCheck={() => void checkSecure()} />}
 			</div>
 			{/* Status lines live right under the switch they most often describe
 			    (the off-state note especially), not below the rooms list. */}
 			{noteText && <p className="archived-rooms-note" role="status">{noteText}</p>}
 			{error && <div className="workspaces-error archived-rooms-note" role="alert">{error}</div>}
 
-			{(!lookNext || on || (devices ?? []).length > 0) && <div className="remote-devices settings-group">
-				<p className="settings-group-kicker">Devices</p>
-				{on && (
-					<div className="remote-pairing-panel">
-						{code?.matrix ? (
-							<PairingQr matrix={code.matrix} />
-						) : (
-							<div className="remote-pairing-qr-pending" aria-hidden="true" />
-						)}
-						<div className="remote-pairing-side">
-							<p className="ai-setup-copy remote-pairing-copy">
-								Scan with the phone's camera to pair. The phone needs Tailscale signed in, VPN on.
-							</p>
-							<details className="remote-fold">
-								<summary>Open exxperts like an app on the phone</summary>
-								<p className="remote-master-footnote">
-									Add the page to your
-									home screen: on iPhone use Share, then Add to Home Screen; on Android use the browser menu, then
-									Add to Home screen.
-								</p>
-								<p className="remote-master-footnote">
-									Not paired? Scan the code again, or message yourself the address:
-								</p>
-								<p className="remote-address">
-									<code>{servingUrl}</code>
-									<CopyUrlButton text={servingUrl} />
-								</p>
-								{status.scheme === "http" && (
-									<details className="remote-fold">
-										<summary>Why the address shows no padlock</summary>
-										<p className="remote-master-footnote">
-											The app speaks plain http inside your tunnel, and the tunnel itself encrypts everything end
-											to end{status.tlsFallbackReason ? ` (${status.tlsFallbackReason})` : ""}. For the padlock,
-											enable HTTPS certificates in the{" "}
-											<a href="https://login.tailscale.com/admin/dns" target="_blank" rel="noreferrer">Tailscale admin console</a>;
-											MagicDNS is usually already on, so that is typically the only step. Then turn remote access
-											off and on again. Devices pair again once after the switch.
-										</p>
-									</details>
-								)}
-							</details>
-							{mintFailed && (
-								<p className="settings-row-sub remote-hint-degraded" role="status">
-									Could not create a pairing code. It retries by itself.
-								</p>
-							)}
-							{pending.map((request) => (
-								<div key={request.requestId} className="remote-pending-row" role="status">
-									<span className="remote-pending-name">"{request.deviceName}" asks to pair</span>
-									<CapabilityControl
-										value={approveCapability[request.requestId] ?? "full"}
-										disabled={approving !== null}
-										onChange={(next) => setApproveCapability((prev) => ({ ...prev, [request.requestId]: next }))}
-									/>
-									<div className="remote-pending-actions">
-										<button className="rs-btn" type="button" disabled={approving !== null} onClick={() => void approve(request)}>
-											{approving === request.requestId ? "Approving…" : "Approve"}
-										</button>
-										<button className="rs-btn" type="button" disabled={approving !== null} onClick={() => void decline(request)}>Decline</button>
-									</div>
-								</div>
-							))}
-						</div>
-					</div>
-				)}
-				{devices?.length === 0 && <p className="settings-empty">No devices are paired yet.</p>}
-				{(devices ?? []).length > 0 && <div className="settings-rows">{(devices ?? []).map((device) => (
-					<div key={device.id} className="settings-row remote-device-row">
-						<div className="settings-row-main">
-							<span className="settings-row-label">{device.name}</span>
-							<span className="settings-row-sub">{deviceHint(device)}</span>
-							{revokeArmed === device.id && (
-								<span className="settings-row-sub remote-device-armed" role="alert">
-									Sign this device out everywhere and remove it? Pairing it again needs a fresh code.
-								</span>
-							)}
-						</div>
-						<div className="remote-device-actions">
-							<CapabilityControl value={device.capability} disabled={deviceBusy === device.id} onChange={(next) => void changeCapability(device, next)} />
-							{revokeArmed === device.id ? (
-								<>
-									<button className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => setRevokeArmed(null)}>Keep it</button>
-									<button className="rs-btn rs-btn-danger rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => void revoke(device)}>
-										{deviceBusy === device.id ? "Revoking…" : "Revoke"}
-									</button>
-								</>
-							) : (
-								<button className="rs-btn rs-btn-danger rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => lookNext ? void askRemove(device) : setRevokeArmed(device.id)}>{lookNext ? "Remove" : "Revoke"}</button>
-							)}
-						</div>
-					</div>
-				))}</div>}
-			</div>}
+			{!phonesLead && devicesGroup}
+			{phonesLead && pairing && <div className="remote-devices">{pairing}</div>}
 
-			{!lookNext && (rooms ?? []).length > 0 && (
-				<div className={`remote-devices remote-rooms settings-group${on ? "" : " remote-rooms-off"}`}>
-					<GroupHeader kicker="Rooms" line={roomsReach.line} />
-					<div className="settings-rows">{(rooms ?? []).map((room) => (
-						<div key={room.id} className="settings-row remote-room-row">
-							<div className="settings-row-main">
-								<span className="settings-row-label">{shownRoomName(room.displayName) || room.id}</span>
-								{room.bashEnabled && <span className="settings-row-sub">Can run commands on this computer</span>}
-								{!room.bashEnabled && room.writeEnabled && <span className="settings-row-sub">Can change files in its workspace</span>}
-							</div>
-							<div className="remote-device-actions">
-								<Choices className="settings-segments" role="group" aria-label="Remote reachability">
-									<button type="button" className={`settings-segment${room.exposed ? " active" : ""}`} aria-pressed={room.exposed} disabled={roomBusy === room.id} onClick={() => !room.exposed && void changeExposure(room, true)}>{roomsReach.allowed}</button>
-									<button type="button" className={`settings-segment${room.exposed ? "" : " active"}`} aria-pressed={!room.exposed} disabled={roomBusy === room.id} onClick={() => room.exposed && void changeExposure(room, false)}>Hidden</button>
-								</Choices>
-							</div>
-						</div>
-					))}</div>
-				</div>
-			)}
 		</section>
 	);
 }

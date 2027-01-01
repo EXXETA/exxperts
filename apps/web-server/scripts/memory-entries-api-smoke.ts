@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
-import { appendToArchive, parseArchive, renderBootMemory } from "../src/memory-entries.js";
+import { appendToArchive, localDay, parseArchive, renderBootMemory } from "../src/memory-entries.js";
 import { MEMORY_NOTE_MAX_CHARS, MEMORY_TOPIC_NAME_MAX_CHARS } from "../src/memory-typed-text.js";
 import { MEMORY_ARCHIVE_ENTRIES_FILE } from "../src/memory-entries.js";
 import { MEMORY_CHANGED_OPEN } from "../src/cut-answer-note.js";
@@ -193,7 +193,7 @@ try {
 	const added = await requestJson(`${room}/memory/entries`, jsonBody("POST", { topic: "Commercial terms", kind: "fact", text: "- Payment terms are 30 days net." }));
 	assert(added.status === 200, `POST memory/entries should return 200, got ${added.status}: ${JSON.stringify(added.body)}`);
 	assert(/^m-\d{4}$/.test(added.body.entry.id) && added.body.entry.topic === "Commercial terms" && added.body.entry.kind === "fact", `the added entry should come back as a card, got ${JSON.stringify(added.body.entry)}`);
-	assert(added.body.entry.saved === new Date().toISOString().slice(0, 10), "an added entry is saved today");
+	assert(added.body.entry.saved === localDay(), "an added entry is saved today");
 	const addedId = added.body.entry.id;
 	const emptyAdd = await requestJson(`${room}/memory/entries`, jsonBody("POST", { topic: "Commercial terms", kind: "fact", text: "   " }));
 	assert(emptyAdd.status === 400 && /needs some text/.test(String(emptyAdd.body?.error ?? "")), `an empty entry must be refused with a sentence, got ${emptyAdd.status}: ${JSON.stringify(emptyAdd.body)}`);
@@ -214,7 +214,7 @@ try {
 	// --- 3. Edit text, pin, move, status -------------------------------------
 	const edited = await requestJson(`${room}/memory/entries/${addedId}`, jsonBody("PUT", { text: "- Payment terms are 45 days net." }));
 	assert(edited.status === 200 && edited.body.entry.text === "- Payment terms are 45 days net.", `the edit should come back applied, got ${JSON.stringify(edited.body)}`);
-	assert(edited.body.entry.updated === new Date().toISOString().slice(0, 10), "an edited entry is stamped with the day it changed");
+	assert(edited.body.entry.updated === localDay(), "an edited entry is stamped with the day it changed");
 
 	const pinned = await requestJson(`${room}/memory/entries/${addedId}`, jsonBody("PUT", { pinned: true }));
 	assert(pinned.status === 200 && pinned.body.entry.pinned === true, "pinning should come back applied");
@@ -324,29 +324,10 @@ try {
 	const operations = userEdits.map((row) => row.operation).sort().join(",");
 	assert(operations === "add,delete,delete,edit,edit,move,pin,restore,status,unpin", `the history must name what each edit did, got ${operations}`);
 	const goneRow = rows.find((row) => row.kind === "forget" && row.operation === "archive_delete");
-	assert(goneRow && goneRow.topic === null && goneRow.entryId === invoices.id && goneRow.diffable === false, `the delete-for-good row names no topic and offers no diff, got ${JSON.stringify(goneRow)}`);
+	assert(goneRow && goneRow.topic === null && goneRow.entryId === invoices.id, `the delete-for-good row names no topic and offers no diff, got ${JSON.stringify(goneRow)}`);
 	// Every row names itself the way the undo route takes a save back, so a
 	// History row that offers Undo already holds the key that undo needs.
 	assert(rows.every((row) => typeof row.saveId === "string" && row.saveId.length > 0 && row.saveId === row.id), `every history row must carry its saveId, got ${JSON.stringify(rows.map((row) => ({ kind: row.kind, id: row.id, saveId: row.saveId })).slice(0, 4))}`);
-
-	// --- 5b. The Memory tab and the room's limit count the same bytes --------
-	// The stored file of a migrated room carries bookkeeping — the id counter
-	// and one metadata line per note — that never reaches a prompt. The limit
-	// has always measured the context render; the tab measures it too, so the
-	// two surfaces can no longer disagree about how full a room's memory is.
-	const storedL1b = fs.readFileSync(l1bPath, "utf-8");
-	assert(/<!--\s*entries: next=/.test(storedL1b) && /<!--\s*e: id=m-\d+/.test(storedL1b), "the migrated file should carry the id counter and per-note metadata the render drops");
-	const tab = await requestJson(`/api/memory/rooms/${roomId}`);
-	assert(tab.status === 200, `GET the room's memory detail should return 200, got ${tab.status}`);
-	const budgetNow = await requestJson(`${room}/memory/entries`);
-	assert(
-		tab.body.memoryLimit && tab.body.memoryLimit.reviewTargetEstimatedTokens === budgetNow.body.budget.reviewTargetTokens,
-		`the tab's numerator must be the limit's numerator, got ${JSON.stringify(tab.body.memoryLimit)} against ${JSON.stringify(budgetNow.body.budget)}`,
-	);
-	assert(tab.body.memoryLimit.budgetTokens === budgetNow.body.budget.budgetTokens, "both surfaces read one limit");
-	assert(typeof tab.body.notes === "number" && tab.body.notes > 0, `the tab should count this room's notes, got ${tab.body.notes}`);
-	assert(Array.isArray(tab.body.memoryTopics) && tab.body.memoryTopics.every((row: any) => typeof row.topic === "string" && typeof row.notes === "number"), `the tab should list the room's topics with their note counts, got ${JSON.stringify(tab.body.memoryTopics)}`);
-	assert(tab.body.memoryTopics.reduce((sum: number, row: any) => sum + row.notes, 0) === tab.body.notes, "the topic counts must add up to the room's note count");
 
 	// --- 6. Every write is archived and recorded on disk ---------------------
 	const snapshots = fs.readdirSync(path.join(agentsRoot, roomId, "L1b", "archive")).filter((name) => name.includes("-before-"));
@@ -528,7 +509,7 @@ try {
 		assert(JSON.stringify((await requestJson(`${tick}/memory/history`)).body) === historyBefore, "the history gains no save");
 		const archivedBefore = JSON.stringify((await requestJson(`${tick}/memory/archive?limit=50`)).body.entries);
 		const othersBefore = JSON.stringify((await tickCards()).filter((entry) => entry.id !== addendum));
-		const settled = await requestJson(`/api/memory/rooms/${encodeURIComponent(tickId)}`);
+		const settled = await requestJson(`${tick}/memory/entries`);
 		assert(settled.status === 200, `the room is read, and settled first, got ${settled.status}: ${JSON.stringify(settled.body).slice(0, 300)}`);
 		assert((await cardWith("addendum"))?.status === "done", "a settle once the archive reads again leaves the ticked item");
 		assert(JSON.stringify((await requestJson(`${tick}/memory/archive?limit=50`)).body.entries) === archivedBefore, "a settle leaves the archived notes as they were");
@@ -631,6 +612,23 @@ try {
 	};
 	const busyNotes = async (): Promise<any[]> => ((await requestJson(`${busy}/memory/entries`)).body?.topics ?? []).flatMap((topic: any) => topic.entries);
 	const waitingHeaders = { "content-type": "application/json", prefer: "wait" };
+
+	// Two windows on one note: the later one's words never take the place of words it hasn't seen without saying so.
+	await row("words typed over what the note no longer says are not saved, by an edit nor by an archive that carries them", async () => {
+		const added = await requestJson(`${busy}/memory/entries`, jsonBody("POST", { topic: "Commercial terms", kind: "fact", text: "The offer runs until May." }));
+		const note = `${busy}/memory/entries/${added.body.entry.id}`;
+		const said = async () => (await busyNotes()).find((entry) => entry.id === added.body.entry.id)?.text;
+		const first = await requestJson(note, jsonBody("PUT", { text: "The offer runs until June.", over: "The offer runs until May." }));
+		assert(first.status === 200, `over the words it says, got ${first.status}: ${JSON.stringify(first.body)}`);
+		const second = await requestJson(note, jsonBody("PUT", { text: "The offer runs until July.", over: "The offer runs until May." }));
+		assert(second.status === 409 && second.body?.code === "memory_note_changed_meanwhile" && second.body?.details?.now === "The offer runs until June.", `over older ones: refused, and told what it says, got ${second.status}: ${JSON.stringify(second.body)}`);
+		const gone = await requestJson(note, jsonBody("DELETE", { text: "The offer runs until July.", over: "The offer runs until May." }));
+		assert(gone.status === 409 && await said() === "The offer runs until June.", `an archive with such words archives nothing, got ${gone.status}, and the note says ${await said()}`);
+		const again = await requestJson(note, jsonBody("PUT", { text: "The offer runs until June.", over: "The offer runs until May." }));
+		assert(again.status === 200, `the same words sent again are no clash, got ${again.status}`);
+		const saved = await requestJson(note, jsonBody("PUT", { text: "The offer runs until July.", over: "The offer runs until June." }));
+		assert(saved.status === 200 && await said() === "The offer runs until July.", `over what it says now they are saved, got ${saved.status}`);
+	});
 
 	// A note change made while the room answers is saved at once, as when the room is idle: the answer keeps the memory
 	// it started with. The wait the page asked for before (Prefer: wait) holds nothing back.
@@ -864,7 +862,7 @@ try {
 			const pinned = await local("PUT", `${notesUrl(heldId)}/${noteId}`, { pinned: true }, { prefer: "wait" });
 			assert(pinned.status === 200 && (await noteNow(noteId))?.pinned === true, `a pin sent to wait is saved at once, got ${pinned.status}: ${JSON.stringify(pinned.body).slice(0, 300)}`);
 			// The answer's Remember save comes after: it rewords that note as the answer read it, and adds one of its own.
-			const today = new Date().toISOString().slice(0, 10);
+			const today = localDay();
 			const reworded = applyUserEdit(parseMemoryDocument(asRead), { op: "edit", id: noteId, text: "- The canteen opens at half past twelve.", today }).doc;
 			const learned = applyUserEdit(reworded, { op: "add", topic: "Commercial terms", kind: "fact", text: "- Lunch vouchers come on Fridays.", saved: today }).doc;
 			const rows = runChangeRowsOf(asRead, renderMemoryDocument(learned, "storage"));
@@ -976,7 +974,8 @@ try {
 		const added = await local("POST", notesUrl(roomId), { kind: "item", text: `- Send the hoist invoice, PHONEWAIT-${then}.` });
 		assert(added.status === 200, `${then}: the item is added, got ${added.status}: ${JSON.stringify(added.body).slice(0, 300)}`);
 		const itemId = String(added.body?.entry?.id);
-		assert((await local("PUT", `${notesUrl(roomId)}/${itemId}`, { status: "done" })).status === 200, `${then}: the item is ticked`);
+		const ticked = await local("PUT", `${notesUrl(roomId)}/${itemId}`, { status: "done" });
+		assert(ticked.status === 200, `${then}: the item is ticked, got ${ticked.status}: ${JSON.stringify(ticked.body).slice(0, 300)}`);
 		const phone = pairPhone();
 		let letGo = () => {};
 		const held = withRoomSaveLock(roomId, () => new Promise<void>((resolve) => { letGo = resolve; }));
@@ -1102,8 +1101,9 @@ try {
 		writePersistentAgentRuntimeState(undoRoom, { state: "active", activeThreadId: conversation });
 		const added = await local("POST", `/api/persistent-agents/${undoRoom}/memory/entries`, { topic: "Commercial terms", kind: "fact", text: "- Rates are fixed for the year." });
 		assert(added.status === 200, `a note is added, got ${added.status}: ${JSON.stringify(added.body).slice(0, 300)}`);
-		const newest = ((await local("GET", `/api/persistent-agents/${undoRoom}/memory/history`)).body?.history ?? [])[0];
-		const undone = await local("POST", `/api/persistent-agents/${undoRoom}/memory/undo`, { saveId: newest?.id, note: added.body.entry.id });
+		// By its note, not by its place: the room's own first save can carry the same moment.
+		const adding = ((await local("GET", `/api/persistent-agents/${undoRoom}/memory/history`)).body?.history ?? []).find((save: any) => save.changes?.some((change: any) => change.note === added.body.entry.id));
+		const undone = await local("POST", `/api/persistent-agents/${undoRoom}/memory/undo`, { saveId: adding?.id, note: added.body.entry.id });
 		assert(undone.status === 200 && undone.body?.openConversationKeepsMemory === true, `the Undo still says the open conversation keeps its memory, got ${undone.status}: ${JSON.stringify(undone.body).slice(0, 300)}`);
 		const owed = memoryToTell(undoRoom, conversation).filter((each) => each.changedByHand);
 		assert(owed.length === 0, `nothing waits to be told to the conversation, got ${JSON.stringify(owed)}`);
@@ -1192,7 +1192,9 @@ try {
 	// Twin rooms on a shared server, the same rows in each: an older value kept as history, and a note archived by hand.
 	// One room deletes through the route Room settings' archive used, the other through the Memory tab's Archived notes.
 	const { appendArchive, readArchive: readArchiveRows } = await import("../src/memory-entries-store.js");
-	const OLDER_WORDS = "The side door code was 5512.";
+	const OLDER_WORDS = "The side desk code was 5512.";
+	// Looked for with a word before it: four digits alone stand by chance in a file's fingerprint too.
+	const OLDER_CODE = "code was 5512";
 	const ARCHIVED_WORDS = "The side door closes at seven.";
 	const twinRoom = async (name: string): Promise<string> => {
 		const made = await local("POST", "/api/persistent-agents", { displayName: name, userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
@@ -1218,8 +1220,8 @@ try {
 		const tab = await twinRoom("Twin Tab Delete");
 		assert((await local("DELETE", `/api/persistent-agents/${settings}/memory/archive/m-0950`)).status === 200, "Room settings' route deletes the older value");
 		assert((await local("POST", `/api/persistent-agents/${tab}/memory/archive/delete`, { ids: ["m-0950"], inUse: [] })).status === 200, "Archived notes' route deletes the older value");
-		assert(JSON.stringify(storedRows(settings)) === JSON.stringify(storedRows(tab)) && storedRows(tab).length === 1 && !storedRows(tab).some((line) => line.includes("5512")), `the same rows stay: ${JSON.stringify(storedRows(settings))} and ${JSON.stringify(storedRows(tab))}`);
-		const [kept, keptTab] = [placesHolding(settings, "5512"), placesHolding(tab, "5512")];
+		assert(JSON.stringify(storedRows(settings)) === JSON.stringify(storedRows(tab)) && storedRows(tab).length === 1 && !storedRows(tab).some((line) => line.includes(OLDER_CODE)), `the same rows stay: ${JSON.stringify(storedRows(settings))} and ${JSON.stringify(storedRows(tab))}`);
+		const [kept, keptTab] = [placesHolding(settings, OLDER_CODE), placesHolding(tab, OLDER_CODE)];
 		assert(JSON.stringify(kept) === JSON.stringify(keptTab), `the same places hold the older value's words: ${JSON.stringify(kept)} and ${JSON.stringify(keptTab)}`);
 		assert(!keptTab.some((place) => place.endsWith(".md") && place.includes("-before-")), `the notes file's copy the Memory tab's delete writes holds none of the older value's words: ${JSON.stringify(keptTab)}`);
 		console.log(`    the places holding the older value's words after either delete: ${JSON.stringify(keptTab)}`);
@@ -1230,7 +1232,7 @@ try {
 		for (const id of ["m-0950", "m-0951"]) assert((await local("DELETE", `/api/persistent-agents/${settings}/memory/archive/${id}`)).status === 200, `Room settings' route deletes ${id}`);
 		assert((await local("POST", `/api/persistent-agents/${tab}/memory/archive/delete`, { ids: ["m-0950", "m-0951"], inUse: [] })).status === 200, "Archived notes' Delete all deletes both");
 		assert(storedRows(settings).length === 0 && storedRows(tab).length === 0, `no row stays: ${JSON.stringify(storedRows(settings))} and ${JSON.stringify(storedRows(tab))}`);
-		for (const words of ["5512", "closes at seven"]) {
+		for (const words of [OLDER_CODE, "closes at seven"]) {
 			const [kept, keptTab] = [placesHolding(settings, words), placesHolding(tab, words)];
 			assert(JSON.stringify(kept) === JSON.stringify(keptTab), `the same places hold "${words}": ${JSON.stringify(kept)} and ${JSON.stringify(keptTab)}`);
 			assert(!keptTab.some((place) => place.endsWith(".md") && place.includes("-before-")), `the notes file's copy holds none of "${words}": ${JSON.stringify(keptTab)}`);

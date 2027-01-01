@@ -21,6 +21,9 @@ import { rememberPartsOfPage } from "../src/memory-typed-text.js";
 import { persistentRoomReadingCacheDirPath, persistentRoomShelfDirPath } from "../src/persistent-room-shelf.js";
 import { assert, createRoom, DEAF_MARKER, DEAF_READ_FILE, DEAF_READ_MARKER, DEAF_TEXT, type GatewayRequest, gatewayRequests, getStatus, getThread, LATE_TEXT, LATE_USAGE, productAppRoot, putThread, rememberHold, reportDetachedFailure, requestJson, scriptDir, startDetachedServer, stopDetachedServer, tempHome, waitUntil, WsHarness } from "./persistent-room-detached-turn-setup.js";
 
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
+
 const json = { "content-type": "application/json" };
 const post = (pathname: string, body: unknown) => requestJson(pathname, { method: "POST", headers: json, body: JSON.stringify(body) });
 const played = (tag: string): GatewayRequest | undefined => gatewayRequests.find((row) => row.played === `${DEAF_MARKER}:${tag}`);

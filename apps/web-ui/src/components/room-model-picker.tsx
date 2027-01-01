@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { distinctModelNames, modelDisplayName } from "../model-names";
+import { newestFirst, type OfferedModelRow } from "../model-order";
+import { distinctModelNames, GATEWAY_PROVIDER_ID_PREFIX, modelDisplayName, undatedTwins } from "../model-names";
+import { wayOf } from "../model-way";
+import { PHONE_MEDIA } from "../phone-viewport";
+import { useModelList } from "./long-model-list";
+import { inRoomOf } from "./room-door";
 import { fetchKeyRefusals, type KeyRefusal } from "../room-models-api";
 import type { ModelsRunIn, RoomModelLock, RoomModelProviderView, RoomModelTask, WebChatModelOption } from "../types";
 import { MODELS_RUN_IN_LABEL, MODELS_RUN_IN_LIST_LINE, sharedServerRole, useRemoteClientContext } from "../remote-client-context";
 
 // The model picker of a room's Model pane and of the defaults for new rooms;
 // the message box's model control lists the same groups. One list grouped by provider, only providers that are signed in
-// or hold a key, in AI setup's order; each model a row with its name, and
-// "Recommended" on the provider's recommended one. Nothing about effort: that
-// is the composer's dial. The trigger names the model, with the provider as a
+// or hold a key, in AI setup's order; each model a row with its name.
+// Nothing about effort: that is the composer's dial. The trigger names the model, with the provider as a
 // muted suffix when more than one provider is ready. The list is portaled to
 // the page (the settings dialog scrolls and its backdrop would capture a fixed
 // layer), placed under the trigger or above it when the space below is short;
@@ -26,7 +30,7 @@ export type RoomModelPickerProps = {
 	task: RoomModelTask;
 	/** The model the trigger names. */
 	value: RoomModelLock | null;
-	/** The trigger's text when the value is inherited ("Default · …"), muted. */
+	/** The trigger's text when the value is inherited: the model's name, muted. */
 	inherited?: boolean;
 	/** Read-only (a remote device that may only read). */
 	disabled?: boolean;
@@ -39,19 +43,16 @@ export type RoomModelPickerProps = {
 	providerMarks?: Map<string, string>;
 	/** A room's row: "Default (<name>)" first in the list, which clears the room's own pick; its reason when it cannot be picked, its mark when its provider has one, and its provider's label for where its models run. */
 	defaultChoice?: { name: string; provider: string; reason?: string; mark?: string; onPick: () => void };
+	/** The trigger's text in place of the value's name and its provider. */
+	shown?: string;
+	/** Choices that are no model, first in the list. */
+	leading?: Array<{ name: string; sub?: string; selected: boolean; onPick: () => void }>;
 	/** Opens the list each time it changes (a "Choose another" beside the row). */
 	openRequest?: number;
 	/** Told each time the list opens (the caller reads the refusals again). */
 	onOpen?: () => void;
 	onPick: (lock: RoomModelLock) => void;
 };
-
-/** A model's context window, short, as every model menu shows it at a row's right: "1M", "128K", "4K". */
-export function contextWindowShort(tokens: number | undefined): string | null {
-	if (!tokens || tokens <= 0) return null;
-	if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
-	return `${Math.round(tokens / 1000)}K`;
-}
 
 /**
  * Where a provider's models run, beside each of its models in every model menu
@@ -83,19 +84,24 @@ export function lockKey(lock: RoomModelLock): string {
 	return `${lock.provider}/${lock.model}`;
 }
 
-export type OfferedModelGroup = { provider: RoomModelProviderView; rows: Array<{ option: WebChatModelOption; name: string }> };
+export type OfferedModelGroup = { provider: RoomModelProviderView; rows: OfferedModelRow[] };
 
 /**
  * The offered models as every model menu lists them: only providers that are
  * signed in or hold a key and offer this task, in AI setup's order, each
- * model under the name that tells it apart from its neighbours.
+ * model under the name that tells it apart from its neighbours. A model that
+ * stands there a second time under its release date is left out, unless it is
+ * the one in use (`inUse`); a gateway's owner chose each of its models.
  */
-export function offeredModelGroups(providers: RoomModelProviderView[], task: RoomModelTask): OfferedModelGroup[] {
+export function offeredModelGroups(providers: RoomModelProviderView[], task: RoomModelTask, inUse?: RoomModelLock | null): OfferedModelGroup[] {
 	return providers
 		.filter((provider) => provider.ready && provider[task].length > 0)
 		.map((provider) => {
-			const names = distinctModelNames(provider[task].map((option) => ({ model: option.model, modelLabel: option.label, provider: option.provider })));
-			return { provider, rows: provider[task].map((option, index) => ({ option, name: names[index] })) };
+			const named = (option: WebChatModelOption) => ({ model: option.model, modelLabel: option.label, provider: option.provider });
+			const twins = provider.id.startsWith(GATEWAY_PROVIDER_ID_PREFIX) ? [] : undatedTwins(provider[task].map(named));
+			const options = provider[task].filter((option, index) => (twins[index] ?? null) === null || (inUse && lockKey(inUse) === lockKey(option)));
+			const names = distinctModelNames(options.map(named));
+			return { provider, rows: newestFirst(options.map((option, index) => ({ option, name: names[index] }))) };
 		});
 }
 
@@ -109,7 +115,7 @@ export function modelsRunInListLine(aiSetupRole: ReturnType<typeof sharedServerR
 	return aiSetupRole === "member" && groups.some(({ provider }) => provider.runsIn) ? MODELS_RUN_IN_LIST_LINE : null;
 }
 
-export function RoomModelPicker({ providers, task, value, inherited = false, disabled = false, ariaLabel, unpickable, unpickableLine, providerMarks, defaultChoice, openRequest, onOpen, onPick }: RoomModelPickerProps) {
+export function RoomModelPicker({ providers, task, value, inherited = false, disabled = false, ariaLabel, unpickable, unpickableLine, providerMarks, defaultChoice, shown, leading, openRequest, onOpen, onPick }: RoomModelPickerProps) {
 	const [open, setOpen] = useState(false);
 	const [position, setPosition] = useState<{ top?: number; bottom?: number; right: number; room: number } | null>(null);
 	const wrapRef = useRef<HTMLDivElement>(null);
@@ -119,13 +125,18 @@ export function RoomModelPicker({ providers, task, value, inherited = false, dis
 	// On a shared server nobody signs in, and only the admin adds a model.
 	const aiSetupRole = sharedServerRole(useRemoteClientContext());
 	const emptyLine = noModelsLine(aiSetupRole);
-	const groups = offeredModelGroups(providers, task);
+	const groups = useMemo(() => offeredModelGroups(providers, task, value), [providers, task, value]);
+	const listRef = useRef<HTMLDivElement>(null);
+	const list = useModelList(groups, value, open, listRef);
 	const runsInLine = modelsRunInListLine(aiSetupRole, groups);
+	const defaultRow = defaultChoice && groups.find(({ provider }) => provider.id === defaultChoice.provider)?.rows.find(({ name }) => name === defaultChoice.name);
+	const defaultWay = defaultRow && list.ways.get(lockKey(defaultRow.option));
 	const showProvider = groups.length > 1;
 	const valueProvider = value ? providers.find((provider) => provider.id === value.provider) : undefined;
 	const valueOption = value && valueProvider ? valueProvider[task].find((option) => option.model === value.model) ?? valueProvider.conversation.find((option) => option.model === value.model) : undefined;
 	const valueRow = value ? groups.find((group) => group.provider.id === value.provider)?.rows.find((row) => row.option.model === value.model) : undefined;
 	const valueName = value ? valueRow?.name ?? modelDisplayName({ model: value.model, modelLabel: valueOption?.label, provider: value.provider }) : "Choose a model";
+	const triggerName = shown ?? valueName;
 
 	function close(returnFocus = true) {
 		setOpen(false);
@@ -148,6 +159,8 @@ export function RoomModelPicker({ providers, task, value, inherited = false, dis
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [openRequest]);
 
+	const clearSearch = useRef(list.clearSearch);
+	clearSearch.current = list.clearSearch;
 	useEffect(() => {
 		if (!open) return;
 		function onDocMouseDown(e: MouseEvent) {
@@ -158,7 +171,7 @@ export function RoomModelPicker({ providers, task, value, inherited = false, dis
 		function onKeyDown(e: KeyboardEvent) {
 			if (e.key === "Escape") {
 				e.stopPropagation();
-				close();
+				if (!clearSearch.current()) close();
 			}
 		}
 		document.addEventListener("mousedown", onDocMouseDown);
@@ -203,40 +216,42 @@ export function RoomModelPicker({ providers, task, value, inherited = false, dis
 		};
 	}, [open]);
 
-	function onMenuKeyDown(e: React.KeyboardEvent) {
-		if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-		const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("[role=option]") ?? []);
-		if (items.length === 0) return;
-		e.preventDefault();
-		const index = items.indexOf(document.activeElement as HTMLElement);
-		const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? Math.min(index + 1, items.length - 1) : Math.max(index - 1, 0);
-		items[next]?.focus();
-	}
+	// A long list opens on its search once it is in its place (a hidden field takes no focus), but for the phone's sheet,
+	// where that would raise the keyboard over it.
+	const placed = position !== null;
+	useEffect(() => {
+		if (open && placed && !window.matchMedia(PHONE_MEDIA).matches) list.searchRef.current?.focus();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [open, placed]);
 
+	const colours = inRoomOf(open ? wrapRef.current : null, "room-model-menu");
 	return (
 		<div className="room-model-picker" ref={wrapRef}>
 			<button
 				type="button"
 				ref={triggerRef}
 				className={`room-model-pick${inherited ? " inherited" : ""}`}
-				aria-label={`${ariaLabel}: ${inherited ? "default, " : ""}${valueName}`}
+				aria-label={`${ariaLabel}: ${inherited ? "default, " : ""}${triggerName}`}
 				aria-haspopup="listbox"
 				aria-expanded={open}
 				aria-controls={open ? listId : undefined}
+				title={inherited ? ["The default for all rooms", showProvider && valueProvider && wayOf(valueProvider)].filter(Boolean).join(", ") : undefined}
 				disabled={disabled}
 				onClick={() => (open ? close() : setOpen(true))}
 			>
-				<span className="room-model-pick-name">{inherited ? `Default · ${valueName}` : valueName}</span>
-				{showProvider && valueProvider && <span className="room-model-pick-provider">{valueProvider.label}</span>}
+				<span className="room-model-pick-name">{inherited ? valueName : triggerName}</span>
+				{showProvider && !inherited && !shown && valueProvider && <span className="room-model-pick-provider">{wayOf(valueProvider)}</span>}
 				{!disabled && <span className="disclosure-chevron" aria-hidden="true" />}
 			</button>
 			{open && createPortal(
 				<>
 					<div className="room-model-sheet-backdrop" aria-hidden="true" onClick={() => close(false)} />
-					<div className="room-model-menu" ref={menuRef} role="listbox" id={listId} aria-label={ariaLabel} onKeyDown={onMenuKeyDown} style={position ? { top: position.top, bottom: position.bottom, right: position.right, "--room-model-menu-room": `${position.room}px` } as React.CSSProperties : { visibility: "hidden" }}>
+					<div className={`${colours.className}${list.long ? " is-long" : ""}`} ref={menuRef} style={{ ...colours.style, ...(position ? { top: position.top, bottom: position.bottom, right: position.right, "--room-model-menu-room": `${position.room}px` } as React.CSSProperties : { visibility: "hidden" }) }}>
+						{list.search}
+						<div className="room-model-menu-list" ref={listRef} role="listbox" id={listId} aria-label={ariaLabel} onKeyDown={list.onListKeyDown}>
 						{groups.length === 0 && <p className="room-model-menu-empty">{emptyLine}</p>}
 						{runsInLine && <p className="room-model-menu-kicker models-run-in-note">{runsInLine}</p>}
-						{defaultChoice && (
+						{defaultChoice && !list.searching && (
 							<div className="room-model-menu-group">
 								<button
 									type="button"
@@ -255,6 +270,7 @@ export function RoomModelPicker({ providers, task, value, inherited = false, dis
 										<span className="room-model-option-head">
 											<span className="models-run-in-title">
 												<span className="room-model-option-name">{`Default (${defaultChoice.name})`}</span>
+												{defaultWay && <span className="model-pick-row-way">{defaultWay}</span>}
 												<ModelsRunInLabel runsIn={groups.find(({ provider }) => provider.id === defaultChoice.provider)?.provider.runsIn} />
 											</span>
 										</span>
@@ -263,14 +279,27 @@ export function RoomModelPicker({ providers, task, value, inherited = false, dis
 								</button>
 							</div>
 						)}
-						{groups.map(({ provider, rows }) => (
-							<div key={provider.id} className="room-model-menu-group" role="group" aria-label={provider.label}>
-								<p className="room-model-menu-kicker">{provider.label}</p>
-								{rows.map(({ option, name }) => {
+						{leading && !list.searching && (
+							<div className="room-model-menu-group">
+								{leading.map((choice) => (
+									<button type="button" key={choice.name} role="option" aria-selected={choice.selected} className={`room-model-option${choice.selected ? " selected" : ""}`} onClick={() => { close(); if (!choice.selected) choice.onPick(); }}>
+										<span className="room-model-option-check">{choice.selected && <ModelCheckIcon />}</span>
+										<span className="room-model-option-main">
+											<span className="room-model-option-head"><span className="room-model-option-name">{choice.name}</span></span>
+											{choice.sub && <span className="room-model-option-reason">{choice.sub}</span>}
+										</span>
+									</button>
+								))}
+							</div>
+						)}
+						{list.nothing && <p className="room-model-menu-empty" role="status">{list.nothing}</p>}
+						{list.sections.map((section) => (
+							<div key={section.key} className={`room-model-menu-group${groups.length > 1 ? " is-account" : ""}`} role="group" aria-label={section.label}>
+								{list.head(section, true)}
+								{section.rows.map(({ option, name, provider, way, older }) => {
 									const selected = !!value && lockKey(value) === lockKey(option);
 									const reason = unpickable?.get(lockKey(option));
 									const mark = reason ? undefined : providerMarks?.get(provider.id);
-									const context = contextWindowShort(option.contextWindow);
 									return (
 										<button
 											type="button"
@@ -290,20 +319,20 @@ export function RoomModelPicker({ providers, task, value, inherited = false, dis
 												<span className="room-model-option-head">
 													<span className="models-run-in-title">
 														<span className="room-model-option-name">{name}</span>
-														{option.recommended && <span className="room-model-option-tag">Recommended</span>}
+														{way && <span className="model-pick-row-way">{way}</span>}
 														<ModelsRunInLabel runsIn={provider.runsIn} />
 													</span>
-													{/* A figure for the eye on the name's line: the row's accessible name stays the model's. */}
-													{context && <span className="room-model-option-context" aria-hidden="true">{context}</span>}
 												</span>
 												{(reason ?? mark) && <span className="room-model-option-reason">{reason ?? mark}</span>}
 											</span>
 										</button>
 									);
 								})}
+								{list.olderRow(section)}
 							</div>
 						))}
 						{unpickableLine && unpickable && unpickable.size > 0 && groups.some(({ rows }) => rows.some(({ option }) => unpickable.has(lockKey(option)))) && <p className="room-model-menu-note">{unpickableLine}</p>}
+						</div>
 					</div>
 				</>,
 				document.body,

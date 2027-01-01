@@ -23,7 +23,7 @@
 //
 // FORM_SMOKE_ROWS=1,6a runs those rows alone, so each shows its own red where the
 // change is missing.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -31,7 +31,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { connectorFormModelLine, connectorFormTitle, FORM_FIELD_LINES } from "../src/connector-form-ask.js";
@@ -186,12 +187,7 @@ try {
 	writeSetting(path.join(agentDir, "mcp.json"), connectorFile());
 
 	port = await freePort();
-	serverProcess = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: { ...process.env, ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv,
-	});
+	serverProcess = startSmokeServer({ env: { ...process.env, ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv });
 	serverProcess.stdout.resume();
 	serverProcess.stderr.resume();
 	await waitForServer(serverProcess, `http://127.0.0.1:${port}`, 60_000);

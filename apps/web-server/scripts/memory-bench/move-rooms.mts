@@ -57,9 +57,9 @@ const fact = (id: string, keep: string[], ...lines: string[]): FactLine => ({ pl
 /** The facts, in the order the room's summaries reach them; a room plants the first ones, beside the specials below. */
 const FACTS: FactLine[] = [
 	fact("owner", ["Nina Vogel", "#5000"], "Nina Vogel owns Harbour Café and signs every order above EUR 5,000."),
-	fact("boards", ["Lindner", "#8200"], "We chose Lindner for the menu boards, at 8,200 euros for all four branches."),
+	fact("boards", ["Lindquell", "#8200"], "We chose Lindquell for the menu boards, at 8,200 euros for all four branches."),
 	fact("viertel", ["Viertel", "montags|Monday"], "Die Filiale im Viertel bleibt montags geschlossen."),
-	fact("costs", ["Nursery", "#1400"], "Monthly costs Nina listed for the owner's household budget:", "  - Nursery 1.4k", "  - Loan 1k", "  - Living costs 1.5k"),
+	fact("costs", ["Greenhouse", "#2300"], "Monthly costs Nina listed for the lighthouse garden's budget:", "  - Greenhouse 2.3k", "  - Beehives 1k", "  - Lamp oil 1.7k"),
 	fact("coldroom", ["cold room", "#1800"], "The new cold room in the Neustadt branch holds 1,800 litres and keeps 4 °C."),
 	fact("leaseco", ["Leaseco", "#600"], "Leaseco charges CHF 600 a month for the espresso machine in the Zurich pop-up."),
 	fact("tasting", ["tasting", "Tuesday"], "The bean tasting with Kaffeewerk Elbe is next Tuesday, the week after the hygiene audit."),
@@ -76,7 +76,7 @@ const FACTS: FactLine[] = [
 	fact("loyalty", ["tenth"], "The loyalty card gives the tenth coffee free; we decided against an app because the regulars prefer paper."),
 	fact("sales", ["#9", "percent"], "June's sales were 9 percent above last year, mostly from the terraces."),
 	fact("tax", ["Petra Lindholm", "Tuesday"], "The tax adviser Petra Lindholm takes calls only on Tuesdays."),
-	fact("insurance", ["Allianz", "#3,450"], "The branch insurance with Allianz costs 3,450 euros a year, due every January."),
+	fact("insurance", ["Corvessa", "#3,450"], "The branch insurance with Corvessa costs 3,450 euros a year, due every January."),
 	fact("wifi", ["guest Wi-Fi", "#90"], "Guests get 90 minutes of free Wi-Fi per visit; the guest Wi-Fi is run by Netzwerk Nord."),
 	fact("cups", ["#4,000", "cups"], "Kaffeewerk Elbe delivers 4,000 compostable cups every second Monday."),
 	fact("kassen", ["Kassensystem|till|POS|cash register|checkout", "#79"], "Das neue Kassensystem kostet 79 Euro im Monat pro Filiale."),

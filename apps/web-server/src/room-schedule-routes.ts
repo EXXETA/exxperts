@@ -3,17 +3,28 @@ import type { FastifyRequest } from "fastify";
 import { validatePersistentAgentId, getPersistentAgentStatus, isPersistentAgentArchived } from "./persistent-agents.js";
 import { settledRoomStatus } from "./room-status.js";
 import { browserSafeDiagnosticText } from "./status-diagnostics.js";
-import { type BackgroundRunRecord, type BackgroundRunStatus, listBackgroundRunsWithNewestPerSchedule } from "./background-runs.js";
+import { type BackgroundRunRecord, type BackgroundRunStatus, listBackgroundRunsWithNewestPerSchedule, runMoment, scheduledRunsBetween } from "./background-runs.js";
 import { buildPersistentRoomBackgroundRunsResponse, projectPersistentRoomBackgroundRun } from "./persistent-room-background-run-history.js";
 import { type AddPersistentRoomScheduleJobInput, type UpdatePersistentRoomScheduleJobInput, type PersistentRoomScheduleJob, type PersistentRoomScheduleSummary, type PersistentRoomScheduleType, SCHEDULE_CHANGED_SINCE_CODE, SCHEDULE_CREATED_THEN_GONE_CODE, SCHEDULE_PATTERN_CANNOT_RUN_CODE, type ScheduleSender, listPersistentRoomScheduleJobs, summarizePersistentRoomScheduleJobs, addPersistentRoomScheduleJob, updatePersistentRoomScheduleJob, removePersistentRoomScheduleJob } from "../../../pi-package/extensions/schedule-prompt/index.js";
+import { remindsOf } from "./room-jobs/reminder-words.js";
 import { requestIdOf } from "./memory-entries-api.js";
 import { readScheduledPromptBackgroundRunAnswer } from "./scheduled-prompt-background-artifacts.js";
 import { listedRoomsFor } from "./room-routes.js";
 import { app } from "./server-app.js";
 import { roomModelsPayload } from "./ai-models.js";
 import { isSharedServer, roomRoleOf, roomSharingOf, serverHooks } from "./server-hooks.js";
-import { pagePerson, sendersFor, waitsForAnswerOf } from "./room-live-sessions.js";
+import { pagePerson, sendersFor } from "./room-live-sessions.js";
+import { lastMessageFor, writersFor } from "./room-last-message.js";
+import { offerFate } from "./room-offer-created.js";
+import { lookOfRoom } from "./room-look-store.js";
+import { waitsOf } from "./room-waits.js";
 import { answerScheduledQuestion, NOT_YOURS_TO_ALLOW, notNowScheduledQuestion, scheduledQuestionsOf, type ScheduledAnswerer, type ScheduledAnswerOutcome } from "./scheduled-run-questions.js";
+import { type AlsoAllowedSite, addAlsoAllowedSite, dropAlsoAllowedSite, sameSite } from "./room-box/also-allowed.js";
+import { lookForDueTasksNow } from "./schedule-soon.js";
+import { listRoomJobs } from "./room-jobs/jobs-store.js";
+import { allowClosedSites, dueAndNotBegun, runTaskNow, sitesOpenedBefore, stillClosed } from "./scheduled-task-now.js";
+import { skippedWhileAway } from "./scheduled-skipped.js";
+import { dueReminders, dueRemindersNow, putOffReminder, tickReminder } from "./due-reminders.js";
 import type { MessageSender } from "./thread-items-by-id.js";
 
 const PERSISTENT_ROOM_SCHEDULE_MANAGEMENT_PROMPT_MAX_LENGTH = 20_000;
@@ -26,7 +37,7 @@ const PERSISTENT_ROOM_SCHEDULE_JOB_ID_PATTERN = /^sched_[a-f0-9]{32}$/;
 const SCHEDULE_CHOICE_FIELDS = ["tellOnlyNew", "memoryOff"] as const;
 
 function scheduleFields(): Set<string> {
-	return new Set(["name", "type", "schedule", "prompt", "enabled", ...(isSharedServer() ? [] : SCHEDULE_CHOICE_FIELDS)]);
+	return new Set(["name", "type", "schedule", "prompt", "enabled", "timeZone", ...(isSharedServer() ? [] : [...SCHEDULE_CHOICE_FIELDS, "openSites"])]);
 }
 
 const PERSISTENT_ROOM_BACKGROUND_RUN_HISTORY_DEFAULT_LIMIT = 50;
@@ -39,12 +50,12 @@ const ANSWER_LINE_LENGTH = 220;
 
 const BACKGROUND_RUN_STATUSES: readonly BackgroundRunStatus[] = ["queued", "running", "deferred", "blocked", "succeeded", "failed", "cancelled"];
 
-type PersistentRoomScheduleCreateRequest = Pick<AddPersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled" | "tellOnlyNew" | "memoryOff" | "requestId">;
+type PersistentRoomScheduleCreateRequest = Pick<AddPersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled" | "tellOnlyNew" | "memoryOff" | "timeZone" | "requestId">;
 
-type PersistentRoomSchedulePatchRequest = Pick<UpdatePersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled" | "switchOnIfMissed" | "tellOnlyNew" | "memoryOff">;
+type PersistentRoomSchedulePatchRequest = Pick<UpdatePersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled" | "switchOnIfMissed" | "tellOnlyNew" | "memoryOff" | "timeZone">;
 
 /** A job as one person reads it: who set it up by the name the conversation shows them, never the stored ids. */
-type ShownScheduleJob = Omit<PersistentRoomScheduleJob, "setUpBy" | "requestId"> & { setUpBy?: MessageSender };
+type ShownScheduleJob = Omit<PersistentRoomScheduleJob, "setUpBy" | "requestId"> & { setUpBy?: MessageSender; offer?: string };
 
 type PersistentRoomScheduleManagementResponse = {
 	roomId: string;
@@ -119,6 +130,46 @@ function parseScheduleChoices(body: Record<string, unknown>): Pick<PersistentRoo
 	return Object.fromEntries(SCHEDULE_CHOICE_FIELDS.map((field) => [field, parsePersistentRoomScheduleBooleanField(body, field)]).filter(([, value]) => value !== undefined));
 }
 
+function parseScheduleTimeZone(body: Record<string, unknown>): { timeZone?: string } {
+	const timeZone = parsePersistentRoomScheduleStringField(body, "timeZone", { required: false, maxLength: 64 });
+	return timeZone === undefined ? {} : { timeZone };
+}
+
+/** The sites a task's window asks to open from now on: only ones the room's own conversation has opened before, and only from the computer, as every yes that lasts. */
+function openSitesOf(req: FastifyRequest, roomId: string): AlsoAllowedSite[] {
+	const asked = (req.body as { openSites?: unknown } | null)?.openSites;
+	if (asked === undefined) return [];
+	if (!Array.isArray(asked) || asked.length > 20) throw persistentRoomScheduleManagementHttpError("openSites must be a short list", 400);
+	if (asked.length === 0) return [];
+	if (!mayAllowSites(req, roomId)) throw persistentRoomScheduleManagementHttpError("Sites are allowed on the computer exxperts runs on.", 403);
+	const offered = sitesOpenedBefore(roomId);
+	return asked.map((one) => {
+		const site = offered.find((each) => sameSite(each, { host: String((one as { host?: unknown } | null)?.host), port: Number((one as { port?: unknown } | null)?.port) }));
+		if (!site) throw persistentRoomScheduleManagementHttpError("openSites holds a site this room hasn't opened", 400);
+		return site;
+	});
+}
+
+/** The sites first, then the task: where they can't be saved, no task runs that the page says wasn't saved. Where the task isn't, they close again. */
+function savedWithSites<T>(roomId: string, sites: readonly AlsoAllowedSite[], save: () => T): T {
+	const added: AlsoAllowedSite[] = [];
+	try {
+		for (const site of sites) if (addAlsoAllowedSite(roomId, site.host, site.port)) added.push(site);
+		return save();
+	} catch (error) {
+		try {
+			for (const { host, port } of added) dropAlsoAllowedSite(roomId, host, port);
+		} catch { /* the person said yes to them */ }
+		throw error;
+	}
+}
+
+/** Whether this person, on this device, may put a site on the room's list. */
+function mayAllowSites(req: FastifyRequest, roomId: string): boolean {
+	const by = answererOf(req, roomId);
+	return !isSharedServer() && serverHooks().ignoresStoredWorkspaceSettings?.() !== true && by.device === "computer" && by.role !== "member";
+}
+
 function parsePersistentRoomScheduleCreateBody(bodyRaw: unknown): PersistentRoomScheduleCreateRequest {
 	const body = requirePersistentRoomScheduleManagementBody(bodyRaw);
 	rejectUnknownPersistentRoomScheduleFields(body, new Set([...scheduleFields(), "requestId"]));
@@ -129,6 +180,7 @@ function parsePersistentRoomScheduleCreateBody(bodyRaw: unknown): PersistentRoom
 		schedule: parsePersistentRoomScheduleStringField(body, "schedule", { required: true }),
 		prompt: parsePersistentRoomScheduleStringField(body, "prompt", { required: true, maxLength: PERSISTENT_ROOM_SCHEDULE_MANAGEMENT_PROMPT_MAX_LENGTH }),
 		enabled: parsePersistentRoomScheduleBooleanField(body, "enabled"),
+		...parseScheduleTimeZone(body),
 		...parseScheduleChoices(body),
 		...(requestId === undefined ? {} : { requestId }),
 	};
@@ -150,7 +202,7 @@ function parsePersistentRoomSchedulePatchBody(bodyRaw: unknown): PersistentRoomS
 	const enabled = parsePersistentRoomScheduleBooleanField(body, "enabled");
 	if (enabled !== undefined) patch.enabled = enabled;
 	if (parsePersistentRoomScheduleBooleanField(body, "switchOnIfMissed")) patch.switchOnIfMissed = true;
-	return { ...patch, ...parseScheduleChoices(body) };
+	return { ...patch, ...parseScheduleTimeZone(body), ...parseScheduleChoices(body) };
 }
 
 function parsePersistentRoomScheduleJobId(rawJobId: unknown): string {
@@ -179,7 +231,7 @@ function getPersistentRoomScheduleManagementRoomId(idRaw: string): string {
  * each with who set it up, as the conversation names that person to them
  * (sendersFor: "you", a name, someone else or someone who has left); anywhere
  * else, and for a setter that can't be read, none. The stored ids never leave,
- * nor the id of the Create that made a job.
+ * nor on a shared server the id of the Create that made a job.
  */
 function jobsShownTo(req: FastifyRequest, roomId: string): (jobs: readonly PersistentRoomScheduleJob[]) => ShownScheduleJob[] {
 	const shared = roomSharingOf(req, roomId).sharing?.withOthers === true;
@@ -190,7 +242,9 @@ function jobsShownTo(req: FastifyRequest, roomId: string): (jobs: readonly Persi
 		reader = undefined;
 	}
 	const senderOf = sendersFor(reader);
-	return (jobs) => jobs.map(({ setUpBy, requestId: _requestId, ...job }) => (shared && setUpBy !== undefined && setUpBy !== "unknown" ? { ...job, setUpBy: senderOf(setUpBy) } : job));
+	// The card of a chat finds the task it made by its own Create, also once that task was changed.
+	const offerOf = (requestId: string | undefined) => (!isSharedServer() && requestId?.startsWith("offer-") ? { offer: requestId } : {});
+	return (jobs) => jobs.map(({ setUpBy, requestId, ...stored }) => ({ ...stored, ...offerOf(requestId), setUpBy })).map(({ setUpBy, ...job }) => (shared && setUpBy !== undefined && setUpBy !== "unknown" ? { ...job, setUpBy: senderOf(setUpBy) } : job));
 }
 
 function buildPersistentRoomScheduleManagementResponse(req: FastifyRequest, roomId: string, result: { job?: PersistentRoomScheduleJob; removed?: PersistentRoomScheduleJob } = {}): PersistentRoomScheduleManagementResponse {
@@ -283,7 +337,8 @@ app.get("/api/persistent-agents/:id/status", async (req, reply) => {
 	const status = getPersistentAgentStatus(id);
 	if (!status.exists) return reply.code(404).send({ error: `persistent agent not found: ${id}` });
 	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: `persistent agent is archived: ${id}`, status: "archived", agentId: id, archivedAt: status.archivedAt });
-	return { ...status, models: roomModelsPayload(id), waitsForYou: waitsForAnswerOf(id, req), ...roomSharingOf(req, id) };
+	const { lastMessage, ...said } = status;
+	return { ...said, ...lookOfRoom(id), ...(lastMessage ? { lastMessage: lastMessageFor(id, lastMessage, writersFor(req), offerFate) } : {}), models: roomModelsPayload(id), ...waitsOf(id, req, status.activeThread?.threadId), ...roomSharingOf(req, id) };
 });
 
 app.get("/api/persistent-agents/:id/background-runs", async (req, reply) => {
@@ -324,6 +379,7 @@ app.get("/api/persistent-agents/:id/schedules", async (req, reply) => {
 			jobs: jobsShownTo(req, id)(jobs),
 			summary: summarizePersistentRoomScheduleJobs(jobs),
 			timeZone: serverTimeZone(),
+			reminders: dueRemindersNow(id, jobs),
 		};
 	} catch (e) {
 		return reply.code(500).send({ error: (e as Error).message });
@@ -338,17 +394,23 @@ function answerLine(run: BackgroundRunRecord | undefined): string | undefined {
 	return text.replace(/```[\s\S]*?```/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>|]|^\s*[-•]\s/gm, "").replace(/\s+/g, " ").trim().slice(0, ANSWER_LINE_LENGTH) || undefined;
 }
 
-// Every task of every room this person may see, each with its newest run: what the Scheduled page shows.
+/** How many of the newest runs are looked through for today's earlier ones. */
+const EARLIER_RUNS_MAX = 100;
+
+// Every task of every room this person may see, each with its newest run and those before it today: what the Scheduled page shows.
 app.get("/api/scheduled-tasks", async (req) => {
 	const rooms = (await listedRoomsFor(req)).filter((room) => room.exists);
-	const newest = new Map<string, BackgroundRunRecord[]>();
-	if (rooms.some((room) => room.scheduleSummary?.totalCount)) for (const run of listBackgroundRunsWithNewestPerSchedule({ limit: 1 }).newestPerSchedule) {
-		if (run.scope.kind === "persistent-room") newest.set(run.scope.roomId, [...(newest.get(run.scope.roomId) ?? []), run]);
+	const newest = new Map<string, BackgroundRunRecord[]>(), earlier = new Map<string, BackgroundRunRecord[]>();
+	if (rooms.some((room) => room.scheduleSummary?.totalCount)) {
+		const listed = listBackgroundRunsWithNewestPerSchedule({ limit: EARLIER_RUNS_MAX }), dayAgo = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+		const each = (runs: readonly BackgroundRunRecord[], into: Map<string, BackgroundRunRecord[]>) => { for (const run of runs) if (run.scope.kind === "persistent-room") into.set(run.scope.roomId, [...(into.get(run.scope.roomId) ?? []), run]); };
+		each(listed.newestPerSchedule, newest);
+		each(listed.runs.filter((run) => run.createdAt > dayAgo && (run.status === "succeeded" || run.status === "failed") && !listed.newestPerSchedule.some((one) => one.runId === run.runId)), earlier);
 	}
 	return {
 		timeZone: serverTimeZone(),
 		rooms: rooms.map((room) => {
-			const shown = { id: room.id, displayName: room.displayName, lastUsedAt: room.lastUsedAt, waitsForYou: waitsForAnswerOf(room.id, req), ...roomSharingOf(req, room.id) };
+			const shown = { id: room.id, displayName: room.displayName, ...(room.temporary ? { temporary: true as const } : {}), lastUsedAt: room.lastUsedAt, ...waitsOf(room.id, req, room.activeThread?.threadId), ...roomSharingOf(req, room.id) };
 			let jobs: PersistentRoomScheduleJob[];
 			try {
 				jobs = listPersistentRoomScheduleJobs(room.id);
@@ -358,9 +420,118 @@ app.get("/api/scheduled-tasks", async (req) => {
 				return { room: shown, unread: true, jobs: [], runs: [] };
 			}
 			const runs = (newest.get(room.id) ?? []).filter((run) => jobs.some((job) => job.id === run.source.schedulerJobId));
-			return { room: shown, jobs: jobsShownTo(req, room.id)(jobs), runs: runs.map((run) => ({ ...projectPersistentRoomBackgroundRun(room.id, run), answer: answerLine(run) })) };
+			const due = Object.fromEntries(jobs.flatMap((job) => {
+				const dueAt = dueAndNotBegun(room.id, job, runs.find((run) => run.source.schedulerJobId === job.id));
+				return dueAt ? [[job.id, dueAt]] : [];
+			}));
+			const skipped = isSharedServer() ? {} : Object.fromEntries(jobs.flatMap((job) => {
+				const was = due[job.id] ? undefined : skippedWhileAway(job, runs.find((run) => run.source.schedulerJobId === job.id));
+				return was ? [[job.id, was]] : [];
+			}));
+			// Someone is looking: what is due begins now, not at the scheduler's next turn.
+			if (Object.keys(due).length > 0) lookForDueTasksNow();
+			const held = heldByRun(room.id);
+			const heldOf = (run: BackgroundRunRecord) => (held.has(run.runId) ? { held: held.get(run.runId) } : {});
+			return {
+				room: shown,
+				jobs: jobsShownTo(req, room.id)(jobs),
+				runs: runs.map((run) => ({ ...projectPersistentRoomBackgroundRun(room.id, run), answer: answerLine(run), ...closedShown(req, room.id, run), ...heldOf(run) })),
+				earlier: (earlier.get(room.id) ?? []).filter((run) => jobs.some((job) => job.id === run.source.schedulerJobId)).map((run) => ({ ...projectPersistentRoomBackgroundRun(room.id, run), ...heldOf(run) })),
+				due,
+				skipped,
+				reminders: dueReminders(jobs, runs),
+			};
 		}),
 	};
+});
+
+/** As far back as the calendar's page of a month goes, with the days around it. */
+const PAST_DAYS_MAX = 45;
+
+// What each task did on the days between, for the Scheduled page's calendar: when, and whether it finished. No words of it.
+app.get("/api/scheduled-tasks/past", async (req, reply) => {
+	const query = (req.query ?? {}) as Record<string, unknown>, from = Date.parse(String(query.from ?? "")), to = Date.parse(String(query.to ?? ""));
+	if (!(from < to) || to - from > PAST_DAYS_MAX * 86_400_000) return reply.code(400).send({ error: `Choose at most ${PAST_DAYS_MAX} days.` });
+	const rooms = (await listedRoomsFor(req)).filter((room) => room.exists && room.scheduleSummary?.totalCount);
+	const jobs = new Map(rooms.map((room) => { try { return [room.id, new Set(listPersistentRoomScheduleJobs(room.id).map((job) => job.id))]; } catch { return [room.id, new Set<string>()]; } }));
+	return {
+		// The oldest first: the calendar gives a day the last word of it.
+		runs: scheduledRunsBetween(from, to).flatMap((run) => {
+			const jobId = run.source.schedulerJobId, at = runMoment(run);
+			if (run.scope.kind !== "persistent-room" || !jobId || !jobs.get(run.scope.roomId)?.has(jobId) || (run.status !== "succeeded" && run.status !== "failed")) return [];
+			return [{ runId: run.runId, roomId: run.scope.roomId, jobId, at: new Date(at).toISOString(), as: run.status === "succeeded" ? "done" : run.reason === "stopped_by_person" ? "no" : "bad" }];
+		}),
+	};
+});
+
+/** What became of the steps a run left for the person's yes (room-jobs/held-step.ts), the least settled one of each run. */
+function heldByRun(roomId: string): Map<string, HeldStands> {
+	const stands = new Map<string, HeldStands>(), order: readonly HeldStands[] = ["waits", "failed", "no", "done"];
+	for (const job of isSharedServer() ? [] : listRoomJobs(roomId)) {
+		if (!job.held || job.held.from) continue;
+		const now: HeldStands = job.state === "done" ? "done" : job.state === "failed" ? "failed" : job.state === "stopped" ? "no" : "waits", other = stands.get(job.held.runId);
+		if (!other || order.indexOf(now) < order.indexOf(other)) stands.set(job.held.runId, now);
+	}
+	return stands;
+}
+export type HeldStands = "waits" | "failed" | "no" | "done";
+
+/** What a finished run couldn't open, and whether this person may allow it here; nothing on a shared server, where a room keeps no such list. */
+function closedShown(req: FastifyRequest, roomId: string, run: BackgroundRunRecord): { closed?: { pages: number; sites: string[]; mayAllow: boolean } } {
+	const closed = run.status === "succeeded" && !isSharedServer() ? stillClosed(roomId, run) : undefined;
+	return closed ? { closed: { pages: closed.pages, sites: closed.sites.map(siteName), mayAllow: mayAllowSites(req, roomId) } } : {};
+}
+
+const siteName = ({ host, port }: AlsoAllowedSite): string => (port === 443 || port === 80 ? host : `${host}:${port}`);
+
+// Starts a task now, beside its times.
+app.post("/api/persistent-agents/:id/schedules/:jobId/run", async (req, reply) => {
+	try {
+		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
+		const run = runTaskNow(id, parsePersistentRoomScheduleJobId((req.params as any).jobId));
+		return run ? { run: projectPersistentRoomBackgroundRun(id, run) } : reply.code(404).send({ error: "This task isn't here any more." });
+	} catch (e) {
+		return persistentRoomScheduleManagementErrorReply(reply, e);
+	}
+});
+
+// A due reminder ticked off, its tick taken back, or put off to later.
+app.post("/api/persistent-agents/:id/schedules/:jobId/reminder", async (req, reply) => {
+	try {
+		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
+		const jobId = parsePersistentRoomScheduleJobId((req.params as any).jobId);
+		const body = requirePersistentRoomScheduleManagementBody(req.body);
+		rejectUnknownPersistentRoomScheduleFields(body, new Set(["is", "at"]));
+		const at = Date.parse(parsePersistentRoomScheduleStringField(body, "at", { required: true, maxLength: 40 })!);
+		if (Number.isNaN(at) || !["done", "open", "later"].includes(String(body.is))) throw persistentRoomScheduleManagementHttpError("is must be done, open or later, with its time", 400);
+		// A shared server's rooms are several people's: a tick there would be everybody's.
+		const was = !isSharedServer() && (body.is === "later" ? putOffReminder(id, jobId, new Date(at).toISOString()) : tickReminder(id, jobId, new Date(at).toISOString(), body.is === "done"));
+		return was ? { ok: true } : reply.code(404).send({ error: "This reminder isn't here any more." });
+	} catch (e) {
+		return persistentRoomScheduleManagementErrorReply(reply, e);
+	}
+});
+
+// The sites a task's run couldn't open, allowed in its room from now on.
+app.post("/api/persistent-agents/:id/scheduled-runs/:runId/allow-sites", async (req, reply) => {
+	try {
+		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
+		if (!mayAllowSites(req, id)) return reply.code(403).send({ error: "Sites are allowed on the computer exxperts runs on." });
+		const sites = allowClosedSites(id, String((req.params as any).runId ?? ""));
+		return sites ? { sites: sites.map(siteName) } : reply.code(404).send({ error: "This run isn't here any more." });
+	} catch (e) {
+		return persistentRoomScheduleManagementErrorReply(reply, e);
+	}
+});
+
+// The sites a task's window may offer to open: those this room's conversation opened before.
+app.get("/api/persistent-agents/:id/scheduled-sites", async (req, reply) => {
+	try {
+		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
+		return { sites: mayAllowSites(req, id) ? sitesOpenedBefore(id) : [] };
+	} catch (e) {
+		return persistentRoomScheduleManagementErrorReply(reply, e);
+	}
 });
 
 // On a shared server the person who adds or changes a job is its setter, whose
@@ -386,7 +557,8 @@ app.post("/api/persistent-agents/:id/schedules", async (req, reply) => {
 	try {
 		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
 		const input = parsePersistentRoomScheduleCreateBody(req.body);
-		const job = addPersistentRoomScheduleJob(id, { ...input, refuseUnrunnable: true, ...setterOf(req), ...(input.requestId === undefined ? {} : { sender: createSenderOf(req) }) });
+		const openSites = openSitesOf(req, id);
+		const job = savedWithSites(id, openSites, () => addPersistentRoomScheduleJob(id, { ...input, refuseUnrunnable: true, ...setterOf(req), ...(input.requestId === undefined ? {} : { sender: createSenderOf(req) }) }));
 		return reply.code(201).send(buildPersistentRoomScheduleManagementResponse(req, id, { job }));
 	} catch (e) {
 		return persistentRoomScheduleManagementErrorReply(reply, e);
@@ -400,12 +572,21 @@ function unchangedSinceOf(req: FastifyRequest): string | undefined {
 	return unchangedSince;
 }
 
+/** A card's change to a task switched off meanwhile, `?whileOn=true`: made, it would be told as changed and never come. Scheduled asks without it, where one that is off is edited and switched on. */
+function refuseWhileOff(req: FastifyRequest, roomId: string, jobId: string): void {
+	if ((req.query as { whileOn?: unknown } | undefined)?.whileOn !== "true") return;
+	const job = listPersistentRoomScheduleJobs(roomId).find(({ id }) => id === jobId);
+	if (job && !job.enabled) throw persistentRoomScheduleManagementHttpError(remindsOf(job.prompt) !== null ? "This reminder is switched off." : "This task is switched off.", 409, { code: "schedule_switched_off" });
+}
+
 app.patch("/api/persistent-agents/:id/schedules/:jobId", async (req, reply) => {
 	try {
 		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
 		const jobId = parsePersistentRoomScheduleJobId((req.params as any).jobId);
 		const patch = parsePersistentRoomSchedulePatchBody(req.body);
-		const job = updatePersistentRoomScheduleJob(id, { jobId }, { ...patch, unchangedSince: unchangedSinceOf(req), refuseUnrunnable: true, ...setterOf(req) });
+		refuseWhileOff(req, id, jobId);
+		const openSites = openSitesOf(req, id);
+		const job = savedWithSites(id, openSites, () => updatePersistentRoomScheduleJob(id, { jobId }, { ...patch, unchangedSince: unchangedSinceOf(req), refuseUnrunnable: true, ...setterOf(req) }));
 		return buildPersistentRoomScheduleManagementResponse(req, id, { job });
 	} catch (e) {
 		return persistentRoomScheduleManagementErrorReply(reply, e);
@@ -430,7 +611,7 @@ app.delete("/api/persistent-agents/:id/schedules/:jobId", async (req, reply) => 
  * the person the server knows the request by, never anything the page sends,
  * and their role.
  */
-function answererOf(req: FastifyRequest, roomId: string): ScheduledAnswerer {
+export function answererOf(req: FastifyRequest, roomId: string): ScheduledAnswerer {
 	const person = pagePerson(req);
 	return { device: (req as { exxRemoteDevice?: unknown }).exxRemoteDevice ? "phone" : "computer", person: person && { person: person.person, space: person.space }, role: roomRoleOf(req, roomId) };
 }
@@ -447,7 +628,7 @@ function scheduledQuestionPathOf(req: FastifyRequest): ScheduledQuestionPath {
 }
 
 /** An answer to a card: a value, or Not now, never both. */
-function parseScheduledAnswerBody(bodyRaw: unknown): { notNow: true } | { value: unknown } {
+export function parseScheduledAnswerBody(bodyRaw: unknown): { notNow: true } | { value: unknown } {
 	const body = requirePersistentRoomScheduleManagementBody(bodyRaw);
 	const fields = Object.keys(body);
 	if (fields.length === 1 && body.notNow === true) return { notNow: true };
@@ -457,7 +638,7 @@ function parseScheduledAnswerBody(bodyRaw: unknown): { notNow: true } | { value:
 
 // What an answer's outcome says. A card already answered, a question id the room never had and a card this person
 // may not see answer the same, so a member learns nothing of a card that isn't theirs.
-const SCHEDULED_ANSWER_REPLIES: Record<ScheduledAnswerOutcome, { status: number; body: Record<string, unknown> }> = {
+export const SCHEDULED_ANSWER_REPLIES: Record<ScheduledAnswerOutcome, { status: number; body: Record<string, unknown> }> = {
 	answered: { status: 200, body: { outcome: "answered" } },
 	open: { status: 200, body: { outcome: "open" } },
 	expired: { status: 200, body: { outcome: "expired" } },

@@ -12,13 +12,15 @@ import {
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import { EngineFrame } from "./engine-frame";
-import type { SlideMethods, SlideSummary } from "./slide-protocol";
+import type { SlideLine, SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
 import { m } from "./t3-shims";
 import { PreviewError } from "./previewFailure";
+import { useShownPlace } from "../place-in-file";
+import { boxesOf, type SlideBox } from "./slide-place";
 
 // `source` is the bytes this engine opened: a version saved again shows loading until its own engine has opened it.
-type Opened = { source: ArrayBuffer; slides: readonly SlideSummary[]; paint: PaintPage };
+type Opened = { source: ArrayBuffer; slides: readonly SlideSummary[]; paint: PaintPage; linesOf: (index: number) => Promise<readonly SlideLine[]> };
 export default function Presentation(props: {
   bytes: ArrayBuffer;
   onDetails: (text: string) => void;
@@ -29,7 +31,27 @@ export default function Presentation(props: {
   const [opened, setOpened] = useState<Opened>();
   const [chosen, setChosen] = useState(0);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
-  const scroll = useRef<((index: number, y?: number) => void) | null>(null);
+  const scroll = useRef<((index: number, y?: number) => boolean) | null>(null);
+  const place = useShownPlace();
+  const [marked, setMarked] = useState<{ index: number; boxes: readonly SlideBox[] } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Go to the slide an answer rests on once the deck is open and its slides are on the page.
+  useEffect(() => {
+    if (!opened || !place) return;
+    const index = Math.min(Math.max(Number(place.place.at) || 1, 1), opened.slides.length) - 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      if (scroll.current?.(index)) setChosen(index);
+      else timer = setTimeout(go, 25);
+    };
+    go();
+    let current = true;
+    setMarked(null);
+    void opened.linesOf(index).then((lines) => { if (current) setMarked({ index, boxes: boxesOf(lines, place.place.words) }); }, () => undefined);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [opened, place]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open and paint slides through a worker whose requests and lifetime belong to this presentation.
   useEffect(() => {
     const controller = new AbortController();
@@ -85,7 +107,7 @@ export default function Presentation(props: {
       .then((slides) => {
         if (slides.length === 0) throw new PreviewError({ code: "presentation-no-slides" });
         if (slides.length > 500) throw new PreviewError({ code: "presentation-too-many-slides" });
-        setOpened({ source, slides, paint });
+        setOpened({ source, slides, paint, linesOf: (index) => engine.call("lines", { index }, { signal: controller.signal }) });
         onDetails(
           m(
             msg`${plural(
@@ -146,6 +168,9 @@ export default function Presentation(props: {
           onError={onError}
           overlay={(index) => (
             <>
+              {marked?.index === index ? marked.boxes.map((box, at) => (
+                <span key={at} className="file-place-box" style={{ left: `${box.left * 100}%`, top: `${box.top * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }} />
+              )) : null}
               {opened.slides[index]?.hidden ? (
                 <div className="pointer-events-none absolute inset-0 bg-white/50" />
               ) : null}

@@ -67,17 +67,20 @@
 //
 // Run: npm run smokes -- consult-in-chat-ui   (or tsx this file)
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { learningShown } from "./memory-panel-smoke-parts.js";
+import { SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { ANSWERS_WAITING_FULL, buildConsultHandoffBlock, CONSULT_HANDOFF_MAX_PENDING } from "../src/consult-handoff.js";
 import { REMOVE_FROM_CONVERSATION, STOPPED_LATE_LINE } from "../../web-ui/src/consult-stream.js";
+import { openAppHome } from "./smoke-open-app.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -86,6 +89,9 @@ import { REMOVE_FROM_CONVERSATION, STOPPED_LATE_LINE } from "../../web-ui/src/co
 		process.exit(0);
 	}
 }
+
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -193,15 +199,12 @@ const gateway = http.createServer((req, res) => {
 /** Opens a room by its door on All rooms and waits for its box; signs in first unless `fresh` is false. The door goes back to the conversation left. */
 async function enterRoom(page: Page, baseUrl: string, name: string, fresh = true) {
 	if (fresh) {
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 	}
 	await page.locator(".persistent-agent-card").getByRole("link", { name: `Open ${name}`, exact: true }).click();
-	const composer = page.locator(".composer textarea").first();
-	await composer.waitFor({ timeout: 20_000 });
-	return composer;
+	// The frame that stands while the room opens has a box too: the room itself has to be there.
+	await page.locator('.main:not([aria-busy="true"]) .composer textarea').first().waitFor({ timeout: 20_000 });
+	return page.locator(".composer textarea").first();
 }
 
 /** Asks the room from the box as a person does: its name after @, the label, then the question. */
@@ -271,10 +274,7 @@ try {
 	const baseUrl = `http://127.0.0.1:${port}`;
 	// Started again on the same home and port by IC9, as a restart of the app would; by IC21 with a short silence limit.
 	const startServer = async (extraEnv: Record<string, string> = {}) => {
-		const started = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: webServerDir,
+		const started = startSmokeServer({
 			env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, ...extraEnv }) as NodeJS.ProcessEnv,
 		});
 		server = started;
@@ -309,7 +309,6 @@ try {
 		assert((await page.locator(".consult-dock").count()) === 0, "IC1: no card above the box");
 		assert((await page.locator(".bubble.user .asked-name").innerText()) === "@Board Pack", "IC1: the person's question names the room in the chat");
 		await page.reload();
-		await page.waitForLoadState("networkidle");
 		await waitUntil(async () => (await page.locator(".asked-answer").filter({ hasText: "PACK-ANSWER-5150" }).count()) === 1, "IC1: after a reload the conversation keeps the answer, once");
 		await say(page, "Next question one.");
 		const withAnswer = chatRequestWith("Next question one.");
@@ -325,7 +324,6 @@ try {
 		await waitUntil(async () => (await page.locator(".asked-ended").count()) === 1, "IC2: the line under the stopped question");
 		assert((await page.locator(".asked-ended p").innerText()) === "Stopped.", `IC2: the stopped line, got ${await page.locator(".asked-ended p").innerText()}`);
 		await page.reload();
-		await page.waitForLoadState("networkidle");
 		await page.locator(".composer textarea").first().waitFor();
 		await waitUntil(async () => (await page.locator(".asked-ended").count()) === 1, "IC2: the stopped question still says so after a reload");
 		await page.locator(".asked-ended button", { hasText: "Remove" }).click();
@@ -342,7 +340,6 @@ try {
 		await say(page, "Next question three.");
 		assert(!chatRequestWith("Next question three.").includes(HANDOFF), "IC3: a failed answer never reaches the chat's model");
 		await page.reload();
-		await page.waitForLoadState("networkidle");
 		await page.locator(".composer textarea").first().waitFor();
 		await waitUntil(async () => (await page.locator(".asked-ended").count()) === 1, "IC3: the failed question still says so after a reload");
 		assert((await page.locator(".asked-answer").count()) === 1, "IC3: nothing of a failed question joined the conversation");
@@ -428,7 +425,6 @@ try {
 		await stopSmokeServer(server);
 		await startServer();
 		await page.reload();
-		await page.waitForLoadState("networkidle");
 		await page.locator(".composer textarea").first().waitFor({ timeout: 20_000 });
 		await waitUntil(async () => (await page.locator(".bubble").filter({ hasText: "Hello there." }).count()) === 1, "IC9: the conversation back after the restart");
 		const answeredBefore = consultsWith("is this one kept?").length;
@@ -534,7 +530,6 @@ try {
 			await say(cutPage, "Next after the switch.");
 			assert(!chatRequestWith("Next after the switch.").includes(HANDOFF), "IC11: nothing of an answer the person took out reaches the chat's model");
 			await cutPage.reload();
-			await cutPage.waitForLoadState("networkidle");
 			await cutPage.locator(".composer textarea").first().waitFor({ timeout: 20_000 });
 			await waitUntil(async () => (await cutPage.locator(".bubble").filter({ hasText: "Next after the switch." }).count()) === 1, "IC11: the conversation back after a reload");
 			assert((await cutPage.locator(".asked-answer").filter({ hasText: "PACK-ANSWER-5150" }).count()) === 0, "IC11: an answer taken out stays out after a reload");
@@ -550,7 +545,6 @@ try {
 			releaseHeldConsults();
 			down = false;
 			await cutPage.reload();
-			await cutPage.waitForLoadState("networkidle");
 			await cutPage.locator(".composer textarea").first().waitFor({ timeout: 20_000 });
 			await waitUntil(() => answerEnded(cutPage, "PACK-ANSWER-5150"), "IC12: after the reload, the answer stands in the chat");
 			assert((await lateLine.count()) === 0 && (await remove.count()) === 0, "IC12: a Stop gone with the page says nothing under the answer");
@@ -568,7 +562,6 @@ try {
 			await waitUntil(() => told.includes("save refused, with the answer"), "IC13: the save holding the answer refused");
 			await cutPage.reload();
 			refuseSaves = false;
-			await cutPage.waitForLoadState("networkidle");
 			await cutPage.locator(".composer textarea").first().waitFor({ timeout: 20_000 });
 			await waitUntil(async () => (await cutPage.locator(".asked-answer").filter({ hasText: "PACK-ANSWER-5150" }).count()) === 1, "IC13: after the refused save and a reload, the question and its answer are still there").catch(async (error) => {
 				throw new Error(`${error.message}: the page told ${JSON.stringify(told)}, chat ${JSON.stringify(await cutPage.locator(".asked-answer").allInnerTexts())}`);
@@ -588,7 +581,6 @@ try {
 			await waitUntil(() => answerEnded(cutPage, "PACK-ANSWER-5150", 2), "IC14: the second answer joined");
 			await cutPage.reload();
 			refuseSaves = false;
-			await cutPage.waitForLoadState("networkidle");
 			await cutPage.locator(".composer textarea").first().waitFor({ timeout: 20_000 });
 			await waitUntil(async () => (await cutPage.locator(".asked-answer").filter({ hasText: "PACK-ANSWER-5150" }).count()) === 2, "IC14: after the refused saves and a reload, both answers are there").catch(async (error) => {
 				throw new Error(`${error.message}: chat ${JSON.stringify(await cutPage.locator(".asked-answer").allInnerTexts())}`);
@@ -729,13 +721,11 @@ try {
 		assert((await page.locator(".asked-answer").count()) === 1, `IC18: the answer stays in the chat after the edit, got ${await page.locator(".asked-answer").count()}`);
 		assert(count(chatRequestWith("The edited message."), HANDOFF) === 1, `IC18: the edited message brings the answer to the chat's model once, got ${count(chatRequestWith("The edited message."), HANDOFF)}`);
 		await page.reload();
-		await page.waitForLoadState("networkidle");
 		await waitUntil(async () => (await page.locator(".asked-answer").count()) === 1, "IC18: after a reload the chat still holds the answer, once");
 
 		// IC19: a page showing Memory off says so with its question; IC1's, showing Memory on, doesn't.
 		await enterRoom(page, baseUrl, "Desk memory off");
-		const memoryLabel = page.locator(".composer-under-row .memory-switch-label");
-		await waitUntil(async () => (await memoryLabel.count()) === 1 && (await memoryLabel.innerText()).trim() === "Learning off", "IC19: the page shows Memory off");
+		await waitUntil(async () => (await learningShown(page)) === false, "IC19: the page shows Memory off");
 		await ask(page, "is memory off here?");
 		await waitUntil(async () => answerEnded(page, "PACK-ANSWER-5150"), "IC19: the answer in the chat");
 		const askedOff = askedFrames.find((frame) => String(frame.question ?? "").includes("is memory off here?"));
@@ -746,7 +736,7 @@ try {
 		// IC20: two questions asked while this room answers, from a page showing Memory off. Send now takes the first; the
 		// second waits for its answer, while the person turns Memory on. It goes as asked, with Memory off.
 		const offBox = await enterRoom(page, baseUrl, "Desk memory queued");
-		await waitUntil(async () => (await memoryLabel.innerText()).trim() === "Learning off", "IC20: the page shows Memory off");
+		await waitUntil(async () => (await learningShown(page)) === false, "IC20: the page shows Memory off");
 		await offBox.click();
 		await offBox.fill(`${SLOW_TURN} take your time.`);
 		await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15_000 });
@@ -764,14 +754,8 @@ try {
 		}
 		await offRows.filter({ hasText: "what is the first off code?" }).getByRole("button", { name: "Send now" }).click();
 		await waitUntil(async () => heldConsults.length === 1 && (await page.locator(".composer-box .stop-btn").count()) === 0, "IC20: the first question is asked, this room's answer ended, the second waits");
-		const toggle = page.locator(".composer-under-row .memory-switch-toggle");
-		await waitUntil(async () => {
-			if (await toggle.isChecked()) return true;
-			if (await toggle.isEnabled()) await toggle.click();
-			return false;
-		}, "IC20: the person turns Memory on").catch(async (error) => {
-			throw new Error(`${error.message}: switch ${await toggle.count()} enabled ${await toggle.isEnabled().catch(() => "?")}, title ${JSON.stringify(await page.locator(".composer-under-row .memory-switch").getAttribute("title"))}, Stop ${await page.locator(".composer-box .stop-btn").count()}, waiting ${JSON.stringify(await offRows.allInnerTexts())}`);
-		});
+		// Turned on for the room, as the switch in its memory does.
+		(await import("../src/memory-switch.js")).setMemoryOn(roomIds.get("Desk memory queued")!, true);
 		releaseHeldConsults();
 		await waitUntil(() => askedFrames.some((frame) => String(frame.question ?? "").includes("what is the second off code?")), "IC20: the second question goes");
 		const firstOff = askedFrames.find((frame) => String(frame.question ?? "").includes("what is the first off code?"));
@@ -791,20 +775,16 @@ try {
 		await stopSmokeServer(server);
 		await startServer({ EXXETA_DETACHED_TURN_SILENCE_MS: "2500" });
 		await enterRoom(page, baseUrl, "Desk memory again");
-		await waitUntil(async () => (await memoryLabel.innerText()).trim() === "Learning off", "IC21: the page shows Memory off");
+		await waitUntil(async () => (await learningShown(page)) === false, "IC21: the page shows Memory off");
 		await ask(page, `${ONCE} what is CODE-REATTACH-OFF?`);
 		const againButton = page.locator(".asked-ended button", { hasText: "Ask again" });
 		await waitUntil(async () => (await againButton.count()) === 1, "IC21: the question cut by the time limit, with Ask again");
+		// Turned on for the room, as the switch in its memory does; the page read anew shows it.
+		(await import("../src/memory-switch.js")).setMemoryOn(roomIds.get("Desk memory again")!, true);
 		await page.reload();
-		await page.waitForLoadState("networkidle");
 		await page.locator(".composer textarea").first().waitFor();
 		await waitUntil(async () => (await againButton.count()) === 1, "IC21: after a reload the cut question still offers Ask again");
-		await waitUntil(async () => {
-			if (await toggle.isChecked()) return true;
-			if (await toggle.isEnabled()) await toggle.click();
-			return false;
-		}, "IC21: the person turns Memory on");
-		await waitUntil(async () => (await memoryLabel.innerText()).trim() !== "Learning off", "IC21: the page shows Memory on");
+		await waitUntil(async () => (await learningShown(page)) === true, "IC21: the page shows Memory on");
 		const askedBefore = askedFrames.length;
 		await againButton.click();
 		await waitUntil(() => askedFrames.length > askedBefore, "IC21: Ask again sends the question");
@@ -817,7 +797,7 @@ try {
 		const conversationId = openConversation;
 		assert(conversationId, "IC21: the page's conversation");
 		const rememberFrom = requests.length;
-		const remembered = await page.request.post(`${baseUrl}/api/persistent-agents/${roomIds.get("Desk memory again")}/checkpoint/propose`, { data: { conversationId, density: "standard" } });
+		const remembered = await page.request.post(`${baseUrl}/api/persistent-agents/${roomIds.get("Desk memory again")}/checkpoint/propose`, { headers: SMOKE_AUTH_HEADERS, data: { conversationId, density: "standard" } });
 		const learned = requests.slice(rememberFrom).join("\n");
 		assert(learned.includes("CODE-REATTACH-ON"), `IC21: Remember reads the Memory-on message after it, got ${remembered.status()} ${(await remembered.text()).slice(0, 300)}`);
 		assert(again?.memoryOff === true, `IC21: Ask again on a question asked with Memory off says so after a reload, Memory turned on, got ${JSON.stringify(again)}`);

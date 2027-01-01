@@ -34,7 +34,7 @@
 //     room's reply or what it read, the change stands beside it too.
 //   - What leaves without her press. A ticked item, hers too, leaves memory
 //     for the archive a week after its tick, with its words, never deleted
-//     and never a pinned one; Bring back returns it for good.
+//     and never a pinned one; Put back returns it for good.
 //
 // The rooms run in this process. Every model call goes to a local stand-in
 // model that writes a note for each "FACT ..." it reads, and keeps every
@@ -47,11 +47,15 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { saysYesToForget } from "./smoke-forget-yes.js";
 import { authedFetch, type AuthedFetchInit, freePort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { chatLinesOf, chatOf, factsReply, type LearnCall, type LearnRoom, learnRooms, plantLearnStart, plantMemoryOn, type RoomRequest, SHORTEN_TASK, startLearnModel, writeLearnModelSettings } from "./smoke-learn-model.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
+
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "memory-learning-hard-line-home-"));
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -101,7 +105,7 @@ const learnUsageRows = (agentId: string) => loadUsage().filter((row) => row.agen
 const { runStartupResumes } = await import("../src/memory-resume.js");
 const { assertPersistentAgentTurnCanBegin } = await import("../src/persistent-agent-turns.js");
 const { addLearnedEntries, readLearnedEntries, readSkippedEntries } = await import("../src/room-learned-mark.js");
-const { SECRET_MASK, holdsSecret } = await import("../src/memory-learn-mask.js");
+const { SECRET_MASK, holdsSecret, maskSecrets } = await import("../src/memory-learn-mask.js");
 const { buildPersistentAgentBootContext } = await import("../src/persistent-agent-boot.js");
 const { localDay, NEWER_THAN_PINNED, PINNED_SAYS_OTHERWISE } = await import("../src/memory-entries.js");
 const { writeSegmentedConversation } = await import("./smoke-segments.js");
@@ -189,6 +193,7 @@ async function connectRoom(port: number, agentId: string, conversationId: string
 	socket.addEventListener("message", (event: { data: unknown }) => {
 		try { frames.push(JSON.parse(String(event.data))); } catch {}
 	});
+	saysYesToForget(socket);
 	await new Promise<void>((resolve, reject) => {
 		socket.addEventListener("open", () => resolve());
 		socket.addEventListener("error", () => reject(new Error("the room's live connection failed")));
@@ -1330,20 +1335,20 @@ async function servedRoomRows(): Promise<void> {
 		const onFrom = model.roomRequests.length;
 		model.holdIf = () => true;
 		model.roomLegs.push([{ name: PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME, arguments: {} }]);
-		await sendAndAnswer(onLive, "FACT the on room's courier is Hermes. Please remember that.");
+		await sendAndAnswer(onLive, "FACT the on room's courier is Zelvik. Please remember that.");
 		const turn = model.roomRequests.slice(onFrom);
 		assert(offered(turn[0]), "with Memory on the room offers the learn-now tool");
 		assert(turn.length === 2 && turn[1].body.includes(LEARN_NOW_STARTS), `the tool tells the model learning starts once the answer ends, got ${turn.length} requests`);
 		await waitUntil(() => model.held.length === 1, "the learn the model asked for starts");
 		const roomAt = model.order.flatMap((kind, at) => (kind === "room" ? [at] : []));
 		assert(model.order.lastIndexOf("learn") > roomAt[onFrom + 1], "the learn's call comes after the answer's last request");
-		assert(model.held[0].call.prompt.includes("the on room's courier is Hermes") && !model.learnCalls.some((call) => call.body.includes("Fenwick")), "it reads the room whose model asked, and the off room is never learned");
+		assert(model.held[0].call.prompt.includes("the on room's courier is Zelvik") && !model.learnCalls.some((call) => call.body.includes("Fenwick")), "it reads the room whose model asked, and the off room is never learned");
 
 		await waitForTurnSettled(requestJson, on.agentId, "the answer that asked settles");
 		await sendAndAnswer(onLive, "And what is next on the list?");
 		assert(model.held.length === 1, "her next message is answered while the learn's call is still out");
 		await letHeldGo();
-		await waitUntil(() => fs.readFileSync(on.l1b, "utf-8").includes("the on room's courier is Hermes"), "the learn's note lands once its call answers");
+		await waitUntil(() => fs.readFileSync(on.l1b, "utf-8").includes("the on room's courier is Zelvik"), "the learn's note lands once its call answers");
 		onLive.close();
 		pass("a served room offers the learn-now tool only with Memory on; the learn it asks for starts after the answer, and her next message never waits on it");
 
@@ -1528,7 +1533,7 @@ try {
 	// --- The one more ask for a note over the limit: counted before it is made, once ---------------------------
 	{
 		const room = makeRoom("a long note cut while asked again");
-		const long = `the depot handbook ${"lists the gate codes, the loading bays and the night shift rota for each depot; ".repeat(5)}and ends there`;
+		const long = `the depot handbook ${"lists the rack codes, the loading bays and the night shift rota for each depot; ".repeat(5)}and ends there`;
 		said(room, `FACT ${long}.`);
 		const asks = (calls: LearnCall[]) => calls.filter((call) => call.prompt.includes(SHORTEN_TASK)).length;
 		const since = model.learnCalls.length;
@@ -1544,7 +1549,7 @@ try {
 	}
 	{
 		const room = makeRoom("a long note while Memory goes off");
-		const long = `the depot rota ${"lists the gate codes, the loading bays and the night shift rota for each depot; ".repeat(5)}and ends there`;
+		const long = `the depot rota ${"lists the rack codes, the loading bays and the night shift rota for each depot; ".repeat(5)}and ends there`;
 		said(room, `FACT ${long}.`);
 		model.holdIf = (call) => call.prompt.includes("the depot rota") && !call.prompt.includes(SHORTEN_TASK);
 		const since = model.learnCalls.length;
@@ -1611,6 +1616,9 @@ try {
 		assert(boiler?.origin === "email" && noteTexts(room.agentId).includes("the gate opens at seven"), `the notes land, the mail's as read from an email, got ${JSON.stringify(boiler)}`);
 		const kept = filesHolding(SENDER_KEY).filter((file) => !file.endsWith(".jsonl"));
 		assert(kept.length === 0, `the sender's key is in no file but the conversation, the note's record of its source included, got ${JSON.stringify(kept)}`);
+		for (const [words, masked] of [["The wifi password at the cabin is Hunter22xyz, keep it.", `The wifi password at the cabin is ${SECRET_MASK}, keep it.`], ["Der PIN für die Haustür: 4821.", `Der PIN für die Haustür: ${SECRET_MASK}.`]] as const) assert(maskSecrets(words) === masked && maskSecrets(masked) === masked, `what a password is for may stand before it: ${maskSecrets(words)}`);
+		for (const words of ["La password del wifi è Sole2024!", "La mia password è girasole.", "La password è: girasole", "Il PIN della mia carta è 4821.", "Il codice del portone è il 4821.", "Mot de passe : tournesol", "Mon mot de passe est tournesol.", "Mi contraseña es girasol.", "La clave del wifi es Sol2024!", "A palavra-passe é girassol.", "Het wachtwoord is zonnebloem.", "Mein Passwort lautet Sonnenblume.", "My password is: sunflower"]) assert(!/sole|sol|sunflower|4821|zonne/i.test(maskSecrets(words)) && maskSecrets(maskSecrets(words)) === maskSecrets(words), `a password is masked in every language of the app: ${maskSecrets(words)}`);
+		for (const words of ["The password for the printer is missing.", "The password policy is 12 characters.", "Le mot de passe est dans le tiroir.", "Le mot de passe est trop court.", "La contraseña es la misma de siempre.", "La password è sempre la stessa.", "La clave del éxito es trabajar mucho."]) assert(maskSecrets(words) === words, `no secret in: ${words}`);
 		assert(holdsSecret(`The router password is ${SHORT}.`) && !holdsSecret("The router sits in the hall."), "a note with a short password is refused as one with a secret, one without is not");
 		pass("a key in a mail's sender line and a short password reach neither the request, a note, nor a note's source; an add whose topic holds a secret or the mask is refused");
 	}
@@ -1621,7 +1629,7 @@ try {
 		said(room, "FACT the gate opens at seven.");
 		const record = path.join(room.dir, "runtime", "learn", `${room.threadId}.json`);
 		fs.mkdirSync(path.dirname(record), { recursive: true });
-		fs.writeFileSync(record, `{"schemaVersion": 1, "note": CODE-LOG-6641 the door code is 4471}`);
+		fs.writeFileSync(record, `{"schemaVersion": 1, "note": CODE-LOG-6641 the desk code is 4471}`);
 		const logged: string[] = [];
 		const warn = console.warn;
 		console.warn = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
@@ -1638,7 +1646,7 @@ try {
 		const learnt = said(edited, "FACT the gate opens at seven.");
 		assert((await learnNow(edited)).length === 1, "a learn reads the stretch");
 		const editedRecord = path.join(edited.dir, "runtime", "learn", `${edited.threadId}.json`);
-		fs.writeFileSync(editedRecord, `{"schemaVersion": 1, "note": CODE-LOG-7702 the door code is 4471}`);
+		fs.writeFileSync(editedRecord, `{"schemaVersion": 1, "note": CODE-LOG-7702 the desk code is 4471}`);
 		edited.session.branch(edited.session.getEntry(learnt)!.parentId!);
 		said(edited, "FACT the gate opens at eight.");
 		let thrown: unknown = null;
@@ -1673,8 +1681,8 @@ try {
 		const added = await send("POST", `/api/persistent-agents/${room.agentId}/memory/entries`, { kind: "fact", topic: `Depot wifi ${TOPIC_KEY}`, newTopic: true, text: `The depot wifi key is ${KEPT_KEY}.` });
 		assert(added.status === 200, `her note with a key saves: Add a note is hers, got ${added.status} ${JSON.stringify(added.body)}`);
 		const hers = notesOf(room.agentId).find((entry) => entry.text.includes(KEPT_KEY))!;
-		said(room, `FACT the depot wifi moved to the hall. IBAN ${SECRETS[0]} BIC COBADEFFXXX, and ${SECRETS[1]} EUR.`);
-		said(room, `FACT the UK supplier is paid monthly: IBAN ${SECRETS[2]} Barclays. My account number is ${SECRETS[3]}.`);
+		said(room, `FACT the depot wifi moved to the hall. IBAN ${SECRETS[0]} BIC TALVDEFFXXX, and ${SECRETS[1]} EUR.`);
+		said(room, `FACT the UK supplier is paid monthly: IBAN ${SECRETS[2]} Barrowell. My account number is ${SECRETS[3]}.`);
 		said(room, `FACT the router sits in the hall. My password is "${SECRETS[4]}".`);
 		said(room, `FACT the fuel card stays in the van. Card ${SECRETS[7]} 123 for fuel.`);
 		said(room, `FACT the hire car card is valid to 12/2027 ${SECRETS[8]}, and ref 9${SECRETS[9]}123 is its booking.`);
@@ -1892,6 +1900,8 @@ try {
 
 		const checked: Array<[string, LearnCall[]]> = [];
 		said(room, "FACT after the update the price is 45 euros.");
+		// What the socket writes as her message is answered: from then on the learns nobody asks for come as well.
+		(await import("../src/memory-pause.js")).recordChatCall(room.agentId, room.threadId, { provider: "openai-compatible", cost: { cacheWrite: 0 } } as never);
 		checked.push(["learn now", await learnNow(room)]);
 		said(room, "FACT the quiet spell names Riga.", 150);
 		const quietSince = model.learnCalls.length;
@@ -2168,7 +2178,7 @@ try {
 		const south = await herNote({ kind: "fact", topic: "Depots", text: "The south depot is in Ulm." }, true);
 		const east = await herNote({ kind: "fact", topic: "Depots", text: "The east depot is in Jena." });
 		const west = await herNote({ kind: "fact", topic: "Depots", text: "The west depot is in Trier." });
-		const courier = await herNote({ kind: "fact", topic: "Couriers", text: "The courier is Hermes." });
+		const courier = await herNote({ kind: "fact", topic: "Couriers", text: "The courier is Zelvik." });
 		const venue = await herNote({ kind: "item", text: "Book the summit venue" });
 		const badge = await herNote({ kind: "item", text: "Print the summit badges" }, true);
 		const before = new Map(notesOf(room.agentId).map((entry) => [entry.id, entry.text]));
@@ -2199,7 +2209,7 @@ try {
 		};
 		assert(now(north)?.text.includes("Flensburg") && !heldOn(north), `her own message changes a note she wrote and did not pin at once, got ${JSON.stringify(now(north))}`);
 		assert(now(south)?.text === before.get(south) && besideHers(south, "Passau"), `a note she pinned keeps her words, and what was learned stands as its own note beside it, got ${JSON.stringify(notesWithTopic(room.agentId))}`);
-		assert(now(east)?.text === before.get(east) && besideHers(east, "Gera"), `the room's own reply alone never changes her note: what it said stands beside it, got ${JSON.stringify(notesWithTopic(room.agentId))}`);
+		assert(now(east)?.text === before.get(east) && !notesWithTopic(room.agentId).some((note) => note.entry.text.includes("Gera")), `the room's own reply alone never changes her note, and is no note itself, got ${JSON.stringify(notesWithTopic(room.agentId))}`);
 		assert(now(west)?.text === before.get(west) && besideHers(west, "Koblenz"), `what the room read never changes her note: what it said stands beside it, got ${JSON.stringify(notesWithTopic(room.agentId))}`);
 		assert(readHeldChanges(room.agentId).length === 0 && !fs.existsSync(path.join(root, room.agentId, "runtime", "memory-held.json")), `nothing of the learn waits for her pick, got ${JSON.stringify(readHeldChanges(room.agentId))}`);
 		assert(!now(courier) && readArchive(room.agentId).some((row) => row.id === courier), "her message takes out a note of hers she did not pin, to the archive");
@@ -2387,10 +2397,10 @@ try {
 		const row = archived();
 		assert(!ticked() && row.length === 1 && row[0].why === "done" && row[0].text === badge.text && row[0].status === "done", `a week after her tick, her item is in the archive with its words, nothing deleted, got ${JSON.stringify(row)}`);
 		const back = await send("POST", `/api/persistent-agents/${room.agentId}/memory/archive/${badge.id}/restore`, {});
-		assert(back.status === 200 && ticked()?.text === badge.text && archived().length === 0, `Bring back puts it back in memory, got ${back.status}`);
+		assert(back.status === 200 && ticked()?.text === badge.text && archived().length === 0, `Put back puts it back in memory, got ${back.status}`);
 		await learnAgain();
 		assert(ticked()?.text === badge.text && archived().length === 0, "brought back, it stays back at the next learn");
-		pass("a ticked item of hers stays in memory for a week after her tick, then leaves for the archive with its words, nothing deleted, and Bring back returns it for good");
+		pass("a ticked item of hers stays in memory for a week after her tick, then leaves for the archive with its words, nothing deleted, and Put back returns it for good");
 	}
 	{
 		const room = makeRoom("her ticked item a week on, the learn undone");
@@ -2542,10 +2552,15 @@ try {
 		const note = notesOf(room.agentId).find((entry) => entry.text.includes(FACT))!;
 		const archived = await send("DELETE", `/api/persistent-agents/${room.agentId}/memory/entries/${note.id}`);
 		assert(archived.status === 200 && !noteTexts(room.agentId).includes("5000"), `the panel's archive takes the note out, got ${archived.status}`);
-		// The known limit, as it is: her own message from before the archive is still read, and the fact is learned again.
+		// Her own message from before the archive is still read, and gives the fact back to nothing.
+		const older = await learnNow(room);
+		assert(bodiesOf(older).includes(MARK) && !noteTexts(room.agentId).includes("5000"), `her restating message from before the archive is read and the note is not back, got ${noteTexts(room.agentId)}`);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		said(room, `Do keep it: FACT ${FACT}. ${MARK}-AGAIN`);
+		answered(room, "Kept.");
 		const savesBefore = new Set(readChangeSaves(createPersistentAgentInstance(room.agentId)).map((save) => save.saveId));
 		const again = await learnNow(room);
-		assert(bodiesOf(again).includes(MARK) && noteTexts(room.agentId).includes(FACT), `her restating message is read after the archive and the fact is learned again, got ${noteTexts(room.agentId)}`);
+		assert(bodiesOf(again).includes(`${MARK}-AGAIN`) && noteTexts(room.agentId).includes(FACT), `said again after the archive, the fact is learned, got ${noteTexts(room.agentId)}`);
 		const relearned = readChangeSaves(createPersistentAgentInstance(room.agentId)).find((save) => save.kind === "chat-learn" && !savesBefore.has(save.saveId));
 		assert(relearned, "that learn is a save of its own");
 		undoMemorySave(room.agentId, relearned.saveId, new Date());
@@ -2557,7 +2572,7 @@ try {
 		assert(!noteTexts(room.agentId).includes("5000"), `the note is not back, got ${noteTexts(room.agentId)}`);
 		assert(noteTexts(room.agentId).includes("Nordwind Kitchen"), `the unrelated fact is learned, got ${noteTexts(room.agentId)}`);
 		assert(!bodiesOf([...quiet, ...next]).includes(MARK), "no learn request after the Undo holds her restating message");
-		pass("her own message restating a note she archived is learned again (a known limit), and once she undoes that learn, the note stays out: two later learns, one after a new message of hers, never read the restating message and never bring the note back; the new fact is learned");
+		pass("her own message from before she archived a note never gives it back; said again afterwards it is learned, and once she undoes that learn, the note stays out: two later learns, one after a new message of hers, never read the restating message and never bring the note back; the new fact is learned");
 	}
 
 	// --- Undo of one row of a learn in History ------------------------------------------------------------
@@ -2611,7 +2626,7 @@ try {
 			const kit = await learnRooms({ root: ${JSON.stringify(path.join(childApp, "personalized-agents"))}, cwd: ${JSON.stringify(path.join(childHome, "thread-cwd"))}, chat: ${JSON.stringify(CHAT)}, model });
 			// A chat past a 32K window's mark, read as four hours later: the mark, a quiet spell and learn now all apply.
 			// A note over the limit in each room: on the desktop it costs one more ask, on a shared server nothing.
-			const longFact = "FACT the depot handbook " + "lists the gate codes, the loading bays and the night shift rota for each depot; ".repeat(5) + "and ends there.";
+			const longFact = "FACT the depot handbook " + "lists the rack codes, the loading bays and the night shift rota for each depot; ".repeat(5) + "and ends there.";
 			const asks = () => model.learnCalls.filter((call) => call.prompt.includes(${JSON.stringify(SHORTEN_TASK)})).length;
 			const room = (label) => {
 				const made = kit.makeRoom(label);

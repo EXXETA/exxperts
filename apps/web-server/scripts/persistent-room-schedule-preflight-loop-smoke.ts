@@ -119,6 +119,7 @@ try {
 		runPersistentRoomSchedulePreflightScanOnce,
 		startPersistentRoomSchedulePreflightLoop,
 	} = await import("../src/persistent-room-schedule-preflight-loop.js");
+	const { lookForDueTasksNow } = await import("../src/schedule-soon.js");
 	const {
 		addPersistentRoomScheduleJob,
 		persistentRoomScheduleStorePath,
@@ -165,9 +166,12 @@ try {
 		storeSnapshots.set(roomId, readIfExists(persistentRoomScheduleStorePath(roomId)));
 	}
 
+	/** All a scan writes there is that a one-time task had its turn. */
+	const readScheduleStore = (roomId: string) => readIfExists(persistentRoomScheduleStorePath(roomId))?.replace(/\s*"hadTurnAt": ?"[^"]*",?/g, "");
+
 	function assertStoresUnchanged(label: string): void {
 		for (const [roomId, before] of storeSnapshots) {
-			const after = readIfExists(persistentRoomScheduleStorePath(roomId));
+			const after = readScheduleStore(roomId);
 			assert(after === before, `${label}: preflight loop must not mutate schedule store for ${roomId}`);
 		}
 	}
@@ -293,6 +297,32 @@ try {
 	assert(stopRoomMaterialized.rooms.find((room) => room.roomId === stopRoom)?.result?.summary.created === 1, "post-stop direct run-once should materialize stop-room due fixture for later duplicate safety");
 	assert(countBackgroundRunFiles(tempHome) === countBeforeStoppedLoop + 1, "post-stop direct run-once should create exactly one stop-room record");
 
+	// It looks as the clock's own interval begins, whenever it was started, so a reminder for 17:00 comes at 17:00.
+	const every = 2_000, looks: number[] = [];
+	await new Promise((resolve) => setTimeout(resolve, every - (Date.now() % every) + 1_100));
+	const onTheClock = startPersistentRoomSchedulePreflightLoop({ enabled: true, intervalMs: every, runOnStart: false, now: () => { looks.push(Date.now() % every); return scanNow; } });
+	await new Promise((resolve) => setTimeout(resolve, 3 * every));
+	onTheClock.stop();
+	assert(looks.length === 3 && looks.every((late) => late < 900), `the loop looks as each interval of the clock begins, got ${looks.join(", ")} ms after it`);
+
+	// What is due between two of its looks comes then: "in 2 minutes", said at 17:59:07, came at 18:02 and not at 18:01.
+	const soonRoom = createRoom("Preflight Loop Soon Room"), soonAt = Date.now() + 2_500;
+	const soonJob = addSchedule(soonRoom, "Between two looks", { schedule: new Date(soonAt).toISOString(), now: new Date() });
+	// A file changed by hand, whose time is past in one field and to come in the other, doesn't make the loop look without end.
+	const byHand = addSchedule(soonRoom, "Changed by hand", { schedule: new Date(soonAt + 86_400_000).toISOString(), now: new Date() }), storeFile = persistentRoomScheduleStorePath(soonRoom), store = JSON.parse(fs.readFileSync(storeFile, "utf-8"));
+	for (const job of store.jobs) if (job.id === byHand.id) job.schedule = new Date(soonAt - 60_000).toISOString();
+	fs.writeFileSync(storeFile, JSON.stringify(store));
+	let looked = 0;
+	const seldom = startPersistentRoomSchedulePreflightLoop({ enabled: true, intervalMs: 86_400_000, runOnStart: false, now: () => { looked += 1; return new Date(); } });
+	lookForDueTasksNow();
+	const comeSoon = () => listBackgroundRuns({ schedulerJobId: soonJob.id }).length;
+	await new Promise((resolve) => setTimeout(resolve, soonAt - 500 - Date.now()));
+	assert(comeSoon() === 0, "a reminder doesn't come before its time");
+	await new Promise((resolve) => setTimeout(resolve, soonAt + 1_200 - Date.now()));
+	seldom.stop();
+	assert(comeSoon() === 1, `a reminder due between two looks comes at its time, got ${comeSoon()}`);
+	assert(looked === 2, `one look when asked and one at that time, got ${looked}`);
+
 	const warnings: unknown[] = [];
 	const envDefaults = resolvePersistentRoomSchedulePreflightLoopOptionsFromEnv({});
 	assert(envDefaults.enabled === true && envDefaults.intervalMs === 60_000 && envDefaults.runOnStart === false && envDefaults.limitPerRoom === 25, "env resolver should return documented defaults");
@@ -323,7 +353,7 @@ try {
 	const startupStoreBefore = readIfExists(persistentRoomScheduleStorePath(startupRoom));
 	const runCountBeforeStartupServer = countBackgroundRunFiles(tempHome);
 
-	server = startSmokeServer({
+	const startServer = (runs: boolean) => startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,
@@ -336,8 +366,11 @@ try {
 			EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_INTERVAL_MS: "1000",
 			EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_RUN_ON_START: "1",
 			EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_LIMIT_PER_ROOM: "25",
+			EXXPERTS_SCHEDULER_EXECUTION_LOOP_ENABLED: runs ? "1" : "0",
 		},
 	});
+	// What is found runs at once, so the loop that runs it is off while the finding itself is looked at.
+	server = startServer(false);
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 15_000);
@@ -347,8 +380,23 @@ try {
 	assert(startupRun?.status === "queued", "startup loop-created run should be queued for an idle room");
 	assert(!JSON.stringify(startupRun).includes(promptText), "startup history projection must not leak prompt text");
 	assert(countBackgroundRunFiles(tempHome) === runCountBeforeStartupServer + 1, "startup loop should create exactly one new preflight record for the new due room");
-	assert(readIfExists(persistentRoomScheduleStorePath(startupRoom)) === startupStoreBefore, "startup loop must not mutate schedule store fields");
+	assert(readScheduleStore(startupRoom) === startupStoreBefore, "startup loop must not mutate schedule store fields");
 	assertNoUnexpectedRuntimeSideEffects(tempHome, tempAgentsRoot, tempAgentRuntimeRoot, createdRoomIds, threadSnapshots, "startup loop");
+
+	// Started again with both: a task that came due meanwhile runs right away, not at the loop's next turn in 15 seconds.
+	await stopSmokeServer(server);
+	const lateRoom = createRoom("Preflight Loop Late Room");
+	addSchedule(lateRoom, "came due while closed");
+	rememberRoomState(lateRoom);
+	const startedAt = Date.now();
+	server = startServer(true);
+	await waitForServer(server, baseUrl, 15_000);
+	let late = await waitForHistoryRun(baseUrl, lateRoom);
+	while (late?.status === "queued" && Date.now() - startedAt < 10_000) {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		late = await waitForHistoryRun(baseUrl, lateRoom);
+	}
+	assert(late && late.status !== "queued", `a task that came due while the server was closed starts at once, got ${late?.status}`);
 
 	console.log("persistent-room schedule preflight loop smoke passed");
 } catch (error) {

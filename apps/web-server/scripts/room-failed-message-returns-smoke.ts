@@ -28,7 +28,7 @@ import { linesSince, markLines } from "./smoke-failure-lines.js";
 import fs from "node:fs";
 import path from "node:path";
 import { authedFetch } from "./smoke-server-process.js";
-import { MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
+import { MESSAGE_NOT_SENT } from "../../web-ui/src/turn-failure-line.js";
 import { HELD_FULL_WORDS, MAX_HELD_MESSAGES } from "../src/held-message-limits.js";
 import { answerNow, assert, closeFailureRoom, MODEL_NAME, ON_KEY, openFailureRoom, requestUserTexts, SECOND, waitUntil } from "./room-failed-message-returns-setup.js";
 
@@ -39,7 +39,7 @@ try {
 	await isReturned("An odd request, please.", "a failed message");
 	await settled();
 	await send("And now a fine question.");
-	await page.getByText("Answer from claude-haiku-5-5.").first().waitFor({ timeout: 20000 });
+	await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").first().waitFor({ timeout: 20000 });
 	await settled();
 	const fineRequest = requestUserTexts.at(-1) ?? [];
 	assert(fineRequest.some((text) => text.includes("And now a fine question.")) && !fineRequest.some((text) => text.includes("odd request")), `the next request no longer carries the failed message, got ${JSON.stringify(fineRequest)}`);
@@ -68,7 +68,7 @@ try {
 	const enter = async (name: string) => {
 		const readies = continueAnswer.readies;
 		await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
-		await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn), .stop-btn').first().waitFor({ timeout: 15000 });
 		await waitUntil(() => continueAnswer.readies > readies, `${name}: the room's connection is ready`);
 	};
 	const home = async () => {
@@ -110,23 +110,24 @@ try {
 	await switchTo(ON_KEY, "Claude Haiku 5.5");
 	console.log("  ok  a message not sent shows once on every open with one line, never one more per open, after a model switch too");
 
-	// Removed, it does not come back on the next open, and the line that said it is below goes with it.
+	// Removed, it does not come back on the next open, and the line under it that says why goes with it. Only the newest
+	// message not sent has such a line: the older one says "Not sent" alone.
 	const failureLinesShown = () => page.locator(".failure-line").count();
 	const withBoth = await failureLinesShown();
 	await removeNotSent("An odd request again.");
 	await waitUntil(async () => (await notSent("An odd request again.")) === 0, "Remove takes the message away");
-	await waitUntil(async () => (await failureLinesShown()) === withBoth - 1, `Remove takes its line, which said it is below, got ${await failureLinesShown()} of ${withBoth}`);
+	await waitUntil(async () => (await failureLinesShown()) === withBoth - 1, `Remove takes the line under it, got ${await failureLinesShown()} of ${withBoth}`);
 	await page.waitForTimeout(500);
 	await open();
 	// The same ready lists the other one not sent: once it shows, the reload's held list is drawn.
 	await waitUntil(async () => (await notSent("An odd request, please.")) === 1, "after the reload the other message not sent shows once");
 	assert((await composer.inputValue()) === "" && (await bubbles("An odd request again.")) === 0 && (await notSent("An odd request again.")) === 0, `a message removed stays gone after a reload, got box ${JSON.stringify(await composer.inputValue())}, ${await notSent("An odd request again.")} not sent`);
-	assert((await failureLinesShown()) === withBoth - 1, `after a reload the removed message's line stays gone and the other's shows, got ${await failureLinesShown()} of ${withBoth}`);
+	assert((await failureLinesShown()) === withBoth - 1, `after a reload the removed message's line stays gone and no other changes, got ${await failureLinesShown()} of ${withBoth}`);
 	await removeNotSent("An odd request, please.");
-	await waitUntil(async () => (await failureLinesShown()) === withBoth - 2 && (await errorTexts()).every((text) => !text.includes(MESSAGE_NOT_SENT_BELOW)), `with no message not sent, no line says one is below, got ${JSON.stringify(await errorTexts())}`);
+	await waitUntil(async () => (await failureLinesShown()) === withBoth - 1 && (await errorTexts()).every((text) => !text.includes(MESSAGE_NOT_SENT)), `with no message not sent, no line says one wasn't, got ${JSON.stringify(await errorTexts())}`);
 	await open();
 	await page.getByText("And now a fine question.").first().waitFor({ timeout: 15000 });
-	assert((await failureLinesShown()) === withBoth - 2, `after a reload no line says a removed message is below, got ${JSON.stringify(await errorTexts())}`);
+	assert((await failureLinesShown()) === withBoth - 1, `after a reload no line says a removed message wasn't sent, got ${JSON.stringify(await errorTexts())}`);
 	console.log("  ok  a message not sent, removed, does not come back on the next open, and its line goes with it, after a reload too");
 
 	// While the runtime retries, the box shows Stop; Stop ends the retry, and the message is not sent.
@@ -134,7 +135,7 @@ try {
 	await open();
 	await send("Always busy, sorry.");
 	await page.getByText(`${MODEL_NAME} is busy. Trying again…`).waitFor({ timeout: 15000 });
-	assert((await page.locator(".stop-btn").count()) === 1 && (await page.locator('button.send-btn[aria-label="Send"]').count()) === 0, "while the runtime retries, the box shows Stop, not Send");
+	assert((await page.locator(".stop-btn").count()) === 1 && (await page.locator(':is(button[title="Send"], .voice-talk-btn)').count()) === 0, "while the runtime retries, the box shows Stop, not Send");
 	// A refusal for a message sent in the moment before this window saw the retry: it names no message of this page's, so
 	// nothing moves into the box, and Stop stays while the retry runs.
 	sendToPage(JSON.stringify({ type: "error", code: "turn_running", message: "persistent-agent activeThread is still running" }));
@@ -243,9 +244,9 @@ try {
 	await composer.fill("A draft written meanwhile.");
 	answerNow.add("Cut off midway, please.");
 	const cutRequestsBefore = requestUserTexts.length;
-	const answersBeforeCut = await page.getByText("Answer from claude-haiku-5-5.").count();
+	const answersBeforeCut = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 	await page.locator(".failure-line:not(.is-folded)").getByRole("button", { name: "Try again" }).click();
-	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeCut, "the answer after Try again lands");
+	await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answersBeforeCut, "the answer after Try again lands");
 	await settled();
 	const cutAsked = requestUserTexts.slice(cutRequestsBefore);
 	assert(cutAsked.length === 1 && cutAsked[0]!.filter((text) => text.includes("Cut off midway, please.")).length === 1, `Try again asks once, with the message once, got ${JSON.stringify(cutAsked)}`);
@@ -279,7 +280,7 @@ try {
 	assert(heldTurn, "the held turn has an id while it runs");
 	await stepOut();
 	await settled();
-	const readyBadge = page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).locator(".door-handle.is-answer-ready");
+	const readyBadge = page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).locator(".room-row-line > .is-news");
 	await waitUntil(() => homeSawTurnEnd, "Home's look at the room after the turn ended", 15000);
 	page.off("response", homeReads);
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -329,9 +330,9 @@ try {
 
 	// One line per message: a not-sent message sent again takes its line with it, and a try that fails draws its own.
 	const marker = "Words before the one-line rows, please.";
-	const answersAtMarker = await page.getByText("Answer from claude-haiku-5-5.").count();
+	const answersAtMarker = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 	await send(marker);
-	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersAtMarker, "the marker is answered", 20000);
+	await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answersAtMarker, "the marker is answered", 20000);
 	await settled();
 	const storedAfterMarker = async () => {
 		const threadId = String((await status())?.activeThread?.threadId ?? "");
@@ -363,7 +364,7 @@ try {
 	console.log("  ok  (a) a not-sent message whose Try again fails again: one line and the message once, not sent, live and after a reload");
 	await removeNotSent(twice);
 	await waitUntil(async () => (await notSent(twice)) === 0, "(a) Remove takes the message away");
-	// (b) Try again works: no line above its answer, no "it's below", live and after a reload; none saved.
+	// (b) Try again works: no line above its answer, no "wasn't sent", live and after a reload; none saved.
 	const works = "An odd request that works the second time.";
 	const shownBefore = await linesShown();
 	const storedBefore = (await storedLines()).length;
@@ -372,12 +373,14 @@ try {
 	await isReturned(works, "(b) the failure");
 	await settled();
 	await waitUntil(async () => (await linesSince(page)).length === 1, `(b) [control] the failure shows its line, got ${JSON.stringify(await linesSince(page))}`, 15000);
-	assert((await errorTexts()).some((text) => text.includes(MESSAGE_NOT_SENT_BELOW)), `(b) [control] the failure line says the message is below, got ${JSON.stringify(await errorTexts())}`);
+	assert((await errorTexts()).some((text) => text.includes(MESSAGE_NOT_SENT)), `(b) [control] the failure line says the message wasn't sent, got ${JSON.stringify(await errorTexts())}`);
+	const [messageBox, lineBox] = [await page.locator("[data-queued-id][data-not-sent]").filter({ hasText: works }).boundingBox(), await page.locator(".failure-line:not(.is-folded)").last().boundingBox()];
+	assert(messageBox && lineBox && lineBox.y >= messageBox.y + messageBox.height && lineBox.y - messageBox.y - messageBox.height < 40, `(b) why it wasn't sent stands right under the message, got ${JSON.stringify({ messageBox, lineBox })}`);
 	await waitUntil(async () => (await storedLines()).length === storedBefore + 1, "(b) [control] the failure's line is saved", 15000);
 	answerNow.add(works);
-	const answersBefore = await page.getByText("Answer from claude-haiku-5-5.").count();
+	const answersBefore = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 	await tryAgainOn(works);
-	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBefore, "(b) the second try is answered", 20000);
+	await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answersBefore, "(b) the second try is answered", 20000);
 	await settled();
 	await waitUntil(async () => (await linesShown()) === shownBefore, `(b) after the answer no line for the message shows, got ${await linesShown() - shownBefore}`, 15000);
 	assert((await notSent(works)) === 0 && (await bubbles(works)) === 1, `(b) the message is in the conversation once and not sent nowhere, got ${await bubbles(works)} and ${await notSent(works)}`);
@@ -385,7 +388,7 @@ try {
 	await open();
 	await page.getByText(works).first().waitFor({ timeout: 15000 });
 	assert((await linesShown()) === shownBefore && (await notSent(works)) === 0, `(b) after a reload no line for the message and nothing not sent, got ${await linesShown() - shownBefore} lines and ${await notSent(works)} not sent`);
-	console.log("  ok  (b) a not-sent message whose Try again works: no line above its answer and no \"it's below\", live and after a reload, none saved");
+	console.log("  ok  (b) a not-sent message whose Try again works: no line above its answer and no \"wasn't sent\", live and after a reload, none saved");
 
 	// Stop in the middle of an answer says so.
 	const partialsBeforeSlow = await partials();

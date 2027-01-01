@@ -2,13 +2,17 @@ import fs from "node:fs";
 import { createPersistentAgentInstance, isPersistentAgentArchived } from "./persistent-agent-store.js";
 import { listPersistentAgentIds } from "./persistent-agent-status.js";
 import { scanPersistentRoomScheduleDueRuns } from "./persistent-room-schedule-due-scan.js";
+import { runTasksAfterLimits } from "./tasks-after-limit.js";
 import type {
 	PersistentRoomScheduleDueScanResult,
 	PersistentRoomScheduleDueScanSummary,
 } from "./persistent-room-schedule-due-scan.js";
+import { runWaitingTasksNow, wakesSoon } from "./schedule-soon.js";
 
 const DEFAULT_PREFLIGHT_LOOP_ENABLED = true;
 const DEFAULT_PREFLIGHT_LOOP_INTERVAL_MS = 60_000;
+/** A timer can end a little before the clock's minute: a look then would find nothing due, and the next is a minute away. */
+const PAST_THE_MINUTE_MS = 250;
 const MIN_PREFLIGHT_LOOP_INTERVAL_MS = 1_000;
 const MAX_PREFLIGHT_LOOP_INTERVAL_MS = 86_400_000;
 const DEFAULT_PREFLIGHT_LOOP_RUN_ON_START = false;
@@ -283,6 +287,13 @@ export async function runPersistentRoomSchedulePreflightScanOnce(
 		}
 	}
 
+	// After what is due: a task whose own time has come meanwhile runs for that, not twice.
+	try {
+		if (!options.shouldStop?.()) runTasksAfterLimits(now);
+	} catch (error) {
+		warn(resolved.logger, "Tasks that waited for a plan's limit could not be run again", { error: safeErrorMessage(error) });
+	}
+
 	const finishedAt = new Date().toISOString();
 	return {
 		startedAt,
@@ -303,6 +314,19 @@ export function startPersistentRoomSchedulePreflightLoop(
 	let stopped = !resolved.enabled;
 	let running = false;
 	let timer: ReturnType<typeof setTimeout> | null = null;
+	// Asked for while a look was under way: the next one follows at once (schedule-soon.ts).
+	let again = false;
+	let letGo = (): void => {};
+
+	// On the clock's own minute, not a minute after the last look: what is set for 17:00 comes at 17:00. Each look counts
+	// anew, so a clock that was changed puts one off by no more than the interval.
+	const untilNext = (): number => resolved.intervalMs - ((Date.now() - PAST_THE_MINUTE_MS) % resolved.intervalMs);
+
+	// "In 2 minutes", said at 17:59:07, is due at 18:01:07: the next look comes then, not at 18:02.
+	const untilDue = ({ startedAt, durationMs, rooms }: PersistentRoomSchedulePreflightLoopScanResult): number => {
+		const comes = rooms.flatMap(({ result }) => result?.items ?? []).flatMap(({ action, dueAt }) => (action === "not_due" && dueAt ? [Date.parse(dueAt)] : []));
+		return comes.reduce((soonest, at) => Math.min(soonest, Math.max(0, at - Date.parse(startedAt) - durationMs) + PAST_THE_MINUTE_MS), Number.POSITIVE_INFINITY);
+	};
 
 	const clearTimer = (): void => {
 		if (timer) {
@@ -333,6 +357,7 @@ export function startPersistentRoomSchedulePreflightLoop(
 				shouldStop: () => resolved.enabled && stopped,
 			});
 			logScanResult(resolved.logger, result);
+			if (result.totals.created > 0) runWaitingTasksNow();
 			return result;
 		} finally {
 			running = false;
@@ -341,12 +366,15 @@ export function startPersistentRoomSchedulePreflightLoop(
 
 	const runTick = async (): Promise<void> => {
 		if (stopped) return;
+		let due = Number.POSITIVE_INFINITY;
 		try {
-			await runWithGuard();
+			due = untilDue(await runWithGuard());
 		} catch (error) {
 			resolved.logger?.error?.({ error: safeErrorMessage(error) }, "Persistent room schedule preflight loop tick failed");
 		} finally {
-			if (!stopped) scheduleNext(resolved.intervalMs);
+			const next = again ? 0 : Math.min(untilNext(), due);
+			again = false;
+			if (!stopped) scheduleNext(next);
 		}
 	};
 
@@ -360,13 +388,18 @@ export function startPersistentRoomSchedulePreflightLoop(
 			},
 			"Persistent room schedule preflight loop started",
 		);
-		scheduleNext(resolved.runOnStart ? 0 : resolved.intervalMs);
+		letGo = wakesSoon("due", () => {
+			if (running) again = true;
+			else scheduleNext(0);
+		});
+		scheduleNext(resolved.runOnStart ? 0 : untilNext());
 	}
 
 	return {
 		stop(): void {
 			if (stopped) return;
 			stopped = true;
+			letGo();
 			clearTimer();
 			resolved.logger?.info?.({ intervalMs: resolved.intervalMs }, "Persistent room schedule preflight loop stopped");
 		},

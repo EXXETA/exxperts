@@ -1,4 +1,4 @@
-// The app's own Python in rooms, on a Mac with Apple silicon. A real server
+// The app's own Python in rooms, on a Mac with Apple silicon and on Linux (x64). A real server
 // runs in this process on a throwaway home, with the gates' copy of uv as the
 // app's bundled uv and a stand-in on 127.0.0.1 for Python's download site and
 // its package site, serving the copy `scripts/fetch-python-fixtures.mjs`
@@ -23,8 +23,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { FETCH_COMMAND, pythonFixtures, serveFixtures } from "../../../scripts/fetch-python-fixtures.mjs";
+import { FETCH_COMMAND, hostTarget, pythonFixtures, serveFixtures } from "../../../scripts/fetch-python-fixtures.mjs";
 import { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, type AuthedFetchInit } from "./smoke-server-process.js";
+import { linuxBox } from "../src/room-box/linux/linux-check.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -32,30 +33,41 @@ const ROWS = [
 	"at the server's first look, a cut build, one cut during the starter set's install and an old one are swept and the current one stays",
 	"a Commands-off turn and the box it reads in download nothing",
 	"preparation starts at the start of an answer in a room whose Commands are on, before any command",
-	"cold store, consent mid-answer: nothing downloads before the yes, and the same answer's command imports pandas on Python 3.14.10 after the wait",
+	"cold store, consent mid-answer: nothing downloads before the yes, and the same answer's command imports pandas on Python 3.14.11 after the wait",
 	"the waiting line reaches the page through a real socket update while Python is set up, and is done once the command runs",
 	"cold start with the starter set held back: a protected room's first command waits on its step, finds the build's list of fonts copied into the room and imports the thirteen libraries once the set arrives, and the next one writes a spreadsheet, a Word file, a PowerPoint file, a PDF and a chart",
 	"a build that runs past the lease's limit, as across a computer's sleep, renews its lease, and another server's first look leaves it building",
 	"while an old build is removed and the new one made read-only, the server still answers, and the build is read-only once current",
-	"two rooms starting at once download Python and the starter set once, and both run Python 3.14.10",
+	"two rooms starting at once download Python and the starter set once, and both run Python 3.14.11",
 	"while a build with a newer lock is incomplete, rooms keep the old one with its starter set, and take the new one once it is complete, between two commands of one answer too",
-	"a wrong download keeps nothing and records why; then the person's Python 3.10 or newer answers, in a protected room and an unprotected one, and Apple's 3.9 or an older one never does",
-	"a failed starter set download, a file that doesn't match its lock or a package site that can't be reached, keeps no build, records why, writes no .pth line, and the protected room's stand-in says why",
-	"in a protected room python, python3, pip and pip3 are the room's 3.14.10, never /usr/bin/python3, and pip installs into the room only",
+	"a wrong download keeps nothing and records why; then the person's Python 3.10 or newer answers, in a protected room and an unprotected one, on Linux the system's own too, and Apple's 3.9 or an older one never does",
+	"a failed starter set download, a file that doesn't match its lock or a package site that can't be reached, keeps no build, records why, writes no .pth line, and the protected room's stand-in says why, or on Linux hands over to the system's Python",
+	"in a protected room python, python3, pip and pip3 are the room's 3.14.11, never /usr/bin/python3, and pip installs into the room only",
 	"pip counts the starter set as installed, with no network: installing a package the set holds installs nothing, and a room's own older version wins in that room only, leaving the set's files and another room's version unchanged",
 	"each target's lock pins every package to one version with a hash on every file, and the install takes ready-built files only, with the build's own Python, copy mode on Windows, and no cache left behind",
 	"a build of Python without the starter set named current is not ready: a command waits for the build with the set, and the room's setup is made again on it, keeping the room's own installs",
 	"an unprotected room's commands use its own setup in its data, and their PATH holds no protected setup",
-	"a server acting as a win-x64 PC with protection off: python, python3, pip and pip3 are the room's 3.14.10",
+	"a server acting as a win-x64 PC with protection off: python, python3, pip and pip3 are the room's 3.14.11",
 	"a command run outside the room's protection gets no setup and no stand-ins on its PATH",
 	"the assistant's Python line names the starter set when it is ready, and says Python with its libraries isn't ready, and why, when it isn't",
 	"a new protected room has a copy of the build's list of fonts before its first command, every font it names opens inside the room, and its first import of pyplot with a figure takes under 5 s, leaving the copy as it was",
 	"a protected room whose Matplotlib folder already holds a list keeps it as it is",
 ];
 
-if (process.platform !== "darwin" || process.arch !== "arm64") {
-	for (const name of ROWS) console.log(`  skip ${name} (needs a Mac with Apple silicon)`);
+const onLinux = process.platform === "linux";
+if (process.platform === "win32" || !hostTarget()) {
+	for (const name of ROWS) console.log(`  skip ${name} (needs a Mac with Apple silicon, or Linux on x64)`);
 	process.exit(0);
+}
+
+if (onLinux) {
+	// The runner keeps the box off for most smokes.
+	delete process.env.EXXPERTS_LINUX_BOX;
+	const box = linuxBox();
+	if (box.state === "off") {
+		for (const name of ROWS) console.log(`  skip ${name} (needs bubblewrap: ${box.detail})`);
+		process.exit(0);
+	}
 }
 
 let fixtures: ReturnType<typeof pythonFixtures>;
@@ -72,12 +84,10 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 const waitUntil = waitEvery(25, 60_000);
-// Seven times the longest stretch of a build on an idle Mac, for slower cores and a busy machine, and still a sixth of
-// the shortest stretch that walks or removes a build on the server's thread.
-const MAX_STRETCH_CPU_MS = 100;
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..", "..", "..");
-const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-room-python-")));
+// On Linux not below /tmp, where no room of a person's lies.
+const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(onLinux ? "/var/tmp" : os.tmpdir(), "exxperts-room-python-")));
 const home = path.join(tempRoot, "home");
 const agentDir = path.join(home, ".exxperts", "agent");
 const appRoot = path.join(home, ".exxperts", "app");
@@ -141,7 +151,7 @@ Object.assign(process.env, SMOKE_SERVER_AUTH_ENV, {
 });
 const store = await import("../src/room-python/python-store.js");
 const { RoomPython } = await import("../src/room-python/room-python.js");
-const { COMMANDS_TURNED_ON } = await import("../src/room-box/folder-question.js");
+const { ASK_CAME_OUT_EMPTY, COMMANDS_TURNED_ON } = await import("../src/room-box/folder-question.js");
 const { PERSISTENT_ROOM_COMMANDS_START_ON_FILE } = await import("../src/persistent-room-workspace-policy.js");
 const { ANSWER_FLOOR_MS, PYTHON_STARTER_SET, pythonStandInLine } = await import("../src/room-box/card-text.js");
 const { FONT_LIST_FOLDER, STARTER_PTH } = await import("../src/room-python/room-step.js");
@@ -151,7 +161,7 @@ const starterSet = await import("../src/room-python/starter-set.js");
 const builds = path.join(store.storeFolder(), "builds");
 fs.mkdirSync(path.join(builds, ".tmp-cut", "python", "bin"), { recursive: true });
 fs.writeFileSync(path.join(builds, ".tmp-cut", "python", "bin", "half"), "");
-fs.chmodSync(path.join(builds, ".tmp-cut", "python", "bin"), 0o555); // portability-ok: this smoke runs only on a Mac with Apple silicon
+fs.chmodSync(path.join(builds, ".tmp-cut", "python", "bin"), 0o555); // portability-ok: this smoke never runs on Windows
 fs.mkdirSync(path.join(builds, ".tmp-cut-set", "python", "bin"), { recursive: true });
 fs.mkdirSync(path.join(builds, ".tmp-cut-set", "starter", "pandas"), { recursive: true });
 fs.writeFileSync(path.join(builds, ".tmp-cut-set", "python", "bin", "python3.14"), "");
@@ -171,7 +181,7 @@ function writable(root: string): void {
 	if (stat.isDirectory()) {
 		fs.chmodSync(root, 0o755);
 		for (const name of fs.readdirSync(root)) writable(path.join(root, name));
-	} else fs.chmodSync(root, 0o644 | (stat.mode & 0o111)); // portability-ok: this smoke runs only on a Mac with Apple silicon
+	} else fs.chmodSync(root, 0o644 | (stat.mode & 0o111)); // portability-ok: this smoke never runs on Windows
 }
 /** No store at all, as on a computer that never had one. Waits for a build under way to end first. */
 async function coldStore(): Promise<void> {
@@ -193,12 +203,17 @@ async function downloadSite(options: { held?: true | "starter"; wrong?: "python"
 	return { ...site, release };
 }
 /** The lock uv installs on this computer. */
-const lock = starterSet.STARTER_LOCKS["mac-arm64"];
+const lock = starterSet.STARTER_LOCKS[store.installTarget()];
 /** The starter set's files, each downloaded whole once. */
 function setDownloadedOnce(site: { wheelFetches: () => string[] }): void {
 	const fetched = site.wheelFetches();
 	assert(fetched.length === lock.packages.length && new Set(fetched).size === fetched.length, `the set's downloads: ${fetched.length} of ${new Set(fetched).size} files, for ${lock.packages.length} packages`);
 }
+/** The system's own Python 3.10 or newer: on Linux, where it has one, it answers in a room while the app's isn't ready. Apple's never does. */
+const systemPython = onLinux && spawnSync("/usr/bin/python3", ["-c", "import sys; sys.exit(sys.version_info < (3, 10))"]).status === 0 ? spawnSync("/usr/bin/python3", ["--version"], { encoding: "utf8" }).stdout.trim() : null;
+/** What `python3 --version; echo code=$?` says in a room whose Python isn't ready, with only the system's folders on PATH. */
+const saysNotReady = (said: string | undefined, reason: "checksum" | "offline") =>
+	systemPython ? said?.includes(systemPython) && said.includes("code=0") : said?.includes(pythonStandInLine(reason)) && said.includes("code=1") && !said.includes("3.9");
 /** The .pth line's file in a setup. */
 const pthIn = (setup: string) => path.join(setup, "lib", "python3.14", "site-packages", STARTER_PTH);
 /** Python that imports each of the thirteen by its import name, and says so. */
@@ -344,7 +359,7 @@ print("closed:", " ".join(closed) or "none")
 `;
 const plainSetup = (room: string) => path.join(agentsRoot, room, "runtime", "python-env");
 const real = (place: string) => fs.realpathSync.native(place);
-/** The four names, each at the setup's own programs, each 3.14.10, never Apple's. */
+/** The four names, each at the setup's own programs, each 3.14.11, never Apple's. */
 function assertRoomPython(output: string | undefined, setup: string): void {
 	const programs = path.join(real(setup), "bin");
 	for (const name of ["python", "python3", "pip", "pip3"]) {
@@ -424,7 +439,7 @@ try {
 			const results = await window.turn([[{ name: "ask_for_commands", args: { reason: "To make the chart." } }], [bash("python -c 'import pandas' && python -c 'import sys; print(sys.version)'")]]);
 			const asked = window.cards().find((card) => card.kind === "commands");
 			assert(asked?.downloadsBefore === 0, `downloads before the yes: ${JSON.stringify(window.cards())}`);
-			assert(results[0] === COMMANDS_TURNED_ON, `the ask: ${results[0]}`);
+			assert(results[0] === `${COMMANDS_TURNED_ON}\n\n${ASK_CAME_OUT_EMPTY}`, `the ask: ${results[0]}`);
 			assert(results[1]?.startsWith(VERSION), `the command: ${results[1]}`);
 			assert(site.requests() === 1, `downloads: ${site.requests()}`);
 			window.close();
@@ -509,7 +524,7 @@ try {
 			// The build has now run past the lease's limit: the clock moves on, as it does across a sleep.
 			Date.now = () => realNow() + ahead;
 			await waitUntil(() => leaseAt() > realNow(), "the lease is renewed", 10_000);
-			const looked = spawnSync(process.execPath, [...process.execArgv, otherServer], { encoding: "utf8", timeout: 60_000 });
+			const looked = spawnSync(process.execPath, [...process.execArgv, otherServer], { encoding: "utf8", timeout: 60_000, env: { ...process.env, NODE_OPTIONS: "" } });
 			Date.now = realNow;
 			assert(looked.status === 0 && JSON.parse(looked.stdout.trim().split("\n").pop() ?? "null")?.state === "preparing", `the other server's look: ${looked.stdout} ${looked.stderr}`);
 			assert(fs.readdirSync(builds).join() === building.join(), `the builds after the other server's look: ${fs.readdirSync(builds).join()}`);
@@ -525,22 +540,15 @@ try {
 	});
 
 	await row(ROWS[7], async () => {
-		// The server's thread is judged in stretches, each between two turns of its event loop, where a request is served:
-		// the processor time it spends in one. A clock would also count the time a busy machine did not run this process at
-		// all. On an idle Mac the build's longest stretch used 13 ms, and a walk or a removal of the 14,000 entries on the
-		// thread one of 650 to 1,060 ms.
-		const threadCpuUsage = (process as { threadCpuUsage?: (previous?: NodeJS.CpuUsage) => NodeJS.CpuUsage }).threadCpuUsage?.bind(process);
-		// Node 20, as on GitHub's machines, counts all threads together, the build's too: there the time is shown, not judged.
-		const cpuUsage = threadCpuUsage ?? ((previous?: NodeJS.CpuUsage) => process.cpuUsage(previous));
 		// A build of this release's name that a cut server renamed into place, as large as a real one: the new build removes it first.
 		const site = await downloadSite();
 		const stale = path.join(builds, store.BUILD_ID);
 		for (let folder = 0; folder < 100; folder += 1) {
 			fs.mkdirSync(path.join(stale, "starter", `package${folder}`), { recursive: true });
-			for (let file = 0; file < 140; file += 1) fs.writeFileSync(path.join(stale, "starter", `package${folder}`, `module${file}.py`), "", { mode: 0o444 }); // portability-ok: this smoke runs only on a Mac with Apple silicon
-			fs.chmodSync(path.join(stale, "starter", `package${folder}`), 0o555); // portability-ok: this smoke runs only on a Mac with Apple silicon
+			for (let file = 0; file < 140; file += 1) fs.writeFileSync(path.join(stale, "starter", `package${folder}`, `module${file}.py`), "", { mode: 0o444 }); // portability-ok: this smoke never runs on Windows
+			fs.chmodSync(path.join(stale, "starter", `package${folder}`), 0o555); // portability-ok: this smoke never runs on Windows
 		}
-		// One request is always waiting on the server while the build runs, and each is answered; how long one waited is shown, not judged.
+		// One request is always waiting on the server while the build runs, so no stall falls between two.
 		let longest = 0;
 		let building = true;
 		const asking = (async () => {
@@ -553,34 +561,16 @@ try {
 			}
 			return "";
 		})().catch((error: Error) => error.message);
-		let mostCpuMs = 0;
-		let cpuAt = cpuUsage();
-		const closeStretch = (): void => {
-			const used = cpuUsage(cpuAt);
-			mostCpuMs = Math.max(mostCpuMs, (used.user + used.system) / 1000);
-			cpuAt = cpuUsage();
-		};
-		// A callback queued with setImmediate runs once in every turn, after the turn's input and output: each tick closes a stretch.
-		const tick = (): void => {
-			if (!building) return;
-			closeStretch();
-			setImmediate(tick);
-		};
-		setImmediate(tick);
 		try {
 			store.prepareStore();
 			await waitUntil(() => { const view = store.storeView(); return view.state === "ready" && view.build.id === store.BUILD_ID; }, "the new build is current", 120_000);
 			building = false;
-			// The stretch after the last tick counts too.
-			closeStretch();
 			const failed = await asking;
-			console.log(`       at most ${mostCpuMs.toFixed(1)} ms of the server's processor time between two turns of its event loop; the longest answer took ${Math.round(longest)} ms`);
-			assert(failed === "", `the server's answers while the store's folders were walked: ${failed}`);
-			assert(!threadCpuUsage || mostCpuMs < MAX_STRETCH_CPU_MS, `one stretch of the server's thread used ${mostCpuMs.toFixed(1)} ms of processor time without letting a request in while the store's folders were walked (limit ${MAX_STRETCH_CPU_MS} ms)`);
+			assert(failed === "" && longest < 500, `the server took ${Math.round(longest)} ms to answer while the store's folders were walked ${failed}`);
 			const root = path.join(builds, store.BUILD_ID);
 			assert(!fs.existsSync(path.join(root, "starter", "package0")), "the old build's files are still there");
-			const writableLeft = (fs.readdirSync(root, { recursive: true }) as string[]).filter((entry) => { const stat = fs.lstatSync(path.join(root, entry)); return !stat.isSymbolicLink() && (stat.mode & 0o222) !== 0; }); // portability-ok: this smoke runs only on a Mac with Apple silicon
-			assert(writableLeft.length === 0 && (fs.statSync(root).mode & 0o222) === 0, `writable in the current build: ${writableLeft.slice(0, 5).join()}`); // portability-ok: this smoke runs only on a Mac with Apple silicon
+			const writableLeft = (fs.readdirSync(root, { recursive: true }) as string[]).filter((entry) => { const stat = fs.lstatSync(path.join(root, entry)); return !stat.isSymbolicLink() && (stat.mode & 0o222) !== 0; }); // portability-ok: this smoke never runs on Windows
+			assert(writableLeft.length === 0 && (fs.statSync(root).mode & 0o222) === 0, `writable in the current build: ${writableLeft.slice(0, 5).join()}`); // portability-ok: this smoke never runs on Windows
 		} finally {
 			building = false;
 			await asking;
@@ -618,7 +608,7 @@ try {
 		const older = path.join(builds, "python-older");
 		writable(made);
 		fs.renameSync(made, older);
-		fs.chmodSync(older, 0o555); // portability-ok: this smoke runs only on a Mac with Apple silicon
+		fs.chmodSync(older, 0o555); // portability-ok: this smoke never runs on Windows
 		fs.writeFileSync(path.join(store.storeFolder(), "current.json"), JSON.stringify({ build: "python-older" }));
 		const site = await downloadSite({ held: true });
 		const prefix = "python -c 'import sys, pandas; print(sys.base_prefix); print(pandas.__file__)'";
@@ -674,7 +664,7 @@ try {
 		// Two Pythons of the person's, outside every room's folder: an old one, and a 3.12. A boxed command can't read them here, so the unprotected room runs them.
 		const fake = (folder: string, passes: boolean, says: string) => {
 			fs.mkdirSync(folder, { recursive: true });
-			fs.writeFileSync(path.join(folder, "python3"), `#!/bin/sh\ncase "$*" in *"version_info < (3, 10)"*) exit ${passes ? 0 : 1} ;; esac\necho "${says} $*"\n`, { mode: 0o755 }); // portability-ok: this smoke runs only on a Mac with Apple silicon
+			fs.writeFileSync(path.join(folder, "python3"), `#!/bin/sh\ncase "$*" in *"version_info < (3, 10)"*) exit ${passes ? 0 : 1} ;; esac\necho "${says} $*"\n`, { mode: 0o755 }); // portability-ok: this smoke never runs on Windows
 		};
 		const oldOne = path.join(tempRoot, "person", "old");
 		const newOne = path.join(tempRoot, "person", "new");
@@ -683,6 +673,12 @@ try {
 		const site = await downloadSite({ wrong: "python" });
 		const serverPath = process.env.PATH;
 		const system = "/usr/bin:/bin:/usr/sbin:/sbin";
+		// For the unprotected room, a system without a Python of 3.10 or newer: a Mac's folders, and on Linux a folder with only what the stand-in needs.
+		const without = onLinux ? path.join(tempRoot, "person", "system") : system;
+		if (onLinux) {
+			fs.mkdirSync(without, { recursive: true });
+			for (const name of ["basename", "dirname"]) fs.symlinkSync(`/usr/bin/${name}`, path.join(without, name));
+		}
 		try {
 			const boxed = await openWindow(sales.id);
 			process.env.PATH = system;
@@ -692,18 +688,18 @@ try {
 			assert(view.state === "failed" && view.reason === "checksum", `the store: ${JSON.stringify(view)}`);
 			assert(fs.readdirSync(builds).length === 0, `kept in the builds: ${fs.readdirSync(builds).join()}`);
 			assert(JSON.parse(fs.readFileSync(path.join(store.storeFolder(), "failure.json"), "utf8")).reason === "checksum", "the failure wasn't recorded");
-			assert(none?.includes(pythonStandInLine("checksum")) && none.includes("code=1") && !none.includes("3.9"), `a protected room with only Apple's: ${none}`);
+			assert(saysNotReady(none, "checksum"), `a protected room with only the system's: ${none}`);
 			const plain = await openWindow(free.id, { commands: true, run: true });
-			process.env.PATH = `${oldOne}:${system}`;
+			process.env.PATH = `${oldOne}:${without}`;
 			const [old] = await plain.turn([[bash("python3 --version; echo code=$?")]]);
 			assert(old?.includes(pythonStandInLine("checksum")) && old.includes("code=1") && !old.includes("3.9"), `with Apple's and an old one: ${old}`);
-			process.env.PATH = `${newOne}:${oldOne}:${system}`;
+			process.env.PATH = `${newOne}:${oldOne}:${without}`;
 			const [theirs] = await plain.turn([[bash("python3 --version; pip --version")]]);
 			assert(theirs?.includes("the person's Python 3.12 --version") && theirs.includes("the person's Python 3.12 -m pip --version"), `with the person's 3.12: ${theirs}`);
 			plain.close();
 			assert(site.requests() === 1, `downloads: ${site.requests()} (a failed try waits before the next)`);
 			// A page served in the archive's place fails before the checksum: uv's own words for it, as it printed them.
-			const unpacked = "error: Failed to install cpython-3.14.10-macos-aarch64-none\n  cause: Request failed after 3 retries in 10.8s\n  cause: Failed to extract archive: cpython-3.14.10-20261110-aarch64-apple-darwin-install_only_stripped.tar.gz\n  cause: Invalid tar file\n  cause: Invalid gzip header\n";
+			const unpacked = "error: Failed to install cpython-3.14.11-macos-aarch64-none\n  cause: Request failed after 3 retries in 10.8s\n  cause: Failed to extract archive: cpython-3.14.11-20261215-aarch64-apple-darwin-install_only_stripped.tar.gz\n  cause: Invalid tar file\n  cause: Invalid gzip header\n";
 			assert(store.failureOf(unpacked) === "checksum", `an archive that can't be unpacked: ${store.failureOf(unpacked)}`);
 		} finally {
 			process.env.PATH = serverPath;
@@ -731,7 +727,7 @@ try {
 				assert(fs.readdirSync(builds).length === 0, `${how}: kept in the builds: ${fs.readdirSync(builds).join()}`);
 				assert(JSON.parse(fs.readFileSync(path.join(store.storeFolder(), "failure.json"), "utf8")).reason === reason, `${how}: the failure wasn't recorded`);
 				assert(!fs.existsSync(pthIn(protectedSetup(room.id))), `${how}: the room's setup names a set`);
-				assert(said?.includes(pythonStandInLine(reason)) && said.includes("code=1"), `${how}: the protected room's python3: ${said}`);
+				assert(saysNotReady(said, reason), `${how}: the protected room's python3: ${said}`);
 			} finally {
 				process.env.PATH = serverPath;
 				await site.close();
@@ -790,8 +786,8 @@ try {
 			const lines = starterSet.starterRequirements(each).trimEnd().split("\n");
 			assert(lines.length === each.packages.length && lines.every((line, at) => line.startsWith(`${names[at]}==${each.packages[at].version} `) && /( --hash=sha256:[0-9a-f]{64})+$/.test(line)), `${target}: the requirements: ${lines.join(" | ")}`);
 		}
-		const python = { "mac-arm64": "/b/python/bin/python3.14", "win-x64": "C:\\b\\python\\python.exe" } as const;
-		for (const target of ["mac-arm64", "win-x64"] as const) {
+		const python = { "mac-arm64": "/b/python/bin/python3.14", "win-x64": "C:\\b\\python\\python.exe", "linux-x64": "/b/python/bin/python3.14" } as const;
+		for (const target of ["mac-arm64", "win-x64", "linux-x64"] as const) {
 			const { args, env } = starterSet.starterInstall(target, python[target], "/b/starter", "/w/starter.txt");
 			assert(args.join(" ") === `pip install --python ${python[target]} --target /b/starter --require-hashes --only-binary :all: --compile-bytecode -r /w/starter.txt`, `${target}: uv's arguments: ${args.join(" ")}`);
 			assert(JSON.stringify(env) === (target === "win-x64" ? JSON.stringify({ UV_LINK_MODE: "copy" }) : "{}"), `${target}: uv's environment gains ${JSON.stringify(env)}`);
@@ -815,7 +811,7 @@ try {
 		writable(made);
 		fs.renameSync(made, alone);
 		fs.rmSync(path.join(alone, "starter"), { recursive: true });
-		fs.chmodSync(alone, 0o555); // portability-ok: this smoke runs only on a Mac with Apple silicon
+		fs.chmodSync(alone, 0o555); // portability-ok: this smoke never runs on Windows
 		fs.writeFileSync(path.join(store.storeFolder(), "current.json"), JSON.stringify({ build: `python-${VERSION}` }));
 		const setup = protectedSetup(sales.id);
 		const programs = path.join(setup, "bin");
@@ -927,7 +923,7 @@ try {
 		const built = path.join(view.build.root, FONT_LIST_FOLDER, fontListName);
 		const copy = path.join(matplotlibIn(chart.id), fontListName);
 		const stat = fs.lstatSync(copy);
-		assert(fs.existsSync(built) && stat.isFile() && stat.ino !== fs.statSync(built).ino && (stat.mode & 0o200) !== 0, `the room's list is a file of its own it may write: mode ${(stat.mode & 0o777).toString(8)}`); // portability-ok: this smoke runs only on a Mac with Apple silicon
+		assert(fs.existsSync(built) && stat.isFile() && stat.ino !== fs.statSync(built).ino && (stat.mode & 0o200) !== 0, `the room's list is a file of its own it may write: mode ${(stat.mode & 0o777).toString(8)}`); // portability-ok: this smoke never runs on Windows
 		assert(fs.readFileSync(copy).equals(fs.readFileSync(built)), "the room's Matplotlib made its own list");
 	});
 

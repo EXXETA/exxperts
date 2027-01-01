@@ -16,7 +16,8 @@
 }
 .workbench.with-preview,
 .workbench.with-right-pane {
-	grid-template-columns: minmax(0, 1fr) 8px minmax(360px, var(--right-pane-width, 420px));
+	/* The width is worked out as the panel opens. When the sidebar comes back after that, the chat keeps enough to read. */
+	grid-template-columns: minmax(0, 1fr) 8px minmax(300px, min(var(--right-pane-width, 420px), 100% - 368px));
 }
 /* V5: artifact viewer maximize — collapse the chat column + resizer and give the
    pane the whole workbench. workbenchStyle is set to undefined in this state
@@ -28,6 +29,8 @@
 .workbench.artifact-pane-maximized .pane-resizer {
 	display: none;
 }
+/* It lies over the chat already, in a window zoomed in far: nothing makes it larger. */
+.workbench.panel-lies :is(.artifact-viewer-icon[aria-pressed], .browser-full) { display: none; }
 /* The handle draws no line of its own: the pane beside it draws the one divider,
    its own left border, so the line moves with it. The handle keeps its 8px to grab. */
 .pane-resizer {
@@ -63,12 +66,14 @@
 	background: transparent;
 }
 .topbar .left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* The room's door stands beside its name and leaves the line as tall as the name makes it. */
+.topbar .left > .room-mark { margin-block: -5px; }
 .topbar .title-stack { display: flex; flex-direction: column; gap: 0; }
 .topbar .title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .topbar .title-row > .spinner { flex: none; }
 .topbar .title {
 	font-weight: 700;
-	font-size: 16px;
+	font-size: var(--size-body);
 	color: var(--fg);
 	letter-spacing: -0.005em;
 	line-height: 1.05;
@@ -98,143 +103,8 @@
 	width: 16px;
 	height: 16px;
 }
-.attachments-entry svg { transform: scaleX(-1); }
 .room-menu-holder { position: relative; display: inline-flex; }
 .room-menu { position: absolute; right: 0; z-index: 30; }
-.room-menu > button { color: var(--fg); }
-.room-menu > .room-menu-danger { color: var(--error-text); }
-/* A row that waits, as Clear screen does while an answer runs. */
-.room-menu > button:disabled { opacity: 0.45; cursor: default; }
-/* The command-mode chip: only rooms with Bash on wear it. It sits in the
-   message box's rows, which give it their look (16-composer.css); here is
-   what it is wherever it sits. A keyboard focus still gets an edge. */
-.bash-mode-chip-anchor {
-	position: relative;
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	flex-shrink: 0;
-}
-.bash-mode-chip {
-	display: inline-flex;
-	align-items: center;
-	border: none;
-	background: transparent;
-	white-space: nowrap;
-	cursor: pointer;
-}
-.bash-mode-chip:focus-visible {
-	outline: none;
-	box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 35%, transparent);
-}
-/* The modes, one popover, right-aligned to the chip so it never leaves
-   the viewport; the box's rows open it upwards (16-composer.css). Each mode
-   is its name over its line, so the popover is as wide as a line reads well,
-   and never wider than the page beside it. */
-.bash-mode-menu {
-	position: absolute;
-	right: 0;
-	width: 324px;
-	max-width: calc(100vw - 32px);
-	background: var(--exx-menu-bg);
-	border: 1px solid var(--border);
-	border-radius: 14px;
-	padding: 6px;
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	box-shadow: var(--exx-menu-shadow);
-	z-index: 30;
-}
-.bash-mode-option {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-	border: none;
-	border-radius: 8px;
-	padding: 7px 10px;
-	background: transparent;
-	color: var(--fg-soft);
-	font-family: var(--exx-font-sans);
-	text-align: left;
-	cursor: pointer;
-}
-.bash-mode-option:hover:not(:disabled),
-.bash-mode-option:focus-visible {
-	background: color-mix(in srgb, var(--fg) 10%, transparent);
-	color: var(--fg);
-	outline: none;
-}
-.bash-mode-option:disabled {
-	color: var(--dim);
-	cursor: not-allowed;
-}
-/* The current mode is marked, not merely highlighted: hover must not be able
-   to impersonate "this is what you have". */
-.bash-mode-option > .ui-icon {
-	color: var(--exx-plan-shape);
-}
-.bash-mode-option-text {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
-}
-.bash-mode-option-name {
-	color: var(--fg);
-	font-size: 13.5px;
-	font-weight: 500;
-	line-height: 18px;
-}
-.bash-mode-option:disabled .bash-mode-option-name { color: inherit; }
-/* The mode's line stays regular and muted, whichever item is current. */
-.bash-mode-option-line {
-	color: var(--muted);
-	font-size: 12.5px;
-	line-height: 17px;
-}
-.bash-mode-option:disabled .bash-mode-option-line { color: var(--dim); }
-/* Away from the computer the menu is only read: its modes stay as legible as the lines under them. */
-.bash-mode-menu.is-read-only .bash-mode-option:disabled,
-.bash-mode-menu.is-read-only .bash-mode-option:disabled .bash-mode-option-line { color: var(--muted); }
-.bash-mode-option-line,
-.bash-mode-menu-line { text-wrap: pretty; }
-.bash-mode-menu-line + .bash-mode-menu-note { margin-top: 8px; }
-/* Under the modes: what holds in every one, or what commands reach without protection. */
-.bash-mode-menu-line {
-	margin: 5px 10px 4px;
-	padding: 10px 0 0;
-	border-top: 1px solid var(--border);
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 17px;
-}
-.bash-mode-menu-note {
-	margin: 2px 0 4px;
-	padding: 0 10px;
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.35;
-}
-.bash-mode-menu-error {
-	margin: 2px 0 4px;
-	padding: 0 10px;
-	color: var(--error);
-	font-size: 11px;
-	line-height: 1.35;
-	text-wrap: balance;
-}
-.theme-toggle {
-	background: transparent;
-	border: 1px solid var(--border);
-	color: var(--fg);
-	border-radius: 999px;
-	padding: 6px 10px;
-	font-size: 10px;
-	font-weight: 700;
-}
-.theme-toggle:hover { background: var(--fg); color: var(--bg); }
 
 .icon-btn {
 	background: transparent;
@@ -242,7 +112,7 @@
 	color: var(--fg);
 	border-radius: 6px;
 	padding: 5px 11px;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 }
 .icon-btn:hover,
@@ -266,21 +136,23 @@
 	overflow-y: auto;
 	/* The gutter keeps the scrollbar's room whether or not the transcript
 	   scrolls, so the rail does not shift when it starts to, and its width
-	   can be measured once per resize. */
-	scrollbar-gutter: stable;
+	   can be measured once per resize. On both sides, so the messages stand
+	   exactly above the message box. */
+	scrollbar-gutter: stable both-edges;
 	padding: 24px 24px 28px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 18px;
 }
-/* One turn: a user message and what answers it (groupIntoTurns in a room, the
-   open chat in memory-ask.tsx on Home). It lays its
+/* One turn: a user message and what answers it (groupIntoTurns). It lays its
    rows out exactly as the transcript does. The turn just sent is at least as
    tall as the box's content area, so the message sits at the top and the
    answer grows into the space below while the viewport stands still; the
    percentage follows the box on every resize. */
 .transcript-turn {
+	/* What is only read aloud stands in it, out of the flow: held here it scrolls with the chat, or the room's frame could be scrolled out of its place. */
+	position: relative;
 	width: 100%;
 	flex-shrink: 0;
 	display: flex;
@@ -289,44 +161,52 @@
 	gap: inherit;
 }
 /* The lift (fitReservedTurn) lengthens the turn, or shortens it, so that at
-   the bottom of the list the item above the sent message ends at the box's
-   top edge. */
+   the bottom of the list the end of the item above the sent message still
+   shows over it. */
 .transcript-turn.reserved {
 	min-height: calc(100% + var(--reserved-turn-lift, 0px));
 }
 /* The consult/task dock column above the composer. The wrapper is observed
-   (ResizeObserver in useChatScroll, chat-scroll.tsx) so the messages re-pin to the bottom
+   (ResizeObserver in InRoomChatShellView) so the messages re-pin to the bottom
    when a dock appears or grows; the fade below marks the scroll boundary as
    deliberate instead of a hard cut. */
 .above-composer-dock {
 	display: flex;
 	flex-direction: column;
 }
+/* Beside the words where there is room, over their last corner where there is none: never on the line being read. */
 .jump-to-latest {
 	position: absolute;
-	left: 50%;
-	bottom: 12px;
-	transform: translateX(-50%);
+	right: max(14px, calc(50% - var(--chat-rail-width) / 2 - 52px));
+	bottom: 14px;
 	z-index: 5;
-	border: 1px solid var(--border);
-	background: var(--panel);
-	color: var(--fg);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-width: 36px;
+	height: 36px;
+	padding: 0;
+	border: 1px solid var(--exx-border-card);
 	border-radius: 999px;
-	padding: 6px 11px;
-	font: inherit;
-	font-size: 12px;
-	font-weight: 700;
-	line-height: 1.2;
-	box-shadow: 0 10px 28px color-mix(in srgb, #000 20%, transparent);
+	background: var(--exx-menu-bg);
+	box-shadow: var(--exx-menu-shadow);
+	color: var(--fg);
+	font: 500 var(--size-small)/1 var(--exx-font-sans);
 	cursor: pointer;
+	animation: jump-in var(--move-large) var(--move-ease);
 }
-.jump-to-latest:hover,
-.jump-to-latest:focus-visible {
-	background: var(--fg);
-	border-color: var(--fg);
-	color: var(--bg);
-	outline: none;
-}
+/* The one in a room's frame. */
+span.jump-to-latest { animation: none; }
+@keyframes jump-in { from { opacity: 0; transform: translateY(6px); } }
+.jump-to-latest:hover { background: color-mix(in srgb, var(--fg) 7%, var(--exx-menu-bg)); }
+/* Text goes on below: a lila dot on the arrow. */
+.jump-to-latest.is-growing::after { content: ""; position: absolute; top: -1px; right: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--exx-unseen); }
+.jump-to-latest.has-words { padding: 0 14px 0 11px; }
+.jump-words { max-width: min(280px, 60vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump-to-latest:not(.has-words) .jump-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (hover: none) { .jump-to-latest { min-width: 44px; height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .jump-to-latest { animation: none; } }
 .empty {
 	margin: auto;
 	color: var(--muted);

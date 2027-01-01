@@ -27,8 +27,12 @@
 // The request takes one item (readDeleteMessagesRequest), and a delete takes no other room's answer that joined the
 // chat (takenBy), so the code for a stretch of time and for other rooms' answers carried by a message that stays is
 // never reached: planDelete writes no stretch and no answers into an intent. A delete touches no note.
+//
+// What she had the room forget in a message that goes stays forgotten: where the chat told it is kept first
+// (forgotten-past-its-ask.ts).
 
 import fs from "node:fs";
+import { parseSessionEntries } from "@exxeta/exxperts-runtime";
 
 import { discardAbsorbRunForForget } from "./absorb-run.js";
 import { consultHandoffBlocksIn } from "./consult-handoff.js";
@@ -37,7 +41,10 @@ import { withoutMessageFromMarkers } from "./cut-answer-note.js";
 import { answerGoesOn } from "./answer-goes-on.js";
 import { isAppPromptMark, readScreenItemMark, sentMessageText, SUMMARY_ENTRY_TYPES, typedMessageText } from "./edit-last-message.js";
 import { attemptKept, type ErasingManager, picked } from "./failed-prompt-step-back.js";
+import { keepForgottenPastItsAsk, type PartOfDelete } from "./forgotten-past-its-ask.js";
 import { eraseEntryCopies, inRoom, tasksStartedIn } from "./forget-erase.js";
+import { withoutQuotesOf } from "./reply-quotes.js";
+import { dropReplyQuotes, quotedWordsOf } from "./reply-quotes-store.js";
 import { type HeldMessage, heldIdFor, readKnownHeld } from "./held-messages-store.js";
 import { clearCommitIntent, commitIntentPath, registerCommitSettler, withRoomSaveLock, writeCommitIntent } from "./memory-commit.js";
 import { dropLearnsForForgetLocked } from "./memory-learn.js";
@@ -47,6 +54,7 @@ import { oneChatOn } from "./one-chat-switch.js";
 import { memoryOwedAgain } from "./persistent-agent-conversation-model.js";
 import { activePersistentRoomLock, createPersistentAgentInstance, getPersistentAgentActiveTurnState, isValidPersistentAgentId } from "./persistent-agent-store.js";
 import { dropDeletedItems, getPersistentAgentThread, joinedConsultOf } from "./persistent-agent-threads.js";
+import { deletedBesidePath } from "./recall-forgotten.js";
 import { discardRememberDraftsForForget } from "./remember-job.js";
 import { clearRememberWork } from "./remember-parts-cache.js";
 import { raiseRoomChangeCountLocked, readRoomChangeCount } from "./room-change-count.js";
@@ -77,7 +85,7 @@ interface Entry {
 }
 
 /** One part of the chat: its screen items and its session file, under the conversation that holds them. */
-interface ChatPart {
+export interface ChatPart {
 	holder: string;
 	/** Its number among the holder's own closed segments, where it is one. */
 	seq?: number;
@@ -91,15 +99,7 @@ interface ChatPart {
 /** The session file's entries; none for a file that is not there. One that can't be read throws: unknown, never empty. */
 function readEntries(file: string | null): Entry[] {
 	if (!file || !fs.existsSync(file)) return [];
-	return fs.readFileSync(file, "utf-8").split("\n").flatMap((line): Entry[] => {
-		try {
-			const parsed = JSON.parse(line);
-			return typeof parsed?.id === "string" && parsed.type !== "session" ? [parsed] : [];
-		} catch {
-			// An empty or torn line is skipped, as the runtime skips it.
-			return [];
-		}
-	});
+	return (parseSessionEntries(fs.readFileSync(file, "utf-8")) as unknown as Array<Entry | null>).filter((entry): entry is Entry => typeof entry?.id === "string" && entry.type !== "session");
 }
 
 function partOf(holder: string, items: readonly unknown[], file: string | null, seq?: number): ChatPart {
@@ -130,7 +130,7 @@ function chatFiles(roomDir: string, conversationId: string): ClosedSegmentFile[]
 }
 
 /** The chat's parts as the room's files hold them now, newest first, each read when it is asked for. */
-function* chatParts(agentId: string, conversationId: string, roomDir: string): Generator<ChatPart> {
+export function* chatParts(agentId: string, conversationId: string, roomDir: string): Generator<ChatPart> {
 	const live = getPersistentAgentThread(agentId, conversationId);
 	// A close a cut left half done wrote its part with items the live record still shows: each is read once, in its part.
 	if (live) yield partOf(conversationId, withoutClosedItems(roomDir, conversationId, live.items), inRoom(roomDir, live.runtime.kind === "pi-session-jsonl" ? live.runtime.sessionFileRelPath : null));
@@ -149,7 +149,7 @@ const timeOf = (item: ThreadItem | undefined): number => (typeof item?.ts === "n
 const sameWords = (a: string, b: string): boolean => withoutMessageFromMarkers(a.trim()) === withoutMessageFromMarkers(b.trim());
 
 /** Whether an entry on the path is the person's (or a scheduled run's) message, not a prompt the server sent inside an answer. */
-function isMessageAt(part: ChatPart, at: number): boolean {
+export function isMessageAt(part: ChatPart, at: number): boolean {
 	const entry = part.path[at];
 	if (entry?.type !== "message" || entry.message?.role !== "user") return false;
 	for (let before = at - 1; before >= 0 && part.path[before]!.type !== "message" && !SUMMARY_ENTRY_TYPES.has(part.path[before]!.type); before -= 1) {
@@ -163,7 +163,7 @@ function isMessageAt(part: ChatPart, at: number): boolean {
  * entry. An older one is matched by its words among its part's unmarked messages: in order where screen and session
  * hold them equally often, else by time, the one sent between it and the person's next message.
  */
-function entryOfItem(part: ChatPart, item: ThreadItem): string | undefined {
+export function entryOfItem(part: ChatPart, item: ThreadItem): string | undefined {
 	const marks = part.entries.flatMap((entry) => readScreenItemMark(entry) ?? []);
 	const marked = marks.find((mark) => mark.item === item.id);
 	if (marked) return marked.for;
@@ -565,16 +565,17 @@ function takenBy(agentId: string, conversationId: string, roomDir: string, what:
 			for (const [index, part] of parts.entries()) if (part.holder === holder) for (const id of summariesCovering(part, lost, holder !== first.part.holder || index > home)) lost.add(id);
 		}
 	}
-	// A message of hers that stays loses the blocks of other rooms' answers that go (withoutCarried), but a summary made
+	// A message of hers that stays loses the blocks of other rooms' answers and the quotes that go (withoutCarried), but a summary made
 	// of it holds their words too: each one covering it goes, and in the conversation's newer parts every summary, as
 	// a close carries a summary on into the next file.
+	const quoted = quotedWordsOf(agentId, new Set([...holders.values()].flatMap(({ items }) => [...items])));
 	for (const [holder, { entries: lost, handoffs }] of holders) {
-		if (handoffs.size === 0) continue;
+		if (handoffs.size === 0 && quoted.size === 0) continue;
 		const carriers = new Set<string>();
 		for (const part of parts) {
 			if (part.holder !== holder) continue;
 			const newer = carriers.size > 0;
-			for (const entry of part.entries) if (!lost.has(entry.id) && withoutCarried(entry, handoffs)) carriers.add(entry.id);
+			for (const entry of part.entries) if (!lost.has(entry.id) && withoutCarried(entry, handoffs, quoted)) carriers.add(entry.id);
 			if (carriers.size > 0) for (const id of summariesCovering(part, carriers, newer)) lost.add(id);
 		}
 	}
@@ -659,11 +660,13 @@ function blankedEntry(entry: Entry): Entry | undefined {
 
 /**
  * Her message that stays, without the blocks of other rooms' answers that went, which it carried to the model ahead of
- * her own words (composeOutgoingPromptWithHandoffs). Undefined: it carries none of them.
+ * her own words (composeOutgoingPromptWithHandoffs), and without the quotes of messages that went (`quoted`: their
+ * words). Undefined: it carries none of them.
  */
-function withoutCarried(entry: Entry, handoffs: ReadonlySet<string>): Entry | undefined {
-	if (handoffs.size === 0 || entry.erased === true || entry.type !== "message" || entry.message?.role !== "user") return undefined;
-	const strip = (text: string) => consultHandoffBlocksIn(text).filter((block) => handoffs.has(transferId(block))).reduce((now, block) => now.replace(`${block}\n\n`, "").replace(block, ""), text);
+function withoutCarried(entry: Entry, handoffs: ReadonlySet<string>, quoted: ReadonlySet<string>): Entry | undefined {
+	if ((handoffs.size === 0 && quoted.size === 0) || entry.erased === true || entry.type !== "message" || entry.message?.role !== "user") return undefined;
+	const strip = (text: string) => withoutQuotesOf(withoutBlocks(text), quoted);
+	const withoutBlocks = (text: string) => consultHandoffBlocksIn(text).filter((block) => handoffs.has(transferId(block))).reduce((now, block) => now.replace(`${block}\n\n`, "").replace(block, ""), text);
 	const content = entry.message.content;
 	const next = typeof content === "string" ? strip(content) : Array.isArray(content) ? content.map((part) => (part?.type === "text" && typeof part.text === "string" ? { ...part, text: strip(part.text) } : part)) : content;
 	return JSON.stringify(next) === JSON.stringify(content) ? undefined : { ...entry, message: { ...entry.message, content: next } };
@@ -758,10 +761,21 @@ function finishDelete(agentId: string, roomDir: string, intent: DeleteIntent): {
 			return [];
 		}
 	};
+	// A later message may reply to one of these: its quote of it goes too, in every file, and last the room's list of quotes,
+	// which names the words to a run that comes back for the rest.
+	const goneItems = new Set(intent.holders.flatMap((holder) => holder.items));
+	let quoted: ReadonlySet<string> = new Set();
+	step(live, () => { quoted = quotedWordsOf(agentId, goneItems); });
+	let quoteWent = false;
 	for (const holder of intent.holders) {
 		const gone = new Set(holder.entries);
 		const carried = new Set(holder.handoffs ?? []);
-		const blank = (writer: ErasingManager) => writer.rewriteEntries((entry) => (gone.has(entry.id) ? blankedEntry(entry as unknown as Entry) : withoutCarried(entry as unknown as Entry, carried)) as never);
+		const blank = (writer: ErasingManager) => writer.rewriteEntries((entry) => {
+			if (gone.has(entry.id)) return blankedEntry(entry as unknown as Entry) as never;
+			const without = withoutCarried(entry as unknown as Entry, carried, quoted);
+			if (without && quoted.size > 0) quoteWent = true;
+			return without as never;
+		});
 		// The open conversation's file is what the room reads next; an earlier conversation's, read in place, recall reads.
 		const ownFile = getPersistentAgentThread(agentId, holder.id)?.runtime;
 		step(holder.id === intent.conversationId ? live : () => { if (ownFile?.kind === "pi-session-jsonl") owed.files.push(ownFile.sessionFileRelPath); else copy(); }, () => throughRecordWriter(agentId, holder.id, blank));
@@ -777,13 +791,14 @@ function finishDelete(agentId: string, roomDir: string, intent: DeleteIntent): {
 	// messages carried has forgotten it: it stays out there for good.
 	step(live, () => dropDeletedItems(agentId, intent.conversationId, intent.holders.flatMap((holder) => holder.handoffs ?? [])));
 	let closed: SegmentClosed | null = null;
-	step(live, () => { closed = closeWithout(agentId, roomDir, intent); });
+	step(live, () => { closed = closeWithout(agentId, roomDir, intent, quoteWent); });
 	for (const holder of intent.holders) {
 		step(copy, () => eraseEntryCopies(agentId, roomDir, holder.id, { entryIds: holder.entries, itemIds: holder.items, taskIds: holder.tasks }));
 		if (stopsRuns) step(copy, () => clearRememberWork(roomDir, holder.id));
 	}
 	// A note she changed by hand was told only with the message that carried it: gone, the next message tells it again.
 	step(copy, () => memoryOwedAgain(agentId, intent.conversationId, intent.holders.flatMap((holder) => holder.items)));
+	if (!owed.live && owed.files.length === 0) step(copy, () => dropReplyQuotes(agentId, goneItems));
 	invalidateRoomCorpus(agentId);
 	return { closed, owed: owed.live || owed.copies || owed.files.length > 0 ? owed : null };
 }
@@ -796,16 +811,16 @@ function saveDeletedItems(agentId: string, intent: DeleteIntent): void {
 /**
  * While the live file's path still holds what went, the model would read it as empty messages: the part closes, and the
  * chat goes on in a file without them. So it does when another room's answer went from the open conversation, as a
- * message of hers that stays may have carried it (withoutCarried): the open sessions read that message before. The open
+ * message of hers that stays may have carried it (withoutCarried), or a quote from one that stays: the open sessions read that message before. The open
  * hosts are told after the lock and read the new file; at a start none is open yet.
  */
-function closeWithout(agentId: string, roomDir: string, intent: DeleteIntent): SegmentClosed | null {
+function closeWithout(agentId: string, roomDir: string, intent: DeleteIntent, quoteWent: boolean): SegmentClosed | null {
 	const runtime = getPersistentAgentThread(agentId, intent.conversationId)?.runtime;
 	const file = runtime?.kind === "pi-session-jsonl" ? inRoom(roomDir, runtime.sessionFileRelPath) : null;
 	const open = intent.holders.find((holder) => holder.id === intent.conversationId);
 	const leaveOut = new Set(open?.entries);
 	if (!file || !fs.existsSync(file)) return null;
-	return (open?.handoffs?.length ?? 0) > 0 || sessionPathOf(file).some((entry) => leaveOut.has(entry.id)) ? closeLiveSegmentQuietlyLocked(agentId, intent.conversationId, { reason: "forget", leaveOut }) : null;
+	return quoteWent || (open?.handoffs?.length ?? 0) > 0 || sessionPathOf(file).some((entry) => leaveOut.has(entry.id)) ? closeLiveSegmentQuietlyLocked(agentId, intent.conversationId, { reason: "forget", leaveOut }) : null;
 }
 
 /**
@@ -939,6 +954,8 @@ export async function deleteMessages(agentIdRaw: string, conversationId: string,
 		if (plan === "cuts answer") throw refusal(409, "delete_cuts_answer", DELETE_NOT_TYPED);
 		if (request.preview) return { ok: true as const, ...(plan?.summaryGoes ? { summaryGoes: true as const } : {}) };
 		if (!plan) return { removedFrom: orRefuse(agentId, "delete_failed", DELETE_FAILED, () => deletedFromChat(agentId, conversationId, roomDir)) };
+		// What the person had the room forget with a message that goes stays forgotten: kept first, or nothing is deleted.
+		orRefuse(agentId, "delete_failed", DELETE_FAILED, () => keepForgottenPastItsAsk(agentId, plan.messages, new Set(plan.intent.holders.flatMap((holder) => holder.entries))));
 		// Synchronous from the intent to its clear: the settle runs outside the lock (memory-commit.ts).
 		writeCommitIntent(roomDir, "forget-messages", plan.intent);
 		// A list of deleted items that can't be saved: the delete did not happen, and the room is as it was.
@@ -1000,8 +1017,8 @@ function startedBy(parts: readonly ChatPart[], items: ReadonlySet<string>, entri
 	return new Set([...cards, ...started]);
 }
 
-/** What the delete takes, as its intent, with no note in it: what the room learned stays. `summaryGoes`: a summary of the earlier chat with words goes with it. */
-function planDelete(agentId: string, conversationId: string, roomDir: string, what: DeleteWhat, now: Date): { intent: DeleteIntent; summaryGoes: boolean } | "unlinked" | "changed" | "not typed" | "cuts answer" | null {
+/** What the delete takes, as its intent, with no note in it: what the room learned stays. `summaryGoes`: a summary of the earlier chat with words goes with it. `messages`: each part's, as they stand and as the delete leaves them. */
+function planDelete(agentId: string, conversationId: string, roomDir: string, what: DeleteWhat, now: Date): { intent: DeleteIntent; summaryGoes: boolean; messages: PartOfDelete[] } | "unlinked" | "changed" | "not typed" | "cuts answer" | null {
 	const taken = takenBy(agentId, conversationId, roomDir, what);
 	if (!taken || typeof taken === "string") return taken;
 	const holders = [...taken.holders].map(([id, { items, entries, handoffs }]) => {
@@ -1019,5 +1036,10 @@ function planDelete(agentId: string, conversationId: string, roomDir: string, wh
 	const stretch = "since" in what && what.upTo !== undefined ? { stretch: { since: what.since, upTo: what.upTo } } : {};
 	// The finish notes the stretch as done: a list of done ones that can't be read refuses here, with nothing changed.
 	if (stretch.stretch) stretchFinished(agentId, conversationId, stretch.stretch);
-	return { intent: { conversationId, at: now.toISOString(), holders, fromSeq: Math.min(taken.fromSeq.get(conversationId) ?? newest + 1, cut ?? Infinity), ...stretch }, summaryGoes };
+	const messages = taken.parts.map(({ holder, path, entries }): PartOfDelete => {
+		const gone = taken.holders.get(holder)?.entries;
+		const said = path.filter((entry) => entry.type === "message");
+		return { before: said.map((entry) => entry.message), after: said.map((entry) => (gone?.has(entry.id) ? blankedEntry(entry) ?? entry : entry).message), beside: deletedBesidePath(entries.filter((entry) => gone?.has(entry.id)), new Set(path.map(({ id }) => id))) };
+	});
+	return { messages, intent: { conversationId, at: now.toISOString(), holders, fromSeq: Math.min(taken.fromSeq.get(conversationId) ?? newest + 1, cut ?? Infinity), ...stretch }, summaryGoes };
 }

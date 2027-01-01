@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { closedRefusal, deckNamesClosed, type FencedPath, type FenceRoot, linkRefused, RoomFilesError, type RoomFence } from "../room-files.js";
+import { roomBoxComputer } from "./box-available.js";
 import { realPathOf } from "./box-closed.js";
 import { BoxFault, FILE_WORKER } from "./box-process.js";
 import { fileRules } from "./box-rules.js";
@@ -104,6 +105,8 @@ function recorded(): Recorded {
  * can't be written throws BoxFault, so the command doesn't run.
  */
 export function noteBoxedCommand(): void {
+	// On Linux a command's jobs end with its box, whatever happens to the server: none is left to note.
+	if (roomBoxComputer() === "linux") return;
 	const started = computerStarted();
 	const now = recorded();
 	if (started === null || (now.kind === "start" && now.seconds === started)) return;
@@ -124,6 +127,7 @@ export function noteBoxedCommand(): void {
  * the box; otherwise no job can be alive, and they go on with the server's fence.
  */
 export function boxedCommandSinceStart(): boolean {
+	if (roomBoxComputer() === "linux") return false;
 	const started = computerStarted();
 	const now = recorded();
 	return started === null || now.kind === "unreadable" || (now.kind === "start" && now.seconds === started);
@@ -141,6 +145,10 @@ export interface WalkedEntry {
 	rel: string;
 	kind: "file" | "dir";
 	deck?: boolean;
+	/** A file's size and times, where the walk was asked for them and could see them. */
+	size?: number;
+	mtimeMs?: number;
+	ctimeMs?: number;
 }
 
 export interface WalkAnswer {
@@ -204,7 +212,7 @@ export const FILE_PROGRAM_ENV: Readonly<Record<string, string>> = { PATH: "/usr/
 const LISTING = "process.stdout.write(JSON.stringify(process.report.getReport().sharedObjects))";
 const LISTING_LIMIT_MS = 10_000;
 // The program's start reads cover these (PROGRAM_START_READS in box-rules.ts).
-const SYSTEM_LIBRARIES = ["/usr/lib/", "/System/"];
+const SYSTEM_LIBRARIES = ["/usr/lib/", "/System/", "/usr/lib64/", "/lib/", "/lib64/"];
 
 let nodeLibraries: string[] | null = null;
 
@@ -339,8 +347,17 @@ export class BoxFiles {
 		return (await this.call("list", { path: target.real, decks: this.decks(target) }, target, raw, { writes: false, signal })).header.entries;
 	}
 
-	async walk(target: FencedPath, raw: string, walk: { skips: string[]; maxFolders: number }, signal?: AbortSignal): Promise<WalkAnswer> {
+	async walk(target: FencedPath, raw: string, walk: { skips: string[]; maxFolders: number; times?: true }, signal?: AbortSignal): Promise<WalkAnswer> {
 		return (await this.call("walk", { path: target.real, ...walk, decks: this.decks(target) }, target, raw, { writes: false, signal })).header as WalkAnswer;
+	}
+
+	/** The bytes of several files below a folder, in the order asked for; null for one the box or the disk doesn't open now. */
+	async readSeveral(target: FencedPath, raw: string, paths: readonly string[], signal?: AbortSignal): Promise<Array<Buffer | null>> {
+		const { header, bytes } = await this.call("readSeveral", { paths, maxBytes: READ_LIMIT_BYTES, maxTotalBytes: READ_LIMIT_BYTES }, target, raw, { writes: false, signal, maxOutputBytes: READ_LIMIT_BYTES + LISTING_LIMIT_BYTES });
+		const sizes = header.sizes as Array<number | null>;
+		if (sizes.length !== paths.length || sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) !== bytes.length) throw new BoxFault("the file program's answer was cut short");
+		let at = 0;
+		return sizes.map((size) => (size === null ? null : bytes.subarray(at, (at += size))));
 	}
 
 	async search(target: FencedPath & { isFile: boolean }, raw: string, request: SearchRequest, signal?: AbortSignal): Promise<SearchAnswer> {
@@ -349,9 +366,9 @@ export class BoxFiles {
 	}
 
 	/** Writes a file, making its folders, where the file program's rules let it (`fileRules`). */
-	async write(target: FencedPath, raw: string, content: string, overwrite: boolean, signal?: AbortSignal): Promise<{ existed: boolean }> {
+	async write(target: FencedPath, raw: string, content: string | Buffer, overwrite: boolean, signal?: AbortSignal): Promise<{ existed: boolean }> {
 		try {
-			return (await this.call("write", { path: target.real, content, overwrite, requireZip: target.needsDeck }, target, raw, { writes: true, signal })).header as { existed: boolean };
+			return (await this.call("write", { path: target.real, ...(typeof content === "string" ? { content } : { content: content.toString("base64"), encoding: "base64" }), overwrite, requireZip: target.needsDeck }, target, raw, { writes: true, signal })).header as { existed: boolean };
 		} catch (error) {
 			// A deck's name with nothing there is a new file of a key's name: closed, as the fence closes it.
 			if (target.needsDeck && error instanceof RoomFilesError && error.code === "path_not_found") throw refusal("ENOTZIP", target, raw);

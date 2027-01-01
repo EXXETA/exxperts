@@ -1,30 +1,37 @@
 import { PassThrough } from "node:stream";
 import type { FastifyRequest } from "fastify";
 import { viewerOf } from "./persistent-agent-status.js";
-import { listPersistentAgents, readPersistentAgentReviewTargetEstimatedTokens, getPersistentAgentStatus, validatePersistentAgentId, isPersistentAgentArchived } from "./persistent-agents.js";
-import { readPersistentRoomMaintenanceSettings, overMemoryBudget, MEMORY_BUDGET_DEFAULT_TOKENS } from "./persistent-room-maintenance-settings.js";
-import { settleMemoryBudget } from "./memory-entries-store.js";
+import { listPersistentAgents, getPersistentAgentStatus } from "./persistent-agents.js";
 import { createRoomModelCatalog, resolveRoomModel, resolveAiDefault, roomModelUnavailableError } from "./room-models.js";
 import { registerUsageApi } from "./usage-api.js";
-import { listArchivedPersistentAgents } from "./persistent-agent-archive.js";
+import { archivedRoomsToSearch, listArchivedPersistentAgents } from "./persistent-agent-archive.js";
 import { shownRoomName } from "./room-name.js";
 import { contentRoomOf, isLinkedRoomId, linkedRoomName } from "./room-content-source.js";
-import { buildMemoryOverview, buildMemoryDigest, searchMemory, buildRoomMemory, readMemoryArea, readConversationTranscript, listMemoryConversations, MEMORY_EVENT_DIFF_KINDS, readMemoryEventDiff, readMemoryNotesView, readMemorySnapshotAt } from "./memory-api.js";
-import { notOnAccountLine, notOfferedLine, providerFailureLogFields } from "./model-call-causes.js";
+import { noteUnreached, notOnAccountLine, notOfferedLine, providerFailureLogFields, signInsClosedWords, turnFailureOf } from "./model-call-causes.js";
+import { unreachedCause, unreachedWayOn } from "../../web-ui/src/turn-failure-line.js";
 import { roomModelsDamagedLine } from "./model-not-offered.js";
 import { buildHome } from "./home-api.js";
-import { askModelFrom, readAskModelPick, writeAskModelPick } from "./ask-model.js";
-import { type AskLeftOutReason, buildMemoryAskContext, memoryAskPrompt, readAskAnswer } from "./memory-ask.js";
+import { find, findArchived, findOfDays, readFindDays, warmFind } from "./find.js";
+import { readFindFiles } from "./find-files.js";
+import { atTheComputer } from "./room-files-routes.js";
+import { listedRoomsFor } from "./room-routes.js";
+import { writersFor } from "./room-last-message.js";
+import { type AskModel, askChatFolder, askModelFrom, askModelSent, askModelShown, keepAnswered, whoAnswers, writeAskModelPick } from "./ask-model.js";
+import { type AskLeftOutReason, buildMemoryAskContext, memoryAskPrompt, readAskAnswer, roomsWithNotes } from "./memory-ask.js";
 import { localDateStamp } from "./room-state-message.js";
 import { app } from "./server-app.js";
-import { isSharedServer, roomSharingOf, serverHooks } from "./server-hooks.js";
-import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
-import { ASK_QUESTION_CHARS, askHistoryForModel, type AskChat, type AskRooms } from "./ask-chat.js";
-import { type AskOutcome, clearAskChat, endAskExchange, readAskChatForPage, startAskExchange } from "./ask-chat-store.js";
-import { settledRoomStatus } from "./room-status.js";
+import { REPO_ROOT } from "./server-install-root.js";
+import { onlyLooks } from "./rooms-shown.js";
+import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { ASK_QUESTION_CHARS, ASK_STOPPED, askAnswerMs, askHistoryForModel, type AskChat, type AskRooms } from "./ask-chat.js";
+import type { AskMark } from "./ask-chat.js";
+import { type AskOutcome, clearAskChat, endAskExchange, readAskChatForPage, startAskExchange, undoClearAskChat } from "./ask-chat-store.js";
+import { registerRoundTableRoutes, stops } from "./round-table-routes.js";
 import { remoteRoomExposure } from "./request-checks.js";
-import { getWebChatModelRegistry, roomModelNames, webChatProviderLabel } from "./ai-models.js";
+import { effortOnModel, getWebChatModelRegistry, roomModelNames, webChatProviderLabel } from "./ai-models.js";
+import { unchosenEffortIn } from "./message-box-row.js";
 import { resolveAbsorbModel, runIsolatedLifecycleWorker } from "./ai-profile-models.js";
+import { SpendingLimitError } from "./spending-limit.js";
 import { withinLimit } from "./time-limit.js";
 
 // Usage aggregations + CSV export live in usage-api.ts.
@@ -63,147 +70,10 @@ registerUsageApi(app, {
 	},
 });
 
-// --- room memory telemetry (read-only) ------------------------------------
-//
-// Surfaces the memory each room builds through the checkpoint architecture:
-// current L1b size, growth over checkpoints, topic map, and absorb backlog.
-// Read-only — never mutates memory. See memory-api.ts.
-
-// For remote devices, memory aggregations must not leak hidden rooms: the
-// room rows are filtered and every total is recomputed from the filtered
-// set, so neither names nor counts betray a hidden room's existence.
-function filterMemoryOverviewForRemote(overview: ReturnType<typeof buildMemoryOverview>): ReturnType<typeof buildMemoryOverview> {
-	if (remoteRoomExposure.hiddenRooms().size === 0) return overview;
-	const rooms = overview.rooms.filter((room) => !remoteRoomExposure.isHidden(room.id));
-	return {
-		...overview,
-		rooms,
-		totals: {
-			rooms: rooms.length,
-			l1bTokens: rooms.reduce((sum, r) => sum + r.l1bTokens, 0),
-			notes: rooms.reduce((sum, r) => sum + r.notes, 0),
-			noteTopics: rooms.reduce((sum, r) => sum + r.noteTopics, 0),
-			checkpoints: rooms.reduce((sum, r) => sum + r.checkpoints, 0),
-			recentContextBacklog: rooms.reduce((sum, r) => sum + r.recentContextBacklog, 0),
-			roomsNeedingAbsorb: rooms.filter((r) => r.needsAbsorb).length,
-			composition: {
-				deep: rooms.reduce((sum, r) => sum + r.composition.deep, 0),
-				active: rooms.reduce((sum, r) => sum + r.composition.active, 0),
-				recent: rooms.reduce((sum, r) => sum + r.composition.recent, 0),
-				chronos: rooms.reduce((sum, r) => sum + r.composition.chronos, 0),
-			},
-		},
-	};
-}
-
-// Each row carries the asker's sharing of the room, as the room list's rows do,
-// so Ask your rooms says who may Remember there from the same read.
-app.get("/api/memory/overview", async (req, reply) => {
-	try {
-		const built = buildMemoryOverview(await viewerOf(req));
-		const overview = (req as any).exxRemoteDevice ? filterMemoryOverviewForRemote(built) : built;
-		return { ...overview, rooms: overview.rooms.map((room) => ({ ...room, ...roomSharingOf(req, room.id) })) };
-	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to build memory overview");
-		return reply.code(500).send({ error: "Failed to read memory." });
-	}
-});
-
-// Memory page: per-room breakdown (budget share + weekly deep delta). Read-only
-// aggregation over the same sources as /api/memory/overview, joined with the
-// room's memory budget from its maintenance settings. All token figures are
-// measured (chars/4, the estimate used everywhere else); the weekly deep
-// delta is computed strictly from recorded Learn/Review/checkpoint events,
-// never extrapolated.
-app.get("/api/memory/room-memory", async (req, reply) => {
-	try {
-		const viewer = await viewerOf(req);
-		const overview = (req as any).exxRemoteDevice ? filterMemoryOverviewForRemote(buildMemoryOverview(viewer)) : buildMemoryOverview(viewer);
-		const weekStart = overview.generatedAt - 7 * 24 * 3600 * 1000;
-		return {
-			generatedAt: overview.generatedAt,
-			rooms: overview.rooms.map((room) => {
-				settleMemoryBudget(room.id);
-				const settings = readPersistentRoomMaintenanceSettings(room.id);
-				// series is oldest → newest; every point carries the measured
-				// Deep Memory size after that event (`consolidated`).
-				const inWindow = room.series.filter((p) => p.ts >= weekStart);
-				const before = room.series.filter((p) => p.ts < weekStart);
-				const weekly =
-					room.series.length === 0
-						? { recorded: false, events: 0, deepDelta: 0, wholeHistory: false }
-						: inWindow.length === 0
-							? { recorded: true, events: 0, deepDelta: 0, wholeHistory: false }
-							: {
-									recorded: true,
-									events: inWindow.length,
-									deepDelta:
-										inWindow[inWindow.length - 1].consolidated -
-										(before.length ? before[before.length - 1].consolidated : 0),
-									wholeHistory: before.length === 0,
-								};
-				return {
-					id: room.id,
-					totalTokens: room.l1bTokens,
-					deepTokens: room.composition.deep,
-					recentTokens: room.composition.recent,
-					otherTokens: room.composition.active + room.composition.chronos,
-					budgetTokens: settings.memoryBudgetTokens,
-					// The budget binds on the review target (Deep Memory + Active
-					// Items), not the whole file — the bar renders these two
-					// server-computed fields and never re-derives the comparison.
-					// The numerator comes from the same function the status block
-					// uses, NOT from `composition` (whose legacy-topology fallback
-					// counts the whole file): two extraction paths would let two
-					// surfaces disagree over/under for the same room.
-					...((): { reviewTargetTokens: number; overBudget: boolean } => {
-						const reviewTargetTokens = readPersistentAgentReviewTargetEstimatedTokens(room.id) ?? 0;
-						return { reviewTargetTokens, overBudget: overMemoryBudget(reviewTargetTokens, settings.memoryBudgetTokens) };
-					})(),
-					// updatedAt stamps on ANY settings write (e.g. the fast-path toggle),
-					// so only an actual non-default budget counts as customized.
-					budgetCustomized: settings.memoryBudgetTokens !== MEMORY_BUDGET_DEFAULT_TOKENS,
-					weekly,
-				};
-			}),
-		};
-	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to build room-memory breakdown");
-		return reply.code(500).send({ error: "Failed to read memory." });
-	}
-});
-
-app.get("/api/memory/digest", async (req, reply) => {
-	const q = (req.query as { since?: string } | undefined) ?? {};
-	const parsed = Number(q.since);
-	// Default to the last 7 days when no valid `since` is given.
-	const since = Number.isFinite(parsed) && parsed > 0 ? parsed : Date.now() - 7 * 24 * 3600 * 1000;
-	try {
-		const digest = buildMemoryDigest(await viewerOf(req), since);
-		if (!(req as any).exxRemoteDevice || remoteRoomExposure.hiddenRooms().size === 0) return digest;
-		const rooms = digest.rooms.filter((room) => !remoteRoomExposure.isHidden(room.id));
-		const top = [...rooms].sort((a, b) => b.addedChars - a.addedChars)[0];
-		return {
-			...digest,
-			rooms,
-			totals: {
-				newCheckpoints: rooms.reduce((sum, r) => sum + r.newCheckpoints, 0),
-				newReviews: rooms.reduce((sum, r) => sum + r.newReviews, 0),
-				roomsChanged: rooms.length,
-				addedChars: rooms.reduce((sum, r) => sum + r.addedChars, 0),
-				topRoom: top ? top.displayName : null,
-			},
-		};
-	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to build memory digest");
-		return reply.code(500).send({ error: "Failed to read memory." });
-	}
-});
-
-// What Home shows of every room at once (home-api.ts): the person's own rooms, and on a phone none that is hidden from it.
+// What the rooms hold open and which apps they may use (home-api.ts): the person's own rooms, and on a phone none that is hidden from it.
 app.get("/api/home", async (req, reply) => {
 	try {
-		return buildHome(await viewerOf(req), (roomId) => !(req as any).exxRemoteDevice || !remoteRoomExposure.isHidden(roomId));
+		return await buildHome(await viewerOf(req), (roomId) => !(req as any).exxRemoteDevice || !remoteRoomExposure.isHidden(roomId));
 	} catch (e) {
 		app.log.warn({ err: (e as Error).message }, "failed to build home");
 		return reply.code(500).send({ error: "Failed to read your rooms." });
@@ -218,7 +88,7 @@ function askChatFolderOf(req: FastifyRequest): string | null {
 	if ((req as any).exxRemoteDevice) return null;
 	const slot = serverHooks().askChatFolder;
 	if (slot) return slot(req);
-	return isSharedServer() ? null : productAppStatePath("ask-your-rooms");
+	return isSharedServer() ? null : askChatFolder();
 }
 
 // A failed write or read of the chat logs its code only: the chat's words never reach the log.
@@ -256,10 +126,34 @@ app.delete("/api/memory/ask/chat", async (req, reply) => {
 	}
 });
 
-// The model Ask your rooms answers with: the person's pick, else the Memory model (ask-model.ts).
-app.get("/api/memory/ask/model", async () => {
-	const pick = readAskModelPick();
-	return { model: pick.is === "picked" ? pick.model : pick.is === "none" ? resolveAiDefault("memory").effective : null };
+// Undo of Clear chat, for a short while and only while nothing was asked since.
+app.post("/api/memory/ask/chat/undo-clear", async (req, reply) => {
+	const chatId = (req.body as { chatId?: unknown } | null)?.chatId;
+	try {
+		const folder = askChatFolderOf(req);
+		const chat = folder && typeof chatId === "string" ? undoClearAskChat(folder, chatId) : null;
+		return chat ? { chat } : reply.code(409).send({ error: "This chat can't be brought back any more." });
+	} catch (e) {
+		app.log.warn(chatFailureLog(e), "ask chat undo failed");
+		return reply.code(500).send({ error: ASK_CHAT_SERVER_ERROR });
+	}
+});
+
+// The model Ask your rooms answers with: the person's pick or the one that answered last, else one on the provider all
+// rooms chat with, else the only one connected, else none until the person picks (ask-model.ts).
+app.get("/api/memory/ask/model", async (req) => {
+	const hidden = (req as any).exxRemoteDevice ? remoteRoomExposure.hiddenRooms() : new Set<string>();
+	const catalog = createRoomModelCatalog();
+	const model = askModelShown(roomsWithNotes(await viewerOf(req)).filter((id) => !hidden.has(id)), catalog);
+	// On a shared server nobody picks here, so nobody is told what there is to pick from.
+	if (isSharedServer() || (req.query as { levels?: string } | undefined)?.levels !== "1") return { model };
+	// Each model with the steps it can think at, and the one it answers at here: the level set, else what a call without one gets.
+	const unchosen = unchosenEffortIn(REPO_ROOT);
+	const levels = catalog.providers.flatMap((provider) => provider.memory.flatMap((lock) => {
+		const target = catalog.availability(lock, "memory").ok ? catalog.registry.find(lock.provider, lock.model) : undefined;
+		return target ? [{ provider: lock.provider, model: lock.model, effort: effortOnModel(target, model?.effort ?? unchosen(target)) }] : [];
+	}));
+	return { model, levels };
 });
 
 app.put("/api/memory/ask/model", async (req, reply) => {
@@ -270,6 +164,9 @@ app.put("/api/memory/ask/model", async (req, reply) => {
 });
 const ASK_MODEL_GONE_LINE = "This model can't answer right now. Pick another one.";
 const ASK_MODEL_UNREADABLE_LINE = "Pick the model that answers here.";
+const ASK_NO_MODEL_LINE = "Connect a model in AI models to chat with your memory.";
+
+registerRoundTableRoutes({ chatFolder: askChatFolderOf, words: { modelGone: ASK_MODEL_GONE_LINE, pickModel: ASK_MODEL_UNREADABLE_LINE, noModel: ASK_NO_MODEL_LINE, notKept: ASK_CHAT_SERVER_ERROR } });
 
 /** On a shared server a conversation is in no answer before someone chooses Remember: which of the rooms asked have one. Three are named, the rest counted. */
 function notRememberedLine(rooms: readonly string[]): string {
@@ -284,19 +181,6 @@ const ASK_SOME_NOTES_ONE_ROOM_LINE = "This room remembers too much to read at on
 /** An answer still being written is sent at most this often. */
 const ASK_SEND_MS = 60;
 
-// The questions being answered now, so Stop reaches the model. Each is found by
-// who asks it (on a shared server the person, from a paired device that device)
-// and the random id its page made for it. Only a running answer is held here,
-// and it goes when that answer ends.
-const runningAsks = new Map<string, AbortController>();
-/** Who asks: no room is asked for, so the usage row names them; and Stop finds their question by them. */
-async function askerOf(req: FastifyRequest) {
-	const who = await serverHooks().whoIsAsking?.(req);
-	const device = (req as { exxRemoteDevice?: { id: string } }).exxRemoteDevice?.id ?? null;
-	return { who, stopKey: (askId: string) => JSON.stringify([device, who?.space ?? null, who?.person ?? null, askId]) };
-}
-const askIdFrom = (raw: unknown): string | null => (typeof raw === "string" && /^[A-Za-z0-9-]{16,64}$/.test(raw) ? raw : null);
-
 // Hivemind: chat with your memory across all rooms. Read-only for memory:
 // retrieves memory, asks the active model one question, returns the answer +
 // the rooms it consulted. Requires a connected model (auth-gated). With the
@@ -306,7 +190,7 @@ const askIdFrom = (raw: unknown): string | null => (typeof raw === "string" && /
 // answered in lines of JSON: the answer so far, again and again, then what the
 // plain answer would be.
 app.post("/api/memory/ask", async (req, reply) => {
-	const body = (req.body ?? {}) as { question?: string; rooms?: unknown; history?: unknown; chatId?: unknown; model?: unknown; stream?: unknown; askId?: unknown };
+	const body = (req.body ?? {}) as { question?: string; rooms?: unknown; history?: unknown; chatId?: unknown; model?: unknown; modelPicked?: unknown; stream?: unknown; id?: unknown };
 	const question = String(body.question ?? "").trim().slice(0, ASK_QUESTION_CHARS);
 	if (!question) return reply.code(400).send({ error: "Ask a question." });
 	let folder: string | null;
@@ -317,10 +201,6 @@ app.post("/api/memory/ask", async (req, reply) => {
 		return reply.code(500).send({ ok: false, reason: "error", message: ASK_CHAT_SERVER_ERROR });
 	}
 	const keep = folder && typeof body.chatId === "string" ? { folder, chatId: body.chatId } : null;
-	const asker = await askerOf(req);
-	// What Stop aborts: the model call takes it.
-	const stop = new AbortController();
-	const askId = askIdFrom(body.askId);
 
 	// Optional room scope (1-to-many) and prior conversation for follow-ups.
 	// The scope is cut to the viewer's rooms before any room is read: a room
@@ -367,15 +247,17 @@ app.post("/api/memory/ask", async (req, reply) => {
 	}
 
 	// On the desktop the model shown under the box answers, whichever rooms are
-	// asked: the one the page sends, else the pick, else the Memory default.
+	// asked: the one the page sends, else the pick or the one that answered
+	// last, else one on the provider all those rooms chat with (ask-model.ts).
 	// On a shared server, one room asked: that room's memory model. Several (or
 	// all): the memory default for new rooms, since no single room's row speaks
 	// for them; a room whose own Memory model is on another provider is left out.
 	const memoryCatalog = createRoomModelCatalog();
-	const memoryDefault = resolveAiDefault("memory", memoryCatalog);
-	const kept = isSharedServer() || askModelFrom(body.model) ? null : readAskModelPick();
-	if (kept?.is === "unreadable") return refuse("no-model", ASK_MODEL_UNREADABLE_LINE);
-	const picked = isSharedServer() ? null : askModelFrom(body.model) ?? (kept?.is === "picked" ? kept.model : null);
+	const sentModel = askModelSent(body);
+	const answers = isSharedServer() ? null : whoAnswers(roomsWithNotes(viewer, rooms), sentModel, memoryCatalog);
+	if (answers?.is === "to pick") return refuse("no-model", ASK_MODEL_UNREADABLE_LINE);
+	const memoryDefault = answers?.is === "the rooms' own" ? answers.model : resolveAiDefault("memory", memoryCatalog);
+	const picked = answers?.is === "picked" ? answers.model : null;
 	if (picked && !memoryCatalog.availability(picked, "memory").ok) return refuse("no-model", ASK_MODEL_GONE_LINE);
 	const oneRoom = isSharedServer() && rooms && rooms.length === 1;
 	const memoryResolution = oneRoom ? resolveRoomModel(rooms![0]!, "memory", memoryCatalog) : memoryDefault;
@@ -384,11 +266,11 @@ app.post("/api/memory/ask", async (req, reply) => {
 	if (oneRoom) try { askedRoom = { room: getPersistentAgentStatus(rooms![0]!).displayName || rooms![0]! }; } catch { askedRoom = { room: rooms![0]! }; }
 	const memoryRefusal = picked ? null : roomModelUnavailableError(memoryResolution, "memory", roomModelNames(memoryCatalog), isSharedServer() || memoryResolution.reason === "damaged" ? askedRoom ?? "defaults" : "ask");
 	if (memoryRefusal) return refuse("no-model", memoryRefusal.message);
-	const modelLock = picked ?? memoryResolution.effective ?? { provider: "", model: "" };
+	const modelLock: AskModel = picked ?? memoryResolution.effective ?? { provider: "", model: "" };
 	const registry = getWebChatModelRegistry();
 	const model = registry.find(modelLock.provider, modelLock.model);
 	if (!model || !registry.hasConfiguredAuth(model)) {
-		return refuse("no-model", isSharedServer() ? "Memory chat has no model yet. Ask your admin to add one in Settings, AI models." : "Connect a model in AI models to chat with your memory.");
+		return refuse("no-model", isSharedServer() ? "Memory chat has no model yet. Ask your admin to add one in Settings, AI models." : ASK_NO_MODEL_LINE);
 	}
 
 	// A room's memory goes nowhere when its model choices can't be read; on a
@@ -406,9 +288,11 @@ app.post("/api/memory/ask", async (req, reply) => {
 	const { context, leftOut } = asked;
 	const otherProvider = leftOut.filter((row) => row.reason === "other-provider").map((row) => row.room);
 	const damaged = leftOut.filter((row) => row.reason === "damaged").map((row) => row.room);
+	const unread = leftOut.filter((row) => row.reason === "unread").map((row) => row.room);
 	const note = [
 		otherProvider.length === 0 ? "" : otherProvider.length === 1 ? `Left out: ${otherProvider[0]}, uses a different AI provider.` : `Left out: ${otherProvider.slice(0, -1).join(", ")} and ${otherProvider[otherProvider.length - 1]}, they use a different AI provider.`,
 		damaged.length === 0 ? "" : roomModelsDamagedLine({ rooms: damaged }, !isSharedServer()),
+		unread.length === 0 ? "" : unread.length === 1 ? `Left out: ${unread[0]}. The memory there can't be read now.` : `Left out: ${unread.slice(0, -1).join(", ")} and ${unread[unread.length - 1]}. The memory there can't be read now.`,
 		!asked.someNotes ? "" : asked.rooms.length === 1 && rooms?.length === 1 ? ASK_SOME_NOTES_ONE_ROOM_LINE : ASK_SOME_NOTES_LINE,
 		isSharedServer() ? notRememberedLine(asked.inConversation) : "",
 	].filter(Boolean).join(" ") || undefined;
@@ -429,13 +313,11 @@ app.post("/api/memory/ask", async (req, reply) => {
 	const refused = notBegun(start);
 	if (refused) return refused;
 	// The outcome lands in the chat only while it is still the kept one: after New chat it is dropped.
-	type Stopped = { ok: false; reason: "stopped"; answer: string; sources: string[]; provider: string };
-	const end = (result: { ok: true; answer: string; sources: string[]; provider: string; note?: string } | { ok: false; reason: string; message: string } | Stopped) => {
+	const end = (result: { ok: true; answer: string; sources: string[]; marks: AskMark[]; provider: string; note?: string } | { ok: false; reason: string; message: string }, mayBeOf?: string[]) => {
 		if (start.is !== "started") return result;
 		const outcome: AskOutcome = result.ok
-			? { state: "answered", answer: result.answer, sources: result.sources, provider: result.provider, ...(result.note ? { note: result.note } : {}) }
-			: "message" in result ? { state: "failed", message: result.message }
-			: { state: "stopped", answer: result.answer, sources: result.sources, provider: result.provider };
+			? { state: "answered", answer: result.answer, sources: result.sources, marks: result.marks, provider: result.provider, ...(result.note ? { note: result.note } : {}), ...(mayBeOf ? { mayBeOf } : {}) }
+			: { state: "failed", message: result.message };
 		let chat: AskChat | null = null;
 		try {
 			chat = endAskExchange(keep!.folder, keep!.chatId, start.exchangeId, outcome);
@@ -445,17 +327,13 @@ app.post("/api/memory/ask", async (req, reply) => {
 		return chat ? { ...result, chat } : result;
 	};
 
-	// Stopped: the answer as far as it came is kept, maybe nothing.
-	let soFar = "";
-	const stopped = () => {
-		const { text, sources } = readAskAnswer(soFar, asked.rooms);
-		return end({ ok: false, reason: "stopped", answer: text, sources, provider: modelLock.provider });
-	};
+	// No room is asked for, so the usage row names the person who asked.
+	const who = await serverHooks().whoIsAsking?.(req);
+	const stop = new AbortController();
+	const names = [typeof body.id === "string" && /^[\w-]{16,80}$/.test(body.id) && !stops.has(body.id) ? body.id : "", start.is === "started" ? start.exchangeId : ""].filter(Boolean);
 	const answer = async (onText?: (soFar: string) => void) => {
-		// Stop reaches the question while its answer is being made, also once the page has gone. It is in place before
-		// the answer's first byte, which is when the page first sends Stop here.
-		const key = askId ? asker.stopKey(askId) : null;
-		if (key) runningAsks.set(key, stop);
+		let written = "";
+		for (const name of names) stops.set(name, stop);
 		try {
 			const { text } = await withinLimit(
 				runIsolatedLifecycleWorker(
@@ -465,32 +343,45 @@ app.post("/api/memory/ask", async (req, reply) => {
 					"memory ask worker",
 					trigger,
 					"memory ask worker produced no text",
-					{ agent: "hivemind:memory", kind: "hivemind", who: asker.who },
-					{ callKind: "memory-ask", signal: stop.signal, onText: (text) => { soFar = text; onText?.(text); } },
+					{ agent: "hivemind:memory", kind: "hivemind", who },
+					{ callKind: "memory-ask", signal: stop.signal, ...(modelLock.effort ? { thinkingLevel: modelLock.effort } : {}), onText: (soFar) => { written = soFar; onText?.(soFar); } },
 				),
-				60_000,
+				askAnswerMs(modelLock.effort),
 				() => {
 					throw new Error("timeout");
 				},
 			);
-			const { text: answer, sources } = readAskAnswer(text, asked.rooms);
-			return end({ ok: true, answer, sources, provider: modelLock.provider, ...(note ? { note } : {}) });
+			const { text: answer, sources, marks } = readAskAnswer(text, asked.rooms);
+			if (!isSharedServer()) keepAnswered({ provider: modelLock.provider, model: modelLock.model }, sentModel.justPicked);
+			return end({ ok: true, answer, sources, marks, provider: modelLock.provider, ...(note ? { note } : {}) });
 		} catch (e) {
-			if (stop.signal.aborted) return stopped();
+			if (stop.signal.aborted) {
+				// What was already written stays, as it does in a room.
+				const { text: answer, sources, marks } = readAskAnswer(written, asked.rooms);
+				if (answer.trim()) return end({ ok: true, answer, sources, marks, provider: modelLock.provider, note: note ? `${note} ${ASK_STOPPED}` : ASK_STOPPED }, answer.slice(marks.at(-1)?.at ?? 0).trim() ? [...asked.rooms] : undefined);
+				return end({ ok: false, reason: "stopped", message: ASK_STOPPED });
+			}
 			// A question that ran out its minute has no provider failure to read codes from.
 			app.log.warn((e as Error).message === "timeout" ? { cause: "busy:timed-out" } : { ...providerFailureLogFields(e, modelLock.provider) }, "memory ask failed");
 			// One room asked: its own Memory model, in its Room settings. Several: the Memory default. The desktop offers neither.
 			const where = isSharedServer() ? askedRoom ?? "defaults" : "ask";
-			const refusedModel = (picked && (notOnAccountLine(e, modelLock, where) ?? notOfferedLine(e, modelLock, where)) ? ASK_MODEL_GONE_LINE : undefined) ?? notOnAccountLine(e, modelLock, where) ?? notOfferedLine(e, modelLock, where);
+			if (e instanceof SpendingLimitError) return end({ ok: false, reason: "spending-limit", message: e.message });
+			const closed = signInsClosedWords(e);
+			if (closed) return end({ ok: false, reason: "error", message: closed });
+			const refusedModel = (picked && !(answers?.is === "picked" && answers.byItself) && (notOnAccountLine(e, modelLock, where) ?? notOfferedLine(e, modelLock, where)) ? ASK_MODEL_GONE_LINE : undefined) ?? notOnAccountLine(e, modelLock, where) ?? notOfferedLine(e, modelLock, where);
 			if (refusedModel) return end({ ok: false, reason: "no-model", message: refusedModel });
+			const failure = turnFailureOf((e as Error).message, false, modelLock.provider);
+			const unreached = failure === "connection" || failure === "local-connection" ? failure : undefined;
+			if (unreached) noteUnreached(modelLock.provider, unreached);
 			const msg = (e as Error).message === "timeout"
 				? "That took too long: the model didn't respond. Try again."
+				: unreached ? `Your AI ${unreachedCause(unreached)}. ${unreachedWayOn(unreached)}`
 				: "Couldn't answer right now: check your model connection in AI models.";
 			// On a shared server the model connection is the admin's.
 			const message = isSharedServer() && (e as Error).message !== "timeout" ? "Couldn't answer right now. Try again in a moment; if it repeats, tell your admin." : msg;
 			return end({ ok: false, reason: (e as Error).message === "timeout" ? "timeout" : "error", message });
 		} finally {
-			if (key && runningAsks.get(key) === stop) runningAsks.delete(key);
+			for (const name of names) stops.delete(name);
 		}
 	};
 	if (body.stream !== true) return answer();
@@ -498,194 +389,34 @@ app.post("/api/memory/ask", async (req, reply) => {
 	// The page may have gone; the answer is kept all the same.
 	lines.on("error", () => {});
 	const write = (line: unknown) => { if (!lines.destroyed) lines.write(`${JSON.stringify(line)}\n`); };
-	// An empty line at once, before any words: from it the page knows the question is here, so its Stop can come.
-	lines.write("\n");
 	let sentAt = 0;
 	void answer((soFar) => {
 		if (Date.now() - sentAt < ASK_SEND_MS) return;
 		sentAt = Date.now();
-		// The provider comes with the words, so an answer stopped before its end can still go back to it.
-		write({ soFar: readAskAnswer(soFar, asked.rooms).text, provider: modelLock.provider });
+		write({ soFar: readAskAnswer(soFar, asked.rooms).text });
 	}).then(write).finally(() => lines.end());
 	return reply.type("application/x-ndjson").send(lines);
 });
 
-// Stop: the question this page asked with this id stops where its answer is. Whether one was running comes back.
-app.post("/api/memory/ask/stop", async (req, reply) => {
-	const askId = askIdFrom((req.body as { askId?: unknown } | undefined)?.askId);
-	if (!askId) return reply.code(400).send({ error: "Name the question to stop." });
-	const running = runningAsks.get((await askerOf(req)).stopKey(askId));
-	running?.abort();
-	return { stopped: !!running };
-});
-
-app.get("/api/memory/search", async (req) => {
-	const q = (req.query as { q?: string; room?: string } | undefined) ?? {};
-	const query = String(q.q ?? "").slice(0, 200);
-	const room = q.room ? String(q.room) : undefined;
-	let hits = query.trim() ? searchMemory(await viewerOf(req), query, room) : [];
-	// A hidden room searches like a nonexistent one (zero hits either way),
-	// and cross-room hits from hidden rooms are dropped.
-	if ((req as any).exxRemoteDevice && remoteRoomExposure.hiddenRooms().size > 0) {
-		hits = hits.filter((hit) => !remoteRoomExposure.isHidden(hit.roomId));
-	}
-	return { query, hits };
-});
-
-app.get("/api/memory/rooms/:id", async (req, reply) => {
-	const raw = String((req.params as { id: string }).id ?? "");
-	let id: string;
+// The finder (find.ts), asked on every letter typed: over the rooms this request's person may see, a phone's hidden ones left out.
+app.get("/api/find", async (req, reply) => {
+	const { q, notes, messages, files, days: asked, rest, dayed } = (req.query as Partial<Record<"q" | "notes" | "messages" | "files" | "days" | "rest" | "dayed", unknown>> | undefined) ?? {};
 	try {
-		id = validatePersistentAgentId(raw);
-	} catch {
-		return reply.code(400).send({ error: "Invalid room id." });
-	}
-	const status = settledRoomStatus(id);
-	if (!status.exists) return reply.code(404).send({ error: "Room not found." });
-	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: "Room is archived." });
-	try {
-		return buildRoomMemory(status);
+		const rooms = await listedRoomsFor(req);
+		const typed = String(q ?? "").slice(0, 200);
+		// Nothing typed yet: the finder has opened, and what it will search is read behind the answer.
+		const folders = atTheComputer(req, "folder-files");
+		if (!typed.trim()) setImmediate(() => void warmFind(rooms, folders).catch(() => {}));
+		else if (folders) await readFindFiles(rooms.filter((room) => room.exists).map((room) => room.id));
+		const reader = { senderOf: writersFor(req), shown: { notes: Number(notes), messages: Number(messages), files: Number(files) }, folders, withoutFiles: onlyLooks(req) };
+		const found = find(rooms, typed, reader);
+		const away = typed.trim() ? archivedRoomsToSearch(await viewerOf(req)).filter((room) => !(req as any).exxRemoteDevice || !remoteRoomExposure.isHidden(room.id)) : [];
+		const archived = findArchived(away, typed, reader);
+		const days = readFindDays(asked);
+		return { ...found, ...(archived.length > 0 ? { archived } : {}), ...(days.length > 0 ? { ofDays: findOfDays(rooms, String(rest ?? "").slice(0, 200), { ...reader, days }, Number(dayed)) } : {}) };
 	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to build room memory");
-		return reply.code(500).send({ error: "Failed to read this room's memory." });
-	}
-});
-
-// Read one memory area's actual content (read-only) — powers the
-// click-to-read memory map in the Memory view.
-app.get("/api/memory/rooms/:id/area", async (req, reply) => {
-	const raw = String((req.params as { id: string }).id ?? "");
-	let id: string;
-	try {
-		id = validatePersistentAgentId(raw);
-	} catch {
-		return reply.code(400).send({ error: "Invalid room id." });
-	}
-	const status = settledRoomStatus(id);
-	if (!status.exists) return reply.code(404).send({ error: "Room not found." });
-	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: "Room is archived." });
-	const name = String((req.query as { name?: string } | undefined)?.name ?? "").slice(0, 120);
-	if (!name.trim()) return reply.code(400).send({ error: "Which area?" });
-	const area = readMemoryArea(id, name);
-	if (!area) return reply.code(404).send({ error: "No such memory area." });
-	return area;
-});
-
-// Read the conversation a memory came from (read-only) — powers the
-// provenance receipt's "open the conversation" in the Memory view. The chain
-// is what the records prove: checkpoint id → event record → closed thread.
-app.get("/api/memory/rooms/:id/conversation", async (req, reply) => {
-	const raw = String((req.params as { id: string }).id ?? "");
-	let id: string;
-	try {
-		id = validatePersistentAgentId(raw);
-	} catch {
-		return reply.code(400).send({ error: "Invalid room id." });
-	}
-	const status = settledRoomStatus(id);
-	if (!status.exists) return reply.code(404).send({ error: "Room not found." });
-	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: "Room is archived." });
-	const checkpoint = String((req.query as { checkpoint?: string } | undefined)?.checkpoint ?? "").slice(0, 120);
-	if (!checkpoint.trim()) return reply.code(400).send({ error: "Which checkpoint?" });
-	try {
-		const transcript = readConversationTranscript(id, checkpoint);
-		if (!transcript) return reply.code(404).send({ error: "Room not found." });
-		return transcript;
-	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to read conversation transcript");
-		return reply.code(500).send({ error: "Failed to read this conversation." });
-	}
-});
-
-// Every conversation the room has kept (read-only) — powers the memorized
-// conversations list in the Memory view: one row per checkpoint record,
-// newest first, saying whether it still waits and whether it can be opened.
-app.get("/api/memory/rooms/:id/conversations", async (req, reply) => {
-	const raw = String((req.params as { id: string }).id ?? "");
-	let id: string;
-	try {
-		id = validatePersistentAgentId(raw);
-	} catch {
-		return reply.code(400).send({ error: "Invalid room id." });
-	}
-	const status = settledRoomStatus(id);
-	if (!status.exists) return reply.code(404).send({ error: "Room not found." });
-	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: "Room is archived." });
-	try {
-		return { conversations: listMemoryConversations(id) };
-	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to list memory conversations");
-		return reply.code(500).send({ error: "Failed to read this room's memory." });
-	}
-});
-
-// What a history row actually changed (read-only) — powers "What changed" on
-// the memory history: a Memorize, a Review, a hand edit, the migration or an
-// undo. Before = the record's own archived snapshot; after = the next recorded
-// state in the archive chain (or today's document).
-app.get("/api/memory/rooms/:id/event-diff", async (req, reply) => {
-	const raw = String((req.params as { id: string }).id ?? "");
-	let id: string;
-	try {
-		id = validatePersistentAgentId(raw);
-	} catch {
-		return reply.code(400).send({ error: "Invalid room id." });
-	}
-	const status = settledRoomStatus(id);
-	if (!status.exists) return reply.code(404).send({ error: "Room not found." });
-	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: "Room is archived." });
-	const q = (req.query as { kind?: string; event?: string } | undefined) ?? {};
-	const kind = MEMORY_EVENT_DIFF_KINDS.find((known) => known === String(q.kind ?? ""));
-	if (!kind) return reply.code(400).send({ error: "Which kind of event?" });
-	const event = String(q.event ?? "").slice(0, 120);
-	if (!event.trim()) return reply.code(400).send({ error: "Which event?" });
-	try {
-		const diff = readMemoryEventDiff(id, kind, event);
-		if (!diff) return reply.code(404).send({ error: "No stored snapshots for this event." });
-		return diff;
-	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to read memory event diff");
-		return reply.code(500).send({ error: "Failed to read this event's snapshots." });
-	}
-});
-
-// The room's memory as it was at a past moment (read-only) — powers time
-// travel in the Memory view, from the recorded archive chain only. With
-// `view=notes` it is the memory as the room reads it instead: notes and open
-// items only, in the words a person reads — today's file, or with `at` the
-// recorded state at that moment.
-app.get("/api/memory/rooms/:id/snapshot", async (req, reply) => {
-	const raw = String((req.params as { id: string }).id ?? "");
-	let id: string;
-	try {
-		id = validatePersistentAgentId(raw);
-	} catch {
-		return reply.code(400).send({ error: "Invalid room id." });
-	}
-	const status = settledRoomStatus(id);
-	if (!status.exists) return reply.code(404).send({ error: "Room not found." });
-	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: "Room is archived." });
-	const query = (req.query as { at?: string; view?: string } | undefined) ?? {};
-	if (query.view === "notes") {
-		const notesAt = query.at === undefined ? undefined : Number(query.at);
-		if (notesAt !== undefined && (!Number.isFinite(notesAt) || notesAt <= 0)) return reply.code(400).send({ error: "Which moment?" });
-		try {
-			const notes = readMemoryNotesView(id, notesAt);
-			if (!notes) return reply.code(404).send({ error: notesAt === undefined ? "No stored memory for this room." : "No stored memory for that moment." });
-			return notes;
-		} catch (e) {
-			app.log.warn({ err: (e as Error).message }, "failed to read memory notes view");
-			return reply.code(500).send({ error: "Failed to read this room's memory." });
-		}
-	}
-	const at = Number(query.at);
-	if (!Number.isFinite(at) || at <= 0) return reply.code(400).send({ error: "Which moment?" });
-	try {
-		const snapshot = readMemorySnapshotAt(id, at);
-		if (!snapshot) return reply.code(404).send({ error: "No stored memory for that moment." });
-		return snapshot;
-	} catch (e) {
-		app.log.warn({ err: (e as Error).message }, "failed to read memory snapshot");
-		return reply.code(500).send({ error: "Failed to read the memory snapshot." });
+		// The error's kind alone: its words could hold what was typed.
+		app.log.warn({ errName: e instanceof Error ? e.name : "Error" }, "a search over the rooms failed");
+		return reply.code(500).send({ error: "Your rooms couldn't be searched just now." });
 	}
 });

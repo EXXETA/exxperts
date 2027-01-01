@@ -1,0 +1,33 @@
+/* THE DESKTOP APP'S SMALL WINDOW (desktop/small-window.tsx): one room's chat, after a question asked from anywhere. Its bar
+   moves the window and has two marks, to open the room in the app and to close; the rest of the app stays away. */
+html.small-window :is(.sidebar, .sidebar-toggle-floating, .desktop-drag-strip, .sidebar-drawer-backdrop) { display: none; }
+html.small-window.desktop-app .app .topbar.topbar { min-height: 48px; padding: 0 10px 0 16px; -webkit-app-region: drag; }
+html.small-window .topbar :is(button, a) { -webkit-app-region: no-drag; }
+/* What opens over the bar is pressed, not dragged. */
+html.small-window :is([aria-modal="true"], [role="dialog"], [role="menu"], .room-toast) { -webkit-app-region: no-drag; }
+html.small-window .topbar-actions .rs-btn.rs-btn-sm { --btn-h: 28px; }
+/* Wide or narrow, the room has the whole window: the app's page keeps a column for the sidebar, which isn't here. */
+html.small-window .app > .workbench { grid-column: 1 / -1; }
+/* A file covers that bar, or stands beside it: its own line moves the window then, and nothing stands before its name. */
+html.small-window .artifact-viewer-head { -webkit-app-region: drag; }
+html.small-window .artifact-viewer-head :is(button, a, input) { -webkit-app-region: no-drag; }
+html.small-window:not(.room-window).desktop-app .workbench.with-file-pane .artifact-viewer-head { padding-left: 14px; }
+/* A computer's pointer needs no button as wide as a finger; and in a window this low they would stand on the file's words. */
+@media (hover: hover) { html.small-window .file-zoom button { min-width: 28px; height: 28px; } }
+@media (max-height: 420px) { html.small-window .file-zoom { display: none; } }
+/* The models: a small menu over their button. The phone's sheet and its veil would take half of so small a window. */
+html.small-window .model-pick-sheet-backdrop { background: none; }
+html.small-window .model-pick-panel.model-pick-sheet {
+	left: auto;
+	right: 14px;
+	bottom: 64px;
+	width: min(304px, 100vw - 28px);
+	max-height: calc(100dvh - 128px);
+	padding: 6px;
+	background: var(--exx-menu-bg);
+	border-radius: 12px;
+}
+html.small-window .model-pick-panel.model-pick-sheet::before { display: none; }
+html.small-window .model-pick-sheet .model-pick-row { padding: 8px 10px; }
+html.small-window .model-pick-sheet .model-pick-list-head { padding: 2px 4px 2px 2px; }
+html.small-window .model-pick-sheet .room-model-menu-kicker { padding: 6px 10px 4px; }

@@ -20,9 +20,10 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import { authedFetch, type AuthedFetchInit, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
-import { chatLinesOf, chatOf, factsReply, FILLER, LEARN_TASK, type LearnCall, type LearnRoom, learnRooms, notesShownIn, oldNotesSplitReply, plantLearnStart, plantOldItem, plantOldNotes, OLD_NOTES_TASK, NEWER_WORDS_TASK, plantMemoryOn, SETTLED_TASK, SHORTEN_TASK, startLearnModel, SUMMARIES_TASK, summariesFactsReply, summaryShownIn, writeLearnModelSettings } from "./smoke-learn-model.js";
+import { chatLinesOf, chatOf, factsReply, FILLER, LEARN_TASK, OLDER_NOTES_TASK, type LearnCall, type LearnRoom, learnRooms, notesShownIn, oldNotesSplitReply, plantLearnStart, plantOldItem, plantOldNotes, OLD_NOTES_TASK, NEWER_WORDS_TASK, plantMemoryOn, SETTLED_TASK, SHORTEN_TASK, startLearnModel, SUMMARIES_TASK, summariesFactsReply, summaryShownIn, writeLearnModelSettings } from "./smoke-learn-model.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
@@ -75,16 +76,17 @@ writeLearnModelSettings({ agentDir, appDir, url: model.url, models: [{ id: CHAT.
 const kit = await learnRooms({ root, cwd, chat: CHAT, model });
 const convert = await import("../src/memory-summaries-to-notes.js");
 const { undoMemorySave } = await import("../src/memory-undo.js");
-const { stopLearn } = await import("../src/memory-learn.js");
+const { chatLearnRecord, itemAsNote, lineIdOf, stopLearn } = await import("../src/memory-learn.js");
 const { buildRoomMemoryHistoryPage } = await import("../src/memory-api.js");
 const { noteRowMeta, UPGRADE_DONE_LINE, UPGRADE_LEFT_OUT_LINE, UPGRADE_RUNNING_LINE } = await import("../../web-ui/src/memory-surface-copy.js");
 const { readChangeSaves } = await import("../src/memory-changes.js");
 const { createPersistentAgentInstance } = await import("../src/persistent-agent-store.js");
 const { newRoomGoal } = await import("../src/open-items.js");
-const { readHeldChanges, setMemoryApplyCutForTests } = await import("../src/memory-apply.js");
+const { applyNoteChangesLocked, runChangeRowsOf, readHeldChanges, setMemoryApplyCutForTests } = await import("../src/memory-apply.js");
 const { recentContextSessions } = await import("../src/absorb-consolidation.js");
 const { entryBaseId, localDay, parseMemoryDocument, renderMemoryDocument } = await import("../src/memory-entries.js");
-const { CHAT_LEARN_RULES, LEARN_INSTRUCTIONS_TOKENS, LEARN_RULES, learnPrompt, NOTE_LIMIT_CHARS, SUMMARY_AGAIN_LINE, SUMMARY_LEFT_OUT_LINE, SUMMARY_ORDER_LINE } = await import("../src/memory-learn-prompt.js");
+const { CHAT_LEARN_RULES } = await import("../src/note-taking-rules.js");
+const { LEARN_INSTRUCTIONS_TOKENS, LEARN_RULES, learnPrompt, NOTE_LIMIT_CHARS, SUMMARY_AGAIN_LINE, SUMMARY_LEFT_OUT_LINE, SUMMARY_ORDER_LINE } = await import("../src/memory-learn-prompt.js");
 const { readArchive } = await import("../src/memory-entries-store.js");
 const { deleteNotesAskedInChat } = await import("../src/forget-note.js");
 const { forgottenRowKey } = await import("../src/persistent-room-tool-policy.js");
@@ -145,7 +147,7 @@ function plant(agentId: string, blocks: string[], file = memoryFile(agentId)): v
 	fs.writeFileSync(file, `${head}## Recent Context\n\n${blocks.join("\n\n")}\n${next >= 0 ? `\n${rest.slice(next)}` : ""}`);
 }
 const waitingOf = (agentId: string) => recentContextSessions(loadMemoryDocument(agentId, { migrate: "in-memory" }).doc.recentContext);
-const room = (label: string, blocks = [summary(1, ["the courier is Hermes"]), summary(2, ["the budget is 4200 euros"])], options = {}): LearnRoom => {
+const room = (label: string, blocks = [summary(1, ["the courier is Zelvik"]), summary(2, ["the budget is 4200 euros"])], options = {}): LearnRoom => {
 	const made = kit.makeRoom(label, options);
 	plant(made.agentId, blocks);
 	return made;
@@ -192,7 +194,7 @@ function benchHolds(made: LearnRoom, bench: BenchRoom, label: string): void {
 	assert(waitingOf(made.agentId).length === 0, `${label}: every summary left memory, got ${waitingOf(made.agentId).length} waiting`);
 	const long = movedNotes(made, bench).filter((note) => note.text.length > 300);
 	assert(long.length === 0, `${label}: no note the move writes is over 300 characters, got ${long.map((note) => note.text.length).join(", ")}`);
-	// Nothing is lost: a planted fact is in a live note or in Archived notes, where Bring back finds it.
+	// Nothing is lost: a planted fact is in a live note or in Archived notes, where Put back finds it.
 	assert(scoreMove(bench, keptNotes(made)).lost.length === 0, `${label}: every planted fact is in a note or in Archived notes, lost ${scoreMove(bench, keptNotes(made)).lost.join(", ")}`);
 	const score = scoreMove(bench, benchNotes(made));
 	assert(score.madeUp.length === 0, `${label}: no number nobody said, got ${score.madeUp.join("; ")}`);
@@ -213,20 +215,34 @@ const summariesCalls = () => model.learnCalls.filter((call) => call.prompt.inclu
 const moveCalls = () => model.learnCalls.filter((call) => call.prompt.includes(SUMMARIES_TASK) || call.prompt.includes(OLD_NOTES_TASK));
 /** Old notes planted in the room's memory file; their ids, in order. */
 const plantOld = (agentId: string, texts: string[], file = memoryFile(agentId)): string[] => plantOldNotes(file, texts);
-/**
- * An open item as one made after the update's start: the update has already made the room's open items notes, and its
- * record says so, as when she adds one between two of its answers. Its id.
- */
+/** An open item as one made after the update's start, as when she adds one between two of its answers. Its id. */
 function itemAfterStart(made: LearnRoom, text: string): string {
 	const id = plantOldItem(memoryFile(made.agentId), text);
 	updateStarted(made);
 	return id;
 }
-/** The update's record as it stands once it has made the room's open items notes: an item made after this stays one. */
+/** The update's record as it stands once it has begun. */
 function updateStarted(made: LearnRoom): void {
 	const record = path.join(createPersistentAgentInstance(made.agentId).runtimeDir(), "summaries-to-notes.json");
 	fs.mkdirSync(path.dirname(record), { recursive: true });
 	if (!fs.existsSync(record)) fs.writeFileSync(record, JSON.stringify({ schemaVersion: 2, moveId: "move_items_done", summaries: {}, oldDone: [], itemsAsNotes: true }));
+}
+/** An old to-do in a room whose update an earlier version began: there the update first made every open item a note. Its id. */
+function todoMadeNote(made: LearnRoom, text: string): string {
+	const id = plantOldItem(memoryFile(made.agentId), text);
+	updateStarted(made);
+	const source = renderMemoryDocument(loadMemoryDocument(made.agentId, { migrate: false }).doc, "storage");
+	const rows = runChangeRowsOf(source, renderMemoryDocument(itemAsNote(parseMemoryDocument(source), id), "storage"), { archiveAppend: [] });
+	const runId = `summaries_items_${id.replace(/\D/g, "")}`;
+	applyNoteChangesLocked(made.agentId, { runKind: "chat-learn", runId, readAt: new Date().toISOString(), rows, archiveAppend: [] }, {
+		why: "chat-learn",
+		snapshotLabel: "chat-learn",
+		unseen: true,
+		whileAnswering: "land",
+		eventRecord: (input) => chatLearnRecord(made.agentId, { runId, trigger: "summaries", lineId: lineIdOf("move_items_done"), model: CHAT, archiveAppend: [], run: () => ({ rewritten: 1, refused: 0 }) }, input),
+	});
+	assert(kit.notesOf(made.agentId).find((each) => each.id === id)?.kind === "fact", `the to-do is a note, got ${JSON.stringify(kit.notesOf(made.agentId))}`);
+	return id;
 }
 /**
  * A note as the release before left one she added or edited by hand: nothing in it says whose it is, only her record
@@ -349,24 +365,26 @@ async function updatedWithChatBefore(label: string, first = "Good morning.", lon
 	assert(await runMemoryUpdate(made.agentId) === "done", "the update runs");
 	kit.said(made, first);
 	kit.answered(made, "Noted.");
+	// What the socket writes as her message is answered: the chat from before waits for it.
+	(await import("../src/memory-pause.js")).recordChatCall(made.agentId, made.threadId, { provider: CHAT.provider, cost: { cacheWrite: 0 } } as never);
 	const reply = model.replyFor;
 	model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) || call.prompt.includes(OLD_NOTES_TASK) ? reply(call) : splitItemReply(call) ?? reply(call));
 	return made;
 }
 /** The learn of the chat from before, at the end of her first turn since the update; its calls. */
 const learnFromBefore = async (made: LearnRoom): Promise<LearnCall[]> => {
-	const calls = await kit.learnNow(made, "mark");
+	// A note it splits off reads much like the one it came from, so one small ask may follow.
+	const calls = (await kit.learnNow(made, "mark")).filter((call) => !call.prompt.includes(OLDER_NOTES_TASK));
 	assert(calls.length === 1 && calls[0].prompt.includes(OLD_ASK), `one call reads the chat from before, got ${calls.length}`);
 	return calls;
 };
 const openItems = (made: LearnRoom) => kit.notesOf(made.agentId).filter((entry) => entry.kind === "item" && entry.status !== "done");
-/** Every word the learn of the chat from before gave is in a note, none of them an open item. */
+/** The two old items stand on the list as they were, and what the learn of the chat from before gave beside them is notes, no open items. */
 function splitWordsAreNotes(made: LearnRoom): void {
 	const notes = kit.notesOf(made.agentId);
-	for (const words of ["Order the new chairs", "Ask Ilse which colour", "Book the van for Friday", "Renew the parking permit"]) {
-		const holding = notes.filter((entry) => entry.text.toLowerCase().includes(words.toLowerCase()));
-		assert(holding.length > 0 && holding.every((entry) => entry.kind !== "item"), `"${words}" is a note and no open item, got ${JSON.stringify(holding.length > 0 ? holding : notes)}`);
-	}
+	const old = openItems(made).filter((entry) => !entry.text.includes("Call the bank")).map((entry) => entry.text);
+	assert(isDeepStrictEqual(old, [THREE_JOBS, "- Renew the parking permit."]), `the old items stand as they were and no other, got ${JSON.stringify(old)}`);
+	for (const words of ["Ask Ilse which colour", "Book the van for Friday"]) assert(notes.some((entry) => entry.kind !== "item" && entry.text.includes(words)), `"${words}" is a note, got ${JSON.stringify(notes)}`);
 }
 /** An open item as a learn of the chat from before saved it on `saved`, its words from `learned`; its id. */
 function plantLearnedItem(made: LearnRoom, text: string, saved: string, learned: string): string {
@@ -477,15 +495,15 @@ try {
 	await row("an answer of hers turns the summaries into notes, read together in one call and saved in one save, to the model that answered, with one line", async () => {
 		const made = room("Once");
 		const shown = await shownIn(made.agentId);
-		assert(shown.length === 2 && shown.join("\n").includes("Hermes") && !/rc_metadata|Session arc/.test(shown.join("\n")), `the Memory tab shows both in plain words, got ${JSON.stringify(shown)}`);
+		assert(shown.length === 2 && shown.join("\n").includes("Zelvik") && !/rc_metadata|Session arc/.test(shown.join("\n")), `the Memory tab shows both in plain words, got ${JSON.stringify(shown)}`);
 		const calls = await answered(made);
 		const read = summaryShownIn(calls[0]?.prompt ?? "");
-		assert(calls.length === 1 && read.includes("Hermes") && read.includes("4200") && read.indexOf("Hermes") < read.indexOf("4200"), `one call reads both, oldest first, got ${calls.length}`);
+		assert(calls.length === 1 && read.includes("Zelvik") && read.includes("4200") && read.indexOf("Zelvik") < read.indexOf("4200"), `one call reads both, oldest first, got ${calls.length}`);
 		assert(calls.every((call) => call.model === CHAT.model), `the calls go to the model that answered, never ${MEMORY_MODEL}, got ${calls.map((call) => call.model).join(", ")}`);
 		// The upgrade reads with the learn's lines its measures rest on, not the chat learn's own.
 		assert(calls.every((call) => call.prompt.includes(LEARN_RULES) && !call.prompt.includes(CHAT_LEARN_RULES)), "the call carries the upgrade's learn lines");
 		assert(waitingOf(made.agentId).length === 0 && (await shownIn(made.agentId)).length === 0, "the summaries left memory");
-		assert(kit.noteTexts(made.agentId).includes("the courier is Hermes") && kit.noteTexts(made.agentId).includes("4200"), "their facts are notes");
+		assert(kit.noteTexts(made.agentId).includes("the courier is Zelvik") && kit.noteTexts(made.agentId).includes("4200"), "their facts are notes");
 		assert(conversions(made).length === 1, "one save takes both");
 		assert(lines(made).length === 1 && lines(made)[0].roomChange.summaries === 2, `one line naming two summaries, got ${JSON.stringify(lines(made))}`);
 		assert((await answered(made)).length === 0 && lines(made).length === 1, "the next answer does nothing more");
@@ -494,7 +512,7 @@ try {
 	await row("on the 20 summary room a reply with one note that rests on nothing loses only that note: no summary is filed whole, no note the move writes is over 300 characters, and every planted fact is in a note", async () => {
 		const { made, bench } = benchIn("Twenty", 20);
 		// One note that no summary holds, beside an honest note for every bullet of every summary.
-		const nameless = { op: "add", topic: "Facts", text: "The courier is Hermes.", sources: ["M99"], quote: "the courier is hermes" };
+		const nameless = { op: "add", topic: "Facts", text: "The courier is Zelvik.", sources: ["M99"], quote: "the courier is zelvik" };
 		model.replyFor = (call) => {
 			if (call.prompt.includes(OLD_NOTES_TASK)) return "```json\n{\"ops\": []}\n```";
 			if (!call.prompt.includes("## The summaries")) return moveReply(call.prompt, (op, at) => (at === 0 ? [op, nameless as any] : op));
@@ -519,7 +537,7 @@ try {
 		const honest = new Map([
 			["Nina Vogel owns", "Nina Vogel owns Harbour Café and signs every order above EUR 5000."],
 			["Leaseco charges", "Leaseco CHF 600 a month for the espresso machine in the Zurich pop-up."],
-			["We chose Lindner", "Lindner's menu boards cost 8,200 euros for all four branches."],
+			["We chose Lindquell", "Lindquell's menu boards cost 8,200 euros for all four branches."],
 			["Mateo Silva runs", "Mateo Silva runs the Neustadt branch since Aylin Demir moved to the Head Office."],
 		]);
 		model.replyFor = (call) => (call.prompt.includes(OLD_NOTES_TASK) ? "```json\n{\"ops\": []}\n```" : moveReply(call.prompt, (op) => {
@@ -706,19 +724,19 @@ try {
 		assert((await answered(off)).length === 0 && waitingOf(off.agentId).length === 2, "Memory off: no call, and the summaries stay");
 		const quiet = room("Quiet");
 		const quietOld = room("Quiet old", []);
-		plantOld(quietOld.agentId, ["the courier is Hermes; the budget is 4200 euros"]);
+		plantOld(quietOld.agentId, ["the courier is Zelvik; the budget is 4200 euros"]);
 		const oldBefore = fs.readFileSync(memoryFile(quietOld.agentId), "utf-8");
 		const before = moveCalls().length;
 		await runStartupResumes();
 		await runMemoryUpdatePass();
 		assert(moveCalls().length === before && waitingOf(quiet.agentId).length === 2 && fs.readFileSync(memoryFile(quietOld.agentId), "utf-8") === oldBefore, "a start calls nothing and changes nothing, in a room with summaries or with old notes");
 		const offOld = room("Off old", [], { memory: false });
-		plantOld(offOld.agentId, ["the courier is Hermes; the budget is 4200 euros"]);
+		plantOld(offOld.agentId, ["the courier is Zelvik; the budget is 4200 euros"]);
 		assert((await answered(offOld)).length === 0 && moveCalls().length === before, "Memory off: no call for old notes either");
 		const fresh = room("Made in 0.17", []);
 		assert((await answered(fresh)).length === 0 && moveCalls().length === before && conversions(fresh).length === 0, "a room made in 0.17 has no old notes, and gets no call");
 		const folded = room("Made in 0.17 with Memorize", []);
-		plantToday(folded.agentId, ["the courier is Hermes; the budget is 4200 euros"]);
+		plantToday(folded.agentId, ["the courier is Zelvik; the budget is 4200 euros"]);
 		const foldedBefore = fs.readFileSync(memoryFile(folded.agentId), "utf-8");
 		assert((await answered(folded)).length === 0 && moveCalls().length === before && fs.readFileSync(memoryFile(folded.agentId), "utf-8") === foldedBefore, "a room made in 0.17 whose notes Memorize folded in gets no call and keeps its notes");
 		kit.setMemoryOn(off.agentId, true, kit.switchedOn());
@@ -736,7 +754,7 @@ try {
 		/** A run's journal from a room of its own, cut while its first call is out, and once it stands ready. */
 		const journals = async (kind: "memorize" | "review"): Promise<{ from: string; cut: string; ready: string }> => {
 			const template = room(`Run template ${kind}`);
-			plantOld(template.agentId, ["the courier is Hermes", "the budget is 4200 euros"]);
+			plantOld(template.agentId, ["the courier is Zelvik", "the budget is 4200 euros"]);
 			const file = path.join(root, template.agentId, "runtime", `${kind}-run.json`);
 			let calls = 0;
 			let release = () => {};
@@ -744,7 +762,7 @@ try {
 			const answer = async (text: string) => { calls += 1; await out; return { text, usage }; };
 			const ops = (list: object[]) => `Done.\n\n\`\`\`json\n${JSON.stringify({ ops: list })}\n\`\`\`\n`;
 			const runId = kind === "memorize"
-				? absorb.startAbsorbRun({ agentId: template.agentId, assessmentMarkdown: "## What these sessions leave behind\n\n- The courier and the budget.", model: lock, generate: () => answer(ops([{ op: "add", topic: "Couriers", kind: "fact", text: "The courier is Hermes." }])) }).runId
+				? absorb.startAbsorbRun({ agentId: template.agentId, assessmentMarkdown: "## What these sessions leave behind\n\n- The courier and the budget.", model: lock, generate: () => answer(ops([{ op: "add", topic: "Couriers", kind: "fact", text: "The courier is Zelvik." }])) }).runId
 				: review.startReviewRun(template.agentId, { depth: "tidy", model: lock, generate: () => answer(ops([])) }).runId;
 			await waitUntil(() => calls > 0 && fs.existsSync(file), `the ${kind} run's first call is out`);
 			const cut = fs.readFileSync(file, "utf-8");
@@ -760,7 +778,7 @@ try {
 			const made = await journals(kind);
 			for (const [which, text] of [["cut", made.cut], ["ready", made.ready]] as const) {
 				const left = room(`Left ${kind} ${which}`);
-				plantOld(left.agentId, ["the courier is Hermes", "the budget is 4200 euros"]);
+				plantOld(left.agentId, ["the courier is Zelvik", "the budget is 4200 euros"]);
 				const file = path.join(root, left.agentId, "runtime", `${kind}-run.json`);
 				fs.mkdirSync(path.dirname(file), { recursive: true });
 				fs.writeFileSync(file, JSON.stringify(asReleaseBefore(JSON.parse(text.split(made.from).join(left.agentId)))));
@@ -796,7 +814,7 @@ try {
 
 	await row("three paid calls at most for a summary no reply can read, across her messages: two with the first, one with the next, then its lines go to Archived notes; nothing is lost and code writes no note", async () => {
 		// Four long summaries, each a batch of its own.
-		const first = ["the courier is Hermes", "the budget is 4200 euros", "the van is white", "the gym is Olympia"];
+		const first = ["the courier is Zelvik", "the budget is 4200 euros", "the van is white", "the gym is Olympia"];
 		const made = room("Tries", first.map((fact, at) => summary(at + 1, [fact, ...LONG])));
 		model.replyFor = () => "no block here";
 		const calls: LearnCall[] = [];
@@ -823,7 +841,7 @@ try {
 		assert((await answered(made)).length === 1 && waitingOf(made.agentId).length === 0, "the model back, the next answer converts them, both in one call");
 		// A room with only old notes waits the same: no save, no try spent, and its notes are rewritten once the model answers.
 		const oldOnly = room("Refused old notes", []);
-		const [split] = plantOld(oldOnly.agentId, ["the courier is Hermes; the budget is 4200 euros"]);
+		const [split] = plantOld(oldOnly.agentId, ["the courier is Zelvik; the budget is 4200 euros"]);
 		const words = kit.notesOf(oldOnly.agentId).find((each) => each.id === split)?.text;
 		model.refuseWith = 429;
 		for (let i = 0; i < 4; i += 1) await answered(oldOnly);
@@ -841,7 +859,7 @@ try {
 		model.refuseIf = (call) => call.prompt.includes(OLD_NOTES_TASK);
 		const first = await answered(capped);
 		assert(first.filter((call) => call.prompt.includes(SUMMARIES_TASK)).length === 1, `one call for both summaries, got ${first.map((call) => call.prompt.includes(OLD_NOTES_TASK) ? "old" : "summaries").join(", ")}`);
-		assert(conversions(capped).length === 1 && waitingOf(capped.agentId).length === 0 && kit.noteTexts(capped.agentId).includes("Hermes") && kit.noteTexts(capped.agentId).includes("4200"), "the summaries saved before the refusal stay saved");
+		assert(conversions(capped).length === 1 && waitingOf(capped.agentId).length === 0 && kit.noteTexts(capped.agentId).includes("Zelvik") && kit.noteTexts(capped.agentId).includes("4200"), "the summaries saved before the refusal stay saved");
 		assert(kit.notesOf(capped.agentId).find((each) => each.id === van)?.text === vanWords && lines(capped).length === 0, "the old note stays as it was, and the move is owed: no line yet");
 		reset();
 		const before = model.learnCalls.length;
@@ -858,7 +876,7 @@ try {
 		const made = room("Thin");
 		model.replyFor = () => "```json\n{\"ops\": []}\n```";
 		await answered(made);
-		assert(waitingOf(made.agentId).length === 0 && keptText(made).includes("Hermes") && keptText(made).includes("4200") && !kit.noteTexts(made.agentId).includes("Hermes"), "an empty reply loses nothing and writes no note");
+		assert(waitingOf(made.agentId).length === 0 && keptText(made).includes("Zelvik") && keptText(made).includes("4200") && !kit.noteTexts(made.agentId).includes("Zelvik"), "an empty reply loses nothing and writes no note");
 		reset();
 	});
 
@@ -876,17 +894,17 @@ try {
 	});
 
 	await row("a note resting on two summaries of one call lands, an add and a change of an older note alike, and neither summary's lines go to Archived notes", async () => {
-		const made = room("Two summaries", [summary(1, ["the courier is Hermes", "the office moves to Kiel"]), summary(2, ["deliveries come on Tuesdays", "the new office is on the second floor"])]);
+		const made = room("Two summaries", [summary(1, ["the courier is Zelvik", "the office moves to Kiel"]), summary(2, ["deliveries come on Tuesdays", "the new office is on the second floor"])]);
 		const [office] = plantOldNotes(memoryFile(made.agentId), ["The office is in Hamburg."]);
 		const refOf = (prompt: string, words: string) => chatLinesOf(prompt).find((line) => line.text.includes(words))?.ref;
 		let both = 0;
 		model.replyFor = (call) => {
 			if (!call.prompt.includes(SUMMARIES_TASK)) return "```json\n{\"ops\": []}\n```";
-			const refs = ["the courier is Hermes", "deliveries come on Tuesdays", "the office moves to Kiel", "the new office is on the second floor"].map((words) => refOf(call.prompt, words));
+			const refs = ["the courier is Zelvik", "deliveries come on Tuesdays", "the office moves to Kiel", "the new office is on the second floor"].map((words) => refOf(call.prompt, words));
 			if (refs.some((ref) => !ref)) return "```json\n{\"ops\": []}\n```";
 			both += 1;
 			return `\`\`\`json\n${JSON.stringify({ ops: [
-				{ op: "add", topic: "Deliveries", text: "The courier Hermes delivers on Tuesdays.", sources: [refs[0], refs[1]] },
+				{ op: "add", topic: "Deliveries", text: "The courier Zelvik delivers on Tuesdays.", sources: [refs[0], refs[1]] },
 				{ op: "change", id: office, text: "The office is in Kiel, on the second floor.", sources: [refs[2], refs[3]] },
 			] })}\n\`\`\``;
 		};
@@ -894,40 +912,40 @@ try {
 		reset();
 		assert(both === 1, `both summaries are read in one call, got ${both}`);
 		const notes = kit.notesOf(made.agentId);
-		assert(waitingOf(made.agentId).length === 0 && notes.some((each) => each.text.includes("The courier Hermes delivers on Tuesdays.")), `the add citing both summaries lands, got ${JSON.stringify(notes.map((each) => each.text))}`);
-		const both_ = notes.find((each) => each.text.includes("The courier Hermes delivers on Tuesdays."));
+		assert(waitingOf(made.agentId).length === 0 && notes.some((each) => each.text.includes("The courier Zelvik delivers on Tuesdays.")), `the add citing both summaries lands, got ${JSON.stringify(notes.map((each) => each.text))}`);
+		const both_ = notes.find((each) => each.text.includes("The courier Zelvik delivers on Tuesdays."));
 		assert(both_?.learned === "2026-03-10", `a note resting on two summaries is of the newer one's day, got ${both_?.learned}`);
 		assert(notes.some((each) => each.id === office && each.text.includes("The office is in Kiel, on the second floor.")) && notes.filter((each) => each.id !== office && each.text.includes("Hamburg")).length === 1, `the change citing both summaries lands in place, and the old place, said in other words, stays once beside it, got ${JSON.stringify(notes.map((each) => [each.id, each.text]))}`);
-		const archived = readArchive(made.agentId).filter((each) => /Hermes|Tuesdays|Kiel|second floor/.test(each.text)).map((each) => each.text);
+		const archived = readArchive(made.agentId).filter((each) => /Zelvik|Tuesdays|Kiel|second floor/.test(each.text)).map((each) => each.text);
 		assert(archived.length === 0, `no line either note rests on goes to Archived notes, got ${JSON.stringify(archived)}`);
 	});
 
 	await row("a summary removed while a reply resting on it and another summary is out: nothing of the reply is saved, the other summary waits and the next answer reads it alone, the removed one's words in no call, note or Archived notes", async () => {
-		const made = room("Joint, one removed", [summary(1, ["the courier is Hermes"]), summary(2, ["deliveries come on Tuesdays"])]);
+		const made = room("Joint, one removed", [summary(1, ["the courier is Zelvik"]), summary(2, ["deliveries come on Tuesdays"])]);
 		const refOf = (prompt: string, words: string) => chatLinesOf(prompt).find((line) => line.text.includes(words))?.ref;
 		model.replyFor = (call) => {
 			if (!call.prompt.includes(SUMMARIES_TASK)) return "```json\n{\"ops\": []}\n```";
-			const [courier, days] = ["the courier is Hermes", "deliveries come on Tuesdays"].map((words) => refOf(call.prompt, words));
-			const ops = courier && days ? [{ op: "add", topic: "Deliveries", text: "The courier Hermes delivers on Tuesdays.", sources: [courier, days] }] : days ? [{ op: "add", topic: "Deliveries", text: "Deliveries come on Tuesdays.", sources: [days] }] : [];
+			const [courier, days] = ["the courier is Zelvik", "deliveries come on Tuesdays"].map((words) => refOf(call.prompt, words));
+			const ops = courier && days ? [{ op: "add", topic: "Deliveries", text: "The courier Zelvik delivers on Tuesdays.", sources: [courier, days] }] : days ? [{ op: "add", topic: "Deliveries", text: "Deliveries come on Tuesdays.", sources: [days] }] : [];
 			return `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		};
 		model.holdIf = (call) => call.prompt.includes(SUMMARIES_TASK);
 		const before = summariesCalls().length;
 		convert.convertSummariesAfterAnswer(made.agentId, made.threadId, CHAT);
 		await waitUntil(() => model.held.length === 1, "the call reading both summaries goes out");
-		assert(summaryShownIn(model.held[0]!.call.prompt).includes("Hermes") && summaryShownIn(model.held[0]!.call.prompt).includes("Tuesdays"), "one call reads both");
+		assert(summaryShownIn(model.held[0]!.call.prompt).includes("Zelvik") && summaryShownIn(model.held[0]!.call.prompt).includes("Tuesdays"), "one call reads both");
 		plant(made.agentId, [summary(2, ["deliveries come on Tuesdays"])]);
 		model.holdIf = () => false;
 		model.letHeldGo();
 		await convert.summariesSettledForTests();
 		const everywhere = () => `${kit.noteTexts(made.agentId)}\n${readArchive(made.agentId).map((entry) => entry.text).join("\n")}`;
-		assert(!everywhere().includes("Hermes") && !everywhere().includes("Tuesdays"), `nothing of the held reply is saved, got ${everywhere()}`);
+		assert(!everywhere().includes("Zelvik") && !everywhere().includes("Tuesdays"), `nothing of the held reply is saved, got ${everywhere()}`);
 		assert(waitingOf(made.agentId).length === 1 && waitingOf(made.agentId)[0]!.text.includes("Tuesdays"), "the other summary waits");
 		const next = await answered(made);
 		reset();
-		assert(next.length === 1 && !next[0]!.prompt.includes("Hermes") && summaryShownIn(next[0]!.prompt).includes("Tuesdays"), `the next answer reads it alone in one call, with no word of the removed one, got ${next.length} calls`);
+		assert(next.length === 1 && !next[0]!.prompt.includes("Zelvik") && summaryShownIn(next[0]!.prompt).includes("Tuesdays"), `the next answer reads it alone in one call, with no word of the removed one, got ${next.length} calls`);
 		assert(summariesCalls().length === before + 2, `two calls in all, got ${summariesCalls().length - before}`);
-		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Deliveries come on Tuesdays.") && !everywhere().includes("Hermes"), `its note lands, and the removed summary's words are nowhere, got ${everywhere()}`);
+		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Deliveries come on Tuesdays.") && !everywhere().includes("Zelvik"), `its note lands, and the removed summary's words are nowhere, got ${everywhere()}`);
 	});
 
 	await row("a summary's change that cuts an old note's figure, code or name out of live memory leaves the old words whole in Archived notes, though a newer value then replaces the change; one that keeps every value leaves none there", async () => {
@@ -980,7 +998,7 @@ try {
 
 
 	await row("a reply the model's limit cut off is one failed call for its batch only: nothing in it is taken, the next call asks again, and nothing is lost", async () => {
-		const made = room("Cut off", [summary(1, ["the courier is Hermes", "the budget is 4200 euros"]), summary(2, ["the van is white"])]);
+		const made = room("Cut off", [summary(1, ["the courier is Zelvik", "the budget is 4200 euros"]), summary(2, ["the van is white"])]);
 		let first = true;
 		model.finishFor = () => {
 			const cut = first;
@@ -988,35 +1006,35 @@ try {
 			return cut ? "length" : "stop";
 		};
 		// Cut inside its answer: the block never closes.
-		model.replyFor = (call) => (first ? `\`\`\`json\n{"ops": [${JSON.stringify({ op: "add", topic: "Facts", text: "Hermes is the courier, from the cut reply.", quote: "FACT the courier is Hermes" })}, {"op": "add", "topic": "Facts", "text": "The next note is the bud` : summariesFactsReply(call.prompt));
+		model.replyFor = (call) => (first ? `\`\`\`json\n{"ops": [${JSON.stringify({ op: "add", topic: "Facts", text: "Zelvik is the courier, from the cut reply.", quote: "FACT the courier is Zelvik" })}, {"op": "add", "topic": "Facts", "text": "The next note is the bud` : summariesFactsReply(call.prompt));
 		const calls = await answered(made);
 		reset();
 		// Both summaries are read in one call: the cut call, then one more for the two.
-		assert(calls.length === 2 && summaryShownIn(calls[1].prompt).includes("Hermes") && summaryShownIn(calls[1].prompt).includes("the van is white"), `the cut call, then one more for its summaries, got ${calls.length}`);
+		assert(calls.length === 2 && summaryShownIn(calls[1].prompt).includes("Zelvik") && summaryShownIn(calls[1].prompt).includes("the van is white"), `the cut call, then one more for its summaries, got ${calls.length}`);
 		assert(!kit.noteTexts(made.agentId).includes("cut reply"), "nothing of the cut reply is taken");
-		assert(waitingOf(made.agentId).length === 0 && ["Hermes", "4200", "the van is white"].every((words) => kit.noteTexts(made.agentId).includes(words)), "the next call keeps both facts, and the other summary lands");
+		assert(waitingOf(made.agentId).length === 0 && ["Zelvik", "4200", "the van is white"].every((words) => kit.noteTexts(made.agentId).includes(words)), "the next call keeps both facts, and the other summary lands");
 	});
 
 	await row("an op with no quote, a quote the summary lacks, or one that is no note, is left out alone: the rest of the reply lands, and its line, with a value no note says, is asked again once, alone", async () => {
-		const first = { op: "add", topic: "Facts", text: "The courier is Hermes.", quote: "FACT the courier is Hermes" };
+		const first = { op: "add", topic: "Facts", text: "The courier is Zelvik.", quote: "FACT the courier is Zelvik" };
 		const broken: Array<[string, object]> = [
 			["no quote", { op: "add", topic: "Facts", text: "The budget is 9900 euros." }],
 			["a quote the summary lacks", { op: "add", topic: "Facts", text: "The budget is 9900 euros.", quote: "the budget is 9900 euros" }],
-			["no text", { op: "add", topic: "Facts", note: "The budget is 9900 euros.", quote: "FACT the budget is 4200 euros" }],
+			["no text", { op: "add", topic: "Facts", words: "The budget is 9900 euros.", quote: "FACT the budget is 4200 euros" }],
 		];
 		for (const [name, second] of broken) {
-			const made = room(`Broken ${name}`, [summary(1, ["the courier is Hermes", "the budget is 4200 euros"])]);
+			const made = room(`Broken ${name}`, [summary(1, ["the courier is Zelvik", "the budget is 4200 euros"])]);
 			let calls = 0;
 			model.replyFor = (call) => (calls++ === 0 ? `\`\`\`json\n${JSON.stringify({ ops: [first, second] })}\n\`\`\`` : summariesFactsReply(call.prompt));
 			const asked = await answered(made);
 			reset();
-			assert(asked.length === 2 && summaryShownIn(asked[1].prompt).includes("4200") && !summaryShownIn(asked[1].prompt).includes("Hermes"), `${name}: the budget's line is asked again, alone, got ${asked.length} calls`);
-			assert(waitingOf(made.agentId).length === 0 && conversions(made).length === 1 && kit.noteTexts(made.agentId).includes("Hermes") && kit.noteTexts(made.agentId).includes("4200") && !keptText(made).includes("9900") && !kit.noteTexts(made.agentId).includes("9900"), `${name}: the courier and the budget are notes, and nothing of the op left out is anywhere, got ${kit.noteTexts(made.agentId)}`);
+			assert(asked.length === 2 && summaryShownIn(asked[1].prompt).includes("4200") && !summaryShownIn(asked[1].prompt).includes("Zelvik"), `${name}: the budget's line is asked again, alone, got ${asked.length} calls`);
+			assert(waitingOf(made.agentId).length === 0 && conversions(made).length === 1 && kit.noteTexts(made.agentId).includes("Zelvik") && kit.noteTexts(made.agentId).includes("4200") && !keptText(made).includes("9900") && !kit.noteTexts(made.agentId).includes("9900"), `${name}: the courier and the budget are notes, and nothing of the op left out is anywhere, got ${kit.noteTexts(made.agentId)}`);
 		}
 	});
 
 	await row("a change whose quote the summary lacks is left out alone: the note it aims at stands as it was, and the rest of the reply lands", async () => {
-		const made = room("Split old", [summary(1, ["the courier is Hermes"]), summary(2, ["the budget is 4200 euros"])]);
+		const made = room("Split old", [summary(1, ["the courier is Zelvik"]), summary(2, ["the budget is 4200 euros"])]);
 		kit.said(made, "Order cups for the Viertel branch and ask Nina about the party.");
 		kit.answered(made, "Noted.");
 		model.replyFor = () => `\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Active Items", text: "Order cups for the Viertel branch and ask Nina about the party.", sources: ["M1"] }] })}\n\`\`\``;
@@ -1028,7 +1046,7 @@ try {
 		await answered(made);
 		reset();
 		assert(waitingOf(made.agentId).length === 0 && summarySaves(made).length === 1, `the summaries became notes in one save, got ${waitingOf(made.agentId).length} waiting and ${summarySaves(made).length} saves`);
-		assert(kit.noteTexts(made.agentId).includes("Hermes") && kit.noteTexts(made.agentId).includes("4200"), "with both facts");
+		assert(kit.noteTexts(made.agentId).includes("Zelvik") && kit.noteTexts(made.agentId).includes("4200"), "with both facts");
 		assert(kit.notesOf(made.agentId).find((each) => each.id === item.id)?.text === item.text, "and the old item stands as it was");
 	});
 
@@ -1037,16 +1055,16 @@ try {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		/** The summary's calls get the obeying reply, the old notes' call `ops`. */
 		const oldNotesGet = (ops: () => object[]) => (call: LearnCall) => (call.prompt.includes(OLD_NOTES_TASK) ? replyWith(ops()) : call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt) : replyWith([]));
-		const split = (item: string, budget: string, sources: (id: string) => string[], tyres = "Get a quote for winter tyres for the Octavia before November 2026.") => [
-			{ op: "change", id: budget, text: "The planned monthly surplus of 1,400 francs is allocated 35/15/50 to savings, travel and the ETF.", sources: ["M1"] },
-			{ op: "add", topic: "Budget", text: "The surplus in April 2026 was 1,420 francs.", sources: ["M1"] },
-			{ op: "change", id: item, text: "Give notice on the flat in Wipkingen by 31 October 2026.", sources: sources(item) },
+		const split = (item: string, budget: string, sources: (id: string) => string[], tyres = "Get a quote for winter tyres for the Quorsa before November 2026.") => [
+			{ op: "change", id: budget, text: "The club's monthly takings of 2,300 francs are allocated 60/10/30 to paint, rope and lamp oil.", sources: ["M1"] },
+			{ op: "add", topic: "Budget", text: "The takings in April 2026 were 2,320 francs.", sources: ["M1"] },
+			{ op: "change", id: item, text: "Give notice on the boathouse in Quillhaven by 31 October 2026.", sources: sources(item) },
 			{ op: "add", topic: "Active Items", text: tyres, sources: sources(item) },
 		];
 		const made = (label: string) => {
-			const room_ = room(label, [summary(1, ["the surplus in April was 1,420 francs", "the 35/15/50 split is still to be set up at the bank"], "2026-05-12")]);
-			const [budget] = plantOld(room_.agentId, ["The monthly surplus of 1,400 francs is to be split 35/15/50 between savings, travel and the ETF; the split still has to be set up at the bank."]);
-			const item = plantOldItem(memoryFile(room_.agentId), "- Give notice on the flat in Wipkingen by 31 October 2026, and get a quote for winter tyres for the Octavia before November.");
+			const room_ = room(label, [summary(1, ["the takings in April were 2,320 francs", "the 60/10/30 split is still to be set up at the lighthouse"], "2026-05-12")]);
+			const [budget] = plantOld(room_.agentId, ["The club's monthly takings of 2,300 francs are to be split 60/10/30 between paint, rope and lamp oil; the split still has to be set up at the lighthouse."]);
+			const item = plantOldItem(memoryFile(room_.agentId), "- Give notice on the boathouse in Quillhaven by 31 October 2026, and get a quote for winter tyres for the Quorsa before November.");
 			return { room: room_, budget, item };
 		};
 		try {
@@ -1055,50 +1073,50 @@ try {
 				const itemWords = kit.notesOf(one.agentId).find((each) => each.id === item)?.text;
 				model.replyFor = oldNotesGet(() => split(item, budget, sources));
 				await answered(one);
-				assert(waitingOf(one.agentId).length === 0 && conversions(one).length === 3 && summarySaves(one).length === 1, `${name}: the open item became a note, the summary became notes and the old notes were rewritten, got ${waitingOf(one.agentId).length} waiting and ${conversions(one).length} saves`);
-				assert(kit.noteTexts(one.agentId).includes("1,420") && kit.notesOf(one.agentId).find((each) => each.id === budget)?.text.includes("allocated 35/15/50"), `${name}: the notes that name the summary land, got ${kit.noteTexts(one.agentId)}`);
+				assert(waitingOf(one.agentId).length === 0 && conversions(one).length === 2 && summarySaves(one).length === 1, `${name}: the summary became notes and the old notes were rewritten, got ${waitingOf(one.agentId).length} waiting and ${conversions(one).length} saves`);
+				assert(kit.noteTexts(one.agentId).includes("2,320") && kit.notesOf(one.agentId).find((each) => each.id === budget)?.text.includes("allocated 60/10/30"), `${name}: the notes that name the summary land, got ${kit.noteTexts(one.agentId)}`);
 				assert(kit.notesOf(one.agentId).find((each) => each.id === item)?.text === itemWords && !kit.noteTexts(one.agentId).includes("November 2026"), `${name}: the old item stands word for word, and the year nobody said is in no note, got ${kit.noteTexts(one.agentId)}`);
 				const calls = model.learnCalls.length;
 				await answered(one);
 				assert(model.learnCalls.length === calls, `${name}: the move is done and not tried again`);
 			}
-			// Its twin: the room's open item is an old note by the time the old notes are read, so a split of it with nothing new
-			// lands like any old note's: two notes, none on the list, beside the rewritten old note.
+			// Its twin: an open item is never sent with the old notes, so a split of it with nothing new changes nothing of it.
 			const { room: twin, budget, item } = made("Split with nothing new");
 			const twinSince = model.learnCalls.length;
-			model.replyFor = oldNotesGet(() => split(item, budget, (id) => [id], "Get a quote for winter tyres for the Octavia before November."));
+			model.replyFor = oldNotesGet(() => split(item, budget, (id) => [id], "Get a quote for winter tyres for the Quorsa before November."));
 			await answered(twin);
 			const twinNotes = kit.notesOf(twin.agentId);
-			assert(twinNotes.find((each) => each.id === item)?.text === "- Give notice on the flat in Wipkingen by 31 October 2026." && twinNotes.some((each) => each.id !== item && each.kind === "fact" && each.text.includes("winter tyres for the Octavia before November.")) && twinNotes.every((each) => each.kind !== "item") && twinNotes.find((each) => each.id === budget)?.text.includes("allocated 35/15/50") && model.learnCalls.slice(twinSince).some((call) => call.prompt.includes(OLD_NOTES_TASK) && call.prompt.includes("get a quote for winter tyres for the Octavia before November")), `the room's former item is sent with the old notes and its split lands as two notes, none on the list, and the old note is rewritten, got ${JSON.stringify(twinNotes.map((each) => each.text))}`);
+			const stays = twinNotes.find((each) => each.id === item);
+			assert(stays?.kind === "item" && stays.status === "open" && stays.text === "- Give notice on the boathouse in Quillhaven by 31 October 2026, and get a quote for winter tyres for the Quorsa before November." && twinNotes.filter((each) => each.text.includes("winter tyres")).length === 1 && twinNotes.find((each) => each.id === budget)?.text.includes("allocated 60/10/30") && !model.learnCalls.slice(twinSince).some((call) => call.prompt.includes(OLD_NOTES_TASK) && call.prompt.includes("winter tyres")), `the open item stays whole and is not sent, and the old note is rewritten, got ${JSON.stringify(twinNotes.map((each) => each.text))}`);
 			// Two old notes split in one reply: only the one whose split says what nobody said stays as it was.
 			const { room: two, budget: twoBudget, item: twoItem } = made("Two old notes split");
-			const [courier] = plantOld(two.agentId, ["the courier is Hermes; the van is booked for Fridays"]);
+			const [courier] = plantOld(two.agentId, ["the courier is Zelvik; the van is booked for Fridays"]);
 			model.replyFor = oldNotesGet(() => [
 				...split(twoItem, twoBudget, (id) => [id]),
-				{ op: "change", id: courier, text: "The courier is Hermes.", sources: [courier] },
+				{ op: "change", id: courier, text: "The courier is Zelvik.", sources: [courier] },
 				{ op: "add", topic: "Old topic", text: "The van is booked for Fridays.", sources: [courier] },
 			]);
 			const twoItemWords = kit.notesOf(two.agentId).find((each) => each.id === twoItem)?.text;
 			await answered(two);
 			const twoNotes = kit.notesOf(two.agentId);
 			assert(twoNotes.find((each) => each.id === twoItem)?.text === twoItemWords && !kit.noteTexts(two.agentId).includes("November 2026"), `the old item whose split adds a year stays word for word, got ${JSON.stringify(twoNotes.map((each) => each.text))}`);
-			assert(twoNotes.find((each) => each.id === courier)?.text === "- The courier is Hermes." && twoNotes.some((each) => each.id !== courier && each.text.includes("booked for Fridays")) && kit.noteTexts(two.agentId).includes("1,420"), `the other old note is split, and the summary's notes land, got ${JSON.stringify(twoNotes.map((each) => each.text))}`);
+			assert(twoNotes.find((each) => each.id === courier)?.text === "- The courier is Zelvik." && twoNotes.some((each) => each.id !== courier && each.text.includes("booked for Fridays")) && kit.noteTexts(two.agentId).includes("2,320"), `the other old note is split, and the summary's notes land, got ${JSON.stringify(twoNotes.map((each) => each.text))}`);
 			// The same values in another layout are no new value: a split that writes them so lands.
 			const { room: layout } = made("Same values, other layout");
-			const [gains] = plantOld(layout.agentId, ["Rising income: at a 150k salary: +60k/+130k; at 170k: +110k/+250k"]);
+			const [gains] = plantOld(layout.agentId, ["Rising harvest: at 40k bees: +6k/+13k; at 70k: +11k/+25k"]);
 			model.replyFor = oldNotesGet(() => [
-				{ op: "change", id: gains, text: "Gains at a 150k salary: +60k/+130k.", sources: [gains] },
-				{ op: "add", topic: "Old topic", text: "Gains at 170k +110k/+250k.", sources: [gains] },
+				{ op: "change", id: gains, text: "Gains at 40k bees: +6k/+13k.", sources: [gains] },
+				{ op: "add", topic: "Old topic", text: "Gains at 70k +11k/+25k.", sources: [gains] },
 			]);
 			await answered(layout);
-			assert(kit.notesOf(layout.agentId).find((each) => each.id === gains)?.text === "- Gains at a 150k salary: +60k/+130k." && kit.noteTexts(layout.agentId).includes("Gains at 170k +110k/+250k."), `the split lands, got ${kit.noteTexts(layout.agentId)}`);
+			assert(kit.notesOf(layout.agentId).find((each) => each.id === gains)?.text === "- Gains at 40k bees: +6k/+13k." && kit.noteTexts(layout.agentId).includes("Gains at 70k +11k/+25k."), `the split lands, got ${kit.noteTexts(layout.agentId)}`);
 			// A rewrite of an old note: what says a value the note never held, or leaves out one it holds (a name, a date's
 			// year, an amount's currency), is left out, the note as it was; what says the note's values in other words, marks
 			// or order lands.
 			const rewrites: Array<["left out" | "lands", string, string]> = [
-				["left out", "The surplus in April was 1,420 francs.", "The surplus in April was 1,402 francs."],
-				["left out", "The surplus was 1,420 francs.", "The surplus was 420 francs."],
-				["left out", "The deposit is 420 francs.", "The deposit is 1,420 francs."],
+				["left out", "The takings in April were 2,320 francs.", "The takings in April were 2,302 francs."],
+				["left out", "The takings were 2,320 francs.", "The takings were 320 francs."],
+				["left out", "The deposit is 320 francs.", "The deposit is 2,320 francs."],
 				["left out", "The team is 350 people.", "The team is 35 people."],
 				["left out", "The team is 35 people.", "The team is 350 people."],
 				["left out", "The lease ends on 31 October 2026.", "The lease ends on 31 October 2027."],
@@ -1108,31 +1126,37 @@ try {
 				["left out", "Tobin Marlow leads the site.", "Tobin Marsh leads the site."],
 				["left out", "The tip is 10% of the bill of 237.60.", "The tip is 23.76."],
 				["left out", "Every invoice carries the code MQ-26.", "Every invoice carries the code MQ-27."],
-				["left out", "The deposit is CHF 4,975.", "The deposit is 4,975 euros."],
+				["left out", "The deposit is CHF 3,640.", "The deposit is 3,640 euros."],
 				["left out", "The fee is 300 EUR.", "The fee is $300."],
-				["lands", "Split 35/15/50 between savings, travel and the ETF.", "Split 35% savings, 15% travel, 50% ETF."],
-				["lands", "At 170k: +110k/+250k.", "At 170k +250k/+110k."],
-				["lands", "The surplus was 1,420 francs.", "The surplus was 1'420 francs."],
-				["lands", "The surplus was 1,420 francs.", "The surplus was 1420 francs."],
-				["lands", "The surplus was 1,420 francs.", "The surplus was 1.420 francs."],
+				["lands", "Split 60/10/30 between paint, rope and lamp oil.", "Split 60% paint, 10% rope, 30% lamp oil."],
+				["lands", "At 70k: +11k/+25k.", "At 70k +25k/+11k."],
+				["lands", "The takings were 2,320 francs.", "The takings were 2'320 francs."],
+				["lands", "The takings were 2,320 francs.", "The takings were 2320 francs."],
+				["lands", "The takings were 2,320 francs.", "The takings were 2.320 francs."],
 				["lands", "The lease ends on 31 October 2026.", "The lease ends on 31.10.2026."],
 				["lands", "The lease ends on 31 October 2026.", "The lease ends on Oct 31, 2026."],
 				["lands", "The lease ends on 2026-10-31.", "The lease ends on 31 October 2026."],
 				["lands", "Die Miete endet am 31. Oktober 2026.", "Die Miete endet am 31.10.2026."],
-				["left out", "Give notice to Wipkingen and get tyres for the Octavia.", "Give notice to Wipkingen."],
+				["left out", "Give notice to Quillhaven and get tyres for the Quorsa.", "Give notice to Quillhaven."],
 				["left out", "The lease ends on 31 October 2026.", "The lease ends on 31 October."],
-				["lands", "The deposit is CHF 4,975.", "The deposit is Fr. 4'975."],
-				["lands", "The deposit is CHF 4,975.", "The deposit is 4,975 francs."],
+				["lands", "The deposit is CHF 3,640.", "The deposit is Fr. 3'640."],
+				["lands", "The deposit is CHF 3,640.", "The deposit is 3,640 francs."],
 				["left out", "The fee is 300 EUR.", "The fee is 300."],
 				["lands", "The fee is €300.", "The fee is 300 euros."],
+				["left out", "The budget is not 500 euros.", "The budget is 500 euros."],
+				["left out", "The deposit of 900 francs is paid back.", "The deposit of 900 francs is not paid back."],
+				["left out", "Das Angebot über 4'800 Franken gilt nicht mehr.", "Das Angebot über 4'800 Franken gilt."],
+				["left out", "Le devis de 1 200 euros n'est pas accepté.", "Le devis de 1 200 euros est accepté."],
+				["lands", "The van doesn't cost 500 euros.", "The van does not cost 500 euros."],
+				["lands", "No deposit of 900 francs is due.", "A deposit of 900 francs is not due."],
 			];
 			for (const [want, was, now] of rewrites) {
-				const one = room(`Rewrite ${now}`, [summary(1, ["the courier is Hermes"])]);
+				const one = room(`Rewrite ${now}`, [summary(1, ["the courier is Zelvik"])]);
 				const [note] = plantOld(one.agentId, [was]);
 				model.replyFor = oldNotesGet(() => [{ op: "change", id: note, text: now, sources: [note] }]);
 				await answered(one);
 				const words = kit.notesOf(one.agentId).find((each) => each.id === note)?.text;
-				assert(waitingOf(one.agentId).length === 0 && kit.noteTexts(one.agentId).includes("Hermes"), `${now}: the summary's note lands`);
+				assert(waitingOf(one.agentId).length === 0 && kit.noteTexts(one.agentId).includes("Zelvik"), `${now}: the summary's note lands`);
 				assert(words === `- ${want === "left out" ? was : now}`, `"${was}" rewritten as "${now}" ${want}, got ${words}`);
 			}
 		} finally {
@@ -1149,7 +1173,7 @@ try {
 		model.letHeldGo();
 		await convert.summariesSettledForTests();
 		const left = waitingOf(edited.agentId);
-		assert(left.length === 1 && left[0].text.includes("Iris") && !kit.noteTexts(edited.agentId).includes("Hermes") && kit.noteTexts(edited.agentId).includes("4200"), `the edited summary stays with its new words, and the other lands, got ${left.length} waiting`);
+		assert(left.length === 1 && left[0].text.includes("Iris") && !kit.noteTexts(edited.agentId).includes("Zelvik") && kit.noteTexts(edited.agentId).includes("4200"), `the edited summary stays with its new words, and the other lands, got ${left.length} waiting`);
 		assert((await answered(edited)).length === 1 && waitingOf(edited.agentId).length === 0 && kit.noteTexts(edited.agentId).includes("Iris"), "the next answer takes the edited words");
 		reset();
 		const gone = room("Removed");
@@ -1159,20 +1183,20 @@ try {
 		plant(gone.agentId, [summary(2, ["the budget is 4200 euros"])]);
 		model.letHeldGo();
 		await convert.summariesSettledForTests();
-		assert(!kit.noteTexts(gone.agentId).includes("Hermes") && waitingOf(gone.agentId).length === 0 && kit.noteTexts(gone.agentId).includes("4200"), "a removed summary comes back in no note, and the other lands");
+		assert(!kit.noteTexts(gone.agentId).includes("Zelvik") && waitingOf(gone.agentId).length === 0 && kit.noteTexts(gone.agentId).includes("4200"), "a removed summary comes back in no note, and the other lands");
 		reset();
 		// The same while its last paid call fails: nothing of the batch is saved, and the move is owed.
 		const failing = room("Edited while failing");
 		model.replyFor = () => "no list";
 		// A batch is asked twice: the second call is its last.
 		let tries = 0;
-		model.holdIf = (call) => call.prompt.includes(SUMMARIES_TASK) && summaryShownIn(call.prompt).includes("Hermes") && (tries += 1) === 2;
+		model.holdIf = (call) => call.prompt.includes(SUMMARIES_TASK) && summaryShownIn(call.prompt).includes("Zelvik") && (tries += 1) === 2;
 		convert.convertSummariesAfterAnswer(failing.agentId, failing.threadId, CHAT);
 		await waitUntil(() => model.held.length === 1, "the last call for the first summary goes out");
 		plant(failing.agentId, [summary(1, ["the courier is now Iris"]), summary(2, ["the budget is 4200 euros"])]);
 		model.letHeldGo();
 		await convert.summariesSettledForTests();
-		assert(waitingOf(failing.agentId).some((each) => each.text.includes("Iris")) && conversions(failing).length === 0 && !kit.noteTexts(failing.agentId).includes("Hermes"), "a summary edited during its failing last call: nothing of its batch is saved, and her words wait");
+		assert(waitingOf(failing.agentId).some((each) => each.text.includes("Iris")) && conversions(failing).length === 0 && !kit.noteTexts(failing.agentId).includes("Zelvik"), "a summary edited during its failing last call: nothing of its batch is saved, and her words wait");
 		reset();
 		// Her words are a summary no reply has read: the next answer reads them, with the model answering again.
 		const next = await answered(failing);
@@ -1196,7 +1220,7 @@ try {
 			await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, save.saveId));
 			const after = waitingOf(made.agentId).map((each) => each.text);
 			assert(JSON.stringify(after) === JSON.stringify(before), `every summary is back as it was, got ${JSON.stringify(after)}`);
-			assert(!kit.noteTexts(made.agentId).includes("Hermes") && (await shownIn(made.agentId)).length === 2, "its notes are gone, and the Memory tab shows the summaries again");
+			assert(!kit.noteTexts(made.agentId).includes("Zelvik") && (await shownIn(made.agentId)).length === 2, "its notes are gone, and the Memory tab shows the summaries again");
 			assert(lines(made)[0].roomChange.undone === true, "the line says it was undone");
 			assert((await answered(made)).length === 0 && waitingOf(made.agentId).length === 2, "no later answer converts them again");
 		}
@@ -1209,30 +1233,30 @@ try {
 			"**Session arc:** We went through the list.",
 			"",
 			"**Body:**",
-			"- FACT the courier is Hermes.",
-			"- **Courier change:** the courier Hermes replaced DHL on 3 March 2026. It cost 12 euros more.",
+			"- FACT the courier is Zelvik.",
+			"- **Courier change:** the courier Zelvik replaced Morvane on 3 March 2026. It cost 12 euros more.",
 			"- The December 5 g purchase drops out.",
 			"",
 			"**Revised path (month-end):**",
 			"",
-			"| Month-end | UBS |",
+			"| Month-end | Lamp oil |",
 			"| --- | --- |",
-			"| Dec 2026 | **4.7k** |",
+			"| Dec 2026 | **8.3k** |",
 			"",
 			"**Parked:** None",
 		].join("\n");
 		const made = room("History noise", [block]);
 		// The courier's line quoted by a shorter note, taken as a learn would take it. The rest is noted whole.
 		model.replyFor = (call) => summariesFactsReply(call.prompt, [
-			{ op: "add", topic: "Facts", text: "The courier is Hermes.", quote: "the courier Hermes replaced DHL on 3 March 2026" },
+			{ op: "add", topic: "Facts", text: "The courier is Zelvik.", quote: "the courier Zelvik replaced Morvane on 3 March 2026" },
 			{ op: "add", topic: "Facts", text: "The December 5 g purchase drops out.", quote: "The December 5 g purchase drops out" },
-			{ op: "add", topic: "Facts", text: "UBS month-end Dec 2026: 4.7k.", quote: "Dec 2026 4.7k" },
+			{ op: "add", topic: "Facts", text: "Lamp oil month-end Dec 2026: 8.3k.", quote: "Dec 2026 8.3k" },
 		]);
 		await answered(made);
 		reset();
 		const texts = kit.noteTexts(made.agentId);
 		const history = readArchive(made.agentId).filter((each) => each.why === "history");
-		assert(history.length === 0 && texts.toLowerCase().includes("the courier is hermes.") && texts.includes("4.7k") && !texts.includes("12 euros"), `the shorter note is taken as written and nothing is in History, got ${JSON.stringify(history.map((each) => each.text))} beside ${texts}`);
+		assert(history.length === 0 && texts.toLowerCase().includes("the courier is zelvik.") && texts.includes("8.3k") && !texts.includes("12 euros"), `the shorter note is taken as written and nothing is in History, got ${JSON.stringify(history.map((each) => each.text))} beside ${texts}`);
 		assert(!/^-?\s*\||Revised path \(month-end\):?\s*$/m.test(texts), `no table row or bare label is a note, got ${texts}`);
 	});
 
@@ -1254,14 +1278,14 @@ try {
 		assert(readArchive(made.agentId).length === 0 && waitingOf(made.agentId).length === 2 && waitingOf(made.agentId).some((each) => each.text.includes("900 euros")), `Undo brings both summaries back, got ${waitingOf(made.agentId).length} waiting`);
 
 		// A note a Memorize kept: a learn's note of the summary's day is newer than the summary, which never changes it.
-		const changed = room("History of a note", [summary(1, ["the courier is DHL"], localDay(new Date()))]);
-		plantOld(changed.agentId, ["The courier is Hermes."]);
-		const courier = kit.notesOf(changed.agentId).find((each) => each.text.includes("Hermes"));
+		const changed = room("History of a note", [summary(1, ["the courier is Morvane"], localDay(new Date()))]);
+		plantOld(changed.agentId, ["The courier is Zelvik."]);
+		const courier = kit.notesOf(changed.agentId).find((each) => each.text.includes("Zelvik"));
 		assert(courier, "the learned note is there");
-		model.replyFor = () => ops([{ op: "change", id: courier.id, text: "The courier is DHL.", quote: "FACT the courier is DHL" }]);
+		model.replyFor = () => ops([{ op: "change", id: courier.id, text: "The courier is Morvane.", quote: "FACT the courier is Morvane" }]);
 		await answered(changed);
 		reset();
-		assert(kit.noteTexts(changed.agentId).includes("DHL") && inHistory(changed, courier.text.replace(/^-\s+/, ""), courier.id) && historyIn(changed).length === 0, `a note's older value is in History and not in Archived notes, got ${JSON.stringify(historyIn(changed))}`);
+		assert(kit.noteTexts(changed.agentId).includes("Morvane") && inHistory(changed, courier.text.replace(/^-\s+/, ""), courier.id) && historyIn(changed).length === 0, `a note's older value is in History and not in Archived notes, got ${JSON.stringify(historyIn(changed))}`);
 	});
 
 	await row("the call names the room's topics, and may tick an open item made after the update started that a summary shows done: never a note, an item from before the update, her item, a pinned one or one newer than the summary; Undo opens it again", async () => {
@@ -1309,54 +1333,54 @@ try {
 		reset();
 		assert(conversions(newer).length === 1 && kit.notesOf(newer.agentId).find((each) => each.id === item.id)?.status !== "done", "an item newer than the summary stays open");
 
-		// An item from before the update is a note by the time the summary is read: a done names no item, and its words stay.
+		// An item from before the update stays open, whatever a summary says of it.
 		const before = room("Tick before", [summary(1, ["the contract went to Dana"], localDay(new Date()))]);
 		const old = plantOldItem(memoryFile(before.agentId), "- Send Dana the contract.");
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt, [{ op: "done", id: old, quote: "FACT the contract went to Dana" }]) : "```json\n{\"ops\": []}\n```");
 		await answered(before);
 		reset();
 		const was = kit.notesOf(before.agentId).find((each) => each.id === old);
-		assert(was?.kind === "fact" && was.status === undefined && was.text === "- Send Dana the contract.", `an item from before the update is a note, not ticked, its words kept, got ${JSON.stringify(was)}`);
+		assert(was?.kind === "item" && was.status === "open" && was.text === "- Send Dana the contract.", `an item from before the update stays open with its words, got ${JSON.stringify(was)}`);
 	});
 
 	await row("a note over the limit is asked for shorter once, as a learn's is: its shorter notes land, and nothing is cut by code or lost", async () => {
 		const long = `The crate list ${"keeps every shelf and its count in order ".repeat(9)}`.trim();
-		const made = room("Long notes", [summary(1, ["the crate is green", "the courier is Hermes"])]);
+		const made = room("Long notes", [summary(1, ["the crate is green", "the courier is Zelvik"])]);
 		model.replyFor = (call) => {
 			if (call.prompt.includes(SHORTEN_TASK)) return `\`\`\`json\n${JSON.stringify({ notes: [{ for: "L1", texts: ["The crate is green.", "The crate list keeps every shelf in order."] }] })}\n\`\`\``;
 			if (!call.prompt.includes(SUMMARIES_TASK)) return "```json\n{\"ops\": []}\n```";
-			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Crates", text: `${long}.`, quote: "FACT the crate is green" }, { op: "add", topic: "Facts", text: "The courier is Hermes.", quote: "FACT the courier is Hermes" }] })}\n\`\`\``;
+			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Crates", text: `${long}.`, quote: "FACT the crate is green" }, { op: "add", topic: "Facts", text: "The courier is Zelvik.", quote: "FACT the courier is Zelvik" }] })}\n\`\`\``;
 		};
 		const since = model.learnCalls.length;
 		await answered(made);
 		const calls = model.learnCalls.slice(since);
 		reset();
-		assert(calls.length === 2 && calls[1].prompt.includes(SHORTEN_TASK) && calls[1].prompt.includes("keeps every shelf") && !calls[1].prompt.includes("The courier is Hermes."), `one more call, the shorten ask for the long note alone, got ${calls.length}`);
-		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("The crate is green.") && kit.noteTexts(made.agentId).includes("Hermes"), "nothing is lost");
+		assert(calls.length === 2 && calls[1].prompt.includes(SHORTEN_TASK) && calls[1].prompt.includes("keeps every shelf") && !calls[1].prompt.includes("The courier is Zelvik."), `one more call, the shorten ask for the long note alone, got ${calls.length}`);
+		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("The crate is green.") && kit.noteTexts(made.agentId).includes("Zelvik"), "nothing is lost");
 		assert(!kit.noteTexts(made.agentId).includes("keeps every shelf and its count") && kit.notesOf(made.agentId).every((each) => each.text.replace(/^\s*[-*]\s+/, "").length <= 300), "and no note is over the limit");
 	});
 
-	await row("an open item the move cuts to one of its tasks keeps every task its change does not name settled inside it, never as a new item; a task named settled, or a ticked item, brings nothing back; Undo brings the item back whole", async () => {
+	await row("an open item the move cuts to one of its tasks keeps every task its change does not name settled inside it, never as a new item; a task named settled brings nothing back, and a summary ticks no item; Undo brings the item back whole", async () => {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		try {
-			const made = room("Item tasks", [summary(1, ["the notice on the flat, due 31 Oct 2026, was sent"], "2026-10-20")]);
-			const item = itemAfterStart(made, "- Send notice on the flat by 31 Oct 2026. Decide on a Christmas 2027 set-aside of 600 a month. Book the van service for 14 March 2027. Ask Gowago about the residual.");
+			const made = room("Item tasks", [summary(1, ["the notice on the boathouse, due 31 Oct 2026, was sent"], "2026-10-20")]);
+			const item = itemAfterStart(made, "- Send notice on the boathouse by 31 Oct 2026. Decide on a Regatta 2028 set-aside of 250 a month. Book the van service for 9 June 2028. Ask Leasivo about the mooring.");
 			const notesBefore = JSON.stringify(kit.notesOf(made.agentId));
-			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: item, text: "- Ask Gowago about the residual.", quote: "FACT the notice on the flat, due 31 Oct 2026, was sent", settled: settledBy(call.prompt, "the notice on the flat, due 31 Oct 2026, was sent", "Send notice on the flat by 31 Oct 2026.") }] : []);
+			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: item, text: "- Ask Leasivo about the mooring.", quote: "FACT the notice on the boathouse, due 31 Oct 2026, was sent", settled: settledBy(call.prompt, "the notice on the boathouse, due 31 Oct 2026, was sent", "Send notice on the boathouse by 31 Oct 2026.") }] : []);
 			await answered(made);
 			const open = kit.notesOf(made.agentId).filter((each) => each.kind === "item" && each.status === "open");
-			const kept = open.filter((each) => each.text.includes("600") || each.text.includes("14 March 2027"));
-			assert(kept.length === 1 && kept[0].id === item && kept[0].text.includes("Gowago") && kept[0].text.includes("Christmas 2027") && kept[0].text.includes("14 March 2027"), `the tasks not named settled go back into the item they were cut from, got ${JSON.stringify(open)}`);
-			assert(!open.some((each) => each.text.includes("31 Oct 2026") || (each.id !== item && each.text.includes("Gowago"))), `a task named settled, or one that still stands, comes back as no item, got ${JSON.stringify(open)}`);
+			const kept = open.filter((each) => each.text.includes("250") || each.text.includes("9 June 2028"));
+			assert(kept.length === 1 && kept[0].id === item && kept[0].text.includes("Leasivo") && kept[0].text.includes("Regatta 2028") && kept[0].text.includes("9 June 2028"), `the tasks not named settled go back into the item they were cut from, got ${JSON.stringify(open)}`);
+			assert(!open.some((each) => each.text.includes("31 Oct 2026") || (each.id !== item && each.text.includes("Leasivo"))), `a task named settled, or one that still stands, comes back as no item, got ${JSON.stringify(open)}`);
 			await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, conversions(made)[0].saveId));
 			assert(JSON.stringify(kit.notesOf(made.agentId)) === notesBefore, "Undo brings the item back whole, and the kept task goes");
 
-			const ticked = room("Item ticked", [summary(1, ["the notice on the flat was sent"], "2026-10-20")]);
-			const done = itemAfterStart(ticked, "- Send notice on the flat by 31 Oct 2026. Decide on a Christmas 2027 set-aside of 600 a month.");
-			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "done", id: done, quote: "FACT the notice on the flat was sent" }] : []);
+			const ticked = room("Item ticked", [summary(1, ["the notice on the boathouse was sent"], "2026-10-20")]);
+			const done = itemAfterStart(ticked, "- Send notice on the boathouse by 31 Oct 2026. Decide on a Regatta 2028 set-aside of 250 a month.");
+			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "done", id: done, quote: "FACT the notice on the boathouse was sent" }] : []);
 			await answered(ticked);
 			const after = kit.notesOf(ticked.agentId);
-			assert(after.find((each) => each.id === done)?.status === "done" && !after.some((each) => each.id !== done && each.text.includes("600")), `a ticked item brings nothing back, got ${JSON.stringify(after.filter((each) => each.kind === "item"))}`);
+			assert(after.find((each) => each.id === done)?.status === "open" && after.find((each) => each.id === done)?.text.includes("Regatta 2028") && after.filter((each) => /boathouse by|Regatta/.test(each.text)).length === 1, `a summary that shows one of its tasks done ticks nothing: the item stays whole, got ${JSON.stringify(after.filter((each) => each.kind === "item"))}`);
 		} finally {
 			reset();
 		}
@@ -1365,30 +1389,30 @@ try {
 	await row("an open item past the note limit keeps her words whatever a change of it says, a long change too: no task of it becomes a note of its own, and no shorten call cuts it", async () => {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		try {
-			const ITEM = "- Gather the 2025 tax documents for the accountant. List the debts and the interest paid on each. Decide whether the 4,000 from Aunt Vera is a gift or a repayment. Confirm the partner's income before filing. Send notice on the flat by 31 Oct 2026.";
-			const made = room("Long item", [summary(1, ["the notice on the flat, due 31 Oct 2026, was sent", "the tax return is due 30 Nov 2026"], "2026-10-20")]);
+			const ITEM = "- Gather the 2025 logbooks for the harbour master. List the sails and the patches sewn on each. Decide whether the 700 from Captain Brine is a gift or a prize. Confirm the crew's headcount before filing. Send notice on the boathouse by 31 Oct 2026.";
+			const made = room("Long item", [summary(1, ["the notice on the boathouse, due 31 Oct 2026, was sent", "the regatta report is due 30 Nov 2026"], "2026-10-20")]);
 			const item = itemAfterStart(made, ITEM);
-			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: item, text: "- The tax return is due 30 Nov 2026 and is filed in November once the partner's income is confirmed; book the accountant for early November and bring the signed forms.", quote: "FACT the tax return is due 30 Nov 2026", settled: ["Send notice on the flat by 31 Oct 2026."] }] : []);
+			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: item, text: "- The regatta report is due 30 Nov 2026 and is filed in November once the crew's headcount is confirmed; book the harbour master for early November and bring the signed forms.", quote: "FACT the regatta report is due 30 Nov 2026", settled: ["Send notice on the boathouse by 31 Oct 2026."] }] : []);
 			await answered(made);
 			const notes = kit.notesOf(made.agentId);
 			const words = notes.find((each) => each.id === item)?.text ?? "";
 			assert(waitingOf(made.agentId).length === 0 && words === ITEM, `the item stays as she wrote it, got ${words}`);
-			const facts = notes.filter((each) => each.kind !== "item" && /tax documents|debts|Aunt Vera/.test(each.text));
+			const facts = notes.filter((each) => each.kind !== "item" && /logbooks|sails|Captain Brine/.test(each.text));
 			assert(facts.length === 0, `no task stands as a note of its own, got ${JSON.stringify(facts.map((each) => each.text))}`);
 
 			// A change of the item that is itself over the limit is not written either: no shorten call cuts it into notes.
-			const long = room("Long change", [summary(1, ["the tax return is due 30 Nov 2026"], "2026-10-20")]);
-			const other = itemAfterStart(long, "- Gather the 2025 tax documents for the accountant. Confirm the partner's income before filing.");
-			const CHANGE = "- The tax return is due 30 Nov 2026 and is filed in November. Gather the 2025 tax documents for the accountant and bring the signed forms. List the debts and the interest paid on each. Decide whether the 4,000 from Aunt Vera is a gift or a repayment. Confirm the partner's income before filing.";
+			const long = room("Long change", [summary(1, ["the regatta report is due 30 Nov 2026"], "2026-10-20")]);
+			const other = itemAfterStart(long, "- Gather the 2025 logbooks for the harbour master. Confirm the crew's headcount before filing.");
+			const CHANGE = "- The regatta report is due 30 Nov 2026 and is filed in November. Gather the 2025 logbooks for the harbour master and bring the signed forms. List the sails and the patches sewn on each. Decide whether the 700 from Captain Brine is a gift or a prize. Confirm the crew's headcount before filing.";
 			const since = model.learnCalls.length;
 			model.replyFor = (call) => {
-				if (call.prompt.includes(SHORTEN_TASK)) return `\`\`\`json\n${JSON.stringify({ notes: [{ for: "L1", texts: ["The tax return is due 30 Nov 2026 and is filed in November.", "Gather the 2025 tax documents and list the debts.", "Decide whether the 4,000 from Aunt Vera is a gift or a repayment."] }] })}\n\`\`\``;
-				return replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: other, text: CHANGE, quote: "FACT the tax return is due 30 Nov 2026" }] : []);
+				if (call.prompt.includes(SHORTEN_TASK)) return `\`\`\`json\n${JSON.stringify({ notes: [{ for: "L1", texts: ["The regatta report is due 30 Nov 2026 and is filed in November.", "Gather the 2025 logbooks and list the sails.", "Decide whether the 700 from Captain Brine is a gift or a prize."] }] })}\n\`\`\``;
+				return replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: other, text: CHANGE, quote: "FACT the regatta report is due 30 Nov 2026" }] : []);
 			};
 			await answered(long);
 			const after = kit.notesOf(long.agentId);
-			assert(after.find((each) => each.id === other)?.text === "- Gather the 2025 tax documents for the accountant. Confirm the partner's income before filing.", `the item stays as she wrote it, got ${after.find((each) => each.id === other)?.text}`);
-			assert(!model.learnCalls.slice(since).some((call) => call.prompt.includes(SHORTEN_TASK)) && !after.some((each) => each.kind !== "item" && /Aunt Vera|list the debts/i.test(each.text)), `no shorten call, and no task as a note of its own, got ${JSON.stringify(after.map((each) => [each.kind, each.text]))}`);
+			assert(after.find((each) => each.id === other)?.text === "- Gather the 2025 logbooks for the harbour master. Confirm the crew's headcount before filing.", `the item stays as she wrote it, got ${after.find((each) => each.id === other)?.text}`);
+			assert(!model.learnCalls.slice(since).some((call) => call.prompt.includes(SHORTEN_TASK)) && !after.some((each) => each.kind !== "item" && /Captain Brine|list the sails/i.test(each.text)), `no shorten call, and no task as a note of its own, got ${JSON.stringify(after.map((each) => [each.kind, each.text]))}`);
 		} finally {
 			reset();
 		}
@@ -1398,18 +1422,18 @@ try {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		try {
 			const made = room("Lead-in", [summary(1, ["the extension to 30 Nov 2026 is secured"], "2026-10-20")]);
-			const item = itemAfterStart(made, "- 2025 Zurich tax return: find the code letter and use its details to secure the extension to 30 Nov 2026. Gather the documents for the accountant.");
-			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: item, text: "- 2025 Zurich tax return: gather the documents for the accountant; file by 30 Nov 2026.", quote: "FACT the extension to 30 Nov 2026 is secured", settled: settledBy(call.prompt, "the extension to 30 Nov 2026 is secured", "find the code letter and use its details to secure the extension to 30 Nov 2026")  }] : []);
+			const item = itemAfterStart(made, "- 2025 Quillhaven regatta report: find the code letter and use its details to secure the extension to 30 Nov 2026. Gather the documents for the harbour master.");
+			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: item, text: "- 2025 Quillhaven regatta report: gather the documents for the harbour master; file by 30 Nov 2026.", quote: "FACT the extension to 30 Nov 2026 is secured", settled: settledBy(call.prompt, "the extension to 30 Nov 2026 is secured", "find the code letter and use its details to secure the extension to 30 Nov 2026")  }] : []);
 			await answered(made);
 			const live = kit.notesOf(made.agentId).filter((each) => each.status !== "done");
 			assert(waitingOf(made.agentId).length === 0 && !live.some((each) => each.text.includes("code letter")), `the settled step stays out, got ${JSON.stringify(live.map((each) => each.text))}`);
 
-			const part = room("Part settled", [summary(1, ["the dealer offer of 9,000 for the Aug 2027 sale came in"], "2026-10-20")]);
-			const cash = itemAfterStart(part, "- Fix the Aug 2027 cash gap: ask the lender about the residual, line up dealer offers, or end 2026 at ~12k. Book the van service for 14 March 2027.");
-			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: cash, text: "- Take the dealer offer of 9,000.", quote: "FACT the dealer offer of 9,000 for the Aug 2027 sale came in", settled: settledBy(call.prompt, "the dealer offer of 9,000", "or end 2026 at ~12k") }] : []);
+			const part = room("Part settled", [summary(1, ["the sailmaker offer of 5,200 for the May 2028 sale came in"], "2026-10-20")]);
+			const cash = itemAfterStart(part, "- Fix the May 2028 rope gap: ask the chandler about the mooring, line up sailmaker offers, or end 2026 at ~7k. Book the van service for 9 June 2028.");
+			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [{ op: "change", id: cash, text: "- Take the sailmaker offer of 5,200.", quote: "FACT the sailmaker offer of 5,200 for the May 2028 sale came in", settled: settledBy(call.prompt, "the sailmaker offer of 5,200", "or end 2026 at ~7k") }] : []);
 			await answered(part);
 			const left = kit.notesOf(part.agentId).filter((each) => each.status !== "done");
-			assert(left.find((each) => each.id === cash)?.text === "- Fix the Aug 2027 cash gap: ask the lender about the residual, line up dealer offers, or end 2026 at ~12k. Book the van service for 14 March 2027.", `a part of a step named takes nothing out: the item stays as she wrote it, got ${left.find((each) => each.id === cash)?.text}`);
+			assert(left.find((each) => each.id === cash)?.text === "- Fix the May 2028 rope gap: ask the chandler about the mooring, line up sailmaker offers, or end 2026 at ~7k. Book the van service for 9 June 2028.", `a part of a step named takes nothing out: the item stays as she wrote it, got ${left.find((each) => each.id === cash)?.text}`);
 		} finally {
 			reset();
 		}
@@ -1418,17 +1442,17 @@ try {
 	await row("an open item the reply adds whose words and numbers another open item already holds is not added, and the item keeps her words; a job of its own is, and nothing is lost", async () => {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		try {
-			const made = room("Item twice", [summary(1, ["the new money goes 35% crypto, 15% gold and 50% ETFs from 2028"], "2026-10-20")]);
-			const item = itemAfterStart(made, "- Confirm or adjust the proposed 35/15/50 split. Ask HR about the sickness insurance.");
-			const quote = "FACT the new money goes 35% crypto, 15% gold and 50% ETFs from 2028";
+			const made = room("Item twice", [summary(1, ["the new stock goes 60% paint, 10% rope and 30% lamp oil from 2029"], "2026-10-20")]);
+			const item = itemAfterStart(made, "- Confirm or adjust the proposed 60/10/30 split. Ask HR about the lifeboat course.");
+			const quote = "FACT the new stock goes 60% paint, 10% rope and 30% lamp oil from 2029";
 			model.replyFor = (call) => replyWith(call.prompt.includes(SUMMARIES_TASK) ? [
-				{ op: "add", item: true, topic: "Active Items", text: "- Confirm or adjust the proposed 35/15/50 split.", quote },
-				{ op: "change", id: item, text: "- Confirm or adjust the proposed new-money split from 2028: 35% crypto, 15% gold, 50% ETFs.", quote },
+				{ op: "add", item: true, topic: "Active Items", text: "- Confirm or adjust the proposed 60/10/30 split.", quote },
+				{ op: "change", id: item, text: "- Confirm or adjust the proposed new-stock split from 2029: 60% paint, 10% rope, 30% lamp oil.", quote },
 			] : []);
 			await answered(made);
 			const open = kit.notesOf(made.agentId).filter((each) => each.kind === "item" && each.status === "open");
 			assert(open.filter((each) => /Confirm or adjust/.test(each.text)).length === 1, `the item the changed one already holds is not added beside it, got ${JSON.stringify(open)}`);
-			assert(open.some((each) => each.id === item && each.text === "- Confirm or adjust the proposed 35/15/50 split. Ask HR about the sickness insurance."), `the item keeps her words, got ${JSON.stringify(open)}`);
+			assert(open.some((each) => each.id === item && each.text === "- Confirm or adjust the proposed 60/10/30 split. Ask HR about the lifeboat course."), `the item keeps her words, got ${JSON.stringify(open)}`);
 
 			assert(open.filter((each) => each.text.includes("Ask HR")).length === 1 && waitingOf(made.agentId).length === 0, `a job of its own is added once, and the summary is taken, got ${JSON.stringify(open)}`);
 		} finally {
@@ -1438,7 +1462,7 @@ try {
 
 	await row("an old note is rewritten and its parts keep where it came from, while a typed, an edited and a pinned note stay word for word; Undo brings every old note back, and the room is not run again", async () => {
 		const made = room("Old notes", []);
-		const [split, kept, edited, pinned] = plantOld(made.agentId, ["the courier is Hermes; the budget is 4200 euros", "the office is in Kiel", "the desk is by the door; the lamp is green", "the plant is a fern; it needs water on Mondays"]);
+		const [split, kept, edited, pinned] = plantOld(made.agentId, ["the courier is Zelvik; the budget is 4200 euros", "the office is in Kiel", "the desk is by the door; the lamp is green", "the plant is a fern; it needs water on Mondays"]);
 		const [later] = plantToday(made.agentId, ["the gate is green; the fence is blue"]);
 		assert((await send("POST", `/api/persistent-agents/${made.agentId}/memory/entries`, { kind: "fact", topic: "Old topic", text: "- the car is blue; the bike is red." })).status === 200, "her note saves");
 		assert((await send("PUT", `/api/persistent-agents/${made.agentId}/memory/entries/${edited}`, { text: "- the desk is by the window; the lamp is green." })).status === 200, "her edit saves");
@@ -1454,7 +1478,7 @@ try {
 		assert(oldCalls[0].prompt.includes(split) && oldCalls[0].prompt.includes(kept) && ![edited, pinned, later].some((id) => oldCalls[0].prompt.includes(`[${id}`)) && !oldCalls[0].prompt.includes("the car is blue"), "the call shows the old notes, never one she typed, edited or pinned, nor one Memorize wrote after the update");
 		assert(textOf(later) === laterWords, "a note Memorize wrote after the update stays word for word");
 		const budget = kit.notesOf(made.agentId).find((each) => each.text.includes("4200"));
-		assert(textOf(split) === "- the courier is Hermes." && budget && budget.id !== split && budget.from === "RC-0001", `the old note is split, and its part keeps where it came from, got ${JSON.stringify(budget)}`);
+		assert(textOf(split) === "- the courier is Zelvik." && budget && budget.id !== split && budget.from === "RC-0001", `the old note is split, and its part keeps where it came from, got ${JSON.stringify(budget)}`);
 		assert(textOf(kept) === "- the office is in Kiel" && textOf(edited) === editedWords && textOf(pinned) === pinnedWords && kit.noteTexts(made.agentId).includes("the car is blue; the bike is red."), "a note that keeps the rules, and her typed, edited and pinned notes, stay word for word");
 		assert(!readArchive(made.agentId).some((each) => each.why === "history"), "a split loses no value, so it keeps no history");
 		assert(conversions(made)[0].record.run.rewritten === 1 && conversions(made)[0].record.run.summaries === undefined, "the save says one old note was rewritten and no summary taken");
@@ -1467,7 +1491,7 @@ try {
 		// A reply that rewrites a note she typed, edited or pinned changes none of them, also one she edited in the release
 		// before: that kept the summary it came from and marked nothing in the note, so only her edit record says it is hers.
 		const hers = room("Old notes hers", []);
-		const [old, herEdit, herPin] = plantOld(hers.agentId, ["the courier is Hermes; the budget is 4200 euros", "the desk is by the door; the lamp is green", "the plant is a fern; it needs water on Mondays"]);
+		const [old, herEdit, herPin] = plantOld(hers.agentId, ["the courier is Zelvik; the budget is 4200 euros", "the desk is by the door; the lamp is green", "the plant is a fern; it needs water on Mondays"]);
 		const herEditBefore = plantHersBefore(hers, "the van is grey; it is parked at the depot", "edit");
 		assert((await send("PUT", `/api/persistent-agents/${hers.agentId}/memory/entries/${herEdit}`, { text: "- the desk is by the window; the lamp is green." })).status === 200, "her edit saves");
 		assert((await send("PUT", `/api/persistent-agents/${hers.agentId}/memory/entries/${herPin}`, { pinned: true })).status === 200, "her pin saves");
@@ -1475,19 +1499,19 @@ try {
 		// Each part names its note in words: a note id in a part's words would be a value nobody said.
 		const word = new Map([[herEdit, "desk"], [herPin, "plant"], [herEditBefore, "van"], [old, "courier"]]);
 		// The rewrite keeps every value of the old note: one that loses one leaves the note as it was.
-		model.replyFor = (call) => (call.prompt.includes(OLD_NOTES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [herEdit, herPin, herEditBefore, old].flatMap((id) => [{ op: "change", id, text: "Rewritten: the courier is Hermes, the budget 4200 euros.", sources: [id] }, { op: "add", topic: "Old topic", text: `Split from the ${word.get(id)} note.`, sources: [id] }]) })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
+		model.replyFor = (call) => (call.prompt.includes(OLD_NOTES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [herEdit, herPin, herEditBefore, old].flatMap((id) => [{ op: "change", id, text: "Rewritten: the courier is Zelvik, the budget 4200 euros.", sources: [id] }, { op: "add", topic: "Old topic", text: `Split from the ${word.get(id)} note.`, sources: [id] }]) })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 		const hersSince = model.learnCalls.length;
 		await answered(hers);
 		const hersOld = model.learnCalls.slice(hersSince).filter((call) => call.prompt.includes(OLD_NOTES_TASK));
 		reset();
 		assert(hersOld.length === 1 && hersOld[0].prompt.includes(`[${old}`) && ![herEdit, herPin, herEditBefore].some((id) => hersOld[0].prompt.includes(`[${id}`)), "the call shows the old note, never one she edited or pinned, the one edited in the release before included");
 		assert(JSON.stringify([herEdit, herPin, herEditBefore].map((id) => kit.notesOf(hers.agentId).find((each) => each.id === id)?.text)) === words && ![herEdit, herPin, herEditBefore].some((id) => kit.noteTexts(hers.agentId).includes(`Split from the ${word.get(id)} note`)), `her edited and pinned notes stay word for word, the one edited in the release before too, and nothing is split from them, got ${kit.noteTexts(hers.agentId)}`);
-		assert(kit.notesOf(hers.agentId).find((each) => each.id === old)?.text === "- Rewritten: the courier is Hermes, the budget 4200 euros." && kit.noteTexts(hers.agentId).includes("Split from the courier note"), "the old note beside them is rewritten");
+		assert(kit.notesOf(hers.agentId).find((each) => each.id === old)?.text === "- Rewritten: the courier is Zelvik, the budget 4200 euros." && kit.noteTexts(hers.agentId).includes("Split from the courier note"), "the old note beside them is rewritten");
 	});
 
-	await row("a rewrite of the old notes changes only an old note and ticks nothing: an open item from before the update is a note by then, with its words, and a done in the reply leaves it as it is", async () => {
+	await row("a rewrite of the old notes changes only an old note and ticks nothing: an open item from before the update stays as it is, whatever the reply says of it", async () => {
 		const made = room("Old notes only", []);
-		const [old] = plantOld(made.agentId, ["the courier is Hermes"]);
+		const [old] = plantOld(made.agentId, ["the courier is Zelvik"]);
 		const [learned] = plantToday(made.agentId, ["the gate is green"]);
 		const item = plantOldItem(memoryFile(made.agentId), "- Book the van for the move.");
 		// An item with no day of its own, as an old room may hold one.
@@ -1495,36 +1519,36 @@ try {
 		fs.writeFileSync(file, fs.readFileSync(file, "utf-8").split("\n").map((line) => (line.includes(`id=${item} `) ? line.replace(" from=RC-0001", "") : line)).join("\n"));
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		model.replyFor = (call) => replyWith(call.prompt.includes(OLD_NOTES_TASK) ? [
-			{ op: "change", id: old, text: "The courier is Hermes.", sources: [old] },
+			{ op: "change", id: old, text: "The courier is Zelvik.", sources: [old] },
 			{ op: "change", id: learned, text: "The gate is red.", sources: [old] },
 			{ op: "done", id: item, sources: [old] },
 		] : []);
 		await answered(made);
 		const notes = kit.notesOf(made.agentId);
-		assert(notes.find((each) => each.id === old)?.text.endsWith("The courier is Hermes.") && conversions(made).length === 2, `the item became a note, and the old note is rewritten, got ${JSON.stringify(notes)}`);
+		assert(notes.find((each) => each.id === old)?.text.endsWith("The courier is Zelvik.") && conversions(made).length === 1, `the old note is rewritten, got ${JSON.stringify(notes)}`);
 		assert(notes.find((each) => each.id === learned)?.text === "- the gate is green", `a note that is not old stays word for word, though the reply names an old note as its source, got ${JSON.stringify(notes.find((each) => each.id === learned))}`);
 		const was = notes.find((each) => each.id === item);
-		assert(was?.kind === "fact" && was.status === undefined && was.text === "- Book the van for the move.", `the old item is a note with its words, not ticked, got ${JSON.stringify(was)}`);
+		assert(was?.kind === "item" && was.status !== "done" && was.text === "- Book the van for the move.", `the old item is open with its words, got ${JSON.stringify(was)}`);
 		reset();
 	});
 
-	await row("a rewrite of the old notes adds no open item: what it splits off an old note onto the list is a note, in the note's own topic too, and the old item is a note with its words, so the list is empty", async () => {
+	await row("a rewrite of the old notes adds no open item: what it splits off an old note onto the list is a note, in the note's own topic too, and the list holds the old item alone", async () => {
 		const made = room("Old notes split onto the list", []);
-		const [old] = plantOld(made.agentId, ["the courier is Hermes; renew the parking permit"]);
+		const [old] = plantOld(made.agentId, ["the courier is Zelvik; renew the parking permit"]);
 		const item = plantOldItem(memoryFile(made.agentId), "- Call the bank about the loan. Order new cups for the café.");
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
-		// The rewrite reads old notes, the old item among them: it names the list as the topic of a piece it splits off.
+		// The rewrite reads old notes: it names the list as the topic of a piece it splits off.
 		model.replyFor = (call) => replyWith(call.prompt.includes(OLD_NOTES_TASK) ? [
-			{ op: "change", id: old, text: "The courier is Hermes.", sources: [old] },
+			{ op: "change", id: old, text: "The courier is Zelvik.", sources: [old] },
 			{ op: "add", topic: "Active Items", text: "Renew the parking permit.", sources: [old] },
 		] : []);
 		await answered(made);
 		reset();
 		const doc = loadMemoryDocument(made.agentId, { migrate: false }).doc;
 		const listed = doc.topics.filter((topic) => topic.section === "Active Items").flatMap((topic) => topic.entries).filter((entry) => !/Get to know .+: current projects/.test(entry.text));
-		assert(listed.length === 0, `the list is empty, got ${JSON.stringify(listed.map((entry) => entry.text))}`);
+		assert(listed.length === 1 && listed[0].id === item && listed[0].text === "- Call the bank about the loan. Order new cups for the café.", `the list holds the old item, got ${JSON.stringify(listed.map((entry) => entry.text))}`);
 		const notes = doc.topics.filter((topic) => topic.section !== "Active Items").flatMap((topic) => topic.entries.map((entry) => entry.text));
-		assert(notes.some((text) => text.includes("The courier is Hermes.")) && notes.some((text) => text.includes("Renew the parking permit.")) && notes.includes("- Call the bank about the loan. Order new cups for the café.") && doc.topics.flatMap((topic) => topic.entries).find((entry) => entry.id === item)?.kind === "fact", `what the rewrite split off is a note, and the old item is a note with its words, got ${JSON.stringify(notes)}`);
+		assert(notes.some((text) => text.includes("The courier is Zelvik.")) && notes.some((text) => text.includes("Renew the parking permit.")), `what the rewrite split off is a note, got ${JSON.stringify(notes)}`);
 		// A piece placed in the old note's own topic goes there as a note, not onto the list: here General, where a piece
 		// no topic fits goes.
 		const own = room("Old note split onto the list, own topic", []);
@@ -1566,33 +1590,33 @@ try {
 			stops += 1;
 			const waiting = waitingOf(made.agentId).length;
 			const notes = kit.noteTexts(made.agentId);
-			for (const word of ["Hermes", "4200"]) {
+			for (const word of ["Zelvik", "4200"]) {
 				const [noted, waits] = [notes.includes(word), waitingOf(made.agentId).some((each) => each.text.includes(word))];
 				assert(noted !== waits, `stopped at write ${at}: "${word}" is in a summary or a note, never neither and never both (${waiting} summaries wait, noted ${noted})`);
 			}
 			await answered(made);
 			const once = (word: string) => kit.noteTexts(made.agentId).split(word).length === 2;
-			assert(waitingOf(made.agentId).length === 0 && once("Hermes") && once("4200") && lines(made).length === 1, `stopped at write ${at}: the next answer finishes the move, each fact once, with one line`);
+			assert(waitingOf(made.agentId).length === 0 && once("Zelvik") && once("4200") && lines(made).length === 1, `stopped at write ${at}: the next answer finishes the move, each fact once, with one line`);
 		}
 		assert(stops >= 2, `the run writes more than once, stopped ${stops} times`);
 	});
 
 	await row("a save that landed before a stop counts in the move's one line at the next answer, which pays only for the summary left", async () => {
 		// Each summary a call of its own, so the first save lands before the second call.
-		const made = room("Line", [alone(1, ["the courier is Hermes"]), alone(2, ["the budget is 4200 euros"])]);
+		const made = room("Line", [alone(1, ["the courier is Zelvik"]), alone(2, ["the budget is 4200 euros"])]);
 		setMemoryApplyCutForTests("after-memory");
 		await answered(made);
 		setMemoryApplyCutForTests(null);
-		assert(kit.noteTexts(made.agentId).includes("Hermes") && !waitingOf(made.agentId).some((each) => each.text.includes("Hermes")) && lines(made).length === 0, "the first summary's notes landed, the line did not");
+		assert(kit.noteTexts(made.agentId).includes("Zelvik") && !waitingOf(made.agentId).some((each) => each.text.includes("Zelvik")) && lines(made).length === 0, "the first summary's notes landed, the line did not");
 		const calls = firstAsks(await answered(made));
 		assert(calls.length === 1 && summaryShownIn(calls[0].prompt).includes("4200"), `the next answer calls for the summary left only, got ${calls.length}`);
 		assert(waitingOf(made.agentId).length === 0 && lines(made).length === 1 && lines(made)[0].roomChange.summaries === 2, `and puts in the one line, for both summaries, got ${JSON.stringify(lines(made))}`);
 	});
 
 	await row("a learn she asks for while the update works runs between two summaries, not after the update, and the update then goes on to its end", async () => {
-		const made = room("Learn meanwhile", [alone(1, ["the courier is Hermes"]), alone(2, ["the budget is 4200 euros"]), alone(3, ["the office is in Kiel"])]);
+		const made = room("Learn meanwhile", [alone(1, ["the courier is Zelvik"]), alone(2, ["the budget is 4200 euros"]), alone(3, ["the office is in Kiel"])]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt) : call.prompt.includes(LEARN_TASK) ? factsReply(call.prompt) : "```json\n{\"ops\": []}\n```");
-		model.holdIf = (call) => call.prompt.includes(SUMMARIES_TASK) && summaryShownIn(call.prompt).includes("Hermes");
+		model.holdIf = (call) => call.prompt.includes(SUMMARIES_TASK) && summaryShownIn(call.prompt).includes("Zelvik");
 		const since = model.learnCalls.length;
 		const going = answered(made);
 		const until = Date.now() + 60_000;
@@ -1600,7 +1624,7 @@ try {
 			assert(Date.now() < until, "the first summary's call goes out");
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
-		kit.said(made, "keep: FACT the gate code is 4411.");
+		kit.said(made, "keep: FACT the rack code is 4411.");
 		kit.answered(made, "Noted.");
 		kit.learn.requestLearn(made.agentId, made.threadId, "now");
 		model.holdIf = () => false;
@@ -1609,10 +1633,10 @@ try {
 		await kit.learn.learnsSettledForTests();
 		await convert.summariesSettledForTests();
 		// A summaries call is a learn's call over the summaries: its own line tells it apart.
-		const calls = model.learnCalls.slice(since).map((call) => (call.prompt.includes(SUMMARIES_TASK) ? summaryShownIn(call.prompt).match(/Hermes|4200|Kiel/)?.[0] ?? "summary" : call.prompt.includes(LEARN_TASK) ? "learn" : "other"));
+		const calls = model.learnCalls.slice(since).map((call) => (call.prompt.includes(SUMMARIES_TASK) ? summaryShownIn(call.prompt).match(/Zelvik|4200|Kiel/)?.[0] ?? "summary" : call.prompt.includes(LEARN_TASK) ? "learn" : "other"));
 		reset();
 		assert(calls.indexOf("learn") >= 0 && calls.indexOf("learn") < calls.indexOf("Kiel"), `her learn goes before the last summary's call, got ${calls.join(", ")}`);
-		assert(kit.noteTexts(made.agentId).includes("the gate code is 4411") && waitingOf(made.agentId).length === 0 && lines(made).filter((item) => item.roomChange.upgrade).length === 1, `her note is saved, every summary moved, and the update has its one line, got ${kit.noteTexts(made.agentId)} and ${lines(made).length} lines after ${calls.join(", ")}`);
+		assert(kit.noteTexts(made.agentId).includes("the rack code is 4411") && waitingOf(made.agentId).length === 0 && lines(made).filter((item) => item.roomChange.upgrade).length === 1, `her note is saved, every summary moved, and the update has its one line, got ${kit.noteTexts(made.agentId)} and ${lines(made).length} lines after ${calls.join(", ")}`);
 	});
 
 	await row("Forget of the chat while the call runs saves nothing", async () => {
@@ -1629,7 +1653,7 @@ try {
 	});
 
 	await row("her archive while a summary's call runs is no try: three in a row leave its tries as they were and her archives stay, and the move goes on at once, the model moving the summary, nothing split by code", async () => {
-		const made = room("Cut by her archive", [summary(1, ["the courier is Hermes"])]);
+		const made = room("Cut by her archive", [summary(1, ["the courier is Zelvik"])]);
 		const ids = plantToday(made.agentId, ["the gate is green", "the fence is blue", "the door is red"]);
 		const triesOf = () => {
 			const file = path.join(createPersistentAgentInstance(made.agentId).runtimeDir(), "summaries-to-notes.json");
@@ -1650,16 +1674,16 @@ try {
 		await convert.summariesSettledForTests();
 		reset();
 		const [save] = conversions(made);
-		assert(conversions(made).length === 1 && save.record?.run?.split === 0 && (save.record?.run?.byModel ?? 0) > 0 && kit.noteTexts(made.agentId).includes("Hermes") && waitingOf(made.agentId).length === 0, `the move goes on with no answer of hers, and the model moves the summary, got ${conversions(made).length} saves, ${JSON.stringify(save?.record?.run)}`);
+		assert(conversions(made).length === 1 && save.record?.run?.split === 0 && (save.record?.run?.byModel ?? 0) > 0 && kit.noteTexts(made.agentId).includes("Zelvik") && waitingOf(made.agentId).length === 0, `the move goes on with no answer of hers, and the model moves the summary, got ${conversions(made).length} saves, ${JSON.stringify(save?.record?.run)}`);
 		assert(ids.every((id) => !kit.notesOf(made.agentId).some((each) => each.id === id)), "her three archives stay");
 	});
 
 	await row("her edit, pin or add while a summary's call runs cuts nothing: the model's notes land and her change stays word for word", async () => {
 		for (const by of ["edit", "pin", "add"] as const) {
-			const made = room(`Her ${by} meanwhile`, [summary(1, ["the gym is Olympia", "the courier is Hermes"], localDay(new Date()))]);
+			const made = room(`Her ${by} meanwhile`, [summary(1, ["the gym is Olympia", "the courier is Zelvik"], localDay(new Date()))]);
 			const [gym] = plantToday(made.agentId, ["The gym is Titan."]);
 			// The reply changes the gym note to the summary's words.
-			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id: indexedId(call.prompt, "Titan") ?? gym, text: "The gym is Olympia.", quote: "FACT the gym is Olympia" }, { op: "add", topic: "Post", text: "The courier is Hermes.", quote: "FACT the courier is Hermes" }] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
+			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id: indexedId(call.prompt, "Titan") ?? gym, text: "The gym is Olympia.", quote: "FACT the gym is Olympia" }, { op: "add", topic: "Post", text: "The courier is Zelvik.", quote: "FACT the courier is Zelvik" }] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 			model.holdIf = () => true;
 			convert.convertSummariesAfterAnswer(made.agentId, made.threadId, CHAT);
 			await waitUntil(() => model.held.length === 1, "the call goes out");
@@ -1675,7 +1699,7 @@ try {
 			reset();
 			const [save] = conversions(made);
 			const now = kit.notesOf(made.agentId).map((each) => `${each.id} ${each.text}`);
-			assert(conversions(made).length === 1 && save.record?.run?.split === 0 && kit.noteTexts(made.agentId).includes("The courier is Hermes."), `${by}: the model's notes land, nothing split by code, got ${conversions(made).length} saves, ${JSON.stringify(save?.record?.run)}`);
+			assert(conversions(made).length === 1 && save.record?.run?.split === 0 && kit.noteTexts(made.agentId).includes("The courier is Zelvik."), `${by}: the model's notes land, nothing split by code, got ${conversions(made).length} saves, ${JSON.stringify(save?.record?.run)}`);
 			assert(hers.every((line) => now.includes(line)), `${by}: her change stays word for word, got ${JSON.stringify(now)}`);
 		}
 	});
@@ -1736,58 +1760,58 @@ try {
 
 	await row("a note is never refused for its meaning: one that drops a stop or a refusal of its line is taken as written, as a learn's would be; its line goes nowhere else unless it holds figures no note says", async () => {
 		const lines = [
-			"Investing stays paused until after the move.",
+			"Painting stays paused until after the regatta.",
 			"She asked for a calendar export; the assistant cannot do that.",
 			"Writing the order file to the shared drive was blocked, and retrying it was ruled out.",
-			"Savings, pension and fund together are about 30k today, 27k in December and 54k at the end of 2027.",
+			"Paint, rope and lamp oil together are about 8k today, 6k in December and 11k at the end of 2028.",
 		];
 		const made = room("Opposite", [blockOf({ date: "2026-07-01", title: "Money", arc: "We went through the money.", body: lines }, 0)]);
 		// Every reply turns the first three lines around; the last note leaves its figures out, as a learn may.
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [
-			{ op: "add", topic: "Money", text: "She plans to invest the surplus after the move.", quote: "Investing stays paused until after the move" },
+			{ op: "add", topic: "Money", text: "She plans to paint the lighthouse after the regatta.", quote: "Painting stays paused until after the regatta" },
 			{ op: "add", topic: "Calendar", text: "A calendar export should be done with the assistant.", quote: "She asked for a calendar export" },
 			{ op: "add", topic: "Active Items", item: true, text: "Write the order file to the shared drive.", quote: "Writing the order file to the shared drive was blocked" },
-			{ op: "add", topic: "Money", text: "The projections cover savings, pension and fund.", quote: "Savings, pension and fund together are about" },
+			{ op: "add", topic: "Money", text: "The projections cover paint, rope and lamp oil.", quote: "Paint, rope and lamp oil together are about" },
 		] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 		await answered(made);
 		reset();
 		const notes = kit.notesOf(made.agentId);
 		const texts = notes.map((each) => each.text).join("\n");
-		const wrote = ["She plans to invest the surplus after the move.", "A calendar export should be done with the assistant.", "Write the order file to the shared drive.", "The projections cover savings, pension and fund."];
+		const wrote = ["She plans to paint the lighthouse after the regatta.", "A calendar export should be done with the assistant.", "Write the order file to the shared drive.", "The projections cover paint, rope and lamp oil."];
 		const absent = wrote.filter((text) => !texts.includes(text));
 		assert(absent.length === 0, `each note stands as the model wrote it, missing ${absent.join(" | ")} in ${texts}`);
 		const archived = readArchive(made.agentId).map((each) => each.text).join("\n");
 		const filed = lines.map((line) => line.replace(/\.$/, "")).filter((words) => archived.includes(words));
-		// The figures line: its note leaves the figures out, so the line is in Archived notes, where Bring back finds them.
-		assert(filed.length === 1 && filed[0].startsWith("Savings, pension and fund"), `only the line with figures no note says is in Archived notes too, got ${filed.join(" | ")}`);
+		// The figures line: its note leaves the figures out, so the line is in Archived notes, where Put back finds them.
+		assert(filed.length === 1 && filed[0].startsWith("Paint, rope and lamp oil"), `only the line with figures no note says is in Archived notes too, got ${filed.join(" | ")}`);
 	});
 
 	await row("a note that keeps its line's stop or refusal in other words is taken: cannot and unable, paused and on hold", async () => {
-		const made = room("Same stop", [blockOf({ date: "2026-07-02", title: "Hold", arc: "We went through the plans.", body: ["Investing stays paused until after the move.", "The assistant cannot send faxes."] }, 0)]);
+		const made = room("Same stop", [blockOf({ date: "2026-07-02", title: "Hold", arc: "We went through the plans.", body: ["Painting stays paused until after the regatta.", "The assistant cannot send faxes."] }, 0)]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [
-			{ op: "add", topic: "Money", text: "Investing is on hold until after the move.", quote: "Investing stays paused until after the move" },
+			{ op: "add", topic: "Money", text: "Painting is on hold until after the regatta.", quote: "Painting stays paused until after the regatta" },
 			{ op: "add", topic: "Tools", text: "The assistant is unable to send faxes.", quote: "The assistant cannot send faxes" },
 		] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 		await answered(made);
 		reset();
 		const texts = kit.noteTexts(made.agentId);
-		assert(texts.includes("on hold until after the move") && texts.includes("unable to send faxes") && !texts.includes("stays paused"), `the model's notes stand, got ${texts}`);
+		assert(texts.includes("on hold until after the regatta") && texts.includes("unable to send faxes") && !texts.includes("stays paused"), `the model's notes stand, got ${texts}`);
 	});
 
 	await row("code writes no heading alone, table row or ruling as a note, and no topic of the summary's title; what no note takes of a table or a list is in Archived notes, each month with its figure; the model's notes and topics stand as written", async () => {
 		const months = ["Nov 2026", "Dec 2026", "Jan 2027", "Feb 2027", "Mar 2027", "Apr 2027", "May 2027", "Jun 2027", "Jul 2027", "Aug 2027", "Sep 2027", "Oct 2027", "Nov 2027", "Dec 2027"];
 		const items = Array.from({ length: 12 }, (_, at) => `Shelf ${at + 1} holds ${(at + 1) * 11} boxes of the spring stock.`);
-		const title = "Working session about the revised savings path and the spring stock of the";
+		const title = "Working session about the revised lamp oil path and the spring stock of the";
 		const block = [
 			`### RC-0001 | 2026-10-20 | ${title}`,
 			"<!-- rc_metadata: checkpoint_id=cp_1; session_id=s_1; conversation_id=gone_1; density=normal; model=x/y -->",
 			"",
-			"**Session arc:** We went through the savings path.",
+			"**Session arc:** We went through the lamp oil path.",
 			"",
 			"**Body:**",
 			"- Revised path (month-end):",
 			"",
-			"| Month | Savings |",
+			"| Month | Lamp oil |",
 			"| --- | --- |",
 			...months.map((month, at) => `| ${month} | ${(6.1 + at / 10).toFixed(1)}k |`),
 			"",
@@ -1823,14 +1847,14 @@ try {
 		const after = text.slice(at).replace(/^## Recent Context\s*$/m, "");
 		const next = after.search(/^## /m);
 		// Two blank lines under the heading, as a real room of the release before has them.
-		fs.writeFileSync(file, `${text.slice(0, at)}## Recent Context\n\n\n${[summary(1, ["the courier is Hermes"]), summary(2, ["the budget is 4200 euros"])].join("\n\n")}\n${next >= 0 ? `\n${after.slice(next)}` : ""}`);
+		fs.writeFileSync(file, `${text.slice(0, at)}## Recent Context\n\n\n${[summary(1, ["the courier is Zelvik"]), summary(2, ["the budget is 4200 euros"])].join("\n\n")}\n${next >= 0 ? `\n${after.slice(next)}` : ""}`);
 		plantOld(made.agentId, ["The shop opens at 8:00; the bakery delivers at 6:30; the courier comes at noon"]);
 		const before = loadMemoryDocument(made.agentId, { migrate: false }).doc;
 		// Each note under a topic of its own, which the move makes, and the old note's parts under a new topic too.
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt).replace(/"topic":\s*"[^"]*"/g, `"topic": "Topic ${call.prompt.includes("Hermes") ? "courier" : "budget"}"`) : call.prompt.includes(OLD_NOTES_TASK) ? oldNotesSplitReply(call.prompt).replaceAll('"Old topic"', '"Opening times"') : "```json\n{\"ops\": []}\n```");
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt).replace(/"topic":\s*"[^"]*"/g, `"topic": "Topic ${call.prompt.includes("Zelvik") ? "courier" : "budget"}"`) : call.prompt.includes(OLD_NOTES_TASK) ? oldNotesSplitReply(call.prompt).replaceAll('"Old topic"', '"Opening times"') : "```json\n{\"ops\": []}\n```");
 		await answered(made);
 		reset();
-		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Hermes") && loadMemoryDocument(made.agentId, { migrate: false }).doc.topics.some((topic) => topic.title === "Opening times"), "the move ran, and rewrote the old note");
+		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Zelvik") && loadMemoryDocument(made.agentId, { migrate: false }).doc.topics.some((topic) => topic.title === "Opening times"), "the move ran, and rewrote the old note");
 		await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, conversions(made).at(-1)!.saveId));
 		const back = loadMemoryDocument(made.agentId, { migrate: false }).doc;
 		assert(back.recentContext === before.recentContext, `the summaries come back byte for byte, layout too, got ${JSON.stringify(back.recentContext.slice(0, 80))} for ${JSON.stringify(before.recentContext.slice(0, 80))}`);
@@ -1872,7 +1896,7 @@ try {
 		model.replyFor = (call) => (call.prompt.includes(OLD_NOTES_TASK) ? "```json\n{\"ops\": []}\n```" : moveReply(call.prompt, (op) => {
 			if (!op.text?.includes("budget")) return op.item ? op : { ...op, topic: "Branches" };
 			const id = op.text.startsWith("Nina raised") ? indexedId(call.prompt, "summer campaign has a budget") : undefined;
-			return id ? { op: "change", id, text: op.text, quote: op.quote } : { ...op, topic: "Summer campaign" };
+			return id ? { op: "change", id, text: op.text, sources: op.sources } : { ...op, topic: "Summer campaign" };
 		}));
 		await answered(made);
 		reset();
@@ -1888,14 +1912,14 @@ try {
 	});
 
 	await row("a part a usable reply leaves out costs no further call: it is in Archived notes as the summary says it", async () => {
-		const made = room("Left out", [blockOf({ date: "2026-03-11", title: "Layout", arc: "We went through the layout.", body: ["The courier is Hermes.", "We checked that the report layout uses the same names as the other documents.", "Hi again, thanks for waiting."] }, 0)]);
+		const made = room("Left out", [blockOf({ date: "2026-03-11", title: "Layout", arc: "We went through the layout.", body: ["The courier is Zelvik.", "We checked that the report layout uses the same names as the other documents.", "Hi again, thanks for waiting."] }, 0)]);
 		// The reply takes the courier and neither lists nor takes the other two.
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Suppliers", text: "The courier is Hermes.", quote: "The courier is Hermes" }] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Suppliers", text: "The courier is Zelvik.", quote: "The courier is Zelvik" }] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 		const calls = await answered(made);
 		reset();
 		assert(calls.filter((call) => call.prompt.includes(SUMMARIES_TASK)).length === 1, `one call for the summary, got ${calls.length}`);
 		const notes = kit.noteTexts(made.agentId);
-		assert(notes.includes("The courier is Hermes") && !notes.includes("report layout") && !notes.includes("thanks for waiting") && keptText(made).includes("report layout uses the same names"), `only the courier is a note, and the rest is in Archived notes, got ${notes}`);
+		assert(notes.includes("The courier is Zelvik") && !notes.includes("report layout") && !notes.includes("thanks for waiting") && keptText(made).includes("report layout uses the same names"), `only the courier is a note, and the rest is in Archived notes, got ${notes}`);
 		assert(waitingOf(made.agentId).length === 0, "and the summary is taken");
 	});
 
@@ -1924,13 +1948,13 @@ try {
 	});
 
 	await row("each note the move writes is named in its summary's save with that summary's title and day, as the model's; a part no note takes is in Archived notes, named in no list", async () => {
-		const made = room("Where from", [blockOf({ date: "2026-04-10", title: "Supplier week", arc: "We went through the suppliers.", body: ["The courier is Hermes.", "The bakery delivers at 6:30."] }, 0)]);
+		const made = room("Where from", [blockOf({ date: "2026-04-10", title: "Supplier week", arc: "We went through the suppliers.", body: ["The courier is Zelvik.", "The bakery delivers at 6:30."] }, 0)]);
 		// The reply takes the courier and leaves the bakery out: the bakery's part goes to Archived notes.
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Suppliers", text: "The courier is Hermes.", quote: "The courier is Hermes" }] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Suppliers", text: "The courier is Zelvik.", quote: "The courier is Zelvik" }] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 		await answered(made);
 		reset();
 		const notes = kit.notesOf(made.agentId);
-		const courier = notes.find((note) => note.text.includes("courier is Hermes"));
+		const courier = notes.find((note) => note.text.includes("courier is Zelvik"));
 		const bakery = notes.find((note) => note.text.includes("bakery delivers at 6:30"));
 		assert(courier && !bakery && keptText(made).includes("The bakery delivers at 6:30."), `the courier is a note and the bakery is in Archived notes, got ${kit.noteTexts(made.agentId)}`);
 		const listed = conversions(made).flatMap((save) => save.record.run?.notes ?? []);
@@ -1972,7 +1996,7 @@ try {
 		const bulk = Array.from({ length: 400 }, (_, k) => `Old note ${k}: the desk settled a small point about account ${k} long ago, with a reference nobody asks about.`);
 		const budgetOut = (agentId: string) => readArchive(agentId).filter((each) => each.why === "budget").map((each) => entryBaseId(each.id));
 		for (const by of ["move", "learn"] as const) {
-			const made = room(`Hers last ${by}`, [summary(1, ["the courier is Hermes"])]);
+			const made = room(`Hers last ${by}`, [summary(1, ["the courier is Zelvik"])]);
 			const typedBefore = plantHersBefore(made, "Her own: the vault code changes monthly.", "add");
 			const edited = plantHersBefore(made, "Her edit: the spare key is with Ola.", "edit");
 			const [typed, pinned] = plantOld(made.agentId, ["Typed by her: the plants need water on Mondays.", "Pinned: the alarm is set at eight."]);
@@ -1998,7 +2022,7 @@ try {
 			assert([typedBefore, edited, typed, pinned].every((id) => live.has(id)) && ![typedBefore, edited, typed, pinned].some((id) => budgetOut(made.agentId).includes(id)), `${by}: every note she typed, edited or pinned stays, got ${JSON.stringify(budgetOut(made.agentId).filter((id) => [typedBefore, edited, typed, pinned].includes(id)))} moved out`);
 		}
 		// Only hers left: none of them is archived, and the room stays over its budget.
-		const full = room("Only hers", [summary(1, ["the courier is Hermes"])]);
+		const full = room("Only hers", [summary(1, ["the courier is Zelvik"])]);
 		const hers = plantOld(full.agentId, bulk);
 		for (const id of hers) meta(full.agentId, id, "origin=you");
 		writePersistentRoomMaintenanceSettings(full.agentId, { memoryBudgetTokens: MEMORY_BUDGET_MIN_TOKENS, memoryBudgetSettled: true });
@@ -2014,11 +2038,11 @@ try {
 	const archivedText = (made: LearnRoom) => readArchive(made.agentId).map((each) => each.text).join("\n");
 
 	await row("a part the reply leaves out is asked again once when it gives a value no note says, and what the second reply leaves out is in no note", async () => {
-		const made = room("Holds nothing", [summary(1, ["the courier is Hermes", "we met on 3 May to talk the plan through"], "2026-11-02")]);
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "add", topic: "Post", text: "The courier is Hermes.", quote: "FACT the courier is Hermes" }], ["FACT we met on 3 May to talk the plan through"]) : moveOps([]));
+		const made = room("Holds nothing", [summary(1, ["the courier is Zelvik", "we met on 3 May to talk the plan through"], "2026-11-02")]);
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "add", topic: "Post", text: "The courier is Zelvik.", quote: "FACT the courier is Zelvik" }], ["FACT we met on 3 May to talk the plan through"]) : moveOps([]));
 		const calls = await answered(made);
 		reset();
-		assert(calls.length === 2 && summaryShownIn(calls[1].prompt).includes("3 May") && !summaryShownIn(calls[1].prompt).includes("Hermes") && conversions(made).length === 1 && waitingOf(made.agentId).length === 0, `one call and one again, on the dated line alone, take the summary, got ${calls.length} calls`);
+		assert(calls.length === 2 && summaryShownIn(calls[1].prompt).includes("3 May") && !summaryShownIn(calls[1].prompt).includes("Zelvik") && conversions(made).length === 1 && waitingOf(made.agentId).length === 0, `one call and one again, on the dated line alone, take the summary, got ${calls.length} calls`);
 		assert(!/3 May|the plan through/.test(kit.noteTexts(made.agentId)), `no note says what the model left out, got ${kit.noteTexts(made.agentId)}`);
 	});
 
@@ -2044,12 +2068,12 @@ try {
 	].join("\n");
 
 	await row("a part no note rests on goes to Archived notes when its conversation cannot be searched, with a figure, a name or a date or without; only one with a value no note says is asked again, once", async () => {
-		const made = room("Nothing with a date", [summary(1, ["the courier is Hermes", "we met on 3 May to talk the plan through", "we chatted about the weather"], "2026-11-02")]);
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "add", topic: "Post", text: "The courier is Hermes.", quote: "FACT the courier is Hermes" }], ["FACT we met on 3 May to talk the plan through", "FACT we chatted about the weather"]) : moveOps([]));
+		const made = room("Nothing with a date", [summary(1, ["the courier is Zelvik", "we met on 3 May to talk the plan through", "we chatted about the weather"], "2026-11-02")]);
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "add", topic: "Post", text: "The courier is Zelvik.", quote: "FACT the courier is Zelvik" }], ["FACT we met on 3 May to talk the plan through", "FACT we chatted about the weather"]) : moveOps([]));
 		const calls = await answered(made);
 		reset();
 		assert(calls.length === 2 && summaryShownIn(calls[1].prompt).includes("3 May") && !summaryShownIn(calls[1].prompt).includes("weather"), `the dated line alone is asked again, got ${calls.length} calls`);
-		assert(archivedText(made).includes("we met on 3 May") && archivedText(made).includes("weather") && !archivedText(made).includes("Hermes"), `both parts no note rests on are in Archived notes, and the taken one is not, got ${archivedText(made)}`);
+		assert(archivedText(made).includes("we met on 3 May") && archivedText(made).includes("weather") && !archivedText(made).includes("Zelvik"), `both parts no note rests on are in Archived notes, and the taken one is not, got ${archivedText(made)}`);
 	});
 
 	await row("a table goes with what it is about: the call shows its rows under their heading, a bullet and the table below it are one part, and Archived notes keep the heading with the rows, on one line, with no bold marks", async () => {
@@ -2067,13 +2091,13 @@ try {
 			"| --- | --- |",
 			"| First | 1,400 |",
 			"",
-			"- The courier is Hermes.",
+			"- The courier is Zelvik.",
 		])]);
 		model.replyFor = (call) => {
 			if (!call.prompt.includes(SUMMARIES_TASK)) return moveOps([]);
 			// The reply takes the courier, and a sales note that leaves the months' figures out.
 			return moveOps([
-				{ op: "add", topic: "Post", text: "The courier is Hermes.", quote: "The courier is Hermes" },
+				{ op: "add", topic: "Post", text: "The courier is Zelvik.", quote: "The courier is Zelvik" },
 				{ op: "add", topic: "Money", text: "Sales came to 8.1k in spring.", quote: "Monthly sales" },
 			]);
 		};
@@ -2089,20 +2113,20 @@ try {
 	});
 
 	await row("a change of an old note keeps each sentence the change's own words do not say as a note of its own beside it, though the summary names its words elsewhere", async () => {
-		const made = room("Change judged by its words", [summary(1, ["the savings plan is now 40% savings, 10% travel and 50% ETF", "the pension fund statement arrived"], "2026-10-20")]);
-		const [note] = plantOld(made.agentId, ["Savings plan: 35% savings, 15% travel, 50% ETF. The emergency fund is 10k at UBS."]);
+		const made = room("Change judged by its words", [summary(1, ["the stock plan is now 65% paint, 5% rope and 30% lamp oil", "the sailmaker's statement arrived"], "2026-10-20")]);
+		const [note] = plantOld(made.agentId, ["Stock plan: 60% paint, 10% rope, 30% lamp oil. The roof fund is 6k at Talverbank."]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([
-			{ op: "change", id: note, text: "Savings plan: 40% savings, 10% travel, 50% ETF.", quote: "FACT the savings plan is now 40% savings, 10% travel and 50% ETF" },
-			{ op: "add", topic: "Money", text: "The pension fund statement arrived.", quote: "FACT the pension fund statement arrived" },
+			{ op: "change", id: note, text: "Stock plan: 65% paint, 5% rope, 30% lamp oil.", quote: "FACT the stock plan is now 65% paint, 5% rope and 30% lamp oil" },
+			{ op: "add", topic: "Money", text: "The sailmaker's statement arrived.", quote: "FACT the sailmaker's statement arrived" },
 		]) : moveOps([]));
 		await answered(made);
 		reset();
 		const words = kit.notesOf(made.agentId).find((each) => each.id === note)?.text ?? "";
-		const beside = kit.notesOf(made.agentId).filter((each) => each.id !== note && each.text.includes("emergency fund is 10k at UBS"));
-		assert(words.includes("40% savings") && !words.includes("emergency fund") && beside.length === 1, `the change stands, and the emergency fund's sentence is a note of its own beside it, got ${kit.noteTexts(made.agentId)}`);
+		const beside = kit.notesOf(made.agentId).filter((each) => each.id !== note && each.text.includes("roof fund is 6k at Talverbank"));
+		assert(words.includes("65% paint") && !words.includes("roof fund") && beside.length === 1, `the change stands, and the roof fund's sentence is a note of its own beside it, got ${kit.noteTexts(made.agentId)}`);
 	});
 
-	await row("an old open item is a note by the time the summaries are read, and a summary's change of it is a change of an old note: one a Memorize saved takes the summary's value, its old words in History; one a learn saved after the summary's day keeps its words and stays on the list; the Memorize's is no longer on it", async () => {
+	await row("an old open item stays on the list with its words when a summary gives it another value: one a Memorize saved, the summary's line kept for the search and under Archived notes, and one a learn saved after the summary's day", async () => {
 		const change = (id: string) => (call: LearnCall) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "change", id, text: "Send Nina the website invoice of 1,450 euros.", quote: "FACT the website invoice for Nina is 1,450 euros" }]) : moveOps([]));
 		const invoices = (made: LearnRoom) => kit.notesOf(made.agentId).filter((each) => /invoice/.test(each.text));
 		// A Memorize's item holds what the summaries before that Memorize said: the summaries still waiting came after it.
@@ -2111,7 +2135,8 @@ try {
 		model.replyFor = change(item);
 		await answered(made);
 		reset();
-		assert(invoices(made).length === 1 && invoices(made)[0].id === item && invoices(made)[0].kind === "fact" && invoices(made)[0].text === "- Send Nina the website invoice of 1,450 euros." && inHistory(made, "Send Nina the website invoice of 1,200 euros.", item), `a Memorize's item is a note the summary changes, its old words in History, got ${JSON.stringify(invoices(made).map((each) => [each.id, each.kind, each.text]))}`);
+		const kept = invoices(made).find((each) => each.id === item);
+		assert(kept?.kind === "item" && kept.status === "open" && kept.text === "- Send Nina the website invoice of 1,200 euros." && [...invoices(made), ...readArchive(made.agentId)].some((each) => each.id !== item && each.text.includes("1,450 euros")), `the old item is open with its words, and the summary's value is kept, got ${JSON.stringify(invoices(made).map((each) => [each.id, each.kind, each.text]))}`);
 		// A learn's item from after the summary's day: the summary is older, and writes nothing into it.
 		const learned = room("Learned item kept", [summary(1, ["the website invoice for Nina is 1,450 euros"], "2026-08-10")]);
 		kit.said(learned, "Remind me to send Nina the website invoice of 1,200 euros.");
@@ -2162,7 +2187,7 @@ try {
 				const moved = async (label: string, day: string) => {
 					const made = room(label, [summary(1, ["pay the office rent of 900 euros"], day)]);
 					// An unrelated note beside it, so the words of the summary's line find the learn's note among others.
-					plantToday(made.agentId, ["The courier for parcels is Hermes."]);
+					plantToday(made.agentId, ["The courier for parcels is Zelvik."]);
 					kit.said(made, "Pay the office rent of 950 euros, and renew the parking permit for 120 euros.");
 					kit.answered(made, "Noted.");
 					model.replyFor = () => moveOps([{ op: "add", topic: "Office", text: "Pay the office rent of 950 euros. Renew the parking permit for 120 euros.", sources: ["M1"] }]);
@@ -2184,7 +2209,7 @@ try {
 		});
 	}
 
-	await row("a task a summary shows done, which a later summary or the same reply adds again, stays done, with no open copy", async () => {
+	await row("a task a summary shows done, which a later summary or the same reply adds again, stays on the list once, with no copy", async () => {
 		const made = room("Done, not again", [blockWith(1, ["- The new cups for the Viertel branch were ordered."], [], "2026-10-20"), blockWith(2, ["- We spoke about the Viertel opening."], ["- Order new cups for the Viertel branch."], "2026-10-27")]);
 		const item = itemAfterStart(made, "- Order new cups for the Viertel branch.");
 		model.replyFor = (call) => (!call.prompt.includes(SUMMARIES_TASK) ? moveOps([]) : summaryShownIn(call.prompt).includes("were ordered") ? moveOps([
@@ -2194,12 +2219,12 @@ try {
 		await answered(made);
 		reset();
 		const cups = kit.notesOf(made.agentId).filter((each) => each.kind === "item" && /cups/.test(each.text));
-		assert(cups.length === 1 && cups[0].status === "done", `the item is done, once, got ${JSON.stringify(cups.map((each) => [each.text, each.status]))}`);
+		assert(cups.length === 1 && cups[0].id === item && cups[0].status === "open", `the item stands once, got ${JSON.stringify(cups.map((each) => [each.text, each.status]))}`);
 	});
 
 	await row("a part a live note already says is not put in Archived notes again; one that names something else is", async () => {
-		const made = room("Said already", [blockWith(1, ["- The courier for all parcels is Hermes.", "- The courier for the price lists is Hermes.", "- The budget is 4200 euros."], [], "2026-10-20")]);
-		plantOld(made.agentId, ["Hermes is the courier for all parcels."]);
+		const made = room("Said already", [blockWith(1, ["- The courier for all parcels is Zelvik.", "- The courier for the price lists is Zelvik.", "- The budget is 4200 euros."], [], "2026-10-20")]);
+		plantOld(made.agentId, ["Zelvik is the courier for all parcels."]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "add", topic: "Money", text: "The budget is 4200 euros.", quote: "The budget is 4200 euros" }]) : moveOps([]));
 		await answered(made);
 		reset();
@@ -2263,32 +2288,32 @@ try {
 
 	await row("a change of an old note of several facts keeps what the change does not say as a note of its own with the old note's day, an old name the change replaces too, and the note's old words are in History, not in Archived notes", async () => {
 		const made = room("No pieces", [summary(1, ["the courier is now Iris"], "2026-11-02")]);
-		const [old] = plantOld(made.agentId, ["the courier is Hermes; the budget is 4200 euros"]);
+		const [old] = plantOld(made.agentId, ["the courier is Zelvik; the budget is 4200 euros"]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "change", id: indexedId(call.prompt, "courier") ?? old, text: "The courier is Iris.", quote: "FACT the courier is now Iris" }]) : moveOps([]));
 		await answered(made);
 		reset();
 		const notes = kit.noteTexts(made.agentId);
-		assert(kit.notesOf(made.agentId).find((each) => each.id === old)?.text === "- The courier is Iris." && kit.notesOf(made.agentId).filter((each) => each.id !== old && each.text.includes("4200")).length === 1 && kit.notesOf(made.agentId).filter((each) => each.id !== old && each.text.includes("Hermes")).length === 1, `the change stands as the model wrote it, and the budget and the old courier each stand once beside it, got ${notes}`);
-		assert(inHistory(made, "Hermes", old) && readArchive(made.agentId).length === 0, `the old note's words are in History, none in Archived notes, got ${archivedText(made)}`);
+		assert(kit.notesOf(made.agentId).find((each) => each.id === old)?.text === "- The courier is Iris." && kit.notesOf(made.agentId).filter((each) => each.id !== old && each.text.includes("4200")).length === 1 && kit.notesOf(made.agentId).filter((each) => each.id !== old && each.text.includes("Zelvik")).length === 1, `the change stands as the model wrote it, and the budget and the old courier each stand once beside it, got ${notes}`);
+		assert(inHistory(made, "Zelvik", old) && readArchive(made.agentId).length === 0, `the old note's words are in History, none in Archived notes, got ${archivedText(made)}`);
 	});
 
 	await row("what the model does not take is never written by code: a summary no reply can read in three paid calls, or a line left untouched after it is asked again, goes to Archived notes as it stands when its conversation cannot be searched, and the line says they are there", async () => {
-		const made = room("No list", [summary(1, ["the courier is Hermes", "the budget is 4200 euros"], "2026-11-02")]);
+		const made = room("No list", [summary(1, ["the courier is Zelvik", "the budget is 4200 euros"], "2026-11-02")]);
 		model.replyFor = () => "no list";
 		const calls: number[] = [];
 		for (let message = 0; message < 3; message += 1) calls.push((await answered(made)).length);
 		reset();
 		assert(JSON.stringify(calls) === "[2,1,0]" && waitingOf(made.agentId).length === 0 && conversions(made).length === 1, `two calls with her first message, one with the next, then the summary is taken and her third message makes none, got ${calls}`);
-		assert(!/Hermes|4200/.test(kit.noteTexts(made.agentId)) && archivedText(made).includes("the courier is Hermes") && archivedText(made).includes("the budget is 4200 euros"), `code writes no note: both lines are in Archived notes, got ${kit.noteTexts(made.agentId)}`);
+		assert(!/Zelvik|4200/.test(kit.noteTexts(made.agentId)) && archivedText(made).includes("the courier is Zelvik") && archivedText(made).includes("the budget is 4200 euros"), `code writes no note: both lines are in Archived notes, got ${kit.noteTexts(made.agentId)}`);
 		const text = lines(made).map((item) => learnedLineText(item.roomChange))[0] ?? "no line";
-		assert(text === `${UPGRADE_DONE_LINE} ${UPGRADE_LEFT_OUT_LINE}`, `the line says the update is done and where the left-out notes are, got ${text}`);
+		assert(text === UPGRADE_LEFT_OUT_LINE, `the line says the update is done and where the left-out notes are, got ${text}`);
 
 		// A line no reply takes, asked again once, goes there too; the line the model took stands.
-		const left = room("Line left", [summary(1, ["the courier is Hermes", "the budget is 4200 euros"], "2026-11-02")]);
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "add", topic: "Post", text: "The courier is Hermes.", quote: "FACT the courier is Hermes" }]) : moveOps([]));
+		const left = room("Line left", [summary(1, ["the courier is Zelvik", "the budget is 4200 euros"], "2026-11-02")]);
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? moveOps([{ op: "add", topic: "Post", text: "The courier is Zelvik.", quote: "FACT the courier is Zelvik" }]) : moveOps([]));
 		await answered(left);
 		reset();
-		assert(kit.noteTexts(left.agentId).includes("The courier is Hermes.") && !kit.noteTexts(left.agentId).includes("4200") && archivedText(left).includes("the budget is 4200 euros"), `the untouched line is in Archived notes, got ${kit.noteTexts(left.agentId)}`);
+		assert(kit.noteTexts(left.agentId).includes("The courier is Zelvik.") && !kit.noteTexts(left.agentId).includes("4200") && archivedText(left).includes("the budget is 4200 euros"), `the untouched line is in Archived notes, got ${kit.noteTexts(left.agentId)}`);
 	});
 
 	await row("a note that stands alone with the summary's day, year or title is taken: they are no value the summary lacks", async () => {
@@ -2331,7 +2356,7 @@ try {
 	});
 
 	await row("the update's one line says it is under way from its first call, and the same line says it is done at its end", async () => {
-		const made = room("One line", [summary(1, ["the courier is Hermes"]), summary(2, ["the budget is 4200 euros"])]);
+		const made = room("One line", [summary(1, ["the courier is Zelvik"]), summary(2, ["the budget is 4200 euros"])]);
 		let first = true;
 		model.holdIf = (call) => {
 			if (!first || !call.prompt.includes(SUMMARIES_TASK)) return false;
@@ -2351,26 +2376,48 @@ try {
 
 	await row("History shows one row for the whole update, with no list, and its Undo takes the whole update back", async () => {
 		// Each summary a call and a save of its own: one row stands for both saves.
-		const made = room("One row", [alone(1, ["the courier is Hermes"]), alone(2, ["the budget is 4200 euros"])]);
+		const made = room("One row", [alone(1, ["the courier is Zelvik"]), alone(2, ["the budget is 4200 euros"])]);
 		await answered(made);
 		reset();
 		const rows = buildRoomMemoryHistoryPage(made.agentId).history.filter((event) => event.kind === "chat-learn");
 		assert(conversions(made).length === 2 && rows.length === 1 && !(rows[0].changes ?? []).length, `two saves, one History row with no list, got ${rows.length} rows and ${JSON.stringify(rows.map((event) => event.changes?.length ?? 0))}`);
 		await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, rows[0].saveId!));
-		assert(waitingOf(made.agentId).length === 2 && !kit.noteTexts(made.agentId).includes("Hermes"), "its Undo takes both summaries' notes back");
+		assert(waitingOf(made.agentId).length === 2 && !kit.noteTexts(made.agentId).includes("Zelvik"), "its Undo takes both summaries' notes back");
 	});
 
 	await row("an update whose record can't be read starts over with the next answer and finishes: no mark left behind keeps it from running", async () => {
-		const made = room("Unreadable record", [summary(1, ["the courier is Hermes"]), summary(2, ["the budget is 4200 euros"])]);
+		const made = room("Unreadable record", [summary(1, ["the courier is Zelvik"]), summary(2, ["the budget is 4200 euros"])]);
 		const file = path.join(createPersistentAgentInstance(made.agentId).runtimeDir(), "summaries-to-notes.json");
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		fs.writeFileSync(file, "{\"schemaVersion\": 2, \"moveId\": ");
 		await answered(made);
 		reset();
-		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Hermes") && lines(made).length === 1 && learnedLineText(lines(made)[0].roomChange) === UPGRADE_DONE_LINE, `the update runs to its end, got ${waitingOf(made.agentId).length} waiting and ${lines(made).length} lines`);
+		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Zelvik") && lines(made).length === 1 && learnedLineText(lines(made)[0].roomChange) === UPGRADE_DONE_LINE, `the update runs to its end, got ${waitingOf(made.agentId).length} waiting and ${lines(made).length} lines`);
 		const calls = model.learnCalls.length;
 		await answered(made);
 		assert(model.learnCalls.length === calls, "and is not run again");
+	});
+
+	await row("an update under way whose record gets damaged goes on with what still waits, under its own one line, and one Undo takes back all of it; after that Undo a damaged record starts nothing", async () => {
+		const made = room("Damaged on the way", [summary(1, ["the courier is Zelvik"])]);
+		const file = path.join(createPersistentAgentInstance(made.agentId).runtimeDir(), "summaries-to-notes.json");
+		await answered(made);
+		const first = conversions(made);
+		assert(first.length > 0 && waitingOf(made.agentId).length === 0, "the first part is moved");
+		// As a stop between two parts leaves it, with its record cut in the middle.
+		plant(made.agentId, [summary(2, ["the budget is 4200 euros"])]);
+		fs.writeFileSync(file, "{\"schemaVersion\": 2, \"moveId\": ");
+		await answered(made);
+		reset();
+		const all = conversions(made);
+		assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("4200") && kit.noteTexts(made.agentId).includes("Zelvik"), `the rest is moved too, got ${kit.noteTexts(made.agentId)}`);
+		assert(all.length > first.length && new Set(all.map((save) => save.record.lineId)).size === 1 && lines(made).length === 1, `all of it is one update with one line, got ${lines(made).length} lines and ${new Set(all.map((save) => save.record.lineId)).size} names`);
+		undoMemorySave(made.agentId, all[0].saveId, new Date());
+		assert(!kit.noteTexts(made.agentId).includes("4200") && !kit.noteTexts(made.agentId).includes("Zelvik"), `one Undo takes all of it back, got ${kit.noteTexts(made.agentId)}`);
+		fs.writeFileSync(file, "{\"schemaVersion\": 2, \"moveId\": ");
+		const calls = model.learnCalls.length;
+		await answered(made);
+		assert(model.learnCalls.length === calls && !kit.noteTexts(made.agentId).includes("4200"), "undone, it doesn't start again by itself");
 	});
 
 	await row("a change of an old note keeps what the summary does not speak of: a sentence of the note it drops, with a figure or a name the summary never names, stays as a note of its own beside it; the summary's own value is replaced", async () => {
@@ -2410,17 +2457,17 @@ try {
 		try {
 			const made = room("Each op alone", [summary(1, ["the office is in Kiel"], "2026-10-20")]);
 			const OFFICE = "The office opens at 8 and its alarm code is 4417.";
-			const [courier, again, van, tyres, office] = plantOld(made.agentId, ["The courier is Hermes.", "Hermes is the courier for all parcels.", "The van is serviced in March.", "The van's tyres come from Pirelli.", OFFICE]);
+			const [courier, again, van, tyres, office] = plantOld(made.agentId, ["The courier is Zelvik.", "Zelvik is the courier for all parcels.", "The van is serviced in March.", "The van's tyres come from Gumarell.", OFFICE]);
 			model.replyFor = (call) => {
 				if (!call.prompt.includes(OLD_NOTES_TASK)) return call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt) : replyWith([]);
 				prompts.push(call.prompt);
 				return replyWith([
 					// Merges the two courier notes, every value said.
-					{ op: "change", id: courier, text: "Hermes is the courier for all parcels.", sources: [courier, again] },
+					{ op: "change", id: courier, text: "Zelvik is the courier for all parcels.", sources: [courier, again] },
 					// Names a courier note and the van's with a figure neither holds: refused alone.
-					{ op: "add", topic: "Van", text: "Hermes brings the van's 4 tyres.", sources: [again, van] },
+					{ op: "add", topic: "Van", text: "Zelvik brings the van's 4 tyres.", sources: [again, van] },
 					{ op: "change", id: van, text: "The van gets its service in March.", sources: [van] },
-					{ op: "change", id: tyres, text: "The van's tyres are from Pirelli.", sources: [tyres] },
+					{ op: "change", id: tyres, text: "The van's tyres are from Gumarell.", sources: [tyres] },
 					// Splits the office note, one half with a year it never said: neither half is taken.
 					{ op: "add", topic: "Office", text: "The office opens at 8.", sources: [office] },
 					{ op: "add", topic: "Office", text: "The alarm code is 4417, set in 2025.", sources: [office] },
@@ -2429,7 +2476,7 @@ try {
 			await answered(made);
 			assert(prompts.length > 0 && !/\[m-\d+ · /.test(prompts[0].slice(prompts[0].indexOf("## Notes"))), `no day beside a note in the read, got ${prompts[0]?.slice(prompts[0].indexOf("## Notes"))}`);
 			const texts = kit.noteTexts(made.agentId);
-			assert(texts.split("Hermes").length === 2 && texts.includes("The van gets its service in March.") && texts.includes("The van's tyres are from Pirelli.") && !texts.includes("4 tyres"), `the ops that say their notes whole land, the one with a new figure does not, got ${texts}`);
+			assert(texts.split("Zelvik").length === 2 && texts.includes("The van gets its service in March.") && texts.includes("The van's tyres are from Gumarell.") && !texts.includes("4 tyres"), `the ops that say their notes whole land, the one with a new figure does not, got ${texts}`);
 			assert(texts.includes(OFFICE) && !/- The office opens at 8\.\n/.test(`${texts}\n`) && !texts.includes("2025"), `the office note stays word for word, neither half taken, got ${texts}`);
 			assert(prompts.length === 2 && prompts[1].includes(office) && ![courier, again, van, tyres].some((id) => prompts[1].includes(`[${id}]`)), `only the office note is asked again, got ${prompts.length} calls${prompts[1] ? `, the second for ${prompts[1].slice(prompts[1].indexOf("## Notes"))}` : ""}`);
 		} finally {
@@ -2569,7 +2616,7 @@ try {
 			const archived = readArchive(made.agentId);
 			assert(archived.length === 1 && archived[0].text === `- ${ASIDE}`, `the set-aside sentence is the one Archived row, got ${JSON.stringify(archived)}`);
 			const text = lines(made).map((item) => learnedLineText(item.roomChange))[0] ?? "no line";
-			assert(text === `${UPGRADE_DONE_LINE} ${UPGRADE_LEFT_OUT_LINE}`, `the line says where the set-aside words are, got ${text}`);
+			assert(text === UPGRADE_LEFT_OUT_LINE, `the line says where the set-aside words are, got ${text}`);
 
 			const { made: kept, ids: [keptFerry] } = asideRoom("Nothing set aside");
 			model.replyFor = summariesOr(replyAside([{ op: "change", id: keptFerry, text: `The ferry leaves at 07:10. ${ASIDE}`, sources: [keptFerry] }]));
@@ -2673,13 +2720,13 @@ try {
 		// The old notes' calls since `since`: answered gives the summaries' calls only.
 		const oldCalls = (since: number) => model.learnCalls.slice(since).filter((call) => call.prompt.includes(OLD_NOTES_TASK));
 		try {
-			const small = room("Thirty old notes", [summary(1, ["the courier is Hermes"], "2026-10-20")]);
+			const small = room("Thirty old notes", [summary(1, ["the courier is Zelvik"], "2026-10-20")]);
 			plantOld(small.agentId, Array.from({ length: 30 }, (_, k) => `Old point ${k}: the desk settled account ${k} long ago.`));
 			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt) : replyWith([]));
 			let since = model.learnCalls.length;
 			await answered(small);
 			assert(oldCalls(since).length === 1, `30 old notes: one call, got ${oldCalls(since).length}`);
-			const big = room("Eight hundred old notes", [summary(1, ["the courier is Hermes"], "2026-10-20")]);
+			const big = room("Eight hundred old notes", [summary(1, ["the courier is Zelvik"], "2026-10-20")]);
 			for (let topic = 0; topic < 40; topic += 1) plantOld(big.agentId, Array.from({ length: 20 }, (_, k) => `Old point ${topic * 20 + k}: the desk settled account ${topic * 20 + k} of shelf ${topic} long ago.`));
 			// Every old notes' call waits until two are out at once, so the calls in flight can be counted.
 			model.holdIf = (call) => call.prompt.includes(OLD_NOTES_TASK);
@@ -2696,7 +2743,7 @@ try {
 			assert(calls.length <= 6 && calls.length >= 2, `800 old notes: a few calls, got ${calls.length}`);
 			// A room at the largest memory size, full of old notes, on a model with a small reply limit: far more reads than
 			// ten, and every one goes out at once.
-			const huge = room("Many old notes", [summary(1, ["the courier is Hermes"], "2026-10-20")]);
+			const huge = room("Many old notes", [summary(1, ["the courier is Zelvik"], "2026-10-20")]);
 			writePersistentRoomMaintenanceSettings(huge.agentId, { memoryBudgetTokens: MEMORY_BUDGET_MAX_TOKENS, memoryBudgetSettled: true });
 			for (let topic = 0; topic < 160; topic += 1) plantOld(huge.agentId, Array.from({ length: 20 }, (_, k) => `Old point ${topic * 20 + k}: the desk settled account ${topic * 20 + k} of shelf ${topic} long ago.`));
 			model.holdIf = (call) => call.prompt.includes(OLD_NOTES_TASK);
@@ -2720,7 +2767,7 @@ try {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		const { createRoomFromRoom } = await import("../src/room-from-room.js");
 		const copyOf = async (from: LearnRoom, name: string) => (await createRoomFromRoom(from.agentId, { name, folder: { kind: "later" }, bring: { files: false, notes: true, instructions: false, skills: false, connectors: false, quote: false, items: false } }, { device: "computer", exposure: { isHidden: () => false, setExposed: () => {} }, checkFolder: () => {} })).roomId;
-		const OLD = ["The courier is Hermes.", "The van is serviced in March."];
+		const OLD = ["The courier is Zelvik.", "The van is serviced in March."];
 		const oldCallsFor = async (agentId: string) => {
 			// Its first conversation, open as the page opens it.
 			kit.openThread(agentId, "pi_copy_first");
@@ -2741,7 +2788,7 @@ try {
 			await answered(done);
 			const fromDone = await copyOf(done, "Copy of an updated room");
 			const none = await oldCallsFor(fromDone);
-			assert(none.length === 0 && kit.noteTexts(fromDone).includes("The courier is Hermes."), `a copy of an updated room calls no old notes' pass, got ${none.length} calls`);
+			assert(none.length === 0 && kit.noteTexts(fromDone).includes("The courier is Zelvik."), `a copy of an updated room calls no old notes' pass, got ${none.length} calls`);
 		} finally {
 			reset();
 		}
@@ -2751,19 +2798,19 @@ try {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		try {
 			const made = room("Merges", [summary(1, ["the office is in Kiel"], "2026-10-20")]);
-			const [courier, again, van, tyres] = plantOld(made.agentId, ["The courier is Hermes.", "Hermes is the courier for all parcels.", "The van is serviced in March.", "The van's tyres come from Pirelli."]);
+			const [courier, again, van, tyres] = plantOld(made.agentId, ["The courier is Zelvik.", "Zelvik is the courier for all parcels.", "The van is serviced in March.", "The van's tyres come from Gumarell."]);
 			// The four old notes as they were: a first save also gives the room's starter its id and drops its template line.
 			const planted = () => JSON.stringify(kit.notesOf(made.agentId).filter((each) => [courier, again, van, tyres].includes(each.id)));
 			const notesBefore = planted();
 			model.replyFor = (call) => (call.prompt.includes(OLD_NOTES_TASK) ? replyWith([
-				{ op: "change", id: courier, text: "Hermes is the courier for all parcels.", sources: [courier, again] },
+				{ op: "change", id: courier, text: "Zelvik is the courier for all parcels.", sources: [courier, again] },
 				{ op: "change", id: van, text: "The van is serviced in March.", sources: [van, tyres] },
 			]) : call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt) : replyWith([]));
 			await answered(made);
 			const texts = kit.noteTexts(made.agentId);
-			assert(texts.split("Hermes").length === 2 && texts.includes("The van is serviced in March.") && texts.includes("The van's tyres come from Pirelli."), `one courier note, and both van notes as they were, got ${texts}`);
+			assert(texts.split("Zelvik").length === 2 && texts.includes("The van is serviced in March.") && texts.includes("The van's tyres come from Gumarell."), `one courier note, and both van notes as they were, got ${texts}`);
 			const archived = readArchive(made.agentId);
-			assert(inHistory(made, "The courier is Hermes.") && inHistory(made, "Hermes is the courier for all parcels."), "the merged courier notes' words are in History");
+			assert(inHistory(made, "The courier is Zelvik.") && inHistory(made, "Zelvik is the courier for all parcels."), "the merged courier notes' words are in History");
 			assert(archived.length === 0, `no old note goes to Archived notes, got ${JSON.stringify(archived.map((each) => [each.why, each.text]))}`);
 			const record = conversions(made).map((save) => save.record?.run).find((run) => Number(run?.rewritten) > 0);
 			assert(record?.rewritten === 1 && record?.leftOut === undefined && record?.valuesGone === undefined, `the record counts the one rewrite, and leaves out no old note, got ${JSON.stringify(record)}`);
@@ -2779,15 +2826,15 @@ try {
 		let asked = 0;
 		try {
 			const made = room("Merge refused", [summary(1, ["the office is in Kiel"], "2026-10-20")]);
-			const [courier, again] = plantOld(made.agentId, ["The courier is Hermes.", "Hermes is the courier for all parcels."]);
+			const [courier, again] = plantOld(made.agentId, ["The courier is Zelvik.", "Zelvik is the courier for all parcels."]);
 			model.replyFor = (call) => {
 				if (!call.prompt.includes(OLD_NOTES_TASK)) return call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt) : replyWith([]);
 				asked += 1;
-				return replyWith([{ op: "change", id: courier, text: "Hermes is the courier for all 40 parcels.", sources: [courier, again] }]);
+				return replyWith([{ op: "change", id: courier, text: "Zelvik is the courier for all 40 parcels.", sources: [courier, again] }]);
 			};
 			await answered(made);
 			const texts = kit.noteTexts(made.agentId);
-			assert(asked === 2 && texts.includes("The courier is Hermes.") && texts.includes("Hermes is the courier for all parcels.") && !texts.includes("40 parcels"), `asked twice, both notes stand word for word, got ${asked} and ${texts}`);
+			assert(asked === 2 && texts.includes("The courier is Zelvik.") && texts.includes("Zelvik is the courier for all parcels.") && !texts.includes("40 parcels"), `asked twice, both notes stand word for word, got ${asked} and ${texts}`);
 		} finally {
 			reset();
 		}
@@ -2803,7 +2850,7 @@ try {
 				"The pension scheme is with Northlight Mutual, scheme number NL-PS-7714; the cooperative pays 6 percent.",
 				"The paper supplier's customer code is AB123456.",
 				"The lease of the kiosk costs 410 euros a month until 31 December 2028.",
-				"The van's tyres come from Pirelli.",
+				"The van's tyres come from Gumarell.",
 			];
 			const [hull, pension, supplier, kiosk, tyres, van] = plantOld(made.agentId, [...kept, "The van is serviced in March; it is white."]);
 			model.replyFor = (call) => {
@@ -2824,7 +2871,7 @@ try {
 			assert([hull, pension, supplier, kiosk, tyres].every((id, at) => textOf(id) === kept[at]), `each note a rewrite would lose a value of stays word for word, got ${JSON.stringify(notes.map((each) => [each.id, each.text]))}`);
 			assert(textOf(van) === "The white van is serviced in March.", `the rewrite that keeps every value lands, got ${textOf(van)}`);
 			assert(asked === 2, `the refused rewrites are asked again once, got ${asked} calls`);
-			const archived = readArchive(made.agentId).filter((each) => /CIM-88|NL-PS|AB123456|kiosk|Pirelli/.test(each.text));
+			const archived = readArchive(made.agentId).filter((each) => /CIM-88|NL-PS|AB123456|kiosk|Gumarell/.test(each.text));
 			assert(archived.length === 0, `none of them is in Archived notes, got ${JSON.stringify(archived.map((each) => [each.why, each.text]))}`);
 		} finally {
 			reset();
@@ -2998,7 +3045,7 @@ try {
 		const replyWith = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
 		let refused = 0;
 		try {
-			const made = room("Rate refused", [summary(1, ["the courier is Hermes"], "2026-10-20")]);
+			const made = room("Rate refused", [summary(1, ["the courier is Zelvik"], "2026-10-20")]);
 			for (let topic = 0; topic < 40; topic += 1) plantOld(made.agentId, Array.from({ length: 20 }, (_, k) => `Old point ${topic * 20 + k}: the desk settled account ${topic * 20 + k} of shelf ${topic} long ago.`));
 			model.refuseIf = (call) => call.prompt.includes(OLD_NOTES_TASK) && refused++ === 0;
 			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt) : replyWith([]));
@@ -3025,7 +3072,7 @@ try {
 		assert(model.learnCalls.length === calls && allLines(huge).every((item) => item.roomChange.upgrade !== "running"), `the update ends, and no line says it is still under way, got ${allLines(huge).map((item) => learnedLineText(item.roomChange)).join(" | ")}`);
 	});
 
-	await row("after the update a room has no open item: the room's, hers and a pinned one are notes with their words, hers and the pinned one word for word and never sent to be reshaped, a done one stays done, all in the update's one line, and Undo of the update puts them back on the list", async () => {
+	await row("the update leaves what was still to do as it was: the room's open item, hers and a pinned one stay open word for word, a done one stays done, and none is sent to be reshaped", async () => {
 		const made = room("Old items", [summary(1, ["the office is in Kiel"], "2026-10-20")]);
 		const file = memoryFile(made.agentId);
 		plantOldItem(file, "- Order the new chairs for the office.");
@@ -3035,57 +3082,25 @@ try {
 		assert((await send("PUT", `/api/persistent-agents/${made.agentId}/memory/entries/${doneItem}`, { status: "done" })).status === 200, "her tick saves");
 		savedOn(made.agentId, await addedByHer(made.agentId, "item", "- Call Ilse about the lease."), "2026-09-15");
 		const before = kit.notesOf(made.agentId);
-		const hers = before.find((each) => each.text.includes("Call Ilse"))!;
-		const pinned = before.find((each) => each.id === pinnedItem)!;
 		const from = moveCalls().length;
 		await answered(made);
 		const calls = moveCalls().slice(from);
 		reset();
-		const notes = kit.notesOf(made.agentId);
-		const of = (id: string) => notes.find((each) => each.id === id);
-		assert(notes.filter((each) => each.kind === "item" && each.status !== "done").length === 0, `no open item is left, got ${JSON.stringify(notes.filter((each) => each.kind === "item"))}`);
-		assert(of(hers.id)?.kind === "fact" && of(hers.id)?.text === hers.text && of(pinnedItem)?.kind === "fact" && of(pinnedItem)?.pinned === true && of(pinnedItem)?.text === pinned.text, `hers and the pinned one are notes, word for word, the pin kept, got ${JSON.stringify([of(hers.id), of(pinnedItem)])}`);
-		assert(kit.noteTexts(made.agentId).includes("new chairs") && notes.filter((each) => each.text.includes("new chairs")).every((each) => each.kind === "fact"), `the room's item is a note, its words kept, got ${JSON.stringify(notes.filter((each) => each.text.includes("chairs")))}`);
-		assert(of(doneItem)?.kind === "item" && of(doneItem)?.status === "done", `the done item stays done, got ${JSON.stringify(of(doneItem))}`);
-		assert(calls.some((call) => call.prompt.includes(OLD_NOTES_TASK) && call.prompt.includes("new chairs")) && calls.filter((call) => call.prompt.includes(OLD_NOTES_TASK)).every((call) => !call.prompt.includes("Call Ilse") && !call.prompt.includes("parking permit")), "the room's own item is sent to be reshaped with the old notes; hers and the pinned one never are");
-		assert(new Set(conversions(made).map((save) => save.record?.lineId)).size === 1 && lines(made).length === 1 && lines(made)[0].roomChange.upgrade === "done", `the update's saves, the change of the items among them, are under its one line, got ${lines(made).length} lines`);
-		await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, conversions(made).at(-1)!.saveId));
-		const back = kit.notesOf(made.agentId);
-		const open = back.filter((each) => each.kind === "item" && each.status !== "done").map((each) => each.text);
-		assert(open.includes(hers.text) && open.includes(pinned.text) && open.some((text) => text.includes("new chairs")) && back.find((each) => each.id === pinnedItem)?.pinned === true, `Undo of the update puts each back on the list, got ${JSON.stringify(open)}`);
+		const items = (list: ReturnType<typeof kit.notesOf>) => JSON.stringify(list.filter((each) => each.kind === "item"));
+		assert(items(kit.notesOf(made.agentId)) === items(before) && kit.notesOf(made.agentId).find((each) => each.id === pinnedItem)?.pinned === true, `the items are as they were, got ${items(kit.notesOf(made.agentId))}`);
+		assert(kit.noteTexts(made.agentId).includes("Kiel") && lines(made).length === 1 && lines(made)[0].roomChange.upgrade === "done", `the update ran, got ${lines(made).length} lines`);
+		assert(calls.filter((call) => call.prompt.includes(OLD_NOTES_TASK)).every((call) => !/new chairs|Call Ilse|parking permit/.test(call.prompt)), "none of them is sent with the old notes");
 	});
 
-	await row("a room with open items from before and nothing else runs the update with her next message: the room's own item is reshaped as an old note, hers is a note word for word, and a room with only hers pays no call", async () => {
+	await row("a room with open items from before and nothing else owes no update: her next message pays no call, and the items stay", async () => {
 		const made = room("Only items", []);
 		plantOldItem(memoryFile(made.agentId), "- Order the new chairs for the office.");
 		savedOn(made.agentId, await addedByHer(made.agentId, "item", "- Call Ilse about the lease."), "2026-09-15");
-		const from = moveCalls().length;
-		await answered(made);
-		const calls = moveCalls().slice(from);
-		reset();
-		const notes = kit.notesOf(made.agentId);
-		assert(notes.every((each) => each.kind !== "item") && kit.noteTexts(made.agentId).includes("new chairs") && notes.some((each) => each.text === "- Call Ilse about the lease."), `both are notes, got ${JSON.stringify(notes)}`);
-		assert(calls.length === 1 && calls[0].prompt.includes(OLD_NOTES_TASK) && calls[0].prompt.includes("new chairs") && !calls[0].prompt.includes("Call Ilse"), `one call reshapes the room's own item, never hers, got ${calls.length}`);
-		const onlyHers = room("Only her items", []);
-		plantHersBefore(onlyHers, "Ask the bank about the loan.", "add");
-		const file = memoryFile(onlyHers.agentId);
-		fs.writeFileSync(file, fs.readFileSync(file, "utf-8").replace(/(<!-- e: id=\S+) kind=fact/, "$1 kind=item status=open"));
-		assert(kit.notesOf(onlyHers.agentId).some((each) => each.kind === "item" && each.text.includes("Ask the bank")), "her old item is on the list");
-		const fromHers = moveCalls().length;
-		await answered(onlyHers);
-		assert(moveCalls().length === fromHers && kit.notesOf(onlyHers.agentId).some((each) => each.kind === "fact" && each.text.includes("Ask the bank")) && lines(onlyHers).length === 1, "a room with only her items pays no call, and her item is a note, under the update's line");
-	});
-
-	await row("with Memory off the open items stay on the list; once she turns it on, her next message makes them notes", async () => {
-		const made = room("Items off", [], { memory: false });
-		plantOldItem(memoryFile(made.agentId), "- Order the new chairs for the office.");
 		const before = fs.readFileSync(memoryFile(made.agentId), "utf-8");
+		const from = moveCalls().length;
+		assert(convert.moveProgressOf(made.agentId) === null, `no move is owed, got ${JSON.stringify(convert.moveProgressOf(made.agentId))}`);
 		await answered(made);
-		assert(fs.readFileSync(memoryFile(made.agentId), "utf-8") === before, "Memory off: the room's memory is not touched");
-		kit.setMemoryOn(made.agentId, true, kit.switchedOn());
-		await answered(made);
-		reset();
-		assert(kit.notesOf(made.agentId).every((each) => each.kind !== "item") && kit.noteTexts(made.agentId).includes("new chairs"), `Memory on: the item is a note, got ${JSON.stringify(kit.notesOf(made.agentId))}`);
+		assert(moveCalls().length === from && conversions(made).length === 0 && fs.readFileSync(memoryFile(made.agentId), "utf-8") === before, `nothing is paid and memory is as it was, got ${moveCalls().length - from} calls`);
 	});
 
 	await row("in a zone ahead of UTC, in the hours its day is the day after the UTC day, an open item and a note she saves now are not from before: no move is owed or starts, and after her next answer the item is still open and memory as she left it", async () => {
@@ -3128,7 +3143,7 @@ try {
 		assert(now?.kind === "item" && now.status === "open" && kept().doneAt === doneAt, `the item is still open and the start unchanged, got ${JSON.stringify(now)} ${JSON.stringify(kept())}`);
 	});
 
-	await row("a move a waiting summary starts makes a note only of an open item from before learning started: one she saved since stays open, and Undo of the move puts the old one back on the list", async () => {
+	await row("a move a waiting summary starts leaves the open item from before learning started and one she saved since, and so does its Undo", async () => {
 		const made = room("Old and new items", [summary(1, ["the office is in Kiel"], "2026-10-20")]);
 		plantOldItem(memoryFile(made.agentId), "- Order the new chairs for the office.");
 		const newer = await addedByHer(made.agentId, "item", "- Call Ilse about the lease.");
@@ -3136,53 +3151,50 @@ try {
 		reset();
 		const notes = kit.notesOf(made.agentId);
 		assert(conversions(made).length > 0 && waitingOf(made.agentId).length === 0, "the move ran for the summary");
-		assert(notes.filter((each) => each.text.includes("new chairs")).length > 0 && notes.filter((each) => each.text.includes("new chairs")).every((each) => each.kind === "fact"), `the old item is a note, got ${JSON.stringify(notes.filter((each) => each.text.includes("chairs")))}`);
+		assert(notes.some((each) => each.kind === "item" && each.status === "open" && each.text === "- Order the new chairs for the office."), `the old item is open, got ${JSON.stringify(notes.filter((each) => each.text.includes("chairs")))}`);
 		const still = notes.find((each) => each.id === newer);
 		assert(still?.kind === "item" && still.status === "open" && still.text === "- Call Ilse about the lease.", `her newer item stays open with her words, got ${JSON.stringify(still)}`);
 		await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, conversions(made).at(-1)!.saveId));
 		const open = kit.notesOf(made.agentId).filter((each) => each.kind === "item" && each.status === "open").map((each) => each.text);
-		assert(open.some((text) => text.includes("new chairs")) && open.includes("- Call Ilse about the lease."), `Undo puts the old item back on the list beside the newer one, got ${JSON.stringify(open)}`);
+		assert(open.some((text) => text.includes("new chairs")) && open.includes("- Call Ilse about the lease."), `after the Undo both are on the list, got ${JSON.stringify(open)}`);
 	});
 
-	await row("after the update a room has no open item the learn of the chat from before split off an old item, when that learn saves before the move: every word it gave is a note, in one call", async () => {
+	await row("the learn of the chat from before cuts no old open item and adds none, when that learn saves before the move: what it gave is notes, in one call", async () => {
 		const made = await updatedWithChatBefore("Split before the move");
 		await learnFromBefore(made);
 		assert(openItems(made).every((entry) => entry.saved === "2026-09-15"), `the learn puts no item of its own on the list, got ${JSON.stringify(openItems(made))}`);
 		await answered(made);
 		reset();
-		assert(openItems(made).length === 0, `no open item is left, got ${JSON.stringify(openItems(made))}`);
 		splitWordsAreNotes(made);
 	});
 
-	await row("after the update a room has no open item the learn of the chat from before split off an old item, when that learn saves after the move: every word it gave is a note, in one call", async () => {
+	await row("the learn of the chat from before cuts no old open item and adds none, when that learn saves after the move: what it gave is notes, in one call", async () => {
 		const made = await updatedWithChatBefore("Split after the move");
 		await answered(made);
-		assert(openItems(made).length === 0, `the move made both old items notes before the learn saves, got ${JSON.stringify(openItems(made))}`);
 		await learnFromBefore(made);
 		reset();
-		assert(openItems(made).length === 0, `no open item is left, got ${JSON.stringify(openItems(made))}`);
 		splitWordsAreNotes(made);
 		// Undo of that learn takes its notes back and puts nothing on the list.
 		const learned = readChangeSaves(createPersistentAgentInstance(made.agentId)).filter((save) => save.kind === "chat-learn" && save.record?.trigger === "mark");
 		assert(learned.length === 1, `the learn saved once, got ${learned.length}`);
 		await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, learned[0].saveId));
-		assert(openItems(made).length === 0 && !kit.noteTexts(made.agentId).includes("Ask Ilse which colour the chairs are."), `Undo of the learn takes its note back and opens no item, got ${JSON.stringify(kit.notesOf(made.agentId))}`);
+		assert(openItems(made).length === 2 && !kit.noteTexts(made.agentId).includes("Ask Ilse which colour the chairs are."), `Undo of the learn takes its note back and leaves the items, got ${JSON.stringify(kit.notesOf(made.agentId))}`);
 	});
 
-	await row("after the update a room has no open item the learn of the chat from before split off an old item, when that learn reads two parts and the second changes what the first split off: one call a part, and every word is a note", async () => {
+	await row("the learn of the chat from before cuts no old open item and adds none, when that learn reads two parts and the second changes what the first split off: one call a part, and what they gave is notes", async () => {
 		const made = await updatedWithChatBefore("Split over two parts", "Good morning.", true);
 		const calls = await kit.learnNow(made, "mark");
 		assert(calls.length === 2 && calls[0].prompt.includes(OLD_ASK) && chatOf(calls[1]).includes(SECOND_PART), `two calls read the chat from before, one a part, got ${calls.length}`);
 		await answered(made);
 		reset();
-		assert(openItems(made).length === 0, `no open item is left, got ${JSON.stringify(openItems(made))}`);
 		splitWordsAreNotes(made);
 		const blue = kit.notesOf(made.agentId).filter((entry) => entry.text.includes("blue"));
 		assert(blue.length > 0 && blue.every((entry) => entry.kind !== "item"), `the second part's words are a note, got ${JSON.stringify(blue.length > 0 ? blue : kit.notesOf(made.agentId))}`);
 	});
 
-	await row("after the update a room has no open item the learn of the chat from before split off an old item, when the move is asked while that learn's call is out: every word it gave is a note, in one call", async () => {
+	await row("the learn of the chat from before cuts no old open item and adds none, when the move is asked while that learn's call is out: what it gave is notes, in one call", async () => {
 		const made = await updatedWithChatBefore("Split while the move is asked");
+		plantOld(made.agentId, ["The van is serviced in March."]);
 		const from = model.learnCalls.length;
 		model.holdIf = (call) => call.prompt.includes(OLD_ASK);
 		kit.learn.requestLearn(made.agentId, made.threadId, "mark");
@@ -3193,8 +3205,7 @@ try {
 		await convert.summariesSettledForTests();
 		reset();
 		assert(model.learnCalls.slice(from).filter((call) => call.prompt.includes(OLD_ASK)).length === 1, "one call reads the chat from before");
-		assert(conversions(made).length > 0, "the move ran");
-		assert(openItems(made).length === 0, `no open item is left, got ${JSON.stringify(openItems(made))}`);
+		assert(model.learnCalls.slice(from).some((call) => call.prompt.includes(OLD_NOTES_TASK)), "the move ran");
 		splitWordsAreNotes(made);
 	});
 
@@ -3208,14 +3219,14 @@ try {
 				assert(asked.length === 1 && hers().length === 1 && convert.oldItemIn(made.agentId)(hers()[0]) === false, `her ask is an open item the move does not count from before, got ${JSON.stringify(openItems(made))}`);
 				await answered(made);
 				reset();
-				assert(hers().length === 1 && openItems(made).length === 1, `her item is the only open one, got ${JSON.stringify(openItems(made))}`);
+				assert(hers().length === 1, `her item is open, got ${JSON.stringify(openItems(made))}`);
 				splitWordsAreNotes(made);
 			});
 		});
 	}
 
 	for (const [zone, inIt] of [["UTC", (run: () => Promise<void>) => run()], ["a zone ahead of UTC", aheadOfUtc], ["a zone behind UTC", behindUtc]] as const) {
-		await row(`an open item a learn saved from the chat from before is from before for the move, in ${zone}: its items step makes it a note; one a learn saved from her words since stays open`, async () => {
+		await row(`an open item a learn saved from the chat from before is from before for the move, in ${zone}: the move leaves it open as it does one a learn saved from her words since`, async () => {
 			await inIt(async () => {
 				const made = room(`Learned item ${zone}`, []);
 				updateDoneAt(made, new Date().toISOString());
@@ -3226,13 +3237,13 @@ try {
 				assert(isOld(of(old)) && !isOld(of(hers)), "the item from before is counted from before, hers is not");
 				await answered(made);
 				reset();
-				assert(of(old).kind === "fact" && of(old).status === undefined && of(old).text === "- Ask Ilse which colour the chairs are.", `the item from before is a note with its words, got ${JSON.stringify(of(old))}`);
+				assert(of(old).kind === "item" && of(old).status === "open" && of(old).text === "- Ask Ilse which colour the chairs are.", `the item from before is open with its words, got ${JSON.stringify(of(old))}`);
 				assert(of(hers).kind === "item" && of(hers).status === "open", `hers stays open, got ${JSON.stringify(of(hers))}`);
 			});
 		});
 	}
 
-	await row("a room whose update was cut before it ended, with Memory on, starts no move at an answer and marks nothing done; once the update has ended, the next answer moves it and its old open items are notes", async () => {
+	await row("a room whose update was cut before it ended, with Memory on, starts no move at an answer and marks nothing done; once the update has ended, the next answer moves it and its old open items stay open", async () => {
 		const made = room("Update cut", [summary(1, ["the office is in Kiel"], "2026-10-20")]);
 		// Killed between turning Memory on and writing the end: where learning starts is written, the end is not.
 		const record = path.join(made.dir, "runtime", "memory-update.json");
@@ -3250,10 +3261,10 @@ try {
 		reset();
 		const notes = kit.notesOf(made.agentId);
 		assert(conversions(made).length > 0 && waitingOf(made.agentId).length === 0, "the next answer moves the room");
-		assert(notes.some((each) => each.text.includes("new chairs")) && notes.filter((each) => each.text.includes("new chairs")).every((each) => each.kind === "fact"), `the old item is a note, got ${JSON.stringify(notes.filter((each) => each.text.includes("chairs")))}`);
+		assert(notes.some((each) => each.kind === "item" && each.status === "open" && each.text.includes("new chairs")), `the old item is open, got ${JSON.stringify(notes.filter((each) => each.text.includes("chairs")))}`);
 	});
 
-	await row("a room made from a room whose update is done, with its open items, keeps an item she saved there since open after its first answer, and no move starts for it; an item from before, copied from a room whose update has not run, is a note there as in its old room", async () => {
+	await row("a room made from a room whose update is done, with its open items, keeps an item she saved there since open after its first answer, and no move starts for it; an item from before, copied from a room whose update has not run, stays open there too", async () => {
 		const { createRoomFromRoom } = await import("../src/room-from-room.js");
 		const copyOf = async (from: LearnRoom, name: string) => (await createRoomFromRoom(from.agentId, { name, folder: { kind: "later" }, bring: { files: false, notes: false, instructions: false, skills: false, connectors: false, quote: false, items: true, tasks: false } }, { device: "computer", exposure: { isHidden: () => false, setExposed: () => {} }, checkFolder: () => {} })).roomId;
 		const firstAnswer = async (agentId: string) => {
@@ -3275,13 +3286,13 @@ try {
 			const owing = room("Owes its update, an old item", []);
 			plantOldItem(memoryFile(owing.agentId), "- Order the new chairs for the office.");
 			const owed = await firstAnswer(await copyOf(owing, "Copy with an old item"));
-			assert(owed.saves > 0 && owed.notes.filter((each) => each.text.includes("new chairs")).length > 0 && owed.notes.filter((each) => each.text.includes("new chairs")).every((each) => each.kind === "fact"), `the item from before is a note in the copy, got ${JSON.stringify(owed.notes.filter((each) => each.text.includes("chairs")))}`);
+			assert(owed.calls === 0 && owed.notes.some((each) => each.kind === "item" && each.status === "open" && each.text.includes("new chairs")), `the item from before is open in the copy, got ${JSON.stringify(owed.notes.filter((each) => each.text.includes("chairs")))}`);
 		} finally {
 			reset();
 		}
 	});
 
-	await row("the update takes the room's starter item out when she never typed, edited or pinned it, alone or beside other items: not ticked, not in Archived notes; another item beside it, and a starter she edited or pinned, are notes with their words, the pin kept; Memory off touches nothing", async () => {
+	await row("the update takes the room's starter item out when she never typed, edited or pinned it, alone or beside other items: not ticked, not in Archived notes; another item beside it, and a starter she edited or pinned, stay as they were; Memory off touches nothing", async () => {
 		const starterIn = (made: LearnRoom) => kit.notesOf(made.agentId).filter((each) => /Get to know .+: current projects/.test(each.text));
 		const archivedStarter = (made: LearnRoom) => readArchive(made.agentId).some((each) => /Get to know/.test(each.text));
 		// A room with saved summaries was made before rooms started empty: its memory holds the starter item, with no id.
@@ -3294,9 +3305,9 @@ try {
 		await answered(alone);
 		assert(starterIn(alone).length === 0 && !archivedStarter(alone) && kit.noteTexts(alone.agentId).includes("Kiel"), `alone: the starter is out, not ticked and not archived, got ${JSON.stringify(starterIn(alone))}`);
 		const beside = withStarter(room("Starter beside", [summary(1, ["the office is in Kiel"], "2026-10-20")]));
-		plantOldItem(memoryFile(beside.agentId), "- Ask HR about the sickness insurance.");
+		plantOldItem(memoryFile(beside.agentId), "- Ask HR about the lifeboat course.");
 		await answered(beside);
-		assert(starterIn(beside).length === 0 && !archivedStarter(beside) && kit.notesOf(beside.agentId).some((each) => each.text === "- Ask HR about the sickness insurance." && each.kind === "fact"), `beside another item: the starter is out and the other item is a note with its words, got ${JSON.stringify(kit.notesOf(beside.agentId))}`);
+		assert(starterIn(beside).length === 0 && !archivedStarter(beside) && kit.notesOf(beside.agentId).some((each) => each.text === "- Ask HR about the lifeboat course." && each.kind === "item"), `beside another item: the starter is out and the other item stays, got ${JSON.stringify(kit.notesOf(beside.agentId))}`);
 		for (const how of ["edited", "pinned"] as const) {
 			const made = withStarter(room(`Starter ${how}`, [summary(1, ["the office is in Kiel"], "2026-10-20")]));
 			// A first save of hers gives the starter its id.
@@ -3311,7 +3322,7 @@ try {
 			await answered(made);
 			reset();
 			const after = starterIn(made);
-			assert(after.length === 1 && after[0].text === words && after[0].kind === "fact" && after[0].pinned === (how === "pinned") && kit.noteTexts(made.agentId).includes("Kiel"), `${how}: her starter is a note with her words, got ${JSON.stringify(after)}`);
+			assert(after.length === 1 && after[0].text === words && after[0].kind === "item" && after[0].pinned === (how === "pinned") && kit.noteTexts(made.agentId).includes("Kiel"), `${how}: her starter stays with her words, got ${JSON.stringify(after)}`);
 		}
 		const off = withStarter(room("Starter off", [summary(1, ["the office is in Kiel"], "2026-10-20")], { memory: false }));
 		const before = fs.readFileSync(memoryFile(off.agentId), "utf-8");
@@ -3320,7 +3331,7 @@ try {
 	});
 
 	await row("the update's line counts nothing, also in a full room that moves notes out", async () => {
-		const made = room("Moved out", [summary(1, ["the courier is Hermes"])]);
+		const made = room("Moved out", [summary(1, ["the courier is Zelvik"])]);
 		const file = memoryFile(made.agentId);
 		const notes = Array.from({ length: 400 }, (_, k) => `<!-- e: id=m-${3000 + k} kind=fact saved=2026-01-01 -->\n- Old note ${k}: the desk settled a small point about account ${k} long ago, with a reference nobody asks about.\n`).join("\n");
 		fs.writeFileSync(file, fs.readFileSync(file, "utf-8").replace("## Deep Memory\n", `## Deep Memory\n\n### Old points\n\n${notes}\n`));
@@ -3352,11 +3363,11 @@ try {
 
 	await row("a note she deleted is not written again, as a note or in Archived notes, and its neighbour is kept", async () => {
 		// Her note has the very words this way would write: the model's note, or the summary's line left in Archived notes.
-		const ways: Array<[string, string | null, number, string]> = [["the model's notes", null, 1, "the courier is Hermes."], ["an empty reply", "```json\n{\"ops\": []}\n```", 1, "FACT the courier is Hermes."], ["no readable reply on three messages", "no block here", 3, "FACT the courier is Hermes."]];
+		const ways: Array<[string, string | null, number, string]> = [["the model's notes", null, 1, "the courier is Zelvik."], ["an empty reply", "```json\n{\"ops\": []}\n```", 1, "FACT the courier is Zelvik."], ["no readable reply on three messages", "no block here", 3, "FACT the courier is Zelvik."]];
 		for (const [way, reply, answers, words] of ways) {
-			const made = room(`Deleted ${way}`, [summary(1, ["the courier is Hermes", "the budget is 4200 euros"])]);
+			const made = room(`Deleted ${way}`, [summary(1, ["the courier is Zelvik", "the budget is 4200 euros"])]);
 			assert((await send("POST", `/api/persistent-agents/${made.agentId}/memory/entries`, { kind: "fact", topic: "Post", newTopic: true, text: words })).status === 200, "her note saves");
-			const note = kit.notesOf(made.agentId).find((each) => each.text.includes("Hermes"))!;
+			const note = kit.notesOf(made.agentId).find((each) => each.text.includes("Zelvik"))!;
 			const gone = await send("DELETE", `/api/persistent-agents/${made.agentId}/memory/entries/${note.id}`);
 			assert(gone.status === 200, `she deletes it, got ${gone.status} ${JSON.stringify(gone.body)}`);
 			if (reply !== null) model.replyFor = () => reply;
@@ -3364,7 +3375,7 @@ try {
 			reset();
 			assert(waitingOf(made.agentId).length === 0, `${way}: the summary is taken`);
 			const moved = readArchive(made.agentId).filter((each) => each.from?.startsWith("RC-") || each.why === "update").map((each) => each.text).join("\n");
-			assert(!kit.noteTexts(made.agentId).includes("Hermes") && !moved.includes("Hermes") && keptText(made).includes("4200"), `${way}: only the other fact is kept, got ${kit.noteTexts(made.agentId)} and ${moved}`);
+			assert(!kit.noteTexts(made.agentId).includes("Zelvik") && !moved.includes("Zelvik") && keptText(made).includes("4200"), `${way}: only the other fact is kept, got ${kit.noteTexts(made.agentId)} and ${moved}`);
 		}
 	});
 
@@ -3423,10 +3434,10 @@ try {
 	await row("a note she forgets while the call runs comes back in nothing the run saves, in a chat never learned from, and the move goes on at once without it", async () => {
 		for (const forgets of [true, false]) {
 			const made = room(`Forgets ${forgets}`, [summary(1, ["the collections are at 17:00"], localDay(new Date()))]);
-			assert((await send("POST", `/api/persistent-agents/${made.agentId}/memory/entries`, { kind: "fact", topic: "Post", newTopic: true, text: "The courier is Hermes." })).status === 200, "her note saves");
-			const note = kit.notesOf(made.agentId).find((each) => each.text.includes("Hermes"))!.id;
+			assert((await send("POST", `/api/persistent-agents/${made.agentId}/memory/entries`, { kind: "fact", topic: "Post", newTopic: true, text: "The courier is Zelvik." })).status === 200, "her note saves");
+			const note = kit.notesOf(made.agentId).find((each) => each.text.includes("Zelvik"))!.id;
 			// The model speaks of her note only where the call shows it, as a model does.
-			model.replyFor = (call) => `\`\`\`json\n${JSON.stringify({ ops: [indexedId(call.prompt, "Hermes") ? { op: "change", id: note, text: "Hermes collects at 17:00.", quote: "FACT the collections are at 17:00" } : { op: "add", topic: "Post", text: "The collections are at 17:00.", quote: "FACT the collections are at 17:00" }] })}\n\`\`\``;
+			model.replyFor = (call) => `\`\`\`json\n${JSON.stringify({ ops: [indexedId(call.prompt, "Zelvik") ? { op: "change", id: note, text: "Zelvik collects at 17:00.", quote: "FACT the collections are at 17:00" } : { op: "add", topic: "Post", text: "The collections are at 17:00.", quote: "FACT the collections are at 17:00" }] })}\n\`\`\``;
 			model.holdIf = () => true;
 			convert.convertSummariesAfterAnswer(made.agentId, made.threadId, CHAT);
 			await waitUntil(() => model.held.length === 1, "the call goes out");
@@ -3439,12 +3450,12 @@ try {
 			reset();
 			const held = JSON.stringify(readHeldChanges(made.agentId));
 			if (!forgets) {
-				assert(kit.noteTexts(made.agentId).includes("Hermes collects at 17:00") && waitingOf(made.agentId).length === 0, "without a Forget the change stands as a note beside hers");
+				assert(kit.noteTexts(made.agentId).includes("Zelvik collects at 17:00") && waitingOf(made.agentId).length === 0, "without a Forget the change stands as a note beside hers");
 				continue;
 			}
-			assert(!held.includes("Hermes") && !kit.noteTexts(made.agentId).includes("Hermes"), `the forgotten words are in no suggestion and no note, got ${held}`);
+			assert(!held.includes("Zelvik") && !kit.noteTexts(made.agentId).includes("Zelvik"), `the forgotten words are in no suggestion and no note, got ${held}`);
 			// The run she cut saved nothing, and the move went on at once, on memory without her note.
-			assert(conversions(made).length === 1 && waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("17:00") && !kit.noteTexts(made.agentId).includes("Hermes"), `the move goes on at once and converts it, without the forgotten words, got ${conversions(made).length} saves`);
+			assert(conversions(made).length === 1 && waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("17:00") && !kit.noteTexts(made.agentId).includes("Zelvik"), `the move goes on at once and converts it, without the forgotten words, got ${conversions(made).length} saves`);
 		}
 	});
 
@@ -3498,7 +3509,7 @@ try {
 		}
 		const fits = room("Fits");
 		const shown = opens(fits);
-		assert(shown.includes("Hermes") && shown.includes("4200") && !shown.includes(MORE_NOTES_LINE), "a room that fits shows every summary");
+		assert(shown.includes("Zelvik") && shown.includes("4200") && !shown.includes(MORE_NOTES_LINE), "a room that fits shows every summary");
 	});
 
 	await row("in a summary read in several parts, a later part's change of a note an earlier part added lands on that note, though the earlier part's other add went into an older note instead", async () => {
@@ -3506,7 +3517,7 @@ try {
 		const refOf = (prompt: string, words: string) => chatLinesOf(prompt).find((line) => line.text.includes(words))?.ref;
 		try {
 			const SHELVES = Array.from({ length: 1500 }, (_, i) => `the shelf ${i} holds ${i * 7} boxes of paper`);
-			const made = room("Parts", [summary(1, ["the kiosk lease is now 435 euros a month", "the courier is Hermes", ...SHELVES, "the courier comes on Tuesdays from 3 March"], "2026-10-20")]);
+			const made = room("Parts", [summary(1, ["the kiosk lease is now 435 euros a month", "the courier is Zelvik", ...SHELVES, "the courier comes on Tuesdays from 3 March"], "2026-10-20")]);
 			// Notes of other subjects beside it, as a room has: the newer-words step finds the older note by its rarer words.
 			plantOld(made.agentId, Array.from({ length: 20 }, (_, k) => `The harbour walk ${k} passes the ${["maps", "postcards", "stamps"][k % 3]} stand.`));
 			const [kiosk] = plantOld(made.agentId, ["The kiosk lease costs 410 euros a month."]);
@@ -3518,20 +3529,20 @@ try {
 				}
 				if (!call.prompt.includes(SUMMARIES_TASK)) return replyWith([]);
 				parts += 1;
-				const [lease, courier, tuesdays] = ["kiosk lease is now 435", "the courier is Hermes", "comes on Tuesdays"].map((words) => refOf(call.prompt, words));
+				const [lease, courier, tuesdays] = ["kiosk lease is now 435", "the courier is Zelvik", "comes on Tuesdays"].map((words) => refOf(call.prompt, words));
 				// The first part adds the lease (which the newer-words step folds into the older note) and then the courier.
-				if (lease && courier) return replyWith([{ op: "add", topic: "Kiosk", text: "The kiosk lease is 435 euros a month.", sources: [lease] }, { op: "add", topic: "Couriers", text: "The courier is Hermes.", sources: [courier] }]);
+				if (lease && courier) return replyWith([{ op: "add", topic: "Kiosk", text: "The kiosk lease is 435 euros a month.", sources: [lease] }, { op: "add", topic: "Couriers", text: "The courier is Zelvik.", sources: [courier] }]);
 				// A later part changes the courier's note, by the id it was shown.
-				const shown = indexedId(call.prompt, "The courier is Hermes.");
-				if (tuesdays && shown) return replyWith([{ op: "change", id: shown, text: "The courier is Hermes and comes on Tuesdays from 3 March.", sources: [tuesdays] }]);
+				const shown = indexedId(call.prompt, "The courier is Zelvik.");
+				if (tuesdays && shown) return replyWith([{ op: "change", id: shown, text: "The courier is Zelvik and comes on Tuesdays from 3 March.", sources: [tuesdays] }]);
 				return replyWith([]);
 			};
 			await answered(made, { ...CHAT, model: SMALL_MODEL });
 			const notes = kit.notesOf(made.agentId);
 			assert(parts >= 2, `the summary is read in several parts, got ${parts}`);
 			assert(notes.find((each) => each.id === kiosk)?.text === "- The kiosk lease costs 435 euros a month.", `the lease goes into the older note, got ${JSON.stringify(notes.find((each) => each.id === kiosk))}`);
-			const courierNotes = notes.filter((each) => each.text.includes("Hermes"));
-			assert(courierNotes.length === 1 && courierNotes[0].text === "- The courier is Hermes and comes on Tuesdays from 3 March.", `the later part's change lands on the courier's note, and on no other, got ${JSON.stringify(notes.filter((each) => /Hermes|Tuesdays|kiosk/i.test(each.text)).map((each) => [each.id, each.text]))}`);
+			const courierNotes = notes.filter((each) => each.text.includes("Zelvik"));
+			assert(courierNotes.length === 1 && courierNotes[0].text === "- The courier is Zelvik and comes on Tuesdays from 3 March.", `the later part's change lands on the courier's note, and on no other, got ${JSON.stringify(notes.filter((each) => /Zelvik|Tuesdays|kiosk/i.test(each.text)).map((each) => [each.id, each.text]))}`);
 		} finally {
 			reset();
 		}
@@ -3539,10 +3550,10 @@ try {
 
 	await row("a reply cut at the model's limit whose answer block is whole is taken as it is, with no second call; one whose block never closes is cut", async () => {
 		try {
-			const made = room("Cut but whole", [summary(1, ["the courier is Hermes", "the budget is 4200 euros"])]);
+			const made = room("Cut but whole", [summary(1, ["the courier is Zelvik", "the budget is 4200 euros"])]);
 			model.finishFor = () => "length";
 			const calls = await answered(made);
-			assert(calls.length === 1 && waitingOf(made.agentId).length === 0 && ["Hermes", "4200"].every((words) => kit.noteTexts(made.agentId).includes(words)), `the whole answer is taken from the one call, got ${calls.length} calls and ${waitingOf(made.agentId).length} waiting`);
+			assert(calls.length === 1 && waitingOf(made.agentId).length === 0 && ["Zelvik", "4200"].every((words) => kit.noteTexts(made.agentId).includes(words)), `the whole answer is taken from the one call, got ${calls.length} calls and ${waitingOf(made.agentId).length} waiting`);
 		} finally {
 			reset();
 		}
@@ -3568,7 +3579,7 @@ try {
 			const live = await served.connect(made);
 			await served.ask(live, "Hello.");
 			await waitForTurnSettled(served.api, made.agentId, "her first answer settles");
-			plant(made.agentId, [summary(1, ["the courier is Hermes"])], made.file);
+			plant(made.agentId, [summary(1, ["the courier is Zelvik"])], made.file);
 			plantOld(made.agentId, ["the office is in Kiel; the desk is by the window"], made.file);
 			const waits = () => fs.readFileSync(made.file, "utf-8").includes("### RC-0001");
 			const before = summariesCalls().length;
@@ -3626,7 +3637,7 @@ try {
 			await says(served, room, "Hello.");
 			return room;
 		});
-		plant(made.agentId, [summary(1, ["the courier is Hermes"]), summary(2, ["the budget is 4200 euros"])], made.file);
+		plant(made.agentId, [summary(1, ["the courier is Zelvik"]), summary(2, ["the budget is 4200 euros"])], made.file);
 		const oldOnly = await during(false, async (served) => {
 			const room = await served.create("Old Notes");
 			await says(served, room, "Hello.");
@@ -3710,12 +3721,12 @@ try {
 	});
 
 	await row("a summary whose conversation the search cannot read keeps the lines no note takes in Archived notes, with a reason that says where they came from, and its save counts it", async () => {
-		const made = room("Unsearchable", [summary(1, ["the courier is Hermes", "the pier crane is booked by GANNETWICK Marine"])]);
-		model.replyFor = (call) => `\`\`\`json\n${JSON.stringify({ ops: call.prompt.includes(SUMMARIES_TASK) ? [{ op: "add", topic: "Couriers", text: "- The courier is Hermes.", quote: "FACT the courier is Hermes" }] : [] })}\n\`\`\``;
+		const made = room("Unsearchable", [summary(1, ["the courier is Zelvik", "the pier crane is booked by GANNETWICK Marine"])]);
+		model.replyFor = (call) => `\`\`\`json\n${JSON.stringify({ ops: call.prompt.includes(SUMMARIES_TASK) ? [{ op: "add", topic: "Couriers", text: "- The courier is Zelvik.", quote: "FACT the courier is Zelvik" }] : [] })}\n\`\`\``;
 		try {
 			await answered(made);
 			const rows = readArchive(made.agentId);
-			assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Hermes") && rows.some((each) => each.why === "update" && each.text.includes("GANNETWICK")), `the line no note takes is in Archived notes, got ${JSON.stringify(rows.map((each) => [each.why, each.text]))}`);
+			assert(waitingOf(made.agentId).length === 0 && kit.noteTexts(made.agentId).includes("Zelvik") && rows.some((each) => each.why === "update" && each.text.includes("GANNETWICK")), `the line no note takes is in Archived notes, got ${JSON.stringify(rows.map((each) => [each.why, each.text]))}`);
 			assert(MEMORY_RECALL_REASON_WORDS.update === "left out of the notes when the room's memory was upgraded", `its reason says so, got ${MEMORY_RECALL_REASON_WORDS.update}`);
 			assert(conversions(made).some((save) => save.record?.run?.unsearchable === 1), `the save counts the summary its search cannot read, got ${JSON.stringify(conversions(made).map((save) => save.record?.run))}`);
 		} finally {
@@ -3724,9 +3735,9 @@ try {
 	});
 
 	await row("a line no note takes that gives a value no note says is asked again once, alone: a note the second reply writes lands, and what it leaves out again stays out; a line with no value is not asked again", async () => {
-		const lines = ["the courier is Hermes", "the pier crane is booked by GANNETWICK Marine for 3 March 2027", "the team liked the plan"];
+		const lines = ["the courier is Zelvik", "the pier crane is booked by GANNETWICK Marine for 3 March 2027", "the team liked the plan"];
 		const reply = (ops: object[]) => `\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\``;
-		const courier = { op: "add", topic: "Couriers", text: "- The courier is Hermes.", quote: "FACT the courier is Hermes" };
+		const courier = { op: "add", topic: "Couriers", text: "- The courier is Zelvik.", quote: "FACT the courier is Zelvik" };
 		const crane = { op: "add", topic: "Pier", text: "- GANNETWICK Marine booked the pier crane for 3 March 2027.", quote: "FACT the pier crane is booked by GANNETWICK Marine for 3 March 2027" };
 		for (const secondTakes of [true, false]) {
 			const made = room(secondTakes ? "Asked again" : "Asked again, left out", [summary(1, lines)]);
@@ -3737,8 +3748,8 @@ try {
 				assert(calls.length === 2 && again.length === 1 && summaryShownIn(again[0].prompt).includes("GANNETWICK") && !summaryShownIn(again[0].prompt).includes("courier") && !summaryShownIn(again[0].prompt).includes("liked the plan"), `one second call, on the line with a value no note says alone, got ${calls.length} calls: ${again.map((call) => summaryShownIn(call.prompt)).join(" | ")}`);
 				const live = kit.noteTexts(made.agentId);
 				const run = conversions(made)[0]?.record?.run;
-				if (secondTakes) assert(live.includes("Hermes") && live.includes("GANNETWICK") && run?.askedAgain === 1 && run?.stillOut === 0, `the second reply's note lands, counted, got ${live} ${JSON.stringify(run)}`);
-				else assert(live.includes("Hermes") && !live.includes("GANNETWICK") && run?.askedAgain === 1 && run?.stillOut === 1 && readArchive(made.agentId).some((each) => each.text.includes("GANNETWICK")), `what it leaves out again stays out of the notes, counted, got ${live} ${JSON.stringify(run)}`);
+				if (secondTakes) assert(live.includes("Zelvik") && live.includes("GANNETWICK") && run?.askedAgain === 1 && run?.stillOut === 0, `the second reply's note lands, counted, got ${live} ${JSON.stringify(run)}`);
+				else assert(live.includes("Zelvik") && !live.includes("GANNETWICK") && run?.askedAgain === 1 && run?.stillOut === 1 && readArchive(made.agentId).some((each) => each.text.includes("GANNETWICK")), `what it leaves out again stays out of the notes, counted, got ${live} ${JSON.stringify(run)}`);
 			} finally {
 				reset();
 			}
@@ -3746,7 +3757,7 @@ try {
 	});
 
 	await row("a batch with no readable reply pays three calls at most: two with her first message, one with the next, then its lines are left out to Archived notes, counted, and the move is done; a third message makes no call for it", async () => {
-		const made = room("Never read", [summary(1, ["the courier is Hermes"])]);
+		const made = room("Never read", [summary(1, ["the courier is Zelvik"])]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? "There is nothing to list here." : "```json\n{\"ops\": []}\n```");
 		try {
 			for (const message of [1]) {
@@ -3755,7 +3766,7 @@ try {
 			}
 			const second = await answered(made);
 			const rows = readArchive(made.agentId);
-			assert(second.length === 1 && waitingOf(made.agentId).length === 0 && rows.some((each) => each.why === "update" && each.text.includes("Hermes")) && !kit.noteTexts(made.agentId).includes("Hermes"), `the second message's one call, then its lines are in Archived notes, got ${second.length} calls, ${JSON.stringify(rows.map((each) => each.text))}`);
+			assert(second.length === 1 && waitingOf(made.agentId).length === 0 && rows.some((each) => each.why === "update" && each.text.includes("Zelvik")) && !kit.noteTexts(made.agentId).includes("Zelvik"), `the second message's one call, then its lines are in Archived notes, got ${second.length} calls, ${JSON.stringify(rows.map((each) => each.text))}`);
 			assert(conversions(made).some((save) => save.record?.run?.unread === 1), `the save counts the summary left out unread, got ${JSON.stringify(conversions(made).map((save) => save.record?.run))}`);
 			assert((await answered(made)).length === 0, "a third message makes no call");
 		} finally {
@@ -3764,20 +3775,20 @@ try {
 	});
 
 	await row("a change of the room's model does not start the count again: a batch no reply can read pays three calls in all, whichever model makes them", async () => {
-		const made = room("Never read, new model", [summary(1, ["the courier is Hermes"])]);
+		const made = room("Never read, new model", [summary(1, ["the courier is Zelvik"])]);
 		const small = { ...CHAT, model: SMALL_MODEL };
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? "There is nothing to list here." : "```json\n{\"ops\": []}\n```");
 		try {
 			const counts: number[] = [];
 			for (const on of [CHAT, small, CHAT]) counts.push((await answered(made, on)).length);
-			assert(counts.join(",") === "2,1,0" && waitingOf(made.agentId).length === 0 && readArchive(made.agentId).some((each) => each.text.includes("Hermes")), `two calls on the first model, one on the new, then none: left out at the second message, got ${counts}, ${waitingOf(made.agentId).length} waiting`);
+			assert(counts.join(",") === "2,1,0" && waitingOf(made.agentId).length === 0 && readArchive(made.agentId).some((each) => each.text.includes("Zelvik")), `two calls on the first model, one on the new, then none: left out at the second message, got ${counts}, ${waitingOf(made.agentId).length} waiting`);
 		} finally {
 			reset();
 		}
 	});
 
 	await row("a call that came back unreadable stays counted when the provider refuses the next: three paid calls in all, the refused one no try", async () => {
-		const made = room("Unread, then refused", [summary(1, ["the courier is Hermes"])]);
+		const made = room("Unread, then refused", [summary(1, ["the courier is Zelvik"])]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? "There is nothing to list here." : "```json\n{\"ops\": []}\n```");
 		let asked = 0;
 		model.refuseIf = (call) => call.prompt.includes(SUMMARIES_TASK) && ++asked === 2;
@@ -3786,7 +3797,7 @@ try {
 			assert(first.length === 2 && waitingOf(made.agentId).length === 1 && readArchive(made.agentId).length === 0, `one unreadable reply, one refusal, and the summary waits, got ${first.length} calls, ${waitingOf(made.agentId).length} waiting`);
 			model.refuseIf = () => false;
 			const paid = [(await answered(made)).length, (await answered(made)).length];
-			assert(paid.join(",") === "2,0" && waitingOf(made.agentId).length === 0 && readArchive(made.agentId).some((each) => each.text.includes("Hermes")), `two more paid calls, then its lines are in Archived notes and no call is made, got ${paid}, ${waitingOf(made.agentId).length} waiting`);
+			assert(paid.join(",") === "2,0" && waitingOf(made.agentId).length === 0 && readArchive(made.agentId).some((each) => each.text.includes("Zelvik")), `two more paid calls, then its lines are in Archived notes and no call is made, got ${paid}, ${waitingOf(made.agentId).length} waiting`);
 		} finally {
 			reset();
 		}
@@ -3803,7 +3814,7 @@ try {
 			const live = await served.connect(made);
 			await served.ask(live, "Hello.");
 			await waitForTurnSettled(served.api, made.agentId, "her first answer settles");
-			plant(made.agentId, [summary(1, ["the courier is Hermes"])], made.file);
+			plant(made.agentId, [summary(1, ["the courier is Zelvik"])], made.file);
 			const waits = () => fs.readFileSync(made.file, "utf-8").includes("### RC-0001");
 			const before = summariesCalls().length;
 			await served.ask(live, "Hello again.");
@@ -3839,7 +3850,7 @@ try {
 			["no step named", () => [], ITEM],
 		];
 		for (const [name, settled, want] of cases) {
-			const made = room(`Her words ${name}`, [summary(1, ["the signed form went to the bank on 1 March 2027", "the courier is Hermes"], "2027-03-02")]);
+			const made = room(`Her words ${name}`, [summary(1, ["the signed form went to the bank on 1 March 2027", "the courier is Zelvik"], "2027-03-02")]);
 			const item = itemAfterStart(made, ITEM);
 			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt, [{ op: "change", id: item, text: "Book the van inspection in April, after the form went out.", quote: "the signed form went to the bank", settled: settled(call.prompt) }]) : "```json\n{\"ops\": []}\n```");
 			try {
@@ -3852,13 +3863,13 @@ try {
 			}
 		}
 		// The item's lead-in stays with the steps left; the whole item done is the learn's own "done".
-		const lead = room("Her words lead-in", [summary(1, ["the 2025 tax return was filed on 28 November"], "2026-11-29")]);
-		const tax = itemAfterStart(lead, "- 2025 tax return: File it by 30 November. Pay the 1,200 balance in January.");
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt, [{ op: "change", id: tax, text: "", quote: "the 2025 tax return was filed", settled: [{ step: "2025 tax return: File it by 30 November.", source: refOf(call.prompt, "tax return"), quote: "the 2025 tax return was filed on 28 November" }] }]) : "```json\n{\"ops\": []}\n```");
+		const lead = room("Her words lead-in", [summary(1, ["the 2025 regatta report was filed on 28 November"], "2026-11-29")]);
+		const tax = itemAfterStart(lead, "- 2025 regatta report: File it by 30 November. Pay the 1,200 balance in January.");
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt, [{ op: "change", id: tax, text: "", quote: "the 2025 regatta report was filed", settled: [{ step: "2025 regatta report: File it by 30 November.", source: refOf(call.prompt, "regatta report"), quote: "the 2025 regatta report was filed on 28 November" }] }]) : "```json\n{\"ops\": []}\n```");
 		try {
 			await answered(lead);
 			const words = kit.notesOf(lead.agentId).find((each) => each.id === tax)?.text;
-			assert(words === "- 2025 tax return: Pay the 1,200 balance in January.", `the lead-in stays with the step left, got ${JSON.stringify(words)}`);
+			assert(words === "- 2025 regatta report: Pay the 1,200 balance in January.", `the lead-in stays with the step left, got ${JSON.stringify(words)}`);
 		} finally {
 			reset();
 		}
@@ -3868,7 +3879,7 @@ try {
 		const refOf = (prompt: string, words: string) => chatLinesOf(prompt).find((line) => line.text.includes(words))?.ref ?? "M0";
 		const ITEM = "- Send the signed form to the bank by 3 March 2027. Book the van inspection for the spring.";
 		for (const [name, quote, want] of [["its quote in its line", "the signed form went to the bank", "- Book the van inspection for the spring."], ["a quote its line does not hold", "the form was signed and sent", ITEM]] as const) {
-			const made = room(`Settled op ${name}`, [summary(1, ["the signed form went to the bank on 1 March 2027", "the courier is Hermes"], "2027-03-02")]);
+			const made = room(`Settled op ${name}`, [summary(1, ["the signed form went to the bank on 1 March 2027", "the courier is Zelvik"], "2027-03-02")]);
 			const item = itemAfterStart(made, ITEM);
 			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summariesFactsReply(call.prompt, [{ op: "settled", id: item, settled: [{ step: "Send the signed form to the bank by 3 March 2027.", source: refOf(call.prompt, "signed form"), quote }] }]) : "```json\n{\"ops\": []}\n```");
 			try {
@@ -3900,14 +3911,14 @@ try {
 		}
 		// A note whose every value stands in another note keeps its old words in History all the same.
 		const elsewhere = room("History whatever", [summary(1, ["the courier is Iris"], "2026-11-02")]);
-		const [courier] = plantOld(elsewhere.agentId, ["The courier is Hermes."]);
-		plantOld(elsewhere.agentId, ["Hermes delivers on Mondays."]);
+		const [courier] = plantOld(elsewhere.agentId, ["The courier is Zelvik."]);
+		plantOld(elsewhere.agentId, ["Zelvik delivers on Mondays."]);
 		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id: courier, text: "The courier is Iris.", sources: [chatLinesOf(call.prompt).find((line) => line.text.includes("Iris"))?.ref ?? "M1"] }] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 		try {
 			await answered(elsewhere);
-			assert(kit.noteTexts(elsewhere.agentId).includes("The courier is Iris.") && inHistory(elsewhere, "The courier is Hermes", courier), "the changed note's old words are in History, though another note says Hermes");
+			assert(kit.noteTexts(elsewhere.agentId).includes("The courier is Iris.") && inHistory(elsewhere, "The courier is Zelvik", courier), "the changed note's old words are in History, though another note says Zelvik");
 			// Code cannot tell a replaced name from another thing named: the old courier stays, a note of its own, with its old day.
-			const beside = kit.notesOf(elsewhere.agentId).filter((each) => each.text.includes("The courier is Hermes"));
+			const beside = kit.notesOf(elsewhere.agentId).filter((each) => each.text.includes("The courier is Zelvik"));
 			assert(beside.length === 1 && beside[0].id !== courier, `the old name stays beside the change, got ${kit.noteTexts(elsewhere.agentId)}`);
 		} finally {
 			reset();
@@ -3938,13 +3949,13 @@ try {
 
 	await row("a sentence a change drops leaves, in History, where any note the same save writes says it with one value different; said there in other words, it stays as a note of its own, older-dated", async () => {
 		for (const [way, words, back] of [["same words", "The buffer is 4,200 euros.", false], ["other words", "Feb low now 4.2k.", true]] as const) {
-			const made = room(`Buffer ${way}`, [summary(1, ["the rent is 1100 euros", `the savings note says: ${words}`], "2026-11-02")]);
+			const made = room(`Buffer ${way}`, [summary(1, ["the rent is 1100 euros", `the lamp oil note says: ${words}`], "2026-11-02")]);
 			// Two sentences the change drops: kept back together, the fold reads them as no other value of the new note's.
 			const [old] = plantOld(made.agentId, ["The rent is 900 euros. The buffer is 5,900 euros. The van insurance costs 410 euros a month."]);
 			const ref = (prompt: string, text: string) => chatLinesOf(prompt).find((line) => line.text.includes(text))?.ref ?? "M1";
 			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? `\`\`\`json\n${JSON.stringify({ ops: [
 				{ op: "change", id: old, text: "The rent is 1100 euros.", sources: [ref(call.prompt, "1100")] },
-				{ op: "add", topic: "Savings", text: words, sources: [ref(call.prompt, "savings note")] },
+				{ op: "add", topic: "Lamp oil", text: words, sources: [ref(call.prompt, "lamp oil note")] },
 			] })}\n\`\`\`` : "```json\n{\"ops\": []}\n```");
 			try {
 				await answered(made);
@@ -3966,7 +3977,7 @@ try {
 		// still has none, so its line names the saved day as the old note's does.
 		for (const [way, meta] of [["a note from before", ""], ["a note from the chat", "learned=2026-09-10 origin=chat "], ["a note from an email with no day of its own", "origin=email "]] as const) {
 			const made = room(`Split day ${way}`, []);
-			const [old] = plantOld(made.agentId, ["the courier is Hermes; the budget is 4200 euros"]);
+			const [old] = plantOld(made.agentId, ["the courier is Zelvik; the budget is 4200 euros"]);
 			if (meta) fs.writeFileSync(memoryFile(made.agentId), fs.readFileSync(memoryFile(made.agentId), "utf-8").replace(`id=${old} `, `id=${old} ${meta}`));
 			if (meta === "origin=email ") fs.writeFileSync(memoryFile(made.agentId), fs.readFileSync(memoryFile(made.agentId), "utf-8").replace(new RegExp(`(id=${old} [^\\n]*?) from=\\S+`), "$1"));
 			const was = kit.notesOf(made.agentId).find((each) => each.id === old)!;
@@ -3976,11 +3987,11 @@ try {
 				await answered(made);
 				const changed = kit.notesOf(made.agentId).find((each) => each.id === old);
 				const piece = kit.notesOf(made.agentId).find((each) => each.id !== old && each.text.includes("the budget is 4200 euros"));
-				assert(changed?.text === "- the courier is Hermes." && piece, `${way}: the rewrite splits the old note, got ${JSON.stringify(kit.notesOf(made.agentId))}`);
+				assert(changed?.text === "- the courier is Zelvik." && piece, `${way}: the rewrite splits the old note, got ${JSON.stringify(kit.notesOf(made.agentId))}`);
 				assert(piece.saved === was.saved && piece.updated === undefined && piece.origin === was.origin && piece.source === was.source && piece.from === was.from && (!was.learned || piece.learned === was.learned), `${way}: the piece has the old note's saved day, origin, source and learned day, got ${JSON.stringify(piece)} beside ${JSON.stringify(was)}`);
 				assert(changed.saved === was.saved, `${way}: the changed note keeps its saved day, got ${JSON.stringify(changed)}`);
 				assert(noteRowMeta(piece as never) === noteRowMeta(was as never) && noteRowMeta(changed as never) === noteRowMeta(was as never), `${way}: both lines name the old note's day, got "${noteRowMeta(piece as never)}" and "${noteRowMeta(changed as never)}", the old note's "${noteRowMeta(was as never)}"`);
-				assert(inHistory(made, "the courier is Hermes; the budget is 4200 euros", old), `${way}: the old note's History holds its before`);
+				assert(inHistory(made, "the courier is Zelvik; the budget is 4200 euros", old), `${way}: the old note's History holds its before`);
 				await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, conversions(made).at(-1)!.saveId));
 				assert(JSON.stringify(kit.notesOf(made.agentId)) === notesBefore, `${way}: Undo brings every note back as it was`);
 			} finally {
@@ -4001,7 +4012,7 @@ try {
 		assert(kit.notesOf(made.agentId).find((each) => each.id === id)?.learned === day, `${id} is learned on ${day}`);
 		return id;
 	};
-	const NOTICE = "Send the notice so it arrives by 31 October. Ask about the residual. The van insurance costs 410 euros a month.";
+	const NOTICE = "Send the notice so it arrives by 31 October. Ask about the mooring. The van insurance costs 410 euros a month.";
 
 	await row("a sentence a change of an old note names settled, with a quote that stands in the line it cites, does not come back as a live note, while an unnamed one of the same note does, with the old day; its words are in History and in Archived notes, and Undo brings every note back and takes the Archived row away", async () => {
 		const made = room("Settled sentence", [summary(1, ["the notice was sent, signed and confirmed"], "2026-11-02")]);
@@ -4014,9 +4025,9 @@ try {
 			const notes = kit.notesOf(made.agentId);
 			assert(notes.find((each) => each.id === old)?.text === "- The notice was sent, signed and confirmed.", `the change is taken, got ${kit.noteTexts(made.agentId)}`);
 			assert(!kit.noteTexts(made.agentId).includes("31 October"), `the step named settled does not come back, got ${kit.noteTexts(made.agentId)}`);
-			const back = notes.filter((each) => each.id !== old && /residual|van insurance/.test(each.text));
-			assert(back.some((each) => each.text.includes("Ask about the residual")) && back.some((each) => each.text.includes("van insurance costs 410 euros")) && back.every((each) => each.saved === was.saved && each.learned === was.learned && each.from === was.from), `the unnamed sentences come back with the old note's day and source, got ${JSON.stringify(back)} beside ${JSON.stringify(was)}`);
-			assert(inHistory(made, "Send the notice so it arrives by 31 October", old) && readArchive(made.agentId).filter((each) => /31 October/.test(each.text)).length === 1 && !readArchive(made.agentId).some((each) => /residual|van insurance/.test(each.text)), `the old words are in History, and only the settled sentence in Archived notes, got ${JSON.stringify(readArchive(made.agentId))}`);
+			const back = notes.filter((each) => each.id !== old && /mooring|van insurance/.test(each.text));
+			assert(back.some((each) => each.text.includes("Ask about the mooring")) && back.some((each) => each.text.includes("van insurance costs 410 euros")) && back.every((each) => each.saved === was.saved && each.learned === was.learned && each.from === was.from), `the unnamed sentences come back with the old note's day and source, got ${JSON.stringify(back)} beside ${JSON.stringify(was)}`);
+			assert(inHistory(made, "Send the notice so it arrives by 31 October", old) && readArchive(made.agentId).filter((each) => /31 October/.test(each.text)).length === 1 && !readArchive(made.agentId).some((each) => /mooring|van insurance/.test(each.text)), `the old words are in History, and only the settled sentence in Archived notes, got ${JSON.stringify(readArchive(made.agentId))}`);
 			await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, conversions(made).at(-1)!.saveId));
 			assert(JSON.stringify(kit.notesOf(made.agentId)) === notesBefore && !readArchive(made.agentId).some((each) => /31 October/.test(each.text)), `Undo brings every note back as it was and takes the Archived row away, got ${JSON.stringify(kit.notesOf(made.agentId))}`);
 		} finally {
@@ -4074,32 +4085,24 @@ try {
 		}
 
 		// The change rests on the later summary, which the note is older than; its step quotes the earlier one, which the note is newer than.
-		const later = room("Settled by an older line", [summary(1, ["the notice was sent, signed and confirmed"], "2026-10-01"), summary(2, ["the residual offer is 9,000 euros"], "2026-11-02")]);
+		const later = room("Settled by an older line", [summary(1, ["the notice was sent, signed and confirmed"], "2026-10-01"), summary(2, ["the mooring offer is 5,200 euros"], "2026-11-02")]);
 		const old = learnedOn(later, plantOld(later.agentId, [NOTICE])[0], "2026-10-15");
 		model.replyFor = (call) => {
 			if (!call.prompt.includes(SUMMARIES_TASK)) return NO_OPS;
 			const settled = settledBy(call.prompt, "the notice was sent, signed and confirmed", "Send the notice so it arrives by 31 October.");
-			const offer = settledBy(call.prompt, "the residual offer is 9,000 euros", "x")[0].source;
-			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id: old, text: "The residual offer is 9,000 euros. The van insurance costs 410 euros a month.", sources: [offer], settled }] })}\n\`\`\``;
+			const offer = settledBy(call.prompt, "the mooring offer is 5,200 euros", "x")[0].source;
+			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id: old, text: "The mooring offer is 5,200 euros. The van insurance costs 410 euros a month.", sources: [offer], settled }] })}\n\`\`\``;
 		};
 		try {
 			await answered(later);
-			assert(kit.notesOf(later.agentId).find((each) => each.id === old)?.text.includes("9,000") && kit.notesOf(later.agentId).some((each) => each.id !== old && each.text.includes("Send the notice so it arrives by 31 October")), `the step an older line than the note names comes back, got ${kit.noteTexts(later.agentId)}`);
+			assert(kit.notesOf(later.agentId).find((each) => each.id === old)?.text.includes("5,200") && kit.notesOf(later.agentId).some((each) => each.id !== old && each.text.includes("Send the notice so it arrives by 31 October")), `the step an older line than the note names comes back, got ${kit.noteTexts(later.agentId)}`);
 		} finally {
 			reset();
 		}
 	});
 
-	await row("a settled step of an old open item the update turned into a note, of a list of figures, of a note only Memorize saved, one a step covers with the next, and one a later summary of the batch names, does not come back; each note's old words are in History, the settled sentence in Archived notes, and Undo brings every note back and takes it away", async () => {
+	await row("a settled step of a list of figures, of a note only Memorize saved, one a step covers with the next, and one a later summary of the batch names, does not come back; each note's old words are in History, the settled sentence in Archived notes, and Undo brings every note back and takes it away", async () => {
 		const cases: Array<{ way: string; blocks: string[]; plantIt: (made: LearnRoom) => string; reply: (prompt: string, id: string) => string; gone: string; stays: string[] }> = [
-			{
-				way: "an old open item",
-				blocks: [summary(1, ["the notice was sent, signed and confirmed"], "2026-11-02")],
-				plantIt: (made) => plantOldItem(memoryFile(made.agentId), "- Send the notice so it arrives by 31 October. Ask about the residual."),
-				reply: (prompt, id) => settledChange(prompt, id, "The notice was sent, signed and confirmed.", "the notice was sent, signed and confirmed", "Send the notice so it arrives by 31 October."),
-				gone: "31 October",
-				stays: ["Ask about the residual"],
-			},
 			{
 				way: "a list of figures",
 				blocks: [summary(1, ["the payment of 1,200 euros on 1 March was made"], "2026-11-02")],
@@ -4126,14 +4129,14 @@ try {
 			},
 			{
 				way: "a later summary of the batch",
-				blocks: [summary(1, ["the residual offer is 9,000 euros"], "2026-10-01"), summary(2, ["the notice was sent, signed and confirmed"], "2026-11-02")],
+				blocks: [summary(1, ["the mooring offer is 5,200 euros"], "2026-10-01"), summary(2, ["the notice was sent, signed and confirmed"], "2026-11-02")],
 				plantIt: (made) => plantOld(made.agentId, [NOTICE])[0],
 				reply: (prompt, id) => {
-					const offer = settledBy(prompt, "the residual offer is 9,000 euros", "x")[0].source;
+					const offer = settledBy(prompt, "the mooring offer is 5,200 euros", "x")[0].source;
 					const settled = settledBy(prompt, "the notice was sent, signed and confirmed", "Send the notice so it arrives by 31 October.");
 					return `\`\`\`json\n${JSON.stringify({ ops: [
-						{ op: "change", id, text: "Send the notice so it arrives by 31 October. The residual offer is 9,000 euros.", sources: [offer] },
-						{ op: "change", id, text: "The notice was sent, signed and confirmed. The residual offer is 9,000 euros.", sources: [settled[0].source], settled },
+						{ op: "change", id, text: "Send the notice so it arrives by 31 October. The mooring offer is 5,200 euros.", sources: [offer] },
+						{ op: "change", id, text: "The notice was sent, signed and confirmed. The mooring offer is 5,200 euros.", sources: [settled[0].source], settled },
 					] })}\n\`\`\``;
 				},
 				gone: "31 October",
@@ -4163,7 +4166,7 @@ try {
 	});
 
 	await row("only a call that reads a saved summary carries the lines on later lines and on left-out sentences: a learn of the chat and an old notes' call do not", async () => {
-		const made = room("Lines", [summary(1, ["the courier is Hermes"], "2026-11-02")]);
+		const made = room("Lines", [summary(1, ["the courier is Zelvik"], "2026-11-02")]);
 		plantOld(made.agentId, ["the desk is by the door; the lamp is green"]);
 		const since = model.learnCalls.length;
 		const read = await answered(made);
@@ -4233,13 +4236,13 @@ try {
 		try {
 			await answered(made);
 			const asks = settledAsks(since);
-			assert(asks.length === 1 && ["Send the notice so it arrives by 31 October.", "Ask about the residual.", "The van insurance costs 410 euros a month."].every((sentence) => askedIn(asks[0].prompt).some((each) => each.ref.startsWith("S") && each.text === sentence)), `one question shows the three cut sentences, got ${asks.map((call) => call.prompt.slice(call.prompt.indexOf("## The lines"))).join(" | ")}`);
+			assert(asks.length === 1 && ["Send the notice so it arrives by 31 October.", "Ask about the mooring.", "The van insurance costs 410 euros a month."].every((sentence) => askedIn(asks[0].prompt).some((each) => each.ref.startsWith("S") && each.text === sentence)), `one question shows the three cut sentences, got ${asks.map((call) => call.prompt.slice(call.prompt.indexOf("## The lines"))).join(" | ")}`);
 			assert(!kit.noteTexts(made.agentId).includes("31 October"), `the settled sentence is no live note, got ${kit.noteTexts(made.agentId)}`);
-			const back = kit.notesOf(made.agentId).filter((each) => each.id !== old && /residual|van insurance/.test(each.text));
-			assert(back.some((each) => each.text.includes("Ask about the residual")) && back.some((each) => each.text.includes("van insurance costs 410 euros")) && back.every((each) => each.saved === was.saved && each.learned === was.learned && each.from === was.from), `the sentences that hold come back with the old note's day and source, got ${JSON.stringify(back)}`);
+			const back = kit.notesOf(made.agentId).filter((each) => each.id !== old && /mooring|van insurance/.test(each.text));
+			assert(back.some((each) => each.text.includes("Ask about the mooring")) && back.some((each) => each.text.includes("van insurance costs 410 euros")) && back.every((each) => each.saved === was.saved && each.learned === was.learned && each.from === was.from), `the sentences that hold come back with the old note's day and source, got ${JSON.stringify(back)}`);
 			const archived = readArchive(made.agentId).filter((each) => each.text.includes("31 October"));
 			assert(archived.length === 1 && archived[0].text === "- Send the notice so it arrives by 31 October." && archived[0].why === "update" && archived[0].topic === "Old topic" && archived[0].saved === was.saved && archived[0].from === was.from && archived[0].learned === was.learned, `the settled sentence is one Archived row of the update with the old note's topic, day and source, got ${JSON.stringify(readArchive(made.agentId))}`);
-			assert(!readArchive(made.agentId).some((each) => /residual|van insurance/.test(each.text)) && inHistory(made, "Send the notice so it arrives by 31 October", old), `the old words are in History, and only the settled sentence in Archived notes, got ${JSON.stringify(readArchive(made.agentId))}`);
+			assert(!readArchive(made.agentId).some((each) => /mooring|van insurance/.test(each.text)) && inHistory(made, "Send the notice so it arrives by 31 October", old), `the old words are in History, and only the settled sentence in Archived notes, got ${JSON.stringify(readArchive(made.agentId))}`);
 			await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, conversions(made).at(-1)!.saveId));
 			assert(JSON.stringify(kit.notesOf(made.agentId)) === notesBefore && !readArchive(made.agentId).some((each) => each.text.includes("31 October")), `Undo brings every note back as it was and takes the Archived row away, got ${JSON.stringify(kit.notesOf(made.agentId))} / ${JSON.stringify(readArchive(made.agentId))}`);
 		} finally {
@@ -4406,7 +4409,7 @@ try {
 			await convert.summariesSettledForTests();
 			assert(notesNow(made) === notesBefore && waitingOf(made.agentId).length === 1 && readArchive(made.agentId).length === 0 && summarySaves(made).length === 0, `the stop saves nothing, got ${notesNow(made)} / ${JSON.stringify(readArchive(made.agentId))}`);
 			await answered(made);
-			assert(waitingOf(made.agentId).length === 0 && !kit.noteTexts(made.agentId).includes("31 October") && kit.noteTexts(made.agentId).includes("Ask about the residual"), `the next answer finishes the batch, got ${kit.noteTexts(made.agentId)}`);
+			assert(waitingOf(made.agentId).length === 0 && !kit.noteTexts(made.agentId).includes("31 October") && kit.noteTexts(made.agentId).includes("Ask about the mooring"), `the next answer finishes the batch, got ${kit.noteTexts(made.agentId)}`);
 			assert(readArchive(made.agentId).filter((each) => each.text.includes("31 October")).length === 1, `one Archived row, got ${JSON.stringify(readArchive(made.agentId))}`);
 		} finally {
 			reset();
@@ -4436,23 +4439,24 @@ try {
 
 	/** A reply that asks to remove note `id` on the line that holds `quote`. */
 	const removeOn = (prompt: string, id: string, quote: string) => `\`\`\`json\n${JSON.stringify({ ops: [{ op: "remove", id, sources: [settledBy(prompt, quote, "x")[0].source] }] })}\n\`\`\``;
-	const TODO = "Lease: Send the notice so it arrives by 31 October. Ask about the residual.";
-	const ASKED = "the residual was asked about";
+	const TODO = "Lease: Send the notice so it arrives by 31 October. Ask about the mooring.";
+	const ASKED = "the mooring was asked about";
 
 	await row("an old to-do no change touched, one whose new words keep the step, and a free old note a reply asked to remove: a step the batch's question settles leaves the note for Archived notes, the steps that hold stay with the opening words; every step settled sends the whole note there; History keeps the old words and Undo brings each back", async () => {
-		const oldTodo = (made: LearnRoom) => plantOldItem(memoryFile(made.agentId), `- ${TODO}`);
+		const oldTodo = (made: LearnRoom) => todoMadeNote(made, `- ${TODO}`);
 		const cases: Array<{ way: string; plantIt: (made: LearnRoom) => string; summaries: (prompt: string, id: string) => string; verdicts: Array<{ words: string; quote: string }>; steps: string[]; left?: string; archived: string }> = [
-			{ way: "an old to-do no change touched", plantIt: oldTodo, summaries: () => NO_OPS, verdicts: [{ words: "31 October", quote: SENT }], steps: ["Lease: Send the notice so it arrives by 31 October.", "Ask about the residual."], left: "- Lease: Ask about the residual.", archived: "- Lease: Send the notice so it arrives by 31 October." },
-			{ way: "an old to-do whose new words keep the step and add the news, which is never asked", plantIt: oldTodo, summaries: (prompt, id) => changeOn(prompt, id, `${TODO} The notice was sent and confirmed.`, SENT), verdicts: [{ words: "31 October", quote: SENT }, { words: "sent and confirmed", quote: SENT }], steps: ["Lease: Send the notice so it arrives by 31 October.", "Ask about the residual."], left: "- Lease: Ask about the residual. The notice was sent and confirmed.", archived: "- Lease: Send the notice so it arrives by 31 October." },
-			{ way: "a free old note a reply asked to remove", plantIt: (made) => plantOld(made.agentId, [NOTICE])[0], summaries: (prompt, id) => removeOn(prompt, id, SENT), verdicts: [{ words: "31 October", quote: SENT }], steps: ["Send the notice so it arrives by 31 October.", "Ask about the residual.", "The van insurance costs 410 euros a month."], left: "- Ask about the residual. The van insurance costs 410 euros a month.", archived: "- Send the notice so it arrives by 31 October." },
-			{ way: "an old to-do whose every step is settled", plantIt: oldTodo, summaries: () => NO_OPS, verdicts: [{ words: "31 October", quote: SENT }, { words: "residual", quote: ASKED }], steps: ["Lease: Send the notice so it arrives by 31 October.", "Ask about the residual."], archived: `- ${TODO}` },
+			{ way: "an old to-do no change touched", plantIt: oldTodo, summaries: () => NO_OPS, verdicts: [{ words: "31 October", quote: SENT }], steps: ["Lease: Send the notice so it arrives by 31 October.", "Ask about the mooring."], left: "- Lease: Ask about the mooring.", archived: "- Lease: Send the notice so it arrives by 31 October." },
+			{ way: "an old to-do whose new words keep the step and add the news, which is never asked", plantIt: oldTodo, summaries: (prompt, id) => changeOn(prompt, id, `${TODO} The notice was sent and confirmed.`, SENT), verdicts: [{ words: "31 October", quote: SENT }, { words: "sent and confirmed", quote: SENT }], steps: ["Lease: Send the notice so it arrives by 31 October.", "Ask about the mooring."], left: "- Lease: Ask about the mooring. The notice was sent and confirmed.", archived: "- Lease: Send the notice so it arrives by 31 October." },
+			{ way: "a free old note a reply asked to remove", plantIt: (made) => plantOld(made.agentId, [NOTICE])[0], summaries: (prompt, id) => removeOn(prompt, id, SENT), verdicts: [{ words: "31 October", quote: SENT }], steps: ["Send the notice so it arrives by 31 October.", "Ask about the mooring.", "The van insurance costs 410 euros a month."], left: "- Ask about the mooring. The van insurance costs 410 euros a month.", archived: "- Send the notice so it arrives by 31 October." },
+			{ way: "an old to-do whose every step is settled", plantIt: oldTodo, summaries: () => NO_OPS, verdicts: [{ words: "31 October", quote: SENT }, { words: "mooring", quote: ASKED }], steps: ["Lease: Send the notice so it arrives by 31 October.", "Ask about the mooring."], archived: `- ${TODO}` },
 		];
 		for (const { way, plantIt, summaries, verdicts, steps, left, archived } of cases) {
 			const made = room(`Steps ${way}`, [summary(1, [SENT, ASKED], "2026-11-02")]);
 			const id = plantIt(made);
 			const words = kit.notesOf(made.agentId).find((each) => each.id === id)!.text;
-			// The room's notes, by id: a new room's opening words have none, and the update's save of its open items drops them.
-			const notes = () => JSON.stringify(kit.notesOf(made.agentId).filter((each) => each.id));
+			// The room's notes, by id: a new room's opening words have none. Undo takes a whole update back, so a to-do an earlier
+			// version made a note is a to-do again.
+			const notes = () => JSON.stringify(kit.notesOf(made.agentId).filter((each) => each.id).map(({ id: noteId, text, pinned }) => [noteId, text, pinned]));
 			const notesBefore = notes();
 			const since = model.learnCalls.length;
 			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? summaries(call.prompt, id) : call.prompt.includes(SETTLED_TASK) ? verdictReply(call.prompt, verdicts) : NO_OPS);
@@ -4480,18 +4484,18 @@ try {
 	await row("an old to-do of hers, a pinned one or one newer than the batch is never asked, though a reply asked to remove it, and it stays live", async () => {
 		const plantings: Array<[string, (made: LearnRoom) => Promise<string>]> = [
 			["hers", async (made) => {
-				const id = plantOldItem(memoryFile(made.agentId), `- ${TODO}`);
+				const id = todoMadeNote(made, `- ${TODO}`);
 				const editsDir = path.join(made.dir, "events", "memory-edit");
 				fs.mkdirSync(editsDir, { recursive: true });
 				fs.writeFileSync(path.join(editsDir, "edit_20261001T100000Z_000001.json"), JSON.stringify({ schemaVersion: 1, operation: "memory_edit", kind: "user_edit", agentId: made.agentId, memoryEditId: "edit_20261001T100000Z_000001", approvedAt: "2026-10-01T10:00:00.000Z", entryId: id, entryOperation: "edit" }));
 				return id;
 			}],
 			["pinned", async (made) => {
-				const id = plantOldItem(memoryFile(made.agentId), `- ${TODO}`);
+				const id = todoMadeNote(made, `- ${TODO}`);
 				assert((await send("PUT", `/api/persistent-agents/${made.agentId}/memory/entries/${id}`, { pinned: true })).status === 200, "her pin saves");
 				return id;
 			}],
-			["newer than the batch", async (made) => learnedOn(made, plantOldItem(memoryFile(made.agentId), `- ${TODO}`), "2026-11-20")],
+			["newer than the batch", async (made) => learnedOn(made, todoMadeNote(made, `- ${TODO}`), "2026-11-20")],
 		];
 		for (const [name, plantIt] of plantings) {
 			const made = room(`Steps not asked ${name}`, [summary(1, [SENT], "2026-11-02")]);
@@ -4548,12 +4552,12 @@ try {
 
 	await row("no save of the update breaks a sentence at \"incl.\", \"approx.\" or \"e.g.\": the sentences a change cuts and a rewrite leaves out come back whole; a single sentence over the limit is still cut at a word, every word kept", async () => {
 		const FIRST = "The van insurance with the old provider costs 410 euros a month and is paid from the joint account on the first working day, together with the parking permit for the street behind the office and the road tax for the second car, which falls due again in spring.";
-		for (const second of ["Projected wealth incl. pension and savings is CHF 1,200,000 by 2030.", "Rent is approx. 2,100 francs a month for the flat in the old town."]) {
+		for (const second of ["Projected stock incl. rope and lamp oil is CHF 48,000 by 2031.", "Rope is approx. 900 francs a year for the boats in the old harbour."]) {
 			const head = second.slice(0, second.indexOf(". ") + 1);
 			assert(FIRST.length + 1 + head.length <= 300 && FIRST.length + 1 + second.length > 300, "the second sentence would break at its abbreviation");
-			const made = room(`Whole ${head}`, [summary(1, ["the courier is Hermes"], "2026-11-02")]);
+			const made = room(`Whole ${head}`, [summary(1, ["the courier is Zelvik"], "2026-11-02")]);
 			const [old] = plantOld(made.agentId, [`${FIRST} ${second}`]);
-			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? changeOn(call.prompt, old, "The courier is Hermes.", "the courier is Hermes") : NO_OPS);
+			model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? changeOn(call.prompt, old, "The courier is Zelvik.", "the courier is Zelvik") : NO_OPS);
 			try {
 				await answered(made);
 				const live = kit.notesOf(made.agentId).map((each) => each.text);
@@ -4579,9 +4583,9 @@ try {
 			reset();
 		}
 		const LONG = `The van insurance costs 410 euros a month, ${Array.from({ length: 12 }, (_, i) => `and payment ${i + 1} goes to the joint account`).join(", ")}.`;
-		const long = room("One long sentence cut", [summary(1, ["the courier is Hermes"], "2026-11-02")]);
+		const long = room("One long sentence cut", [summary(1, ["the courier is Zelvik"], "2026-11-02")]);
 		const [note] = plantOld(long.agentId, [LONG]);
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? changeOn(call.prompt, note, "The courier is Hermes.", "the courier is Hermes") : NO_OPS);
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? changeOn(call.prompt, note, "The courier is Zelvik.", "the courier is Zelvik") : NO_OPS);
 		try {
 			await answered(long);
 			const pieces = kit.notesOf(long.agentId).filter((each) => each.id !== note && LONG.includes(each.text.slice(2))).map((each) => each.text.slice(2));
@@ -4592,9 +4596,9 @@ try {
 	});
 
 	await row("a sentence a change cuts that the new words say with one value different, but that leaves two or more of its values unsaid, is written back with the old note's day and source, and the room's judging sets it aside under Archived notes as an older value of the new words; one value different alone leaves, its words in History and in no Archived row", async () => {
-		const BUDGET = "Budget (Oct 2026): rent share CHF 1,450 until a new flat from 1 Feb 2027 (CHF 3,900 total, his share CHF 1,950, CHF 7,800 deposit, ~CHF 2,000 moving).";
-		const RENT = "Rent share is CHF 1,450 a month until 1 Feb 2027.";
-		for (const [old, now, back] of [[BUDGET, "New flat from 1 Feb 2027: CHF 3,900 total, his share CHF 1,950.", true], [RENT, "Rent share is CHF 1,500 a month until 1 Feb 2027.", false]] as const) {
+		const BUDGET = "Budget (Oct 2026): berth share CHF 320 until a new boathouse from 1 May 2028 (CHF 880 total, its share CHF 440, CHF 1,760 deposit, ~CHF 150 moving).";
+		const RENT = "Berth share is CHF 320 a month until 1 May 2028.";
+		for (const [old, now, back] of [[BUDGET, "New boathouse from 1 May 2028: CHF 880 total, its share CHF 440.", true], [RENT, "Berth share is CHF 350 a month until 1 May 2028.", false]] as const) {
 			const line = now.toLowerCase().replace(/\.$/, "");
 			const made = room(`Values unsaid ${back}`, [summary(1, [line], "2026-11-02")]);
 			const [id] = plantOld(made.agentId, [old]);
@@ -4614,7 +4618,7 @@ try {
 
 	await row("the batch's question is one call however many sentences it has: what fits is asked, a cut sentence and a removed note's step before old to-dos; the rest stays live as it was", async () => {
 		const made = room("One question", [summary(1, [SENT], "2026-11-02")]);
-		const todos = Array.from({ length: 100 }, (_, i) => plantOldItem(memoryFile(made.agentId), `- Errand ${i}: Collect parcel ${i} from the post office in the old town before Friday, at the counter on the left beside the stamp machine, where the clerk keeps the parcels that came while we were away. Bring the green form for parcel ${i}, the receipt from the shop, and a passport or another card that shows the name on the parcel.`));
+		const todos = Array.from({ length: 100 }, (_, i) => todoMadeNote(made, `- Errand ${i}: Collect parcel ${i} from the post office in the old town before Friday, at the counter on the left beside the stamp machine, where the clerk keeps the parcels that came while we were away. Bring the green form for parcel ${i}, the receipt from the shop, and a passport or another card that shows the name on the parcel.`));
 		const [cut] = plantOld(made.agentId, [NOTICE]);
 		const [gone] = plantOld(made.agentId, ["The spare key is with the neighbour."]);
 		const since = model.learnCalls.length;
@@ -4637,8 +4641,8 @@ try {
 	await row("each settled sentence's \"now\" is a note unless a live note says it already, though another op cites its line: two steps settled by one line give two notes, a change citing the line leaves the now its note, and a now the change says is not written twice", async () => {
 		const BOTH = "the notice was sent and the application was submitted";
 		const cases: Array<{ way: string; blocks: string[]; plantIt: (made: LearnRoom) => string; summaries: (prompt: string, id: string) => string; verdicts: Array<{ words: string; quote: string; now: string }>; nows: string[] }> = [
-			{ way: "two steps settled by one line", blocks: [summary(1, [BOTH], "2026-11-02")], plantIt: (made) => plantOldItem(memoryFile(made.agentId), "- Send the notice. Submit the application."), summaries: () => NO_OPS, verdicts: [{ words: "Send the notice", quote: BOTH, now: "The notice was sent." }, { words: "Submit the application", quote: BOTH, now: "The application was submitted." }], nows: ["The notice was sent.", "The application was submitted."] },
-			{ way: "a change citing the line", blocks: [summary(1, [SENT], "2026-11-02")], plantIt: (made) => plantOld(made.agentId, [NOTICE])[0], summaries: (prompt, id) => changeOn(prompt, id, "Ask about the residual. The van insurance costs 410 euros a month.", SENT), verdicts: [{ words: "31 October", quote: SENT, now: "The notice was sent, signed and confirmed." }], nows: ["The notice was sent, signed and confirmed."] },
+			{ way: "two steps settled by one line", blocks: [summary(1, [BOTH], "2026-11-02")], plantIt: (made) => todoMadeNote(made, "- Send the notice. Submit the application."), summaries: () => NO_OPS, verdicts: [{ words: "Send the notice", quote: BOTH, now: "The notice was sent." }, { words: "Submit the application", quote: BOTH, now: "The application was submitted." }], nows: ["The notice was sent.", "The application was submitted."] },
+			{ way: "a change citing the line", blocks: [summary(1, [SENT], "2026-11-02")], plantIt: (made) => plantOld(made.agentId, [NOTICE])[0], summaries: (prompt, id) => changeOn(prompt, id, "Ask about the mooring. The van insurance costs 410 euros a month.", SENT), verdicts: [{ words: "31 October", quote: SENT, now: "The notice was sent, signed and confirmed." }], nows: ["The notice was sent, signed and confirmed."] },
 			{ way: "a now the change says", blocks: [summary(1, [SENT], "2026-11-02")], plantIt: (made) => plantOld(made.agentId, [NOTICE])[0], summaries: (prompt, id) => changeOn(prompt, id, "The notice was sent, signed and confirmed.", SENT), verdicts: [{ words: "31 October", quote: SENT, now: "The notice was sent, signed and confirmed." }], nows: ["The notice was sent, signed and confirmed."] },
 		];
 		for (const { way, blocks, plantIt, summaries, verdicts, nows } of cases) {
@@ -4657,7 +4661,7 @@ try {
 
 	await row("an old to-do whose settled step's words say its \"now\" still gets its \"now\" as a live note: the step leaves, so it says nothing", async () => {
 		const made = room("Now its own step says", [summary(1, [SENT], "2026-11-02")]);
-		plantOldItem(memoryFile(made.agentId), "- Lease: The notice must be sent, signed and confirmed by 31 October.");
+		todoMadeNote(made, "- Lease: The notice must be sent, signed and confirmed by 31 October.");
 		model.replyFor = (call) => (call.prompt.includes(SETTLED_TASK) ? verdictReply(call.prompt, [{ words: "31 October", quote: SENT, now: "The notice was sent, signed and confirmed." }]) : NO_OPS);
 		try {
 			await answered(made);
@@ -4672,7 +4676,7 @@ try {
 		const EARLIER = "the monthly office rent is 1100 euros";
 		const LATER = "the monthly office rent is 1200 euros";
 		const made = room("Now gives way the same day", [summary(1, [EARLIER], "2026-11-02"), summary(2, [LATER], "2026-11-02")]);
-		plantOldItem(memoryFile(made.agentId), "- Check the monthly office rent.");
+		todoMadeNote(made, "- Check the monthly office rent.");
 		model.replyFor = (call) => {
 			if (call.prompt.includes(SETTLED_TASK)) return verdictReply(call.prompt, [{ words: "monthly office rent", quote: EARLIER, now: "The monthly office rent is 1100 euros." }]);
 			if (!call.prompt.includes(SUMMARIES_TASK) || !chatLinesOf(call.prompt).some((line) => line.text.includes("1200"))) return NO_OPS;
@@ -4691,7 +4695,7 @@ try {
 		const EARLIER = "the monthly office rent is 1100 euros";
 		const LATER = "the revised monthly office rent is 1200 euros";
 		const made = room("Now replaced in its own save", [summary(1, [EARLIER, LATER], "2026-11-02")]);
-		plantOldItem(memoryFile(made.agentId), "- Check the monthly office rent. Confirm the revised monthly office rent.");
+		todoMadeNote(made, "- Check the monthly office rent. Confirm the revised monthly office rent.");
 		model.replyFor = (call) => (call.prompt.includes(SETTLED_TASK) ? verdictReply(call.prompt, [{ words: "Check the monthly", quote: EARLIER, now: "The monthly office rent is 1100 euros." }, { words: "Confirm the revised", quote: LATER, now: "The monthly office rent is 1200 euros." }]) : NO_OPS);
 		try {
 			await answered(made);
@@ -4786,7 +4790,7 @@ try {
 		const tooLong = summary(1, [SENT, ...LONG, ...LONG, ...LONG, ...LONG, ...LONG, ...LONG, ...LONG, ...LONG, ...LONG, ...LONG], "2026-11-02");
 		for (const [way, block, asked] of [["too long", tooLong, false], ["fits", summary(1, [SENT], "2026-11-02"), true]] as const) {
 			const made = room(`Window ${way}`, [block]);
-			const id = plantOldItem(memoryFile(made.agentId), `- ${TODO}`);
+			const id = todoMadeNote(made, `- ${TODO}`);
 			const since = model.learnCalls.length;
 			model.replyFor = (call) => (call.prompt.includes(SETTLED_TASK) ? verdictReply(call.prompt, [{ words: "31 October", quote: SENT }]) : NO_OPS);
 			try {
@@ -4830,9 +4834,9 @@ try {
 		const FIRST = "The van insurance with the old provider costs 410 euros a month and is paid from the joint account on the first working day, together with the parking permit for the street behind the office and the road tax for the second car, which falls due again in spring.";
 		const SECOND = "2027 minimums are 400 francs a month; bought from Sep 2027.";
 		assert(FIRST.length + 1 + "2027 minimums are 400 francs a month.".length <= 300 && FIRST.length + 1 + SECOND.length > 300, "the clauses would part at the limit");
-		const made = room("Clauses kept", [summary(1, ["the courier is Hermes"], "2026-11-02")]);
+		const made = room("Clauses kept", [summary(1, ["the courier is Zelvik"], "2026-11-02")]);
 		const [old] = plantOld(made.agentId, [`${FIRST} ${SECOND}`]);
-		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? changeOn(call.prompt, old, "The courier is Hermes.", "the courier is Hermes") : NO_OPS);
+		model.replyFor = (call) => (call.prompt.includes(SUMMARIES_TASK) ? changeOn(call.prompt, old, "The courier is Zelvik.", "the courier is Zelvik") : NO_OPS);
 		try {
 			await answered(made);
 			const live = kit.notesOf(made.agentId).map((each) => each.text);
@@ -4872,7 +4876,7 @@ try {
 		["control: the reply's add rests on the earlier line and the question's \"now\" on the later one", RENT_1200, RENT_1100],
 	] as const) await row(`within one summary the later line's value is the one left live, whatever order its ops land in: ${shape}; the old to-do is settled`, async () => {
 		const made = room(`Later line wins: ${shape}`, [summary(1, [RENT_1100, RENT_1200], "2026-11-02")]);
-		plantOldItem(memoryFile(made.agentId), "- Check the monthly office rent.");
+		todoMadeNote(made, "- Check the monthly office rent.");
 		model.replyFor = (call) => {
 			if (call.prompt.includes(SETTLED_TASK)) return verdictReply(call.prompt, [{ words: "Check the monthly office rent", quote: nowOn, now: `${nowOn[0].toUpperCase()}${nowOn.slice(1)}.` }]);
 			return call.prompt.includes(SUMMARIES_TASK) && !call.prompt.includes(SUMMARY_AGAIN_LINE) ? addsOn(call.prompt, [{ text: `${addOn[0].toUpperCase()}${addOn.slice(1)}.`, line: addOn }]) : NO_OPS;
@@ -4901,19 +4905,19 @@ try {
 	});
 
 	await row("control: a change of a note an earlier reply of the batch wrote lands on that note when the ops land in the summary's order, not the reply's", async () => {
-		const made = room("Own change after the reordering", [summary(1, ["the courier is Hermes", "the van is blue", "the parcel locker code is 7731"], "2026-11-02")]);
+		const made = room("Own change after the reordering", [summary(1, ["the courier is Zelvik", "the van is blue", "the parcel locker code is 7731"], "2026-11-02")]);
 		let changeShown = "";
 		model.replyFor = (call) => {
 			if (!call.prompt.includes(SUMMARIES_TASK)) return NO_OPS;
-			if (!call.prompt.includes(SUMMARY_AGAIN_LINE)) return addsOn(call.prompt, [{ text: "The van is blue.", line: "the van is blue" }, { text: "The courier is Hermes.", line: "the courier is Hermes" }]);
-			changeShown = indexedId(call.prompt, "The courier is Hermes") ?? "";
-			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id: changeShown, text: "The courier is Hermes; the parcel locker code is 7731.", sources: [settledBy(call.prompt, "the parcel locker code is 7731", "x")[0].source] }] })}\n\`\`\``;
+			if (!call.prompt.includes(SUMMARY_AGAIN_LINE)) return addsOn(call.prompt, [{ text: "The van is blue.", line: "the van is blue" }, { text: "The courier is Zelvik.", line: "the courier is Zelvik" }]);
+			changeShown = indexedId(call.prompt, "The courier is Zelvik") ?? "";
+			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id: changeShown, text: "The courier is Zelvik; the parcel locker code is 7731.", sources: [settledBy(call.prompt, "the parcel locker code is 7731", "x")[0].source] }] })}\n\`\`\``;
 		};
 		try {
 			await answered(made);
 			const live = kit.notesOf(made.agentId).map((each) => each.text);
 			assert(changeShown !== "", `the line asked again is shown the courier's note, got ${JSON.stringify(live)}`);
-			assert(live.some((text) => text.includes("The courier is Hermes; the parcel locker code is 7731.")) && live.some((text) => text === "- The van is blue.") && live.filter((text) => text.includes("7731")).length === 1, `the change lands on the courier's note and the van's note keeps its words, got ${JSON.stringify(live)}`);
+			assert(live.some((text) => text.includes("The courier is Zelvik; the parcel locker code is 7731.")) && live.some((text) => text === "- The van is blue.") && live.filter((text) => text.includes("7731")).length === 1, `the change lands on the courier's note and the van's note keeps its words, got ${JSON.stringify(live)}`);
 		} finally {
 			reset();
 		}
@@ -4941,8 +4945,8 @@ try {
 
 	await row("a change of an old note made by a line asked again, on top of an earlier reply's change of that note resting on a later line, never takes away what it adds: the earlier line's fact and the later line's value are both live", async () => {
 		try {
-			const live = await oldChangedTwice("Old note changed again", ["the parcel locker code is 7731", "the courier is now DHL"], "The courier is Hermes.", { text: "The courier is DHL.", on: "the courier is now DHL" }, { text: "The courier is DHL; the parcel locker code is 7731.", on: "the parcel locker code is 7731" });
-			assert(live.some((text) => text.includes("7731")) && live.some((text) => text === "- The courier is DHL."), `7731 is live and the later line's change landed, got ${JSON.stringify(live)}`);
+			const live = await oldChangedTwice("Old note changed again", ["the parcel locker code is 7731", "the courier is now Morvane"], "The courier is Zelvik.", { text: "The courier is Morvane.", on: "the courier is now Morvane" }, { text: "The courier is Morvane; the parcel locker code is 7731.", on: "the parcel locker code is 7731" });
+			assert(live.some((text) => text.includes("7731")) && live.some((text) => text === "- The courier is Morvane."), `7731 is live and the later line's change landed, got ${JSON.stringify(live)}`);
 		} finally {
 			reset();
 		}
@@ -4958,18 +4962,18 @@ try {
 	});
 
 	await row("a reply with two changes of one old note, the later line's listed first, never takes away the fact the earlier line's change adds: it and the later line's value are both live", async () => {
-		const made = room("Old note changed twice in one reply", [summary(1, ["the parcel locker code is 7731", "the courier is now DHL"], "2026-11-02")]);
-		const [old] = plantOld(made.agentId, ["The courier is Hermes."]);
+		const made = room("Old note changed twice in one reply", [summary(1, ["the parcel locker code is 7731", "the courier is now Morvane"], "2026-11-02")]);
+		const [old] = plantOld(made.agentId, ["The courier is Zelvik."]);
 		model.replyFor = (call) => {
 			if (!call.prompt.includes(SUMMARIES_TASK) || call.prompt.includes(SUMMARY_AGAIN_LINE)) return NO_OPS;
 			const on = (line: string) => settledBy(call.prompt, line, "x")[0].source;
-			const id = indexedId(call.prompt, "The courier is Hermes") ?? old;
-			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id, text: "The courier is DHL.", sources: [on("the courier is now DHL")] }, { op: "change", id, text: "The courier is DHL; the parcel locker code is 7731.", sources: [on("the parcel locker code is 7731")] }] })}\n\`\`\``;
+			const id = indexedId(call.prompt, "The courier is Zelvik") ?? old;
+			return `\`\`\`json\n${JSON.stringify({ ops: [{ op: "change", id, text: "The courier is Morvane.", sources: [on("the courier is now Morvane")] }, { op: "change", id, text: "The courier is Morvane; the parcel locker code is 7731.", sources: [on("the parcel locker code is 7731")] }] })}\n\`\`\``;
 		};
 		try {
 			await answered(made);
 			const live = kit.notesOf(made.agentId).map((each) => each.text);
-			assert(live.some((text) => text.includes("7731")) && live.some((text) => text === "- The courier is DHL."), `7731 is live and the later line's change landed, got ${JSON.stringify(live)}`);
+			assert(live.some((text) => text.includes("7731")) && live.some((text) => text === "- The courier is Morvane."), `7731 is live and the later line's change landed, got ${JSON.stringify(live)}`);
 		} finally {
 			reset();
 		}
@@ -5094,8 +5098,8 @@ try {
 
 	await row("control: a change of a note the batch wrote, resting on an earlier line, that adds another fact leaves both facts live", async () => {
 		try {
-			const { live, archived } = await changedAgain("Earlier change adds a fact", [summary(1, ["the parcel locker code is 7731", "the courier is Hermes"], "2026-11-02")], { text: "The courier is Hermes.", on: "the courier is Hermes" }, { text: "The courier is Hermes; the parcel locker code is 7731.", on: "the parcel locker code is 7731" });
-			assert(live.some((text) => text.includes("7731")) && live.some((text) => text.includes("courier is Hermes")), `both facts are live, got ${JSON.stringify({ live, archived })}`);
+			const { live, archived } = await changedAgain("Earlier change adds a fact", [summary(1, ["the parcel locker code is 7731", "the courier is Zelvik"], "2026-11-02")], { text: "The courier is Zelvik.", on: "the courier is Zelvik" }, { text: "The courier is Zelvik; the parcel locker code is 7731.", on: "the parcel locker code is 7731" });
+			assert(live.some((text) => text.includes("7731")) && live.some((text) => text.includes("courier is Zelvik")), `both facts are live, got ${JSON.stringify({ live, archived })}`);
 		} finally {
 			reset();
 		}
@@ -5250,7 +5254,7 @@ try {
 			{ speaker: "user", text: "The notice was sent, signed and confirmed. The portal password is bluefishmoon." },
 			{ speaker: "assistant", text: "Noted." },
 		], new Date("2026-10-20T09:00:00.000Z"));
-		plantOldItem(memoryFile(made.agentId), "- Send the notice so it arrives by 31 October.");
+		todoMadeNote(made, "- Send the notice so it arrives by 31 October.");
 		model.replyFor = (call) => (call.prompt.includes(SETTLED_TASK) ? verdictReply(call.prompt, [{ words: "31 October", quote: "sent, signed and confirmed" }]) : NO_OPS);
 		try {
 			await answered({ ...made, threadId: openConversation(made.agentId)!.threadId });
@@ -5282,13 +5286,13 @@ try {
 
 	await row("sentences a change drops, written back together and set aside whole for one that a newer note of the same reply says, are judged one by one: the others are live notes, the double stands once; Undo brings the old note back word for word", async () => {
 		try {
-			const { made, id, before, live, archived } = await cutBack("Written back one by one", "The van insurance costs 410 euros a month. The harbour office opens at 08:00. The courier is Hermes. The lease ends in May.", [{ text: "The van insurance costs 410 euros a month.", line: "the van insurance costs 410 euros a month" }]);
-			assert(live.some((text) => text.includes("harbour office opens at 08:00")) && live.some((text) => text.includes("courier is Hermes")), `the sentences no note says are live, got ${JSON.stringify({ live, archived })}`);
-			assert(live.filter((text) => text.includes("van insurance costs 410")).length === 1 && !archived.some((text) => /harbour office|courier is Hermes/.test(text)), `the double stands once, and nothing of the others is only in Archived notes, got ${JSON.stringify({ live, archived })}`);
+			const { made, id, before, live, archived } = await cutBack("Written back one by one", "The van insurance costs 410 euros a month. The harbour office opens at 08:00. The courier is Zelvik. The lease ends in May.", [{ text: "The van insurance costs 410 euros a month.", line: "the van insurance costs 410 euros a month" }]);
+			assert(live.some((text) => text.includes("harbour office opens at 08:00")) && live.some((text) => text.includes("courier is Zelvik")), `the sentences no note says are live, got ${JSON.stringify({ live, archived })}`);
+			assert(live.filter((text) => text.includes("van insurance costs 410")).length === 1 && !archived.some((text) => /harbour office|courier is Zelvik/.test(text)), `the double stands once, and nothing of the others is only in Archived notes, got ${JSON.stringify({ live, archived })}`);
 			const save = conversions(made).find((each) => (each.changes ?? []).some((row) => row.what === "note" && row.id === id));
 			assert(save, "a save of the update changed the old note");
 			await withRoomSaveLock(made.agentId, () => undoMemorySave(made.agentId, save.saveId));
-			assert(kit.notesOf(made.agentId).find((each) => each.id === id)?.text === before.text && !readArchive(made.agentId).some((each) => /harbour office|courier is Hermes/.test(each.text)), `Undo brings the old note back word for word, got ${kit.noteTexts(made.agentId)}`);
+			assert(kit.notesOf(made.agentId).find((each) => each.id === id)?.text === before.text && !readArchive(made.agentId).some((each) => /harbour office|courier is Zelvik/.test(each.text)), `Undo brings the old note back word for word, got ${kit.noteTexts(made.agentId)}`);
 		} finally {
 			reset();
 		}

@@ -340,14 +340,14 @@ try {
 	assert(said(start()) === said({ rows: 0, reads: [] }), "the start after a torn row reads nothing and adds nothing");
 
 	// A row that could not be written: the file stays unreconciled, so the next start brings the row back.
-	const realAppend = fs.appendFileSync;
+	const realOpen = fs.openSync;
 	fs.appendFileSync(chatFile, assistant("chat-full-disk", now - 400, 1901, 15));
-	fs.appendFileSync = ((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
-		if (String(file) === ledgerFile) throw new Error("no space left on the disk");
-		return (realAppend as (...args: unknown[]) => unknown)(file, ...rest);
-	}) as typeof fs.appendFileSync;
+	fs.openSync = ((file: fs.PathLike, flags: fs.OpenMode, ...rest: unknown[]) => {
+		if (String(file) === ledgerFile && flags === "a") throw new Error("no space left on the disk");
+		return (realOpen as (...args: unknown[]) => unknown)(file, flags, ...rest);
+	}) as typeof fs.openSync;
 	start();
-	fs.appendFileSync = realAppend;
+	fs.openSync = realOpen;
 	assert(rowsWith(1901).length === 0, "control: the row was not written");
 	const afterFullDisk = start();
 	assert(afterFullDisk.rows === 1 && rowsWith(1901).length === 1, `a row that could not be written comes back at the next start, got ${said(afterFullDisk)}`);
@@ -360,7 +360,7 @@ try {
 	assert(afterLoss.rows === 1 && rowsWith(1701).length === 1 && afterLoss.reads.includes("cli_thread2.jsonl") && !afterLoss.reads.includes("c_failed.jsonl"), `a row the ledger lost comes back, reading that room's files alone, got ${said(afterLoss)}`);
 	fs.readFileSync = realRead;
 
-	// --- a scheduled run writes its usage when it ends, and the import never counts it twice ---
+	// --- a scheduled run writes each call as it ends, and the import never counts one twice ---
 	// The stand-in model: each leg of a run's prompt spends its own tokens and calls a tool nobody has, then the last leg
 	// answers or never ends. The run is cut there, by the time limit or the stop, once the model is seen waiting.
 	const LEG_TOKENS = [{ prompt_tokens: 2100, completion_tokens: 21 }, { prompt_tokens: 2200, completion_tokens: 22 }];
@@ -441,31 +441,31 @@ try {
 		const LEG_SUM = LEG_TOKENS.reduce((sum, leg) => sum + leg.prompt_tokens + leg.completion_tokens, 0);
 		const quietStart = () => importHistoricalSessionUsage(agentsRoot, () => {});
 
-		// A finished run of several messages: one row, and the next import adds nothing beside it.
+		// A finished run of several messages: a row for each, one of them its answer, and the next import adds nothing beside them.
 		const finished = makeRun("Finished Run", "finishes after two tool calls");
 		const finishedTick = await tick();
 		assert(finishedTick.counts.succeeded === 1, `the run finishes, got ${said(finishedTick)}`);
 		const finishedRow = roomRows(finished.roomId);
-		assert(finishedRow.length === 1 && finishedRow[0].runId === finished.runId && finishedRow[0].input === 6600, `a finished run writes one row of all its messages, got ${said(finishedRow)}`);
+		assert(finishedRow.every((row) => row.runId === finished.runId && row.kind === "scheduled") && said(finishedRow.map((row) => [row.input, row.step ?? false])) === said([[2100, true], [2200, true], [2300, false]]), `a finished run writes a row for each call and marks its steps, got ${said(finishedRow)}`);
 		quietStart();
-		assert(said(roomRows(finished.roomId)) === said(finishedRow), `the import adds nothing beside a finished run's row, got ${said(roomRows(finished.roomId))}`);
+		assert(said(roomRows(finished.roomId)) === said(finishedRow), `the import adds nothing beside a finished run's rows, got ${said(roomRows(finished.roomId))}`);
 
-		// Cut by the time limit: the row is there when the run ends, and the import counts nothing again.
+		// Cut by the time limit: the rows are there when the run ends, and the import counts nothing again.
 		const limited = makeRun("Limited Run", "runs until it is cut");
 		const limitTick = await cutByLimit();
 		assert(limitTick.processed[0]?.finalStatus === "failed" && limitTick.processed[0]?.reason === "time_limit", `the limit ends the run, got ${said(limitTick.processed)}`);
 		const limitRows = roomRows(limited.roomId);
-		assert(limitRows.length === 1 && limitRows[0].kind === "scheduled" && limitRows[0].runId === limited.runId && tokens(limitRows) === LEG_SUM && limitRows[0].model === "stand-in" && limitRows[0].provider === "openai-compatible", `a run cut by the limit writes its usage when it ends, got ${said(limitRows)}`);
+		assert(limitRows.length === 2 && limitRows.every((row) => row.kind === "scheduled" && row.runId === limited.runId && row.step) && tokens(limitRows) === LEG_SUM && limitRows[0].model === "stand-in" && limitRows[0].provider === "openai-compatible", `a run cut by the limit has its usage in the log when it ends, got ${said(limitRows)}`);
 		quietStart();
 		assert(said(roomRows(limited.roomId)) === said(limitRows), `the next import never bills a cut run twice, got ${said(roomRows(limited.roomId))}`);
 
-		// The same run again, cut again: its one row stays, and what the second try spent is counted once, by the import.
+		// The same run again, cut again: what the second try spent is counted too, and once.
 		const servedBefore = served;
 		const limitRecord = readBackgroundRun(limited.runId);
 		updateBackgroundRunStatus(limited.runId, "deferred", { reason: "lease_expired", target: limitRecord.target, artifacts: limitRecord.artifacts, now: dueNow });
 		await cutByLimit({ now: new Date(dueNow.getTime() + 60_000) });
 		assert(served === servedBefore + LEG_TOKENS.length, `control: the run ran again, served ${served - servedBefore} legs`);
-		assert(roomRows(limited.roomId).filter((row) => row.runId === limited.runId).length === 1, `a re-run never writes the run's row twice, got ${said(roomRows(limited.roomId))}`);
+		assert(tokens(roomRows(limited.roomId)) === 2 * LEG_SUM, `a second try is counted as it spends, got ${said(roomRows(limited.roomId))}`);
 		quietStart();
 		quietStart();
 		assert(tokens(roomRows(limited.roomId)) === 2 * LEG_SUM, `each try is billed once, got ${said(roomRows(limited.roomId))}`);
@@ -503,18 +503,16 @@ try {
 				sharedServer: false,
 				waitSeconds: () => 0,
 				turnsRunning: () => 0,
-				specialistTasksRunning: () => 0,
-				abortSpecialistTasks: () => {},
 				schedulerTickRunning: () => ticking,
 				stopLoops: () => {},
 			});
 			atLastLeg = () => process.emit("SIGTERM", "SIGTERM");
 			const stopTick = await tick();
 			ticking = false;
-			assert(rowsAtExit?.length === 1 && rowsAtExit[0].runId === stopped.runId && tokens(rowsAtExit) === LEG_SUM, `a run cut by a server stop has its row in the ledger when the server exits, got ${said(rowsAtExit)}`);
+			assert(rowsAtExit?.length === 2 && rowsAtExit.every((row) => row.runId === stopped.runId) && tokens(rowsAtExit) === LEG_SUM, `a run cut by a server stop has its rows in the ledger when the server exits, got ${said(rowsAtExit)}`);
 			// Let go after the exit, the run still ends as the stop's, and nothing writes its usage again.
 			assert(stopTick.processed[0]?.finalStatus === "cancelled" && stopTick.processed[0]?.reason === "server_stopped", `the stop ends the run, got ${said(stopTick.processed)}`);
-			assert(said(roomRows(stopped.roomId)) === said(rowsAtExit), `the run's end writes no second row, got ${said(roomRows(stopped.roomId))}`);
+			assert(said(roomRows(stopped.roomId)) === said(rowsAtExit), `the run's end writes nothing again, got ${said(roomRows(stopped.roomId))}`);
 			quietStart();
 			assert(said(roomRows(stopped.roomId)) === said(rowsAtExit), `the next import never bills a stopped run twice, got ${said(roomRows(stopped.roomId))}`);
 		} finally {

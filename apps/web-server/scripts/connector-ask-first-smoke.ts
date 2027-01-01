@@ -9,7 +9,7 @@
 // question from then on: live, after the person left and in a scheduled run,
 // until Ask first on the connector's page takes it back. Each refusal sits beside a row that runs. The gate's own rows are in
 // persistent-room-mcp-scope-smoke.ts.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -18,7 +18,8 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { markedConnector } from "./smoke-marked-connector.js";
 import { pairDevice } from "./smoke-pairing.js";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { declinedQuestionNoteText } from "../src/thread-items-by-id.js";
@@ -69,7 +70,8 @@ const gateway = http.createServer((req, res) => {
 		const messages: any[] = Array.isArray(parsed.messages) ? parsed.messages : [];
 		const userAt = messages.map((message) => message?.role).lastIndexOf("user");
 		const results = messages.slice(userAt + 1).filter((message) => message?.role === "tool");
-		toolResults = results.map((message) => (typeof message.content === "string" ? message.content : message.content.map((part: any) => String(part?.text ?? "")).join("")));
+		// The room's own requests alone: the app also asks which models there are, now and then between two answers.
+		if (parsed.tools?.length) toolResults = results.map((message) => (typeof message.content === "string" ? message.content : message.content.map((part: any) => String(part?.text ?? "")).join("")));
 		const legsDone = messages.slice(userAt + 1).filter((message) => message?.role === "assistant").length;
 		const leg = (parsed.tools ?? []).length > 0 ? script[legsDone] : undefined;
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -117,9 +119,10 @@ const deleteStepOf = (items: any[]) => items.find((item) => item.kind === "tool"
 const look: any = await import(new URL("../../web-ui/src/work-look.ts", import.meta.url).href);
 const stepLines: any = await import(new URL("../../web-ui/src/step-lines.ts", import.meta.url).href);
 function readsNotRun(step: any, line: string, label: string): void {
+	const head = line.startsWith("You declined") ? "You didn't allow Delete project in Asana" : "Nobody was there to allow Delete project in Asana";
 	assert(step, `${label}: the step was saved, got none`);
 	const folded = look.foldedWords([{ item: step }]);
-	assert(look.stepState(step, undefined) === "denied" && folded === "1 step not run", `${label}: the saved step reads not run, got ${look.stepState(step, undefined)} / ${folded} for ${JSON.stringify(step)}`);
+	assert(look.stepState(step, undefined) === "denied" && folded === head, `${label}: the saved step reads not run, got ${look.stepState(step, undefined)} / ${folded} for ${JSON.stringify(step)}`);
 	assert(stepLines.connectorNotRunLine(step) === line, `${label}: its row says "${line}", got ${stepLines.connectorNotRunLine(step)}`);
 	assert(step.details?.use === "Delete project in Asana" && !String(step.result).includes("Delete project"), `${label}: the saved step keeps what its card asked to use, and the model's text doesn't carry it, got ${JSON.stringify(step)}`);
 }
@@ -228,10 +231,7 @@ try {
 	writeSetting(path.join(agentDir, "mcp.json"), { mcpServers: { asana: { url: connector.webUrl() } } });
 
 	port = await freePort();
-	serverProcess = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	serverProcess = startSmokeServer({
 		// The proxy settings come after the home's, which copies the runner's NODE_OPTIONS that they add to.
 		env: { ...process.env, ...smokeHomeEnv(home), ...connector.proxyEnv(), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_REMOTE_TEST_ADDRESS: "::1",
 			// Short, so row 15 can watch the away limit end an answer; every other answer with nobody there makes progress well within it.

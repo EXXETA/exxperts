@@ -25,7 +25,7 @@
  * Options: --models provider/model:rooms,... (default as above); --out <file>
  * (default results/big-room-<day>.json beside the bench's results); --scripted.
  * A real run reads the person's sign-ins as the bench does: from the dir
- * RECALL_BENCH_AGENT_DIR names, or a read-only copy of ~/.exxperts/agent with
+ * RECALL_BENCH_AGENT_DIR names, or from ~/.exxperts/agent with
  * --sign-in-from-home; with neither it stops before any call.
  */
 

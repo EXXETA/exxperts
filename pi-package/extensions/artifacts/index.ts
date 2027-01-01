@@ -18,12 +18,8 @@ import { productAppStatePath } from "../../product-state-paths.js";
 const ALLOWED_EXTENSIONS = new Set([".md", ".html", ".svg"]);
 export const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MAX_READ_BYTES = 180_000;
-// Per-file write caps (validation-rejected, never truncated). SVG is capped
-// everywhere; HTML/MD caps apply inside a pre-approved write scope, where no
-// human sees the content before it lands on disk.
-export const MAX_SVG_ARTIFACT_BYTES = 1_000_000;
-export const MAX_SCOPED_HTML_ARTIFACT_BYTES = 5_000_000;
-export const MAX_SCOPED_MD_ARTIFACT_BYTES = 1_000_000;
+// The cap on one SVG file: a larger one is refused, never cut.
+const MAX_SVG_ARTIFACT_BYTES = 1_000_000;
 const MAX_APPROVAL_PREVIEW_BYTES = 180_000;
 const MAX_PPTX_BYTES = 25 * 1024 * 1024;
 const MAX_PPTX_SLIDES = 50;
@@ -280,148 +276,6 @@ export function validateArtifactPath(filename: string, destination = "default", 
 	const fullPath = path.resolve(root, relativePath);
 	if (fullPath !== root && !fullPath.startsWith(root + path.sep)) throw new Error("Artifact path escapes the approved destination folder.");
 	return { destination: dest, root, relativePath, fullPath, extension };
-}
-
-// ── Pre-approved write scope (specialist delegation) ────────────────────────────────────────────
-// A headless specialist session cannot answer ctx.ui.confirm, so the user's
-// delegation approval doubles as a write grant for exactly one task-private
-// folder. The grant never widens approval semantics anywhere else: writes
-// outside the scope still require interactive approval (and therefore fail
-// headless), and scoped writes are validation-rejected against hard caps.
-
-export interface ArtifactsPreApprovedWriteScope {
-	/** Destination name the grant is confined to (normally "default"). */
-	destination: string;
-	/** Store-relative folder (forward-slash), e.g. "tasks/tsk-abc123". */
-	folder: string;
-	/** Maximum number of files that may exist under the folder. */
-	maxArtifacts: number;
-	/** Maximum total bytes under the folder after the write. */
-	maxTotalBytes: number;
-	/** Per-file byte caps by extension; unlisted extensions use the scoped defaults. */
-	perFileBytesByExtension?: Record<string, number>;
-	/**
-	 * When set, writes inside the scope are validation-REJECTED for any other
-	 * extension (defense-in-depth under the template's outputExtensions — the
-	 * store-wide ALLOWED_EXTENSIONS floor still applies first).
-	 */
-	allowedExtensions?: string[];
-	/**
-	 * Top-level subfolders of the scope that the SERVER manages (e.g. "inputs",
-	 * where ingest-on-iterate stages workspace copies). Their contents do not
-	 * count against maxArtifacts/maxTotalBytes — they are not the model's
-	 * output — and, to keep that exclusion from becoming a cap bypass, writes
-	 * targeting them are validation-rejected.
-	 */
-	reservedSubfolders?: string[];
-}
-
-/**
- * Read confinement for delegated (specialist) sessions: the session may read
- * and list ONLY its own task folder plus the exact input artifacts its brief
- * declared — "no access beyond your brief", the read-side mirror of the
- * pre-approved write scope. Absent scope = unconfined (normal room sessions).
- */
-export interface ArtifactsReadScope {
-	/** Destination name reads are confined to (normally "default"). */
-	destination: string;
-	/** Store-relative folders (forward-slash) readable in full, e.g. ["tasks/tsk-abc123"]. */
-	folders: string[];
-	/** Exact store-relative file paths additionally readable (declared input artifacts). */
-	paths: string[];
-}
-
-export function isWithinArtifactsReadScope(destinationName: string, relativePath: string, scope: ArtifactsReadScope): boolean {
-	if (destinationName !== String(scope.destination).trim().toLowerCase()) return false;
-	for (const folder of scope.folders) {
-		const clean = String(folder ?? "").replace(/\/+$/, "");
-		if (clean && relativePath.startsWith(clean + "/")) return true;
-	}
-	return scope.paths.includes(relativePath);
-}
-
-export interface ArtifactsExtensionOptions {
-	preApprovedWriteScope?: ArtifactsPreApprovedWriteScope;
-	readScope?: ArtifactsReadScope;
-}
-
-function scopedPerFileCap(extension: string, scope: ArtifactsPreApprovedWriteScope): number {
-	const explicit = scope.perFileBytesByExtension?.[extension];
-	if (typeof explicit === "number" && explicit > 0) return explicit;
-	if (extension === ".svg") return MAX_SVG_ARTIFACT_BYTES;
-	if (extension === ".html") return MAX_SCOPED_HTML_ARTIFACT_BYTES;
-	return MAX_SCOPED_MD_ARTIFACT_BYTES;
-}
-
-export function isWithinPreApprovedWriteScope(target: ArtifactTarget, scope: ArtifactsPreApprovedWriteScope): boolean {
-	if (target.destination.name !== String(scope.destination).trim().toLowerCase()) return false;
-	const folder = scope.folder.replace(/\/+$/, "");
-	if (!folder) return false;
-	return target.relativePath.startsWith(folder + "/");
-}
-
-function walkScopeFiles(scopeRoot: string, reservedSubfolders?: string[]): { count: number; totalBytes: number } {
-	let count = 0;
-	let totalBytes = 0;
-	const reserved = new Set(reservedSubfolders ?? []);
-	const walk = (dir: string, atRoot: boolean) => {
-		if (!fs.existsSync(dir)) return;
-		for (const name of fs.readdirSync(dir)) {
-			// Dot-entries (e.g. server-written .thumbs previews) never count against
-			// the model's caps — SAFE_SEGMENT already makes them unwritable by tools.
-			if (name.startsWith(".")) continue;
-			// Server-managed staging folders (ingested iterate inputs) are not the
-			// model's output; counting them would let pre-filled inputs exhaust the
-			// task's budget before the first artifact_write.
-			if (atRoot && reserved.has(name)) continue;
-			const file = path.join(dir, name);
-			const stat = fs.lstatSync(file);
-			if (stat.isDirectory()) walk(file, false);
-			else if (stat.isFile()) { count += 1; totalBytes += stat.size; }
-		}
-	};
-	walk(scopeRoot, true);
-	return { count, totalBytes };
-}
-
-export type PreApprovedWriteDecision =
-	| { granted: false; rejected?: undefined }
-	| { granted: true; rejected?: undefined }
-	| { granted: false; rejected: string };
-
-/**
- * granted=true  → write proceeds without interactive approval.
- * granted=false → caller falls through to normal interactive approval.
- * rejected      → hard validation failure (cap exceeded inside the scope); the
- *                 caller must error out and must NOT fall through to approval.
- */
-export function preApprovedWriteDecision(target: ArtifactTarget, contentBytes: number, scope: ArtifactsPreApprovedWriteScope | undefined): PreApprovedWriteDecision {
-	if (!scope) return { granted: false };
-	if (!isWithinPreApprovedWriteScope(target, scope)) return { granted: false };
-	if (scope.allowedExtensions && !scope.allowedExtensions.includes(target.extension)) {
-		return { granted: false, rejected: `This task's template only writes ${scope.allowedExtensions.join(", ")} artifacts (got ${target.extension}).` };
-	}
-	const scopeFolder = scope.folder.replace(/\/+$/, "");
-	const insideScope = target.relativePath.slice(scopeFolder.length + 1);
-	const reservedHit = (scope.reservedSubfolders ?? []).find((name) => insideScope === name || insideScope.startsWith(`${name}/`));
-	if (reservedHit) {
-		return { granted: false, rejected: `The ${reservedHit}/ folder is reserved for this task's input files — write outputs directly into ${scopeFolder}/.` };
-	}
-	const perFileCap = scopedPerFileCap(target.extension, scope);
-	if (contentBytes > perFileCap) {
-		return { granted: false, rejected: `Artifact exceeds the ${target.extension} size cap for this task (${contentBytes} > ${perFileCap} bytes).` };
-	}
-	const scopeRoot = path.resolve(target.root, ...scope.folder.split("/").filter(Boolean));
-	const existing = walkScopeFiles(scopeRoot, scope.reservedSubfolders);
-	const replacedBytes = fs.existsSync(target.fullPath) ? fs.lstatSync(target.fullPath).size : null;
-	if (replacedBytes === null && existing.count >= scope.maxArtifacts) {
-		return { granted: false, rejected: `Task artifact limit reached (${scope.maxArtifacts} files).` };
-	}
-	const projectedTotal = existing.totalBytes - (replacedBytes ?? 0) + contentBytes;
-	if (projectedTotal > scope.maxTotalBytes) {
-		return { granted: false, rejected: `Task artifact storage limit reached (${projectedTotal} > ${scope.maxTotalBytes} bytes).` };
-	}
-	return { granted: true };
 }
 
 function relPath(root: string, fullPath: string) {
@@ -1038,14 +892,14 @@ function buildHtmlStyleProfile(html: string, sourceLabel: string): DeckStyleProf
 
 	for (const m of combined.matchAll(/(?:background(?:-color)?|background)\s*:\s*([^;}{]+)/gi)) {
 		const value = m[1];
-		for (const color of value.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)|\b(?:black|white|red|blue|green|yellow|orange|purple|grey|gray)\b/gi) ?? []) incrementCounter(backgrounds, color);
+		for (const color of value.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]{0,64}\)|hsla?\([^)]{0,64}\)|\b(?:black|white|red|blue|green|yellow|orange|purple|grey|gray)\b/gi) ?? []) incrementCounter(backgrounds, color);
 	}
 	for (const m of combined.matchAll(/(?:^|[;\s{])color\s*:\s*([^;}{]+)/gi)) {
-		const color = (m[1].match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)|\b(?:black|white|red|blue|green|yellow|orange|purple|grey|gray)\b/i) ?? [])[0];
+		const color = (m[1].match(/#[0-9a-f]{3,8}\b|rgba?\([^)]{0,64}\)|hsla?\([^)]{0,64}\)|\b(?:black|white|red|blue|green|yellow|orange|purple|grey|gray)\b/i) ?? [])[0];
 		incrementCounter(text, color);
 	}
 	for (const m of combined.matchAll(/(?:border(?:-color)?|outline|box-shadow)\s*:\s*([^;}{]+)/gi)) {
-		for (const color of m[1].match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)|\b(?:black|white|red|blue|green|yellow|orange|purple|grey|gray)\b/gi) ?? []) incrementCounter(accents, color);
+		for (const color of m[1].match(/#[0-9a-f]{3,8}\b|rgba?\([^)]{0,64}\)|hsla?\([^)]{0,64}\)|\b(?:black|white|red|blue|green|yellow|orange|purple|grey|gray)\b/gi) ?? []) incrementCounter(accents, color);
 	}
 	for (const m of combined.matchAll(/font-family\s*:\s*([^;}{]+)/gi)) {
 		for (const family of m[1].split(",").map((part) => nonEmpty(part.replace(/["']/g, ""))).filter(Boolean).slice(0, 8)) {
@@ -1504,8 +1358,8 @@ const SVG_ALLOWED_DECLARATION_URIS = [
 
 // Write-time floor for .svg mirroring validateRawHtmlArtifactContent: the in-app
 // surfaces (<img>, CSP-sandboxed route) never execute SVG script, but an
-// EXPORTED file leaves those protections behind, so the file itself must honor
-// what the specialist prompt promises. Fragment hrefs (<use href="#id">) and
+// EXPORTED file leaves those protections behind, so the file itself must be
+// safe. Fragment hrefs (<use href="#id">) and
 // url(#gradient) fills stay allowed — they are how real SVG is written.
 export function validateRawSvgArtifactContent(body: string): void {
 	const text = String(body ?? "");
@@ -1630,110 +1484,6 @@ function suggestKebabBase(base: string): string {
 	return lowered || "example-topic";
 }
 
-export type RenderedSlideImage = { slideNumber: number; pngBase64: string; bytes: number };
-
-// ── HTML visual feedback loop (Playwright/Chromium, optional) ─────────────────────────────────────
-// Decks are HTML, so they render locally and the model can SEE its own output and revise it.
-// Playwright is an optional capability: the npm package may be present (it is a root dependency) but
-// the Chromium browser binary is a separate download. Both are feature-detected; when either is
-// missing the tool returns a clear install hint and the model falls back to authoring without eyes.
-const HTML_PREVIEW_MAX_RENDER_SLIDES = 12;
-const HTML_PREVIEW_SLIDE_W = 1280;
-const HTML_PREVIEW_SLIDE_H = 720;
-const HTML_PREVIEW_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const HTML_PREVIEW_RENDER_TIMEOUT_MS = 30_000;
-
-export type HtmlRenderAvailability = { available: boolean; playwright: boolean; browser: boolean; missing: string[]; installHint: string };
-
-// Lazily resolve Playwright's chromium without importing it at module load, so the extension loads
-// fine when Playwright is not installed.
-async function loadPlaywrightChromium(): Promise<any | null> {
-	try {
-		const mod: any = await import("playwright");
-		return mod?.chromium ?? mod?.default?.chromium ?? null;
-	} catch {
-		return null;
-	}
-}
-
-export async function htmlRenderAvailability(): Promise<HtmlRenderAvailability> {
-	const installHint = "Enable visual HTML preview by installing Playwright and a Chromium browser: `npm i playwright` then `npx playwright install chromium`.";
-	const chromium = await loadPlaywrightChromium();
-	if (!chromium) return { available: false, playwright: false, browser: false, missing: ["playwright"], installHint };
-	let browser = false;
-	try {
-		const p = typeof chromium.executablePath === "function" ? chromium.executablePath() : "";
-		browser = !!p && fs.existsSync(p);
-	} catch { browser = false; }
-	const missing: string[] = [];
-	if (!browser) missing.push("a Chromium browser (run: npx playwright install chromium)");
-	return { available: browser, playwright: true, browser, missing, installHint };
-}
-
-// Render self-contained deck HTML to per-slide PNGs offline (all network blocked). Each
-// <section class="slide"> is framed to the fixed slide box and screenshotted. Always closes the
-// browser; writes no file. The HTML must already have passed the self-contained safety check.
-export async function renderDeckHtmlToSlideImages(html: string, options?: { maxSlides?: number }): Promise<{ images: RenderedSlideImage[]; rendererUsed: string }> {
-	const chromium = await loadPlaywrightChromium();
-	if (!chromium) throw new Error("Cannot render HTML slides: Playwright is not installed.");
-	const maxSlides = Math.max(1, Math.min(HTML_PREVIEW_MAX_RENDER_SLIDES, options?.maxSlides ?? HTML_PREVIEW_MAX_RENDER_SLIDES));
-	const browser = await chromium.launch({ headless: true });
-	try {
-		// javaScriptEnabled:false — this page renders MODEL-AUTHORED HTML in server-side
-		// Chromium; a static screenshot never needs the page's own scripts, so they are
-		// off wholesale rather than relying on the write-time blocklist alone. Locator
-		// evaluate/screenshot below still work: they run over CDP, not as page scripts.
-		const page = await browser.newPage({ viewport: { width: HTML_PREVIEW_SLIDE_W, height: HTML_PREVIEW_SLIDE_H }, deviceScaleFactor: 2, javaScriptEnabled: false });
-		// Defense in depth: block all network. Safe deck HTML is fully self-contained, so nothing
-		// legitimate is lost, and a missed external reference cannot reach out.
-		await page.route("**/*", (route: any) => route.abort());
-		await page.setContent(html, { waitUntil: "load", timeout: HTML_PREVIEW_RENDER_TIMEOUT_MS });
-		const slides = page.locator("section.slide");
-		const count = Math.min(await slides.count(), maxSlides);
-		const images: RenderedSlideImage[] = [];
-		for (let i = 0; i < count; i++) {
-			const el = slides.nth(i);
-			await el.evaluate((node: any, dims: { w: number; h: number }) => {
-				node.style.width = dims.w + "px";
-				node.style.height = dims.h + "px";
-				node.scrollIntoView();
-			}, { w: HTML_PREVIEW_SLIDE_W, h: HTML_PREVIEW_SLIDE_H });
-			const buf: Buffer = await el.screenshot({ type: "png" });
-			if (buf.byteLength > HTML_PREVIEW_MAX_IMAGE_BYTES) continue; // skip oversized frames rather than bloat the payload
-			images.push({ slideNumber: i + 1, pngBase64: buf.toString("base64"), bytes: buf.byteLength });
-		}
-		if (images.length === 0) throw new Error("Rendering produced no usable slide images (no <section class=\"slide\"> found or all frames over the size cap).");
-		return { images, rendererUsed: "playwright-chromium" };
-	} finally {
-		try { await browser.close(); } catch { /* best-effort cleanup */ }
-	}
-}
-
-// Generic single-frame HTML→PNG preview (visuals V4 card thumbnails): the
-// deck renderer above frames <section class="slide"> elements, but chart/
-// document artifacts have no slide structure, so this screenshots the page
-// itself. Same doctrine: network fully blocked, fixed viewport, size-capped.
-export async function renderHtmlToPreviewImage(html: string): Promise<{ pngBase64: string; bytes: number } | null> {
-	const chromium = await loadPlaywrightChromium();
-	if (!chromium) return null;
-	const browser = await chromium.launch({ headless: true });
-	try {
-		// Same doctrine as the deck renderer: model-authored HTML, so page scripts are
-		// disabled outright — a preview screenshot never needs them.
-		const page = await browser.newPage({ viewport: { width: HTML_PREVIEW_SLIDE_W, height: HTML_PREVIEW_SLIDE_H }, deviceScaleFactor: 2, javaScriptEnabled: false });
-		await page.route("**/*", (route: any) => route.abort());
-		await page.setContent(html, { waitUntil: "load", timeout: HTML_PREVIEW_RENDER_TIMEOUT_MS });
-		// A just-launched Chromium now and then refuses a capture of a page it has
-		// loaded ("Unable to capture screenshot"), and the card would lose its
-		// picture. The same page captures on a second try; a second refusal throws.
-		const buf: Buffer = await page.screenshot({ type: "png" }).catch(() => page.screenshot({ type: "png" }));
-		if (buf.byteLength > HTML_PREVIEW_MAX_IMAGE_BYTES) return null;
-		return { pngBase64: buf.toString("base64"), bytes: buf.byteLength };
-	} finally {
-		try { await browser.close(); } catch { /* best-effort cleanup */ }
-	}
-}
-
 function evaluateDeckFilenameWarnings(filename: string): DeckSpecValidationIssue[] {
 	const ext = path.extname(filename);
 	const base = path.basename(filename, ext);
@@ -1766,18 +1516,7 @@ function evaluateDeckFilenameWarnings(filename: string): DeckSpecValidationIssue
 	return warnings;
 }
 
-/**
- * Parameterized factory. The default export stays the zero-option extension
- * every existing session uses; a specialist session passes a pre-approved
- * write scope so its delegation approval covers writes to one task folder.
- */
-export function createArtifactsExtension(options: ArtifactsExtensionOptions = {}) {
-	return (pi: ExtensionAPI) => registerArtifactTools(pi, options);
-}
-
-export default createArtifactsExtension();
-
-function registerArtifactTools(pi: ExtensionAPI, options: ArtifactsExtensionOptions) {
+export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "artifact_destinations",
 		label: "List artifact destinations",
@@ -1876,15 +1615,8 @@ function registerArtifactTools(pi: ExtensionAPI, options: ArtifactsExtensionOpti
 		async execute(_id, { destination, limit = 200 }) {
 			try {
 				const dest = resolveDestination(destination);
-				const scope = options.readScope;
-				if (scope && dest.name !== String(scope.destination).trim().toLowerCase()) {
-					throw new Error(`This session can only list artifacts under the "${scope.destination}" destination.`);
-				}
 				fs.mkdirSync(dest.path, { recursive: true, mode: 0o700 });
-				let artifacts = listArtifacts(dest.path, Math.min(Math.max(Number(limit) || 200, 1), 1000));
-				// Read scope (specialist sessions): only the own task folder + declared
-				// input artifacts are visible — other tasks' outputs never enumerate.
-				if (scope) artifacts = artifacts.filter((a) => isWithinArtifactsReadScope(dest.name, a.path, scope));
+				const artifacts = listArtifacts(dest.path, Math.min(Math.max(Number(limit) || 200, 1), 1000));
 				const text = artifacts.length
 					? artifacts.map((a) => `- ${a.path} (${a.bytes} bytes, modified ${a.modified})`).join("\n")
 					: `No Markdown/HTML artifacts found under ${dest.path}.`;
@@ -1911,11 +1643,6 @@ function registerArtifactTools(pi: ExtensionAPI, options: ArtifactsExtensionOpti
 				const startOffset = offset === undefined ? 0 : Number(offset);
 				if (!Number.isInteger(startOffset) || startOffset < 0) throw new Error("offset must be a non-negative integer.");
 				const target = validateArtifactPath(filename, destination, folder);
-				// Read scope (specialist sessions): reject before the existence check so
-				// the error never leaks whether an out-of-scope artifact exists.
-				if (options.readScope && !isWithinArtifactsReadScope(target.destination.name, target.relativePath, options.readScope)) {
-					throw new Error(`Artifact is outside this session's read scope: ${target.relativePath}`);
-				}
 				if (!fs.existsSync(target.fullPath)) throw new Error(`Artifact not found: ${target.relativePath}`);
 				if (!fs.statSync(target.fullPath).isFile()) throw new Error(`Not a file: ${target.relativePath}`);
 				const buf = fs.readFileSync(target.fullPath);
@@ -2059,12 +1786,9 @@ function registerArtifactTools(pi: ExtensionAPI, options: ArtifactsExtensionOpti
 				}
 				const filenameWarnings = evaluateDeckFilenameWarnings(target.relativePath);
 				const warnings = [...preValidation.warnings, ...postValidation.warnings, ...filenameWarnings];
-				const grant = preApprovedWriteDecision(target, Buffer.byteLength(body.trimEnd() + "\n", "utf-8"), options.preApprovedWriteScope);
-				if (grant.rejected) throw new Error(grant.rejected);
-
 				const exists = fs.existsSync(target.fullPath);
 				const warningSummary = formatDeckWarningSummary(warnings);
-				const ok = grant.granted ? true : await approve(
+				const ok = await approve(
 					ctx,
 					exists ? "Replace local HTML deck?" : "Create local HTML deck?",
 					[
@@ -2128,11 +1852,8 @@ function registerArtifactTools(pi: ExtensionAPI, options: ArtifactsExtensionOpti
 				if (target.extension === ".svg" && contentBytes > MAX_SVG_ARTIFACT_BYTES) {
 					throw new Error(`SVG artifacts are capped at ${MAX_SVG_ARTIFACT_BYTES} bytes (got ${contentBytes}).`);
 				}
-				const grant = preApprovedWriteDecision(target, contentBytes, options.preApprovedWriteScope);
-				if (grant.rejected) throw new Error(grant.rejected);
-
 				const exists = fs.existsSync(target.fullPath);
-				const ok = grant.granted ? true : await approve(
+				const ok = await approve(
 					ctx,
 					exists ? "Replace local artifact?" : "Create local artifact?",
 					[

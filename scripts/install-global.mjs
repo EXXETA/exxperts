@@ -164,7 +164,7 @@ if (globalPrefix && fs.existsSync(installedRoot)) {
 	for (const script of ["scripts/patch-mcp-adapter.mjs", "scripts/install-chromium.mjs"]) {
 		const res = spawnSync(process.execPath, [path.join(installedRoot, script)], { cwd: installedRoot, stdio: "inherit" });
 		if (res.status !== 0) {
-			console.error(`[exxperts] ${script} failed in the installed copy; run "npm run doctor" from the clone to diagnose.`);
+			console.error(`[exxperts] ${script} failed in the installed copy; run "node scripts/check-install.mjs" from the clone to see what is wrong.`);
 			process.exit(res.status ?? 1);
 		}
 	}

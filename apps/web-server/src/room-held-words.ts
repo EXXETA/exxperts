@@ -328,15 +328,20 @@ function takenIds(agentId: string, conversationId: string): Set<string> {
 
 /**
  * Whether the room has left this conversation for good, so the words it holds for people belong in the conversation the
- * room is in now: on the desktop, one Remember closed (no page opens it again; any other a page can open again, its words
- * shown there); on a shared server, any with a record that Forget did not close (a page opens only the room's
+ * room is in now: on the desktop, one Remember closed (no page opens it again), and one the room went on from with nothing
+ * said in it, as when its first message found no AI and a scheduled run came before the next try: no page lists it (any
+ * other a page can open again, its words shown there); on a shared server, any with a record that Forget did not close (a page opens only the room's
  * conversation). Never a forgotten one: Forget erases its words, and one it could not erase yet stays gone. Never one
  * with no record to say it wasn't.
  */
 function leftForGood(agentId: string, conversationId: string): boolean {
 	const record = getPersistentAgentThread(agentId, conversationId);
 	if (!record) return false;
-	if (!isSharedServer()) return record.state === "closed" && record.closedReason === "checkpoint";
+	if (!isSharedServer()) {
+		if (record.state === "closed") return record.closedReason === "checkpoint";
+		const now = getPersistentAgentRuntimeState(agentId).activeThreadId;
+		return !!now && now !== conversationId && !((record.items ?? []) as Array<{ kind?: unknown }>).some((item) => item?.kind === "user" || item?.kind === "assistant");
+	}
 	return !(record.state === "closed" && record.closedReason === "memento");
 }
 

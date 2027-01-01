@@ -84,6 +84,14 @@ row("a failed command that printed nothing gives it when the shell's code says a
 	for (const [command, end] of [["which soffice", 1], [`test -x ${APP}`, 1], ["soffice --version 2>/dev/null", 127], ["python3 build.py; soffice --version 2>/dev/null", "failed"], ["./convert.sh 2>/dev/null", 126], ["./soffice.py 2>/dev/null", 126], ["./my-soffice 2>/dev/null", 126], ["soffice/convert.sh 2>/dev/null", 126]] as const) expectLines(command, [], end, [FOLDER_LINE]);
 });
 
+row("a command that only ended with the number it names was refused nothing; one that fails unseen, or keeps an error to itself, may have been", () => {
+	for (const command of ["exit 7", "exit 7;", "exit 7\n", "true; exit 7", "cd sub\n  exit 7"]) expectLines(command, [], 7, []);
+	for (const command of ["./check.sh", "false", "exit 3", "test -r /Users/ana/x || exit 7", "test -r /Users/ana/x && exit 7", "if ! test -r /Users/ana/x; then\n exit 7\nfi", "cat /Users/ana/x 2>/dev/null; exit 7", "Get-Content C:\\x -ErrorAction SilentlyContinue\nexit 7", "Get-Content C:\\x 2>$null\nexit 7", "python3 -c 'exit 7'"]) expectLines(command, [], 7, [FOLDER_LINE]);
+	expectLines("exit 7", [], "failed", [FOLDER_LINE]);
+	// The refusal's own words count whatever the end.
+	expectLines("cp a /Users/ana/x; exit 7", ["cp: /Users/ana/x: Operation not permitted\n"], 7, [FOLDER_LINE]);
+});
+
 row("another place's refusal keeps the folder line, letter for letter, and gets both lines beside LibreOffice's", () => {
 	const place = "/bin/bash: /Users/ana/Documents/deck.pdf: Operation not permitted\n";
 	expectLines("soffice --version; echo x > /Users/ana/Documents/deck.pdf", [place], 1, [FOLDER_LINE]);
@@ -115,7 +123,7 @@ row("a refusal in output with no newline is still read, and a lot of it doesn't 
 });
 
 row("the line names the way out by its tool's name, and nothing the model reads with every answer names LibreOffice, on a Mac or on Windows", () => {
-	assert(LIBREOFFICE_REFUSED_LINE === "LibreOffice can't start inside this room's protection. If the task needs it and you have run_outside_box, ask for that program alone, on files in the room's folder; otherwise go on without it and say what you couldn't check." && LIBREOFFICE_REFUSED_LINE.includes(RUN_OUTSIDE_BOX_TOOL_NAME), LIBREOFFICE_REFUSED_LINE);
+	assert(LIBREOFFICE_REFUSED_LINE === "LibreOffice can't start inside this room's protection. Go on without it and say what you couldn't check: don't ask to run it outside only to look at your own work. If the file the user asked for can't be made without it and you have run_outside_box, ask for that program alone, on files in the room's folder." && LIBREOFFICE_REFUSED_LINE.includes(RUN_OUTSIDE_BOX_TOOL_NAME), LIBREOFFICE_REFUSED_LINE);
 	const list = { folders: [], sites: [] };
 	const tools = [undefined, "windows"].flatMap((kind) => createRoomCommandTools(os.tmpdir(), { box: { kind, operations: () => ({}) } as any, outside: { questions: {} as any, setOffered: () => {} } }).tools);
 	assert(tools.some((tool) => tool.name === RUN_OUTSIDE_BOX_TOOL_NAME), `the tools: ${tools.map((tool) => tool.name)}`);
@@ -125,7 +133,4 @@ row("the line names the way out by its tool's name, and nothing the model reads 
 
 console.log(`window program refused smoke: ${passed} passed, ${failures.length} failed`);
 for (const failure of failures) console.log(`  failed: ${failure}`);
-// Ends by itself, never through process.exit: on this Node, process.exit stops V8's worker threads before its heap, so one
-// of them waiting for the main thread to collect garbage waits for good, and the smoke never ends after its last line.
-// Ending by itself, Node tears the heap down first, which lets such a thread go.
-process.exitCode = failures.length ? 1 : 0;
+process.exit(failures.length ? 1 : 0);

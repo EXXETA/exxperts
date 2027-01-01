@@ -332,6 +332,27 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 			expect(capturedPayload.prompt_cache_retention).toBeUndefined();
 		});
 
+		it("writes nothing to the cache for a call asked once, where OpenAI charges for writes", async () => {
+			const { streamOpenAIResponses } = await import("../src/providers/openai-responses.js");
+			const context = { messages: [{ role: "user" as const, content: "Hi", timestamp: 1 }] };
+			const sent = async (id: "gpt-6.2-sol" | "gpt-4o-mini", baseUrl: string, cacheRetention: "none" | "short") => {
+				let payload: any;
+				await streamOpenAIResponses({ ...getModel("openai", id), baseUrl } as Model<"openai-responses">, context, {
+					apiKey: "k",
+					cacheRetention,
+					onPayload: (body) => {
+						payload = body;
+						throw new Error("seen");
+					},
+				}).result();
+				return payload.prompt_cache_options;
+			};
+			expect(await sent("gpt-6.2-sol", "https://api.openai.com/v1", "none")).toEqual({ mode: "explicit" });
+			expect(await sent("gpt-6.2-sol", "https://api.openai.com/v1", "short")).toBeUndefined();
+			expect(await sent("gpt-4o-mini", "https://api.openai.com/v1", "none")).toBeUndefined();
+			expect(await sent("gpt-6.2-sol", "https://proxy.example/v1", "none")).toBeUndefined();
+		});
+
 		it("should omit prompt_cache_key when cacheRetention is none", async () => {
 			const model = getModel("openai", "gpt-4o-mini");
 			let capturedPayload: any = null;

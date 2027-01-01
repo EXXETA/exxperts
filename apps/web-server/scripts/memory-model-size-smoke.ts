@@ -203,13 +203,13 @@ try {
 
 	await check("raising the memory budget past what the room's Memory model holds is refused, and every other change is taken", async () => {
 		const raised = await put(`/api/persistent-agents/${ten}/maintenance-settings`, { memoryBudgetTokens: 20_000 });
-		assert(raised.status === 400 && raised.body.error === "A memory budget of 20k needs a larger Memory model than Small Model. Choose one in Room settings, Model first.", `raising the budget past what the Memory model holds is refused, got ${raised.status} ${JSON.stringify(raised.body)}`);
+		assert(raised.status === 400 && raised.body.error === "A memory budget of 20k needs a larger Memory model than Small Model. Choose one in Room settings, General first.", `raising the budget past what the Memory model holds is refused, got ${raised.status} ${JSON.stringify(raised.body)}`);
 		assert((await api(`/api/persistent-agents/${ten}/maintenance-settings`)).body.settings.memoryBudgetTokens === 10_000, "a refused raise keeps the budget");
 		assert((await put(`/api/persistent-agents/${ten}/maintenance-settings`, { fastPathSecondApproval: true })).status === 200, "the other settings are not measured");
 		assert((await put(`/api/persistent-agents/${own}/models`, { memory: lock("mid-model") })).status === 200, "Mid Model holds a 20k memory");
 		assert((await put(`/api/persistent-agents/${own}/maintenance-settings`, { memoryBudgetTokens: 40_000 })).status === 200, "and a raise to 40k");
 		const ceiling = await put(`/api/persistent-agents/${own}/maintenance-settings`, { memoryBudgetTokens: 80_000 });
-		assert(ceiling.status === 400 && ceiling.body.error === "A memory budget of 80k needs a larger Memory model than Mid Model. Choose one in Room settings, Model first.", `but not 80k, got ${ceiling.status} ${JSON.stringify(ceiling.body)}`);
+		assert(ceiling.status === 400 && ceiling.body.error === "A memory budget of 80k needs a larger Memory model than Mid Model. Choose one in Room settings, General first.", `but not 80k, got ${ceiling.status} ${JSON.stringify(ceiling.body)}`);
 	});
 
 	await check("the AI defaults refuse a Memory model too small for a room on the default, naming the first such room", async () => {

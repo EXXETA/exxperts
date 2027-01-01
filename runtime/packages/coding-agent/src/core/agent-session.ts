@@ -30,9 +30,11 @@ import {
 	clampThinkingLevel,
 	cleanupSessionResources,
 	getSupportedThinkingLevels,
+	accountLimitReached,
 	isContextOverflow,
 	modelsAreEqual,
 	resetApiProviders,
+	SENT_NOTHING,
 	tooBigRefusal,
 } from "@exxeta/exxperts-ai";
 import { theme } from "../modes/interactive/theme/theme.js";
@@ -79,7 +81,7 @@ import {
 	wrapRegisteredTools,
 } from "./extensions/index.js";
 import { emitSessionShutdownEvent } from "./extensions/runner.js";
-import { type BashExecutionMessage, type CustomMessage, isRoomStateMessage } from "./messages.js";
+import { type BashExecutionMessage, type CustomMessage, isRoomStateMessage, ridesWithUserMessage } from "./messages.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.js";
 import { hasPicturesSinceLastMessage } from "./request-image-budget.js";
@@ -143,7 +145,7 @@ export type AgentSessionEvent =
 			willRetry: boolean;
 			errorMessage?: string;
 	  }
-	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string; errorStatus?: number }
+	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string; errorStatus?: number; errorType?: string; /** Asked once more at once, after an answer with nothing in it: nothing to tell the person. */ quiet?: true }
 	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string };
 
 /** Listener function for agent session events */
@@ -194,6 +196,8 @@ export interface AgentSessionConfig {
 	 * be single-shot without changing the user's interactive sessions.
 	 */
 	autoCompaction?: boolean;
+	/** Asked before the runtime shortens a full context by itself; false leaves it as it is, with no event. Never asked after a request was refused as too long. */
+	shortenWhenFull?: () => boolean;
 	/**
 	 * Session-local automatic-retry switch for retryable provider failures.
 	 * Undefined means "follow the global setting". Never persisted.
@@ -263,15 +267,26 @@ interface ToolDefinitionEntry {
 const THINKING_LEVELS: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high"];
 
 /** The statuses asked again: too many requests, the provider's own errors, an overload; the same ones the retry words below name. */
-const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504, 529]);
+export const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504, 529]);
 /** A spent plan, credit or gateway budget answers 429 too, and stays spent: asking again only delays the answer. */
-const SPENT_ERROR_TYPES: ReadonlySet<string> = new Set(["usage_limit_reached", "usage_not_included", "insufficient_quota", "budget_exceeded"]);
+const SPENT_ERROR_TYPES: ReadonlySet<string> = new Set(["usage_limit_reached", "usage_not_included", "subscription_sharing_usage_limit_exceeded", "insufficient_quota", "budget_exceeded", "spending_limit"]);
+/** A longer wait than this is the person's to decide on: the message fails at once, with the wait it named. */
+const LONGEST_RETRY_WAIT_MS = 60_000;
+/**
+ * An AI's server that broke off inside its own stream, where no status can say so: a small AI wrote a tool call its server
+ * could not read, say. Ollama names it api_error, llama.cpp server_error; a gateway in front may keep only the words.
+ */
+const SERVER_BROKE_OFF_TYPES: ReadonlySet<string> = new Set(["server_error", "api_error"]);
+const TOOL_CALL_UNREAD = /pars\w* (?:the )?tool.?call|does not match the expected .* format/i;
 /**
  * The statuses a provider's own client already asked again, with its own waits, before it gave up:
  * asking again here would multiply its tries. Keep in step with `isRetryableError` in openai-codex-responses.ts.
  */
 const STATUSES_ASKED_BY_PROVIDER: Readonly<Record<string, ReadonlySet<number>>> = {
 	"openai-codex-responses": new Set([429, 500, 502, 503, 504]),
+	"openai-chatgpt-responses": new Set([429, 500, 502, 503, 504]),
+	// GitHub's own program asks again by itself.
+	"copilot-program": new Set([429, 500, 502, 503, 504]),
 };
 
 /** True when the API's own client already asked this status again before it gave up, so the session does not. */
@@ -325,6 +340,8 @@ export class AgentSession {
 	private _retryAttempt = 0;
 	private _retryPromise: Promise<void> | undefined = undefined;
 	private _retryResolve: (() => void) | undefined = undefined;
+	/** Set while the running prompt waits for a shortening to end and the model to be asked again; one object for each wait. */
+	private _shortensToAskAgain: object | null = null;
 
 	// Bash execution state
 	private _bashAbortController: AbortController | undefined = undefined;
@@ -367,6 +384,9 @@ export class AgentSession {
 	// means the global setting decides, as it always did.
 	private _autoCompactionOverride?: boolean;
 	private _autoRetryOverride?: boolean;
+	private readonly _shortenWhenFull?: () => boolean;
+	/** An empty answer to the person's last message was already asked again. */
+	private _askedOnceMore = false;
 	private _rawSystemPrompt?: string;
 	private _baseSystemPromptOptions!: BuildSystemPromptOptions;
 
@@ -387,6 +407,7 @@ export class AgentSession {
 		this._contextPolicy = config.contextPolicy;
 		this._autoCompactionOverride = config.autoCompaction;
 		this._autoRetryOverride = config.autoRetry;
+		this._shortenWhenFull = config.shortenWhenFull;
 		this._rawSystemPrompt = config.rawSystemPrompt;
 
 		// Install loop strategy if provided
@@ -419,7 +440,7 @@ export class AgentSession {
 			if (result.error.startsWith("No API key found")) {
 				throw new Error(formatNoApiKeyFoundMessage(model.provider));
 			}
-			throw new Error(result.error);
+			throw Object.assign(new Error(result.error), result.code ? { code: result.code } : {});
 		}
 		if (result.apiKey) {
 			return { apiKey: result.apiKey, headers: result.headers };
@@ -550,6 +571,7 @@ export class AgentSession {
 		if (event.type === "agent_start") {
 			this._conversationTakeovers++;
 			this._stopsAtRunStart = this._stops;
+			this._shortensToAskAgain = null;
 		}
 
 		// Read now: by the time the queue reaches this event another run may have started.
@@ -568,14 +590,12 @@ export class AgentSession {
 			return;
 		}
 
-		if (!this.autoRetryEnabled) {
-			return;
-		}
-
 		const lastAssistant = this._findLastAssistantInMessages(event.messages);
-		if (!lastAssistant || !this._isRetryableError(lastAssistant)) {
-			return;
-		}
+		if (!lastAssistant) return;
+		// A conversation that got too long is shortened and asked again within the same prompt. Whether it really is, is
+		// known once the events before this one are handled; the promise is settled then either way.
+		const mayRetry = this.autoRetryEnabled && (this._isRetryableError(lastAssistant) || this._asksOnceMore(lastAssistant));
+		if (!mayRetry && !this._overflowed(lastAssistant)) return;
 
 		this._retryPromise = new Promise((resolve) => {
 			this._retryResolve = resolve;
@@ -598,6 +618,7 @@ export class AgentSession {
 		if (event.type === "message_start" && event.message.role === "user") {
 			this._overflowRecoveryAttempted = false;
 			this._shortenedSinceUserMessage = false;
+			this._askedOnceMore = false;
 			const messageText = this._getUserMessageText(event.message);
 			if (messageText) {
 				// Check steering queue first
@@ -679,11 +700,15 @@ export class AgentSession {
 			if (this._isRetryableError(msg)) {
 				const didRetry = await this._handleRetryableError(msg, stopped);
 				if (didRetry) return; // Retry was initiated, don't proceed to compaction
+			} else if (this._asksOnceMore(msg)) {
+				this._askOnceMore(msg, stopped);
+				return;
 			}
 
-			this._resolveRetry();
+			this._shortensToAskAgain = this.shortensAfter(msg) ? {} : null;
+			if (!this._shortensToAskAgain) this._resolveRetry();
 			// Stopped after its last message landed: no shortening, and so no asking again.
-			if (stopped) return;
+			if (stopped) return this._endOverflowRetry();
 			await this._checkCompaction(msg);
 		}
 	}
@@ -701,6 +726,26 @@ export class AgentSession {
 		if (hasPicturesSinceLastMessage(this.agent.state.messages, this.sessionManager.getBranch())) {
 			message.refusedForSize = true;
 		}
+	}
+
+	/** Whether the current model refused this message because the conversation is longer than it reads at once. */
+	private _overflowed(message: AssistantMessage): boolean {
+		const sameModel = this.model && message.provider === this.model.provider && message.model === this.model.id;
+		return !!sameModel && this.autoCompactionEnabled && isContextOverflow(message, this.model?.contextWindow ?? 0);
+	}
+
+	/**
+	 * Whether the runtime shortens the conversation after this failed message
+	 * and then asks again: its agent_end is followed by compaction_start, and
+	 * the prompt goes on until the answer asked for again has ended, or until
+	 * auto_retry_end says that nothing is asked again. Read it before that
+	 * run's agent_end is handled, as its listeners do.
+	 */
+	shortensAfter(message: AssistantMessage): boolean {
+		if (!this._overflowed(message) || this._overflowRecoveryAttempted) return false;
+		if (message.stopReason === "aborted" || message.refusedForSize || tooBigRefusal(message) === "size") return false;
+		const compactionEntry = getLatestCompactionEntry(this.sessionManager.getBranch());
+		return compactionEntry === null || message.timestamp > new Date(compactionEntry.timestamp).getTime();
 	}
 
 	/** Resolve the pending retry promise */
@@ -1293,6 +1338,7 @@ export class AgentSession {
 		this._conversationTakeovers++;
 		const kept = this._withoutFailedAttempts();
 		if (!kept) throw new Error("No failed answer to continue from");
+		this._askedOnceMore = false;
 		if (!this.model) throw new Error(formatNoModelSelectedMessage());
 		if (!this._modelRegistry.hasConfiguredAuth(this.model)) throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
 		const result = await this._emitBeforeAgentStartForContinuation(kept);
@@ -1323,14 +1369,14 @@ export class AgentSession {
 	/** The conversation without its trailing failed attempts; undefined when it does not end on one after a user message or a tool result. */
 	private _withoutFailedAttempts(): AgentMessage[] | undefined {
 		const messages = this.agent.state.messages;
-		// Room state sent after the message is not what the model answers, so the failed attempts may sit before, between and after copies of it; the copies stay.
-		const roomState: AgentMessage[] = [];
+		// Room state and an attached file's words sent after the message are not what the model answers, so the failed attempts may sit before, between and after them; they stay.
+		const riding: AgentMessage[] = [];
 		let failed = false;
 		let end = messages.length;
 		while (end > 0) {
 			const message = messages[end - 1];
-			if (isRoomStateMessage(message)) {
-				roomState.unshift(message);
+			if (ridesWithUserMessage(message)) {
+				riding.unshift(message);
 				end--;
 				continue;
 			}
@@ -1342,7 +1388,7 @@ export class AgentSession {
 			end--;
 		}
 		const last = messages[end - 1];
-		return failed && (last?.role === "user" || last?.role === "toolResult") ? [...messages.slice(0, end), ...roomState] : undefined;
+		return failed && (last?.role === "user" || last?.role === "toolResult") ? [...messages.slice(0, end), ...riding] : undefined;
 	}
 
 	/**
@@ -1622,6 +1668,7 @@ export class AgentSession {
 	async abort(): Promise<void> {
 		this._conversationTakeovers++;
 		this._stops++;
+		this._endOverflowRetry();
 		this.abortRetry();
 		this._autoCompactionAbortController?.abort();
 		this.agent.abort();
@@ -1883,6 +1930,7 @@ export class AgentSession {
 			if (this._extensionRunner.hasHandlers("session_before_compact")) {
 				const result = (await this._extensionRunner.emit({
 					type: "session_before_compact",
+					reason: "manual",
 					preparation,
 					branchEntries: pathEntries,
 					customInstructions: effectiveInstructions,
@@ -1990,6 +2038,7 @@ export class AgentSession {
 	abortCompaction(): void {
 		this._compactionAbortController?.abort();
 		this._autoCompactionAbortController?.abort();
+		this._endOverflowRetry();
 	}
 
 	/**
@@ -2062,7 +2111,7 @@ export class AgentSession {
 			if (messages.length > 0 && messages[messages.length - 1].role === "assistant") {
 				this.agent.state.messages = messages.slice(0, -1);
 			}
-			await this._runAutoCompaction("overflow", true);
+			if (!(await this._runAutoCompaction("overflow", true))) this._endOverflowRetry();
 			return;
 		}
 
@@ -2094,15 +2143,33 @@ export class AgentSession {
 		} else {
 			contextTokens = directContextTokens;
 		}
-		if (shouldCompact(contextTokens, contextWindow, { ...settings, enabled: this.autoCompactionEnabled })) {
+		if (shouldCompact(contextTokens, contextWindow, { ...settings, enabled: this.autoCompactionEnabled }) && (this._shortenWhenFull?.() ?? true)) {
 			await this._runAutoCompaction("threshold", false);
 		}
 	}
 
+	/** The model is not asked again after the shortening: the prompt that waited for it ends, and the listeners hear so. */
+	private _endOverflowRetry(wait: object | null = this._shortensToAskAgain): void {
+		if (!wait || wait !== this._shortensToAskAgain) return;
+		this._shortensToAskAgain = null;
+		this._emit({ type: "auto_retry_end", success: false, attempt: 1, finalError: "The shortened conversation was not asked again" });
+		this._resolveRetry();
+	}
+
+	/** What the model's window leaves for messages beside the start text, the tools and the answer, by the size of their words. */
+	private _roomForMessages(): number {
+		const { systemPrompt, tools } = this.agent.state;
+		const beside = systemPrompt.length + JSON.stringify(tools.map(({ name, description, parameters }) => ({ name, description, parameters }))).length;
+		const window = this.model?.contextWindow ?? 0;
+		// The answer asks for 32,000 at most (ai simple-options.ts), and a small window keeps half for reading.
+		return window - Math.min(this.model?.maxTokens ?? 0, 32000, window / 2) - Math.ceil(beside / 4);
+	}
+
 	/**
 	 * Internal: Run auto-compaction with events.
+	 * @returns true if a retry follows
 	 */
-	private async _runAutoCompaction(reason: "overflow" | "threshold", willRetry: boolean): Promise<void> {
+	private async _runAutoCompaction(reason: "overflow" | "threshold", willRetry: boolean): Promise<boolean> {
 		const settings = this.settingsManager.getCompactionSettings();
 		const stopsBefore = this._stops;
 
@@ -2118,7 +2185,7 @@ export class AgentSession {
 					aborted: false,
 					willRetry: false,
 				});
-				return;
+				return false;
 			}
 
 			const authResult = await this._modelRegistry.getApiKeyAndHeaders(this.model);
@@ -2130,13 +2197,13 @@ export class AgentSession {
 					aborted: false,
 					willRetry: false,
 				});
-				return;
+				return false;
 			}
 			const { apiKey, headers } = authResult;
 
 			const pathEntries = this.sessionManager.getBranch();
 
-			const preparation = prepareCompaction(pathEntries, settings);
+			const preparation = prepareCompaction(pathEntries, settings, reason === "overflow" ? this._roomForMessages() : undefined);
 			if (!preparation) {
 				this._emit({
 					type: "compaction_end",
@@ -2145,7 +2212,7 @@ export class AgentSession {
 					aborted: false,
 					willRetry: false,
 				});
-				return;
+				return false;
 			}
 
 			let extensionCompaction: CompactionResult | undefined;
@@ -2157,6 +2224,7 @@ export class AgentSession {
 			if (this._extensionRunner.hasHandlers("session_before_compact")) {
 				const extensionResult = (await this._extensionRunner.emit({
 					type: "session_before_compact",
+					reason,
 					preparation,
 					branchEntries: pathEntries,
 					customInstructions: agentPreserve,
@@ -2171,7 +2239,7 @@ export class AgentSession {
 						aborted: true,
 						willRetry: false,
 					});
-					return;
+					return false;
 				}
 
 				if (extensionResult?.compaction) {
@@ -2219,7 +2287,7 @@ export class AgentSession {
 					aborted: true,
 					willRetry: false,
 				});
-				return;
+				return false;
 			}
 
 			this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, fromExtension);
@@ -2246,9 +2314,10 @@ export class AgentSession {
 				tokensBefore,
 				details,
 			};
-			this._emit({ type: "compaction_end", reason, result, aborted: false, willRetry: willRetry && this._stops === stopsBefore });
+			const { signal } = this._autoCompactionAbortController;
+			this._emit({ type: "compaction_end", reason, result, aborted: false, willRetry: willRetry && this._stops === stopsBefore && !signal.aborted });
 			// A listener may have stopped it just now.
-			if (this._stops !== stopsBefore) return;
+			if (this._stops !== stopsBefore || signal.aborted) return false;
 
 			if (willRetry) {
 				const messages = this.agent.state.messages;
@@ -2259,17 +2328,20 @@ export class AgentSession {
 
 				// The compaction may have removed every room-state copy, so the retry sends the current one.
 				// Another run, a turn asked for, an abort or the close while the hook runs takes over, and the retry then does nothing.
+				// What took over may have been refused for its length too by now and wait itself: only the wait of this shortening ends.
 				const takeovers = this._conversationTakeovers;
+				const wait = this._shortensToAskAgain;
 				setTimeout(() => {
-					if (this._conversationTakeovers !== takeovers) return;
+					if (this._conversationTakeovers !== takeovers) return this._endOverflowRetry(wait);
 					this._emitBeforeAgentStartForContinuation(this.agent.state.messages)
 						.then((hookResult) => {
-							if (this._conversationTakeovers !== takeovers) return;
+							if (this._conversationTakeovers !== takeovers) return this._endOverflowRetry(wait);
 							this._appendRoomState(hookResult?.messages);
 							return this.agent.continue();
 						})
-						.catch(() => {});
+						.catch(() => this._endOverflowRetry(wait));
 				}, 100);
+				return true;
 			} else if (this.agent.hasQueuedMessages()) {
 				// Auto-compaction can complete while follow-up/steering/custom messages are waiting.
 				// Kick the loop so queued messages are actually delivered.
@@ -2281,7 +2353,7 @@ export class AgentSession {
 		} catch (error) {
 			if (this._stops !== stopsBefore) {
 				this._emit({ type: "compaction_end", reason, result: undefined, aborted: true, willRetry: false });
-				return;
+				return false;
 			}
 			const errorMessage = error instanceof Error ? error.message : "compaction failed";
 			this._emit({
@@ -2298,6 +2370,7 @@ export class AgentSession {
 		} finally {
 			this._autoCompactionAbortController = undefined;
 		}
+		return false;
 	}
 
 	/**
@@ -2705,6 +2778,9 @@ export class AgentSession {
 		// A spent plan or credit stays spent, whatever its words say.
 		if (message.errorType && SPENT_ERROR_TYPES.has(message.errorType)) return false;
 
+		// So does an account's own limit, whether its words say it or the wait it asks for.
+		if (accountLimitReached(message.errorMessage) || (message.errorRetryAfterMs ?? 0) > LONGEST_RETRY_WAIT_MS) return false;
+
 		// Context overflow is handled by compaction, not retry
 		const contextWindow = this.model?.contextWindow ?? 0;
 		if (isContextOverflow(message, contextWindow)) return false;
@@ -2720,6 +2796,12 @@ export class AgentSession {
 		return /overloaded|provider.?returned.?error|rate.?limit|too many requests|429|500|502|503|504|service.?unavailable|server.?error|internal.?error|network.?error|connection.?error|connection.?refused|connection.?lost|websocket.?closed|websocket.?error|other side closed|fetch failed|upstream.?connect|reset before headers|socket hang up|ended without|http2 request did not get a response|timed? out|timeout|terminated|retry delay/i.test(
 			err,
 		);
+	}
+
+	/** How often a failed request is asked again. One that ended in minutes of silence only once more: each further try is as long a wait. */
+	private _triesAfter(message: AssistantMessage): number {
+		const { maxRetries } = this.settingsManager.getRetrySettings();
+		return message.errorType === SENT_NOTHING ? Math.min(1, maxRetries) : maxRetries;
 	}
 
 	/**
@@ -2744,7 +2826,8 @@ export class AgentSession {
 
 		this._retryAttempt++;
 
-		if (this._retryAttempt > settings.maxRetries) {
+		const tries = this._triesAfter(message);
+		if (this._retryAttempt > tries) {
 			// Max retries exceeded, emit final failure and reset
 			this._emit({
 				type: "auto_retry_end",
@@ -2757,15 +2840,17 @@ export class AgentSession {
 			return false;
 		}
 
-		const delayMs = settings.baseDelayMs * 2 ** (this._retryAttempt - 1);
+		// Asked again sooner than the provider said, it only refuses again.
+		const delayMs = Math.max(settings.baseDelayMs * 2 ** (this._retryAttempt - 1), message.errorRetryAfterMs ?? 0);
 
 		this._emit({
 			type: "auto_retry_start",
 			attempt: this._retryAttempt,
-			maxAttempts: settings.maxRetries,
+			maxAttempts: tries,
 			delayMs,
 			errorMessage: message.errorMessage || "Unknown error",
 			...(message.errorStatus !== undefined ? { errorStatus: message.errorStatus } : {}),
+			...(message.errorType === SENT_NOTHING ? { errorType: message.errorType } : {}),
 		});
 
 		// Remove error message from agent state (keep in session for history)
@@ -2779,6 +2864,7 @@ export class AgentSession {
 		if (stopped) this._retryAbortController.abort();
 		try {
 			await sleep(delayMs, this._retryAbortController.signal);
+			this._retryAbortController.signal.throwIfAborted();
 		} catch {
 			// Aborted during sleep - emit end event so UI can clean up
 			const attempt = this._retryAttempt;
@@ -2793,16 +2879,63 @@ export class AgentSession {
 			this._resolveRetry();
 			return false;
 		}
-		this._retryAbortController = undefined;
-
-		// Retry via continue() - use setTimeout to break out of event handler chain
-		setTimeout(() => {
-			this.agent.continue().catch(() => {
-				// Retry failed - will be caught by next agent_end
-			});
-		}, 0);
+		// A failed retry is caught by the next agent_end.
+		this._askAgainSoon(this._retryAttempt, () => {});
 
 		return true;
+	}
+
+	/**
+	 * Asks again once the event that led here has been handed on. The person's
+	 * Stop still counts until then: no request goes out after it.
+	 */
+	private _askAgainSoon(attempt: number, failed: () => void): void {
+		const waiting = new AbortController();
+		this._retryAbortController = waiting;
+		const timer = setTimeout(() => {
+			this._retryAbortController = undefined;
+			this.agent.continue().catch(failed);
+		}, 0);
+		waiting.signal.addEventListener("abort", () => {
+			clearTimeout(timer);
+			this._retryAbortController = undefined;
+			this._retryAttempt = 0;
+			this._emit({ type: "auto_retry_end", success: false, attempt, finalError: "Retry cancelled" });
+		});
+	}
+
+	/**
+	 * Whether an answer with nothing in it is asked for once more, quietly:
+	 * nothing came, no step was taken since the person's message, and this is
+	 * the first time. The AI's server finished without a word, or broke off in
+	 * its stream; a refusal, a limit or a bad request says so with a status or
+	 * a type of its own and is never asked again here.
+	 */
+	private _asksOnceMore(message: AssistantMessage): boolean {
+		if (!this.autoRetryEnabled || this._askedOnceMore || this._isRetryableError(message)) return false;
+		if (message.content.some((part) => part.type === "toolCall" || (part.type === "text" && part.text.trim() !== ""))) return false;
+		const brokeOff =
+			message.stopReason === "error" &&
+			message.errorStatus === undefined &&
+			(SERVER_BROKE_OFF_TYPES.has(message.errorType ?? "") || TOOL_CALL_UNREAD.test(message.errorMessage ?? "")) &&
+			!accountLimitReached(message.errorMessage ?? "") &&
+			!((message.errorRetryAfterMs ?? 0) > LONGEST_RETRY_WAIT_MS) &&
+			!isContextOverflow(message, this.model?.contextWindow ?? 0);
+		if (!brokeOff && !(message.stopReason === "stop" && !message.usage?.output)) return false;
+		return this._withoutFailedAttempts()?.filter((kept) => !ridesWithUserMessage(kept)).at(-1)?.role === "user";
+	}
+
+	private _askOnceMore(message: AssistantMessage, stopped: boolean): void {
+		if (stopped) {
+			this._emit({ type: "auto_retry_end", success: false, attempt: 1, finalError: "Retry cancelled" });
+			this._resolveRetry();
+			return;
+		}
+		this._askedOnceMore = true;
+		this._emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1, delayMs: 0, errorMessage: message.errorMessage || "The answer was empty", quiet: true });
+		// The session file keeps the empty answer, as it keeps every failed attempt.
+		this.agent.state.messages = this._withoutFailedAttempts() ?? this.agent.state.messages;
+		this._askAgainSoon(1, () => this._resolveRetry());
 	}
 
 	/**
@@ -2834,7 +2967,8 @@ export class AgentSession {
 	 * agent_end is handled, as its listeners do.
 	 */
 	retriesAfter(message: AssistantMessage): boolean {
-		return this.autoRetryEnabled && this._isRetryableError(message) && this._retryAttempt < this.settingsManager.getRetrySettings().maxRetries;
+		if (this._asksOnceMore(message)) return true;
+		return this.autoRetryEnabled && this._isRetryableError(message) && this._retryAttempt < this._triesAfter(message);
 	}
 
 	/** Whether auto-retry is currently in progress */

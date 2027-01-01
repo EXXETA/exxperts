@@ -9,9 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type Locator, type Page } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
-import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { openAppHome, openRoomSettings, openSettingsFromSidebar } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-save-and-close-"));
 process.env.HOME = tempHome;
@@ -154,7 +153,6 @@ try {
 	try {
 		// English numbers in the page, so "8,100 / 8,000" reads the same on every machine.
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
-		await keepARoute(ctx);
 		const page = await ctx.newPage();
 		await openAppHome(page, baseUrl);
 
@@ -206,21 +204,19 @@ try {
 		assert(storedText.trim() === "Answer in short sentences.", `Save and close stores the draft, got ${JSON.stringify(storedText)}`);
 
 		// --- Settings overlay: a global draft, then another section.
-		await page.locator(".product-sidebar-footer button").first().click();
-		await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+		await openSettingsFromSidebar(page);
 		await page.waitForSelector(".settings-overlay", { timeout: 10000 });
-		await page.locator(".settings-dialog-nav button").filter({ hasText: "Instructions" }).first().click();
+		await page.locator('.settings-overlay [data-opens="instructions"]').click();
 		const globalBox = page.locator(".settings-overlay .room-instructions-textarea");
 		await globalBox.waitFor({ timeout: 10000 });
 		await checkInstructionsBox(page, page.locator(".settings-overlay .room-instructions-section"), "Settings Instructions", "Write in British English.");
-		// Web search stands on General.
 		await page.locator(".settings-dialog-nav button").filter({ hasText: /^General$/ }).first().click();
 		await question.waitFor({ timeout: 5000 });
 		const leaveButtons = await question.locator("button").allInnerTexts();
 		assert(JSON.stringify(leaveButtons) === JSON.stringify(["Keep editing", "Leave without saving", "Save and leave"]), `moving away offers Save and leave, got ${JSON.stringify(leaveButtons)}`);
 		await question.locator(".rs-btn-primary").click();
 		await page.waitForTimeout(800);
-		assert((await page.locator(".settings-overlay .settings-web-search").count()) === 1, "Save and leave moves on to General, where web search stands");
+		assert((await page.locator(".settings-overlay .settings-general").count()) === 1, "Save and leave moves on to General");
 		const globalStored = await authedFetch(`${baseUrl}/api/settings/instructions`);
 		const globalText = ((await globalStored.json()) as { instructions?: { text?: string } }).instructions?.text ?? "";
 		assert(globalText.trim() === "Write in British English.", `Save and leave stores the global draft, got ${JSON.stringify(globalText)}`);

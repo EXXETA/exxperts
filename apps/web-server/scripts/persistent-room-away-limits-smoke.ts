@@ -2,12 +2,13 @@ import fs from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { chromium } from "playwright";
-import { SMOKE_AUTH_TOKEN, putRunWithoutAsking } from "./smoke-server-process.js";
+import { putRunWithoutAsking } from "./smoke-server-process.js";
+import { inChat } from "./phone-smoke-parts.js";
 import { roomReady, watchRoomReady } from "./smoke-wait.js";
 import { ANSWER_FLOOR_MS } from "../src/room-box/card-text.js";
 import { NOT_SENT_AGAIN } from "../../web-ui/src/turn-failure-line.js";
 import { AFTER_TOOL_TEXT, assert, baseUrl, createRoom, DRIP_EVERY_MS, DRIP_MARKER, endFailingCase, FAILING_MARKER, FAST_ANSWER_CHUNKS, type Frame, gateway, type GatewayRequest, gatewayRequests, getStatus, getThread, putThread, QUIET_MARKER, reportDetachedFailure, requestJson, SILENT_TOOL_MARKER, SILENT_TOOL_SECONDS, SLOW_ANSWER_CHUNKS, SLOW_MARKER, startDetachedServer, stopDetachedServer, tempHome, waitDetached, waitUntil, WsHarness } from "./persistent-room-detached-turn-setup.js";
-import { openAllRooms } from "./smoke-open-app.js";
+import { openAppHome, allRoomsLink, openAllRooms } from "./smoke-open-app.js";
 
 // The limits of a turn that runs while nobody is in the room
 // (room-live-sessions.ts), on the detached-turn rig with both windows
@@ -207,7 +208,7 @@ try {
 		}
 		const { reason, items } = await settled(steady.roomId, steady.conversationId, "steady");
 		assert(Date.now() - leftAt > 3 * SILENCE_MS, `the turn worked on its own for more than three silence windows, ${Date.now() - leftAt} ms`);
-		assert(reason === "completed" && request.finished && !request.aborted, `a turn that keeps making progress runs to its end, got ${reason}, finished ${request.finished}, aborted ${request.aborted}`);
+		assert(reason === "completed" && request.finished && !request.aborted, `a turn that keeps making progress runs to its end, got ${reason}, finished ${request.finished}, aborted ${request.aborted}, its lines ${JSON.stringify(awayLines(items))}; a machine that stood still for ${SILENCE_MS} ms gives the silence line`);
 		assert(awayLines(items).length === 0 && items.some((item) => item.kind === "assistant" && String(item.text).includes(SLOW_ANSWER_CHUNKS.at(-1)!.trim())), `its whole answer lands with no stop line, got ${JSON.stringify(items.map((item) => `${item.kind}:${item.id}`))}`);
 		console.log("ok 2 a turn that keeps sending events past the silence window is not stopped");
 	};
@@ -341,17 +342,13 @@ try {
 					if (data?.type === "prompt") promptsSent.push(String(data.text));
 				} catch {}
 			}));
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			const newest = () => page.locator(".failure-line:not(.is-folded)");
 			// A fresh load of All rooms, then the room from its door: the page knows the line only from the saved thread.
 			const enter = async (name: string) => {
 				await openAllRooms(page, baseUrl);
-				await page.waitForLoadState("networkidle");
 				await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
-				await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await newest().waitFor({ timeout: 15_000 });
 			};
 			const shownLine = async () => ({
@@ -371,7 +368,7 @@ try {
 				const requestsBefore = gatewayRequests.length;
 				await newest().getByRole("button", { name: "Try again" }).click();
 				await waitUntil(() => promptsSent.slice(sentBefore).some((text) => text.trim() === room.prompt), `${room.name}: Try again sends the message again, got ${JSON.stringify(promptsSent.slice(sentBefore))}`, 15_000);
-				await page.getByText(FAST_ANSWER_CHUNKS.join("")).first().waitFor({ timeout: 20_000 });
+				await inChat(page, FAST_ANSWER_CHUNKS.join("")).first().waitFor({ timeout: 20_000 });
 				const again = gatewayRequests.slice(requestsBefore).find((row) => !row.played);
 				assert(again, `${room.name}: the message went to the model again`);
 				if (room.tag.startsWith(SILENT_TOOL_MARKER)) {
@@ -386,7 +383,11 @@ try {
 			const filesConversation = "awayconv_files";
 			const filesText = "Read the file I sent.";
 			assert((await putThread(filesRoom, filesConversation, [{ kind: "user", id: "awayfiles8", text: filesText, attachments: [{ name: "gone.txt", bytes: 12, extension: "txt" }] }, { kind: "system", id: "awayfiles8-failure", text: NO_PROGRESS_NOTHING_LINE, level: "error", failure: "away-no-progress" }], "standby")).status === 200, "the stopped conversation with a gone file is saved");
+			// The page knows that a file is gone once it has listed the room's files, which it asks for last.
+			const listed = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/persistent-agents/${encodeURIComponent(filesRoom)}/files`, { timeout: 15_000 });
 			await enter("Away Files Room");
+			await (await listed).finished();
+			await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
 			const composer = page.locator("textarea").first();
 			const sentBeforeFiles = promptsSent.length;
 			await newest().getByRole("button", { name: "Try again" }).click();
@@ -439,7 +440,7 @@ try {
 			const caughtUp = async (words: string) => {
 				await readyShown();
 				await composer.fill(words);
-				await page.locator('.send-btn:enabled[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await page.locator(':is(.send-btn[title="Send"], .voice-talk-btn):enabled').first().waitFor({ timeout: 15_000 });
 			};
 			const earlyText = "Send this once the room has opened.";
 			const awayThread = [{ kind: "user", id: "awayearly9", text: earlyText }, { kind: "system", id: "awayearly9-failure", text: NO_PROGRESS_NOTHING_LINE, level: "error", failure: "away-no-progress" }];
@@ -455,9 +456,9 @@ try {
 				await pressTryAgain();
 				await pressTryAgain();
 				const lineHeld = await shownLine();
-				assert(JSON.stringify(lineHeld) === JSON.stringify(lineBefore) && await page.locator(".send-btn").first().isDisabled(), `until the room opens the screen stays as it was, got ${JSON.stringify(lineHeld)}`);
+				assert(JSON.stringify(lineHeld) === JSON.stringify(lineBefore) && await page.locator(".send-btn").first().getAttribute("title") === "Goes out as soon as the room is open", `until the room opens the screen stays as it was, got ${JSON.stringify(lineHeld)}`);
 				early.open();
-				await page.getByText(FAST_ANSWER_CHUNKS.join("")).first().waitFor({ timeout: 20_000 });
+				await inChat(page, FAST_ANSWER_CHUNKS.join("")).first().waitFor({ timeout: 20_000 });
 				await settled(early.roomId, early.conversationId, "early room after Try again", { windowIn: true });
 				const asked = gatewayRequests.slice(requestsBefore).filter((row) => !row.played);
 				assert(asked.length === 1 && (await composer.inputValue()) === draft, `pressed twice before the room opened, the message goes once and the box stays, got ${asked.length} model calls, box ${JSON.stringify(await composer.inputValue())}`);
@@ -470,14 +471,14 @@ try {
 				const requestsBefore = gatewayRequests.length;
 				const promptsBefore = promptsSent.length;
 				await pressTryAgain();
-				await page.getByRole("button", { name: "All rooms", exact: true }).click();
+				await allRoomsLink(page).click();
 				const card = page.locator(".persistent-agent-card").filter({ hasText: "Away Left Room" });
 				await card.waitFor({ timeout: 15_000 });
 				left.open();
 				await card.getByRole("link").click();
 				await newest().waitFor({ timeout: 15_000 });
 				await composer.fill("Nothing went by itself.");
-				await page.locator('.send-btn:enabled[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await page.locator(':is(.send-btn[title="Send"], .voice-talk-btn):enabled').first().waitFor({ timeout: 15_000 });
 				assert((await shownLine()).buttons === "Try again" && promptsSent.length === promptsBefore && (await getStatus(left.roomId)).activeThread?.inFlight !== true && gatewayRequests.length === requestsBefore, `the press did not outlive the visit, got ${JSON.stringify(promptsSent.slice(promptsBefore))}`);
 				console.log("ok 10 a press still waiting ends when the person leaves the room");
 			}
@@ -521,7 +522,7 @@ try {
 				await composer.fill(`${pressed} And more.`);
 				edited.open();
 				await readyShown();
-				await page.locator('.send-btn:enabled[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await page.locator(':is(.send-btn[title="Send"], .voice-talk-btn):enabled').first().waitFor({ timeout: 15_000 });
 				assert(edited.asked().length === 0 && (await composer.inputValue()) === `${pressed} And more.`, `a draft typed after the press stays in the box, got ${JSON.stringify(edited.asked())}`);
 				console.log("ok 13 a press waiting on the box sends what it held, and leaves words typed since");
 			}
@@ -571,19 +572,19 @@ try {
 				console.log("ok 16 after the connection it waited on failed and between reconnect tries Try again is grey; the room back, it is live and goes, with no reload");
 			}
 
-			// The tries give up: the page's clock is moved past the time it keeps trying. Grey until the person's Reconnect brings the room back.
+			// The tries give up: the page's clock is moved past the time it keeps trying. Grey until a press on "Try now" brings the room back.
 			{
 				const stopped = await heldRoom("Away Stopped Room", awayThread, { sockets: ["close", "close", [ready()]] });
 				await markThisLoad();
 				stopped.open();
 				await waitUntil(() => tryAgain().isDisabled(), "the first connection fails", 10_000);
 				await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 10 * 60_000; });
-				await page.locator('textarea[placeholder="Not connected, press Reconnect"]').first().waitFor({ timeout: 15_000 });
+				await page.getByText("No connection. If it stays, restart exxperts.").waitFor({ timeout: 15_000 });
 				assert(await tryAgain().isDisabled() && await sendIsGrey(), "after the tries gave up Try again is grey, with Send");
-				await page.getByRole("button", { name: "Reconnect" }).first().click();
-				await caughtUp("Back after Reconnect.");
-				assert(await tryAgain().isEnabled() && await sameLoad(), "after Reconnect Try again is live again with no reload");
-				console.log("ok 17 after the tries gave up Try again is grey, and live again after Reconnect with no reload");
+				await page.getByRole("button", { name: "Try now" }).first().click();
+				await caughtUp("Back after the press.");
+				assert(await tryAgain().isEnabled() && await sameLoad(), "after the press Try again is live again with no reload");
+				console.log("ok 17 after the tries gave up Try again is grey, and live again after \"Try now\" with no reload");
 			}
 
 			// A line whose message stayed above stays on screen while the room answers it again: grey for the answer, live again at its end.

@@ -4,9 +4,8 @@
 // copying a folder in one step while the server runs.
 //
 // A row returns its problems, none when the promise holds, and runs on a real
-// folder. folder-contract-smoke.ts runs them, and folder-contract-faults-smoke.ts
-// plants a fault under each row that can be faulted. FOLDER_CONTRACT_DIR names
-// the folder under test, so the same rows run on another disk.
+// folder. folder-contract-smoke.ts runs them. FOLDER_CONTRACT_DIR names the folder
+// under test, so the same rows run on another disk.
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -26,7 +25,7 @@ const waitUntil = waitEvery(10, 60_000);
 export type Row = (folder: string) => Promise<string[]>;
 
 export interface ContractPromise {
-	/** The row's name; FOLDER_CONTRACT_ONLY and the planted faults find it by this. */
+	/** The row's name; FOLDER_CONTRACT_ONLY finds it by this. */
 	id: string;
 	side: "disk" | "app";
 	says: string;
@@ -49,7 +48,7 @@ function startRole(role: string, settings: Record<string, string>): ChildProcess
 	return child;
 }
 
-export function killStartedRoles(): void {
+function killStartedRoles(): void {
 	for (const child of started) child.kill("SIGKILL");
 }
 
@@ -328,13 +327,13 @@ const KILLED_SAVES_LEFT = [
 
 type Harness = typeof import("./kill-at-write-harness.js");
 
-export interface ChosenKill {
+interface ChosenKill {
 	home: string;
 	/** The chosen folder, as the server resolves it. */
 	chosen: string;
 }
 
-export interface RealRoom {
+interface RealRoom {
 	/** One data folder for each list of saves. */
 	homes: string[];
 	/** A data folder killed at a save's commit point, by the name of its intent. */
@@ -428,9 +427,9 @@ async function chooseWorkspace(harness: Harness, home: string): Promise<string> 
 const intentFile = (harness: Harness, home: string, intent: string) => path.join(harness.agentsRootOf(home), harness.AGENT, "runtime", "commit", `${intent}.json`);
 
 /** One room, made by a real server through the real saves, shared by the rows that read it. */
-export const roomFromRealSaves = (): Promise<RealRoom> => (realRoom ??= makeRealRoom());
+const roomFromRealSaves = (): Promise<RealRoom> => (realRoom ??= makeRealRoom());
 
-export async function closeRealRoom(): Promise<void> {
+async function closeRealRoom(): Promise<void> {
 	if (!realRoom) return;
 	const { harness } = await realRoom;
 	harness.provider.close();
@@ -461,18 +460,21 @@ function spellingsOf(folder: string): string[] {
 const ABSOLUTE_PATH = /(?<![\w.~:/\\<-])\/[\w.@+~-]+(?:\/[\w.@+~-]+)*\/?/g;
 const OTHER_ABSOLUTE_FORMS = /file:\/\/|(?<![\w])[A-Za-z]:[\\/]{1,2}[\w.-]|(?<![\w/])~\/[\w.-]/g;
 
+/** The server's note of where it answers (running-here.ts) names its folder on purpose: by it a copy of the folder knows that the note isn't its own. */
+const withoutItsPlace = (name: string, text: string): string => (path.basename(name) === "running.json" && path.basename(path.dirname(name)) === "app" ? JSON.stringify({ ...JSON.parse(text), folder: "" }) : text);
+
 /**
  * Every name and every byte of a data folder: nothing spells the folder's own
  * path, and nothing else is an absolute path, wherever it sits. Files we did not
  * parse count too, so a record in a new shape is read the same way.
  */
-export function recordProblems(home: string): string[] {
+function recordProblems(home: string): string[] {
 	const spellings = spellingsOf(home);
 	const problems: string[] = [];
 	for (const file of filesUnder(home)) {
 		const name = path.relative(home, file);
 		for (const spelling of spellings) if (name.includes(spelling)) problems.push(`the file name ${name} holds the data folder's path`);
-		const text = fs.readFileSync(file, "latin1");
+		const text = withoutItsPlace(name, fs.readFileSync(file, "latin1"));
 		for (const spelling of spellings) if (text.includes(spelling)) problems.push(`${name} holds the data folder's path`);
 		for (const match of [...text.matchAll(ABSOLUTE_PATH), ...text.matchAll(OTHER_ABSOLUTE_FORMS)]) problems.push(`${name} holds the absolute path ${match[0]}`);
 	}
@@ -707,7 +709,7 @@ async function deadFolderRow(): Promise<string[]> {
 const KILLED_SAVES: Record<CommitKind, readonly string[]> = { forget: ["forget"], remember: ["remember"], memory: ["add", "delete"], "forget-note": ["forget a note"], "forget-messages": ["forget-messages"] };
 
 /** What is wrong between the kill smokes' sources and the saves that must be killed. */
-export function killProblems(smokeSources: readonly string[]): string[] {
+function killProblems(smokeSources: readonly string[]): string[] {
 	const run = new Set(smokeSources.flatMap((source) => [...source.matchAll(/runKillMatrix\(\[([^\]]*)\]/g)].flatMap((call) => [...call[1]!.matchAll(/"([^"]+)"/g)].map((name) => name[1]!))));
 	return Object.values(KILLED_SAVES).flat().filter((name) => !run.has(name)).map((name) => `no kill smoke runs the save ${name}`);
 }
@@ -741,12 +743,14 @@ const READ_FROM_SOURCE = {
 const NODE_CALLS_DONE_ON_RETURN: Readonly<Record<string, RegExp>> = {
 	"buffer.buffer.d.ts": /./,
 	"buffer.d.ts": /./,
+	"child_process.d.ts": /^spawnSync$/,
 	"console.d.ts": /^(error|info|log|warn)$/,
 	"crypto.d.ts": /^(createHash|digest|randomBytes|randomUUID|update)$/,
 	"fs.d.ts": /Sync$|^(isDirectory|isFile|isSymbolicLink|native)$/,
+	"module.d.ts": /^(createRequire|resolve)$/,
 	"os.d.ts": /^(homedir|hostname|tmpdir)$/,
 	"path.d.ts": /./,
-	"process.d.ts": /^cwd$/,
+	"process.d.ts": /^(cwd|getuid)$/,
 };
 
 /** Calls on a value the checker cannot type, which do their work before they return whatever the value is. */
@@ -760,7 +764,7 @@ const READ_THROUGH_TABLE: Readonly<Record<string, { file: string; table: string 
 };
 
 /** Calls with no body to read, each by file and name, with why it is done when it returns. */
-export const READ_AS_SYNCHRONOUS: Readonly<Record<string, string>> = {
+const READ_AS_SYNCHRONOUS: Readonly<Record<string, string>> = {
 	"forget-erase.ts:drop": "The waiting notes' dropper a Forget is handed (server-hooks.ts waitingNotes); its one filling, room-notes.ts dropWaitingNotes, reads and rewrites the room's waiting notes with synchronous reads and writeFileAtomic, removes a killed write's copies with fs.rmSync, and sends one frame to each of the room's open pages.",
 	"forget-messages.ts:run": "finishDelete's step helper runs the arrow each step hands it, written in finishDelete's own body and read there with the save and the settle.",
 	"forget-messages.ts:failed": "finishDelete's step helper's record of a step that threw: one of the arrows in finishDelete's own body, each setting a flag or pushing a path onto the owed list.",
@@ -772,14 +776,18 @@ export const READ_AS_SYNCHRONOUS: Readonly<Record<string, string>> = {
 	"persistent-agent-forget.ts:deletionLanded": "A server hook slot typed to give a boolean; its one filling writes one small file through a temporary name, or one more in the room's folder when that fails, never throws, and answers at once.",
 	"persistent-agent-forget.ts:stop": "A running Remember's stop, set in room-remember-routes.ts: cancelRememberJob marks the job and aborts its controller, and the job ends on its own later.",
 	"persistent-agent-remember-save.ts:stop": "The same stop as Forget's.",
+	"jobs-running.ts:end": "A working long job's end, set in room-jobs/jobs.ts and called after its folder is gone: it notes who ended it, closes its cards and aborts its model call, and the job ends on its own later, writing only where its folder still is.",
 	"persistent-agent-threads.ts:createRuntime": "An option; the two a save passes are arrows in its own body, read with the save, and each only builds a record.",
 	"persistent-agent-threads.ts:roomChangeLines": "The room host's, set in room-socket.ts on a shared server only: it sends each of the room's open pages one frame with the lines in that reader's words, and writes nothing.",
 	"persistent-agent-threads.ts:pendingTransfersChanged": "The room host's, set in room-socket.ts on a shared server only: it sends one frame to each of the room's open pages and writes nothing.",
 	"persistent-agent-threads.ts:pointerMoved": "The room host's, set in room-socket.ts on a shared server only: it takes the host off the map of hosts at once and, on purpose, leaves the rest until the save has returned, so the move is written whole first. Then it reads the old conversation, sends one frame and closes the pages' connections, or, with an answer running, ends the host when that answer ends; nothing it leaves for later writes in the room's folder, and the host ends on the pages' own close events, as when its last page leaves.",
 	"persistent-agent-threads.ts:taken": "takeHeldRoomLines' (held-room-lines.ts): one fs.rmSync of the held lines' file, or nothing when none were held.",
+	"persistent-agent-threads.ts:read": "threadFrom's reader of a conversation's file, readJson or saved-text.ts savedJsonOrThrow: one fs.readFileSync and a JSON.parse, and only the second throws where the disk doesn't give the file.",
 	"persistent-room-workspace-policy.ts:ignoresStoredWorkspaceSettings": "A server hook slot typed to give a boolean; its one filling answers at once.",
+	"reply-quotes.ts:now": "withQuotes' answer for each quote of a message; the ones handed to it are arrows in its own file that look at the quote's lines and give lines back or null, reading and writing nothing.",
 	"room-content-source.ts:contentRoomOf": "A server hook slot typed to give a string or nothing; its one filling reads a private conversation's record, its index entry and its room's records with synchronous reads, writes nothing, never throws, and answers at once.",
 	"room-files-folder.ts:roomFilesAreTheFolder": "A server hook slot typed to give a boolean; its one filling answers at once.",
+	"saved-text.ts:read": "onlyLooking's reader: an arrow or a function of its caller's own file, read there with the caller, that gives a settings file's content. Its type may be anything, so a promise would show where the caller uses it.",
 	"turn-pieces-store.ts:theirs": "withdrawKeptWordsOf's test of each offered item; the one a save passes, forget-erase.ts eraseWordsIn, is an arrow asking whether the item's id is in a list.",
 	"turn-pieces-store.ts:fits": "readKeptPiece's test of a kept piece's shape; the two it is handed, readDeletedItemIds' and readFinishedStretches' in its own file, are arrows that check an array's members' types and return a boolean.",
 	"failed-prompt-step-back.ts:getEntry": "The runtime's SessionManager.getEntry behind the narrow ErasingManager and SteppingSession types: a lookup in the session's Map of entries.",
@@ -798,29 +806,17 @@ export const READ_AS_SYNCHRONOUS: Readonly<Record<string, string>> = {
 	"forget-note.ts:afterErase": "A seam deleteNotesAskedInChat passes on; only the forget-in-chat smoke fills it, with an arrow that throws to cut the save right after the erase.",
 };
 
-export interface SaveReading {
+interface SaveReading {
 	spans: string[];
 	functions: number;
 	problems: string[];
 }
 
-// A file no reading plants into is the same for every reading in a run, so it is parsed once: a reading per planted fault would parse the whole source again, which takes seconds on a busy machine.
-const unplantedFiles = new Map<string, ts.SourceFile | undefined>();
-
-function programOver(planted: ReadonlyMap<string, string>): ts.Program {
+function serverProgram(): ts.Program {
 	const parsed = ts.getParsedCommandLineOfConfigFile(path.join(webServerDir, "tsconfig.json"), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw new Error(String(diagnostic.messageText)); } });
 	if (!parsed) throw new Error("the server's tsconfig.json could not be read");
 	const options = { ...parsed.options, noEmit: true, baseUrl: webServerDir, paths: READ_FROM_SOURCE };
-	const host = ts.createCompilerHost(options, true);
-	const readFile = host.readFile.bind(host);
-	host.readFile = (file) => planted.get(path.resolve(file)) ?? readFile(file);
-	const getSourceFile = host.getSourceFile.bind(host);
-	host.getSourceFile = (file, ...rest) => {
-		if (planted.has(path.resolve(file))) return getSourceFile(file, ...rest);
-		if (!unplantedFiles.has(file)) unplantedFiles.set(file, getSourceFile(file, ...rest));
-		return unplantedFiles.get(file);
-	};
-	return ts.createProgram(parsed.fileNames, options, host);
+	return ts.createProgram(parsed.fileNames, options, ts.createCompilerHost(options, true));
 }
 
 const placeOf = (node: ts.Node): string => {
@@ -837,8 +833,12 @@ function functionOf(declaration: ts.Declaration | undefined): ts.Node | undefine
 	if (!declaration || declaration.getSourceFile().isDeclarationFile) return undefined;
 	if (ts.isFunctionLike(declaration)) return (declaration as ts.FunctionLikeDeclaration).body ? declaration : undefined;
 	const value = ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) || ts.isPropertyAssignment(declaration) ? declaration.initializer : undefined;
-	return value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) ? value : undefined;
+	const work = value && (keptWork(value) ?? value);
+	return work && (ts.isArrowFunction(work) || ts.isFunctionExpression(work)) ? work : undefined;
 }
+
+/** The function a call to ofLastTexts keeps the last answers of (last-texts.ts): it runs, or its answer is there already, before the call returns. */
+const keptWork = (value: ts.Expression): ts.Expression | undefined => (ts.isCallExpression(value) && value.expression.getText() === "ofLastTexts" ? value.arguments[1] : undefined);
 
 const enclosingFunction = (node: ts.Node): ts.Node | undefined => {
 	let current: ts.Node | undefined = node.parent;
@@ -961,6 +961,8 @@ class SaveReader {
 		const file = declaration && !ts.isJSDocSignature(declaration) ? declaration.getSourceFile() : undefined;
 		const body = declaration && !ts.isJSDocSignature(declaration) ? functionOf(declaration) : undefined;
 		if (body) return enter(body);
+		const named = ts.isIdentifier(call.expression) ? this.symbolOf(call.expression)?.valueDeclaration : undefined;
+		if (named && ts.isVariableDeclaration(named) && named.initializer && keptWork(named.initializer)) return enter(functionOf(named));
 		if (file && /[\\/]typescript[\\/]lib[\\/]lib\./.test(file.fileName)) return;
 		if (file && /[\\/]@types[\\/]node[\\/]/.test(file.fileName)) {
 			// A name alone cannot tell randomBytes(1) from randomBytes(1, callback).
@@ -987,9 +989,9 @@ class SaveReader {
 	}
 }
 
-/** Reads every save in the server's source. `planted` replaces files' text, by full path, without touching them. */
-export function readSaves(planted: ReadonlyMap<string, string> = new Map()): SaveReading {
-	const program = programOver(planted);
+/** Reads every save in the server's source. */
+function readSaves(): SaveReading {
+	const program = serverProgram();
 	const reader = new SaveReader(program);
 	const spans: string[] = [];
 	const sources = program.getSourceFiles().filter((file) => !file.isDeclarationFile && !file.fileName.endsWith("memory-commit.ts"));
@@ -1280,7 +1282,7 @@ export async function rowProblems(id: string, folder: string): Promise<string[]>
 }
 
 export interface ContractRun {
-	/** FOLDER_CONTRACT_ONLY=<part of a name> runs the rows and faults whose name holds it. */
+	/** FOLDER_CONTRACT_ONLY=<part of a name> runs the rows whose name holds it. */
 	wanted(name: string): boolean;
 	/** A new empty folder on the disk under test. */
 	freshFolder(): string;

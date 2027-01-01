@@ -1,0 +1,99 @@
+/* AI models and the pages under it (ai-profile-switcher.tsx, ai-defaults-group.tsx, notes-by-row.tsx,
+   web-search-settings-section.tsx): small grey headings, each over one card. A row is a mark, a name with at most one grey
+   line, and one control at its end; there is no line between rows. */
+:root:root:root:root .settings-dialog.settings-look-next :is(.ai-profile-switcher-section, .settings-notes-by) {
+	& .settings-group { margin: 0; }
+	/* 24 from group to group, 12 of them the page's own space. */
+	& .settings-group + .settings-group, & .settings-joined { margin-top: 12px; }
+	@media (min-width: 761px) { & > .pane-top + .settings-group { margin-top: 12px; } }
+	& .group-head { display: flex; align-items: center; min-height: 20px; margin: 0 0 8px; padding: 0 var(--calm-inset); }
+	/* The heading's own action: a grey word at its end, as tall as the heading. */
+	& .group-head :is(.pane-head-actions, .rs-btn) { flex: none; max-width: none; }
+	& .group-head .rs-btn:not(.add-provider-toggle) { --btn-h: 28px; --btn-pad: 8px; --btn-font: var(--size-small); margin: -4px -8px -4px 0; color: var(--exx-text-muted); font-weight: 400; &:hover { color: var(--exx-text); } }
+	& .settings-group-kicker { margin: 0; color: var(--exx-text-muted); font: 400 var(--size-small)/18px var(--exx-font-sans); letter-spacing: 0; }
+
+	/* One card. What stands on it has no ground of its own but under the pointer. */
+	& .settings-joined, & .settings-group > .settings-rows, & > .settings-rows, & .ai-profile-card {
+		padding: 4px calc(var(--calm-inset) - 8px); border: 0; border-radius: var(--calm-card); background: var(--calm-raised); box-shadow: inset 0 0 0 1px var(--calm-edge);
+	}
+	& .settings-joined > .settings-rows { padding: 0; background: none; box-shadow: none; }
+	& :is(.settings-row, .ai-profile-row) { box-sizing: border-box; min-height: 48px; margin: 0; padding: 6px 8px; border: 0; border-radius: 10px; }
+	& :is(.settings-rows > *, .ai-profile-row-group + .ai-profile-row-group, .ai-profile-loading-row + .ai-profile-loading-row, .settings-joined .settings-row) { border-top: 0; }
+	& :is(.settings-row, .ai-profile-row):has(:is(.settings-row-sub, .ai-profile-line)) { min-height: 56px; }
+	& .settings-row > .name-tile, & .ai-profile-row > .name-tile { background: none; }
+	& .settings-row > :is(.name-tile, .room-mark), & .settings-row:has(> .room-mark) { flex: none; }
+	& .settings-row:has(> :is(.name-tile, .room-mark)) { gap: 12px; }
+	& .room-model-row > .settings-row-main { flex: 1 1 0; }
+	& .room-model-row > .settings-row-value { flex: 0 1 auto; max-width: 66%; }
+	@media (hover: hover) { & :is(.settings-page-row, .ai-profile-row:has(.ai-profile-models-toggle)):hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); } }
+	/* The row for new rooms opens its list wherever it is pressed. */
+	& .ai-defaults-group .room-model-row { position: relative; & .room-model-picker { position: static; } }
+	& .ai-defaults-group .room-model-pick:enabled::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+	& .settings-page-row:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+
+	/* Under the row for new rooms: where a room's own AI is chosen, and after a change the way to give all rooms the new one. */
+	& .ai-in-all-rooms { margin: 8px 0 0; padding: 0 var(--calm-inset); color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+	& .ai-in-all-rooms { display: grid; gap: 4px; }
+	& .ai-in-all-rooms > p { display: flex; flex-wrap: wrap; gap: 0 8px; margin: 0; }
+	& .ai-in-all-rooms .rs-text-btn { border: 0; color: var(--exx-text); font-size: inherit; font-weight: 500; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; /* It names the model, whose name may be one long word. */ height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+	& .ai-in-all-rooms .rs-text-btn:hover:enabled { text-decoration-color: currentColor; }
+	& .ai-in-all-rooms .rs-text-btn:disabled { color: var(--exx-text-muted); text-decoration: none; cursor: default; }
+	@media (pointer: coarse) { & .ai-in-all-rooms .rs-text-btn { min-height: 44px; } }
+
+	/* An account. Its line says how many models it offers, or what is wrong; pressing the row opens them. */
+	& .ai-profile-row { position: relative; height: auto; }
+	& .ai-profile-row:has(> .name-tile) { grid-template-columns: 28px minmax(0, 1fr) auto minmax(var(--look-ai-control), auto); grid-template-rows: 20px auto; row-gap: 0; }
+	& .ai-profile-sub:not([data-status="setup-needed"], [data-status^="refused"], [data-status^="no-answer"], [data-status="signing-in"])::before { content: none; }
+	& .ai-profile-models-toggle { position: static; }
+	& .ai-profile-models-toggle::before { content: none; }
+	/* The arrow stands at the row's end, as in every row that opens something; the menu stands before it. */
+	& .ai-profile-models-toggle > .disclosure-chevron { position: absolute; top: calc(50% - 6px); right: 8px; }
+	& .ai-profile-row:has(.ai-profile-models-toggle) .ai-profile-menu-anchor { margin-right: 20px; }
+	& .ai-profile-models-toggle::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+	& .ai-profile-models-toggle:focus-visible { outline: 0; &::after { outline: 2px solid var(--exx-focus); outline-offset: -2px; } }
+	& .ai-profile-side > * { position: relative; z-index: 1; }
+	& .ai-profile-loading-row { height: 56px; padding: 0 8px; }
+	/* Until the bars are due, the card keeps their room and shows nothing, so nothing flashes. */
+	& .ai-profile-card-loading:not(:has(> .ai-profile-loading-row)) { height: calc(3 * 56px + 8px); background: none; box-shadow: none; }
+	/* One control at a row's end: where there is something to do, that is it, and the menu stands before it. The menu shows
+	   under the pointer or the keys, and while its row is open. Under a finger, which points at nothing, it always shows, and
+	   stays last, in line with the other rows'. */
+	@media (hover: hover) {
+		& .ai-profile-row:has(> .name-tile):has(.ai-profile-side > .rs-btn + .ai-profile-menu-anchor) {
+			grid-template-columns: 28px minmax(0, 1fr) minmax(var(--look-ai-control), auto) auto;
+			& .ai-profile-side > .rs-btn { grid-column: 4; }
+			& .ai-profile-side > .ai-profile-menu-anchor { grid-column: 3; }
+		}
+		/* In a narrow window the last column is only as wide as the menu, so there the button keeps both, as on a phone. */
+		@media (min-width: 761px) { & .ai-profile-row:has(> .name-tile) .ai-profile-side > .rs-btn:only-child { grid-column: 4; } }
+		& .ai-profile-row:not(:hover, :focus-within, :has([aria-expanded="true"])) .ai-profile-menu-anchor { opacity: 0; }
+	}
+	& .ai-profile-row-group:has(> .ai-profile-row > .name-tile) > .ai-profile-models { margin: 0; padding: 2px 8px 12px 48px; }
+	& .ai-profile-models-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 16px; margin: 0; padding: 0; color: var(--exx-text); list-style: none; & > li { min-width: 0; padding: 3px 0; overflow-wrap: anywhere; } }
+	& .ai-profile-models > .ai-profile-models-source { margin-top: 6px; }
+	& .ai-profile-models-older {
+		display: inline-flex; align-items: center; gap: 4px; min-height: 28px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none;
+		color: var(--exx-text-muted); font: inherit; font-size: var(--size-small); line-height: 18px; cursor: pointer;
+		&:hover { color: var(--exx-text); }
+		&:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+		& .disclosure-chevron { top: 0; }
+	}
+	/* What opens under an account keeps the row's own edges. */
+	& .ai-profile-row-group > :is(.ai-profile-key-form, .ai-profile-signin-instructions, .in-row, .claude-sign-in-changed) { padding-inline: 48px 8px; }
+}
+@media (max-width: 760px) {
+	:root:root:root:root .settings-dialog.settings-look-next :is(.ai-profile-switcher-section, .settings-notes-by) {
+		& .ai-profile-row:has(> .name-tile) { grid-template-columns: 28px minmax(0, 1fr) auto var(--exx-btn-h); grid-template-rows: auto auto; }
+		& .ai-profile-line { padding-left: 0; }
+		& .ai-profile-sub:not([data-status="setup-needed"], [data-status^="refused"], [data-status^="no-answer"], [data-status="signing-in"]) { margin-left: 0; padding-left: 0; text-indent: 0; }
+		& .ai-profile-sub:is([data-status="setup-needed"], [data-status^="refused"], [data-status^="no-answer"], [data-status="signing-in"]) { margin-left: 0; }
+		& .group-head .rs-btn:not(.add-provider-toggle) { --btn-h: 44px; margin-block: -12px; }
+		/* Beside the rooms' name there is room for the model's, not for its account's too. */
+		& .room-model-row { flex-wrap: nowrap; }
+		/* Beside a long model's name there is no room for the hint. */
+		& .ai-defaults-group .settings-row-sub:not(.room-model-unavailable) { display: none; }
+		& .room-model-row:has(> .room-model-refused) { flex-wrap: wrap; }
+		& .room-model-row .room-model-pick-provider { display: none; }
+		& .ai-profile-models-older { min-height: 44px; }
+	}
+}

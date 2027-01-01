@@ -11,10 +11,10 @@ import {
 } from "@exxeta/exxperts-ai";
 import { getAgentDir } from "../config.js";
 import type { ContextPolicy } from "./context-policy.js";
-import { AgentSession } from "./agent-session.js";
+import { AgentSession, RETRYABLE_STATUSES } from "./agent-session.js";
 import { formatNoModelsAvailableMessage } from "./auth-guidance.js";
 import { AuthStorage } from "./auth-storage.js";
-import { DEFAULT_THINKING_LEVEL } from "./defaults.js";
+import { DEFAULT_THINKING_LEVEL, defaultThinkingLevelOf } from "./defaults.js";
 import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefinition } from "./extensions/index.js";
 import { convertToLlm } from "./messages.js";
 import { ModelRegistry } from "./model-registry.js";
@@ -87,6 +87,8 @@ export interface CreateAgentSessionOptions {
 	 * interactive sessions do.
 	 */
 	autoCompaction?: boolean;
+	/** Asked before the runtime shortens a full context by itself; false leaves it as it is. When omitted, it always does. */
+	shortenWhenFull?: () => boolean;
 	/**
 	 * Per-session automatic retry switch for retryable provider failures
 	 * (overloaded, rate limited, a stream that drops mid-reply). When omitted,
@@ -187,9 +189,10 @@ function getDefaultAgentDir(): string {
 	return getAgentDir();
 }
 
-/** The answer of a request that was stopped before it went out. */
-function stoppedAnswer(model: Model<any>): AssistantMessageEventStream {
+/** The answer of a request that never went out: it was stopped before, or `why` it couldn't be made, with the code its reader goes by. */
+function answerNotAsked(model: Model<any>, why?: { words: string; code: string }): AssistantMessageEventStream {
 	const stream = createAssistantMessageEventStream();
+	const reason = why ? "error" : "aborted";
 	const error: AssistantMessage = {
 		role: "assistant",
 		content: [],
@@ -204,11 +207,12 @@ function stoppedAnswer(model: Model<any>): AssistantMessageEventStream {
 			totalTokens: 0,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		},
-		stopReason: "aborted",
-		errorMessage: "Request was aborted",
+		stopReason: reason,
+		errorMessage: why?.words ?? "Request was aborted",
+		...(why ? { errorType: why.code } : {}),
 		timestamp: Date.now(),
 	};
-	stream.push({ type: "error", reason: "aborted", error });
+	stream.push({ type: "error", reason, error });
 	return stream;
 }
 
@@ -344,7 +348,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	// Fall back to settings default
 	if (thinkingLevel === undefined) {
-		thinkingLevel = settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL;
+		thinkingLevel = settingsManager.getDefaultThinkingLevel() ?? defaultThinkingLevelOf(model);
 	}
 
 	// Clamp to model capabilities
@@ -406,6 +410,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	};
 
 	const extensionRunnerRef: { current?: ExtensionRunner } = {};
+	const asksAgain = () => options.autoRetry ?? settingsManager.getRetryEnabled();
 
 	agent = new Agent({
 		initialState: {
@@ -422,18 +427,21 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		streamFn: async (model, context, options) => {
 			const auth = await modelRegistry.getApiKeyAndHeaders(model);
 			if (!auth.ok) {
+				if (auth.code) return answerNotAsked(model, { words: auth.error, code: auth.code });
 				throw new Error(auth.error);
 			}
 			const providerRetrySettings = settingsManager.getProviderRetrySettings();
 			const attributionHeaders = getAttributionHeaders(model, settingsManager);
 			// Stopped before its request: nothing goes out, whatever the provider's client does with an aborted signal.
-			if (options?.signal?.aborted) return stoppedAnswer(model);
+			if (options?.signal?.aborted) return answerNotAsked(model);
 			const requestOptions = {
 				...options,
 				apiKey: auth.apiKey,
 				timeoutMs: options?.timeoutMs ?? providerRetrySettings.timeoutMs,
 				maxRetries: options?.maxRetries ?? providerRetrySettings.maxRetries,
 				maxRetryDelayMs: options?.maxRetryDelayMs ?? providerRetrySettings.maxRetryDelayMs,
+				// The session asks these again itself, with a line that says so.
+				...(asksAgain() ? { leaveRetriesOn: [...RETRYABLE_STATUSES] } : {}),
 				headers:
 					attributionHeaders || auth.headers || options?.headers
 						? { ...attributionHeaders, ...auth.headers, ...options?.headers }
@@ -508,6 +516,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		contextPolicy: options.contextPolicy,
 		rawSystemPrompt: options.rawSystemPrompt,
 		autoCompaction: options.autoCompaction,
+		shortenWhenFull: options.shortenWhenFull,
 		autoRetry: options.autoRetry,
 	});
 	const extensionsResult = resourceLoader.getExtensions();

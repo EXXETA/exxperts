@@ -1,0 +1,16 @@
+/* The question before an AI is removed: what the rooms use from then on
+   (remove-ai-question.tsx), in a row's menu and in the Models window. */
+.rooms-next-line { margin: 0; padding: 2px 10px 6px; color: var(--exx-text); font-size: 13px; line-height: 18px; }
+.rooms-next { display: grid; gap: 1px; }
+.rooms-next-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--exx-text); font: 400 13px/18px var(--exx-font-sans); text-align: start; cursor: pointer; }
+.rooms-next-row:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.rooms-next-row:disabled { opacity: 0.45; cursor: default; }
+@media (hover: hover) { .rooms-next-row:hover:not(:disabled) { background: var(--exx-quiet-fill); } }
+@media (hover: none) { .rooms-next-row { min-height: 44px; } }
+.rooms-next-check { display: grid; place-items: center; height: 18px; }
+.rooms-next-words { min-width: 0; overflow-wrap: anywhere; }
+.rooms-next-words > b { display: block; font-weight: 500; }
+.rooms-next-words > small { display: block; color: var(--exx-text-muted); font-size: 12px; line-height: 16px; }
+.provider-window .rooms-next-line { padding: 0; color: var(--exx-text); font-size: 14px; line-height: 20px; }
+.provider-window .rooms-next { margin-inline: -10px; }
+.ai-profile-menu > .rooms-next { margin-bottom: 9px; }

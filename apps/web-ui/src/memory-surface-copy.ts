@@ -1,17 +1,21 @@
 // The sentences of the Memory tab, the chat's forgotten-notes row and Room
 // settings → Memory, which keeps only the budget: they live here once instead
-// of drifting apart in several components. Pure
-// functions only: every string a person reads on these surfaces is checkable
-// without a browser (see apps/web-server/scripts/memory-v2-copy-smoke.ts for
-// the sibling module's suite).
+// of drifting apart in several components. Pure functions only.
 //
 // One vocabulary: conversations (never sessions), notes (never entries),
 // topics, archive, open items, "memory N% full", "Memory budget". Tokens are
 // said in exactly two places — beside the budget slider, and in a tooltip.
 
 import type { NoteOrigin } from "../../web-server/src/memory-entries";
+import { ABOUT_SHOWN, isAboutTopic } from "../../web-server/src/about-the-person";
+import { isWaysTopic, WAYS_SHOWN } from "../../web-server/src/ways-of-working";
+import { clockTime } from "./clock";
 import type { MemoryMoveProgress } from "./types";
 import { segmenter } from "./reveal-cut";
+import { LEARN_SKIPPED_PART } from "../../web-server/src/thread-items-by-id";
+import { isScaffoldText, noteInWords } from "../../web-server/src/memory-shown-words";
+import { forYou } from "./notes-to-you-here";
+import { listOf, plural, said, t } from "./words";
 
 /** What one row of a save did to a note or a conversation, as the history route names it. */
 export type MemoryChangeKind = "added" | "restored" | "changed" | "moved" | "pinned" | "unpinned" | "finished" | "reopened" | "archived" | "removed" | "kept" | "deleted" | "remembered" | "folded" | "page-changed";
@@ -28,14 +32,20 @@ export interface MemoryChange {
 	topic?: string;
 	/** a moved note's topic before */
 	fromTopic?: string;
+	/** the assistant an added note was brought in from */
+	from?: string;
 	/** a later undo put this row back */
 	undone?: true;
+	/** On an undone row: the app took it back, since the person said they told it in confidence. */
+	inConfidence?: true;
 	/** a Forget erased this row's words: it shows none, and has no Undo */
 	forgotten?: true;
 	/** on a forgotten row: its note still stands, so only earlier words of it went */
 	earlierWords?: true;
 	/** on an undone row: the undo's own row for the note, which Redo takes back through the same undo route */
 	redo?: { saveId: string; note: string };
+	/** where one save alone was asked for: a later learn gave this note other words */
+	later?: true;
 }
 
 /** One memory-changing save, as the room's history route reports it. */
@@ -44,6 +54,9 @@ export interface MemorySaveEvent {
 	kind: "checkpoint" | "learn" | "review" | "user_edit" | "migrate" | "undo" | "rename" | "chat-learn" | "forget";
 	/** the save's own id, which the undo route takes */
 	saveId?: string | null;
+	/** chat-learn: the conversation it learned from, and the call it was all said in. */
+	conversationId?: string;
+	call?: { since: number; seconds: number };
 	title?: string | null;
 	/** user_edit: what the hand edit did; "archive_delete" is a note deleted for good, and names its topic */
 	operation?: string | null;
@@ -70,8 +83,6 @@ export interface MemorySaveEvent {
 	move?: string;
 	/** undo of the move's save: what its line said, so the row names what was taken back */
 	undoneMove?: { summaries: number; rewritten: boolean } | null;
-	/** the stored copies this save replaced are still on disk, so "What changed" can be served */
-	diffable?: boolean;
 	/** every note and conversation this save changed; absent on a save from before the change log */
 	changes?: MemoryChange[];
 	/** forget: how many notes and waiting conversations went */
@@ -85,13 +96,14 @@ export interface MemorySaveEvent {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** A saved-on day as the rows say it: "12 Sep". */
-export function fmtMemoryDay(value: string | number | null | undefined): string {
+/** A saved-on day as the rows say it: "12 Sep", and "12 Sep 2025" once that is another year. */
+export function fmtMemoryDay(value: string | number | null | undefined, now = new Date()): string {
+	const named = (day: number, month: number, year: number) => `${day} ${MONTHS[month]}${year === now.getFullYear() ? "" : ` ${year}`}`;
 	if (value === null || value === undefined || value === "") return "";
 	if (typeof value === "number") {
 		if (!Number.isFinite(value)) return "";
 		const at = new Date(value);
-		return `${at.getDate()} ${MONTHS[at.getMonth()]}`;
+		return named(at.getDate(), at.getMonth(), at.getFullYear());
 	}
 	// Stored days are plain YYYY-MM-DD. Reading them as a local date keeps a
 	// note saved on the 12th from reading as the 11th west of Greenwich.
@@ -99,29 +111,25 @@ export function fmtMemoryDay(value: string | number | null | undefined): string 
 	if (!parts) return value;
 	const month = Number(parts[2]);
 	if (month < 1 || month > 12) return value;
-	return `${Number(parts[3])} ${MONTHS[month - 1]}`;
+	return named(Number(parts[3]), month - 1, Number(parts[1]));
 }
 
 /** The time of day a change was saved, under its day's head: "14:02". */
 export function fmtMemoryTime(ts: number): string {
 	if (!Number.isFinite(ts)) return "";
-	const at = new Date(ts);
-	return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+	return clockTime(ts);
 }
 
 /** A history row's moment: "13 Sep, 14:02". */
 export function fmtMemoryMoment(ts: number): string {
 	if (!Number.isFinite(ts)) return "";
-	const at = new Date(ts);
-	const hours = String(at.getHours()).padStart(2, "0");
-	const minutes = String(at.getMinutes()).padStart(2, "0");
-	return `${fmtMemoryDay(ts)}, ${hours}:${minutes}`;
+	return `${fmtMemoryDay(ts)}, ${clockTime(ts)}`;
 }
 
 // --- counted phrases ---------------------------------------------------------
 
 export function notesPhrase(count: number): string {
-	return `${count.toLocaleString()} ${count === 1 ? "note" : "notes"}`;
+	return plural(count, "{n} note|{n} notes");
 }
 
 // --- how full memory is ------------------------------------------------------
@@ -130,20 +138,6 @@ export function notesPhrase(count: number): string {
 export function memoryPercentFull(tokens: number, limitTokens: number): number {
 	if (!(limitTokens > 0)) return 0;
 	return Math.round((tokens / limitTokens) * 100);
-}
-
-/** The same fact where the word "memory" is already on screen: "99% full". */
-export function memoryFullShort(percent: number): string {
-	return `${percent}% full`;
-}
-
-/**
- * The meter's hover: how full the memory is against its budget, in the same
- * percent the line shows — no token count anywhere a person reads.
- */
-export function memoryUsageTitle(tokens: number, limitTokens: number): string {
-	const percent = memoryPercentFull(tokens, limitTokens);
-	return tokens > limitTokens && limitTokens > 0 ? `Memory ${percent}% full, above its budget.` : `Memory ${percent}% full of its budget.`;
 }
 
 /**
@@ -157,46 +151,28 @@ export function rememberGone(context: { sharedServer: boolean }): boolean {
 
 /** The Memory switch's promise while off, and the chat's line when it goes off. */
 export const MEMORY_OFF_LINE = "Nothing said while Learning is off becomes a note. The room still reads the notes it has.";
-/** The Memory switch's hover and screen-reader line while on. */
-export const MEMORY_ON_HOVER = "The room learns from this chat and keeps notes in Memory.";
 /** The chat's line when Memory goes on after it was off in this chat, and when it goes on with no off before. */
 export const MEMORY_ON_AGAIN_LINE = "Learning is on again.";
 export const MEMORY_ON_LINE = "Learning is on.";
 /** Why the switch can't move now: the page's hover text and the route's refusal. */
 export const MEMORY_SWITCH_WHILE_ANSWERING = "You can switch Learning once the answer has finished.";
-/** The switch on a paired phone that may only view the room (draft for the owner). */
-export const MEMORY_SWITCH_VIEW_ONLY = "Learning can be switched on the computer, or on a phone with full access.";
 
-/** The switch while learning can't run now, and the button that fixes it. */
-export const MEMORY_PAUSED = "Learning paused";
-export const MEMORY_PAUSED_FIX = { "sign-in": "Sign in", "choose-model": "Choose another model" } as const;
-/** Paused for a sign-in on a paired phone, where AI setup can't sign in: no button, the way on instead (draft for the owner). */
+/** Paused for a sign-in on a paired phone, where AI setup can't sign in: the way on instead. */
 export const MEMORY_SIGN_IN_ON_THE_COMPUTER = "Learning goes on once you sign in on the computer.";
 
 /** The chat's line, once per room and model, where the start text leaves some notes out to fit the model. */
 export const FEWER_NOTES_LINE = "This model reads fewer of your notes at once; the others are found when needed.";
 
+/** The chat's line, once per chat, where Memory is off and the room starts to read the older part of a long chat summed up. */
+export const OLDER_PART_LINE = "This chat has grown long, so the room now works from a summary of its older part. You still see all of it here.";
+
 /** The refusal where Remember is gone and the room's rules and instructions alone are more than the model reads at once. */
 export function rulesDontFitLine(modelName: string): string {
-	return `${modelName} can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.`;
+	return `${modelName} can't read this room's rules and instructions at once. Continue on a model that can read more at once.`;
 }
 
-/** The Memory model's line in Room settings, Model, on a shared server, where a room still runs its own Remember, Memorize and Review. */
+/** The Memory model's line in Room settings, General, on a shared server, where a room still runs its own Remember, Memorize and Review. */
 export const MEMORY_MODEL_RUNS_LINE = "Runs Remember, Memorize and Review.";
-
-/** The meter's note, wherever Remember is gone. */
-export const METER_NOTE = "This fills as the chat grows.";
-
-/** Room settings, Model's line where the room has one model (rememberGone). Draft for the owner. */
-export const ONE_MODEL_LINE = "The model this room answers with, and makes its notes with.";
-/** Room settings, Model: the chat model's line where the room is one chat (rememberGone). The room's pick is what a chat with no messages yet starts on (a new room, or after Delete conversation); a chat under way keeps its own model. Draft for the owner. */
-export const CHAT_MODEL_STARTS_LINE = "The model a chat starts on, in a new room or after Delete conversation.";
-/** The same row's line in the new settings look, where the row is called Model. */
-export const CHAT_MODEL_ANSWERS_LINE = "Answers you in this room";
-/** The memory budget's line in the new settings look. */
-export const MEMORY_BUDGET_LINE = "How much it keeps in mind";
-
-export const MEMORY_OVER_LIMIT_SENTENCE = "Above its budget. Memorize or Review brings it back.";
 /** MEMORY_OVER_LIMIT_SENTENCE where the room learns from the chat. Draft for the owner. */
 export const MEMORY_OVER_LIMIT_LEARNS = "Above its budget.";
 
@@ -210,22 +186,11 @@ export const NOTHING_TO_MAINTAIN_SENTENCE = "Nothing to maintain yet. Talk to th
 export function nothingToMaintain(memoryStatus: { recentContextCount: number; lastMemoryWriteAt?: string | null } | null | undefined): boolean {
 	return !!memoryStatus && memoryStatus.recentContextCount === 0 && memoryStatus.lastMemoryWriteAt === null;
 }
-
-// --- Room settings → Memory --------------------------------------------------
-
-export const ROOM_MEMORY_SUB = "How this room saves new things. Its notes, their changes and Archived notes are on the Memory tab in the room.";
-/** Where the room learns from the chat (rememberGone): no saving switches and no waiting conversations to name. Draft for the owner. */
-export const ROOM_MEMORY_SUB_LEARNS = "How much this room keeps in view. Its notes, their changes and Archived notes are on the Memory tab in the room.";
 export const ROOM_MEMORY_TOGGLES_FOOTNOTE = "Off by default: seeing what gets saved is how you decide what the room remembers.";
 export const AUTOMATIC_APPLY_INFO = "Start on Memorize goes straight to the update, with no first read; Discuss first still reads the conversations with you. A memory update with nothing to weigh is saved as soon as it is ready, instead of being shown to you one last time. Anything you need to weigh always waits for you, for example a note leaving memory or a new note that may disagree with another. You can always see what changed afterwards under Changes, on the Memory tab in the room.";
 export const ROOM_MEMORY_TOGGLES_TITLE = "Saving";
 export const REMEMBER_WITHOUT_PREVIEW_LABEL = "Remember without the preview";
 export const REMEMBER_WITHOUT_PREVIEW_INFO = "Remember normally shows you what it is about to save from the conversation. With this on, the save happens without that preview. If a save looks incomplete, the preview comes back and you decide.";
-
-export const MEMORY_LIMIT_LABEL = "Memory budget";
-export const MEMORY_LIMIT_HINT = "How much long-term memory the room carries into every conversation. Waiting conversations do not count.";
-/** MEMORY_LIMIT_HINT where the room learns from the chat. Draft for the owner. */
-export const MEMORY_LIMIT_HINT_LEARNS = "How much long-term memory the room carries into the chat.";
 
 /** Under the slider of a room whose budget was set to its own size when it came to 0.12: "Set to 75k when this room came to 0.12, so nothing it already had leaves. Lower it whenever you want." */
 export function budgetSettledHint(tokens: number): string {
@@ -238,54 +203,68 @@ export function budgetSettledHint(tokens: number): string {
 export const MEMORY_TAB_LABEL = "Memory";
 
 // The places of memory on the page: the room's own rules name them with these too (persistent-agent-constitution.ts).
-/** The button at the top of a room that opens the panel beside the chat, with its Memory tab. */
+/** What the button that opens the panel beside the chat was called: only to tell a conversation begun then (persistent-agent-constitution.ts). */
 export const FILES_AND_MEMORY_LABEL = "Files and Memory";
 /** The Memory tab's list of every change, behind its clock button. */
-export const MEMORY_HISTORY_LABEL = "History";
-/** The Memory tab's line where she adds a note of her own. */
+export const MEMORY_HISTORY_LABEL = "All changes";
+/** That list with one save alone in it, as a line in the chat leads there. */
+/** The Memory tab's line where she adds a note of her own, as the rooms are told of it. */
 export const ADD_NOTE_LINE_LABEL = "Add a note or open item";
-/** The Memory tab's fold of the notes that left memory, and its button that brings one back. */
+/** The way back after an Undo and out of Archived notes, the same words in the chat, in the panel and in All changes. */
+export const REDO_LABEL = "Put back";
+/** The Memory tab's fold of the notes that left memory, and its button that puts one back. */
 export const ARCHIVED_NOTES_LABEL = "Archived notes";
-export const BRING_BACK_LABEL = "Bring back";
-/** The switch under the message box, and a scheduled task's. */
+export const BRING_BACK_LABEL = REDO_LABEL;
+/** The switch in the + of the message box, and in a scheduled task's window: one name for it everywhere. */
 export const MEMORY_SWITCH_LABEL = "Learning";
-/** The same switch's label while off. */
-export const MEMORY_SWITCH_OFF_LABEL = "Learning off";
+/** What the switch means while it is off, and why it can't learn now. */
+export const MEMORY_SWITCH_OFF_MEANS = "No new notes until you switch it on.";
+export const MEMORY_PAUSED_UNTIL = { "sign-in": "Paused until you sign in.", "choose-model": "Paused until you choose another model." } as const;
+export const MEMORY_SWITCH_ON_MEANS = "The room picks up facts and wishes from what is said here, and keeps them as notes. You can undo each one.";
 /** The gear button's window, and its page for how much memory holds. */
 export const ROOM_SETTINGS_LABEL = "Room settings";
+/** The first row of Room settings, and what the room's picture beside the chat opens. */
+export const NAME_AND_PICTURE = "Name and picture";
+/** Room settings' last page, and the ⋯ of a room without settings. */
+export const CLEAR_SCREEN = "Clear screen";
+export const CLEAR_SCREEN_LINE = "Your messages are kept, only out of view";
 export const ROOM_SETTINGS_MEMORY_PAGE_LABEL = "Memory";
 export const NOTES_SEARCH_PLACEHOLDER = "Search the notes";
 /** Over the summaries Remember saved, until they become notes (draft). */
 export const SAVED_SUMMARIES_HEAD = "Saved summaries";
 /** A saved summary's line, as a note's says it: "Saved 12 Sep". */
 export const summarySavedLine = (day: string): string => `Saved ${fmtMemoryDay(day)}`;
-/** An empty Notes: "add one yourself" only for someone the tab offers Add a note; with Learning off no note appears by itself. */
-export function notesEmptySentence(canAdd: boolean, learningOff = false): string {
-	if (learningOff) return canAdd ? "Nothing here yet. Learning is off, so add notes yourself." : "Nothing here yet. Learning is off in this room.";
-	return canAdd ? "Nothing here yet. Notes appear as the chat grows, or add one yourself." : "Nothing here yet. Notes appear as the chat grows.";
-}
 export function notesNoMatchSentence(words: string): string {
 	return `No notes match “${words.trim()}”.`;
 }
-export const CHANGES_SEARCH_PLACEHOLDER = "Search the history";
+export const CHANGES_SEARCH_PLACEHOLDER = "Search the changes";
 export const CHANGES_EMPTY_SENTENCE = "No changes yet.";
 export function changesNoMatchSentence(words: string): string {
 	return `No changes match “${words.trim()}”.`;
 }
 export const CHANGES_LOADING_SENTENCE = "Reading this room's changes…";
 export const CHANGES_TODAY_HEAD = "Today";
-export const REDO_LABEL = "Redo";
+/** The app's own change to notes a room wrote (notes-put-right.ts): the person's name as it is now, no guessed "he" or "she", and who they are under "About you". */
+export const PUT_RIGHT_WORDS = "Put right how notes speak of you";
 
-/** The engine's name for the open-items section, in the words a person reads. */
+/** Notes the app took out by itself (notes-put-right.ts): one that only says the person's name, and a key or a token read on the way. */
+export const NOTHING_SAID_WORDS = "Took out notes that had nothing to tell";
+
+/** The app's own change to notes an earlier version had written the room's new name into (notes-after-rename.ts). */
+export const WORDS_BACK_WORDS = "Put back words the room's new name had changed";
+
+/** The notes of no subject of their own, as the Memory panel heads them. */
+export const GENERAL_SHOWN = "Other notes";
+/** The engine's names for the notes of no subject, the open items, the ways of working and who the person is, in the words a person reads. */
 export function memoryTopicName(topic: string): string {
-	return topic.trim().toLowerCase() === "active items" ? "Open items" : topic;
+	return topic.trim().toLowerCase() === "active items" ? "Still to do" : isWaysTopic(topic) ? said(WAYS_SHOWN) : isAboutTopic(topic) ? said(ABOUT_SHOWN) : topic.trim().toLowerCase() === "general" ? GENERAL_SHOWN : topic;
 }
 
 /** Why a note left memory, in the archive's own words. */
 const ARCHIVE_REASONS: Record<string, string> = {
 	budget: "to make room",
-	superseded: "replaced",
-	done: "finished",
+	superseded: t("replaced"),
+	done: t("finished"),
 	stale: "no longer holds",
 	duplicate: "already said elsewhere",
 	user: "removed by you",
@@ -305,15 +284,36 @@ export function memoryArchiveReason(why: string): string {
  * dropped it.
  */
 export function archiveRowMeta(archived: string, why: string, dates: { learned?: string; until?: string; kind?: string } = {}): string {
-	if (why !== "history") return `archived ${fmtMemoryDay(archived)} · ${takenOffTheList({ kind: dates.kind, why }) ? "removed" : memoryArchiveReason(why)}`;
-	const held = [dates.learned ? `from ${fmtMemoryDay(dates.learned)}` : "", dates.until ? `until ${fmtMemoryDay(dates.until)}` : ""].filter(Boolean);
-	return `${[memoryArchiveReason(why), ...held].join(" ")} · archived ${fmtMemoryDay(archived)}`;
+	if (why !== "history") return t("archived {day} · {why}", { day: fmtMemoryDay(archived), why: takenOffTheList({ kind: dates.kind, why }) ? t("removed") : memoryArchiveReason(why) });
+	const from = dates.learned && fmtMemoryDay(dates.learned), until = dates.until && fmtMemoryDay(dates.until);
+	const held = from && until ? `older value from ${from} until ${until}` : from ? `older value from ${from}` : until ? `older value until ${until}` : "older value";
+	return t("{held} · archived {day}", { held, day: fmtMemoryDay(archived) });
 }
 
 /** An open item a learn took off the list: archived as no longer needed (memory-learn.ts, a learn's remove). */
 function takenOffTheList(note: { kind?: string; why?: string }): boolean {
 	return note.kind === "item" && note.why === "stale";
 }
+
+/** Why a run of rows under Archived notes left memory, and when: a person's own Forget is named for what she pressed. */
+export function archiveRunLine(note: { kind?: string; status?: string; why?: string; undone?: true; archived?: string }): string {
+	if (note.status === "done" || takenOffTheList(note)) return archivedNoteTitle(note);
+	// Each older value says its own days on its row.
+	if (note.why === "history") return "Older values";
+	const why = note.undone ? HISTORY_UNDONE_MARK : ARCHIVE_RUNS[note.why ?? ""] ?? "Archived";
+	return note.archived ? `${why}, ${lineDay(note.archived)}` : why;
+}
+const ARCHIVE_RUNS: Record<string, string> = {
+	user: "Forgotten",
+	asked: "Forgotten in the chat",
+	budget: "Moved out to make room",
+	superseded: "Replaced by a newer note",
+	done: "Finished",
+	stale: "No longer holds",
+	duplicate: "Said in another note",
+	sorted: "Sorted into topics",
+	update: "Left out when this room's memory was updated",
+};
 
 /** A row under Archived notes, as its title says it: an item she ticked is done, one the room took off the list removed, any other note archived on its day. */
 export function archivedNoteTitle(note: { kind?: string; status?: string; why?: string; archived?: string }): string {
@@ -323,11 +323,11 @@ export function archivedNoteTitle(note: { kind?: string; status?: string; why?: 
 
 /** Where the words came from, in the note's line: "yours", "from the chat" with its day, "per supplier-note.md" with its day. */
 function noteOriginWords(origin: NoteOrigin, source: string | undefined): string {
-	if (origin === "you") return "yours";
+	if (origin === "you") return t("yours");
 	if (origin === "chat") return "from the chat";
-	if (origin === "email") return source ? `per ${source}'s email` : "per an email";
+	if (origin === "email") return source ? t("per {source}'s email", { source }) : "per an email";
 	if (origin === "tool") return "per a tool's result";
-	if (source) return `per ${source}`;
+	if (source) return t("per {source}", { source });
 	return origin === "file" ? "per a file" : "per a web page";
 }
 
@@ -369,16 +369,24 @@ export function noteIsHers(note: { origin?: NoteOrigin; pinned?: boolean; pinned
  */
 export function noteRowMetaParts(note: NoteMetaInput): NoteMetaPart[] {
 	const parts: Array<{ words: string; at: string; named?: true }> = [];
-	if (!note.origin) parts.push({ words: "saved", at: ` ${fmtMemoryDay(note.saved)}` });
+	if (!note.origin) parts.push({ words: t("saved"), at: ` ${fmtMemoryDay(note.saved)}` });
 	else if (note.origin === "you") { if (!keptByHer(note)) parts.push({ words: note.edited ? "edited by you" : "added by you", at: "" }); }
 	else parts.push({ words: noteOriginWords(note.origin, note.source), at: `, ${fmtMemoryDay(note.learned ?? note.saved)}`, ...(note.source && (note.origin === "email" || note.origin === "file" || note.origin === "web") ? { named: true as const } : {}) });
-	if (note.pinned) parts.push(note.pinnedOn ? { words: "kept by you", at: `, ${fmtMemoryDay(note.pinnedOn)}` } : { words: "pinned", at: "" });
-	if (note.status === "done") parts.push({ words: "done", at: "" });
+	if (note.pinned) parts.push(note.pinnedOn ? { words: "kept by you", at: `, ${fmtMemoryDay(note.pinnedOn)}` } : { words: t("pinned"), at: "" });
+	if (note.status === "done") parts.push({ words: t("done"), at: "" });
 	if (parts[0]) parts[0].words = parts[0].words.charAt(0).toUpperCase() + parts[0].words.slice(1);
 	return parts.map((part, index) => {
 		const [words, tail] = part.at ? splitLastLetters(part.words, 4) : [part.words, ""];
 		return { lead: index === 0 ? "" : " ·\u00a0", words, tail, at: part.at, whole: !part.named };
 	});
+}
+
+/** A day as a note's or a file's line says it beside today: "today", "yesterday", "3 Dec". */
+export function lineDay(day: string, now = new Date()): string {
+	const key = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+	const before = new Date(now);
+	before.setDate(before.getDate() - 1);
+	return day.slice(0, 10) === key(now) ? t("today") : day.slice(0, 10) === key(before) ? t("yesterday") : fmtMemoryDay(day, now);
 }
 
 /** The line as one sentence, as the row reads: "Per nordwind.example, 3 Dec · kept by you, 4 Dec", "Saved 12 Sep · pinned". */
@@ -408,25 +416,24 @@ export const FORGOTTEN_NOTE_HISTORY_LINE = "A note was forgotten";
 /** History's row for a Forget, counting what went with the note (its ticked repeats), never naming any of it. */
 export function forgottenHistoryLine(notes: number, pages: number): string {
 	if (notes <= 1 && pages === 0) return FORGOTTEN_NOTE_HISTORY_LINE;
-	const parts = [`${notes.toLocaleString()} note${notes === 1 ? "" : "s"}`];
-	if (pages > 0) parts.push(`${pages.toLocaleString()} waiting conversation${pages === 1 ? "" : "s"}`);
-	return `${parts.join(" and ")} were forgotten`;
+	const gone = plural(notes, "{n} note|{n} notes");
+	return pages > 0 ? t("{things} were forgotten", { things: listOf([gone, plural(pages, "{n} waiting conversation|{n} waiting conversations")]) }) : t("{things} were forgotten", { things: gone });
 }
 export const HISTORY_UNDONE_MARK = "Undone";
 export const HISTORY_OLDER_LABEL = "Show older changes";
 /** Learn now's step in an answer (persistent-room-learn-now-tool.ts): the room asked to learn; its result says what happens. */
 export const LEARN_NOW_STEP = { running: "Asking to learn from this chat", done: "Asked to learn from this chat", failed: "Couldn't ask to learn from this chat" };
 /** The chat's one line for a room's memory update for the new version, while it runs and once done, and History's row for it. */
-export const UPGRADE_RUNNING_LINE = "This room's memory is being updated for the new version. You can keep working.";
-export const UPGRADE_DONE_LINE = "This room's memory was updated for the new version.";
-/** Said after the done line only when some of what the update read went to Archived notes. */
-export const UPGRADE_LEFT_OUT_LINE = "Notes that were left out are under Archived notes.";
-export const UPGRADE_UNDONE_LINE = "This room's memory update was undone.";
-/** The update's line: under way, done (and where what it left out is), or undone. No counts and no lists. */
+export const UPGRADE_RUNNING_LINE = "Updating memory for the new version. You can keep working.";
+export const UPGRADE_DONE_LINE = "Memory updated for the new version";
+/** The done line where some of what the update read went to Archived notes. */
+export const UPGRADE_LEFT_OUT_LINE = "Memory updated for the new version, some notes archived";
+export const UPGRADE_UNDONE_LINE = "Memory update undone";
+/** The update's line: under way, done (and whether it left notes out), or undone. No counts and no lists. */
 export function upgradeLineWords({ running, leftOut, undone }: { running: boolean; leftOut: boolean; undone: boolean }): string {
 	if (undone) return UPGRADE_UNDONE_LINE;
 	if (running) return UPGRADE_RUNNING_LINE;
-	return leftOut ? `${UPGRADE_DONE_LINE} ${UPGRADE_LEFT_OUT_LINE}` : UPGRADE_DONE_LINE;
+	return leftOut ? UPGRADE_LEFT_OUT_LINE : UPGRADE_DONE_LINE;
 }
 /** The Memory tab, in place of the notes, while that move is owed or unfinished, Memory on or off. */
 export function moveProgressSentence(move: MemoryMoveProgress): string {
@@ -435,16 +442,30 @@ export function moveProgressSentence(move: MemoryMoveProgress): string {
 	if (move.state === "stopped") return "This room's memory is still being updated. It goes on with your next message here.";
 	return `Updating this room's memory for the new version: ${move.done.toLocaleString()} of ${move.of.toLocaleString()} done. You can keep working. Your notes show here when it's ready.`;
 }
-/** What a learn changed, in notes, as its line in the chat says it; null where it kept nothing. Once undone, the line
+/**
+ * A learn she asked for that kept nothing. The answer above it may have said it will remember, and only silence told her
+ * it hadn't. Also said where a note held it already, so it promises neither.
+ */
+export const LEARNED_NOTHING_LINE = "Nothing new was saved to memory";
+/** After "forget everything about …": notes told in the same message that may be on it too, and stayed. */
+export function learnedKeptLine(notes: number): string {
+	return plural(notes, "Kept {n} note that may be part of what you wanted forgotten|Kept {n} notes that may be part of what you wanted forgotten");
+}
+export const LEARNED_KEPT_HINT = "Ask here to forget what belongs to it too.";
+/** What a learn changed, in notes, as its line in the chat says it; null where it kept nothing, unasked. Once undone, the line
  * names what it took back: "New notes undone" only where the learn added notes and changed nothing else. */
-export function learnedLineWords({ counts: { added, changed, movedOut }, skipped, undone, summaries, rewritten, upgrade, leftOut }: { counts: { added: number; changed: number; movedOut: number }; skipped?: boolean; undone?: boolean; summaries?: number; rewritten?: boolean; upgrade?: "running" | "done"; leftOut?: boolean }): string | null {
-	const notes = (n: number) => (n === 1 ? "note" : "notes");
+export function learnedLineWords({ counts: { added, changed, movedOut }, skipped, nothing, undone, summaries, rewritten, upgrade, leftOut, kept }: { counts: { added: number; changed: number; movedOut: number }; skipped?: boolean; nothing?: boolean; undone?: boolean; summaries?: number; rewritten?: boolean; upgrade?: "running" | "done"; leftOut?: boolean; kept?: readonly string[] }): string | null {
 	// The room's memory update for the new version (memory-summaries-to-notes.ts on the server), an older line of it included.
 	if (upgrade || summaries || rewritten) return upgradeLineWords({ running: upgrade === "running", leftOut: leftOut === true, undone: undone === true });
 	if (undone && changed === 0 && movedOut === 0) return "New notes undone";
-	const parts = ([[added, "new"], [changed, "changed"], [movedOut, "archived"]] as const).filter(([n]) => n > 0);
-	if (parts.length === 0) return skipped ? "Nothing new learned" : null;
-	const words = parts.map(([n, word], at) => (at > 0 ? `${n} ${word}` : word === "new" ? `${n} new ${notes(n)}` : `${n} ${notes(n)} ${word}`)).join(", ");
+	// The first says what is counted: "2 new notes, 1 changed".
+	const parts: string[] = [];
+	if (added > 0) parts.push(plural(added, "{n} new note|{n} new notes"));
+	if (changed > 0) parts.push(parts.length === 0 ? plural(changed, "{n} note changed|{n} notes changed") : plural(changed, "{n} changed|{n} changed"));
+	if (movedOut > 0) parts.push(parts.length === 0 ? plural(movedOut, "{n} note archived|{n} notes archived") : plural(movedOut, "{n} archived|{n} archived"));
+	if (parts.length === 0 && kept) return learnedKeptLine(kept.length);
+	if (parts.length === 0) return skipped ? said(LEARN_SKIPPED_PART) : nothing ? LEARNED_NOTHING_LINE : null;
+	const words = parts.join(", ");
 	return undone ? `${words} · Undone` : words;
 }
 
@@ -455,41 +476,24 @@ export function forgetStepDone(details: unknown): string {
 	const outcome = (details as { outcome?: unknown } | null | undefined)?.outcome;
 	return outcome === "deleted" ? FORGET_STEP_DELETED : outcome === "removed" ? FORGET_STEP.done : "Took nothing out of memory";
 }
-/** On the desktop a forget asked in the chat deletes: its step's caption, and its line under the answer (forgotten-notes-row.tsx). */
+/** Under a line that says a note was deleted: "forget everything about it" leaves what was said, which Search still finds. */
+export const DELETED_ROW_CHAT_STAYS = "What you both said about it stays in this chat until you delete those messages.";
+/** On the desktop a forget asked in the chat deletes: its step's caption. */
 export const FORGET_STEP_DELETED = "Deleted notes from memory";
-export const DELETED_ROW_LEAD = "Deleted from memory:";
 /** The line under an answer that took notes out of memory (forgotten-notes-row.tsx), while they wait in the archive. */
 export const FORGOTTEN_ROW_LEAD = "Taken out of memory:";
 /** A shared server's row lists this many of its notes, then "and N more". */
 export const FORGOTTEN_ROW_SHOWN = 3;
 export function forgottenRowMore(count: number): string {
-	return `and ${count} more`;
+	return plural(count, "and {n} more|and {n} more");
 }
-/** A note kept shortened: the words taken out of it. */
-export const SHORTENED_ROW_LEAD = "Deleted from a note:";
-export const BACK_ROW_LEAD = "Back in memory:";
-/** A learn's line where it concerned one note (learned-line.tsx). */
-export const LEARNED_ONE_ADDED_LEAD = "Saved to memory:";
-export const LEARNED_ONE_CHANGED_LEAD = "Changed in memory:";
-
-/** A note's words on one line: a memory action's line, closed, is one line, cut at its width (memory-line.tsx). */
+/** A note's words on one line. */
 export function oneLineWords(text: string): string {
-	return text.replace(/^\s*[-*]\s+/gm, "").replace(/\s+/g, " ").trim();
+	return forYou(noteInWords(text));
 }
 
-/**
- * A forget's line in the chat, closed (forgotten-notes-row.tsx): the action and the note's words where it concerned one
- * note, else the action and how many. "deleted" on the desktop, "taken-out" to the archive, "back" once Undo put them back.
- */
-export function forgetLineWords(kind: "deleted" | "taken-out" | "back", notes: ReadonlyArray<{ readonly text: string; readonly removed?: string }>): string {
-	const one = notes.length === 1 ? notes[0]! : undefined;
-	const count = notes.length;
-	if (kind === "back") return one ? `${BACK_ROW_LEAD} ${oneLineWords(one.text)}` : `${count} notes back in memory`;
-	if (kind === "taken-out") return one ? `${FORGOTTEN_ROW_LEAD} ${oneLineWords(one.text)}` : `${count} notes taken out of memory`;
-	if (one) return one.removed !== undefined ? `${SHORTENED_ROW_LEAD} ${oneLineWords(one.removed)}` : `${DELETED_ROW_LEAD} ${oneLineWords(one.text)}`;
-	if (notes.every((note) => note.removed === undefined)) return `${count} notes deleted from memory`;
-	return notes.every((note) => note.removed !== undefined) ? `Deleted words from ${count} notes` : `${count} notes changed in memory`;
-}
+/** A forget's line in the chat, closed (forgotten-notes-row.tsx): what was done, never the notes' words. "taken-out" is to the archive, "back" once Undo put them back. */
+export const FORGET_LINE = { deleted: "Deleted from memory", "taken-out": "Taken out of memory", back: "Back in memory" } as const;
 /** A note kept shortened, opened: what it says now. */
 export function shortenedNowWords(kept: string): string {
 	return `Now: ${kept}`;
@@ -541,6 +545,7 @@ export function forgetStepLine(details: unknown): string | null {
 	if (shown.outcome === "removed" && Array.isArray(shown.notes)) return shown.notes.length === 1 ? "Took 1 note out of memory." : `Took ${shown.notes.length} notes out of memory.`;
 	const deleted = (details as { deleted?: unknown }).deleted;
 	if (shown.outcome === "deleted" && Array.isArray(deleted)) return deleted.length === 1 ? "Deleted 1 note from memory." : `Deleted ${deleted.length} notes from memory.`;
+	if (shown.outcome === "none" && Array.isArray((details as { said?: unknown }).said)) return "No note said that. When the room looks through its earlier chat, it leaves it out.";
 	if (shown.outcome === "none") return "No note said that, so nothing was taken out.";
 	// Worded as an Undo on a note changed since is (memory-undo-refusal.ts): the yes was to words that are no longer there.
 	if (shown.outcome === "changed") {
@@ -566,7 +571,8 @@ function saveWords(event: MemorySaveEvent): string {
 		return event.upgrade || summaries > 0 || event.rewritten ? UPGRADE_DONE_LINE : "Learned from the chat";
 	}
 	if (event.kind === "migrate") return "Notes given their ids";
-	if (event.kind === "rename") return "The room's new name written into its notes";
+	// A new name leaves every note alone; a rename that lists notes is one an earlier version made.
+	if (event.kind === "rename") return event.changes?.length ? "The room's new name written into its notes" : "The room got a new name";
 	// The archive's Delete erases as Forget does, and its row says what the person did.
 	if (event.kind === "forget") {
 		if (event.operation === "archive_delete") return archiveDeleteWords(event.forgottenNotes ?? 1, event.topic);
@@ -582,17 +588,22 @@ function saveWords(event: MemorySaveEvent): string {
 		if (event.undoneNote) return `Undone: a change of ${when}`;
 		if (event.undoneKind === "chat-learn" && event.undoneMove) return `Undone: the update for the new version (${when})`;
 		if (event.undoneKind === "chat-learn") return `Undone: what was learned on ${when}`;
-		const what = event.undoneKind === "review" ? "Review" : "Memorize";
-		return `Undone: the ${what} of ${when}`;
+		// Of the changes by hand, only notes brought in are taken back whole.
+		if (event.undoneKind === "edit") return `Undone: the notes brought in on ${when}`;
+		return event.undoneKind === "review" ? `Undone: the Review of ${when}` : `Undone: the Memorize of ${when}`;
 	}
 	// A note a delete asked for in the chat kept shortened (forget-note.ts saveShortenedLocked).
 	if (event.kind === "user_edit" && event.operation === "shorten") return CHAT_SHORTEN_WORDS;
+	if (event.kind === "user_edit" && event.operation === "import") return "Brought in from another assistant";
+	if (event.kind === "user_edit" && event.operation === "put_right") return PUT_RIGHT_WORDS;
+	if (event.kind === "user_edit" && event.operation === "nothing_said") return NOTHING_SAID_WORDS;
+	if (event.kind === "user_edit" && event.operation === "words_back") return WORDS_BACK_WORDS;
 	return "Edited by hand";
 }
 
-/** A note's words on one line, list marks off. */
+/** A note's words on one line, list marks and Markdown's marks off. */
 function noteInOneLine(text: string | undefined): string {
-	return (text ?? "").replace(/^\s*[-*]\s+/gm, "").replace(/\s+/g, " ").trim();
+	return forYou(noteInWords(text ?? ""));
 }
 
 /** A note's words as a change line quotes them. */
@@ -608,22 +619,26 @@ export interface MemoryChangeSaid {
 }
 
 /** A note's change in parts; null for a conversation's, and for a note later deleted. */
-function memoryChangeSaid(change: MemoryChange): MemoryChangeSaid | null {
+function memoryChangeSaid(change: MemoryChange, kind?: MemorySaveEvent["kind"]): MemoryChangeSaid | null {
 	if (change.forgotten) return null;
-	const said = (act: string, words: string | undefined, was?: string): MemoryChangeSaid => ({ act, note: noteInOneLine(words), was: was === undefined ? null : noteInOneLine(was) });
+	const says = (act: string, words: string | undefined, was?: string): MemoryChangeSaid => ({ act, note: noteInOneLine(words), was: was === undefined ? null : noteInOneLine(was) });
 	switch (change.change) {
-		case "added": return said("Added", change.after);
-		case "restored": return said("Brought back from the archive", change.after);
-		case "changed": return said("Changed", change.after, change.before ?? "");
-		case "moved": return said(`Moved to ${change.topic ? memoryTopicName(change.topic) : "another topic"}${change.fromTopic ? ` from ${memoryTopicName(change.fromTopic)}` : ""}`, change.after);
-		case "pinned": return said("Pinned", change.after);
-		case "unpinned": return said("Unpinned", change.after);
-		case "finished": return said("Marked done", change.after);
-		case "reopened": return said("Open again", change.after);
-		case "archived": return said("Moved to the archive", change.before);
-		case "removed": return said("Removed", change.before);
-		case "kept": return said("Earlier words kept in the archive", change.after);
-		case "deleted": return said("Deleted from the archive", change.before);
+		case "added": return says(change.from ? t("Added from {source}", { source: change.from }) : t("Added"), change.after);
+		case "restored": return says(REDO_LABEL, change.after);
+		case "changed": return says(t("Changed"), change.after, change.before ?? "");
+		case "moved": {
+			const topic = change.topic && memoryTopicName(change.topic), from = change.fromTopic && memoryTopicName(change.fromTopic);
+			return says(topic ? (from ? t("Moved to {topic} from {from}", { topic, from }) : t("Moved to {topic}", { topic })) : from ? t("Moved to another topic from {from}", { from }) : t("Moved to another topic"), change.after);
+		}
+		case "pinned": return says(t("Pinned"), change.after);
+		case "unpinned": return says(t("Unpinned"), change.after);
+		case "finished": return says(t("Marked done"), change.after);
+		case "reopened": return says(t("Open again"), change.after);
+		// A person pressed Forget; what moves by itself, to make room, says where it went.
+		case "archived": return says(kind === "user_edit" ? t("Forgotten") : t("Moved to the archive"), change.before);
+		case "removed": return says(t("Removed"), change.before);
+		case "kept": return says(t("Earlier words kept in the archive"), change.after);
+		case "deleted": return says(t("Deleted from the archive"), change.before);
 		default: return null;
 	}
 }
@@ -643,8 +658,8 @@ export function memoryChangeWords(change: MemoryChange, kind?: MemorySaveEvent["
 		case "folded": return kind === "chat-learn" ? `Became notes: "${change.before ?? ""}"` : `Memorized the conversation "${change.before ?? ""}"`;
 		case "page-changed": return kind === "rename" ? `The room's new name written into the conversation "${change.after ?? ""}"` : `Reworded the conversation "${change.after ?? ""}"`;
 	}
-	const said = memoryChangeSaid(change)!;
-	return `${said.act}: "${said.note}"${said.was === null ? "" : `, was "${said.was}"`}`;
+	const said = memoryChangeSaid(change, kind)!;
+	return said.was === null ? `${said.act}: "${said.note}"` : t("{act}: \"{note}\", was \"{was}\"", { act: said.act, note: said.note, was: said.was });
 }
 
 /**
@@ -696,11 +711,12 @@ export function memoryChangeListRows(events: readonly MemorySaveEvent[]): Memory
 			const words = isArchiveDelete(event) ? archiveDeleteWords(1, event.topic) : isHandEdit(event) ? "Edited by hand" : saveWords(event);
 			return [{ key: id, ts: event.ts, words, said: null, undo: null, redo: null, undone: event.undone === true, saveId: event.saveId ?? null, ...(event.askedIn ? { askedIn: event.askedIn } : {}) }];
 		}
-		return shownChanges(event).map(([change, at]) => ({
+		// The paragraph a new room's memory starts with is no note, whatever a save did with it.
+		return shownChanges(event).filter(([change]) => !isScaffoldText(change.after ?? change.before ?? "")).map(([change, at]) => ({
 			key: `${id}-${at}`,
 			ts: event.ts,
 			words: memoryChangeWords(change, event.kind),
-			said: memoryChangeSaid(change),
+			said: memoryChangeSaid(change, event.kind),
 			undo: change.note && event.saveId && !change.undone ? { saveId: event.saveId, note: change.note } : null,
 			redo: change.undone && change.redo ? change.redo : null,
 			undone: change.undone === true,
@@ -710,9 +726,16 @@ export function memoryChangeListRows(events: readonly MemorySaveEvent[]): Memory
 	});
 }
 
+/** What a group of changes came from, as its head in All changes says it. */
+export function changeCameFrom(event: MemorySaveEvent | undefined): string {
+	if (event?.kind === "chat-learn") return event.upgrade ? "New version" : event.call ? "From your call" : "From your chat";
+	if (event?.kind === "user_edit") return event.operation === "import" ? "Brought in" : event.operation === "put_right" ? "How notes speak of you" : event.operation === "nothing_said" ? "Notes with nothing to tell" : "By you";
+	return event?.askedIn || event?.kind === "forget" ? "Asked in the chat" : event?.kind === "undo" ? "Taken back" : "Memory";
+}
+
 /** A changes row's day head: "Today", or the day as the rows say it. */
 export function changesDayHead(ts: number, now = Date.now()): string {
-	return new Date(ts).toDateString() === new Date(now).toDateString() ? CHANGES_TODAY_HEAD : fmtMemoryDay(ts);
+	return new Date(ts).toDateString() === new Date(now).toDateString() ? CHANGES_TODAY_HEAD : fmtMemoryDay(ts, new Date(now));
 }
 
 /** A note a whole save's Undo left as it is, as the undo route names it. */
@@ -741,8 +764,8 @@ export const UNDO_SAVE_CONFIRM_BODY = "Each note goes back to how it was before 
 
 /** A saved screen once its Undo went through: the whole save back, or all of it but the notes changed since (drafts). */
 export function undoneSavedSentence(roomName: string, what: "update" | "tidy", leftCount: number): string {
-	if (leftCount <= 0) return `This ${what} of ${roomName}'s memory is undone.`;
-	return `This ${what} of ${roomName}'s memory is undone, except for ${leftCount === 1 ? "one note" : `${leftCount.toLocaleString()} notes`} changed again since.`;
+	if (leftCount <= 0) return `This ${what === "tidy" ? "tidy" : "update"} of ${roomName}'s memory is undone.`;
+	return `This ${what === "tidy" ? "tidy" : "update"} of ${roomName}'s memory is undone, except for ${leftCount === 1 ? "one note" : `${leftCount.toLocaleString()} notes`} changed again since.`;
 }
 
 /** History's row for the note a delete asked for in the chat kept shortened. */
@@ -761,7 +784,7 @@ export function archiveDeleteWords(count: number, topic: string | null | undefin
 
 /** A change by hand, folded with its neighbours; a kept part asked in the chat is its own row. */
 function isHandEdit(event: MemorySaveEvent): boolean {
-	return event.kind === "user_edit" && event.operation !== "shorten";
+	return event.kind === "user_edit" && event.operation !== "shorten" && event.operation !== "import" && event.operation !== "put_right" && event.operation !== "nothing_said" && event.operation !== "words_back";
 }
 
 function isArchiveDelete(event: MemorySaveEvent): boolean {
@@ -777,8 +800,8 @@ function isArchiveDelete(event: MemorySaveEvent): boolean {
 /** On the card's archive section, when open items were left in place while the limit was still not met. */
 export function protectedOpenItemsSentence(count: number): string {
 	if (count <= 0) return "";
-	if (count === 1) return "1 open item is kept; close it to free room.";
-	return `${count.toLocaleString()} open items are kept; close them to free room.`;
+	if (count === 1) return "1 thing still to do is kept; tick it off to free room.";
+	return `${count.toLocaleString()} things still to do are kept; tick them off to free room.`;
 }
 
 // --- Memory tab --------------------------------------------------------------
@@ -801,15 +824,25 @@ export const ASK_CHAT_FULL_LINE = "This chat is full. Choose Clear chat to ask m
 /** The kept chat is there but can't be read; Clear chat replaces it. */
 export const ASK_CHAT_UNREADABLE_LINE = "Your earlier questions couldn't be loaded. Choose Clear chat to start over.";
 /** Clear chat failed, and the chat is still kept as it was. */
+export const ASK_CLEARED_LINE = "Chat cleared.";
+export const ASK_UNDO_LATE_LINE = "This chat can't be brought back any more.";
 export const ASK_CLEAR_FAILED_LINE = "This chat couldn't be cleared. Try again.";
 /** The box while the person's picked rooms have all gone. */
 export const ASK_PICK_A_ROOM = "Pick a room to ask.";
-/** After "Delete <room> forever?": what goes, and what Ask your rooms keeps until Clear chat. */
-export const DELETE_FOREVER_WHAT_GOES = "The room and everything in it are removed from this machine. Answers in Ask your rooms that used its notes can stay until you choose Clear chat.";
-/** Under the box, once a question nears the most it can hold. */
-export const askCharsLeftLine = (left: number): string => `${left} character${left === 1 ? "" : "s"} left`;
-/** Under the box after a paste the box couldn't hold whole, until her next edit. */
-export const askPasteCutLine = (most: number): string => `A question holds up to ${most.toLocaleString("en-US")} characters, so the end of your paste didn't fit.`;
+/** Under the box: how the rooms asked answer. */
+export const ASK_READS = "Reads your rooms' notes and what is still to do, not messages or files.";
+export const ASK_LOOKED_IN = "Looked in your rooms' notes and what is still to do, not in messages or files.";
+/** The same, once the finder looked there by itself: on this computer, with no AI. */
+export const askFoundElsewhereLine = (places: number, words: string): string => plural(places, "Looked only in notes and what is still to do. {n} message or file has “{words}”.|Looked only in notes and what is still to do. {n} messages or files have “{words}”.", { words });
+/** Over a box that asks more rooms side by side than can be asked at once. */
+export const askFewerRoomsLine = (most: number): string => `Side by side asks up to ${most} rooms at once. Pick which.`;
+/** Under what a deleted room takes along: the answers its notes went into. On a shared server each person's chat is their own. */
+export const DELETE_FOREVER_WHAT_GOES = "Answers in Ask your rooms that used its notes go too.";
+export const DELETE_FOREVER_ANSWERS_STAY = "Answers in Ask your rooms that used its notes can stay until you choose Clear chat.";
+export const DELETE_SEVERAL_FOREVER_WHAT_GOES = "Answers in Ask your rooms that used their notes go too.";
+export const DELETE_SEVERAL_FOREVER_ANSWERS_STAY = "Answers in Ask your rooms that used their notes can stay until you choose Clear chat.";
+/** Under the box, once a question nears the most that can be asked, and past it. */
+export const askCharsLeftLine = (left: number): string => left < 0 ? plural(-left, "{n} character too many|{n} characters too many") : plural(left, "{n} character left|{n} characters left");
 
 // --- Taking a note out for good ------------------------------------------------
 
@@ -843,3 +876,8 @@ export const ARCHIVE_PRESS_FAILED_LINE = "That didn't work. Try again.";
 export const ARCHIVE_READ_FAILED_LINE = "Archived notes can't be shown right now.";
 /** Under a note that disagrees with a pinned one: the learn keeps a newer fact beside the pinned note, never over it. Draft for the owner. */
 export const DISAGREES_WITH_PINNED = "Disagrees with a pinned note.";
+
+/** Over the notes on how the person wants things done, and under one there that the room doesn't follow. */
+export const WAYS_LEAD = "The room follows these.";
+export const WAYS_LEAD_LEARNING_OFF = "The room follows these. Learning is off, so only what you add here joins them.";
+export const NOT_FOLLOWED = "The room knows this but doesn't follow it. Put it in your own words to have it followed.";

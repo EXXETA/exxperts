@@ -1,21 +1,33 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { Type, type Static } from "typebox";
-import { applyEditsToNormalizedContent, detectLineEnding, detectSupportedImageMimeTypeFromFile, ensureTool, formatDimensionNote, getToolPath, imageOmittedNote, MAX_SPREADSHEET_BYTES, normalizeToLF, resizeImage, restoreLineEndings, SpreadsheetPreviewError, stripBom, getAgentDir, type ToolDefinition, withFileMutationQueue, writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { applyEditsToNormalizedContent, detectSupportedImageMimeTypeFromFile, ensureTool, formatDimensionNote, getToolPath, imageOmittedNote, MAX_SPREADSHEET_BYTES, resizeImage, SpreadsheetPreviewError, getAgentDir, type ToolDefinition, withFileMutationQueue, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { type FileVersion, withFileVersions } from "./changed-since-read.js";
+import { editedText } from "./line-ends.js";
+import { programStartsIn } from "./long-folders.js";
 import { isPersistentRoomWorkspaceToolBundleEnabled, persistentRoomWorkspaceToolNamesForPolicy } from "./persistent-room-tool-policy.js";
-import { PersistentRoomShelfError } from "./persistent-room-shelf.js";
-import { decodeText, NOT_READ_NOTICE, previewWorkbook, readWindow, SHELF_READ_MAX_FILE_BYTES, runShelfParseWorker, shelfPdfExtractionIsBlank, type ShelfFileSniff, shelfUnreadableOf, sniffShelfFileBuffer, type WorkbookPreview } from "./persistent-room-shelf-reading.js";
+import { PersistentRoomShelfError, persistentRoomReadingCacheDirPath } from "./persistent-room-shelf.js";
+import { decodeText, NOT_READ_NOTICE, previewWorkbook, readBytesFor, readWindow, SHELF_READ_MAX_FILE_BYTES, runShelfParseWorker, shelfPdfExtractionIsBlank, type ShelfFileSniff, shelfUnreadableOf, sniffShelfFileBuffer, type WorkbookPreview } from "./persistent-room-shelf-reading.js";
 import type { PersistentRoomCapabilityPolicy } from "./persistent-room-workspace-policy.js";
 import { IN_FLIGHT_TEMPORARY_MARK, roomFilesAreTheFolder } from "./room-files-folder.js";
 import { PERSISTENT_ROOM_APP_SIBLING_GLOBS, PERSISTENT_ROOM_APP_STATE_SEGMENTS, PERSISTENT_ROOM_SECRET_FILENAME_TEMPLATES, PERSISTENT_ROOM_ZIP_OPENS_FILENAME_GLOBS } from "./persistent-room-workspace-policy.js";
-import { BeyondNotHeld, type ClosedKeys, closedRefusal, type DataRead, type FenceAccess, type FencedPath, type FenceRoot, fencePath, foldPart, globToRegExp, linkRefused, matchesGlob, normalizeSlashes, RoomFilesError, roomFence as fenceWith, type RoomFence, roomFilesFence, showPath } from "./room-files.js";
+import { BeyondNotHeld, type ClosedKeys, closedRefusal, coveringRoot, type DataRead, type FenceAccess, type FencedPath, type FenceRoot, fencePath, foldPart, globToRegExp, linkRefused, matchesGlob, normalizeSlashes, RoomFilesError, roomFence as fenceWith, type RoomFence, roomFilesFence, showPath, under } from "./room-files.js";
+import { noteChange, type Stood } from "./room-file-steps.js";
+import { keepChange, keepsVersions, keepWhole } from "./room-file-versions.js";
+import { refuseNoTextName, refuseUnseen, roomSawFile } from "./room-overwrites.js";
+import { type FolderFile, searchFolderWords } from "./folder-words.js";
+import { keptDocumentsDir } from "./kept-document-words.js";
+import { withPrivateCopy } from "./private-copy.js";
+import { renameMeant } from "./rename-meant.js";
+import { renamedInstead } from "./renamed-instead.js";
 import { ROOM_FILES_FOLDER } from "./shared-room-label.js";
+import { placesNotices, placesText, SEARCH_WORDS_ARE, searchOnceMore } from "./word-places.js";
 import { SHELF_UNREADABLE_LINE } from "./shelf-file-unreadable.js";
+import { unlockedPdf } from "./unlocked-pdfs.js";
 import { BoundedPattern, oneSearchAtATime, SearchTooSlow } from "./room-files-search.js";
 import { BoxFiles, boxedCommandSinceStart, FILES_STOPPED_LINE, notEnoughSpace, READ_LIMIT_BYTES, type SearchMatch, tooLargeForTool } from "./room-box/box-files.js";
 import { BoxFault } from "./room-box/box-process.js";
@@ -24,6 +36,10 @@ import { readOnlyNextLine, type ReadOnlyNext } from "./room-box/card-text.js";
 import { readAlsoAllowed } from "./room-box/also-allowed.js";
 import type { AnswerFolders } from "./room-box/folder-question.js";
 import type { FolderWait } from "./room-box/windows/folder-wait.js";
+import { NOT_A_TEXT_FILE } from "./files-asked.js";
+import { SheetProblem } from "./room-jobs/sheet-file.js";
+import { workbookFrom } from "./table-as-workbook.js";
+import { tableIn } from "./table-in-text.js";
 import { roomSkillFolders } from "./skills-executable.js";
 import { agentSkillsDir } from "./skills-store.js";
 
@@ -49,76 +65,70 @@ const RIPGREP_ENSURE_WAIT_MS = 15_000;
 // Test seam and operator escape hatch: forces the walk engine for bounded grep.
 const DISABLE_RIPGREP_ENV = "EXXETA_BOUNDED_GREP_DISABLE_RIPGREP";
 const MAX_GREP_CONTEXT = 20;
+// A search in words answers with whole places, not lines: a few of them are what a question needs.
+const DEFAULT_WORD_PLACES = 8;
+export const MAX_WORD_PLACES = 25;
+const MAX_WORDS_CHARS = 1_000;
+const WORDS_TIME_BUDGET_MS = 20_000;
+const WORDS_NAMED_SHOWN = 5;
 // Large and rarely what a search is after: a walk goes into these only when it starts inside one.
 const WALK_SKIPPED_FOLDERS = [".git", "node_modules"] as const;
 
-const PATH_RULE = "relative to this room's folder, absolute, or starting with ~; only this room's folder and the folders allowed for it open";
-// The room's own files on a shared server: one plain name, no folder.
-const FILES_PATH_RULE = "a file's name in this room's files, such as notes-plan.md; no folders, absolute paths or ~";
-
-/** The tools' inputs, with the path rule the room's fence keeps. */
-function workspaceSchemas(pathRule: string, where: string) {
+/** The tools' inputs. They go to the AI with every message, so each says only what its name doesn't. */
+function workspaceSchemas(where: string, how: string) {
 	const workspaceReadSchema = Type.Object({
-		path: Type.String({ description: `Path to the file to read: ${pathRule}.` }),
-		offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed). For .xlsx files: row to start the preview from (1-indexed)." })),
-		limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read. For .xlsx files: rows to preview (default 30, hard cap 100)." })),
-		sheet: Type.Optional(Type.Union([Type.String(), Type.Number()], {
-			description: "Sheet name or 1-based sheet index to preview (.xlsx files only)",
-		})),
-		columns: Type.Optional(Type.Number({ description: "Maximum columns to preview (default 12, hard cap 30) (.xlsx files only)" })),
+		path: Type.String({ description: how }),
+		offset: Type.Optional(Type.Number({ description: "First line, or .xlsx row, from 1" })),
+		limit: Type.Optional(Type.Number({ description: "Lines, or .xlsx rows (30, at most 100)" })),
+		sheet: Type.Optional(Type.Union([Type.String(), Type.Number()], { description: ".xlsx: the sheet's name or number; else the first" })),
+		columns: Type.Optional(Type.Number({ description: ".xlsx: 12, at most 30" })),
 	});
 
 	const workspaceLsSchema = Type.Object({
-		path: Type.Optional(Type.String({ description: `Folder to list: ${pathRule}. Defaults to '.', ${where}.` })),
-		limit: Type.Optional(Type.Number({ description: "Maximum number of entries to return (default: 500)." })),
+		path: Type.Optional(Type.String({ description: `Left out: ${where}` })),
+		limit: Type.Optional(Type.Number({ description: "500 unless given" })),
 	});
 
 	const workspaceFindSchema = Type.Object({
-		pattern: Type.String({ description: "Glob pattern for files under the folder searched, e.g. '*.md', '**/*.json', or 'src/**/*.ts'." }),
-		path: Type.Optional(Type.String({ description: `Folder to search in: ${pathRule}. Defaults to '.', ${where}.` })),
-		limit: Type.Optional(Type.Number({ description: "Maximum number of matching files to return (default: 1000)." })),
+		pattern: Type.String({ description: "Such as *.md or **/*.json" }),
+		path: Type.Optional(Type.String({ description: `Where to look. Left out: ${where}` })),
+		limit: Type.Optional(Type.Number({ description: "1000 unless given" })),
 	});
 
 	const workspaceGrepSchema = Type.Object({
-		pattern: Type.String({ description: "Search pattern as JavaScript regular expression source, e.g. 'TODO' or 'export (function|const)', or a plain string with literal." }),
-		path: Type.Optional(Type.String({ description: `File or folder to search in: ${pathRule}. Defaults to '.', ${where}.` })),
-		glob: Type.Optional(Type.String({ description: "Search only files matching this glob, e.g. '*.ts' or 'src/**/*.spec.ts'." })),
-		ignoreCase: Type.Optional(Type.Boolean({ description: "Case-insensitive search (default: false)." })),
-		literal: Type.Optional(Type.Boolean({ description: "Treat pattern as a plain string instead of a regular expression (default: false)." })),
-		context: Type.Optional(Type.Number({ description: `Lines to show before and after each match (default: 0, at most ${MAX_GREP_CONTEXT}).` })),
-		limit: Type.Optional(Type.Number({ description: "Maximum number of matches to return (default: 200, hard cap 1000)." })),
+		pattern: Type.String({ description: "A JavaScript regular expression, or plain words with literal" }),
+		path: Type.Optional(Type.String({ description: `A file or folder. Left out: ${where}` })),
+		glob: Type.Optional(Type.String({ description: "Only files that match, such as *.ts" })),
+		ignoreCase: Type.Optional(Type.Boolean()),
+		literal: Type.Optional(Type.Boolean()),
+		context: Type.Optional(Type.Number({ description: `Lines around each match, at most ${MAX_GREP_CONTEXT}` })),
+		limit: Type.Optional(Type.Number({ description: "200 unless given, at most 1000" })),
 	});
 
 	const workspaceWriteSchema = Type.Object({
-		path: Type.String({ description: `Path for the file to create or explicitly overwrite: ${pathRule}.` }),
-		content: Type.String({ description: "Content to write." }),
-		overwrite: Type.Optional(Type.Boolean({ description: "Defaults to false. Existing files are rejected unless overwrite is true." })),
+		path: Type.String({ description: how }),
+		content: Type.String(),
+		overwrite: Type.Optional(Type.Boolean({ description: "Replace the file that is there" })),
 	});
 
-	const workspaceEditReplaceSchema = Type.Object(
-		{
-			oldText: Type.String({
-				description: "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call.",
-			}),
-			newText: Type.String({ description: "Replacement text for this targeted edit." }),
-		},
-		{ additionalProperties: false },
-	);
+	const workspaceEditReplaceSchema = Type.Object({ oldText: Type.String(), newText: Type.String() }, { additionalProperties: false });
 
-	const workspaceEditSchema = Type.Object(
-		{
-			path: Type.String({ description: `Path to the existing file to edit: ${pathRule}.` }),
-			edits: Type.Array(workspaceEditReplaceSchema, {
-				description: "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.",
-			}),
-		},
-		{ additionalProperties: false },
-	);
+	const workspaceEditSchema = Type.Object({ path: Type.String({ description: how }), edits: Type.Array(workspaceEditReplaceSchema) }, { additionalProperties: false });
 	return { read: workspaceReadSchema, ls: workspaceLsSchema, find: workspaceFindSchema, grep: workspaceGrepSchema, write: workspaceWriteSchema, edit: workspaceEditSchema };
 }
 
-const FOLDER_SCHEMAS = workspaceSchemas(PATH_RULE, "the room's folder");
-const FILES_SCHEMAS = workspaceSchemas(FILES_PATH_RULE, "the room's files");
+const folderSchemas = workspaceSchemas("this room's folder", "From this room's folder, or a whole or ~ path");
+/** In a folder a search takes words too (`grepWords`). On a shared server the room's files are search_file's to search so. */
+const FOLDER_SCHEMAS = {
+	...folderSchemas,
+	grep: Type.Object({
+		words: Type.Optional(Type.String({ description: `${SEARCH_WORDS_ARE}. Looks in PDF, Word, PowerPoint and Excel files too` })),
+		...folderSchemas.grep.properties,
+		pattern: Type.Optional(Type.String({ description: "Instead of words, for code, names and numbers: a JavaScript regular expression, or plain text with literal. Text files only" })),
+		limit: Type.Optional(Type.Number({ description: `${DEFAULT_WORD_PLACES} places or 200 matches unless given, at most ${MAX_WORD_PLACES} or 1000` })),
+	}),
+};
+const FILES_SCHEMAS = workspaceSchemas("this room's files", "Its name");
 const workspaceReadSchema = FOLDER_SCHEMAS.read;
 const workspaceLsSchema = FOLDER_SCHEMAS.ls;
 const workspaceFindSchema = FOLDER_SCHEMAS.find;
@@ -126,7 +136,8 @@ const workspaceGrepSchema = FOLDER_SCHEMAS.grep;
 const workspaceWriteSchema = FOLDER_SCHEMAS.write;
 const workspaceEditSchema = FOLDER_SCHEMAS.edit;
 
-type WorkspaceReadInput = Static<typeof workspaceReadSchema>;
+/** `maxBytes`: how much one read may give the AI that asks. */
+type WorkspaceReadInput = Static<typeof workspaceReadSchema> & { maxBytes?: number };
 type WorkspaceLsInput = Static<typeof workspaceLsSchema>;
 type WorkspaceFindInput = Static<typeof workspaceFindSchema>;
 type WorkspaceGrepInput = Static<typeof workspaceGrepSchema>;
@@ -140,6 +151,8 @@ type TextToolResult = { content: WorkspaceToolContent[]; details: Record<string,
 export { RoomFilesError as PersistentRoomWorkspaceToolError };
 
 type GuardPurpose = "read" | "list" | "find" | "write";
+
+export { withPrivateCopy };
 
 /** A path through the fence that is there now, with its stat. */
 export interface PersistentRoomWorkspaceToolGuardResult extends FencedPath {
@@ -671,7 +684,7 @@ function grepWithRipgrep(
 	// pattern the rust regex dialect rejects, or any other ripgrep error.
 	return new Promise((resolve) => {
 		const remainingMs = request.deadline - Date.now();
-		if (remainingMs <= 0) {
+		if (remainingMs <= 0 || !programStartsIn(guarded.root.path)) {
 			resolve(null);
 			return;
 		}
@@ -722,6 +735,7 @@ function grepWithRipgrep(
 			request.signal?.removeEventListener("abort", stop);
 			resolve(result);
 		};
+		for (const pipe of [child.stdout, child.stderr]) pipe?.on("error", () => {});
 		const rl = createInterface({ input: child.stdout! });
 		rl.on("line", (line) => {
 			if (matchLimitReached || timeBudgetReached || !line.trim()) return;
@@ -925,9 +939,108 @@ async function executeWorkspaceGrep(policy: PersistentRoomCapabilityPolicy, inpu
 		const call = newCall(fence);
 		const guarded = guard(call.fence, input.path ?? ".", "find", files);
 		const inBox = filesFor(guarded, files);
+		if (String(input.words ?? "").trim() && fence.kind === "folder") return withLeftOutLine(await grepWords(call, guarded, input, inBox, signal, policy.agentId), call.leftOut.size, LEFT_OUT);
 		if (inBox) return withLeftOutLine(await grepInBox(call, guarded, input, inBox, signal), call.leftOut.size, LEFT_OUT);
 		return grepHere(call, guarded, input, signal, policy.agentId);
 	});
+}
+
+/** The files a search in words may look at, from the folder searched on, and what the walk didn't reach. */
+interface WordFiles {
+	files: FolderFile[];
+	/** Every file the walk saw, those the glob leaves out too. */
+	seen: Set<string>;
+	skippedFolders: boolean;
+	limited: boolean;
+}
+
+/** The walk of a search in words, by the server or in the box: what the fence closes is left out before anything is opened. */
+async function wordFiles(call: FenceCall, guarded: PersistentRoomWorkspaceToolGuardResult, raw: string, files: Files, glob: ((below: string) => boolean) | null, over: () => boolean, signal: AbortSignal | undefined): Promise<WordFiles> {
+	const found: WordFiles = { files: [], seen: new Set(), skippedFolders: false, limited: false };
+	const take = (real: string, below: string, stat: { size: number; mtimeMs: number; ctimeMs: number }) => {
+		found.seen.add(real);
+		if (!glob || glob(below)) found.files.push({ real, shown: showPath(real, guarded.root), size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
+	};
+	if (guarded.stat.isFile()) {
+		take(guarded.real, path.basename(guarded.real), guarded.stat);
+		return found;
+	}
+	const skips = walkSkips(guarded);
+	if (files) {
+		const walked = await files.walk(guarded, raw, { skips: [...skips], maxFolders: MAX_FIND_VISITED, times: true }, signal);
+		found.skippedFolders = walked.skipped;
+		found.limited = walked.folderLimit || walked.entryLimit;
+		const closedFolders: string[] = [];
+		for (const entry of walked.entries) {
+			if (closedFolders.some((folder) => entry.rel.startsWith(`${folder}/`))) continue;
+			const real = path.join(guarded.real, ...entry.rel.split("/"));
+			if (entryClosed(call, guarded.root, real, entry.deck)) {
+				if (entry.kind === "dir") closedFolders.push(entry.rel);
+			} else if (entry.kind === "file" && entry.size !== undefined) take(real, entry.rel, { size: entry.size, mtimeMs: entry.mtimeMs ?? 0, ctimeMs: entry.ctimeMs ?? 0 });
+		}
+		return found;
+	}
+	let visited = 0;
+	const walk = async (directory: string, below: string): Promise<void> => {
+		if (found.limited) return;
+		if ((visited += 1) > MAX_FIND_VISITED || over()) {
+			found.limited = true;
+			return;
+		}
+		const entries = await fs.promises.readdir(directory, { withFileTypes: true }).catch(() => []);
+		for (const entry of entries) {
+			const real = path.join(directory, entry.name);
+			const rel = below ? `${below}/${entry.name}` : entry.name;
+			if (entryClosed(call, guarded.root, real)) continue;
+			const stat = await fs.promises.lstat(real).catch(() => null);
+			if (!stat || stat.isSymbolicLink()) continue;
+			if (stat.isFile()) take(real, rel, stat);
+			else if (!stat.isDirectory()) continue;
+			else if (skips.has(foldPart(entry.name))) found.skippedFolders = true;
+			else await walk(real, rel);
+		}
+	};
+	await walk(guarded.real, "");
+	return found;
+}
+
+/** grep's `words`: the places in the folder's text files and documents that say something, best first (folder-words.ts). */
+async function grepWords(call: FenceCall, guarded: PersistentRoomWorkspaceToolGuardResult, input: WorkspaceGrepInput, files: Files, signal: AbortSignal | undefined, roomId: string): Promise<TextToolResult> {
+	const words = String(input.words).trim().slice(0, MAX_WORDS_CHARS);
+	const limit = normalizeLimit(input.limit, DEFAULT_WORD_PLACES, MAX_WORD_PLACES);
+	const raw = input.path ?? ".";
+	if (!guarded.stat.isDirectory() && !guarded.stat.isFile()) throw new RoomFilesError("not_file", `${guarded.shown} is not a file or a folder.`);
+	const deadline = Date.now() + WORDS_TIME_BUDGET_MS;
+	const globText = typeof input.glob === "string" && input.glob.trim() ? input.glob : null;
+	const walked = await wordFiles(call, guarded, raw, files, globText ? findPatternMatcher(globText) : null, () => signal?.aborted === true || Date.now() > deadline, signal);
+	stopSearchIfAborted(signal);
+	const open = [...call.fence.roots(), guarded.root];
+	const found = await searchFolderWords({
+		words,
+		files: walked.files,
+		read: (part) => (files
+			? files.readSeveral(guarded, raw, part.map((file) => file.real), signal)
+			: Promise.all(part.map((file) => readOpened(file).catch(() => null)))),
+		limit,
+		deadline,
+		signal,
+		keptIn: keptDocumentsDir(persistentRoomReadingCacheDirPath(roomId)),
+		gone: (real) => (under(real, guarded.real) ? !walked.limited && !walked.seen.has(real) : coveringRoot(real, "read", open) === undefined),
+	});
+	stopSearchIfAborted(signal);
+	const notices: string[] = [];
+	if (found.later > 0) notices.push(`${found.later} document${found.later === 1 ? " was" : "s were"} not read yet when the time was over: the same search again goes on with ${found.later === 1 ? "it" : "them"}.`);
+	if (found.namedOnly.length > 0) notices.push(`These names hold the words, but the files have no text to search (pictures, scans, films, old formats): ${found.namedOnly.slice(0, WORDS_NAMED_SHOWN).join("; ")}${found.namedOnly.length > WORDS_NAMED_SHOWN ? ` and ${found.namedOnly.length - WORDS_NAMED_SHOWN} more` : ""}.`);
+	if (found.tooLarge > 0) notices.push(`${found.tooLarge} file(s) are too large to search and were left out.`);
+	if (found.cut) notices.push("There was more text than one search looks through: search a folder further down, or with glob, for the rest.");
+	if (walked.limited) notices.push("Folder walk limit reached. Refine path for more.");
+	if (walked.skippedFolders) notices.push(WALK_SKIPPED_LINE);
+	const searched = `${found.searched} file${found.searched === 1 ? "" : "s"} searched`;
+	const details = { engine: "words", places: found.places.length, filesSearched: found.searched, ...(found.later > 0 ? { later: found.later } : {}) };
+	if (found.places.length === 0) return toolResult([`No matches found (${searched}).`, `[${[searchOnceMore(found.languages), ...notices].join(" ")}]`].join("\n\n"), details);
+	const versions = new Map(walked.files.map((file) => [file.shown, { bytes: file.size, mtimeMs: file.mtimeMs }] as const));
+	const result = toolResult(`${placesText(found.places)}\n\n[${[...placesNotices(found.places.length, found.holding, `limit up to ${MAX_WORD_PLACES}`, "read", found.languages), ...notices].join(" ")}]`, details);
+	return withFileVersions(result, [...new Set(found.places.map((place) => place.file))].map((file) => [file, versions.get(file) ?? null]));
 }
 
 /**
@@ -1058,8 +1171,8 @@ function grepRequest(guarded: PersistentRoomWorkspaceToolGuardResult, input: Wor
 }
 
 /** The lines a read gives (readWindow), an offset past the file refused. */
-function linesRead(text: string, offset: number | undefined, limit: number | undefined): { text: string; notices: string[] } {
-	const window = readWindow(text, offset, limit);
+function linesRead(text: string, offset: number | undefined, limit: number | undefined, maxBytes?: number): { text: string; notices: string[] } {
+	const window = readWindow(text, offset, limit, maxBytes);
 	if (!window) throw new RoomFilesError("invalid_offset", "Offset is outside the selected file.");
 	return window;
 }
@@ -1176,18 +1289,24 @@ const WORKSPACE_DOCUMENT_SCANNED_PDF_NOTE = "This PDF has no extractable text (l
  * pass through — each caller maps that to its own surface's honest phrasing.
  */
 async function executeWorkspaceDocumentRead(
-	target: { absolutePath: string; sizeBytes: number; kind: "pdf" | "docx" | "pptx"; displayPath: string },
+	target: { absolutePath: string; sizeBytes: number; kind: "pdf" | "docx" | "pptx"; displayPath: string; /** The room's reading cache, where a PDF with a password is once it was typed. */ unlockedIn: string },
 	offset: number | undefined,
 	limit: number | undefined,
+	maxBytes: number | undefined,
 ): Promise<TextToolResult> {
 	if (target.sizeBytes > SHELF_READ_MAX_FILE_BYTES) {
 		throw new RoomFilesError("file_too_large", "Document is too large for this tool.");
 	}
-	const parsed = await runShelfParseWorker(target.absolutePath, target.kind);
+	const parsed = await runShelfParseWorker(target.absolutePath, target.kind).catch((error: unknown) => {
+		// The person may have typed its password in the open file.
+		const opened = shelfUnreadableOf(error) === "locked" ? unlockedPdf(target.unlockedIn, createHash("sha256").update(fs.readFileSync(target.absolutePath)).digest("hex")) : null;
+		if (!opened) throw error;
+		return { ...opened, slides: null };
+	});
 	if (shelfPdfExtractionIsBlank(target.kind, parsed.text)) {
 		return toolResult(WORKSPACE_DOCUMENT_SCANNED_PDF_NOTE, { path: target.displayPath, kind: target.kind, scanned: true });
 	}
-	const window = linesRead(parsed.text, offset, limit);
+	const window = linesRead(parsed.text, offset, limit, maxBytes);
 	const notices: string[] = [];
 	if (target.kind === "pdf") {
 		notices.push(parsed.pages !== null ? `PDF, ${parsed.pages} page${parsed.pages === 1 ? "" : "s"}; extracted text with [page N] markers.` : "PDF; extracted text.");
@@ -1208,46 +1327,31 @@ async function executeWorkspaceDocumentRead(
 }
 
 async function executeWorkspaceRead(policy: PersistentRoomCapabilityPolicy, input: WorkspaceReadInput, box?: RoomBox, signal?: AbortSignal, answer?: AnswerFolders, reach: Reach = {}): Promise<TextToolResult> {
+	const unlockedIn = persistentRoomReadingCacheDirPath(policy.agentId);
 	return inTheBox(box, async (box) => {
 		const { fence, files } = callFence(policy, box, answer, reach);
 		const guarded = guard(fence, input.path, "read", files);
 		if (!guarded.stat.isFile()) {
 			throw new RoomFilesError("not_file", "Path is not a file.");
 		}
+		roomSawFile(policy.agentId, guarded.real);
 		if (fence.kind === "files") {
 			// What the parsers read is what the open read, and that open follows no link.
 			const { bytes } = await openNoFollow(guarded);
-			return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input, signal));
+			return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input, signal, unlockedIn));
 		}
 		const inBox = filesFor(guarded, files);
 		if (!inBox && guarded.root.beyond) {
 			const opened = await readOpened(guarded);
-			return withPrivateCopy(path.basename(guarded.real), opened, (copy) => readFile({ real: copy, shown: guarded.shown, size: opened.length }, input, signal));
+			return withPrivateCopy(path.basename(guarded.real), opened, (copy) => readFile({ real: copy, shown: guarded.shown, size: opened.length }, input, signal, unlockedIn));
 		}
-		if (!inBox) return readFile({ real: guarded.real, shown: guarded.shown, size: guarded.stat.size }, input, signal);
+		if (!inBox) return readFile({ real: guarded.real, shown: guarded.shown, size: guarded.stat.size }, input, signal, unlockedIn);
 		const bytes = await inBox.read(guarded, input.path, signal);
-		return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input, signal));
+		return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input, signal, unlockedIn));
 	});
 }
 
-/**
- * Runs the parsers on a copy of bytes already read, by the box or, beyond a
- * room's folders, by the server itself, in a folder of the server's own temp,
- * made fresh for this call and removed after; a boxed command can't reach it.
- * The copy keeps the file's name, so its kind reads the same.
- */
-async function withPrivateCopy<T>(name: string, bytes: Buffer, use: (copy: string) => Promise<T>): Promise<T> {
-	const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), "exxperts-file-copy-"));
-	try {
-		const copy = path.join(folder, name);
-		await fs.promises.writeFile(copy, bytes, { flag: "wx", mode: 0o600 });
-		return await use(copy);
-	} finally {
-		await fs.promises.rm(folder, { recursive: true, force: true });
-	}
-}
-
-async function readFile(guarded: ReadTarget, input: WorkspaceReadInput, signal: AbortSignal | undefined): Promise<TextToolResult> {
+async function readFile(guarded: ReadTarget, input: WorkspaceReadInput, signal: AbortSignal | undefined, unlockedIn: string): Promise<TextToolResult> {
 	if (extensionLowercase(guarded.real) === ".xlsx") {
 		return executeWorkspaceReadXlsx(guarded, input, signal);
 	}
@@ -1261,10 +1365,11 @@ async function readFile(guarded: ReadTarget, input: WorkspaceReadInput, signal: 
 	if (sniff?.kind === "unreadable" && (sniff.reason === "old_doc" || sniff.reason === "old_xls" || sniff.reason === "old_ppt")) throw new RoomFilesError("unsupported_format", SHELF_UNREADABLE_LINE[sniff.reason]);
 	if (sniff?.kind === "pdf" || sniff?.kind === "docx" || sniff?.kind === "pptx") {
 		try {
-			return await executeWorkspaceDocumentRead({ absolutePath: guarded.real, sizeBytes: guarded.size, kind: sniff.kind, displayPath: guarded.shown }, input.offset, input.limit);
+			return await executeWorkspaceDocumentRead({ absolutePath: guarded.real, sizeBytes: guarded.size, kind: sniff.kind, displayPath: guarded.shown, unlockedIn }, input.offset, input.limit, input.maxBytes);
 		} catch (error) {
 			// Worker failures (timeout, crash, hostile document) stay generic here:
 			// the bounded surface never relays parser internals.
+			if (shelfUnreadableOf(error) === "locked") throw new RoomFilesError("file_locked", (error as Error).message);
 			if (error instanceof PersistentRoomShelfError) {
 				throw new RoomFilesError("not_readable", "File cannot be read.");
 			}
@@ -1277,7 +1382,7 @@ async function readFile(guarded: ReadTarget, input: WorkspaceReadInput, signal: 
 	} catch {
 		throw new RoomFilesError("not_readable", "File cannot be read.");
 	}
-	const window = linesRead(raw, input.offset, input.limit);
+	const window = linesRead(raw, input.offset, input.limit, input.maxBytes);
 	const output = window.notices.length > 0 ? `${window.text}\n\n[${window.notices.join(" ")}]` : window.text;
 	return toolResult(output, { path: guarded.shown, truncated: window.notices.length > 0 });
 }
@@ -1400,14 +1505,16 @@ async function readOpened(target: { real: string; shown: string }): Promise<Buff
 	}
 }
 
+const bytesOf = (content: string | Buffer): Buffer => (typeof content === "string" ? Buffer.from(content, "utf-8") : content);
+
 /**
  * The server's own write behind the fence, as the box's program writes: a new
  * file by an open that refuses one already there; one already there replaced
  * in place, and only when the new bytes fit on its disk, so a full disk leaves
- * it as it was. Says whether a file was there.
+ * it as it was; a write that fails all the same puts `before` back. Says whether a file was there.
  */
-async function writeHere(target: { real: string; shown: string }, content: string, overwrite: boolean, freeSpace: (folder: string) => number = diskFreeBytes): Promise<boolean> {
-	const bytes = Buffer.from(content, "utf-8");
+async function writeHere(target: { real: string; shown: string }, content: string | Buffer, overwrite: boolean, freeSpace: (folder: string) => number = diskFreeBytes, before?: Buffer): Promise<boolean> {
+	const bytes = bytesOf(content);
 	try {
 		const created = await fs.promises.open(target.real, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_LINK_AT_END, 0o644);
 		try {
@@ -1422,30 +1529,114 @@ async function writeHere(target: { real: string; shown: string }, content: strin
 	const handle = await openedFile(target, fs.constants.O_WRONLY, new RoomFilesError("not_writable", `${target.shown} can't be written.`));
 	try {
 		if (freeSpace(path.dirname(target.real)) < bytes.length + SPACE_MARGIN_BYTES) throw new RoomFilesError("no_space", notEnoughSpace(target.shown));
-		await handle.truncate(0);
-		await handle.writeFile(bytes);
+		try {
+			await fillFile(handle, bytes);
+		} catch (error) {
+			if (before) await fillFile(handle, before).catch(() => {});
+			throw error;
+		}
 	} finally {
 		await handle.close();
 	}
 	return true;
 }
 
-async function executeWorkspaceWrite(policy: PersistentRoomCapabilityPolicy, input: WorkspaceWriteInput, box?: RoomBox, signal?: AbortSignal, answer?: AnswerFolders, reach: Reach = {}): Promise<TextToolResult> {
+/** The end is cut only once the new bytes stand there, so at no moment the file is empty. */
+async function fillFile(handle: fs.promises.FileHandle, bytes: Buffer): Promise<void> {
+	for (let at = 0; at < bytes.length;) at += (await handle.write(bytes, at, bytes.length - at, at)).bytesWritten;
+	await handle.truncate(bytes.length);
+}
+
+const savedWhen = (real: string): number => {
+	try {
+		return Math.round(fs.statSync(real).mtimeMs);
+	} catch {
+		return Date.now();
+	}
+};
+
+/** What a file holds before it is written over, for its earlier version; null when there is none, or it is too large to read. Never stands in the write's way. */
+async function bytesBefore(target: { real: string }, read: () => Promise<Buffer>): Promise<{ bytes: Buffer; at: number } | null> {
+	try {
+		const stat = fs.lstatSync(target.real);
+		return stat.isFile() && stat.size <= READ_LIMIT_BYTES ? { bytes: await read(), at: Math.round(stat.mtimeMs) } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Keeps a file that is too large to read, or couldn't be read just now, before a write replaces it. Without a way back it isn't written over. */
+async function wholeBefore(policy: PersistentRoomCapabilityPolicy, target: Pick<FencedPath, "real" | "root" | "shown">): Promise<Stood | null> {
+	const stat = fs.lstatSync(target.real, { throwIfNoEntry: false });
+	if (!stat?.isFile() || target.root.beyond || !keepsVersions(policy.agentId)) return null;
+	const kept = await keepWhole(policy.agentId, target.real);
+	if (!kept && stat.size <= READ_LIMIT_BYTES) throw new RoomFilesError("not_readable", `What ${target.shown} holds can't be read, so no copy of it could be kept and it was not written over: it couldn't be brought back. Try again, or write a new file under another name.`);
+	if (!kept) throw new RoomFilesError("file_too_large", `${target.shown} is too large to keep a copy of, so it was not written over: it couldn't be brought back. Write a new file under another name.`);
+	return kept;
+}
+
+/** The result of a change, with the version kept of it, so the page can show what changed and go back. `unkept`: a file was there that wasn't read, and was kept whole. */
+async function keepingVersion(policy: PersistentRoomCapabilityPolicy, target: Pick<FencedPath, "real" | "root" | "shown">, before: { bytes: Buffer; at: number } | null, content: string | Buffer, result: TextToolResult, unkept: Stood | false = false): Promise<TextToolResult> {
+	// Beyond the room's folders, where a room that asks nothing may write, the page shows no file and no version either.
+	if (target.root.beyond) return result;
+	const kept = unkept ? null : keepChange(policy.agentId, target.real, before, bytesOf(content));
+	const step = await noteChange(policy.agentId, target, { existed: unkept !== false || before !== null, before, kept, whole: unkept || null });
+	return kept || step ? { ...result, details: { ...result.details, ...(kept ? { change: kept } : {}), ...(step ? { fileStep: step } : {}) } } : result;
+}
+
+async function executeWorkspaceWrite(policy: PersistentRoomCapabilityPolicy, input: WorkspaceWriteInput, box?: RoomBox, signal?: AbortSignal, answer?: AnswerFolders, reach: Reach = {}, renames?: string | null): Promise<TextToolResult> {
 	stopIfAborted(signal);
 	if (typeof input.content !== "string") {
 		throw new RoomFilesError("invalid_content", "Content is required.");
 	}
 	const rawPath = String(input.path ?? "").trim();
 	if (/[\\/]$/.test(rawPath)) throw new RoomFilesError("not_file", `${rawPath} is not a file.`);
-	return inTheBox(box, (box) => writeFile(policy, input, rawPath, box, signal, answer, reach));
+	return inTheBox(box, (box) => writeFile(policy, input, rawPath, box, signal, answer, reach, renames));
 }
 
-async function writeFile(policy: PersistentRoomCapabilityPolicy, input: WorkspaceWriteInput & { content: string }, rawPath: string, box: RoomBox | undefined, signal: AbortSignal | undefined, answer: AnswerFolders | undefined, reach: Reach): Promise<TextToolResult> {
+/** The Excel files made here from a table alone, by what they were then: one nobody has touched since can be written again. */
+const madeFromTable = new Map<string, string>();
+const MADE_MAX = 200;
+const printOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+function noteMade(file: string, bytes: Buffer): void {
+	madeFromTable.delete(file);
+	madeFromTable.set(file, printOf(bytes));
+	if (madeFromTable.size > MADE_MAX) madeFromTable.delete(madeFromTable.keys().next().value!);
+}
+const onlyOurTable = (file: string, bytes: Buffer): boolean => madeFromTable.get(file) === printOf(bytes);
+
+/** The Excel file a table is, under such a name; null where the text is saved as it is. */
+async function asWorkbook(target: { real: string; shown: string; exists: boolean }, content: string, signal: AbortSignal | undefined): Promise<{ bytes: Buffer; note: string } | null> {
+	const table = /\.xlsx$/i.test(target.shown) ? tableIn(content) : undefined;
+	if (!table) return null;
+	// The one there may hold formulas, more sheets and a look of its own, which a bare table would end.
+	if (target.exists && !(madeFromTable.has(target.real) && onlyOurTable(target.real, await fs.promises.readFile(target.real).catch(() => Buffer.alloc(0))))) throw new RoomFilesError("file_exists", `${NOT_A_TEXT_FILE}${target.shown} is there already, and a table written over it would take its other sheets, formulas and look. Change it with a script in bash, or save this table under a new name and say so.`);
+	try {
+		return await workbookFrom(path.basename(target.shown), table, signal);
+	} catch (error) {
+		if (error instanceof SheetProblem) throw new RoomFilesError("invalid_content", `${NOT_A_TEXT_FILE}${error.message}`);
+		throw error;
+	}
+}
+
+async function writeFile(policy: PersistentRoomCapabilityPolicy, given: WorkspaceWriteInput & { content: string }, rawPath: string, box: RoomBox | undefined, signal: AbortSignal | undefined, answer: AnswerFolders | undefined, reach: Reach, renames?: string | null): Promise<TextToolResult> {
 	const { fence, files: boxFiles } = callFence(policy, box, answer, reach);
 	const target = fencePath(fence, rawPath, "write", { decksInBox: boxFiles !== null });
 	const files = filesFor(target, boxFiles);
 	if (target.root.room && target.shown === ".") throw new RoomFilesError("not_file", `${rawPath} is not a file.`);
-	if (fence.kind === "files") return writeInFiles(target, input, signal);
+	const words = given.content;
+	const made = await asWorkbook(target, words, signal);
+	if (!made) refuseNoTextName(target.real, target.shown, words);
+	const input = { ...given, content: made?.bytes ?? given.content };
+	const wrote = (shown: string, existed: boolean, roomFile?: string): TextToolResult => {
+		const result = written(shown, bytesOf(input.content).length, existed, roomFile);
+		if (made) noteMade(target.real, made.bytes);
+		return made ? { ...result, content: [...result.content, { type: "text", text: made.note }] } : result;
+	};
+	if (fence.kind === "files") return writeInFiles(target, input, signal, wrote);
+	// The old file is judged as a write to it is, since it goes.
+	const renamed = renames && !target.exists && !target.root.beyond ? await renamedInstead(policy, fencePath(fence, renames, "write"), target, words) : null;
+	if (renamed) return toolResult(renamed.text, renamed.details);
 	if (target.exists && input.overwrite !== true) {
 		throw new RoomFilesError("file_exists", `File already exists in selected workspace. Set overwrite=true to replace ${target.shown}.`);
 	}
@@ -1454,8 +1645,11 @@ async function writeFile(policy: PersistentRoomCapabilityPolicy, input: Workspac
 		stopIfAborted(signal);
 		if (files) {
 			// The program makes the folders and opens the file in the box, which refuses a closed name on the way, whenever it came.
+			const before = await bytesBefore(target, () => files.read(target, rawPath, signal));
+			if (before && !(made && onlyOurTable(target.real, before.bytes))) refuseUnseen(policy.agentId, target.real, target.shown, before.bytes);
+			const whole = before ? null : await wholeBefore(policy, target);
 			const { existed } = await files.write(target, rawPath, input.content, input.overwrite === true, signal);
-			return written(target.shown, Buffer.byteLength(input.content, "utf-8"), existed);
+			return keepingVersion(policy, target, existed ? before : null, input.content, wrote(target.shown, existed), existed && !before && (whole ?? { size: 0, saved: 0 }));
 		}
 		try {
 			await fs.promises.mkdir(path.dirname(target.real), { recursive: true });
@@ -1464,7 +1658,6 @@ async function writeFile(policy: PersistentRoomCapabilityPolicy, input: Workspac
 		}
 		// The folders just made are checked again: the fence decides on what is there now.
 		const checked = fencePath(fence, rawPath, "write");
-		const bytes = Buffer.byteLength(input.content, "utf-8");
 		try {
 			let existing: fs.Stats | null = null;
 			try {
@@ -1475,7 +1668,11 @@ async function writeFile(policy: PersistentRoomCapabilityPolicy, input: Workspac
 			if (existing && !existing.isFile()) throw new RoomFilesError("not_file", `${checked.shown} is not a file.`);
 			stopIfAborted(signal);
 			// Without overwrite the open itself refuses a file that is there, whenever it came.
-			return written(checked.shown, bytes, await writeHere(checked, input.content, input.overwrite === true, reach.freeSpace));
+			const before = existing ? await bytesBefore(checked, () => readOpened(checked)) : null;
+			if (before && !(made && onlyOurTable(checked.real, before.bytes))) refuseUnseen(policy.agentId, checked.real, checked.shown, before.bytes);
+			const whole = existing && !before ? await wholeBefore(policy, checked) : null;
+			const existed = await writeHere(checked, input.content, input.overwrite === true, reach.freeSpace, before?.bytes);
+			return keepingVersion(policy, checked, existed ? before : null, input.content, wrote(checked.shown, existed), existed && !before && (whole ?? { size: 0, saved: 0 }));
 		} catch (error) {
 			if (error instanceof RoomFilesError) throw error;
 			if ((error as NodeJS.ErrnoException).code === "EEXIST") {
@@ -1500,44 +1697,43 @@ async function executeWorkspaceEdit(policy: PersistentRoomCapabilityPolicy, inpu
 		const edits = input.edits.map((edit) => ({ oldText: String(edit?.oldText ?? ""), newText: String(edit?.newText ?? "") }));
 		// Read, change and write back as one step per file, so an edit at the same time works from this one's result.
 		if (fence.kind === "files") return editInFiles(guarded, edits, signal);
-		return withFileMutationQueue(guarded.real, () => editFile(guarded, input.path, edits, filesFor(guarded, files), signal, reach.freeSpace));
+		return withFileMutationQueue(guarded.real, () => editFile(policy, guarded, input.path, edits, filesFor(guarded, files), signal, reach.freeSpace));
 	});
 }
 
-async function editFile(guarded: PersistentRoomWorkspaceToolGuardResult, raw: string, edits: Array<{ oldText: string; newText: string }>, files: Files, signal: AbortSignal | undefined, freeSpace: Reach["freeSpace"]): Promise<TextToolResult> {
+async function editFile(policy: PersistentRoomCapabilityPolicy, guarded: PersistentRoomWorkspaceToolGuardResult, raw: string, edits: Array<{ oldText: string; newText: string }>, files: Files, signal: AbortSignal | undefined, freeSpace: Reach["freeSpace"]): Promise<TextToolResult> {
 	const buffer = files ? await files.read(guarded, raw, signal) : await readOpened(guarded);
+	const savedAt = savedWhen(guarded.real);
 	const nextContent = editedContent(buffer, edits, guarded.shown);
-	const bytes = Buffer.byteLength(nextContent, "utf-8");
+	const content = Buffer.from(nextContent, "utf-8");
 	stopIfAborted(signal);
 	if (files) {
-		await files.write(guarded, raw, nextContent, true, signal);
+		await files.write(guarded, raw, content, true, signal);
 	} else {
 		try {
-			await writeHere(guarded, nextContent, true, freeSpace);
+			await writeHere(guarded, nextContent, true, freeSpace, buffer);
 		} catch (error) {
 			if (error instanceof RoomFilesError) throw error;
 			throw new RoomFilesError("not_writable", `${guarded.shown} can't be written.`);
 		}
 	}
-	return editedResult(guarded.shown, edits.length, bytes);
+	return keepingVersion(policy, guarded, { bytes: buffer, at: savedAt }, content, editedResult(guarded.shown, edits.length, content.length));
 }
 
-/** A file's text with the edits made, its BOM and line endings kept. */
+/** A file's text with the edits made, what marks its beginning and each line's own end kept. */
 function editedContent(buffer: Buffer, edits: Array<{ oldText: string; newText: string }>, shown: string): string {
 	const content = buffer.toString("utf-8");
 	if (!Buffer.from(content, "utf-8").equals(buffer)) {
 		throw new RoomFilesError("not_utf8", "File is not valid UTF-8 text and cannot be edited with this tool.");
 	}
-	const { bom, text } = stripBom(content);
-	const lineEnding = detectLineEnding(text);
-	const normalized = normalizeToLF(text);
+	const { text, back } = editedText(content);
 	let newContent: string;
 	try {
-		newContent = applyEditsToNormalizedContent(normalized, edits, shown).newContent;
+		newContent = applyEditsToNormalizedContent(text, edits, shown).newContent;
 	} catch (error) {
 		throw new RoomFilesError("edit_failed", error instanceof Error ? error.message : String(error));
 	}
-	return bom + restoreLineEndings(newContent, lineEnding);
+	return back(newContent);
 }
 
 function editedResult(shown: string, editCount: number, bytes: number, roomFile?: string): TextToolResult {
@@ -1605,9 +1801,9 @@ async function filesHaveRoom(target: FencedPath, bytes: number): Promise<void> {
 
 const filesExists = (shown: string): string => `${shown} already exists in this room's files. To replace it, write it again with overwrite set to true.`;
 
-async function writeInFiles(target: FencedPath, input: WorkspaceWriteInput & { content: string }, signal: AbortSignal | undefined): Promise<TextToolResult> {
+async function writeInFiles(target: FencedPath, input: Omit<WorkspaceWriteInput, "content"> & { content: string | Buffer }, signal: AbortSignal | undefined, wrote: (shown: string, existed: boolean, roomFile: string) => TextToolResult): Promise<TextToolResult> {
 	if (target.exists && input.overwrite !== true) throw new RoomFilesError("file_exists", filesExists(target.shown));
-	const bytes = Buffer.byteLength(input.content, "utf-8");
+	const bytes = bytesOf(input.content).length;
 	// One change at a time in a room: the room-wide limits are checked and kept by the same change, never by two at once.
 	return withFileMutationQueue(target.root.path, async () => {
 		stopIfAborted(signal);
@@ -1621,7 +1817,7 @@ async function writeInFiles(target: FencedPath, input: WorkspaceWriteInput & { c
 			if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new RoomFilesError("file_exists", filesExists(target.shown));
 			throw new RoomFilesError("not_writable", `${target.shown} can't be written.`);
 		}
-		return written(target.shown, bytes, existed, target.shown);
+		return wrote(target.shown, existed, target.shown);
 	});
 }
 
@@ -1862,40 +2058,27 @@ function sayingWhatNext<T>(change: () => Promise<T>, next: () => ReadOnlyNext): 
 	});
 }
 
-const FENCE_LINE = "Paths may be relative to this room's folder, absolute, or start with ~; only this room's folder and the folders allowed for it open, links are not followed, and secret files and the app's own data stay closed.";
-const FILES_FENCE_LINE = "Paths are names in this room's files, its Files, such as notes-plan.md: no folders, absolute paths or ~. Links are not followed, and names that start with a dot stay closed. What you write or edit shows in the room's Files.";
+// Which folders open and what a refusal means stand in the room state and in each refusal, not in every tool.
+const FILES_FENCE_LINE = " A path is a name in this room's Files, such as notes-plan.md: no folders, absolute paths or ~.";
 
 /** What each tool tells the model, for a folder the person chose or for the room's own files on a shared server. */
 function toolWords(inFiles: boolean) {
-	const fence = inFiles ? FILES_FENCE_LINE : FENCE_LINE;
-	const walks = inFiles ? "" : " Results include files .gitignore would hide; folders named .git and node_modules are searched only when the path is inside one.";
+	const fence = inFiles ? FILES_FENCE_LINE : "";
 	return {
-		schemas: inFiles ? FILES_SCHEMAS : FOLDER_SCHEMAS,
+		schemas: (inFiles ? FILES_SCHEMAS : FOLDER_SCHEMAS) as typeof FOLDER_SCHEMAS,
 		// A shared server sends tool descriptions outside the messages, where no @ may stand.
-		ls: `List files and folders. ${fence} Closed entries are left out and counted. ${inFiles ? "Links end with an at sign and are not followed." : "Links are marked with @ and not followed."}`,
-		find: inFiles
-			? `Find files in this room's files by a glob pattern on their names. ${fence}`
-			: `Find files and folders by a glob pattern (folders end with /), matched against paths relative to the room's folder, or to the allowed folder searched. ${fence}${walks}`,
-		read: `Read a file. ${fence} Supports text files (output is truncated safely; use offset/limit to continue large files), images (jpg, png, gif, webp; sent as attachments), PDF, Word (.docx) and PowerPoint (.pptx) documents (extracted as text and paged with offset/limit; a .docx with its footnotes, comments and tracked changes marked where they stand; scanned PDFs without a text layer are called out honestly), and .xlsx spreadsheets previewed as a markdown table (default 30 rows and 12 columns of the first sheet; use sheet, offset, limit, and columns to control the previewed window).`,
-		grep: `Search file contents line by line; matching lines come back as 'path:line: text', and with context the lines around them as 'path-line- text'. ${fence} Use glob to search only some files and literal for a plain string. Output is bounded by match, line-length, file-size, and total-output limits; refine pattern or path for more focused results.${walks}`,
-		write: inFiles
-			? `Create or explicitly overwrite a file in this room's files; any file type. ${fence} A file can be up to ${SHELF_READ_MAX_FILE_BYTES / (1024 * 1024)} MB, and the room's files hold at most 2 GB and 10,000 files. Existing files are rejected unless overwrite=true. Ask before overwriting unless the user explicitly requested it. After success, tell the user the file's name and that it is in the room's Files; do not paste the full written content.`
-			: `Create or explicitly overwrite a file; any file type. ${fence} Only folders this room can change take a write, and files other programs run, such as git settings and editor folders, can be read but not changed. Parent folders are created as needed. Existing files are rejected unless overwrite=true. Ask before overwriting unless the user explicitly requested it. After success, tell the user the file's path and do not paste the full written content.`,
-		edit: `Edit an existing file by replacing exact text. Each edits[].oldText is matched against the original file, must be unique in it, and must not overlap another edit in the same call; if two changes touch the same block or nearby lines, merge them into one edit. ${fence}${inFiles ? "" : " Only folders this room can change take an edit."} Only UTF-8 text files can be edited.`,
+		ls: `List a folder.${inFiles ? " Links end with an at sign" : " Links are marked @"} and not followed.${fence}`,
+		find: `Find files${inFiles ? "" : " and folders"} by name.${inFiles ? "" : " .git and node_modules are searched only with a path inside them."}${fence}`,
+		read: `Read a file: text, pictures, PDF, Word, PowerPoint and Excel. A long one comes in parts.${fence}`,
+		grep: `${inFiles ? "Search inside text files; each match comes as path:line: text." : "Search inside files, by words for what they say (best places first) or by a pattern (the lines it meets); each comes as path:line: text."}${inFiles ? "" : " .git and node_modules are searched only with a path inside them."}${fence}`,
+		write: `Make a text file, with the folders it needs. Rows saved as .xlsx, their cells split by commas and the head first, become a real Excel file. One that is there is replaced only with overwrite. Afterwards say where it is and don't repeat what it holds.${fence}${inFiles ? ` A file can be up to ${SHELF_READ_MAX_FILE_BYTES / (1024 * 1024)} MB, and the room's files hold at most 2 GB and 10,000 files.` : ""}`,
+		edit: `Change a text file by replacing exact text. Each oldText stands once in the file as it is now; changes to the same or nearby lines go in one edit.${fence}`,
 	};
 }
 
-/**
- * Every room's six file tools, Full access and Bounded alike: each call stops
- * at the room's fence (room-files.ts) as it stands at that call. A room whose
- * folder moved still gets its tools, and each call says so.
- */
-export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabilityPolicy, options?: PersistentRoomWorkspaceToolsOptions): Array<ToolDefinition<any, any>> {
+/** How every file call of a room runs: with the folders it may open now, waiting for the boxed commands on them. */
+function fileCalls(policy: PersistentRoomCapabilityPolicy, options: PersistentRoomWorkspaceToolsOptions | undefined) {
 	const box = options?.box;
-	const selectedToolNames = new Set(persistentRoomWorkspaceToolNamesForPolicy(policy));
-	if (!isPersistentRoomWorkspaceToolBundleEnabled(policy) || policy.roots.length < 1) return [];
-	box?.serveFiles();
-	const words = toolWords(roomFilesAreTheFolder());
 	// A call waits for every boxed command on the folders its fence may open, and holds them to its end.
 	// A read of whether the room asks nothing that throws reads as no.
 	const free = (): boolean => {
@@ -1932,6 +2115,21 @@ export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabil
 			folders = [...new Set([...holding, ...ran.more])];
 		}
 	};
+	return { waited, readOnlyNext };
+}
+
+/**
+ * Every room's six file tools, Full access and Bounded alike: each call stops
+ * at the room's fence (room-files.ts) as it stands at that call. A room whose
+ * folder moved still gets its tools, and each call says so.
+ */
+export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabilityPolicy, options?: PersistentRoomWorkspaceToolsOptions): Array<ToolDefinition<any, any>> {
+	const box = options?.box;
+	const selectedToolNames = new Set(persistentRoomWorkspaceToolNamesForPolicy(policy));
+	if (!isPersistentRoomWorkspaceToolBundleEnabled(policy) || policy.roots.length < 1) return [];
+	box?.serveFiles();
+	const words = toolWords(roomFilesAreTheFolder());
+	const { waited, readOnlyNext } = fileCalls(policy, options);
 	const lsTool: ToolDefinition<typeof workspaceLsSchema, Record<string, unknown> | undefined> = {
 		name: "ls",
 		label: "ls",
@@ -1954,10 +2152,10 @@ export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabil
 		description: words.read,
 		promptSnippet: "Read files (text, images, pdf/docx/pptx extraction, .xlsx previews) in the folders this room can open",
 		parameters: words.schemas.read,
-		execute: async (_toolCallId, params, signal) => waited(signal, TOOL_STOPPED, async (answer, reach) => {
+		execute: async (_toolCallId, params, signal, _onUpdate, ctx) => waited(signal, TOOL_STOPPED, async (answer, reach) => {
 			// Looked at before the read: a change while it runs counts as one after it.
 			const version = versionAt(roomFence(policy, box, answer, reach), params.path);
-			return withVersion(await executeWorkspaceRead(policy, params, box, signal, answer, reach), version);
+			return withVersion(await executeWorkspaceRead(policy, { ...params, maxBytes: readBytesFor(ctx?.model) }, box, signal, answer, reach), version);
 		}),
 	};
 	const grepTool: ToolDefinition<typeof workspaceGrepSchema, Record<string, unknown> | undefined> = {
@@ -1976,7 +2174,7 @@ export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabil
 		parameters: words.schemas.write,
 		// A read beside it would start before the file is there, so a message with a write runs its calls in the model's order.
 		executionMode: "sequential",
-		execute: async (_toolCallId, params, signal) => sayingWhatNext(() => waited(signal, CHANGE_STOPPED, async (answer, reach) => withVersion(await executeWorkspaceWrite(policy, params, box, signal, answer, reach), versionAt(roomFence(policy, box, answer, reach), params.path))), readOnlyNext),
+		execute: async (_toolCallId, params, signal, _onUpdate, ctx) => sayingWhatNext(() => waited(signal, CHANGE_STOPPED, async (answer, reach) => withVersion(await executeWorkspaceWrite(policy, params, box, signal, answer, reach, renameMeant(ctx?.sessionManager?.getBranch?.() ?? [], String(params.path ?? ""))), versionAt(roomFence(policy, box, answer, reach), params.path))), readOnlyNext),
 	};
 	const editTool: ToolDefinition<typeof workspaceEditSchema, Record<string, unknown> | undefined> = {
 		name: "edit",
@@ -1989,4 +2187,11 @@ export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabil
 		execute: async (_toolCallId, params, signal) => sayingWhatNext(() => waited(signal, CHANGE_STOPPED, async (answer, reach) => withVersion(await executeWorkspaceEdit(policy, params, box, signal, answer, reach), versionAt(roomFence(policy, box, answer, reach), params.path))), readOnlyNext),
 	};
 	return [lsTool, findTool, grepTool, readTool, writeTool, editTool].filter((tool) => selectedToolNames.has(String(tool.name)));
+}
+
+/** search_file's look into the room's folder, by the room's own grep and so with its rights and waits; none where the room has no folder to search. */
+export function folderSearchOf(tools: ReadonlyArray<ToolDefinition<any, any>>): ((words: string, limit: number, signal: AbortSignal | undefined) => Promise<TextToolResult>) | undefined {
+	const grep = tools.find((tool) => tool.name === "grep");
+	if (!grep || roomFilesAreTheFolder()) return undefined;
+	return (words, limit, signal) => grep.execute("search-file", { words, limit }, signal, undefined, undefined as any) as Promise<TextToolResult>;
 }

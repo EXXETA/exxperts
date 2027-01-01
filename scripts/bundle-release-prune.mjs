@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { checkServerFiles, packageDirs } from "./bundle-server.mjs";
+import { LICENCE_FILE } from "./licences.mjs";
 
 const KIT_REASON =
 	"Microsoft's sandbox kit for the Windows box: only box-worker-windows.mjs loads it, and the server starts that only on Windows (windowsBoxChecks in apps/web-server/src/room-box/box-available.ts); its own koffi, inside its folder, goes with it";
@@ -48,10 +49,6 @@ export const PROTECTED_PACKAGES = [
 	"pi-mcp-adapter/",
 ];
 
-// We redistribute these packages, so their licence and notice files must
-// travel with every copy, whatever their case or extension.
-const LICENCE_FILE = /^(licen[cs]e|notice|copying)/i;
-
 const JS_FILE = /\.[cm]?js$/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
 
@@ -61,6 +58,8 @@ const RELATIVE_TS_SPECIFIER =
 	/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(["'])(\.{1,2}\/[^"'\n]+?\.[cm]?ts)\1/g;
 
 function pruneKind(name) {
+	// We redistribute these packages, so their licence and notice files must
+	// travel with every copy, whatever their case or extension.
 	if (LICENCE_FILE.test(name)) return null;
 	const lower = name.toLowerCase();
 	if (lower.endsWith(".map")) return "maps";

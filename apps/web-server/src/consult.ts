@@ -120,12 +120,12 @@ function consultInstructionsRefusalSentence(layerEstimatedTokens: number | undef
 	const global = parts?.globalEstimatedTokens ?? null;
 	const room = parts?.roomEstimatedTokens ?? null;
 	if (global == null) {
-		return ` The consulted room's instructions are ~${layerEstimatedTokens} of those tokens: shortening them in that room's Room settings → Instructions is the lighter way under when its memory fits.`;
+		return ` The consulted room's instructions are ~${layerEstimatedTokens} of those tokens: shortening them in that room's Room settings → General is the lighter way under when its memory fits.`;
 	}
 	if (room == null) {
-		return ` The global instructions are ~${layerEstimatedTokens} of those tokens: shortening them in Settings → Instructions, or switching them off for that room in its Room settings → Instructions, is the lighter way under when its memory fits.`;
+		return ` The global instructions are ~${layerEstimatedTokens} of those tokens: shortening them in Settings → General → Instructions for all rooms, or switching them off for that room in its Room settings → General, is the lighter way under when its memory fits.`;
 	}
-	return ` The consulted room's instructions and the global instructions are ~${layerEstimatedTokens} of those tokens together (~${room} that room's, ~${global} global): shortening either (that room's Room settings → Instructions, Settings → Instructions), or switching the global instructions off for that room, is the lighter way under when its memory fits.`;
+	return ` The consulted room's instructions and the global instructions are ~${layerEstimatedTokens} of those tokens together (~${room} that room's, ~${global} global): shortening either (that room's Room settings → General, Settings → General → Instructions for all rooms), or switching the global instructions off for that room, is the lighter way under when its memory fits.`;
 }
 
 export class ConsultPromptOverflowError extends Error {
@@ -136,7 +136,7 @@ export class ConsultPromptOverflowError extends Error {
 		super(
 			`the consult prompt for ${input.targetAgentId} is too large for the locked consult model ${input.model.provider}/${input.model.model}: ` +
 				`~${input.promptEstimatedTokens} estimated tokens exceeds the ~${input.promptTokenBudget}-token prompt budget. ` +
-				`The consulted room's memory is the prompt material and cannot be elided honestly: ${isSharedServer() ? "run Review on that room to shrink its memory, or choose a Memory model that can read more at once for that room in Room settings, Model" : "open that room and choose a model that can read more at once"}, then consult again. Nothing was consulted and no memory has been written.` +
+				`The consulted room's memory is the prompt material and cannot be elided honestly: ${isSharedServer() ? "run Review on that room to shrink its memory, or choose a Memory model that can read more at once for that room in Room settings, General" : "open that room and choose a model that can read more at once"}, then consult again. Nothing was consulted and no memory has been written.` +
 				consultInstructionsRefusalSentence(input.instructionsEstimatedTokens, input.instructionsParts),
 		);
 		this.promptEstimatedTokens = input.promptEstimatedTokens;
@@ -162,7 +162,7 @@ Current date: ${localDateStamp(input.now)}.
 You are ${input.targetDisplayName}, answering a one-shot consult addressed to you ${asker}.
 
 - You are not in a live session. No conversation with your own user is happening, and none is started by this consult.
-${input.chat ? `- Answer from your constitution${input.instructions ? ", instructions" : ""} and memory above, and from the chat below that the question was asked in. If they don't cover the question, say so plainly instead of guessing.` : `- Answer strictly from your constitution${input.instructions ? ", instructions" : ""} and memory above. If your memory does not cover the question, say so plainly instead of guessing.`}
+${input.chat ? `- Answer from your role${input.instructions ? ", instructions" : ""} and notes above, and from the chat below that the question was asked in. If they don't cover the question, say so plainly instead of guessing.` : `- Answer strictly from your role${input.instructions ? ", instructions" : ""} and notes above. If your notes do not cover the question, say so plainly instead of guessing.`}
 - You have no tools and no workspace access.
 - Nothing you say is written to your memory. This consult leaves no trace in your room.
 - Do not claim actions, start tasks, make commitments on your user's behalf, or bring up your own open items unless the question asks about them.

@@ -1,5 +1,5 @@
 // Trims the desktop app's staged server payload (build/server/app) to what
-// the bundled web server, the desktop shell and its Health Check run. The
+// the bundled web server, the desktop shell and its install check run. The
 // release archive also carries the CLI: its launchers, the runtime it runs by
 // path, the TypeScript sources and every package those load. The desktop app
 // never runs the CLI and starts the bundled server directly, so all of that
@@ -16,27 +16,31 @@ import { checkServerFiles, shippedPackageDirs } from "../../../scripts/bundle-se
 // Paths under app/ the desktop payload keeps, each with the reason; the rest
 // of app/ is removed. node_modules is trimmed to the packages the bundled
 // server loads as files and their dependencies (shippedPackageDirs in
-// scripts/bundle-server.mjs). A file the server, the shell or the Health
-// Check starts reading from the install root has to be listed here.
+// scripts/bundle-server.mjs). A file the server, the shell or the install
+// check starts reading from the install root has to be listed here.
 export const DESKTOP_KEEP = [
-	{ path: "package.json", reason: "the server and the Health Check read the product version from it" },
+	{ path: "package.json", reason: "the server and the install check read the product version from it" },
 	{ path: "CHANGELOG.md", reason: "What's new reads the release notes from it" },
+	{ path: "docs", reason: "a room asked how exxperts works looks it up in the guide (apps/web-server/src/exxperts-guide.ts)" },
 	{ path: "LICENSE", reason: "the app's own licence travels with every copy" },
 	{ path: "NOTICE", reason: "the notice that goes with LICENSE travels with every copy" },
 	{ path: "runtime/LICENSE", reason: "the runtime is derived from Pi under the MIT licence, whose notice travels with every copy" },
 	{ path: "runtime/NOTICE.md", reason: "the runtime's notice, which NOTICE points to, travels with every copy" },
 	{ path: "apps/web-server/dist", reason: "the bundled server, its licences file and the files it reads beside itself" },
 	{ path: "apps/web-ui/dist", reason: "the web interface the server serves" },
+	{ path: "apps/web-ui/dist/licenses.txt", reason: "the licences of what is built into the web interface, which NOTICE points to, travel with every copy" },
 	{ path: "runtime/packages/coding-agent/package.json", reason: "the runtime reads its name, version and config folder from it" },
 	{ path: "runtime/packages/coding-agent/dist/modes/interactive/theme", reason: "the runtime's built-in themes" },
 	{ path: "runtime/packages/coding-agent/dist/modes/interactive/assets", reason: "the runtime's interactive assets" },
 	{ path: "runtime/packages/coding-agent/dist/core/export-html", reason: "the template for exporting a session as HTML" },
 	{ path: "bin/lib/server-entry.cjs", reason: "the desktop app asks it which entry starts the server" },
-	{ path: "bin/lib/state-profiles.cjs", reason: "the desktop app, the server and the Health Check load it by path for data profiles" },
+	{ path: "bin/lib/code-cache.cjs", reason: "server-entry.cjs has the server load it, to keep its compiled code between starts" },
+	{ path: "bin/lib/state-profiles.cjs", reason: "the desktop app, the server and the install check load it by path for data profiles" },
+	{ path: "bin/lib/sign-in-link.cjs", reason: "the desktop app and the server load it by path for sign-in links and the proof that the server is ours" },
 	{ path: "bin/lib/room-lock.cjs", reason: "the server loads it by path to share room locks" },
 	{ path: "bin/lib/product-state-paths.cjs", reason: "room-lock.cjs requires it" },
-	{ path: "scripts/doctor.mjs", reason: "the Health Check menu runs it" },
-	{ path: "scripts/searxng.mjs", reason: "the server's web search setup and the Health Check run it" },
+	{ path: "scripts/check-install.mjs", reason: "the window after a stop runs it to say what is wrong" },
+	{ path: "scripts/searxng.mjs", reason: "the server's web search setup and the install check run it" },
 	{ path: "node_modules", reason: "trimmed separately to the packages the bundled server loads as files" },
 ];
 
@@ -48,7 +52,7 @@ export const DESKTOP_DROP = [
 ];
 
 // The targets the desktop app is built for.
-export const DESKTOP_TARGETS = ["darwin-arm64", "win-x64"];
+export const DESKTOP_TARGETS = ["darwin-arm64", "win-x64", "linux-x64"];
 
 // Packages the bundled server ships that one target's payload leaves out,
 // each with the reason; what only they need goes with them, and a package a
@@ -66,13 +70,21 @@ export const DESKTOP_TARGET_DROP = [
 	{ target: "win-x64", name: "node-addon-api", reason: "only node-pty needs it, to build from source" },
 ];
 
-// Files left out of a kept package, each with the reason: every file but the
-// `keep` paths, relative to the folder.
+// Files left out of a kept package, for one target where the entry names it, each with the reason: every file but the
+// `keep` paths, relative to the folder, and the folder itself where it keeps none.
 // Nothing loads them, and each one would count against the ceiling below. A
 // kept path that is missing fails the trim. The release archive has already
 // left out every package's maps, declarations and Markdown but its licence
 // (scripts/bundle-release-prune.mjs), the sandbox kit's included.
 export const DESKTOP_DROP_FILES = [
+	{ folder: "node_modules/pdfjs-dist", keep: ["package.json", "LICENSE", "legacy/build/pdf.mjs", "legacy/build/pdf.worker.mjs", "cmaps", "standard_fonts", "wasm", "iccs"], reason: "the shelf worker imports legacy/build/pdf.mjs, which loads the worker beside it and reads the character maps, fonts, picture decoders and colour profile, as the web interface does (static-files.ts); that carries its own copy of the code" },
+	{ folder: "node_modules/xlsx", keep: ["package.json", "LICENSE", "xlsx.mjs", "xlsx.js", "dist/cpexcel.js"], reason: "the shelf worker imports the package by name, which is one of the first two, and xlsx.js loads cpexcel.js; the rest are builds for a page and for other programs" },
+	{ folder: "node_modules/@betteroffice/xlsx/dist/generated", keep: ["xlsx_wasm_lean_bg.wasm", "preflight"], reason: "sheet-calculator.mjs starts the engine without pictures, which is the lean build; the full one is for a page, and the web interface carries its own" },
+	{ folder: "node_modules/playwright", keep: ["package.json", "LICENSE", "NOTICE", "ThirdPartyNotices.txt", "index.js", "index.mjs"], reason: "the browser is playwright-core, which these hand on; the rest is a test runner" },
+	{ folder: "node_modules/playwright-core/lib/vite", keep: [], reason: "pages of playwright's own tools: its trace viewer, recorder, dashboard and test report" },
+	{ folder: "node_modules/recheck/lib", keep: ["main.js", "synckit-worker.js"], reason: "the package's entry loads these two; browser.js is the same checker for a web page" },
+	{ target: "darwin-arm64", folder: "node_modules/@anthropic-ai/sandbox-runtime/vendor", keep: ["java-proxy-agent"], reason: "the Mac's box needs neither the Linux helper nor Windows' programs, which are the rest" },
+	{ target: "linux-x64", folder: "node_modules/@anthropic-ai/sandbox-runtime/vendor", keep: ["seccomp/x64"], reason: "the Linux box starts every command through this helper (seccompHelper in apps/web-server/src/room-box/linux/linux-check.ts), and without it rooms lose their protection; the rest is the Mac's and Windows'" },
 	{ folder: "node_modules/zod", keep: ["package.json", "LICENSE", "v3"], reason: "the room box's library, the only package that loads zod as files, imports zod/v3 alone, which loads nothing outside its folder" },
 	{
 		folder: "node_modules/@microsoft/mxc-sdk/bin",
@@ -94,9 +106,10 @@ export const DESKTOP_DROP_FILES = [
 // (DESKTOP_TARGET_DROP); both are the counts this trim printed in the release
 // workflow's builds. Of them 272 are the web interface, a third of those the
 // Office preview's fonts, engine and worker files, which the page loads on
-// demand. The ceiling sits about 4 percent above darwin-arm64 and 6 percent
-// above win-x64.
-export const DESKTOP_MAX_FILES = 2_600;
+// demand. On 23 Dec 2026 win-x64 held 2,661: the everyday apps, voice and the
+// sheet calculator with its fonts came in since. The ceiling sits about
+// 7 percent above that, and 5 above darwin-arm64 at the same distance as before.
+export const DESKTOP_MAX_FILES = 2_850;
 
 export function countFiles(dir) {
 	let count = 0;
@@ -135,10 +148,13 @@ function pruneNodeModules(nodeModulesDir, keep) {
 	}
 }
 
+/** The entries above that hold for the target. */
+export const dropFilesFor = (target) => DESKTOP_DROP_FILES.filter((entry) => !entry.target || entry.target === target);
+
 // The kept paths of an entry whose folder the payload keeps that are missing,
 // checked before the entry trims the folder.
-function missingKeptFiles(appDir) {
-	return DESKTOP_DROP_FILES.filter(({ folder }) => fs.existsSync(path.join(appDir, ...folder.split("/")))).flatMap(({ folder, keep, reason }) =>
+function missingKeptFiles(appDir, target) {
+	return dropFilesFor(target).filter(({ folder }) => fs.existsSync(path.join(appDir, ...folder.split("/")))).flatMap(({ folder, keep, reason }) =>
 		keep.filter((rel) => !fs.existsSync(path.join(appDir, ...folder.split("/"), ...rel.split("/")))).map((rel) => `${folder}/${rel} is missing (${reason})`),
 	);
 }
@@ -185,10 +201,11 @@ export function pruneDesktopPayload(appDir, { target, log = console.log, maxFile
 	for (const entry of targetDrops(appDir, target, exclude, dirs)) log(`[package] left out of the ${target} payload: ${entry.name} (${entry.reason})`);
 	pruneOutsideKeepList(appDir, "", DESKTOP_KEEP.map((entry) => entry.path));
 	if (fs.existsSync(nodeModulesDir)) pruneNodeModules(nodeModulesDir, dirs);
-	const missingKept = missingKeptFiles(appDir);
-	for (const { folder, keep } of DESKTOP_DROP_FILES) {
+	const missingKept = missingKeptFiles(appDir, target);
+	for (const { folder, keep } of dropFilesFor(target)) {
 		const full = path.join(appDir, ...folder.split("/"));
-		if (fs.existsSync(full)) pruneOutsideKeepList(full, "", keep);
+		if (fs.existsSync(full) && keep.length === 0) fs.rmSync(full, { recursive: true });
+		else if (fs.existsSync(full)) pruneOutsideKeepList(full, "", keep);
 	}
 
 	const problems = DESKTOP_KEEP.filter((entry) => !fs.existsSync(path.join(appDir, ...entry.path.split("/")))).map(

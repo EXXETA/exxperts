@@ -11,7 +11,8 @@
  *               (ls/find/grep/read/write/edit, fenced to the workspace);
  *               Full access rooms use native Pi filesystem tools
  *               (read/ls/find/grep/write/edit). Bash is available only when
- *               explicitly enabled for a manual Full access room session.
+ *               explicitly enabled for a manual Full access room session, or for a long
+ *               job, whose commands run in a box of their own.
  *
  * Enforcement is a soft gate: if a blocked tool is used, we block with a
  * clear reason. Hard enforcement (binary refuses to even register the
@@ -57,9 +58,9 @@ function parsePersistentRoomBashEnabled(value: string | undefined): boolean {
 	return String(value || "").trim() === "1";
 }
 
-function parsePersistentRoomExecutionContext(value: string | undefined): "manual" | "background" | null {
+function parsePersistentRoomExecutionContext(value: string | undefined): "manual" | "background" | "job" | null {
 	const context = String(value || "").trim();
-	if (context === "manual" || context === "background") return context;
+	if (context === "manual" || context === "background" || context === "job") return context;
 	return null;
 }
 
@@ -76,6 +77,7 @@ function allowTool(t: string): boolean {
 		t === "mcp" ||
 		t === "web_search" ||
 		t === "fetch_url" ||
+		t === "browser" ||
 		// read_skill is registered only for rooms with enabled skills, is read-only,
 		// and verifies the user-reviewed hash pin itself — safe at the policy baseline.
 		t === "read_skill" ||
@@ -83,13 +85,28 @@ function allowTool(t: string): boolean {
 		// own files/ folder by the tools themselves, default-on for every room.
 		t === "read_file" ||
 		t === "search_file" ||
-		// A room's asks change nothing by themselves: each shows a card, and only the person's answer at the computer gives a folder or turns on commands.
+		// A room's asks change nothing by themselves: each shows a card, and only the person's answer at the computer gives a folder, turns on commands or gives the room a Linux computer of its own.
 		t === "ask_for_folder" ||
 		t === "ask_for_commands" ||
-		// delegate_task never acts by itself: it validates against the static
-		// template registry and requires per-delegation interactive user approval,
-		// which doubles as the specialist's only write grant.
-		t === "delegate_task"
+		t === "ask_for_computer" ||
+		// A long job beside the chat: starting one shows its card, and the job itself works under this same gate.
+		t === "start_job" ||
+		t === "check_jobs" ||
+		t === "suggest_task" ||
+		// An empty room of the person's own: made at once only on their plain wish, else by their press on its card.
+		t === "suggest_room" ||
+		t === "make_image" ||
+		t === "change_task" ||
+		t === "job_progress" ||
+		// Only a long job has it, in a room that may write files, which it looks at again before it makes one.
+		t === "make_spreadsheet" ||
+		t === "ask_person" ||
+		t === "ask_to_open" ||
+		// Only the run of a task a file started has these: that file, and a copy of it where the room may write (folder-waits/new-files-tool.ts).
+		t === "new_files" ||
+		t === "keep_new_file" ||
+		// Reads the guide that ships with the app, and nothing else.
+		t === "exxperts_guide"
 	);
 }
 
@@ -99,11 +116,14 @@ export default function (pi: ExtensionAPI) {
 	const persistentRoomWorkspaceToolsAllowed = persistentRoomSessionMarked
 		? parsePersistentRoomAllowedWorkspaceTools(process.env.EXXETA_PERSISTENT_ROOM_WORKSPACE_TOOLS, persistentRoomWorkspaceAccessMode)
 		: new Set<string>();
-	const persistentRoomBashAllowed = persistentRoomSessionMarked
+	const context = parsePersistentRoomExecutionContext(process.env.EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT);
+	const persistentRoomBashOn = persistentRoomSessionMarked
 		&& persistentRoomWorkspaceAccessMode === "localFiles"
-		&& parsePersistentRoomBashEnabled(process.env.EXXETA_PERSISTENT_ROOM_BASH_ENABLED)
-		&& parsePersistentRoomExecutionContext(process.env.EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT) === "manual";
-	const isPersistentRoomWorkspaceToolAllowed = (toolName: string): boolean => persistentRoomWorkspaceToolsAllowed.has(toolName) || ((toolName === "bash" || toolName === "run_outside_box") && persistentRoomBashAllowed);
+		&& parsePersistentRoomBashEnabled(process.env.EXXETA_PERSISTENT_ROOM_BASH_ENABLED);
+	// Only a person at the computer says yes to a command outside the room's box, so a job never has that one. What a job
+	// made is given to the person by a tool of its own.
+	const commandTools = !persistentRoomBashOn ? [] : context === "manual" ? ["bash", "run_outside_box"] : context === "job" ? ["bash", "hand_over_file"] : [];
+	const isPersistentRoomWorkspaceToolAllowed = (toolName: string): boolean => persistentRoomWorkspaceToolsAllowed.has(toolName) || commandTools.includes(toolName);
 
 	pi.on("tool_call", async (event) => {
 		if (allowTool(event.toolName)) return;

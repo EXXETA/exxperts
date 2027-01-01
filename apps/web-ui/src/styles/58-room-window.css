@@ -1,0 +1,42 @@
+/* A ROOM IN A WINDOW OF ITS OWN (desktop/room-window.tsx): its chat under one bar, which moves the window. The system's
+   own window buttons stand on that bar, and the window says where they end: on a Mac at the left, on
+   Windows at the right. The room's name stands in the middle, as in the app's window. */
+html.room-window {
+	--own-left: env(titlebar-area-x, 0px);
+	--own-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+html.small-window.room-window.desktop-app .app .topbar.topbar {
+	min-height: 48px;
+	padding-left: calc(var(--own-left) + 12px);
+	padding-right: calc(var(--own-right) + 8px);
+}
+/* In the middle of the whole bar, not of its middle column, which is empty without it. */
+html.small-window.room-window-mac.desktop-app .app .topbar.topbar .left.left { position: absolute; left: 50%; grid-column: auto; flex: none; top: 24px; max-width: calc(100% - 2 * 92px); translate: -50% -50%; }
+html.room-window-mac .topbar :is(.title-stack, .room-name-holder) { flex: 0 1 auto; }
+html.room-window .topbar-actions { margin-left: auto; }
+html.room-window .topbar-actions .rs-btn[aria-pressed="true"] { --btn-bg: color-mix(in srgb, var(--fg) 14%, transparent); --btn-fg: var(--fg); }
+/* A file has the window's own buttons on its line too: at the right beside the chat, at both ends where it covers it. */
+html.small-window.room-window.desktop-app .workbench.with-file-pane .artifact-viewer-head { padding-right: calc(var(--own-right) + 8px); }
+html.small-window.room-window.desktop-app .workbench.with-file-pane.artifact-pane-maximized .artifact-viewer-head { padding-left: calc(var(--own-left) + 14px); }
+@media (max-width: 760px) { html.small-window.room-window.desktop-app .workbench.with-file-pane .artifact-viewer-head { padding-left: calc(var(--own-left) + 14px); } }
+/* On Windows the name stands in the middle of the bar as long as there is room for it, as in the app's own row there (57-desktop-windows.css). */
+html.small-window.room-window-win.desktop-app .app .topbar.topbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr); padding-right: 0; }
+html.room-window-win .app .topbar > .left.left { grid-column: 2; box-sizing: border-box; height: 36px; padding: 0 12px 0 8px; border-radius: 999px; background: var(--calm-raised); box-shadow: 0 0 0 1px var(--calm-edge), 0 2px 6px rgba(0, 0, 0, .08); }
+/* Narrow too, its buttons are round as in the wide one. */
+html.room-window-win .app .topbar > .topbar-actions .rs-btn-icon.rs-btn-icon:not([aria-pressed="true"]) { --btn-bg: var(--calm-raised); }
+html.room-window-win .app .topbar > .topbar-actions .rs-btn-icon.rs-btn-icon { --btn-radius: 50%; }
+html.room-window-win .app .topbar > .topbar-actions { grid-column: 3; justify-self: end; gap: 4px; margin-right: calc(var(--own-right) + 12px); }
+@media (min-width: 761px) {
+	/* On a Mac all of it stands on the line of the window's buttons, the panel's head too. */
+	html.room-window-mac { --mac-row-height: 48px; }
+	html.small-window.room-window-mac.desktop-app .app .topbar.topbar { height: 60px; padding: 0 12px 12px calc(var(--own-left) + 12px); }
+	/* The name ends before the panel's button too, while that stands on the bar and not in the open panel. */
+	html.small-window.room-window-mac.desktop-app .app .topbar.topbar:has(.side-button) .left.left { max-width: calc(100% - 2 * 140px); }
+	html.small-window.room-window-win.desktop-app .app .topbar.topbar { height: 60px; padding-bottom: 12px; }
+	/* Beside an open panel the bar ends before that. */
+	html.room-window-win .app .with-right-pane > .main > .topbar > .topbar-actions { margin-right: 12px; }
+	/* The head of what is open at the right ends before the window's buttons, on their line. */
+	html.room-window-win .attachments-panel .att-head { height: 48px; min-height: 48px; padding-right: calc(var(--own-right) + 16px); -webkit-app-region: drag; & :is(a, button, input, [role="menu"]) { -webkit-app-region: no-drag; } }
+	/* With the room's places in it, it stands whole under them, as in the app's window: beside them Memory and Browser were cut to a letter. */
+	html.room-window-win .attachments-panel .att-head:has(> .panel-tabs) { height: 90px; padding: 48px 14px 4px var(--panel-edge); position: relative; & .side-button { position: absolute; top: 6px; right: calc(var(--own-right) + 12px); } }
+}

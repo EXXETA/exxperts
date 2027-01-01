@@ -1,12 +1,16 @@
-import { AuthStorage } from "@exxeta/exxperts-runtime";
-import { apiKeyRefusal, authFileNotSavedLine, saveProviderApiKey, ProviderAuthError } from "./provider-auth.js";
+import { AuthStorage, getModelsPath } from "@exxeta/exxperts-runtime";
+import { apiKeyRefusal, authFileNotSavedLine, changeCredentials, saveProviderApiKey, ProviderAuthError } from "./provider-auth.js";
 import { OPENAI_COMPATIBLE_AI_PROFILE_ID, OPENAI_COMPATIBLE_PROVIDER_ID } from "./persistent-agent-ai-profiles.js";
 import { type GatewayRoomModel, effectiveGatewayModel, type OpenAiCompatibleGateway, parseGatewayContextWindow, parseGatewayDetectedSnapshot, GATEWAY_DEFAULT_CONTEXT_WINDOW, writeOpenAiCompatibleGateway, findOpenAiCompatibleGateway, type GatewayModelDetected, readOpenAiCompatibleGateways, mintGatewayProviderId, GatewayStoreUnreadableError, deleteOpenAiCompatibleGateway, startGatewayProviderId, START_GATEWAY_REFUSAL, savedModelsRunIn, withModelsRunIn, MODELS_RUN_IN_REFUSAL } from "./openai-compatible-gateways.js";
-import { readGatewayProviderBaseUrl, writeGatewayProviderEntry, removeGatewayProviderEntry, readCatalogProviderIds, ModelCatalogUnreadableError } from "./openai-compatible-gateway-catalog.js";
+import { readGatewayProviderBaseUrl, writeGatewayProviderEntry, removeGatewayProviderEntry, readCatalogProviderIds, requireReadableModelsJson, ModelCatalogUnreadableError } from "./openai-compatible-gateway-catalog.js";
+import { askAboutGatewayKey, GATEWAY_KEY_REFUSED_CODE } from "./gateway-key-check.js";
 import { forgetGatewayModelFind } from "./gateway-model-find.js";
-import { normalizeGatewayBaseUrl, discoverGatewayModels, isNonChatGatewayMode, GatewayDiscoveryError } from "./openai-compatible-gateway-detect.js";
+import { normalizeGatewayBaseUrl, sameGatewayAddress, discoverGatewayModels, isNonChatGatewayMode, GatewayDiscoveryError } from "./openai-compatible-gateway-detect.js";
 import { readSavedPersistentAgentAiProfileId, clearSavedPersistentAgentAiProfileState } from "./persistent-agent-ai-profile-state.js";
-import { forgetKeyRefusal } from "./model-call-causes.js";
+import { forgetNotesByOf } from "./memory-learn-small-model.js";
+import { forgetRemovedAi, settleAiDefaultsOn } from "./room-models.js";
+import { addressRefusal as typedAddressRefusal, completeAddress } from "./typed-address.js";
+import { forgetKeyRefusal, noteReached, signInsClosedWords } from "./model-call-causes.js";
 import { providerDisplayNameCache } from "./ai-models.js";
 import { buildPersistentAgentAiProfileSelectionStatus } from "./ai-profile-models.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
@@ -51,6 +55,7 @@ function gatewayModelPayload(model: GatewayRoomModel) {
 			effortCeiling: model.detected?.effortCeiling ?? null,
 			adaptiveThinking: model.detected?.adaptiveThinking ?? null,
 			promptCaching: model.detected?.promptCaching ?? null,
+			claude: model.detected?.claude ?? null,
 			cost: model.detected?.cost ?? null,
 		},
 	};
@@ -158,8 +163,10 @@ function forgetGatewayProviderLabel(providerId: string): void {
  * back: half a gateway, registered but keyless and invisible in the store, is
  * worse than no gateway, and it would leave the client retrying into a second
  * gateway with the same name. For a gateway that already exists the model
- * changes are kept and the key failure is reported on its own, because the
- * gateway had a working key before this save and still does.
+ * changes are kept and the key failure is reported on its own: on the same
+ * server the gateway still has the key it had before this save. One that moves
+ * to another server has none by now, because the save handler removed the old
+ * key before this function ran.
  */
 function saveGatewayEverywhere(gateway: OpenAiCompatibleGateway, key: string, isNew: boolean): void {
 	writeGatewayProviderEntry(gateway);
@@ -182,6 +189,9 @@ function saveGatewayEverywhere(gateway: OpenAiCompatibleGateway, key: string, is
 	forgetGatewayProviderLabel(gateway.providerId);
 	forgetGatewayModelFind(gateway.providerId);
 }
+
+/** The answer when a move to another server fails after the old key went: whichever address is saved by then, there is no key for it. */
+const GATEWAY_LEFT_WITHOUT_KEY = "This gateway's key wasn't saved, so rooms can't use it now. Enter its address and key again.";
 
 /** The code a refusal carries when a new address needs its own key: the edit form says it at the key field. */
 const GATEWAY_KEY_FOR_NEW_ADDRESS = "gateway_key_for_new_address";
@@ -206,7 +216,16 @@ function sameGatewayOrigin(a: string, b: string): boolean {
 /** Whether a key is on file for the provider id. A store that could not be read may hold one, so unknown counts as yes. */
 function keyMayBeOnFile(providerId: string): boolean {
 	const auth = AuthStorage.create();
-	return auth.has(providerId) || auth.drainErrors().length > 0;
+	return auth.has(providerId) || auth.isClosed(providerId) || auth.drainErrors().length > 0;
+}
+
+/** The saved gateway at this address that holds this very key. */
+function connectedWith(baseUrl: string, key: string): OpenAiCompatibleGateway | undefined {
+	const store = AuthStorage.create();
+	return readOpenAiCompatibleGateways().gateways.find((gateway) => {
+		const held = store.get(gateway.providerId);
+		return held?.type === "api_key" && held.key === key && sameGatewayAddress(gateway.baseUrl || readGatewayProviderBaseUrl(gateway.providerId), baseUrl);
+	});
 }
 
 async function gatewayDiscoverHandler(req: any, reply: any, gatewayIdFromRoute = "") {
@@ -214,8 +233,9 @@ async function gatewayDiscoverHandler(req: any, reply: any, gatewayIdFromRoute =
 	const gatewayId = (gatewayIdFromRoute || String((req.params as any)?.gatewayId ?? body.gatewayId ?? "")).trim();
 	const gateway = gatewayId ? findOpenAiCompatibleGateway(gatewayId) : undefined;
 	const storedBaseUrl = gateway ? normalizeGatewayBaseUrl(gateway.baseUrl || readGatewayProviderBaseUrl(gateway.providerId)) : "";
-	const baseUrl = normalizeGatewayBaseUrl(String(body.baseUrl ?? "").trim() || storedBaseUrl);
-	if (!/^https?:\/\//.test(baseUrl)) return reply.code(400).send({ error: "baseUrl must start with http:// or https://" });
+	const baseUrl = normalizeGatewayBaseUrl(completeAddress(String(body.baseUrl ?? "")) || storedBaseUrl);
+	const typedRefusal = typedAddressRefusal(baseUrl);
+	if (typedRefusal) return reply.code(400).send({ error: typedRefusal });
 	const addressRefusal = serverHooks().gatewayAddressRefusal?.(baseUrl);
 	if (addressRefusal) return reply.code(400).send({ error: addressRefusal });
 	let key = typeof body.key === "string" ? body.key.trim() : "";
@@ -229,11 +249,21 @@ async function gatewayDiscoverHandler(req: any, reply: any, gatewayIdFromRoute =
 		if (!sameGatewayOrigin(baseUrl, storedBaseUrl)) {
 			return reply.code(400).send({ error: "Enter the gateway API key to load models from a new address.", code: GATEWAY_KEY_FOR_NEW_ADDRESS });
 		}
-		key = (await AuthStorage.create().getApiKey(gateway.providerId)) ?? "";
+		try {
+			key = (await AuthStorage.create().getApiKey(gateway.providerId)) ?? "";
+		} catch (e) {
+			const closed = signInsClosedWords(e);
+			if (!closed) throw e;
+			return reply.code(409).send({ error: closed });
+		}
 	}
 	if (!key) return reply.code(400).send({ error: "Enter the gateway API key to load its models." });
+	// The same address with the same key once more would only list every model twice. Another key there may be another account.
+	const already = gatewayId ? undefined : connectedWith(baseUrl, key);
+	if (already) return reply.code(409).send({ error: `${already.label} is already connected with this address and key.` });
 	try {
 		const discovery = await discoverGatewayModels(baseUrl, key);
+		if (gateway && baseUrl === storedBaseUrl) noteReached(gateway.providerId);
 		// A model whose declared mode is a known non-chat value (an embedding or
 		// image model) never enters the approvable list: a room locked to one has
 		// zero working turns. Only a KNOWN non-chat declaration excludes; absent
@@ -258,6 +288,7 @@ async function gatewayDiscoverHandler(req: any, reply: any, gatewayIdFromRoute =
 				effortCeiling: model.effortCeiling ?? null,
 				adaptiveThinking: model.adaptiveThinking ?? null,
 				promptCaching: model.promptCaching ?? null,
+				claude: model.claude ?? null,
 				cost: model.cost ?? null,
 			})),
 			excludedNonChat: excludedNonChat.map((model) => ({ id: model.id, mode: model.mode ?? "" })),
@@ -269,10 +300,10 @@ async function gatewayDiscoverHandler(req: any, reply: any, gatewayIdFromRoute =
 }
 
 /** Create or update one gateway. `gatewayId` is empty when a new one is being added. */
-async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: string | null) {
+async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: string | null, keyAsked?: { notice?: string }) {
 	const body = (req.body ?? {}) as any;
 	const label = String(body.label ?? body.displayName ?? "").trim();
-	const submittedBaseUrl = String(body.baseUrl ?? "").trim();
+	const submittedBaseUrl = completeAddress(String(body.baseUrl ?? ""));
 	// A saved gateway's edit of its address, key or name sends no models: it keeps
 	// the stored ones, so it never puts back what another window changed since.
 	const keepsModels = body.roomModels === undefined;
@@ -280,7 +311,8 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 	if (roomModelsError) return reply.code(400).send({ error: roomModelsError });
 	const key = typeof body.key === "string" ? body.key.trim() : "";
 	if (!keepsModels && submittedModels.length === 0) return reply.code(400).send({ error: "at least one room model id is required" });
-	if (submittedBaseUrl && !/^https?:\/\//.test(submittedBaseUrl)) return reply.code(400).send({ error: "baseUrl must start with http:// or https://" });
+	const typedRefusal = submittedBaseUrl ? typedAddressRefusal(submittedBaseUrl) : null;
+	if (typedRefusal) return reply.code(400).send({ error: typedRefusal });
 	// Where its models run is stated only on a shared server; the desktop ignores the field.
 	const runsInSave = isSharedServer() ? savedModelsRunIn(body.runsIn) : { ok: true as const, runsIn: undefined };
 	if (!runsInSave.ok) return reply.code(400).send({ error: MODELS_RUN_IN_REFUSAL });
@@ -344,7 +376,7 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 	} else if (gatewayId === OPENAI_COMPATIBLE_AI_PROFILE_ID) {
 		gateway = { id: OPENAI_COMPATIBLE_AI_PROFILE_ID, providerId: OPENAI_COMPATIBLE_PROVIDER_ID, label: label || "OpenAI-compatible gateway", baseUrl, roomModels, maintenanceModel };
 	} else {
-		let providerId: string;
+		let ids: { id: string; providerId: string };
 		try {
 			// Everything already spoken for: provider keys straight out of
 			// models.json (a provider configured with no models yet is invisible
@@ -353,17 +385,28 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 			const read = readOpenAiCompatibleGateways();
 			const takenProviderIds = new Set<string>(readCatalogProviderIds());
 			for (const candidate of read.gateways) takenProviderIds.add(candidate.providerId);
+			// The same address is the same gateway: with its old ids, rooms that waited for it go on.
+			// Of several that were there, the one of that name, else the last removed.
+			const there = read.removed.filter((entry) => !takenProviderIds.has(entry.providerId) && sameGatewayAddress(entry.baseUrl, baseUrl));
+			const before = there.filter((entry) => entry.label === label).at(-1) ?? there.at(-1);
 			for (const retired of read.retiredProviderIds) takenProviderIds.add(retired);
-			providerId = mintGatewayProviderId(label || "gateway", takenProviderIds);
+			const minted = before ? "" : mintGatewayProviderId(label || "gateway", takenProviderIds);
+			ids = before ? { id: before.id, providerId: before.providerId } : { id: minted, providerId: minted };
 		} catch (e) {
 			return reply.code(400).send({ error: (e as Error).message });
 		}
-		gateway = { id: providerId, providerId, label: label || providerId, baseUrl, roomModels, maintenanceModel };
+		gateway = { ...ids, label: label || ids.providerId, baseUrl, roomModels, maintenanceModel };
 	}
 	// Set fresh on every save: the spread of an existing gateway above may carry
 	// a stale snapshot for a maintenance model this save just changed.
 	delete gateway.maintenanceModelDetected;
 	if (maintenanceModelDetected) gateway.maintenanceModelDetected = maintenanceModelDetected;
+	// The models were just chosen from the list the page got, so one that is neither in it nor was offered before is new. Without that list, or with
+	// another address, what it offers is read anew before one counts as new.
+	const moved = existing !== undefined && normalizeGatewayBaseUrl(baseUrl) !== normalizeGatewayBaseUrl(knownBaseUrl), offeredBefore = moved ? [] : gateway.offered ?? [];
+	if (!keepsModels || moved) delete gateway.offered;
+	const chosenFrom = keepsModels || !Array.isArray(body.offered) ? [] : (body.offered as unknown[]).filter((id): id is string => typeof id === "string" && id !== "");
+	if (chosenFrom.length > 0) gateway.offered = [...new Set([...offeredBefore, ...chosenFrom])].sort();
 	gateway = withModelsRunIn(gateway, runsInSave.runsIn);
 	// The stored key belongs to the server it was entered for, as in discovery:
 	// a save that moves the gateway to another server needs that server's key,
@@ -376,11 +419,31 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 	if (!key && leavesKeysServer) {
 		return reply.code(400).send({ error: "Enter the gateway API key to save a new address.", code: GATEWAY_KEY_FOR_NEW_ADDRESS });
 	}
-	// Before any write: a key refused after the catalogue took a new address
-	// would leave the old key to be sent there.
+	// Before any write: a key refused after a move had begun would leave the
+	// gateway without one.
 	const keyRefusal = key ? apiKeyRefusal(gateway.providerId, key) : null;
 	if (keyRefusal) return reply.code(400).send({ error: keyRefusal, gateway: existing ? gatewayPayload(existing) : null });
+	// A new one answered with its models a moment ago; a saved one's new key is asked about here.
+	if (existing && key && !keyAsked) {
+		const answer = await askAboutGatewayKey(gateway.providerId, gateway.label, normalizeGatewayBaseUrl(baseUrl), key);
+		if (answer.refused) return reply.code(400).send({ error: answer.refused, code: GATEWAY_KEY_REFUSED_CODE });
+		// Read and judged again from the start: another window may have saved this gateway while it was asked.
+		return gatewaySaveHandler(req, reply, gatewayIdFromRoute, { notice: answer.notice });
+	}
+	let oldKeyGone = false;
 	try {
+		// A key belongs to one server. So a move to another one, or a gateway
+		// made over a key left behind, removes the old key first, before any
+		// address changes, and the new one comes after it: a save cut or failed
+		// in between leaves a gateway without a key, never one server's key
+		// beside the other's address.
+		if (leavesKeysServer) {
+			// Refused while the old key is still there: every try would fail until the file is repaired.
+			requireReadableModelsJson(getModelsPath());
+			changeCredentials((storage) => storage.logout(gateway.providerId));
+			oldKeyGone = true;
+			forgetKeyRefusal(gateway.providerId);
+		}
 		saveGatewayEverywhere(gateway, key, !existing);
 	} catch (e) {
 		const notSaved = authFileNotSavedLine(gateway.providerId, e);
@@ -388,9 +451,9 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 		const status = e instanceof ModelCatalogUnreadableError || e instanceof GatewayStoreUnreadableError ? 500 : e instanceof ProviderAuthError ? e.statusCode : 400;
 		// The id travels with the failure so a client that retries edits the
 		// gateway it just made instead of minting a second one beside it.
-		return reply.code(status).send({ error: (e as Error).message, gateway: findOpenAiCompatibleGateway(gateway.id) ? gatewayPayload(gateway) : null });
+		return reply.code(status).send({ error: existing && oldKeyGone ? GATEWAY_LEFT_WITHOUT_KEY : (e as Error).message, gateway: findOpenAiCompatibleGateway(gateway.id) ? gatewayPayload(gateway) : null });
 	}
-	return { ...buildPersistentAgentAiProfileSelectionStatus(), gateway: gatewayPayload(gateway) };
+	return { ...buildPersistentAgentAiProfileSelectionStatus(), gateway: gatewayPayload(gateway), ...(keyAsked?.notice ? { notice: keyAsked.notice } : {}) };
 }
 
 /**
@@ -404,6 +467,8 @@ function gatewayDeleteHandler(gatewayId: string, reply: any) {
 	const gateway = findOpenAiCompatibleGateway(gatewayId);
 	if (!gateway) return reply.code(404).send({ error: `gateway not found: ${gatewayId}` });
 	if (gateway.providerId === startGatewayProviderId()) return reply.code(403).send({ error: START_GATEWAY_REFUSAL });
+	const address = gateway.baseUrl || readGatewayProviderBaseUrl(gateway.providerId);
+	settleAiDefaultsOn(gateway.providerId);
 	try {
 		removeGatewayProviderEntry(gateway.providerId);
 	} catch (e) {
@@ -415,7 +480,7 @@ function gatewayDeleteHandler(gatewayId: string, reply: any) {
 		// No stored credential to drop; the gateway goes either way.
 	}
 	try {
-		deleteOpenAiCompatibleGateway(gatewayId);
+		deleteOpenAiCompatibleGateway(gatewayId, {}, address);
 	} catch (e) {
 		return reply.code(500).send({ error: (e as Error).message });
 	}
@@ -425,6 +490,8 @@ function gatewayDeleteHandler(gatewayId: string, reply: any) {
 	// The explicit choice pointed at this gateway: drop it, so the state follows
 	// the signed-in provider instead of reporting an unknown profile forever.
 	if (readSavedPersistentAgentAiProfileId() === gatewayId) clearSavedPersistentAgentAiProfileState();
+	forgetRemovedAi(gateway.providerId);
+	forgetNotesByOf(gateway.providerId);
 	return buildPersistentAgentAiProfileSelectionStatus();
 }
 

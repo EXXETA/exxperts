@@ -50,7 +50,7 @@ import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAW
 import { PendingRemovals } from "../../web-ui/src/room-thread-items.js";
 import { persistentRoomSettingsNotAppliedFrame } from "../src/persistent-room-workspace-policy.js";
 import { sendFromBox } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
+import { allRoomsLink } from "./smoke-open-app.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -395,7 +395,6 @@ try {
 		}
 		const enter = async (room: (typeof ROOMS)[number]): Promise<RoomPage> => {
 			const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-			await keepARoute(context);
 			const page = await context.newPage();
 			let readies = 0;
 			const readyRooms: string[] = [];
@@ -464,7 +463,7 @@ try {
 			});
 			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > 0, "the room's connection is ready");
 			await page.waitForTimeout(500);
 			return {
@@ -537,7 +536,7 @@ try {
 		const toRooms = async (page: Page) => {
 			const back = page.getByRole("button", { name: "Back to rooms" });
 			if (await back.count()) await back.first().click();
-			else await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
+			else await allRoomsLink(page).click();
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 		};
 		const userItems = (items: Item[], text: string) => items.filter((item) => item.kind === "user" && String(item.text ?? "").includes(text));
@@ -581,7 +580,7 @@ try {
 				return String(firsts[0]!.text).includes("Line 4:") ? null : "the saved first answer is a partial one";
 			});
 			await page.locator(".persistent-agent-card").filter({ hasText: "Reload Room" }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await page.waitForTimeout(1000);
 			await row("case 18: opened again, the room shows that message once and the first answer whole, once", async () => {
 				const next = await bubbles(page, "Next question");
@@ -756,10 +755,10 @@ try {
 			const filePath = path.join(tempRoot, GATED_FILE);
 			fs.writeFileSync(filePath, "A report the smoke attaches.\n");
 			await page.locator('input[type="file"]').first().setInputFiles(filePath);
-			await waitUntil(async () => (await page.locator('button[title="Send"]').first().isEnabled()) && (await page.getByText(GATED_FILE).count()) > 0, "the file is ready in the box");
+			await waitUntil(async () => (await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().isEnabled()) && (await page.getByText(GATED_FILE).count()) > 0, "the file is ready in the box");
 			// Only saves that hold the message fail: the reloaded page's own save of the fetched copy must pass, or it never connects.
 			files.failSaves((body) => (body?.items ?? []).some((item: any) => item?.kind === "user" && JSON.stringify(item).includes(GATED_FILE)));
-			await page.locator('button[title="Send"]').first().click();
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().click();
 			await waitUntil(() => open !== null, "the files-only answer has begun");
 			release(2);
 			await waitUntil(() => lineShown(page, 2), "the answer has begun on screen");
@@ -1085,7 +1084,7 @@ try {
 			await toRooms(page);
 			const before = switching.readies();
 			await page.locator(".persistent-agent-card").filter({ hasText: "Other Room" }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => switching.readies() > before, "the other room's connection is ready");
 			const readiesInOther = switching.readies();
 			const answered = page.waitForResponse((res) => res.request().method() === "PUT" && new URL(res.url()).pathname.startsWith(`/api/persistent-agents/${encodeURIComponent(leftRoom)}/threads/`), { timeout: 30_000 });

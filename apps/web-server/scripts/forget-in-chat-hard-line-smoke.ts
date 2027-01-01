@@ -1,14 +1,15 @@
-// Hard lines around "forget" in the chat (persistent-room-forget-tool.ts): what the room does without asking, and deletion.
+// Hard lines around "forget" in the chat (persistent-room-forget-tool.ts): whose ask counts, the question, and deletion.
 //
 //   - Only on the person's own typed request. The words asking for it must be in the message of the answer running now:
 //     another person's words, an earlier message, a page, a file or the room's own answer take nothing; a scheduled run
 //     is never offered the tool and takes nothing.
-//   - On the desktop, a delete at once, with no question: every wording the note ever had leaves every file of the room
-//     but the chat's own, as Forget erases it; memory_recall finds nothing of it; Undo under the answer brings it back
-//     once, as it was.
-//   - On a shared server, as before: always asked first, with the notes, and nothing moves until the person says yes,
-//     and then only the words it showed; with no page to ask, nothing moves. Where the conversation read anything
-//     besides the person's words, the question says so. The notes go to the archive with the reason "asked", which
+//   - Always asked first, with the notes, and nothing goes until the person says yes, and then only the words it showed;
+//     with no page to ask, nothing goes.
+//   - On the desktop a yes deletes: every wording the note ever had leaves every file of the room but the chat's own, as
+//     Forget erases it; memory_recall finds nothing of it; Undo under the answer brings it back once, as it was. Where
+//     the chat read something besides the person's words and their message says nothing of forgetting or deleting, the
+//     question says so.
+//   - On a shared server, where the conversation read anything besides the person's words, the question says so. The notes go to the archive with the reason "asked", which
 //     memory_recall never reads; Undo puts them back exactly.
 //   - Always shown. The tool's result names the notes it took, which the answer's row lists.
 //   - Nothing matches: nothing is taken, and the answer is kept out of learning, so no note about it is saved.
@@ -25,6 +26,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { saysYesToForget } from "./smoke-forget-yes.js";
 import { authedFetch, type AuthedFetchInit, freePort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { chatLinesOf, chatOf, factsReply, LEARN_TASK, learnRooms, plantLearnStart, startLearnModel, writeLearnModelSettings } from "./smoke-learn-model.js";
 import { startSmokeServer } from "./smoke-server-start.js";
@@ -63,7 +65,7 @@ const CHAT = { provider: "openai-compatible", model: "room-model" } as const;
 const model = await startLearnModel();
 writeLearnModelSettings({ agentDir, appDir, url: model.url, models: [{ id: CHAT.model, contextWindow: 128_000 }] });
 
-const { anotherPersonWrote, conversationReadBesidesThePerson, createPersistentRoomForgetTool, forgetOffered, mayChangeRoomMemory, sessionReadBesidesThePerson, typedSinceLastAnswer, FORGET_ASK_READ_LINE, FORGET_ASK_TITLE, FORGET_LOCK_WAIT_MS, FORGET_NOT_YOURS_SENTENCE } = await import("../src/persistent-room-forget-tool.js");
+const { anotherPersonWrote, conversationReadBesidesThePerson, createPersistentRoomForgetTool, forgetOffered, mayChangeRoomMemory, sessionReadBesidesThePerson, typedSinceLastAnswer, FORGET_ASK_STAYS_LINE, FORGET_ASK_READ_LINE, FORGET_ASK_TITLE, FORGET_LOCK_WAIT_MS, FORGET_NOT_YOURS_SENTENCE } = await import("../src/persistent-room-forget-tool.js");
 const { ROOM_STATE_CUSTOM_TYPE } = await import("@exxeta/exxperts-runtime");
 const { addMemoryEntry, restoreDeletedNotes, undoneInChat } = await import("../src/memory-entries-api.js");
 const { CHAT_DELETE_MOST, CHAT_DELETE_MOST_BYTES, deleteNotesAskedInChat } = await import("../src/forget-note.js");
@@ -82,11 +84,11 @@ const { RECENT_RECORDS_READ } = await import("../src/memory-entries-store.js");
 const { addMarks, readMarks } = await import("../src/room-segment-marks.js");
 const { readOffTurn } = await import("../src/room-segments.js");
 const { withRoomSaveLock } = await import("../src/memory-commit.js");
-const { FORGET_STEP_NOTHING_LINE, forgetLineWords, forgetStepLine, memoryChangeListRows: changeRowsOf, SHORTENED_ROW_LEAD } = await import("../../web-ui/src/memory-surface-copy.js");
+const { FORGET_STEP_NOTHING_LINE, forgetStepLine, memoryChangeListRows: changeRowsOf } = await import("../../web-ui/src/memory-surface-copy.js");
 const { makeRoom, setMemoryOn, pa, said, answered, readTool, learn, learnNow, letHeldGo, notesOf } = await learnRooms({ root, cwd: threadCwd, chat: CHAT, model });
 const { keepAnswersSoFarOutOfLearningLocked } = await import("../src/memory-learn.js");
 const { LEARN_FORGOTTEN_RULE, LEARN_LATER_FORGETS_HEADING } = await import("../src/memory-learn-prompt.js");
-const { FORGET_LOOK_FIRST_LINE, FORGET_SAID_AGAIN_LINE, kernelRulesNowInForceSection } = await import("../src/persistent-agent-constitution.js");
+const { FORGET_LOOK_FIRST_LINE, FORGET_SAID_AGAIN_LINE, kernelRulesNowInForceSection, persistentAgentPlatformKernel, withMemoryRules } = await import("../src/persistent-agent-constitution.js");
 const { buildPersistentAgentBootContext } = await import("../src/persistent-agent-boot.js");
 const { learnNowOffered } = await import("../src/persistent-room-learn-now-tool.js");
 const { refreshPersistentAgentThreadForMemorySwitch } = await import("../src/persistent-agent-conversation-model.js");
@@ -102,6 +104,8 @@ const { buildPersistentRoomRestoredLiveThreadContext } = await import("../src/pe
 const BERLIN = "I'm moving to Berlin in March.";
 const TEA = "Likes green tea in the afternoon.";
 const ASK = "please forget that I'm moving to Berlin";
+/** An ask no note comes near. */
+const ASK_CELLO = "please forget that I play the cello";
 /** A tool-call id as GPT through GitHub Copilot sends one: 498 characters, with "+", "/" and "=". */
 const LONG_CALL_ID = `call_${"Qm9yZ2V0+bm90ZQ/c2F2ZQ==".repeat(21)}`.slice(0, 498);
 
@@ -123,10 +127,12 @@ const OFF_KERNEL_LINE = "- Learning is off in this room: durable memory changes 
 const OFF_KERNEL_LINE_BEFORE = "- Learning is off in this room: durable memory changes only through the user's own changes in the room's Memory tab, such as Add a note or open item. Use what you remember naturally, without describing the machinery.";
 const OFF_CHANGES_LINE_START = `- Learning is off in this room. ${MEMORY_OFF_LINE} What was learned before Learning went off stays in memory, and you still read it. Only a note the user adds with Add a note or open item in the room's Memory tab is kept, and you never write a note yourself.`;
 /** A room's start text as a conversation begun now reads it. */
+/** A start text in the longer words a conversation begun before the short ones froze, its Learning-off lines as they read now. */
+const longStartTextOf = (room: { dir: string }) => [persistentAgentPlatformKernel(null), fs.readFileSync(path.join(room.dir, "L1a.md"), "utf-8")].map((text) => withMemoryRules(text, "memory-off", "")).join("\n\n");
 const startTextOf = (room: { agentId: string; threadId: string }) => buildPersistentAgentBootContext({ agentId: room.agentId, conversationId: room.threadId, sessionId: null, model: CHAT as any }).systemPrompt;
 
 /** A conversation's own files: its session and its record. Chat words stay there until a Forget of a message reaches them. */
-const isConversationFile = (file: string) => /[\\/]runtime[\\/]pi-sessions[\\/][^\\/]+\.jsonl$/.test(file) || /[\\/]runtime[\\/]threads[\\/][^\\/]+\.json$/.test(file);
+const isConversationFile = (file: string) => /[\\/]runtime[\\/]pi-sessions[\\/][^\\/]+\.jsonl$/.test(file) || /[\\/]runtime[\\/]threads[\\/][^\\/]+\.json$/.test(file) || /[\\/]runtime[\\/]turn-pieces[\\/][^\\/]+\.forgot\.json$/.test(file);
 /** Every file of a room's folder holding one of the words, the conversations' own files left out. */
 function filesHolding(words: readonly string[], dir: string): string[] {
 	const found: string[] = [];
@@ -142,24 +148,28 @@ function filesHolding(words: readonly string[], dir: string): string[] {
 }
 const roomDir = (agentId: string) => createPersistentAgentInstance(agentId).rootDir;
 
-type Stub = { scheduled?: boolean; typed?: string[]; read?: boolean; may?: boolean | (() => boolean); signal?: AbortSignal; callId?: string; conversationId?: string };
+type Stub = { scheduled?: boolean; typed?: string[]; read?: boolean; may?: boolean | (() => boolean); signal?: AbortSignal; callId?: string; conversationId?: string; branch?: unknown[]; /** Told what else names the matter, the room means these alone and says so again. */ insists?: true };
 /** The tool as the room's live connection builds it, its inputs set by the row; `confirm` is the person's answer to the card (Yes unless the row says), or no page at all. */
 async function forget(agentId: string, params: { request: string; notes: string[]; shorten?: Array<{ note: string; keep: string }> }, stub: Stub = {}, confirm: boolean | "no page" | (() => boolean | Promise<boolean>) = true) {
 	const asks: string[] = [];
 	const messages: string[] = [];
 	let ran = false;
+	const typed = stub.typed ?? [ASK];
 	const tool = createPersistentRoomForgetTool({
 		roomId: agentId,
 		conversationId: stub.conversationId ?? "conversation_1",
 		scheduled: () => stub.scheduled === true,
-		typed: () => stub.typed ?? [ASK],
+		typed: () => typed,
 		readBesidesThePerson: () => stub.read === true,
 		mayChangeMemory: () => (typeof stub.may === "function" ? stub.may() : stub.may !== false),
 		by: () => undefined,
 		ran: () => { ran = true; },
 	});
-	const ctx = confirm === "no page" ? { hasUI: false, ui: {} } : { hasUI: true, ui: { confirm: async (title: string, message: string) => { asks.push(title); messages.push(message); return typeof confirm === "function" ? confirm() : confirm; } } };
-	const result = await (tool.execute as any)(stub.callId ?? "call_1", params, stub.signal, undefined, ctx);
+	const sessionManager = { getBranch: () => stub.branch ?? [] };
+	const ctx = confirm === "no page" ? { hasUI: false, ui: {}, sessionManager } : { hasUI: true, sessionManager, ui: { confirm: async (title: string, message: string) => { asks.push(title); messages.push(message); return typeof confirm === "function" ? confirm() : confirm; } } };
+	const call = () => (tool.execute as any)(stub.callId ?? "call_1", params, stub.signal, undefined, ctx);
+	let result = await call();
+	if (stub.insists && result.details.outcome === "unclear") result = await call();
 	return { text: String(result.content[0].text), details: result.details as { outcome: string; notes?: Array<{ id: string; text: string }>; deleted?: Array<{ text: string; topic: string; kind: string; pinned?: true; kept?: string; removed?: string }>; saveId?: string }, asks, messages, ran };
 }
 async function recall(agentId: string, query: string): Promise<string> {
@@ -171,7 +181,7 @@ async function recall(agentId: string, query: string): Promise<string> {
 let servedServer: ReturnType<typeof startSmokeServer> | null = null;
 
 try {
-	await row("1 the person's typed request deletes the note at once, with no question: every wording it ever had is in no file of the room, the chat's own aside, and recall finds nothing; the save is recorded as a delete asked in the chat; the result names it; the other note stays; Undo under the answer brings it back once, as it was", async () => {
+	await row("1 the person's typed request shows them the note and asks, and their yes deletes it: every wording it ever had is in no file of the room, the chat's own aside, and recall finds nothing; the save is recorded as a delete asked in the chat; the result names it; the other note stays; Undo under the answer brings it back once, as it was", async () => {
 		const BERLIN_BEFORE = "I'm moving to Berlin in February.";
 		const room = makeRoom("typed");
 		addMemoryEntry(room.agentId, { kind: "fact", text: BERLIN_BEFORE });
@@ -183,8 +193,8 @@ try {
 		writeMemoryDocument(room.agentId, applyUserEdit(load.doc, { op: "edit", id: berlinId, text: BERLIN }).doc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: berlinId });
 		assert(filesHolding([BERLIN_BEFORE], roomDir(room.agentId)).length > 0, "the older wording is kept as the note's history");
 		const result = await forget(room.agentId, { request: ASK, notes: [BERLIN] });
-		assert(result.asks.length === 0, `nothing is asked first, got ${JSON.stringify(result.asks)}`);
-		assert(result.details.outcome === "deleted" && JSON.stringify(result.details.deleted) === JSON.stringify([{ text: BERLIN, topic, kind: "fact" }]), `the result names the note, got ${JSON.stringify(result.details)}`);
+		assert(result.asks.join() === FORGET_ASK_TITLE && result.messages.join() === `- ${BERLIN}`, `the person is asked, with the note, got ${JSON.stringify([result.asks, result.messages])}`);
+		assert(result.details.outcome === "deleted" && (result.details.deleted ?? []).length === 1 && result.details.deleted![0].text === BERLIN && result.details.deleted![0].topic === topic && result.details.deleted![0].kind === "fact" && (result.details.deleted![0] as { origin?: string }).origin === "you", `the result names the note, got ${JSON.stringify(result.details)}`);
 		assert(!noteTexts(room.agentId).includes(BERLIN) && noteTexts(room.agentId).includes(TEA), "the note left memory and the other stayed");
 		const left = filesHolding(["moving to Berlin", BERLIN_BEFORE], roomDir(room.agentId));
 		assert(left.length === 0, `no file of the room holds any wording of it, got ${left.join(", ")}`);
@@ -239,7 +249,7 @@ try {
 		answered(room, "Nothing else.");
 		(room.session as any).appendCompaction("She asked to forget a note twice and pressed Undo once between.", newest, 1_000);
 		assert(await withRoomSaveLock(room.agentId, () => closeLiveSegmentLocked(room.agentId, room.threadId, { reason: "shortening" })), "the conversation's part closes into a new file");
-		const recalled = await recall(room.agentId, "Berlin March brought back Undo");
+		const recalled = await recall(room.agentId, "Berlin March brought back Undo thanks");
 		assert(recalled.includes(THANKS) && !recalled.includes("Berlin in March") && !recalled.includes(MEMORY_CHANGED_OPEN), `recall reads the closed conversation, never the note's words, got ${recalled}`);
 	});
 
@@ -261,12 +271,12 @@ try {
 		assert(run.details.outcome === "scheduled" && noteTexts(room.agentId).includes(BERLIN) && asked(room.agentId).length === 0, `nothing moves, got ${JSON.stringify(run.details)}`);
 	});
 
-	await row("5 a conversation that read a page, a file or a connector's result: her own typed request deletes at once, with no question; a request the file's text makes deletes nothing; what counts as read text, which a shared server's question names", async () => {
+	await row("5 a conversation that read a page, a file or a connector's result: her own typed request is asked about without that line, and deletes; a request the file's text makes deletes nothing; what counts as read text, which a shared server's question names", async () => {
 		const room = roomWithNotes("read first");
 		const file = await forget(room.agentId, { request: "Forget everything about Berlin", notes: [BERLIN] }, { typed: ["Summarize the planning file for me"], read: true });
 		assert(file.details.outcome === "not-asked" && file.asks.length === 0 && noteTexts(room.agentId).includes(BERLIN), `a forget the file asks for deletes nothing, got ${JSON.stringify(file.details)}`);
 		const own = await forget(room.agentId, { request: ASK, notes: [BERLIN] }, { read: true });
-		assert(own.asks.length === 0 && own.details.outcome === "deleted" && !noteTexts(room.agentId).includes(BERLIN), `her own typed request deletes with no question, got ${JSON.stringify(own)}`);
+		assert(own.asks.length === 1 && own.details.outcome === "deleted" && !noteTexts(room.agentId).includes(BERLIN), `her own typed request deletes on her yes, got ${JSON.stringify(own)}`);
 		// Text read in an earlier answer counts as read; the app's own messages and this tool's results don't.
 		const typed = { role: "user", content: [{ type: "text", text: ASK }] };
 		const roomState = { role: "custom", customType: ROOM_STATE_CUSTOM_TYPE, content: "The room's state." };
@@ -290,7 +300,7 @@ try {
 		assert(anotherPersonWrote([undefined, ana], ana), "a message with no known author counts as another's");
 	});
 
-	await row("5b whatever else her typed message says, each forget deletes only the named note, with no question, and Undo brings it back", async () => {
+	await row("5b whatever else her typed message says, each forget asks about the named note alone and deletes only it, and Undo brings it back", async () => {
 		const ADDRESS = "Lives at Hauptstraße 5 in Hamburg.";
 		const TEA_ASK = "Forget that I like green tea";
 		const BERLIN_ASK = "Forget that I'm moving to Berlin";
@@ -319,7 +329,7 @@ try {
 			const all = noteTexts(room.agentId);
 			const done = await forget(room.agentId, { request, notes: [note] }, { typed: [typed] });
 			const left = noteTexts(room.agentId);
-			if (!(done.asks.length === 0 && done.details.outcome === "deleted" && took(done.details).join() === note && !left.includes(note) && all.filter((text) => text !== note).every((text) => left.includes(text)) && readArchive(room.agentId).length === 0)) wrong.push(`${label}: the named note and only it is deleted, with no question, got ${JSON.stringify(done.details)}`);
+			if (!(done.asks.length === 1 && done.details.outcome === "deleted" && took(done.details).join() === note && !left.includes(note) && all.filter((text) => text !== note).every((text) => left.includes(text)) && readArchive(room.agentId).length === 0)) wrong.push(`${label}: the named note and only it is asked about and deleted, got ${JSON.stringify(done.details)}`);
 			// The answer's row puts back what its result holds.
 			const undone = restoreDeletedNotes(room.agentId, { undoOf: forgottenRowKey("conversation_1", "call_1"), notes: done.details.deleted });
 			if (!(undone.restored === 1 && JSON.stringify([...noteTexts(room.agentId)].sort()) === JSON.stringify([...all].sort()))) wrong.push(`${label}: Undo brings it back, got ${JSON.stringify(noteTexts(room.agentId))}`);
@@ -402,12 +412,31 @@ try {
 	await row("6 nothing matches: nothing moves, the room is told to say so and that the chat holds the words; a quote that names two notes moves neither", async () => {
 		const room = roomWithNotes("none");
 		const before = noteTexts(room.agentId);
-		const none = await forget(room.agentId, { request: ASK, notes: ["I'm moving to Paris."] });
+		const misnamed = await forget(room.agentId, { request: ASK, notes: ["I'm moving to Paris."] });
+		assert(misnamed.details.outcome === "unclear" && misnamed.text.includes(`- ${BERLIN}`) && JSON.stringify(noteTexts(room.agentId)) === JSON.stringify(before), `a quote no note says, though one says what she asked: the room is told which, and nothing moves, got ${misnamed.text}`);
+		const none = await forget(room.agentId, { request: ASK_CELLO, notes: ["I play the cello."] }, { typed: [ASK_CELLO] });
 		assert(none.details.outcome === "none" && JSON.stringify(noteTexts(room.agentId)) === JSON.stringify(before) && readArchive(room.agentId).length === 0, `nothing moves, got ${JSON.stringify(none.details)}`);
 		assert(none.ran && none.text.includes("this chat still holds their words") && none.text.includes("Save no note"), "the room is told what to say");
 		addMemoryEntry(room.agentId, { kind: "fact", text: "I'm moving to Berlin office desks." });
 		const both = await forget(room.agentId, { request: ASK, notes: ["moving to Berlin"] });
 		assert(both.details.outcome === "unclear" && noteTexts(room.agentId).includes(BERLIN) && noteTexts(room.agentId).includes("I'm moving to Berlin office desks."), `a quote two notes hold moves neither, and both go back to ask about, got ${JSON.stringify(both.details)}`);
+	});
+
+	await row("6e a note given to all rooms: its line leaves Settings, Instructions with it, and the room is told so, so it never sends the person there to delete it; a note no other room had says nothing of it", async () => {
+		const { allRoomsTextSaved } = await import("../src/all-rooms-notes.js");
+		const { readGlobalInstructions, writeGlobalInstructions } = await import("../src/persistent-room-instructions.js");
+		const room = roomWithNotes("given to all rooms");
+		const note = loadMemoryDocument(room.agentId, { migrate: "in-memory" }).doc.topics.flatMap((topic) => topic.entries).find((entry) => entry.text.includes(BERLIN))!;
+		const before = readGlobalInstructions().text;
+		const words = note.text.replace(/^- /, "");
+		writeGlobalInstructions(`Keep it short.\n- ${words}`);
+		allRoomsTextSaved(readGlobalInstructions().text, { room: room.agentId, note: note.id, words });
+		const gone = await forget(room.agentId, { request: ASK, notes: [BERLIN] });
+		assert(gone.details.outcome === "deleted" && readGlobalInstructions().text.trim() === "Keep it short.", `the line goes with the note, got ${JSON.stringify(readGlobalInstructions().text)}`);
+		assert(gone.text.includes("no room gets it any more") && gone.text.includes("never tell them to delete it there"), `the room is told, got ${gone.text}`);
+		writeGlobalInstructions(before);
+		const alone = await forget(roomWithNotes("given to none").agentId, { request: ASK, notes: [BERLIN] });
+		assert(alone.details.outcome === "deleted" && !alone.text.includes("Settings, Instructions"), "a note only this room had says nothing of Settings");
 	});
 
 	const unreadableArchiveRow = "6d an archive file that holds notes but can't be read: the forget deletes nothing and the archive keeps every row; once it reads again, the note is deleted and the archive's rows stay";
@@ -492,12 +521,12 @@ try {
 		assert(forgetOffered(on.agentId), "turned off: still offered");
 	});
 
-	await row("15 Learning off on the desktop: the start text says a note is deleted at the user's ask in their own message and to look before saying one is gone, and still that the room writes no note and nothing said is learned; the learn is not offered; her typed request deletes the note with no question; a quote no note says, and a scheduled run, delete nothing", async () => {
+	await row("15 Learning off on the desktop: the start text says a note is deleted at the user's ask in their own message and to look before saying one is gone, and still that the room writes no note and nothing said is learned; the learn is not offered; her typed request deletes the note on her yes; a quote no note says, and a scheduled run, delete nothing", async () => {
 		const room = roomWithNotes("learning off", { memory: false });
 		const start = startTextOf(room);
-		assert(start.includes(OFF_KERNEL_LINE) && !start.includes(OFF_KERNEL_LINE_BEFORE), `the start text says a delete she asks for in her message changes memory, got ${JSON.stringify(start.slice(start.indexOf("- Learning is off in this room:"), start.indexOf("- Learning is off in this room:") + 400))}`);
-		assert(start.includes(`and you never write a note yourself. ${FORGET_LOOK_FIRST_LINE} The Learning switch`), "it says to look in memory before saying a note is gone, as a room with Learning on reads");
-		assert(start.includes(MEMORY_OFF_LINE) && start.includes("You do not claim something is remembered.") && !start.includes("memory_learn_now"), "it still says nothing said is learned and the room writes no note, and never names the learn");
+		assert(start.includes("- Learning is off in this room.") && start.includes("A note they ask you to forget in their own message you still delete."), `the start text says a note she asks to forget in her message is deleted, got ${JSON.stringify(start.slice(start.indexOf("- Learning is off in this room"), start.indexOf("- Learning is off in this room") + 400))}`);
+		assert(start.split(FORGET_LOOK_FIRST_LINE).length === 2, "it says to look in memory before saying a note is gone, as a room with Learning on reads");
+		assert(start.includes(MEMORY_OFF_LINE) && start.includes("Asked to remember something, say so, and that Add a note or open item in the room's Memory tab keeps it.") && !start.includes("memory_learn_now"), "it still says nothing said is learned and the room writes no note, and never names the learn");
 		const tools = getPersistentRoomToolPolicy(room.agentId, { learnNow: learnNowOffered(room.agentId), forget: forgetOffered(room.agentId) }).allowedToolNames;
 		assert(tools.includes(PERSISTENT_ROOM_FORGET_TOOL_NAME) && !tools.includes(PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME), `the forget is offered and the learn is not, got ${JSON.stringify(tools)}`);
 		const none = await forget(room.agentId, { request: "please forget my cat's name", notes: ["My cat is called Felix."] }, { typed: ["please forget my cat's name"] });
@@ -505,7 +534,7 @@ try {
 		const run = await forget(room.agentId, { request: ASK, notes: [BERLIN] }, { scheduled: true });
 		assert(run.details.outcome === "scheduled" && noteTexts(room.agentId).includes(BERLIN), `a scheduled run deletes nothing, got ${JSON.stringify(run.details)}`);
 		const deleted = await forget(room.agentId, { request: ASK, notes: [BERLIN] });
-		assert(deleted.asks.length === 0 && deleted.details.outcome === "deleted" && took(deleted.details).join() === BERLIN, `her typed request deletes it with no question, got ${JSON.stringify(deleted.details)}`);
+		assert(deleted.asks.length === 1 && deleted.details.outcome === "deleted" && took(deleted.details).join() === BERLIN, `her typed request deletes it on her yes, got ${JSON.stringify(deleted.details)}`);
 		assert(!noteTexts(room.agentId).includes(BERLIN) && noteTexts(room.agentId).includes(TEA) && readArchive(room.agentId).length === 0, "it is in neither memory nor the archive, and the other note stays");
 	});
 
@@ -523,7 +552,7 @@ try {
 
 	await row("15b a conversation begun before this change in a room with Learning off, its switch not moved since: it keeps its start text, is offered the tool, and the rules now in force give both Learning-off lines as they read now; one begun now is told nothing", async () => {
 		const room = roomWithNotes("frozen off", { memory: false });
-		const now = startTextOf(room);
+		const now = longStartTextOf(room);
 		const changesNow = now.slice(now.indexOf(OFF_CHANGES_LINE_START), now.indexOf("\n", now.indexOf(OFF_CHANGES_LINE_START)));
 		assert(changesNow.includes(` ${FORGET_LOOK_FIRST_LINE} `), `the changes line names the look first, got ${JSON.stringify(changesNow)}`);
 		const frozen = now.split(OFF_KERNEL_LINE).join(OFF_KERNEL_LINE_BEFORE).split(changesNow).join(changesNow.replace(`${FORGET_LOOK_FIRST_LINE} `, ""));
@@ -532,14 +561,14 @@ try {
 		assert(forgetOffered(room.agentId), "it is offered the tool");
 		const told = kernelRulesNowInForceSection(frozen);
 		assert(told.includes("## Rules now in force") && told.includes(`With Learning off, these lines now read:\n\n${changesNow}\n\n${OFF_KERNEL_LINE}`), `it is told both lines as they read now, got ${JSON.stringify(told)}`);
-		assert(!kernelRulesNowInForceSection(now).includes("With Learning off"), `a conversation begun now is told nothing of them, got ${JSON.stringify(kernelRulesNowInForceSection(now))}`);
+		for (const text of [now, startTextOf(room)]) assert(!kernelRulesNowInForceSection(text).includes("With Learning off"), `a conversation begun on today's lines, long or short, is told nothing of them, got ${JSON.stringify(kernelRulesNowInForceSection(text))}`);
 		const onlyKernel = kernelRulesNowInForceSection(now.split(OFF_KERNEL_LINE).join(OFF_KERNEL_LINE_BEFORE));
 		assert(onlyKernel.includes(`With Learning off, this line now reads:\n\n${OFF_KERNEL_LINE}`) && !onlyKernel.includes(changesNow), `one line frozen: only that line is told, got ${JSON.stringify(onlyKernel)}`);
 	});
 
 	// --- A live answer, through the served room's connection ---------------------------------------------------------
 
-	await row("8 live on the desktop: the typed request deletes the note during the answer with no question, the result names it, the answer is kept out of learning; Undo under the answer brings it back once, and her next message tells the model which note is back, so a forget asked again deletes it; a request not in the message deletes nothing; a tool read before it in the answer changes nothing; a forget asked in a message sent while it ran goes ahead; a page closed before it ran still gets its row; Try again goes on with her message; a kill before the answer ends still keeps it out of learning, and a kill after the delete leaves no file of the room with the note's words", async () => {
+	await row("8 live on the desktop: the typed request asks and deletes the note during the answer, the result names it, the answer is kept out of learning; Undo under the answer brings it back once, and her next message tells the model which note is back, so a forget asked again deletes it; a request not in the message deletes nothing; a tool read before it in the answer changes nothing; a forget asked in a message sent while it ran goes ahead; a page closed before it ran still gets its row; Try again goes on with her message; a kill before the answer ends still keeps it out of learning, and a kill after the delete leaves no file of the room with the note's words", async () => {
 		const home = path.join(tempHome, "served-home");
 		const servedAgentDir = path.join(home, ".exxperts", "agent");
 		const servedAppDir = path.join(home, ".exxperts", "app");
@@ -615,12 +644,12 @@ try {
 			assert(model.roomRequests[offered]?.tools.includes(PERSISTENT_ROOM_FORGET_TOOL_NAME), `the room is offered the tool, got ${JSON.stringify(model.roomRequests[offered]?.tools)}`);
 			assert(toolEnd(from)?.result?.details?.outcome === "not-asked" && (await cards()).some((card) => card.text === BERLIN), `a request not in the message moves nothing, got ${JSON.stringify(toolEnd(from))}`);
 
-			// The typed request: nothing is asked; the note is deleted during the answer, and the answer is kept out of learning.
+			// The typed request: asked with the note, it is deleted during the answer, and the answer is kept out of learning.
 			const BERLIN_ASK = "Forget that I'm moving to Berlin";
 			const before = sessionEntries().map((entry) => entry.id);
 			model.roomLegs.push([forgetCall(BERLIN_ASK)]);
 			from = await say(BERLIN_ASK);
-			assert(questions(from).length === 0, `nothing is asked first, got ${JSON.stringify(questions(from))}`);
+			assert(questions(from).length === 1 && questions(from)[0]!.title === FORGET_ASK_TITLE && questions(from)[0]!.message === `- ${BERLIN}`, `the page is asked once, with the note, got ${JSON.stringify(questions(from))}`);
 			const deleted = toolEnd(from)!;
 			assert(deleted?.result.details?.outcome === "deleted" && deleted.result.details.deleted?.length === 1 && deleted.result.details.deleted[0].text === BERLIN, `the result names the note, got ${JSON.stringify(deleted)}`);
 			assert(!(await cards()).some((card) => card.text === BERLIN) && !(await archive()).some((row) => row.text === BERLIN), "it is in neither memory nor the archive");
@@ -648,13 +677,13 @@ try {
 			const twice = await undo(agentId, conversationId, deleted.callId, deleted.result.details.deleted);
 			assert(twice.status === 200 && twice.body.alreadySaved === true && (await cards()).filter((card) => card.text === BERLIN).length === 1, `a second press adds nothing, got ${JSON.stringify(twice)}`);
 
-			// Asked again after the Undo, with a tool before it in the same answer: her typed request still deletes, with no
-			// question.
+			// Asked again after the Undo, with a tool before it in the same answer: her typed request still deletes,
+			// and the question is the same.
 			const AGAIN = `${ASK}, it fell through.`;
 			const askedAgain = model.roomRequests.length;
 			model.roomLegs.push([{ name: "memory_recall", arguments: { query: "Berlin" } }], [forgetCall(ASK)]);
 			from = await say(AGAIN);
-			assert(questions(from).length === 0 && toolEnd(from)?.result?.details?.outcome === "deleted" && !(await cards()).some((card) => card.text === BERLIN), `a tool read before it changes nothing, got ${JSON.stringify(toolEnd(from))}`);
+			assert(questions(from).length === 1 && questions(from)[0]!.message === `- ${BERLIN}` && toolEnd(from)?.result?.details?.outcome === "deleted" && !(await cards()).some((card) => card.text === BERLIN), `a tool read before it changes nothing, got ${JSON.stringify(toolEnd(from))}`);
 
 			// What the Undo changed reaches the model with her next message: a line in front of it says which note is back, and
 			// the start text holds it again, so the chat's "deleted" above is not taken for what memory holds. The room is told
@@ -666,7 +695,7 @@ try {
 			};
 			assert(toModel(askedAgain).startsWith(MEMORY_CHANGED_OPEN) && toModel(askedAgain).split(BERLIN).length === 2 && toModel(askedAgain).endsWith(AGAIN), `the message after the Undo tells the model the note is back, got ${JSON.stringify(toModel(askedAgain))}`);
 			assert(startText(askedAgain).includes(BERLIN), "after the Undo, the start text holds the note again");
-			assert(startText(askedAgain).includes(FORGET_LOOK_FIRST_LINE) && (model.roomRequests[askedAgain]?.body ?? "").split(FORGET_LOOK_FIRST_LINE).length === 3, "the room and the forget's description both say to look in memory before saying a note is gone");
+			assert(startText(askedAgain).includes(FORGET_LOOK_FIRST_LINE) && (model.roomRequests[askedAgain]?.body ?? "").split(FORGET_LOOK_FIRST_LINE).length === 2, "the room is told once to look in memory before saying a note is gone");
 			const againEntry = sessionEntries().find((entry) => entry.type === "message" && entry.message?.role === "user" && sentMessageText(entry.message.content) === AGAIN);
 			assert(againEntry && userAuthoredPromptText(String(againEntry.message.content?.[0]?.text ?? againEntry.message.content)) === AGAIN, "shown, edited or read as hers, the message is her words alone");
 			const toldOnce = model.roomRequests.length;
@@ -685,14 +714,14 @@ try {
 			await waitUntil(() => frames.slice(from).some((frame) => frame.type === "steer_waiting" && frame.id === "steer-tea"), "the message waits for the step");
 			model.holdRooms = false;
 			model.letRoomsGo();
-			await waitUntil(() => frames.slice(from).some((frame) => frame.type === "event" && frame.event?.type === "agent_end"), "the answer ends");
+			await answerEach(true)(from);
 			await waitForTurnSettled(requestJson, agentId, "the answer settles");
 			const steered = toolEnd(from);
-			assert(questions(from).length === 0 && steered?.result.details?.outcome === "deleted" && steered.result.details.deleted?.[0]?.text === TEA, `a forget asked in a message sent while the answer ran deletes the note, got ${JSON.stringify(steered)}`);
+			assert(questions(from).length === 1 && steered?.result.details?.outcome === "deleted" && steered.result.details.deleted?.[0]?.text === TEA, `a forget asked in a message sent while the answer ran deletes the note, got ${JSON.stringify(steered)}`);
 			assert((await undo(agentId, conversationId, steered.callId, steered.result.details.deleted)).status === 200 && (await cards()).some((card) => card.text === TEA), "Undo puts it back");
 
-			// Asked in a room whose page closed before the forget ran: the forget goes ahead, and the step the conversation
-			// keeps holds what it deleted, so the row and its Undo are drawn when the page is opened again.
+			// Asked in a room whose page closed before the forget ran: nothing goes with nobody there to say yes, the question
+			// waits for the page and is asked when it opens again; and the step the conversation keeps holds what it deleted, so the row and its Undo are drawn when the page is opened again.
 			const away = String((await requestJson("/api/persistent-agents", { method: "POST", body: JSON.stringify({ displayName: "Served Forget Away", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) })).body.agent.id);
 			const unwatched = "served_forget_unwatched";
 			assert((await requestJson(`/api/persistent-agents/${away}/threads/${unwatched}`, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: CHAT, items: [] }) })).status === 200, "its conversation opens");
@@ -719,7 +748,13 @@ try {
 			await closeAway(first.socket);
 			model.holdRooms = false;
 			model.letRoomsGo();
-			await waitForTurnSettled(requestJson, away, "the unwatched answer settles");
+			await new Promise((resolve) => setTimeout(resolve, 1_500));
+			assert((await awayNotes()).includes(TEA), "with the page away the note stays");
+			const back = await openAway();
+			saysYesToForget(back.socket);
+			for (const card of back.frames.filter((frame) => frame.type === "ui_request" && frame.kind === "confirm")) back.socket.send(JSON.stringify({ type: "ui_response", id: card.id, value: true }));
+			await waitForTurnSettled(requestJson, away, "the answer settles once its question is answered");
+			await closeAway(back.socket);
 			const kept = ((await requestJson(`/api/persistent-agents/${away}/threads/${unwatched}`)).body?.thread?.items ?? []).filter((item: any) => item.kind === "tool" && item.name === PERSISTENT_ROOM_FORGET_TOOL_NAME);
 			assert(kept.length === 1 && kept[0].callId && kept[0].details?.outcome === "deleted" && kept[0].details.deleted?.[0]?.text === TEA && !(await awayNotes()).includes(TEA), `the conversation keeps the forget's step with what it deleted, got ${JSON.stringify(kept)}`);
 			assert((await undo(away, unwatched, String(kept[0].callId), kept[0].details.deleted)).status === 200 && (await awayNotes()).includes(TEA), "its Undo puts it back");
@@ -733,10 +768,11 @@ try {
 			const againFrames: Array<Record<string, any>> = [];
 			againSocket.addEventListener("message", (event: { data: unknown }) => { try { againFrames.push(JSON.parse(String(event.data))); } catch {} });
 			await new Promise<void>((resolve, reject) => { againSocket.addEventListener("open", () => resolve()); againSocket.addEventListener("error", () => reject(new Error("the third room's live connection failed"))); });
+			saysYesToForget(againSocket);
 			await waitUntil(() => againFrames.some((frame) => frame.type === "ready"), "the third room's ready frame");
-			// The answer's first step runs (a forget whose words aren't hers moves nothing), then its next call fails.
+			// The answer's first step runs (a forget whose words aren't hers and that names no note moves nothing), then its next call fails.
 			model.holdRooms = true;
-			model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: "forget the tea", notes: [TEA] } }]);
+			model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: "forget the tea", notes: [] } }]);
 			againSocket.send(JSON.stringify({ type: "prompt", id: "turn_failed", text: "please forget that I like green tea" }));
 			await waitUntil(() => model.roomsHeld.length === 1, "the answer's first call is held");
 			model.refuseRooms = 1;
@@ -794,6 +830,7 @@ try {
 				const openedFrames: Array<Record<string, any>> = [];
 				opened.addEventListener("message", (event: { data: unknown }) => { try { openedFrames.push(JSON.parse(String(event.data))); } catch {} });
 				await new Promise<void>((resolve, reject) => { opened.addEventListener("open", () => resolve()); opened.addEventListener("error", () => reject(new Error("the fourth room's live connection failed"))); });
+				saysYesToForget(opened);
 				await waitUntil(() => openedFrames.some((frame) => frame.type === "ready"), "the fourth room's ready frame");
 				return { socket: opened, frames: openedFrames };
 			};
@@ -816,9 +853,9 @@ try {
 			model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: "please forget my locker", notes: [LOCKER] } }]);
 			assert((await sayInBoth(DATE_ASK))?.outcome === "deleted", "the second forget deletes its note");
 			await closeAway(bothPage.socket);
-			// Her pause has begun: the clock says the last answer ended six minutes ago, and she opens the room again.
+			// Her pause has begun: the clock says the last answer ended 31 minutes ago (LITTLE_LEARN_MS, as little is new since the last learn), and she opens the room again.
 			const clock = path.join(servedRoot, both, "runtime", "chat-calls", `${bothChat}.json`);
-			fs.writeFileSync(clock, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(clock, "utf-8")), endedAt: new Date(Date.now() - 6 * 60_000).toISOString() })}\n`);
+			fs.writeFileSync(clock, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(clock, "utf-8")), endedAt: new Date(Date.now() - 31 * 60_000).toISOString() })}\n`);
 			const backAgain = await openBoth();
 			await waitUntil(() => learnedFrom("the festival moved to 21 June", pauseBefore), "the learn as her pause begins reads her message with the correction");
 			await closeAway(backAgain.socket);
@@ -850,6 +887,7 @@ try {
 			model.holdRooms = true;
 			model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: TEA_ASK, notes: [TEA] } }]);
 			from = frames.length;
+			saysYesToForget(socket);
 			socket.send(JSON.stringify({ type: "prompt", id: "turn_killed", text: TEA_ASK }));
 			await waitUntil(() => model.roomsHeld.length === 1, "the forget's call is held");
 			model.roomsHeld.shift()!();
@@ -1101,7 +1139,7 @@ try {
 		assert(!calls.some((call) => call.body.includes("Plan the venue")), `${label}: no learn request holds the older turn, got ${calls.length} calls`);
 	};
 
-	await row("15d live on the desktop with Learning off: the room is offered the forget and not the learn; her typed request deletes the note during the answer with no question, and the result names it; a request not in her message and a quote no note says delete nothing; Undo brings it back once; History has the delete (the page smoke reads the line after a reload); every entry of the exchange, her message included, is kept out of learning, and with Learning on again a learn reads none of it while it reads what is said after", async () => {
+	await row("15d live on the desktop with Learning off: the room is offered the forget and not the learn; her typed request asks and deletes the note during the answer, and the result names it; a request not in her message and a quote no note says delete nothing; Undo brings it back once; History has the delete (the page smoke reads the line after a reload); every entry of the exchange, her message included, is kept out of learning, and with Learning on again a learn reads none of it while it reads what is said after", async () => {
 		const home = path.join(tempHome, "served-off-home");
 		const offAgentDir = path.join(home, ".exxperts", "agent");
 		const offAppDir = path.join(home, ".exxperts", "app");
@@ -1138,6 +1176,7 @@ try {
 			socket.addEventListener("message", (event: { data: unknown }) => { try { frames.push(JSON.parse(String(event.data))); } catch {} });
 			await new Promise<void>((resolve, reject) => { socket.addEventListener("open", () => resolve()); socket.addEventListener("error", () => reject(new Error("the room's live connection failed"))); });
 			await waitUntil(() => frames.some((frame) => frame.type === "ready"), "the room's ready frame");
+			saysYesToForget(socket);
 			const toolEnd = (from: number) => {
 				const message = frames.slice(from).find((frame) => frame.type === "event" && frame.event?.type === "message_end" && frame.event?.message?.role === "toolResult" && frame.event.message.toolName === PERSISTENT_ROOM_FORGET_TOOL_NAME)?.event.message;
 				return message ? { details: message.details, callId: String(message.toolCallId) } : undefined;
@@ -1166,12 +1205,12 @@ try {
 			from = await say("please forget my cat's name");
 			assert(toolEnd(from)?.details?.outcome === "none" && (await cards()).includes(BERLIN) && (await cards()).includes(TEA), `a quote no note says deletes nothing, got ${JSON.stringify(toolEnd(from))}`);
 
-			// Her typed request: nothing is asked, and the note is deleted during the answer.
+			// Her typed request: asked, and the note is deleted during the answer.
 			const OFF_ASK = "Forget that I'm moving to Berlin";
 			const before = sessionEntries().map((entry) => entry.id);
 			model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: OFF_ASK, notes: [BERLIN] } }]);
 			from = await say(OFF_ASK);
-			assert(!frames.slice(from).some((frame) => frame.type === "ui_request"), "nothing is asked first");
+			assert(frames.slice(from).filter((frame) => frame.type === "ui_request" && frame.message === `- ${BERLIN}`).length === 1, "it is asked once, with the note");
 			const deleted = toolEnd(from);
 			assert(deleted?.details?.outcome === "deleted" && deleted.details.deleted?.length === 1 && deleted.details.deleted[0].text === BERLIN, `the result names the note, got ${JSON.stringify(deleted)}`);
 			assert(!(await cards()).includes(BERLIN) && (await cards()).includes(TEA), "the note is out of memory, and the other stays");
@@ -1291,19 +1330,19 @@ try {
 
 	await row("10i her statement and her forget of it, before any learn: both are read in one request, with the rule that a message asking to forget states nothing and nothing it names is saved from above it; whether it is saved is the model's to follow", async () => {
 		const room = makeRoom("statement then forget");
-		said(room, "FACT the door code is 2290.");
+		said(room, "FACT the desk code is 2290.");
 		answered(room, "Noted.");
-		await forgetTurnIn(room, "please forget the door code", []);
+		await forgetTurnIn(room, "please forget the desk code", []);
 		const calls = await learnNow(room);
-		const both = calls.find((call) => call.prompt.includes("the door code is 2290") && call.prompt.includes("please forget the door code"));
+		const both = calls.find((call) => call.prompt.includes("the desk code is 2290") && call.prompt.includes("please forget the desk code"));
 		assert(both && both.prompt.includes(LEARN_FORGOTTEN_RULE), `her statement and her forget are in one request with the rule, got ${calls.map((call) => call.prompt.slice(-400)).join(" | ")}`);
 		assert(!inSomeRequest(calls, "ANSWER-AFTER-FORGET"), "the forget's answer is in no request");
 	});
 
 	await row("10n as 10m with the forget's answer kept out of learning as the live step keeps it: the request that reads the statement still carries her later forget, with the rule", async () => {
 		const room = makeRoom("marked forget in a later part");
-		const STATED = "FACT the door code is 2290.";
-		const ASKED = "please forget the door code";
+		const STATED = "FACT the desk code is 2290.";
+		const ASKED = "please forget the desk code";
 		said(room, STATED, 400);
 		answered(room, "Noted.");
 		said(room, "Here are the notes from the supplier review.", 400);
@@ -1323,8 +1362,8 @@ try {
 
 	await row("10m her statement and her forget of it in a stretch too long for one request: the request that reads the statement also carries her forget, below the chat and named as a later message, with the rule; the request that reads the forget reads it as chat", async () => {
 		const room = makeRoom("forget in a later part");
-		const STATED = "FACT the door code is 2290.";
-		const ASKED = "please forget the door code";
+		const STATED = "FACT the desk code is 2290.";
+		const ASKED = "please forget the desk code";
 		said(room, STATED, 400);
 		answered(room, "Noted.");
 		said(room, "Here are the notes from the supplier review.", 400);
@@ -1380,11 +1419,12 @@ try {
 		assert(LEARN_FORGOTTEN_RULE.includes("never a reason to remove or change a note"), `the learn's rule says it, got ${LEARN_FORGOTTEN_RULE}`);
 	});
 
-	await row("10l on the desktop the forget tells the assistant deleted, never taken out or removed, whatever it did, and the deleted result says to say so: a deleted note is not in the archive", async () => {
+	await row("10l on the desktop the forget tells the assistant deleted, never taken out or removed, whatever it did, and the deleted result says to say so and names Undo as the way back: a deleted note is not in the archive", async () => {
 		const room = roomWithNotes("says deleted");
 		const LISBON = "I live in Lisbon.";
 		const said = [
-			["none", await forget(room.agentId, { request: ASK, notes: [LISBON] })],
+			["none", await forget(room.agentId, { request: ASK_CELLO, notes: [LISBON] }, { typed: [ASK_CELLO] })],
+			["unclear", await forget(room.agentId, { request: ASK, notes: [LISBON] })],
 			["not-asked", await forget(room.agentId, { request: ASK, notes: [BERLIN] }, { typed: ["What is on today?"] })],
 			["scheduled", await forget(room.agentId, { request: ASK, notes: [BERLIN] }, { scheduled: true })],
 			["not-yours", await forget(room.agentId, { request: ASK, notes: [BERLIN] }, { may: false })],
@@ -1395,7 +1435,8 @@ try {
 			assert(details.outcome === outcome, `the ${outcome} case is reached, got ${details.outcome}: ${text}`);
 			assert(!/taken out|take notes out|\bremov/i.test(text.replace(FORGET_SAY_DELETED_LINE, "")), `the ${outcome} result says deleted, never taken out or removed, got ${text}`);
 		}
-		assert(said[5][1].text.includes(FORGET_SAY_DELETED_LINE), `the deleted result says to say deleted, got ${said[5][1].text}`);
+		assert(said.at(-1)![1].text.includes(FORGET_SAY_DELETED_LINE), `the deleted result says to say deleted, got ${said.at(-1)![1].text}`);
+		assert(/way back is Undo under your answer, never Archived notes/.test(FORGET_SAY_DELETED_LINE), `the way back is Undo, never Archived notes, got ${FORGET_SAY_DELETED_LINE}`);
 	});
 
 	// A forget she took back with Undo: the note is back under a new id, and a later learn reads her ask with nothing of the
@@ -1406,7 +1447,7 @@ try {
 	/** Her forget turn as the chat holds it: the step keyed by the room's conversation and the chat's own call, as the live room keys it. */
 	const forgetIn = async (room: { agentId: string; threadId: string; session: any }, ask: string, params: { notes: string[]; shorten?: Array<{ note: string; keep: string }> }, callId: string) => {
 		said(room, ask);
-		const result = await forget(room.agentId, { request: ask, ...params }, { typed: [ask], callId, conversationId: room.threadId });
+		const result = await forget(room.agentId, { request: ask, ...params }, { typed: [ask], callId, conversationId: room.threadId, insists: true });
 		readTool(room, result.text, { name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: ask, ...params }, id: callId });
 		answered(room, `Deleted from memory: ${[...params.notes, ...(params.shorten ?? []).map((part) => part.note)].join("; ")}`);
 		assert(result.details.outcome === "deleted", `the forget deletes, got ${JSON.stringify(result.details)}`);
@@ -1469,8 +1510,8 @@ try {
 	});
 
 	await row("10q after a forget of part of a note and its Undo, a learn whose change back to the shortened words rests on her ask leaves the note whole; her later message that changes it still does", async () => {
-		const VAN = "The catering van is a grey Renault Master, parked in bay 7.";
-		const VAN_KEPT = "The catering van is a grey Renault Master.";
+		const VAN = "The catering van is a grey Tarvo Lasta, parked in bay 7.";
+		const VAN_KEPT = "The catering van is a grey Tarvo Lasta.";
 		const ASK_BAY = "Please forget where the catering van is parked.";
 		const room = makeRoom("change on an undone forget");
 		addMemoryEntry(room.agentId, { kind: "fact", text: VAN });
@@ -1555,6 +1596,83 @@ try {
 		assert(notesOf(room.agentId).some((entry) => entry.id === back.id && entry.text === STADTWERKE), `a remove resting on her ask leaves the note she brought back, got ${noteTexts(room.agentId).join(" | ")}`);
 	});
 
+	await row("10o2 shown the note and answered with No, she keeps it: a learn whose remove rests on that ask takes out no note at all, one whose change does leaves that note; her later message that says it no longer holds takes it out", async () => {
+		const room = makeRoom("remove after a no");
+		const ASK_ANY = "Please delete the note about the Stadtwerke lunch order, and the Stadtwerke door code.", DOOR = "The Stadtwerke door opens at seven.";
+		for (const text of [STADTWERKE, DOOR]) addMemoryEntry(room.agentId, { kind: "fact", text });
+		const idOf = (text: string) => notesOf(room.agentId).find((entry) => entry.text === text)!.id;
+		said(room, ASK_ANY);
+		const no = await forget(room.agentId, { request: ASK_ANY, notes: [STADTWERKE] }, { typed: [ASK_ANY], callId: "call_1", conversationId: room.threadId }, false);
+		assert(no.details.outcome === "declined", `she says no, got ${JSON.stringify(no.details)}`);
+		readTool(room, no.text, { name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: ASK_ANY, notes: [STADTWERKE] }, id: "call_1", details: no.details });
+		answered(room, "Then it stays.");
+		await learnResting(room, ASK_ANY, [{ op: "remove", id: idOf(DOOR) }, { op: "change", id: idOf(STADTWERKE), text: "The Stadtwerke lunch order is every first Monday." }, { op: "remove", id: idOf(STADTWERKE) }]);
+		assert(noteTexts(room.agentId).includes(STADTWERKE) && noteTexts(room.agentId).includes(DOOR) && readArchive(room.agentId).length === 0, `both stay as they were, got ${noteTexts(room.agentId).join(" | ")}`);
+		const NO_LONGER = "The Stadtwerke cancelled their lunch order, it has ended.";
+		said(room, NO_LONGER);
+		answered(room, "Understood.");
+		await learnResting(room, NO_LONGER, { op: "remove", id: idOf(STADTWERKE) });
+		assert(!noteTexts(room.agentId).includes(STADTWERKE), `allowed: her later message takes it out, got ${noteTexts(room.agentId).join(" | ")}`);
+	});
+
+	// A note on somebody else, told in the same message, was gone after "Forget everything about Odile Brandt", and no answer named it.
+	await row("10w after a forget, a learn whose remove rests on that ask, or on a question beside it, leaves a note that shares no word with it; one that does goes, and so does a note her same message ends", async () => {
+		const CEDAR = "No cedar in the walk-in shower, for Odile Brandt.", PLANTS = "Odile waters the plants on Fridays.", TERESA = "Teresa the plumber comes on Tuesdays.";
+		const ASK = "Forget everything about Odile Brandt, please.", QUESTION = "Thanks. When does the plumber come?";
+		const room = makeRoom("remove of a note on somebody else");
+		for (const text of [CEDAR, PLANTS, TERESA]) addMemoryEntry(room.agentId, { kind: "fact", text });
+		const idOf = (of: { agentId: string }, text: string) => notesOf(of.agentId).find((entry) => entry.text === text)!.id;
+		await forgetIn(room, ASK, { notes: [CEDAR] }, "call_1");
+		await learnResting(room, ASK, [{ op: "remove", id: idOf(room, TERESA) }, { op: "remove", id: idOf(room, PLANTS) }]);
+		assert(noteTexts(room.agentId).includes(TERESA) && !noteTexts(room.agentId).includes(PLANTS), `the plumber's note stays and the other one on Odile goes, got ${noteTexts(room.agentId).join(" | ")}`);
+		const asked = makeRoom("remove on a question beside a forget");
+		for (const text of [CEDAR, TERESA]) addMemoryEntry(asked.agentId, { kind: "fact", text });
+		await forgetIn(asked, ASK, { notes: [CEDAR] }, "call_1");
+		said(asked, QUESTION);
+		answered(asked, "On Tuesdays.");
+		await learnResting(asked, QUESTION, { op: "remove", id: idOf(asked, TERESA) });
+		assert(noteTexts(asked.agentId).includes(TERESA), `a question ends no note, got ${noteTexts(asked.agentId).join(" | ")}`);
+		// A forget that found nothing has met no ask: the learn may still finish it.
+		const missed = makeRoom("remove after a forget that found nothing"), SISTER = "Please forget what I told you about my sister's wedding.", WEDDING = "Clara marries at the lake in June.";
+		for (const text of [WEDDING, TERESA]) addMemoryEntry(missed.agentId, { kind: "fact", text });
+		said(missed, SISTER);
+		const nothing = await forget(missed.agentId, { request: SISTER, notes: [] }, { typed: [SISTER], callId: "call_1", conversationId: missed.threadId });
+		assert(nothing.details.outcome === "none", `no note shares a word with that ask, got ${JSON.stringify(nothing.details)}`);
+		readTool(missed, nothing.text, { name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: SISTER, notes: [] }, id: "call_1", details: nothing.details });
+		answered(missed, "I have no note about that.");
+		await learnResting(missed, SISTER, { op: "remove", id: idOf(missed, WEDDING) });
+		assert(!noteTexts(missed.agentId).includes(WEDDING) && noteTexts(missed.agentId).includes(TERESA), `the note the forget missed goes, got ${noteTexts(missed.agentId).join(" | ")}`);
+		const BOTH = "Forget everything about Odile Brandt. Teresa has retired, so no plumber comes any more.";
+		const ended = makeRoom("another note ended beside a forget");
+		for (const text of [CEDAR, TERESA]) addMemoryEntry(ended.agentId, { kind: "fact", text });
+		await forgetIn(ended, BOTH, { notes: [CEDAR] }, "call_1");
+		await learnResting(ended, BOTH, { op: "remove", id: idOf(ended, TERESA) });
+		assert(!noteTexts(ended.agentId).includes(TERESA), `allowed: what the same message ends goes, got ${noteTexts(ended.agentId).join(" | ")}`);
+	});
+
+	// A heading the note-taking had written, "Pergola Imfeld", stood empty over a new chat's memory after "forget everything about Kaspar Imfeld".
+	await row("10x a heading whose last note a forget takes goes with it, from the notes file and from what a new chat reads, whatever its name; one with a note left stays, and Undo brings the note back under it", async () => {
+		const LARCH = "Larch pergola for Kaspar Imfeld, to stand by 12 June 2027", CRANE = "Selma Roth drives the crane, phone 555 01 77", DOOR = "The side door sticks", GATE = "Kaspar Imfeld has a key to the gate";
+		const room = makeRoom("a heading left empty");
+		for (const [topic, text] of [["Pergola Imfeld", LARCH], ["Pergola Imfeld", CRANE], ["House", DOOR], ["House", GATE]]) addMemoryEntry(room.agentId, { kind: "fact", topic, text });
+		const headings = () => (fs.readFileSync(path.join(roomDir(room.agentId), "L1b", "current.md"), "utf-8").match(/^### .+$/gm) ?? []).join(" | ");
+		await forget(room.agentId, { request: "Forget everything about Kaspar Imfeld", notes: [LARCH, GATE] }, { typed: ["Forget everything about Kaspar Imfeld"] });
+		assert(headings().includes("Pergola Imfeld") && headings().includes("House"), `with a note left under each, both headings stay, got ${headings()}`);
+		const rest = await forget(room.agentId, { request: "Forget Selma's number too", notes: [CRANE] }, { typed: ["Forget Selma's number too"], callId: "call_2" });
+		assert(!noteTexts(room.agentId).includes(CRANE), `the last note under it is deleted, got ${noteTexts(room.agentId).join(" | ")}`);
+		assert(!headings().includes("Imfeld") && headings().includes("House"), `the empty heading goes and the other stays, got ${headings()}`);
+		assert(!startTextOf(room).includes("Imfeld"), "a new chat reads nothing of the name");
+		const undone = restoreDeletedNotes(room.agentId, { undoOf: forgottenRowKey("conversation_1", "call_2"), notes: rest.details.deleted });
+		const under = loadMemoryDocument(room.agentId, { migrate: false }).doc.topics.find((topic) => topic.entries.some((entry) => entry.text === CRANE))?.title;
+		assert(undone.restored === 1 && under === "Pergola Imfeld", `Undo brings it back under its heading, got ${under}`);
+		// A note cut to somebody else's part doesn't bring the name back over what is left of it.
+		const cut = makeRoom("a heading over a note cut short");
+		const BOTH = "Selma Roth drives the crane for the Imfeld pergola, phone 555 01 77", HERS = "Selma Roth, phone 555 01 77";
+		addMemoryEntry(cut.agentId, { kind: "fact", topic: "Pergola Imfeld", text: BOTH });
+		await forget(cut.agentId, { request: "Forget everything about Kaspar Imfeld", notes: [], shorten: [{ note: BOTH, keep: HERS }] }, { typed: ["Forget everything about Kaspar Imfeld"] });
+		assert(noteTexts(cut.agentId).includes(HERS) && !startTextOf(cut).includes("Imfeld"), `her number stays and the name goes, got ${noteTexts(cut.agentId).join(" | ")} in ${startTextOf(cut).match(/^### .+$/gm)?.join(" | ")}`);
+	});
+
 	// A quote that names no note in its own words: the tool searches the room's notes as the recall tool does, and takes a
 	// note only when it holds the quote's numbers, dates and names and shares a word with her ask, or ranks clearly first.
 	const roomOf = (label: string, texts: readonly string[]) => {
@@ -1576,13 +1694,23 @@ try {
 		const HEADCOUNT = "The headcount is 5000.";
 		const room = roomOf("near miss", [BUDGET, HEADCOUNT]);
 		const other = await asking(room.agentId, "please forget the Lisbon budget of 6000", ["the Lisbon budget is 6000"]);
-		assert(other.details.outcome === "none" && noteTexts(room.agentId).includes(BUDGET) && noteTexts(room.agentId).includes(HEADCOUNT), `another amount takes nothing, got ${JSON.stringify(other.details)}`);
+		// It shares the name "Lisbon", so the room is shown it once; it is never taken by itself.
+		assert(other.details.outcome === "unclear" && other.text.includes(BUDGET) && !other.text.includes(HEADCOUNT) && noteTexts(room.agentId).includes(BUDGET) && noteTexts(room.agentId).includes(HEADCOUNT), `another amount takes nothing, got ${JSON.stringify(other.details)}`);
 		const alone = roomOf("near miss alone", [HEADCOUNT]);
 		const sharesAmount = await asking(alone.agentId, "please forget the budget of 5000", ["the budget is 5000"]);
 		assert(sharesAmount.details.outcome === "none" && noteTexts(alone.agentId).includes(HEADCOUNT), `a note that shares only the amount is not taken, got ${JSON.stringify(sharesAmount.details)}`);
 		// The allowed neighbour: the same ask in a room that holds the budget note takes that note alone.
 		const meant = await asking(room.agentId, "please forget the budget of 5000", ["the budget is 5000"]);
 		assert(meant.details.outcome === "deleted" && took(meant.details).join() === BUDGET && noteTexts(room.agentId).includes(HEADCOUNT), `the budget note is taken and the headcount stays, got ${JSON.stringify(meant.details)}`);
+	});
+
+	await row("11p an ask that says a note in other grammar takes that note, and leaves one that says something else", async () => {
+		const PLUMS = "I love plums.", PEARS = "I love pears.", NOT = "I don't love figs.";
+		const room = roomOf("plums", [PLUMS, PEARS, NOT]);
+		const plums = await asking(room.agentId, "Forget that I love plums", ["The user loves plums"]);
+		assert(plums.details.outcome === "deleted" && !noteTexts(room.agentId).includes(PLUMS) && noteTexts(room.agentId).includes(PEARS), `the note that says it goes, and no other, got ${JSON.stringify(plums.details)} and ${noteTexts(room.agentId).join(" | ")}`);
+		const figs = await asking(room.agentId, "Forget that I love figs", ["The user loves figs"]);
+		assert(figs.details.outcome !== "deleted" && noteTexts(room.agentId).includes(NOT), `a note that says the opposite stays, got ${JSON.stringify(figs.details)}`);
 	});
 
 	await row("11c a quote two notes fit, neither clearly: nothing is taken, and both go back to the assistant to ask which she means", async () => {
@@ -1604,7 +1732,7 @@ try {
 	});
 
 	const HOTEL = "My hotel booking is refundable.";
-	const NINE = [BERLIN, TEA, "The Lisbon budget is 5,000 euros.", "Prefers morning calls.", "Works with Anna on Project Atlas.", "Drives a blue Volvo.", "Allergic to peanuts.", "Uses a standing desk.", "Plays tennis on Thursdays."];
+	const NINE = [BERLIN, TEA, "The Lisbon budget is 5,000 euros.", "Prefers morning calls.", "Works with Anna on Project Atlas.", "Drives a blue Velto.", "Allergic to peanuts.", "Uses a standing desk.", "Plays tennis on Thursdays."];
 
 	await row("11e a quote with no value that shares only some of its words with the one note it finds deletes nothing and goes back to ask, alone or among ten notes", async () => {
 		for (const [label, texts] of [["one note", [HOTEL]], ["ten notes", [HOTEL, ...NINE]]] as const) {
@@ -1672,20 +1800,20 @@ try {
 		const room = tripRoom("refused twice");
 		const answer = [ASK_VENUE];
 		const tool = createPersistentRoomForgetTool({ roomId: room.agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => answer, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
-		const call = async (id: string, keep: string) => (await (tool.execute as any)(id, { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep }] }, undefined, undefined, { hasUI: true, ui: {} })).details;
+		const call = async (id: string, keep: string) => (await (tool.execute as any)(id, { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep }] }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } })).details;
 		// Once in each of two answers: refused both times, nothing goes.
 		assert((await call("call_a", "The Lisbon trip costs 6000 euros.")).outcome === "not-shortened", "refused in the first answer");
 		const other = createPersistentRoomForgetTool({ roomId: room.agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => [ASK_VENUE], readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
-		assert((await (other.execute as any)("call_b", { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep: "The Lisbon trip costs 6000 euros." }] }, undefined, undefined, { hasUI: true, ui: {} })).details.outcome === "not-shortened" && noteTexts(room.agentId).includes(TRIP), "refused once in another answer, the note stays");
+		assert((await (other.execute as any)("call_b", { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep: "The Lisbon trip costs 6000 euros." }] }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } })).details.outcome === "not-shortened" && noteTexts(room.agentId).includes(TRIP), "refused once in another answer, the note stays");
 		// The second refusal in the first answer: the person asked to keep the rest, so the note stays as it is.
 		const before = placeOf(room.agentId, TRIP)!;
-		const twice = await (tool.execute as any)("call_c", { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep: "The Lisbon trip is in June, at the Harbour Hall." }] }, undefined, undefined, { hasUI: true, ui: {} });
+		const twice = await (tool.execute as any)("call_c", { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep: "The Lisbon trip is in June, at the Harbour Hall." }] }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } });
 		assert(twice.details.outcome === "not-shortened" && JSON.stringify(placeOf(room.agentId, TRIP)) === JSON.stringify(before), `the note stays word for word, got ${JSON.stringify(twice)}`);
 		assert(String(twice.content[0].text).includes(`"${TRIP}" was left as it is: that part of it could not be taken out.`) && String(twice.content[0].text).includes("ask to delete the whole note, or change it themselves in the Memory tab"), `the model is told, got ${twice.content[0].text}`);
 		assert(forgetStepLine(twice.details) === FORGET_STEP_NOTHING_LINE, `the line under the answer says nothing was taken out, got ${forgetStepLine(twice.details)}`);
 		// A third entry in a later step of the same answer, a valid part or the whole note, takes nothing of it.
 		for (const [id, params] of [["call_d", { notes: [], shorten: [{ note: TRIP, keep: TRIP_KEPT }] }], ["call_e", { notes: [TRIP] }], ["call_f", { notes: [], shorten: [{ note: TRIP, keep: "" }] }]] as const) {
-			const later = await (tool.execute as any)(id, { request: ASK_VENUE, ...params }, undefined, undefined, { hasUI: true, ui: {} });
+			const later = await (tool.execute as any)(id, { request: ASK_VENUE, ...params }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } });
 			assert(later.details.outcome === "not-shortened" && String(later.content[0].text).includes("could not be taken out") && JSON.stringify(placeOf(room.agentId, TRIP)) === JSON.stringify(before), `${id}: nothing of the note goes, got ${JSON.stringify(later)}`);
 		}
 		assert(!findMemoryEditRecord(room.agentId, (record) => record.kind === "forget" || record.entryOperation === "shorten"), "nothing is in History");
@@ -1696,10 +1824,10 @@ try {
 		const ASK_TRIP = "please delete the whole note about the Lisbon trip";
 		let answer = [ASK_VENUE];
 		const tool = createPersistentRoomForgetTool({ roomId: room.agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => answer, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
-		for (const id of ["call_a", "call_b"]) assert((await (tool.execute as any)(id, { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep: "The Lisbon trip costs 6000 euros." }] }, undefined, undefined, { hasUI: true, ui: {} })).details.outcome === "not-shortened", `${id}: refused`);
+		for (const id of ["call_a", "call_b"]) assert((await (tool.execute as any)(id, { request: ASK_VENUE, notes: [], shorten: [{ note: TRIP, keep: "The Lisbon trip costs 6000 euros." }] }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } })).details.outcome === "not-shortened", `${id}: refused`);
 		assert(noteTexts(room.agentId).includes(TRIP), "two refusals leave the note");
 		answer = [ASK_TRIP];
-		const deleted = await (tool.execute as any)("call_c", { request: ASK_TRIP, notes: [TRIP] }, undefined, undefined, { hasUI: true, ui: {} });
+		const deleted = await (tool.execute as any)("call_c", { request: ASK_TRIP, notes: [TRIP] }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } });
 		assert(deleted.details.outcome === "deleted" && deleted.details.deleted?.length === 1 && deleted.details.deleted[0].text === TRIP && deleted.details.deleted[0].kept === undefined, `the later answer deletes the whole note, got ${JSON.stringify(deleted.details)}`);
 		assert(!noteTexts(room.agentId).some((text) => text.includes("Lisbon")), "no note of the trip stays");
 	});
@@ -1787,8 +1915,6 @@ try {
 		assert(done.details.outcome === "deleted" && done.details.deleted?.length === 1 && done.details.deleted[0]!.kept === TRIP_KEPT && done.details.deleted[0]!.removed === "the venue is the Harbour Hall", `the step takes only the part, got ${JSON.stringify(done.details)}`);
 		assert(noteTexts(room.agentId).includes(TRIP_KEPT) && !noteTexts(room.agentId).includes(TRIP) && placeOf(room.agentId, TRIP_KEPT)?.pinned === true, `the note is kept shortened, got ${JSON.stringify(noteTexts(room.agentId))}`);
 		assert(/from a note that now says/.test(done.text), `the model is told the note is kept shortened, got ${done.text}`);
-		const line = forgetLineWords("deleted", done.details.deleted);
-		assert(line === `${SHORTENED_ROW_LEAD} the venue is the Harbour Hall`, `the line under the answer says a part was deleted, got ${JSON.stringify(line)}`);
 		// History reads as for a part asked alone: the shortened note added beside the delete. History puts saves made in
 		// the same millisecond in the order of their ids, which end at random, so the two rooms' rows are compared sorted.
 		const historyOf = (agentId: string) => changeRowsOf(buildRoomMemoryHistoryPage(agentId).history as any).map((each) => each.words).sort();
@@ -1834,7 +1960,7 @@ try {
 			const before = placeOf(room.agentId, TRIP)!;
 			const answer = [ASK_VENUE];
 			const tool = createPersistentRoomForgetTool({ roomId: room.agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => answer, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
-			const step = async (id: string) => (await (tool.execute as any)(id, { request: ASK_VENUE, notes, shorten: [{ note: TRIP, keep: NOT_FROM_THE_NOTE }, { note: TRIP, keep: NOT_FROM_THE_NOTE }, { note: TRIP, keep: "" }] }, undefined, undefined, { hasUI: true, ui: {} }));
+			const step = async (id: string) => (await (tool.execute as any)(id, { request: ASK_VENUE, notes, shorten: [{ note: TRIP, keep: NOT_FROM_THE_NOTE }, { note: TRIP, keep: NOT_FROM_THE_NOTE }, { note: TRIP, keep: "" }] }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } }));
 			const once = await step("call_a");
 			assert(once.details.outcome === "not-shortened" && JSON.stringify(placeOf(room.agentId, TRIP)) === JSON.stringify(before), `named whole ${notes.length}: the step leaves the note as it was, got ${JSON.stringify(once.details)}`);
 			assert(String(once.content[0].text).split("was left as it is").length === 2, `named whole ${notes.length}: the model is told once, got ${once.content[0].text}`);
@@ -1856,9 +1982,9 @@ try {
 		const tool = createPersistentRoomForgetTool({ roomId: room.agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => answer, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
 		const stopped = new AbortController();
 		stopped.abort();
-		const first = await (tool.execute as any)("call_a", { request: ASK_VENUE, notes: [TRIP], shorten: [{ note: TRIP, keep: NOT_FROM_THE_NOTE }, { note: TRIP, keep: TRIP_KEPT }] }, stopped.signal, undefined, { hasUI: true, ui: {} });
+		const first = await (tool.execute as any)("call_a", { request: ASK_VENUE, notes: [TRIP], shorten: [{ note: TRIP, keep: NOT_FROM_THE_NOTE }, { note: TRIP, keep: TRIP_KEPT }] }, stopped.signal, undefined, { hasUI: true, ui: { confirm: async () => true } });
 		assert(first.details.outcome === "stopped" && !String(first.content[0].text).includes("was left as it is") && JSON.stringify(placeOf(room.agentId, TRIP)) === JSON.stringify(before), `the stopped step moves nothing and tells no refusal, got ${JSON.stringify(first)}`);
-		const next = await (tool.execute as any)("call_b", { request: ASK_VENUE, notes: [TRIP], shorten: [{ note: TRIP, keep: NOT_FROM_THE_NOTE }] }, undefined, undefined, { hasUI: true, ui: {} });
+		const next = await (tool.execute as any)("call_b", { request: ASK_VENUE, notes: [TRIP], shorten: [{ note: TRIP, keep: NOT_FROM_THE_NOTE }] }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } });
 		assert(next.details.outcome === "not-shortened" && String(next.content[0].text).includes(`"${TRIP}" was left as it is`) && JSON.stringify(placeOf(room.agentId, TRIP)) === JSON.stringify(before), `the next refused part is a first refusal: the note stays and the model is told, got ${JSON.stringify(next.details)}`);
 	});
 
@@ -1907,7 +2033,7 @@ try {
 	const answerOf = (agentId: string, typed: string[]) => {
 		const tool = createPersistentRoomForgetTool({ roomId: agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => typed, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
 		return async (id: string, params: { notes: readonly string[]; shorten?: ReadonlyArray<{ note: string; keep: string }> }, request = typed[0]!) => {
-			const done = await (tool.execute as any)(id, { request, ...params }, undefined, undefined, { hasUI: true, ui: {} });
+			const done = await (tool.execute as any)(id, { request, ...params }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } });
 			return { text: String(done.content[0].text), details: done.details as { outcome: string; deleted?: Array<{ text: string; kept?: string }> } };
 		};
 	};
@@ -2061,7 +2187,7 @@ try {
 		// The room's live connection: the typed message for the answer, then, on Try again, the words read back from the conversation.
 		let typed = [userAuthoredPromptText(ASK_ONE)];
 		const tool = createPersistentRoomForgetTool({ roomId: room.agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => typed, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
-		const call = async (id: string, params: object) => (await (tool.execute as any)(id, { request: ASK_ONE, ...params }, undefined, undefined, { hasUI: true, ui: {} })).details as { outcome: string };
+		const call = async (id: string, params: object) => (await (tool.execute as any)(id, { request: ASK_ONE, ...params }, undefined, undefined, { hasUI: true, ui: { confirm: async () => true } })).details as { outcome: string };
 		await call("call_a", { notes: [HOTEL], shorten: [HOTEL_PART, ...OTHER_WORDS.shorten] });
 		answered(room, "", "error");
 		const runtime = pa.getPersistentAgentThread(room.agentId, room.threadId)!.runtime;
@@ -2107,8 +2233,33 @@ try {
 		}
 	});
 
-	// No card on the desktop, whatever the chat read, a pin or how many notes (the owner's decision); one step deletes
-	// at most what its Undo puts back.
+	// A room reads "forget Berlin" as this note or that one, and deleted the wrong one without a word: the person sees the
+	// notes and says yes. A message that asks for something else is no such ask, and the question says where it may come from.
+	await row("14 on the desktop nobody there or a No deletes nothing, and the ids of the notes that stay are kept with the step; in a chat that read something else, a message with no word of forgetting is told so in the question, and an ask in any of the app's languages, the answer to which note was meant, or a chat that read nothing isn't; a part shows its note whole, last, and what stays", async () => {
+		const SUM_UP = "Can you sum up this page for me?";
+		const room = roomWithNotes("another ask");
+		const step = { request: "sum up this page", notes: [BERLIN] };
+		const thanks = await forget(room.agentId, { request: "thanks for that", notes: [TEA] }, { typed: ["thanks for that"], read: true }, false);
+		assert(thanks.asks.length === 1 && thanks.details.outcome === "declined" && noteTexts(room.agentId).includes(TEA), `"thanks for that" is no ask to forget, got ${JSON.stringify(thanks)}`);
+		const no = await forget(room.agentId, step, { typed: [SUM_UP], read: true }, false);
+		assert(no.asks[0] === FORGET_ASK_TITLE && no.messages[0] === `- ${BERLIN}\n\n${FORGET_ASK_READ_LINE}` && no.details.outcome === "declined" && noteTexts(room.agentId).includes(BERLIN), `a No keeps the note, got ${JSON.stringify(no)}`);
+		const alone = await forget(room.agentId, step, { typed: [SUM_UP], read: true }, "no page");
+		assert(alone.details.outcome === "declined" && noteTexts(room.agentId).includes(BERLIN), `nobody to ask deletes nothing, got ${JSON.stringify(alone)}`);
+		const yes = await forget(room.agentId, step, { typed: [SUM_UP], read: true });
+		assert(yes.asks.length === 1 && yes.details.outcome === "deleted" && !noteTexts(room.agentId).includes(BERLIN), `a Yes deletes it, got ${JSON.stringify(yes)}`);
+		for (const [typed, read, earlier] of [[ASK, true], ["Lösche das mit Berlin bitte.", true], ["Oublie Berlin.", true], ["Get rid of the Berlin one", true], ["Nothing about Berlin may be in your notes", true], ["The Berlin one", true, "Forget that I'm moving"], [SUM_UP, false]] as Array<[string, boolean, string?]>) {
+			const plain = roomWithNotes(`plain ${typed}`);
+			const branch = [earlier, typed].flatMap((text) => (text ? [{ type: "message", message: { role: "user", content: text } }] : []));
+			const done = await forget(plain.agentId, { request: typed, notes: [BERLIN] }, { typed: [typed], read, branch }, false);
+			assert(done.messages.join() === `- ${BERLIN}` && done.details.outcome === "declined" && noteTexts(plain.agentId).includes(BERLIN), `“${typed}” is asked about as her own, and a No keeps the note, got ${JSON.stringify(done)}`);
+			assert(JSON.stringify((done.details as { stay?: string[] }).stay) === JSON.stringify([loadMemoryDocument(plain.agentId).doc.topics.flatMap((topic) => topic.entries).find((entry) => entry.text === BERLIN)?.id]), `the step keeps which note stays, by its id, got ${JSON.stringify(done.details)}`);
+		}
+		const part = roomWithNotes("a part of one");
+		addMemoryEntry(part.agentId, { kind: "fact", text: "The oven is from Lindqvist and cost 3'400." });
+		const cut = await forget(part.agentId, { request: "Forget what the oven cost", notes: [BERLIN], shorten: [{ note: "The oven is from Lindqvist and cost 3'400.", keep: "The oven is from Lindqvist." }] }, { typed: ["Forget what the oven cost and that I'm moving to Berlin"] });
+		assert(cut.messages[0] === `- ${BERLIN}\n- The oven is from Lindqvist and cost 3'400.\n\n${FORGET_ASK_STAYS_LINE}\n- The oven is from Lindqvist.` && cut.details.outcome === "deleted", `the question shows what goes and what stays of a note, got ${JSON.stringify(cut.messages)}`);
+	});
+
 	await row("14a a forget step with no call id deletes nothing: the model is told it can't delete here and that the person can delete the note in the Memory tab; the same step with an id deletes", async () => {
 		const room = roomWithNotes("no call id");
 		const none = await forget(room.agentId, { request: ASK, notes: [BERLIN] }, { callId: "" });
@@ -2154,6 +2305,7 @@ try {
 				socket.addEventListener("message", (event: { data: unknown }) => { try { frames.push(JSON.parse(String(event.data))); } catch {} });
 				await new Promise<void>((resolve, reject) => { socket.addEventListener("open", () => resolve()); socket.addEventListener("error", () => reject(new Error("the room's live connection failed"))); });
 				await waitUntil(() => frames.some((frame) => frame.type === "ready"), "the room's ready frame");
+				saysYesToForget(socket);
 				/** Her message, the stand-in answering it with these calls; the forgets' results as the page gets them. */
 				const say = async (text: string, calls: Array<{ note: string; id: string }>) => {
 					const from = frames.length;
@@ -2269,23 +2421,23 @@ try {
 		}
 	});
 
-	await row("13 on the desktop no forget asks first: after text she did not type with a message that asks for no forget, for a pinned note, or for eleven notes, the notes are deleted at once; more than one step may delete are refused with the words to do it in parts, and that many are deleted", async () => {
+	await row("13 on the desktop, after text she did not type, for a pinned note, or for eleven notes, one question names every note and a yes deletes them; more than one step may delete are refused with the words to do it in parts, and that many are deleted", async () => {
 		const room = roomOf("no card when read", [BERLIN, TEA]);
-		const thanks = await forget(room.agentId, { request: "thanks for that", notes: [TEA] }, { typed: ["thanks for that"], read: true }, false);
-		assert(thanks.asks.length === 0 && thanks.details.outcome === "deleted" && !noteTexts(room.agentId).includes(TEA), `after read text, "thanks for that" deletes at once, got ${JSON.stringify(thanks)}`);
+		const read = await forget(room.agentId, { request: ASK, notes: [BERLIN] }, { read: true });
+		assert(read.asks.length === 1 && read.details.outcome === "deleted" && !noteTexts(room.agentId).includes(BERLIN), `after read text, her ask deletes, got ${JSON.stringify(read)}`);
 		const pinned = tripRoom("no card when pinned");
-		const pin = await forget(pinned.agentId, { request: ASK_VENUE, notes: [TRIP] }, { typed: [ASK_VENUE] }, false);
-		assert(pin.asks.length === 0 && pin.details.outcome === "deleted" && pin.details.deleted?.[0]?.pinned === true && !noteTexts(pinned.agentId).includes(TRIP), `a pinned note is deleted at once, got ${JSON.stringify(pin)}`);
+		const pin = await forget(pinned.agentId, { request: ASK_VENUE, notes: [TRIP] }, { typed: [ASK_VENUE] });
+		assert(pin.asks.length === 1 && pin.details.outcome === "deleted" && pin.details.deleted?.[0]?.pinned === true && !noteTexts(pinned.agentId).includes(TRIP), `a pinned note is deleted, got ${JSON.stringify(pin)}`);
 		const many = (count: number, label: string) => Array.from({ length: count }, (_, at) => `The ${label} supplier number ${at + 1} delivers on time.`);
 		const eleven = many(11, "eleven");
 		const several = roomOf("no card for eleven", eleven);
-		const elevenDone = await forget(several.agentId, { request: "please forget the eleven suppliers", notes: eleven }, { typed: ["please forget the eleven suppliers"] }, false);
-		assert(elevenDone.asks.length === 0 && elevenDone.details.outcome === "deleted" && took(elevenDone.details).length === 11, `eleven notes are deleted at once, got ${JSON.stringify(elevenDone.details.outcome)}`);
+		const elevenDone = await forget(several.agentId, { request: "please forget the eleven suppliers", notes: eleven }, { typed: ["please forget the eleven suppliers"] });
+		assert(elevenDone.asks.length === 1 && eleven.every((text) => elevenDone.messages[0]!.includes(`- ${text}`)) && elevenDone.details.outcome === "deleted" && took(elevenDone.details).length === 11, `eleven notes are deleted, got ${JSON.stringify(elevenDone.details.outcome)}`);
 		const too = many(101, "hundred");
 		const crowded = roomOf("too many notes", too);
 		const refused = await forget(crowded.agentId, { request: "please forget all the suppliers", notes: too }, { typed: ["please forget all the suppliers"] }, false);
 		assert(refused.asks.length === 0 && refused.details.outcome === "failed" && /in parts/.test(refused.text) && too.every((text) => noteTexts(crowded.agentId).includes(text)), `more than one step may delete is refused with the words, got ${JSON.stringify(refused)}`);
-		const hundred = await forget(crowded.agentId, { request: "please forget all the suppliers", notes: too.slice(0, 100) }, { typed: ["please forget all the suppliers"], callId: "call_2" }, false);
+		const hundred = await forget(crowded.agentId, { request: "please forget all the suppliers", notes: too.slice(0, 100) }, { typed: ["please forget all the suppliers"], callId: "call_2" });
 		assert(hundred.details.outcome === "deleted" && took(hundred.details).length === 100 && noteTexts(crowded.agentId).includes(too[100]), `a hundred are deleted in one step, got ${JSON.stringify(hundred.details.outcome)}`);
 	});
 

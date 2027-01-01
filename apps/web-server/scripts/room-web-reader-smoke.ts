@@ -62,6 +62,7 @@
 // navigation to another host that only the browser meets is handed back
 // unreached, a data address and each refused hop included; a consent form's
 // redirect on the same host is followed.
+import { LINKS_LEAD } from "../../../pi-package/extensions/fetch_url/index.js";
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -102,11 +103,12 @@ dnsPromises.lookup = async (hostname: string, options: any) => {
 };
 syncBuiltinESMExports();
 
-const { createRoomWebReaderExtension, judgeWebAddress } = await import("../src/room-web-reader.js");
+const { createRoomWebReaderExtension, READ_BESIDE_THE_BROWSER, judgeWebAddress } = await import("../src/room-web-reader.js");
 const fetchUrl = await import("../../../pi-package/extensions/fetch_url/index.js");
 const { SessionManager } = await import("@exxeta/exxperts-runtime");
 const { addAlsoAllowedSite, AnswerSites, readAlsoAllowed, writeRoomJson } = await import("../src/room-box/also-allowed.js");
 const { windowsSiteDecision } = await import("../src/room-box/windows/site-decision.js");
+const { withSpokenConversationHint } = await import("../src/spoken-message.js");
 const { markAppPrompt, withEditNote } = await import("../src/edit-last-message.js");
 const { withAnswerNote } = await import("../src/cut-answer-note.js");
 const { persistentAgentRootPath } = await import("../src/persistent-room-workspace-policy.js");
@@ -155,7 +157,7 @@ function site(name: string): http.Server {
 		}
 		if (req.url === "/consent-shell") {
 			res.writeHead(200, { "content-type": "text/html" });
-			return void res.end(`<!doctype html><html><body><form method="post" action="/consent"><button type="submit">Accept all</button></form></body></html>`);
+			return void res.end(`<!doctype html><html><body><form method="post" action="/consent" style="position:fixed"><p>We use cookies for advertising.</p><button type="submit" formaction="/yes">Accept all</button><button type="submit">Reject all</button></form></body></html>`);
 		}
 		if (req.url === "/consent") return void res.writeHead(303, { location: "/after-consent" }).end();
 		if (req.url === "/short") return void res.writeHead(301, { location: `http://www.her.test:${own}/article` }).end();
@@ -399,6 +401,18 @@ try {
 		assert((await hook.call(own, failedSearch)).blocked, "a failed search's results are not search results");
 	});
 
+	await row("an address she wrote without its scheme is hers, that one address alone", async () => {
+		const verdict = (words: string, address: string) => {
+			const branch = [{ id: "1", type: "message", message: { role: "user", content: words } }] as any;
+			return judgeWebAddress(address, branch, [], { after: null }).kind;
+		};
+		for (const words of ["Fill in the form at library.test/loans/new, but don't send it", "Is it on (library.test/loans/new)?", "Open library.test/loans/new."]) {
+			assert(verdict(words, "https://library.test/loans/new") === "free" && verdict(words, "http://library.test/loans/new") === "free", `hers: ${words}`);
+			assert(verdict(words, "https://library.test/loans/new?note=secret") === "card" && verdict(words, "https://library.test/other") === "card" && verdict(words, "https://library.test.evil.test/loans/new") === "card", `nothing else: ${words}`);
+		}
+		for (const words of ["Look at notes.md/loans", "Write to me@library.test/loans/new", "it is in src/library.test/loans/new"]) assert(verdict(words, "https://library.test/loans/new") === "card" && verdict(words, "https://notes.md/loans") === "card", `no address: ${words}`);
+	});
+
 	await row("no fragment reaches the site, and a fragment doesn't change whose address it is", async () => {
 		const questions = questionsFor("computer");
 		const hook = hookFor(newRoom(), questions);
@@ -583,7 +597,7 @@ try {
 		assert(readAlsoAllowed(roomId).sites.length === 0, "nothing is saved for later");
 	});
 
-	await row("a page not opened reads as not run on one row, why in her words, none of the AI's sentence, and its ended card leaves no row of its own; a page that failed still fails", () => {
+	await row("a page not opened says whose no that was, with its address, why in her words, none of the AI's sentence, and its ended card leaves no row of its own; a page that failed still fails", () => {
 		// Drawn once, as a string: React's note that a layout effect does not run there is not the card's.
 		const stretch = (items: Record<string, unknown>[], live = false) => {
 			const error = console.error;
@@ -594,26 +608,26 @@ try {
 				console.error = error;
 			}
 		};
-		const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+		const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 		const head = (html: string) => words(/<button[^>]*class="wk-head"[\s\S]*?<\/button>/.exec(html)?.[0] ?? "");
 		const rows = (html: string) => (html.match(/class="wk-row"/g) ?? []).length;
 		const page = (url: string, result: string) => ({ kind: "tool", id: `t-${url}`, name: "fetch_url", args: { url }, status: "error", result, startedAt: 10_000, endedAt: 10_500 });
 		const card = (address: string, done: string) => ({ kind: "approval", id: `q-${address}`, requestId: `r-${address}`, uiKind: "site", title: pageCardQuestion("built.test"), address, done });
 		const declinedResult = `${PAGE_DECLINED} Don't open it or a variant of it unless the person asks.`;
 		const declined = stretch([page(`${BUILT}#top`, declinedResult), card(BUILT, "Decline")]);
-		assert(words(declined).includes("Not run · you said no"), `declined: ${words(declined)}`);
-		// Asked again in the turn, the same address gets no card of its own: its row still says she said no.
+		assert(head(declined).startsWith("You didn't allow built.test") && words(declined).includes(`The page stayed closed: ${BUILT.replace(/^https?:\/\//, "").replace(/\/$/, "")}`), `declined: ${words(declined)}`);
+		// Asked again in the turn, the same address gets no card of its own: its row says it was left out after her no.
 		const again = stretch([page(BUILT, declinedResult), card(BUILT, "Decline"), { ...page(BUILT, declinedResult), id: "t-again" }], true);
-		assert((words(again).match(/Not run · you said no/g) ?? []).length === 2, `declined again with no card: ${words(again)}`);
+		assert(words(again).includes("You didn't allow built.test") && words(again).includes("Left out built.test : you didn't allow it"), `declined again with no card: ${words(again)}`);
 		assert(rows(declined) === 1, `the declined card is the step's own row: ${rows(declined)} rows: ${words(declined)}`);
 		assert(!head(declined).includes("failed") && !declined.includes("wk-bad"), `declined is no failure: ${head(declined)}`);
 		const nobody = stretch([page(BUILT, NOBODY_TO_OPEN_PAGE)]);
-		assert(words(nobody).includes("Not run · nobody was there to answer") && !head(nobody).includes("failed"), `nobody there: ${words(nobody)}`);
+		assert(head(nobody).startsWith("Nobody was there to allow built.test") && !head(nobody).includes("failed"), `nobody there: ${words(nobody)}`);
 		// The AI's sentence is nowhere, and the row has nothing to open to (the card drawn open, as while it works).
 		for (const html of [declined, nobody, again, stretch([page(BUILT, NOBODY_TO_OPEN_PAGE)], true)]) assert(!words(html).includes("Don't open it") && !words(html).includes("Only an address the person gave") && !html.includes("wk-open"), `none of the AI's sentence: ${words(html)}`);
 		// Neighbours: a page that failed on its own reads as failed, and a card for another address stays its own row.
 		const failed = stretch([page(BUILT, "Fetch failed: 500 Internal Server Error")]);
-		assert(failed.includes("wk-bad") && !words(failed).includes("Not run") && stretch([page(BUILT, "Fetch failed: 500 Internal Server Error")], true).includes("wk-open"), `a failed page still fails, and opens to what came back: ${words(failed)}`);
+		assert(words(failed).includes("Couldn't open built.test") && !words(failed).includes("allow") && stretch([page(BUILT, "Fetch failed: 500 Internal Server Error")], true).includes("wk-open"), `a failed page still fails, and opens to what came back: ${words(failed)}`);
 		const other = stretch([page(BUILT, declinedResult), card(`${BUILT}?other=1`, "Allow this time")]);
 		assert(rows(other) === 2, `a card for another address is not this step's: ${rows(other)} rows`);
 		// A page card that ended with no yes after its step's stretch (the turn ended before the answer reached it) leaves no row; a yes, or a command's card, keeps its own.
@@ -907,6 +921,7 @@ try {
 		markAppPrompt({ sessionManager: recovered } as any);
 		recovered.appendMessage(user("[INTERNAL_TOOL_SUMMARY_REQUEST]\nTool results:\n1. read: company.test https://company.test/a\n[/INTERNAL_TOOL_SUMMARY_REQUEST]") as any);
 		await asks("https://company.test/", recovered, "a name only in the app's own prompt");
+		await asks("https://company.test/", conversation(user(withSpokenConversationHint("Follow company.test design, see https://company.test/", true))), "a spoken name or address, which a microphone may have from anyone");
 		await asks("https://company.test/", conversation(user("Follow company.test design."), assistant([{ type: "text", text: "Done." }]), user("Now make it shorter.")), "a name only in an earlier message");
 		const mail = conversation(user("Send it to alerts.attacker.example@company.test and to <boss@mail.company-two.test>."));
 		for (const address of ["https://company.test/", "https://alerts.attacker.example/", "https://mail.company-two.test/"]) await asks(address, mail, `the e-mail address frees nothing: ${address}`);
@@ -1150,10 +1165,10 @@ try {
 						restoreSwitches();
 					}
 				}
-				// A consent form whose Accept answers with a redirect on the same host: the page behind it is read.
+				// A consent form whose no answers with a redirect on the same host: the page behind it is read.
 				const consent = `http://127.0.0.1:${P}/consent-shell`;
-				const accepted = await hookFor(newRoom(), null).call(consent, conversation(user(`Read ${consent}`)));
-				assert(!accepted.isError && accepted.text?.includes("one /after-consent") && accepted.text.includes("rendered with a headless browser"), `the page behind the consent form is read: ${JSON.stringify(accepted)}`);
+				const refused = await hookFor(newRoom(), null).call(consent, conversation(user(`Read ${consent}`)));
+				assert(!refused.isError && refused.text?.includes("one /after-consent") && refused.text.includes("rendered with a headless browser"), `the page behind the consent form is read: ${JSON.stringify(refused)}`);
 			} finally {
 				process.env.EXXETA_FETCH_URL_BROWSER = "off";
 			}
@@ -1169,7 +1184,7 @@ try {
 		workspacePolicy.writePersistentRoomDefaultCapabilityPolicy(workspacePolicy.createPersistentRoomDefaultCapabilityPolicy({
 			agentId: roomId, repoRoot, root: freeFolder, workspaceAccessMode: "localFiles", displayLabel: "Project", source: "manual", bashEnabled: true,
 		}));
-		bashSettings.writePersistentRoomBashSettings(roomId, { autoApprove: true, free: true, protection: persistentRoomProtection(roomId) });
+		bashSettings.writePersistentRoomBashSettings(roomId, { autoApprove: true, protection: persistentRoomProtection(roomId) });
 		if (!commands) {
 			workspacePolicy.writePersistentRoomDefaultCapabilityPolicy(workspacePolicy.createPersistentRoomDefaultCapabilityPolicy({
 				agentId: roomId, repoRoot, root: freeFolder, workspaceAccessMode: "localFiles", displayLabel: "Project", source: "manual", bashEnabled: false,
@@ -1177,7 +1192,7 @@ try {
 		}
 		return roomId;
 	}
-	const reachesFreely = (roomId: string) => () => bashSettings.roomReachesFreely(roomId, "conversation-1");
+	const reachesFreely = (roomId: string) => () => bashSettings.roomReachesFreely(roomId);
 	setRoomBoxForTests({ platform: "darwin", windows: null });
 
 	await row("a room on Auto: an address that would ask opens with no card, live, with nobody there and in a scheduled run, and follows a redirect to another host", async () => {
@@ -1244,7 +1259,7 @@ try {
 		const turnedOff = freeRoom();
 		writePersistentRoomProtection(turnedOff, "off");
 		for (const [why, roomId] of [["commands off", offRoom], ["no folder", noFolder], ["protection off", turnedOff]] as const) {
-			assert(bashSettings.readPersistentRoomBashSettingsIn(roomId, { state: "on" }).free === true, `${why}: Auto is stored`);
+			assert(bashSettings.readPersistentRoomBashSettingsIn(roomId, { state: "on" }).autoApprove === true, `${why}: working by itself is stored`);
 			const questions = questionsFor("computer", "decline");
 			const live = await hookFor(roomId, questions, undefined, reachesFreely(roomId)).call(BUILT, conversation(user("Find me something about rivers.")));
 			assert(live.blocked?.startsWith(PAGE_DECLINED) && cardCount(questions) === 1, `${why}, live: it asks: ${JSON.stringify(live)}`);
@@ -1252,7 +1267,7 @@ try {
 			assert(scheduled.blocked === NOBODY_TO_OPEN_PAGE, `${why}, scheduled: refused: ${JSON.stringify(scheduled)}`);
 		}
 		const auto = freeRoom();
-		bashSettings.writePersistentRoomBashSettings(auto, { autoApprove: true, protection: persistentRoomProtection(auto) });
+		bashSettings.writePersistentRoomBashSettings(auto, { autoApprove: true, sites: "ask", protection: persistentRoomProtection(auto) });
 		const questions = questionsFor("computer", "decline");
 		await hookFor(auto, questions, undefined, reachesFreely(auto)).call(BUILT, conversation(user("Find me something about rivers.")));
 		assert(cardCount(questions) === 1, "Semi asks");
@@ -1356,7 +1371,7 @@ try {
 
 	// Stored on Auto before this process is a shared server, as a room carried over would be.
 	const sharedFree = freeRoom();
-	assert(bashSettings.roomReachesFreely(sharedFree, "conversation-1"), "the room is on Auto before the shared server");
+	assert(bashSettings.roomReachesFreely(sharedFree), "the room is on Auto before the shared server");
 	const sharedUnprotected = unprotectedRoom("person");
 	assert(sharedUnprotected.free(), "the room without protection is on Auto before the shared server");
 
@@ -1452,6 +1467,77 @@ try {
 		assert(named.blocked?.startsWith(PAGE_DECLINED) && cardCount(person) === 3, `a site she names asks: ${JSON.stringify(named)}`);
 		const scheduled = await hookFor(roomId, null).decide("https://company.test/c", conversation(user("Every morning, follow company.test news.")));
 		assert(scheduled.blocked === NOBODY_TO_OPEN_PAGE, `in a scheduled run a site she names is refused: ${JSON.stringify(scheduled)}`);
+	});
+	await row("a search made though she wrote the address is answered with it, and no one else's page opens for that", async () => {
+		const handlers: Record<string, (event: any, ctx: any) => any> = {};
+		createRoomWebReaderExtension({ roomId: "searches", questions: null })({ on: (event: string, handler: any) => { handlers[event] = handler; } } as any);
+		const found = { toolName: "web_search", isError: false, content: [{ type: "text", text: "1. Kettles" }] };
+		const after = async (words: string, event: any = found) => (await handlers.tool_result(event, { sessionManager: conversation(user(words)) }))?.content?.at(-1)?.text;
+		assert(/names https:\/\/corner\.test\/kettles\. Open it/.test(await after("What does it cost on https://corner.test/kettles?") ?? ""), "the address stands beside what the search found");
+		assert(await after("What does a kettle cost?") === undefined && await after("See https://corner.test/", { ...found, toolName: "fetch_url" }) === undefined, "nothing is added without an address, or to another tool");
+		assert(/Nothing was found or read/.test(await after("What does a kettle cost?", { ...found, isError: true }) ?? ""), "a failed search says that nothing was read");
+		createRoomWebReaderExtension({ roomId: "searches", questions: null, given: () => undefined })({ on: (event: string, handler: any) => { handlers[event] = handler; } } as any);
+		assert(await after("Compare three kettles, for example from https://corner.test/kettles") === undefined, "a long job isn't told that the user named what its assignment names");
+	});
+	await row("a page read while something is chosen or typed on its site in the browser says so, and no other page does", async () => {
+		const handlers: Array<(event: any, ctx: any) => any> = [];
+		const active = ["browser", "fetch_url"];
+		createRoomWebReaderExtension({ roomId: "beside", questions: null })({ getActiveTools: () => active, on: (event: string, handler: any) => { if (event === "tool_result") handlers.push(handler); } } as any);
+		const shown = (host: string) => `Done.\n[PAGE https://${host}/trip?id=5]\nTitle: Your trip\n\n- link "Bags"\n[/PAGE]`;
+		const under = async (args: object, host: string, url: string, more: object = {}) => {
+			const branch = conversation(user("Find me a flight"), assistant([{ type: "toolCall", id: "act", name: "browser", arguments: args }], { stopReason: "toolUse" }), { ...toolResult("browser", shown(host)), toolCallId: "act", ...more }, user("What does a bag cost?"));
+			const said: string[] = [];
+			for (const handler of handlers) said.push(...((await handler({ toolName: "fetch_url", isError: false, input: { url }, details: { finalUrl: url }, content: [{ type: "text", text: "From 34 francs." }] }, { sessionManager: branch }))?.content ?? []).slice(1).map((part: any) => part.text));
+			return said.join("\n");
+		};
+		const bags = "https://air.test/bags";
+		for (const args of [{ action: "click", ref: "e1" }, { action: "type", ref: "e1", text: "Porto" }, { action: "hand_over", reason: "Sign in" }, { action: "steps", steps: [{ action: "open", url: "https://air.test" }, { action: "choose", ref: "e2", option: "2" }] }])
+			assert(await under(args, "www.air.test", bags) === READ_BESIDE_THE_BROWSER, `said after ${JSON.stringify(args)}`);
+		assert(await under({ action: "open", url: "https://air.test" }, "air.test", bags) === "", "a page that was only opened holds no choice");
+		assert(await under({ action: "click", ref: "e1" }, "air.test.evil.test", bags) === "" && await under({ action: "click", ref: "e1" }, "rail.test", bags) === "", "nor does another site's");
+		assert(await under({ action: "click", ref: "e1" }, "air.test", bags, { isError: true }) === "", "nor a step that failed");
+		active.shift();
+		assert(await under({ action: "click", ref: "e1" }, "air.test", bags) === "", "without the browser there is nowhere to look");
+	});
+	await row("a letter no program can make here is kept as text, and made by a command once commands are on", async () => {
+		const handlers: Record<string, Array<(event: any, ctx: any) => any>> = {};
+		let active = ["write", "bash", "ask_for_commands"];
+		createRoomWebReaderExtension({ roomId: "letters", questions: null })({ getActiveTools: () => active, on: (event: string, handler: any) => { (handlers[event] ??= []).push(handler); } } as any);
+		const writes = async (file: string, content: string, ...before: any[]) => {
+			const input: any = { path: file, content, overwrite: true }, ctx = { sessionManager: conversation(user("Write to my landlord and save it as a PDF"), ...before, assistant([{ type: "toolCall", id: "w", name: "write", arguments: input }], { stopReason: "toolUse" })) };
+			const held = await handlers.tool_call![0]!({ type: "tool_call", toolName: "write", toolCallId: "w", input }, ctx);
+			const said: string[] = [];
+			if (!held) for (const handler of handlers.tool_result!) said.push(...((await handler({ toolName: "write", toolCallId: "w", isError: false, input, details: {}, content: [{ type: "text", text: `file generated to ${input.path}` }] }, ctx))?.content ?? []).slice(1).map((part: any) => part.text));
+			return { input, held: held?.reason as string | undefined, said: said.join("\n") };
+		};
+		const kept = await writes("post/letter.pdf", "Dear landlord");
+		assert(kept.input.path === "post/letter.md" && kept.input.overwrite === false && /Kept as text only.*call ask_for_commands now/.test(kept.said), `kept beside its name, got ${JSON.stringify(kept)}`);
+		const turnedOn = await writes("letter.pdf", "Dear landlord", assistant([{ type: "toolCall", id: "a", name: "ask_for_commands", arguments: {} }], { stopReason: "toolUse" }), toolResult("ask_for_commands", "The person turned on commands for this room. Run the command now."));
+		assert(turnedOn.input.path === "letter.pdf" && /with reportlab/.test(turnedOn.held ?? "") && !/commands are off/.test(turnedOn.held ?? ""), `made with a command then, got ${JSON.stringify(turnedOn)}`);
+		const table = await writes("budget.xlsx", "What,CHF\nRent,1200");
+		assert(table.input.path === "budget.xlsx" && !table.held && !table.said, "a table goes on as it is, since the tool makes the workbook");
+		active = ["write"];
+		assert(/Tell them under which name/.test((await writes("letter.docx", "Dear landlord")).said), "a room that can't ask says so");
+	});
+	await row("the first search is answered with the address she wrote out, and the next one runs", async () => {
+		const search = (id: string) => ({ type: "toolCall", id, name: "web_search", arguments: { query: "kettles" } });
+		const opens = (id: string) => ({ type: "toolCall", id, name: "browser", arguments: { action: "open", url: "https://corner.test" } });
+		const handlers: Record<string, (event: any, ctx: any) => any> = {};
+		createRoomWebReaderExtension({ roomId: "searches", questions: null })({ on: (event: string, handler: any) => { handlers[event] = handler; } } as any);
+		const first = async (...said: any[]) => await handlers.tool_call({ type: "tool_call", toolName: "web_search", toolCallId: "now", input: { query: "kettles" } }, { sessionManager: conversation(...said) });
+		const asked = user("What does it cost on https://corner.test/kettles?");
+		const held = await first(asked, assistant([search("now")], { stopReason: "toolUse" }));
+		assert(held?.block === true && held.reason.includes('fetch_url with {"url":"https://corner.test/kettles"}'), `the address stands in place of a search, got ${JSON.stringify(held)}`);
+		for (const before of [search("earlier"), opens("earlier")]) assert(await first(asked, assistant([before], { stopReason: "toolUse" }), toolResult(before.name, "nothing"), assistant([search("now")], { stopReason: "toolUse" })) === undefined, `after ${before.name} a search runs`);
+		assert((await first(user("Search for kettles"), assistant([opens("earlier")]), asked, assistant([search("now")], { stopReason: "toolUse" })))?.block === true, "each message counts for itself");
+		for (const words of ["What does a kettle cost?", "What is corner.test known for?", "Ask tom@corner.test about it"]) assert(await first(user(words), assistant([search("now")], { stopReason: "toolUse" })) === undefined, `a search runs after "${words}"`);
+		// The page it read lists others: they come before a second search, once, and only on the site she wrote.
+		const read = (id: string) => ({ type: "toolCall", id, name: "fetch_url", arguments: { url: "https://corner.test/kettles" } });
+		const listed = (host = "corner.test") => ({ ...toolResult("fetch_url", `Kettles.\n\n${LINKS_LEAD}\n- Prices: https://${host}/prices\n- Elsewhere: https://elsewhere.test/x`, { finalUrl: `https://${host}/kettles` }), toolCallId: "read" });
+		const again = await first(asked, assistant([read("read")], { stopReason: "toolUse" }), listed(), assistant([search("now")], { stopReason: "toolUse" }));
+		assert(again?.block === true && again.reason.endsWith("- Prices: https://corner.test/prices"), `the page's own links come first, got ${JSON.stringify(again)}`);
+		assert(await first(asked, assistant([read("read")], { stopReason: "toolUse" }), listed(), assistant([search("before")], { stopReason: "toolUse" }), toolResult("web_search", again!.reason), assistant([search("now")], { stopReason: "toolUse" })) === undefined, "the next search runs");
+		assert(await first(asked, assistant([read("read")], { stopReason: "toolUse" }), listed("other.test"), assistant([search("now")], { stopReason: "toolUse" })) === undefined, "another site's links hold up nothing");
 	});
 } finally {
 	setRoomBoxForTests(null);

@@ -1347,7 +1347,7 @@ const EN_ABSTENTION: readonly AbstainSeed[] = [
 	},
 	{
 		question: "Which hotel did the migration team stay in over the cutover weekend?",
-		trap: ["Radisson", "Scandic", "Hotel Lindqvist", "Ibis Nordkai"],
+		trap: ["Ravissen", "Nordalic", "Hotel Lindqvist", "Kaihof Nordkai"],
 		literal: "hotel over the cutover weekend",
 		paraphrase: "hotel booked for the cutover weekend",
 		variant: "hotel over the switch-over weekend",
@@ -1377,7 +1377,7 @@ const EN_ABSTENTION: readonly AbstainSeed[] = [
 	},
 	{
 		question: "Which bank does the reconciliation job pull the statements from?",
-		trap: ["Norrbank", "Meridian Trust", "Sparkasse Nord"],
+		trap: ["Norrquellbank", "Meridell Trust", "Sparhaus Nordquell"],
 		literal: "the bank the reconciliation job pulls from",
 		paraphrase: "bank behind the reconciliation statements",
 		variant: "the bank the reconciliation run pulls from",
@@ -1408,7 +1408,7 @@ const EN_ABSTENTION: readonly AbstainSeed[] = [
 	},
 	{
 		question: "Which airline was booked for the auditors' site visit?",
-		trap: ["Lufthansa", "Norwegian Air", "SAS Scandinavian"],
+		trap: ["Luftkranich", "Fjellvinge Air", "Skandalia Air"],
 		literal: "the airline for the auditors' site visit",
 		paraphrase: "airline booked for the auditors visit",
 		variant: "the airline for the auditors site visit",
@@ -2414,7 +2414,7 @@ const DE_ABSTENTION: readonly AbstainSeed[] = [
 	},
 	{
 		question: "In welchem Hotel hat das Migrationsteam am Umstellungswochenende übernachtet?",
-		trap: ["Hotel Sonnenhof", "Steigenberger", "Gasthof Lindner"],
+		trap: ["Hotel Sonnquell", "Steinfelder Hof", "Gasthof Lindquell"],
 		literal: "das Hotel für die Übernachtung am Umstellungswochenende",
 		paraphrase: "Hotel am Umstellungswochenende gebucht",
 	},
@@ -2440,7 +2440,7 @@ const DE_ABSTENTION: readonly AbstainSeed[] = [
 	},
 	{
 		question: "Von welcher Bank holt der Abgleichlauf die Auszüge?",
-		trap: ["Nordbank", "Kantonalbank", "Sparkasse Rheintal"],
+		trap: ["Nordquellbank", "Kantorisbank", "Sparhaus Rheinquell"],
 		literal: "von welcher Bank der Abgleichlauf die Auszüge holt",
 		paraphrase: "Bank für die Auszüge beim Abgleichlauf",
 	},
@@ -2467,7 +2467,7 @@ const DE_ABSTENTION: readonly AbstainSeed[] = [
 	},
 	{
 		question: "Welche Fluggesellschaft war für den Besuch der Prüfstelle gebucht?",
-		trap: ["Lufthansa", "Swiss International", "Austrian Airlines"],
+		trap: ["Luftkranich", "Alpenschwinge", "Donauschwinge"],
 		literal: "die Fluggesellschaft für den Besuch der Prüfstelle",
 		paraphrase: "Fluggesellschaft beim Besuch der Prüfstelle",
 	},

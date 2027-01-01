@@ -19,6 +19,7 @@ import {
 } from "../src/types.js";
 // The catalogue as committed, read before this run overwrites it.
 import { MODELS as COMMITTED_MODELS } from "../src/models.generated.js";
+import { applyOfficialPrices } from "./official-prices.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -435,18 +436,20 @@ function applyThinkingLevelMetadata(model: Model<any>): void {
 	// it, so that row's off is mapped to it below. Elsewhere Sonnet 5.5 keeps no
 	// "off", since no other route was checked for between_tools
 	// (platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5).
+	// Opus 5.6 and Sonnet 5.6 refuse disabled and between_tools both, so
+	// neither has an "off"
+	// (platform.claude.com/docs/en/models/opus-5-6/migration-guide and
+	// platform.claude.com/docs/en/models/sonnet-5-6/migration-guide).
 	// Haiku 5.5 (released 2026-10-07) accepts disabled at effort high or below
 	// and returns a 400 only at xhigh or max; this app sends off as disabled
 	// with no effort (the API default, medium), so it keeps "off"
 	// (platform.claude.com/docs/en/models/haiku-5-5/whats-new-haiku-5-5).
-	// Opus 5.6 and Sonnet 5.6 (released 2026-12-21) always think: both answer
-	// disabled and between_tools with a 400, so neither row has an "off".
 	// Opus 5, Sonnet 5 and the rest accept disabled and keep "off".
 	// models.dev publishes the same effort ladder for Opus 5 and Fable 5,
 	// so the ladder cannot be the rule; the family is, on every provider that
 	// carries it (Bedrock and Vertex prefixes and the gateways' dotted spellings
 	// included), the way the GPT-5 rows pin off to null above. The Opus and
-	// Sonnet pattern requires the minor version to end there, so
+	// Sonnet patterns require the minor version to end there, so
 	// claude-opus-5 and claude-sonnet-5 stay untouched.
 	// A room that already stores "off" for one of these models is settled by
 	// clampThinkingLevel (src/models.ts) to "minimal", the cheapest thinking
@@ -1370,6 +1373,12 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 	}
 }
 
+/** `--prices-only`: the committed catalogue with the prices of official-prices.ts, no source read. */
+async function correctPrices() {
+	const providers = structuredClone(COMMITTED_MODELS) as unknown as Record<string, Record<string, Model<any>>>;
+	writeCatalogue(providers);
+}
+
 async function generateModels() {
 	// Fetch models from both sources
 	// models.dev: Anthropic, Google, OpenAI, Groq, Cerebras
@@ -1433,6 +1442,10 @@ async function generateModels() {
 			candidate.cost.output = 2.06;
 			candidate.cost.cacheRead = 0.07;
 			candidate.maxTokens = 4096;
+		}
+		// The free router names no cap, and the stand-in for a missing one cuts an answer that thinks first.
+		if (candidate.provider === "openrouter" && candidate.id === "openrouter/free") {
+			candidate.maxTokens = 32000;
 		}
 		if (candidate.provider === "openrouter" && candidate.id === "z-ai/glm-5") {
 			candidate.cost.input = 0.6;
@@ -1527,10 +1540,11 @@ async function generateModels() {
 		});
 	}
 
-	// Add missing Claude Opus 5.6 and Sonnet 5.6 (both released 2026-12-21)
-	// until models.dev includes them. They take all five efforts, so xhigh and
-	// max are pinned as for Haiku 5.5 below; their "off" is dropped with the
-	// family's. The cache write price is the 5-minute one.
+	// Add missing Claude Opus 5.6 and Sonnet 5.6 until models.dev includes
+	// them: platform.claude.com/docs/en/about-claude/models/overview for the
+	// ids, windows and efforts, platform.claude.com/docs/en/about-claude/pricing
+	// for the prices, which are the 5.5 models'. xhigh and max are pinned here
+	// as for Haiku 5.5 below.
 	for (const { id, name, cost } of [
 		{ id: "claude-opus-5-6", name: "Claude Opus 5.6", cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } },
 		{ id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
@@ -1577,13 +1591,6 @@ async function generateModels() {
 			maxTokens: 128000,
 		});
 	}
-	// Anthropic prices a Haiku 5.5 request whose prompt, cache reads and writes
-	// included, is over 100,000 tokens at five times every price, on the whole
-	// request (platform.claude.com/docs/en/about-claude/pricing, "Long context
-	// pricing"). Set on whichever entry the catalogue holds, so it survives
-	// models.dev adding the model; its other providers' pages were not read.
-	const haiku55 = allModels.find(m => m.provider === "anthropic" && m.id === "claude-haiku-5-5");
-	if (haiku55) haiku55.cost.longPrompt = { over: 100000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 };
 
 	// Add missing gpt models
 	if (!allModels.some(m => m.provider === "openai" && m.id === "gpt-5-chat-latest")) {
@@ -1667,24 +1674,6 @@ async function generateModels() {
 	const copilotAstra = allModels.find((m) => m.provider === "github-copilot" && m.id === "gpt-6.2-astra");
 	if (copilotAstra && !allModels.some((m) => m.provider === "github-copilot" && m.id === "gpt-6.3-astra")) {
 		allModels.push({ ...structuredClone(copilotAstra), id: "gpt-6.3-astra", name: "GPT-6.3 Astra" });
-	}
-
-	// OpenAI prices a request over 272K input tokens, cached ones included, at
-	// its long-context prices, on the whole request: the "Long context" columns
-	// of developers.openai.com/api/docs/pricing ("Long context: >272K input
-	// tokens"), and GitHub's for the same models on Copilot (docs.github.com,
-	// copilot-billing/models-and-pricing, the "> 272K" rows). The ChatGPT
-	// subscription rows have no such price.
-	const OPENAI_LONG_CONTEXT_PRICES: Record<string, NonNullable<Model<Api>["cost"]["longPrompt"]>> = {
-		"gpt-6.3-astra": { over: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
-		"gpt-6.2-astra": { over: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
-		"gpt-6.2-sol": { over: 272000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 },
-	};
-	for (const candidate of allModels) {
-		const long = OPENAI_LONG_CONTEXT_PRICES[candidate.id];
-		if (long && (candidate.provider === "openai" || candidate.provider === "github-copilot") && candidate.contextWindow > long.over) {
-			candidate.cost.longPrompt = { ...long };
-		}
 	}
 
 	if (!allModels.some((m) => m.provider === "openai" && m.id === "gpt-5.4")) {
@@ -2311,10 +2300,8 @@ async function generateModels() {
 
 	const azureOpenAiModels: Model<Api>[] = allModels
 		.filter((model) => model.provider === "openai" && model.api === "openai-responses")
-		// The long-context prices are OpenAI's own; Azure's price page was not read.
-		.map(({ cost: { longPrompt: _openAiLongContext, ...cost }, ...model }) => ({
+		.map((model) => ({
 			...model,
-			cost,
 			api: "azure-openai-responses",
 			provider: "azure-openai-responses",
 			baseUrl: "",
@@ -2364,6 +2351,24 @@ async function generateModels() {
 	for (const row of kept) console.log(`Kept ${row}: in the committed catalogue, not in today's sources`);
 	console.log(`Kept ${kept.length} rows today's sources lack`);
 
+	writeCatalogue(providers);
+
+	// Print statistics
+	const totalModels = allModels.length;
+	const reasoningModels = allModels.filter(m => m.reasoning).length;
+
+	console.log(`\nModel Statistics:`);
+	console.log(`  Total tool-capable models: ${totalModels}`);
+	console.log(`  Reasoning-capable models: ${reasoningModels}`);
+
+	for (const [provider, models] of Object.entries(providers)) {
+		console.log(`  ${provider}: ${Object.keys(models).length} models`);
+	}
+}
+
+function writeCatalogue(providers: Record<string, Record<string, Model<any>>>) {
+	applyOfficialPrices(providers);
+
 	// Generate TypeScript file
 	let output = `// This file is auto-generated by scripts/generate-models.ts
 // Do not edit manually - run 'npm run generate-models' to update
@@ -2410,6 +2415,12 @@ export const MODELS = {
 			if (model.cost.longPrompt) {
 				output += `\t\t\t\tlongPrompt: ${JSON.stringify(model.cost.longPrompt)},\n`;
 			}
+			if (model.cost.from) {
+				output += `\t\t\t\tfrom: ${JSON.stringify(model.cost.from)},\n`;
+			}
+			if (model.cost.weekdayPeak) {
+				output += `\t\t\t\tweekdayPeak: ${JSON.stringify(model.cost.weekdayPeak)},\n`;
+			}
 			output += `\t\t\t},\n`;
 			output += `\t\t\tcontextWindow: ${model.contextWindow},\n`;
 			output += `\t\t\tmaxTokens: ${model.maxTokens},\n`;
@@ -2425,22 +2436,10 @@ export const MODELS = {
 	// Write file
 	writeFileSync(join(packageRoot, "src/models.generated.ts"), output);
 	console.log("Generated src/models.generated.ts");
-
-	// Print statistics
-	const totalModels = allModels.length;
-	const reasoningModels = allModels.filter(m => m.reasoning).length;
-
-	console.log(`\nModel Statistics:`);
-	console.log(`  Total tool-capable models: ${totalModels}`);
-	console.log(`  Reasoning-capable models: ${reasoningModels}`);
-
-	for (const [provider, models] of Object.entries(providers)) {
-		console.log(`  ${provider}: ${Object.keys(models).length} models`);
-	}
 }
 
 // Run the generator
-generateModels().catch((error) => {
+(process.argv.includes("--prices-only") ? correctPrices() : generateModels()).catch((error) => {
 	console.error(error);
 	process.exitCode = 1;
 });

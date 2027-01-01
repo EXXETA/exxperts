@@ -1,0 +1,73 @@
+/* A WINDOW ENLARGED TO 200 % is as narrow as a phone and lower than one, and is used with a keyboard: what is said
+   here is about keys and height, never about fingers. */
+
+@media (max-width: 760px) {
+	/* A room's place is the whole screen, so the chat under it takes no keys: without this Tab walks through messages
+	   nobody sees. Its bar and the places stay, except under a file or a report, which cover them too. */
+	.workbench.with-file-pane > .main > :not(.topbar, .room-places, .composer) { visibility: hidden; }
+	.workbench.with-file-pane:has(> .artifact-viewer) > .main > :is(.topbar, .room-places) { visibility: hidden; }
+}
+
+@media (max-width: 760px) and (max-height: 560px) {
+	/* 24px less for the two bars, every one of them the chat's or the page's. */
+	:root { --room-bar-h: 44px; --room-places-h: 36px; }
+	html:not(.desktop-app) .app .topbar .topbar-home-btn { height: 36px; }
+	.rs-btn.room-name-button { --btn-h: 36px; }
+	.topbar .title-row { min-height: 36px; }
+	.topbar .title-row:has(> .room-now.is-waits) { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
+	.title-row:has(> .room-now.is-waits) .rs-btn.room-name-button { --btn-h: 36px; }
+	.topbar-actions .rs-btn.rs-btn-sm { --btn-h: 36px; }
+	.room-places { padding-bottom: 4px; }
+
+	/* The browser over the whole window, bars and all; the chat comes back by the same button, or as the room asks. */
+	.browser-bar > .browser-full { display: block; }
+	.workbench.artifact-pane-maximized > .main:has(> .room-places) ~ .browser-panel[data-full] { top: var(--win-line, 0px); z-index: 56; }
+
+	@media (hover: hover) { .browser-turn .rs-btn-sm { --btn-h: 36px; } }
+
+	/* The row under the message box is one line of words: the height is the chat's and a question's. */
+	@media (hover: hover) { .composer-under-row { min-height: 30px; } .works-in > button, .composer-under-right .model-pick-trigger { height: 28px; } }
+
+	/* What another room asks stands over the room's own name, never over its places or an address. */
+	.room-asks-note.is-shown { top: 2px; padding-block: 2px; }
+	@media (hover: hover) { .room-asks-note .rs-btn-sm { --btn-h: 36px; } }
+
+	/* MEMORY: what stands under the notes scrolls with them, or it would leave them one line. */
+	.memory-panel { overflow-y: auto; overscroll-behavior: contain; }
+	.memory-panel > .memory-panel-body { flex: 1 0 auto; overflow: visible; }
+
+	/* THE LIST: the pages at its foot share a line, by their icons, so the rooms have the height. */
+	.rooms-sidebar .product-sidebar-footer { padding-block: 4px; }
+	.rooms-sidebar-foot { display: flex; gap: 4px; & .side-line { width: 36px; height: 32px; margin: 0; padding: 0; justify-content: center; } & .side-words { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); } }
+	.rooms-sidebar-row { height: 46px; }
+}
+
+@media (min-width: 560px) and (max-height: 560px) {
+	/* The message box is one line until more is written, with the paperclip before it and Send after it. */
+	.composer-box:not([hidden], .composer-box-note, .composer-box-notes) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 4px; align-items: end; padding-block: 6px; }
+	.composer-box:not(.composer-box-note, .composer-box-notes) > * { grid-column: 1 / -1; }
+	.composer-box:not(.composer-box-note, .composer-box-notes) > .composer-box-bottom { display: contents; }
+	.composer-box:not(.composer-box-note, .composer-box-notes) > .composer-input { grid-column: 2; grid-row: 9; align-self: center; }
+	.composer-box:not(.composer-box-note, .composer-box-notes) > .composer-box-bottom > * { grid-row: 9; min-height: 40px; }
+	.composer-box:not(.composer-box-note, .composer-box-notes) > .composer-box-bottom > :first-child { grid-column: 1; }
+	.composer-box:not(.composer-box-note, .composer-box-notes) > .composer-box-bottom > :last-child { grid-column: 3; }
+	.composer-box:not(.composer-box-note, .composer-box-notes) textarea { field-sizing: content; height: auto !important; min-height: 0; }
+
+	/* A question takes what it needs: the chat above it gives way first, then its own words scroll. The answers never leave
+	   the window. */
+	.main:is([data-ask-panel], [data-ask-job]) > .messages-frame { flex: 1 1 0; }
+	.main:is([data-ask-panel], [data-ask-job]) > :is(.topbar, .room-places, .composer) { flex: none; }
+	.above-composer-dock:has(.ask-panel, .job-ask) { flex: 0 1 auto; min-height: 0; }
+	@media (hover: hover) { .above-composer-dock :is(.ask-panel, .job-ask) .rs-btn-sm { --btn-h: 36px; } }
+	.above-composer-dock > .ask-panel { max-height: none; gap: 10px; padding-block: 10px; margin-bottom: 4px; }
+	.jobs-dock:has(> ul > .job-row.is-needs_you[data-open]) { max-height: none; margin-bottom: 4px; }
+	.main:is([data-ask-panel], [data-ask-job]) > .messages-frame { padding-bottom: 0; }
+	.main:is([data-ask-panel], [data-ask-job]) .jump-to-latest { display: none; }
+	/* That another room asks too stands on the way back, in its number: the note itself would lie on this question. */
+	:root:is([data-ask-panel], [data-ask-job]) .room-asks-note.is-shown { display: none; }
+	/* A job's line and its steps say how far it is; while something is asked, the question comes first. */
+	.above-composer-dock:has(> .ask-panel) > .jobs-dock:not(:has(.job-ask)) { display: none; }
+	/* A job that asks too is what the message box answers, so its line stays, and its question comes back after this one. */
+	.above-composer-dock:has(> .ask-panel) > .jobs-dock { flex: none; & .job-body, & .job-row:not(.is-needs_you) { display: none; } }
+	.jobs-dock .job-body:has(> .job-ask) > .job-how:not([open]) { display: none; }
+}

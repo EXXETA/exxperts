@@ -127,6 +127,11 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		window.close();
 	});
 
+	await step("a question asked on the side of that chat, which reads the chat and the room's notes and keeps nothing", async () => {
+		const said = await must("POST", roomPath(rooms.live, "/side"), { conversationId: liveConversation, question: "What is in the notes?" });
+		assert(String(said).trim().split("\n").some((line) => JSON.parse(line).ok === true), `the answer on the side: ${JSON.stringify(said)}`);
+	});
+
 	await step("a rebind after a state change: the room's commands switched off and on between two turns", async () => {
 		const window = await api.openWindow(rooms.live);
 		await window.turn([[call("read", { path: "notes.txt" })]]);
@@ -147,7 +152,8 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 			[call("web_search", { query: "needle" })],
 			[call("fetch_url", { url: "http://127.0.0.1:9/" })],
 			[call("mcp", {})],
-			...(run === "mac" ? [[call("run_outside_box", { command: "ls", reason: "list the folder" })]] : []),
+			// A command goes outside only once bash was tried since the person wrote.
+			...(run === "mac" ? [[call("bash", { command: "ls" })], [call("run_outside_box", { command: "ls", reason: "list the folder" })]] : []),
 		]);
 		window.close();
 		// A forget the person typed: the note is deleted at once.
@@ -175,7 +181,8 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 	await step("the room's asks: commands turned on by a card, a folder chosen in the computer's window, the same card with access change for a folder it can only read, without protection the same room on Auto asking nothing, and each undone", async () => {
 		const room = (rooms.asks = await makeRoom("Asks Room"));
 		// A room made before its first folder came with commands on: commands off, and never switched off, so the room may ask for them.
-		fs.rmSync(path.join(at.agentsRoot, room, "runtime", "commands-start-on.json"), { force: true });
+		// A room's own folder has them on from the start, and saving them off over that would be the person's own switch: it goes too.
+		for (const name of ["commands-start-on.json", "workspace-default.json"]) fs.rmSync(path.join(at.agentsRoot, room, "runtime", name), { force: true });
 		await setFolder(room, at.asks, false);
 		// Windows mode here has no protection, and a room without it on Auto asks nothing: so there the cards are driven on Ask, and Auto after them.
 		if (run === "mac") await setAuto(room, true);
@@ -198,7 +205,7 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 			assert(results[3]?.includes(at.picked), `the folder card's pick: ${results[3]}`);
 			assert(fs.existsSync(path.join(at.picked, "picked.txt")) && results[5]?.includes("can only read") && folderWindow.opened() === 2 && fs.existsSync(path.join(at.readOnly, "changed.txt")), `the writes in the picked folder, and in the one it could only read before and after its card: ${JSON.stringify(results.slice(4))}`);
 			if (run !== "mac") {
-				// Protection off and Auto: the folder ask opens no card, a write in the folder the card gave the room lands, and a folder it can only read stays closed.
+				// Protection off and Auto, which is Full access: the folder ask opens no card, and a write lands in the folder the card gave the room and in the one it only reads elsewhere.
 				// The card above let the room change the folder it could only read: the person sets it back to Can read first.
 				const reading = await must("POST", roomPath(room, "/also-allowed/access"), { path: at.readOnly, access: "read" });
 				assert((reading.list?.folders ?? []).some((entry: any) => entry.path === at.readOnly && entry.access === "read"), `Only allow reading on the folder the card let it change: ${JSON.stringify(reading.list)}`);
@@ -211,7 +218,7 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 					[call("write", { path: path.join(at.readOnly, "unasked.txt"), content: "unasked" })],
 				]);
 				assert(unasked[0]?.startsWith("Nothing needs the person's approval here") && cards() === cardsBefore && folderWindow.opened() === 2, `the folder ask with protection off on Auto: ${unasked[0]}`);
-				assert(fs.readFileSync(path.join(at.picked, "unasked.txt"), "utf8") === "unasked" && unasked[2]?.endsWith("Tell the person.") && !fs.existsSync(path.join(at.readOnly, "unasked.txt")), `the writes with protection off on Auto: ${JSON.stringify(unasked.slice(1))}`);
+				assert(fs.readFileSync(path.join(at.picked, "unasked.txt"), "utf8") === "unasked" && fs.readFileSync(path.join(at.readOnly, "unasked.txt"), "utf8") === "unasked", `the writes with protection off on Auto: ${JSON.stringify(unasked.slice(1))}`);
 			}
 			const answered = (type: string, label: string) => waitUntil(() => window.frames.some((frame) => frame.type === type), label);
 			window.send({ type: "room_folder_remove", path: at.picked });
@@ -228,19 +235,14 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		}
 	});
 
-	await step("the Folder pane's Also allowed list: Add a folder… in the computer's window, Allow changes, Only allow reading, Remove and Undo", async () => {
-		const list = roomPath(rooms.asks, "/also-allowed");
+	await step("the menu of a room's folders: another folder pressed and the first again, with the one it leaves still read, then Only read, Stop using this folder and Undo", async () => {
+		const room = rooms.asks, list = roomPath(room, "/also-allowed");
 		const accessOf = (view: any) => (view.folders ?? []).find((entry: any) => entry.path === at.added)?.access ?? "not listed";
-		assert(accessOf(await must("GET", list)) === "not listed", "the list before Add a folder…");
-		const folderWindow = standInFolderWindow(at.added);
-		try {
-			const added = await request(`${list}/folders`, { method: "POST", headers: { "x-exxperts-local-action": "choose-folder" }, body: "{}" });
-			assert(added.status === 200 && added.body?.state === "added" && accessOf(added.body.list) === "read" && folderWindow.opened() === 1, `Add a folder…: ${added.status} ${JSON.stringify(added.body)}`);
-		} finally {
-			folderWindow.stop();
-		}
+		assert(accessOf(await must("GET", list)) === "not listed", "the list before the folder is chosen");
+		await must("PUT", roomPath(room, "/workspace-default"), { root: at.added });
+		await must("PUT", roomPath(room, "/workspace-default"), { root: at.asks, fromList: true });
+		assert(accessOf(await must("GET", list)) === "read", "the folder the room left is on its list, to be read");
 		const steps: Array<[string, unknown, string]> = [
-			["/access", { path: at.added, access: "write" }, "write"],
 			["/access", { path: at.added, access: "read" }, "read"],
 			["/remove", { path: at.added }, "not listed"],
 			["/restore", { path: at.added }, "read"],
@@ -267,6 +269,7 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		}
 		await must("GET", roomPath(rooms.live, "/files"));
 		await must("GET", roomPath(rooms.live, "/files/brief.md"));
+		await must("GET", roomPath(rooms.live, `/files/brief.md/place?place=${encodeURIComponent("#from/file/brief.md/line/1//berth")}`));
 	});
 
 	// Never a real Open or Show: either starts the person's own program (Word, Finder).
@@ -285,6 +288,8 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		const inFolder = (name: string) => encodeURIComponent(path.join(places.body.room.path, name));
 		const bytes = await request(roomPath(rooms.live, `/folder/file?path=${inFolder("run.sh")}`), { headers });
 		assert(bytes.status === 200, `a folder file's bytes: ${bytes.status} ${JSON.stringify(bytes.body)}`);
+		const place = await request(roomPath(rooms.live, `/folder/place?path=${inFolder("run.sh")}&place=${encodeURIComponent("#from/folder/run.sh/line/1//tripwire")}`), { headers });
+		assert(place.status === 200 && place.body.state === "there", `a place in a folder file: ${place.status} ${JSON.stringify(place.body)}`);
 		const sheets = await request(roomPath(rooms.live, `/folder/view?path=${inFolder("tally.xlsx")}`), { headers });
 		// Under the tripwire the worker reads no workbook: a chat file's view of this one answers 422 too.
 		// The route and the worker's start are what this run records.
@@ -311,6 +316,16 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		for (const choice of [{}, { rename: true }, { overwrite: true }]) await must("POST", `/api/artifacts/${task}/export`, { roomId: rooms.live, relativePath: `tasks/${task}/exported.md`, ...choice });
 		await must("GET", `/api/artifacts/${task}/exported.md`);
 		params.taskId = task;
+	});
+
+	await step("a task that starts when a file arrives: its folder looked at, chosen and changed", async () => {
+		// In the home, where a person's Downloads are.
+		const folder = path.join(at.home, "Arrivals"), wait = { name: "Arrivals", instructions: "Say what it is.", folder, kind: "any", words: [] };
+		fs.mkdirSync(folder, { recursive: true });
+		await must("POST", "/api/folder-waits/look", wait);
+		const made = await must("POST", roomPath(rooms.scratch, "/folder-waits"), wait);
+		await must("PUT", roomPath(rooms.scratch, `/folder-waits/${made.wait.id}`), { ...wait, words: ["bill"] });
+		await must("DELETE", roomPath(rooms.scratch, `/folder-waits/${made.wait.id}`));
 	});
 
 	await step("the shelf's rename and delete, undone and done", async () => {
@@ -369,7 +384,19 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 	await step("a skill made, changed and removed in the library, imported from an upload, a ZIP with a bundled file, and a test repository", async () => {
 		await must("POST", "/api/skills", { id: "made-skill", displayName: "Made skill", description: "A made skill.", instructions: "Do it." });
 		await must("PUT", "/api/skills/made-skill", { displayName: "Made skill", description: "A changed skill.", instructions: "Do it again." });
+		// As its page writes in it: what is typed is kept, let go, kept again and saved; then back a version, and a copy of a skill of other programs.
+		const open = await must("GET", "/api/skills/made-skill/edit");
+		const typed = { from: open.now.version, base: open.base, text: `${open.now.text} And again.` };
+		await must("POST", "/api/skills/made-skill/edit", typed);
+		await must("DELETE", "/api/skills/made-skill/edit");
+		await must("POST", "/api/skills/made-skill/edit", typed);
+		await must("PUT", "/api/skills/made-skill", { from: open.base.version, displayName: "Made skill", description: "A changed skill.", instructions: "Do it again. And again." });
+		const { versions } = await must("GET", "/api/skills/made-skill/versions");
+		await must("GET", `/api/skills/made-skill/versions/${versions[0].id}`);
+		await must("POST", "/api/skills/made-skill/versions/back", { version: versions[0].id, from: versions.at(-1).id });
 		await must("DELETE", "/api/skills/made-skill");
+		const copied = await must("POST", "/api/skills/linked-skill/copy", {});
+		await must("DELETE", `/api/skills/${copied.name}`);
 		// As the page uploads (`uploadSkillFile`): the file's bytes, its name in a header; its instructions stay on the server under the token.
 		const uploadFile = async (filename: string, bytes: Buffer) => {
 			const answer = await request("/api/skills/upload", { method: "POST", body: new Uint8Array(bytes), headers: { "content-type": SKILL_UPLOAD_CONTENT_TYPE, [SKILL_UPLOAD_NAME_HEADER]: encodeURIComponent(filename) } });
@@ -413,33 +440,6 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		const updatedAt = (await listed())?.update?.updated?.at;
 		assert(typeof updatedAt === "string", "the library names the update the notice would show");
 		await must("POST", "/api/skills/updates/seen", { notices: [{ name: "repo-skill", updatedAt }] });
-	});
-
-	await step("every knowledge route on a vault inside a test room, while a loop swaps a note's folder", async () => {
-		fs.mkdirSync(path.join(at.vault, "topic"), { recursive: true });
-		fs.writeFileSync(path.join(at.vault, "topic", "note.md"), "# Note\n\nneedle\n");
-		fs.writeFileSync(path.join(at.vault, "start.md"), "# Start\n");
-		fs.mkdirSync(path.join(at.alsoAllowed, "topic-elsewhere"), { recursive: true });
-		fs.writeFileSync(path.join(at.alsoAllowed, "topic-elsewhere", "note.md"), "# Elsewhere\n");
-		const stop = swapLoop(path.join(at.vault, "topic"), path.join(at.alsoAllowed, "topic-elsewhere"));
-		try {
-			await must("POST", "/api/knowledge/connect-preflight", { path: at.vault });
-			const connected = await must("POST", "/api/knowledge/connect", { path: at.vault, name: "tripwire-vault" });
-			const base = String(connected.vault?.name ?? "tripwire-vault");
-			const q = (rest: string) => `/api/knowledge/${rest}${rest.includes("?") ? "&" : "?"}base=${encodeURIComponent(base)}`;
-			await must("GET", "/api/knowledge/bases");
-			await must("GET", q("tree"));
-			await send("GET", q("note?path=topic/note.md"));
-			await must("GET", q("search?q=needle"));
-			await must("POST", "/api/knowledge/file", { base, folder: ".", filename: "new-note.md", content: "# New\n" });
-			await must("PUT", "/api/knowledge/file", { base, path: "new-note.md", content: "# Changed\n" });
-			await must("DELETE", "/api/knowledge/file", { base, path: "new-note.md" });
-			await must("POST", "/api/knowledge/index", { base });
-			await must("POST", "/api/knowledge/index", { base, confirm: true });
-			await must("POST", "/api/knowledge/disconnect", { name: base });
-		} finally {
-			await stop();
-		}
 	});
 
 	const connector = markedConnector();
@@ -545,5 +545,5 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 	params.id = rooms.child;
 	params.targetId = rooms.child;
 	params.threadId = liveConversation;
-	return { roomFolders: [at.live, at.child, at.background, at.asks, at.picked, at.readOnly, at.added, at.saveTo, at.vault], placeRooms, params };
+	return { roomFolders: [at.live, at.child, at.background, at.asks, at.picked, at.readOnly, at.added, at.saveTo], placeRooms, params };
 }

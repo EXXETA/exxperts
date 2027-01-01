@@ -16,11 +16,11 @@ import path from "node:path";
 
 import { SMOKE_SERVER_AUTH_ENV } from "./smoke-server-process.js";
 
-const RUN_WITHOUT_ASKING_SENTENCE = "Protection is off. On Auto, this room can change or delete any of your files, use its connectors and send anything it can read to a website, without asking you.";
+const RUN_WITHOUT_ASKING_SENTENCE = "It can read, change or delete any of your files and send them online, without asking you.";
 // The line a room that asks nothing gets in its live workspace stanza, by whether it can change files.
 const ASKS_NOTHING_OPENING = "The person chose to let this room work without asking";
 const ASKS_NOTHING_LINES = {
-	change: "The person chose to let this room work without asking: don't stop to ask their permission for a file, a command, a website or a connector's tool, whatever an earlier line or a tool's description says. Still ask when what they want is unclear. File tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and in a folder the person set to Can read, and anything a rule the person added to the content policy blocks; ask_for_folder isn't needed for that. A path through a link that leads out of this room's folders is followed when you give it; find, grep and ls don't follow links they meet.",
+	change: "The person chose to let this room work without asking: don't stop to ask their permission for a file, a command, a website or a connector's tool, whatever an earlier line or a tool's description says. Still ask when what they want is unclear. File tools read and change files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json, changes to .mcp.json files and anything a rule the person added to the content policy blocks; ask_for_folder isn't needed for that. A path through a link that leads out of this room's folders is followed when you give it; find, grep and ls don't follow links they meet.",
 	read: "The person chose to let this room work without asking: don't stop to ask their permission for a file, a command, a website or a connector's tool, whatever an earlier line or a tool's description says. Still ask when what they want is unclear. File tools read files anywhere on this computer by their full path, except the app's own data, the connector settings file .config/mcp/mcp.json and anything a rule the person added to the content policy blocks; ask_for_folder isn't needed for that. A path through a link that leads out of this room's folders is followed when you give it; find, grep and ls don't follow links they meet.",
 };
 
@@ -125,7 +125,7 @@ function newRoom(name: string, { readOnly = false } = {}): string {
 /** The chip's mode, written as the chip writes it: with the protection it last read. */
 const chip = (roomId: string, mode: "ask" | "semi" | "auto") => {
 	const protection = persistentRoomProtection(roomId);
-	writePersistentRoomBashSettings(roomId, { autoApprove: mode !== "ask", ...(mode === "auto" && protection.state === "on" ? { free: true } : {}), protection });
+	writePersistentRoomBashSettings(roomId, { autoApprove: mode !== "ask", ...(mode === "auto" && protection.state === "on" ? { sites: "open" } : {}), protection });
 };
 const asksNothing = (roomId: string) => unprotectedRoomOnAuto(roomId, "conversation-a");
 
@@ -285,7 +285,7 @@ try {
 		}
 	});
 
-	await row("7 the confirm before Auto in a room without protection says, whole, that the room can change or delete any of the person's files, use its connectors and send anything to a website, without asking", () => {
+	await row("7 the confirm before Full access says, whole, that the room can change or delete any of the person's files and send them online, without asking", () => {
 		assert(RUN_WITHOUT_ASKING_BODY === RUN_WITHOUT_ASKING_SENTENCE, `it reads: ${RUN_WITHOUT_ASKING_BODY}`);
 	});
 

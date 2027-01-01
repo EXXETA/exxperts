@@ -1,6 +1,7 @@
 import { type ReactNode } from "react";
 import { CheckIcon, CopyIcon, useCopiedFlag } from "./CopyButton";
 import { copyPng, svgPng } from "../png-picture";
+import { t } from "../words";
 
 // The tools a figure in an answer carries (a chart, a diagram, code): one
 // quiet row, a switch of words and icon tools, Copy always the right-most,
@@ -52,15 +53,15 @@ export function IconTool({ name, copied = false, onClick, children }: { name: st
 function CopyTool({ name, copy }: { name: string; copy: () => Promise<void> | undefined }) {
 	const [copied, markCopied] = useCopiedFlag();
 	return (
-		<IconTool name={copied ? "Copied" : name} copied={copied} onClick={() => void copy()?.then(markCopied).catch(() => {})}>
+		<IconTool name={copied ? t("Copied") : name} copied={copied} onClick={() => void copy()?.then(markCopied).catch(() => {})}>
 			{copied ? <CheckIcon /> : <CopyIcon />}
 		</IconTool>
 	);
 }
 
 /** Copy text, `what` naming it in "Copy code". */
-export function CopyTextTool({ text, what }: { text: string; what: string }) {
-	return <CopyTool name={`Copy ${what}`} copy={() => navigator.clipboard?.writeText(text)} />;
+export function CopyTextTool({ text, what }: { text: string; what: "code" | "formula" }) {
+	return <CopyTool name={what === "code" ? t("Copy code") : t("Copy formula")} copy={() => navigator.clipboard?.writeText(text)} />;
 }
 
 /** A table's cells as tab-separated lines, each cell on one line, as a spreadsheet reads them. */
@@ -72,7 +73,7 @@ function tableText(table: HTMLTableElement): string {
 export function CopyTableTool({ table }: { table: () => HTMLTableElement | null | undefined }) {
 	return (
 		<CopyTool
-			name="Copy table"
+			name={t("Copy table")}
 			copy={() => {
 				const shown = table();
 				if (!shown || typeof ClipboardItem === "undefined") return undefined;
@@ -90,7 +91,7 @@ export function CopyTableTool({ table }: { table: () => HTMLTableElement | null 
 export function CopyImageButton({ svg }: { svg: () => SVGSVGElement | null | undefined }) {
 	return (
 		<CopyTool
-			name="Copy image"
+			name={t("Copy image")}
 			copy={() => {
 				const element = svg();
 				if (!element) return undefined;

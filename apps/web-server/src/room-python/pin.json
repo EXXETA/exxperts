@@ -1,20 +1,22 @@
 {
   "uv": {
-    "version": "0.13.8",
-    "release": "https://github.com/astral-sh/uv/releases/download/0.13.8",
+    "version": "0.13.17",
+    "release": "https://github.com/astral-sh/uv/releases/download/0.13.17",
     "targets": {
-      "mac-arm64": { "asset": "uv-aarch64-apple-darwin.tar.gz", "sha256": "6b71028a6b904f2ae3340ef52e595512de807d06c0a20eaef2f692581b246558", "binary": "uv" },
-      "win-x64": { "asset": "uv-x86_64-pc-windows-msvc.zip", "sha256": "529e78a9cec6cd7e3e014f7ecd8bda0c113969d4ed0f2efeedb85c30943325b8", "binary": "uv.exe" }
+      "mac-arm64": { "asset": "uv-aarch64-apple-darwin.tar.gz", "sha256": "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab", "binary": "uv" },
+      "win-x64": { "asset": "uv-x86_64-pc-windows-msvc.zip", "sha256": "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55", "binary": "uv.exe" },
+      "linux-x64": { "asset": "uv-x86_64-unknown-linux-gnu.tar.gz", "sha256": "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c", "binary": "uv" }
     }
   },
   "python": {
-    "version": "3.14.10",
-    "request": "cpython-3.14.10",
+    "version": "3.14.11",
+    "request": "cpython-3.14.11",
     "release": "https://releases.astral.sh/github/python-build-standalone/releases/download",
-    "build": "20261110",
+    "build": "20261215",
     "targets": {
-      "mac-arm64": { "archive": "cpython-3.14.10+20261110-aarch64-apple-darwin-install_only_stripped.tar.gz", "sha256": "f15ec3d15460dd66c2eb88639b152cd9040e7d1ece11e38bf89e8f53f0171e02" },
-      "win-x64": { "archive": "cpython-3.14.10+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "sha256": "32b6cf90a03e2bc15fda8d2ab7ff78c4870f138887d612932650ce764efaab8f" }
+      "mac-arm64": { "archive": "cpython-3.14.11+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz", "sha256": "31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c" },
+      "win-x64": { "archive": "cpython-3.14.11+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "sha256": "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d" },
+      "linux-x64": { "archive": "cpython-3.14.11+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz", "sha256": "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19" }
     }
   }
 }

@@ -16,6 +16,7 @@ import {
 	scheduledPromptBackgroundThreadId,
 	scheduledPromptBackgroundUserItemId,
 } from "./persistent-room-background-execution.js";
+import { type ClosedPages, readClosedPages } from "./scheduled-closed-pages.js";
 
 export interface ScheduledPromptBackgroundRunArtifactPaths {
 	inputRelPath: string;
@@ -33,6 +34,8 @@ export interface WriteScheduledPromptBackgroundRunOutputArtifactInput {
 	assistantText: string;
 	/** The run had nothing new to tell: the answer is here and nowhere else. */
 	nothingNew?: boolean;
+	/** The pages nobody was there to allow. */
+	closedPages?: ClosedPages;
 	completedAt?: Date;
 }
 
@@ -96,7 +99,7 @@ function atomicWritePrivateText(file: string, content: string, options: { overwr
 	if (!options.overwrite && fs.existsSync(file)) return;
 	const tempFile = path.join(path.dirname(file), `.artifact.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`);
 	try {
-		fs.writeFileSync(tempFile, content, { mode: 0o600 });
+		fs.writeFileSync(tempFile, content, { mode: 0o600, flush: true });
 		if (options.overwrite) fs.renameSync(tempFile, file);
 		else {
 			try {
@@ -143,8 +146,9 @@ function inputArtifactMarkdown(run: BackgroundRunRecord, prompt: string, snapsho
 }
 
 const NOTHING_NEW_LINE = "nothingNew: true";
+const CLOSED_PAGES_KEY = "closedPages: ";
 
-function outputArtifactMarkdown(run: BackgroundRunRecord, assistantText: string, completedAt: Date, nothingNew = false): string {
+function outputArtifactMarkdown(run: BackgroundRunRecord, assistantText: string, completedAt: Date, nothingNew = false, closedPages?: ClosedPages): string {
 	return [
 		"---",
 		`runId: ${quoted(run.runId)}`,
@@ -153,6 +157,7 @@ function outputArtifactMarkdown(run: BackgroundRunRecord, assistantText: string,
 		`dueAt: ${quoted(run.source.dueAt ?? "")}`,
 		`completedAt: ${quoted(completedAt.toISOString())}`,
 		...(nothingNew ? [NOTHING_NEW_LINE] : []),
+		...(closedPages ? [`${CLOSED_PAGES_KEY}${JSON.stringify(closedPages)}`] : []),
 		"---",
 		"",
 		assistantText,
@@ -186,7 +191,7 @@ export function writeScheduledPromptBackgroundRunOutputArtifact(input: WriteSche
 	const paths = scheduledPromptBackgroundRunArtifactPaths(input.run.runId);
 	atomicWritePrivateText(
 		resolveArtifactPath(paths.outputRelPath),
-		outputArtifactMarkdown(input.run, assistantText, normalizeDate(input.completedAt), input.nothingNew),
+		outputArtifactMarkdown(input.run, assistantText, normalizeDate(input.completedAt), input.nothingNew, input.closedPages),
 	);
 	return mergeScheduledPromptBackgroundRunArtifacts(currentArtifactPaths(input.run), { outputRelPath: paths.outputRelPath });
 }
@@ -202,7 +207,7 @@ export function scheduledPromptBackgroundRunHasOutputArtifact(run: BackgroundRun
 }
 
 /** A finished run's answer as its output file keeps it; null when there is none to read. */
-export function readScheduledPromptBackgroundRunAnswer(run: Pick<BackgroundRunRecord, "runId" | "artifacts">): { text: string; nothingNew: boolean } | null {
+export function readScheduledPromptBackgroundRunAnswer(run: Pick<BackgroundRunRecord, "runId" | "artifacts">): { text: string; nothingNew: boolean; closedPages?: ClosedPages } | null {
 	let file: string;
 	try {
 		file = fs.readFileSync(resolveArtifactPath(run.artifacts?.outputRelPath ?? scheduledPromptBackgroundRunArtifactPaths(run.runId).outputRelPath), "utf-8");
@@ -211,7 +216,9 @@ export function readScheduledPromptBackgroundRunAnswer(run: Pick<BackgroundRunRe
 	}
 	const end = file.indexOf("\n---\n");
 	if (!file.startsWith("---\n") || end < 0) return null;
-	return { text: file.slice(end + 5).trim(), nothingNew: file.slice(0, end).split("\n").includes(NOTHING_NEW_LINE) };
+	const head = file.slice(0, end).split("\n");
+	const closedPages = readClosedPages(head.find((line) => line.startsWith(CLOSED_PAGES_KEY))?.slice(CLOSED_PAGES_KEY.length) ?? "");
+	return { text: file.slice(end + 5).trim(), nothingNew: head.includes(NOTHING_NEW_LINE), ...(closedPages ? { closedPages } : {}) };
 }
 
 function itemExists(items: unknown[], itemId: string | ((id: string) => boolean), kind: "user" | "assistant"): boolean {

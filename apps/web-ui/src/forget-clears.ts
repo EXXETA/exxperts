@@ -33,8 +33,8 @@ export function confirmForgetConversation(answerRunning: boolean, words?: { read
 const stoppedLine = (answerRunning: boolean): string => (answerRunning ? "The response currently being written will be stopped. " : "");
 
 /** The desktop's question before Delete conversation: `savedPages`, the saved summaries that stay. */
-function confirmDeleteConversation(answerRunning: boolean, savedPages: number): Promise<boolean> {
-	return confirmDialog({ title: DELETE_CONVERSATION_TITLE, body: `${stoppedLine(answerRunning)}${deleteConversationBody(savedPages)}`, confirmLabel: DELETE_CONVERSATION, danger: true });
+function confirmDeleteConversation(answerRunning: boolean, savedPages: number, waiting: number): Promise<boolean> {
+	return confirmDialog({ title: DELETE_CONVERSATION_TITLE, body: `${stoppedLine(answerRunning)}${deleteConversationBody(savedPages, waiting)}`, confirmLabel: DELETE_CONVERSATION, danger: true });
 }
 
 /** The set as an answer carries it; null for anything else. */
@@ -47,19 +47,19 @@ export function readForgetClears(raw: unknown): ForgetClears | null {
  * What Forget would clear now, asked of the server; null when it could not be read. On the desktop, the saved summaries
  * that stay, and `questionKey`, the key of that count, null when unread.
  */
-async function forgetPreviewNow(agentId: string, conversationId: string): Promise<{ clears: ForgetClears | null; savedPages: number; questionKey: string | null }> {
+async function forgetPreviewNow(agentId: string, conversationId: string): Promise<{ clears: ForgetClears | null; savedPages: number; waiting: number; questionKey: string | null }> {
 	try {
 		const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/memento`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ conversationId, preview: true }),
 		});
-		if (!res.ok) return { clears: null, savedPages: 0, questionKey: null };
-		const body = (await res.json()) as { clears?: unknown; savedPages?: unknown; questionKey?: unknown };
+		if (!res.ok) return { clears: null, savedPages: 0, waiting: 0, questionKey: null };
+		const body = (await res.json()) as { clears?: unknown; savedPages?: unknown; waiting?: unknown; questionKey?: unknown };
 		const savedPages = Number.isInteger(body?.savedPages) && (body.savedPages as number) > 0 ? (body.savedPages as number) : 0;
-		return { clears: readForgetClears(body?.clears), savedPages, questionKey: typeof body?.questionKey === "string" ? body.questionKey : null };
+		return { clears: readForgetClears(body?.clears), savedPages, waiting: Number.isInteger(body?.waiting) ? (body.waiting as number) : 0, questionKey: typeof body?.questionKey === "string" ? body.questionKey : null };
 	} catch {
-		return { clears: null, savedPages: 0, questionKey: null };
+		return { clears: null, savedPages: 0, waiting: 0, questionKey: null };
 	}
 }
 
@@ -75,7 +75,7 @@ export async function confirmThenForget<T>(agentId: string, conversationId: stri
 	if (knownRemoteClientContext()?.sharedServer !== true) {
 		let shown = preview;
 		for (;;) {
-			if (!stillHere() || !(await (words ? confirmForgetConversation(answerRunning, words) : confirmDeleteConversation(answerRunning, shown.savedPages))) || !stillHere()) return null;
+			if (!stillHere() || !(await (words ? confirmForgetConversation(answerRunning, words) : confirmDeleteConversation(answerRunning, shown.savedPages, shown.waiting))) || !stillHere()) return null;
 			try {
 				return await forget(shown.questionKey);
 			} catch (error) {

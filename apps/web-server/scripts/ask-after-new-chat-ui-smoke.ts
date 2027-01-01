@@ -1,8 +1,8 @@
 // Ask your rooms in the browser: a question sent while Clear chat is still on
 // its way waits for it, then goes to the new chat; nothing typed is lost.
 //
-// N1  Clear chat cleared on the server, its answer held back: a question sent meanwhile shows as sent, the box
-//     empty while it waits, a read of the new chat meanwhile leaves it waiting, then it lands in the new
+// N1  Clear chat cleared on the server, its answer held back: a question sent meanwhile shows as sent and
+//     leaves the box, a read of the new chat meanwhile leaves it waiting, then it lands in the new
 //     chat, with the rooms it was sent with, and gets its answer
 // N2  Clear chat held before it reaches the server and pressed again once the question is sent: the same,
 //     and a draft typed meanwhile stays in the box
@@ -15,7 +15,7 @@
 // A question sent before Clear chat was pressed keeps going to its own chat: ask-your-rooms-ui-smoke.ts A4.
 //
 // Browser smoke: a real server, a synthetic provider, Chromium.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -24,8 +24,10 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Route } from "playwright";
 import { closeBrowser } from "./smoke-close-context.js";
+import { openAskAll } from "./smoke-all-rooms.js";
 import { openAppHome } from "./smoke-open-app.js";
-import { freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { ASK_CLEAR_FAILED_LINE } from "../../web-ui/src/memory-surface-copy.js";
 
@@ -111,10 +113,7 @@ try {
 	create("Client Brief");
 	const pricing = create("Pricing Notes");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -131,16 +130,18 @@ try {
 		let newChatWay: ((route: Route) => Promise<void>) | null = null;
 		await page.route("**/api/memory/ask/chat", (route: Route) => (route.request().method() === "DELETE" && newChatWay ? newChatWay(route) : route.continue()));
 		await openAppHome(page, baseUrl);
-		await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
+		await openAskAll(page);
 
 		const box = page.locator(".memory-ask-box textarea");
 		const clearChat = page.getByRole("button", { name: "Clear chat", exact: true });
 		const questions = () => page.locator(".memory-chat-turn .bubble.user").allInnerTexts();
 		const answered = (word: string) => page.locator(".memory-chat-turn .bubble:not(.user)").filter({ hasText: `AWORD-${word} from memory.` });
-		const picks = page.getByRole("button", { name: /^Rooms to ask: / });
+		const picks = page.getByRole("button", { name: /^Goes to: / });
+		/** The words of the button that name the rooms picked: what it is about ("Ask") stands before them. */
+		const picked = () => picks.locator("span").last().innerText();
 		const pick = async (name: string) => {
 			await picks.click();
-			await page.getByRole("menu", { name: "Rooms to ask" }).getByRole("menuitemcheckbox", { name, exact: true }).click();
+			await page.getByRole("menu", { name: "Goes to" }).getByRole("menuitemcheckbox", { name, exact: true }).click();
 			await page.keyboard.press("Escape");
 		};
 		const send = async (question: string) => { await box.fill(question); await box.press("Enter"); };
@@ -164,7 +165,7 @@ try {
 		};
 		// A chat with one answered question.
 		const startChat = async (word: string) => {
-			// Ask takes a question once Home has read the kept chat: until then its button is off and Enter does nothing.
+			// Ask takes a question once the kept chat is read: until then its button is off and Enter does nothing.
 			await box.fill(`First QWORD-${word}?`);
 			await page.locator(".memory-ask-box .send-btn:enabled").waitFor({ timeout: 15_000 });
 			await box.press("Enter");
@@ -176,7 +177,10 @@ try {
 
 		await picks.waitFor({ timeout: 15_000 });
 		// The kept model is read before the rows begin, so each question below carries the model the person sees.
+		// Its name stands on the box only once there are words in it.
+		await box.fill("What next?");
 		await page.getByRole("button", { name: "Model: Claude Fake", exact: true }).waitFor({ timeout: 15_000 });
+		await box.fill("");
 
 		// N1 Clear chat cleared on the server, its answer held back.
 		const before1 = await startChat("n1a");
@@ -188,21 +192,21 @@ try {
 		const asks1 = memoryAsks;
 		await send("Right after Clear chat QWORD-n1b?");
 		await expect(() => shownAsSent("Right after Clear chat QWORD-n1b?"), "N1 the question shows as sent while Clear chat is on its way");
-		assert(await box.inputValue() === "", `N1 the box is empty while the question waits; seen: ${await seen()}`);
+		assert(await box.inputValue() === "", `N1 the question leaves the box while it waits; seen: ${await seen()}`);
 		// The page reads the chat when the window is shown again: that read finds the new chat before Clear chat's answer does.
 		const read = page.waitForResponse((r) => r.url().includes("/api/memory/ask/chat?") && r.request().method() === "GET");
 		await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 		await (await read).finished();
 		// The page has read the body and dealt with it: two frames after the body is in.
 		await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-		assert(await shownAsSent("Right after Clear chat QWORD-n1b?") && await box.inputValue() === "", `N1 a read of the new chat leaves the question waiting, the box empty; seen: ${await seen()}`);
+		assert(await shownAsSent("Right after Clear chat QWORD-n1b?") && await box.inputValue() === "", `N1 a read of the new chat leaves the question waiting; seen: ${await seen()}`);
 		await release1();
 		await expect(async () => (await answered("n1b").count()) === 1, "N1 the question gets its answer in the new chat");
-		assert(await box.inputValue() === "", `N1 once answered, the box is still empty; seen: ${await seen()}`);
+		await expect(async () => await box.inputValue() === "", "N1 once answered, the box is empty");
 		assert(JSON.stringify(await questions()) === JSON.stringify(["Right after Clear chat QWORD-n1b?"]), `N1 the new chat shows that question alone; seen: ${await seen()}`);
 		const after1 = keptChat();
 		assert(after1.chatId !== before1.chatId && after1.exchanges.length === 1 && after1.exchanges[0].question === "Right after Clear chat QWORD-n1b?" && after1.exchanges[0].state === "answered", `N1 the new chat keeps the question and its answer; seen: ${await seen()}`);
-		assert(JSON.stringify(after1.rooms) === JSON.stringify([pricing]) && await picks.innerText() === "Pricing Notes", `N1 it asked the rooms picked when it was sent, and they show; seen: ${await seen()}`);
+		assert(JSON.stringify(after1.rooms) === JSON.stringify([pricing]) && await picked() === "Pricing Notes", `N1 it asked the rooms picked when it was sent, and they show; seen: ${await seen()}`);
 		assert(memoryAsks === asks1 + 1, `N1 one model call, got ${memoryAsks - asks1}`);
 		ok("N1 a question sent while Clear chat's answer is on its way lands in the new chat and gets its answer");
 
@@ -269,7 +273,7 @@ try {
 		await pick("Client Brief");
 		await release5();
 		await expect(async () => (await questions()).length === 0, "N5 Clear chat clears the chat");
-		assert(await picks.innerText() === "Client Brief", `N5 the room picked meanwhile stays picked; seen: ${await seen()}`);
+		assert(await picked() === "Client Brief", `N5 the room picked meanwhile stays picked; seen: ${await seen()}`);
 		ok("N5 a room picked while Clear chat is on its way stays picked");
 	} finally {
 		await closeBrowser(browser);

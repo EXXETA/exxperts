@@ -13,6 +13,8 @@ import {
 	type OAuthLoginCallbacks,
 	type OAuthProviderId,
 } from "@exxeta/exxperts-ai";
+import { CLAUDE_CODE_BILLED_CREDENTIAL, CLAUDE_CODE_CREDENTIAL } from "@exxeta/exxperts-ai/claude-code-credential";
+import { asCopilotProgramKey } from "@exxeta/exxperts-ai/copilot-program-key";
 import { getOAuthApiKey, getOAuthProvider, getOAuthProviders } from "@exxeta/exxperts-ai/oauth";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
@@ -31,7 +33,30 @@ export type OAuthCredential = {
 	type: "oauth";
 } & OAuthCredentials;
 
-export type AuthCredential = ApiKeyCredential | OAuthCredential;
+/** The person's own Claude Code answers, with its own sign-in: a choice, not a secret. */
+export type ClaudeCodeCredential = {
+	type: "claude_code";
+	/** Claude Code was signed in with a key or a cloud account when chosen, so messages are billed one by one. */
+	billed?: true;
+};
+
+/** GitHub's own Copilot program answers, with its own sign-in: a choice, not a secret. */
+export type CopilotProgramCredential = {
+	type: "copilot_program";
+	/** The GitHub account that signed in. */
+	login: string;
+};
+
+export type AuthCredential = ApiKeyCredential | OAuthCredential | ClaudeCodeCredential | CopilotProgramCredential;
+
+/** Stands in auth.json where a Claude sign-in's tokens were, so its owner can be told what changed. */
+const RETIRED_SIGN_IN = { type: "retired_sign_in" } as const;
+/** A Claude plan signs in to Anthropic's own programs only, so a sign-in this app once made is not used and not kept. */
+const RETIRED_SIGN_IN_PROVIDER = "anthropic";
+
+function isClaudeSignInFromBefore(provider: string, credential: unknown): boolean {
+	return provider === RETIRED_SIGN_IN_PROVIDER && (credential as { type?: unknown } | null)?.type === "oauth";
+}
 
 export type AuthStorageData = Record<string, AuthCredential>;
 
@@ -49,19 +74,38 @@ type LockResult<T> = {
 export interface AuthStorageBackend {
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T;
 	withLockAsync<T>(fn: (current: string | undefined) => Promise<LockResult<T>>): Promise<T>;
+	/** The file as it stands, for a reader that can make no lock. */
+	readUnlocked?(): string | undefined;
+	/** One renewal at a time, across processes: a refresh token works once. The file itself stays free, so a slow provider keeps nobody from their keys. */
+	withRenewalLock?<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 /**
  * How auth.json's text is read and written when the process's start says so:
  * open turns the text on disk into the file's JSON, seal turns the JSON into
- * the text that goes on disk. Without it, the JSON is the text.
+ * the text that goes on disk, given the text it replaces. Without it, the JSON
+ * is the text. closed names the providers whose credentials open left out
+ * because they can't be opened now: they are kept, and seal keeps them.
+ * openAgain asks once more for what opens them and says why when it stays shut.
  */
-export type StoredTextCodec = { readonly open: (stored: string) => string; readonly seal: (text: string) => string };
+export type StoredTextCodec = {
+	readonly open: (stored: string) => string;
+	readonly seal: (text: string, stored?: string) => string;
+	readonly closed?: (stored: string) => readonly string[];
+	readonly openAgain?: () => Promise<Error | undefined>;
+};
 let storedTextCodec: StoredTextCodec | undefined;
 
-function storageText(data: AuthStorageData): string {
+function storageText(data: AuthStorageData, stored?: string): string {
 	const text = JSON.stringify(data, null, 2);
-	return storedTextCodec ? storedTextCodec.seal(text) : text;
+	return storedTextCodec ? storedTextCodec.seal(text, stored) : text;
+}
+
+/** The stored text without a provider: one signed out of while its credential was closed isn't kept by seal. */
+function withoutProvider(stored: string | undefined, provider: string): string | undefined {
+	if (!stored || !storedTextCodec) return stored;
+	const { [provider]: _gone, ...rest } = JSON.parse(stored) as Record<string, unknown>;
+	return JSON.stringify(rest);
 }
 
 // The file's real path when it exists, so an auth.json that is a link is written through it and stays a link.
@@ -108,7 +152,27 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		}
 	}
 
-	async withLockAsync<T>(fn: (current: string | undefined) => Promise<LockResult<T>>): Promise<T> {
+	readUnlocked(): string | undefined {
+		return existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
+	}
+
+	withLockAsync<T>(fn: (current: string | undefined) => Promise<LockResult<T>>): Promise<T> {
+		return this.locked(realPathOf(this.authPath), async (throwIfCompromised) => {
+			const current = existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
+			const { result, next } = await fn(current);
+			throwIfCompromised();
+			if (next !== undefined) writeFileAtomic(realPathOf(this.authPath), next);
+			throwIfCompromised();
+			return result;
+		});
+	}
+
+	withRenewalLock<T>(fn: () => Promise<T>): Promise<T> {
+		return this.locked(`${realPathOf(this.authPath)}.renewal`, fn);
+	}
+
+	/** `name` is what the lock stands for, not always a file: proper-lockfile keeps one lock for each. */
+	private async locked<T>(name: string, fn: (throwIfCompromised: () => void) => Promise<T>): Promise<T> {
 		this.ensureParentDir();
 		this.ensureFileExists();
 
@@ -122,7 +186,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		};
 
 		try {
-			release = await lockfile.lock(this.authPath, {
+			release = await lockfile.lock(name, {
+				realpath: false,
 				retries: {
 					retries: 10,
 					factor: 2,
@@ -141,12 +206,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			});
 
 			throwIfCompromised();
-			const current = existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
-			const { result, next } = await fn(current);
-			throwIfCompromised();
-			if (next !== undefined) writeFileAtomic(realPathOf(this.authPath), next);
-			throwIfCompromised();
-			return result;
+			return await fn(throwIfCompromised);
 		} finally {
 			if (release) {
 				try {
@@ -206,6 +266,7 @@ export class AuthStorageNotSavedError extends Error {
  */
 export class AuthStorage {
 	private data: AuthStorageData = {};
+	private closedProviders: ReadonlySet<string> = new Set();
 	private runtimeOverrides: Map<string, string> = new Map();
 	private fallbackResolver?: (provider: string) => string | undefined;
 	private loadError: Error | null = null;
@@ -278,7 +339,56 @@ export class AuthStorage {
 		if (!content) {
 			return {};
 		}
-		return JSON.parse(storedTextCodec ? storedTextCodec.open(content) : content) as AuthStorageData;
+		const data = JSON.parse(storedTextCodec ? storedTextCodec.open(content) : content) as AuthStorageData;
+		if (isClaudeSignInFromBefore(RETIRED_SIGN_IN_PROVIDER, data?.[RETIRED_SIGN_IN_PROVIDER])) {
+			data[RETIRED_SIGN_IN_PROVIDER] = RETIRED_SIGN_IN as unknown as AuthCredential;
+		}
+		return data;
+	}
+
+	/** What is saved for a provider and can still be used. */
+	private stored(provider: string): AuthCredential | undefined {
+		const credential = this.data[provider];
+		return (credential?.type as string | undefined) === RETIRED_SIGN_IN.type ? undefined : credential;
+	}
+
+	/**
+	 * Whether this provider had a sign-in that the app no longer uses, and nothing was chosen since.
+	 * Until then it has no key at all: one lying in the environment would bill what ran on a plan.
+	 */
+	signInRetired(provider: string): boolean {
+		return (this.data[provider]?.type as string | undefined) === RETIRED_SIGN_IN.type;
+	}
+
+	/**
+	 * Takes the tokens of a sign-in that is no longer used out of auth.json. Reading
+	 * already ignores them; this is for the ones still on disk. Says whether there were any.
+	 */
+	forgetRetiredSignIn(): boolean {
+		return this.storage.withLock((current) => {
+			if (!current) return { result: false };
+			const raw = JSON.parse(storedTextCodec ? storedTextCodec.open(current) : current) as Record<string, unknown>;
+			if (!isClaudeSignInFromBefore(RETIRED_SIGN_IN_PROVIDER, raw?.[RETIRED_SIGN_IN_PROVIDER])) return { result: false };
+			return { result: true, next: storageText(this.parseStorageData(current), current) };
+		});
+	}
+
+	/**
+	 * Writes auth.json again as its stored text codec writes it now, unless that
+	 * is how it lies there already. Says whether it was written.
+	 */
+	storeAnew(): boolean {
+		return this.storage.withLock((current) => {
+			if (!current) return { result: false };
+			const next = storageText(this.parseStorageData(current), current);
+			const same = JSON.stringify(JSON.parse(next)) === JSON.stringify(JSON.parse(current));
+			return same ? { result: false } : { result: true, next };
+		});
+	}
+
+	/** Whether a credential of this provider is stored but can't be opened now: it isn't gone, and nothing should treat it as signed out. */
+	isClosed(provider: string): boolean {
+		return this.closedProviders.has(provider);
 	}
 
 	/**
@@ -287,11 +397,20 @@ export class AuthStorage {
 	reload(): void {
 		let content: string | undefined;
 		try {
-			this.storage.withLock((current) => {
-				content = current;
-				return { result: undefined };
-			});
+			try {
+				this.storage.withLock((current) => {
+					content = current;
+					return { result: undefined };
+				});
+			} catch (error) {
+				// A full disk has no room for the lock, and the file is there all the same. Every write replaces it whole, so
+				// it reads whole without one: the keys in it are not gone.
+				const code = (error as NodeJS.ErrnoException).code;
+				if (!this.storage.readUnlocked || (code !== "ENOSPC" && code !== "EDQUOT")) throw error;
+				content = this.storage.readUnlocked();
+			}
 			this.data = this.parseStorageData(content);
+			this.closedProviders = new Set(content ? storedTextCodec?.closed?.(content) : []);
 			this.loadError = null;
 		} catch (error) {
 			this.loadError = error as Error;
@@ -316,7 +435,7 @@ export class AuthStorage {
 				} else {
 					delete merged[provider];
 				}
-				return { result: undefined, next: storageText(merged) };
+				return { result: undefined, next: storageText(merged, credential ? current : withoutProvider(current, provider)) };
 			});
 		} catch (error) {
 			this.recordError(error);
@@ -328,7 +447,7 @@ export class AuthStorage {
 	 * Get credential for a provider.
 	 */
 	get(provider: string): AuthCredential | undefined {
-		return this.data[provider] ?? undefined;
+		return this.stored(provider);
 	}
 
 	/**
@@ -353,14 +472,14 @@ export class AuthStorage {
 	 * List all providers with credentials.
 	 */
 	list(): string[] {
-		return Object.keys(this.data);
+		return Object.keys(this.data).filter((provider) => this.stored(provider));
 	}
 
 	/**
 	 * Check if credentials exist for a provider in auth.json.
 	 */
 	has(provider: string): boolean {
-		return provider in this.data;
+		return this.stored(provider) !== undefined;
 	}
 
 	/**
@@ -370,7 +489,8 @@ export class AuthStorage {
 	hasAuth(provider: string): boolean {
 		if (processKey?.providerId === provider) return true;
 		if (this.runtimeOverrides.has(provider)) return true;
-		if (this.data[provider]) return true;
+		if (this.stored(provider) || this.isClosed(provider)) return true;
+		if (this.signInRetired(provider)) return false;
 		if (getEnvApiKey(provider)) return true;
 		if (this.fallbackResolver?.(provider)) return true;
 		return false;
@@ -384,13 +504,15 @@ export class AuthStorage {
 			return { configured: true, source: "runtime", label: "set by the server" };
 		}
 
-		if (this.data[provider]) {
+		if (this.stored(provider) || this.isClosed(provider)) {
 			return { configured: true, source: "stored" };
 		}
 
 		if (this.runtimeOverrides.has(provider)) {
 			return { configured: true, source: "runtime", label: "--api-key" };
 		}
+
+		if (this.signInRetired(provider)) return { configured: false };
 
 		const envKeys = findEnvKeys(provider);
 		if (envKeys?.[0]) {
@@ -449,42 +571,42 @@ export class AuthStorage {
 			return null;
 		}
 
-		const result = await this.storage.withLockAsync(async (current) => {
-			const currentData = this.parseStorageData(current);
-			this.data = currentData;
+		// Another program can have locked it anew with a key of its own, which this one hasn't asked for yet.
+		const opened = async (current: string | undefined): Promise<AuthStorageData> => {
+			const data = this.parseStorageData(current);
+			if (!current || data[providerId] || !storedTextCodec?.closed?.(current).includes(providerId)) return data;
+			const why = await storedTextCodec.openAgain?.();
+			if (why) throw why;
+			return this.parseStorageData(current);
+		};
+
+		const renew = async (): Promise<{ apiKey: string; newCredentials: OAuthCredentials } | null> => {
+			this.data = await opened(this.storage.withLock((current) => ({ result: current })));
 			this.loadError = null;
+			const cred = this.data[providerId];
+			if (cred?.type !== "oauth") return null;
+			// Another process renewed it while this one waited its turn.
+			if (Date.now() < cred.expires) return { apiKey: provider.getApiKey(cred), newCredentials: cred };
 
-			const cred = currentData[providerId];
-			if (cred?.type !== "oauth") {
-				return { result: null };
-			}
+			const refreshed = await getOAuthApiKey(providerId, { [providerId]: cred });
+			if (!refreshed) return null;
 
-			if (Date.now() < cred.expires) {
-				return { result: { apiKey: provider.getApiKey(cred), newCredentials: cred } };
-			}
-
-			const oauthCreds: Record<string, OAuthCredentials> = {};
-			for (const [key, value] of Object.entries(currentData)) {
-				if (value.type === "oauth") {
-					oauthCreds[key] = value;
+			return this.storage.withLockAsync(async (current) => {
+				const now = await opened(current);
+				const stored = now[providerId];
+				// Signed out, or signed in anew, while the provider answered: that is what the person wants now.
+				if (stored?.type !== "oauth" || stored.refresh !== cred.refresh) {
+					this.data = now;
+					return { result: stored?.type === "oauth" && Date.now() < stored.expires ? { apiKey: provider.getApiKey(stored), newCredentials: stored } : null };
 				}
-			}
+				const merged: AuthStorageData = { ...now, [providerId]: { type: "oauth", ...refreshed.newCredentials } };
+				this.data = merged;
+				this.loadError = null;
+				return { result: refreshed, next: storageText(merged, current) };
+			});
+		};
 
-			const refreshed = await getOAuthApiKey(providerId, oauthCreds);
-			if (!refreshed) {
-				return { result: null };
-			}
-
-			const merged: AuthStorageData = {
-				...currentData,
-				[providerId]: { type: "oauth", ...refreshed.newCredentials },
-			};
-			this.data = merged;
-			this.loadError = null;
-			return { result: refreshed, next: storageText(merged) };
-		});
-
-		return result;
+		return this.storage.withRenewalLock ? this.storage.withRenewalLock(renew) : renew();
 	}
 
 	/**
@@ -508,16 +630,31 @@ export class AuthStorage {
 			return runtimeKey;
 		}
 
-		const cred = this.data[providerId];
+		// Here, before any other source: a key lying in the environment would bill what the person's own sign-in pays for.
+		if (this.isClosed(providerId)) {
+			const why = await storedTextCodec?.openAgain?.();
+			this.reload();
+			if (this.isClosed(providerId)) throw why ?? new Error(`The saved sign-in for ${providerId} can't be opened`);
+		}
+
+		const cred = this.stored(providerId);
 
 		// A shared server serves no subscription: a sign-in gives no key and is never
 		// refreshed, and these two providers are subscriptions whatever the entry's type.
-		if (process.env.EXXPERTS_SHARED_SERVER === "1" && cred && (cred.type === "oauth" || providerId === "openai-codex" || providerId === "github-copilot")) {
+		if (process.env.EXXPERTS_SHARED_SERVER === "1" && cred && (cred.type === "oauth" || cred.type === "claude_code" || cred.type === "copilot_program" || providerId === "openai-codex" || providerId === "github-copilot")) {
 			return undefined;
 		}
 
 		if (cred?.type === "api_key") {
 			return resolveConfigValue(cred.key);
+		}
+
+		if (cred?.type === "claude_code") {
+			return cred.billed ? CLAUDE_CODE_BILLED_CREDENTIAL : CLAUDE_CODE_CREDENTIAL;
+		}
+
+		if (cred?.type === "copilot_program") {
+			return asCopilotProgramKey(join(getAgentDir(), "copilot"));
 		}
 
 		if (cred?.type === "oauth") {
@@ -557,6 +694,8 @@ export class AuthStorage {
 				return provider.getApiKey(cred);
 			}
 		}
+
+		if (this.signInRetired(providerId)) return undefined;
 
 		// Fall back to environment variable
 		const envKey = getEnvApiKey(providerId);

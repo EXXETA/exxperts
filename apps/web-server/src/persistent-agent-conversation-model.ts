@@ -85,7 +85,26 @@ export function refreshPersistentAgentThreadForMemorySwitch(agentIdRaw: string, 
 
 // When a forget in a conversation last took notes out (persistent-room-forget-tool.ts): one file per conversation.
 function forgetMovedFile(agentIdRaw: string, threadId: string): string {
-	return path.join(createPersistentAgentInstance(agentIdRaw).runtimeDir(), "forgets", `${threadId}.json`);
+	return forgetMovedFileIn(createPersistentAgentInstance(agentIdRaw).runtimeDir(), threadId);
+}
+const forgetMovedFileIn = (runtimeDir: string, threadId: string): string => path.join(runtimeDir, "forgets", `${threadId}.json`);
+
+/**
+ * Drops the start text a chat of a room not yet in place names: the app makes its own before the chat's next message, as
+ * after a forget. Changes the record given; false where that names another place than the one for start texts.
+ */
+export function dropStartText(roomDir: string, threadId: string, runtime: { kind?: unknown; bootPromptSnapshotRelPath?: unknown; bootPromptSha256?: unknown } | undefined): boolean {
+	if (runtime?.kind !== "pi-session-jsonl") return true;
+	const place = String(runtime.bootPromptSnapshotRelPath);
+	if (!/^runtime\/pi-sessions\/[^/\\]+\.boot-prompt\.txt$/.test(place)) return false;
+	const file = path.join(roomDir, place), moved = forgetMovedFileIn(path.join(roomDir, "runtime"), threadId);
+	for (const each of [file, moved]) ensureDir(path.dirname(each));
+	fs.writeFileSync(file, "", { mode: 0o600 });
+	// Older than the notes too, by which a task's run knows to read them as they are now.
+	fs.utimesSync(file, 0, 0);
+	runtime.bootPromptSha256 = crypto.createHash("sha256").update("").digest("hex");
+	writeFileAtomic(moved, JSON.stringify({ schemaVersion: 1, movedAt: new Date().toISOString() }) + "\n");
+	return true;
 }
 
 /** Written before a forget's move, so a kill after the move still leaves it: the conversation's start text is rebuilt before its next message. */
@@ -292,7 +311,7 @@ function refreshBootSnapshot(agentIdRaw: string, threadIdRaw: string, withTurns:
 	if (!always && l1bFingerprint.algorithm === runtime.l1bFingerprint.algorithm && l1bFingerprint.value === runtime.l1bFingerprint.value) return { thread, rebuilt: null };
 	const snapshotPath = instance.resolveRootRelativePath(runtime.bootPromptSnapshotRelPath, "persistent-agent boot prompt snapshot path");
 	const temporaryPath = `${snapshotPath}.${process.pid}.${Date.now().toString(36)}.tmp`;
-	fs.writeFileSync(temporaryPath, bootContext.systemPrompt, { mode: 0o600, flag: "wx" });
+	fs.writeFileSync(temporaryPath, bootContext.systemPrompt, { mode: 0o600, flag: "wx", flush: true });
 	fs.renameSync(temporaryPath, snapshotPath);
 	const refreshed: PersistentAgentThreadRecord = {
 		...thread,
@@ -477,7 +496,7 @@ export function estimatePersistentAgentThreadContext(agentIdRaw: string, threadI
 	const threadId = safeRuntimeThreadId(threadIdRaw);
 	if (!threadId) throw new Error("invalid persistent-agent thread id");
 	const thread = getPersistentAgentThread(instance.agentId, threadId);
-	if (!thread || thread.runtime.kind !== "pi-session-jsonl") throw persistentAgentConflictError("the conversation to measure is missing or not Pi-backed");
+	if (!thread || thread.runtime.kind !== "pi-session-jsonl") throw persistentAgentConflictError("This chat can't go on with another AI, so it stays on the one it has. Nothing in it was changed.");
 	const session = openPersistentAgentPiSessionManager(instance.agentId, thread.runtime, runtimeCwd || process.cwd());
 	let chars = 0;
 	let imageTokens = 0;

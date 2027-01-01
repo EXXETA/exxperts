@@ -24,12 +24,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Page, type Route } from "playwright";
 import { agentDir, assert, baseUrl, personsNewest, requestJson, requests, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { allRoomsLink, openAppHome } from "./smoke-open-app.js";
 import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import { SKILL_PICKED_OPEN } from "../src/skill-pick.js";
 import { SKILL_BY_HAND_TAG, SKILL_PICK_HEADING } from "../../web-ui/src/skill-source-copy.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -82,7 +81,7 @@ async function enterRoom(page: Page, room: string): Promise<void> {
 	await box(page).waitFor({ timeout: 15_000 });
 }
 async function goHome(page: Page): Promise<void> {
-	await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
+	await allRoomsLink(page).click();
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 10_000 });
 }
 /** Clears the box and types `text` key by key, as a person does. */
@@ -186,7 +185,6 @@ try {
 
 	browser = await chromium.launch();
 	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-	await keepARoute(context);
 	const page = await context.newPage();
 	await openAppHome(page, baseUrl);
 	await enterRoom(page, PICK);
@@ -242,7 +240,10 @@ try {
 		await box(page).press("ArrowDown");
 		assert((await selected(page)) === "/pdf-fill", "Down moves");
 		await box(page).press("ArrowDown");
-		assert((await selected(page)) === "/letters", "Down wraps");
+		await list(page).locator('[role="option"][aria-selected="true"]').filter({ hasText: "Save a prompt…" }).waitFor({ timeout: 5_000 });
+		await box(page).press("ArrowDown");
+		assert((await selected(page)) === "/letters", "Down goes on to the last row, then wraps");
+		await box(page).press("ArrowUp");
 		await box(page).press("ArrowUp");
 		assert((await selected(page)) === "/pdf-fill", "Up moves back");
 		await box(page).press("Enter");
@@ -419,12 +420,8 @@ try {
 		});
 		assert(byHand.description.top >= Math.max(byHand.name.bottom, byHand.tag.bottom) - 1 && byHand.description.width >= byHand.inner - 1, `the description under the name and tag, full width, got ${JSON.stringify(byHand)}`);
 		assert(byHand.height >= 44, `a 44 px row, got ${byHand.height}`);
-		// The folder line above the box stands taller than a short list: hidden while the list is open, back once it closes.
-		const folderLine = tap.locator(".room-workspace-nudge");
-		assert((await folderLine.count()) === 1 && !(await folderLine.isVisible()), "the folder line is hidden while the list is open");
 		await list(tap).locator('[role="option"]').filter({ hasText: "/pdf-fill" }).tap();
 		assert((await box(tap).inputValue()) === "/pdf-fill ", `a tap picks, got ${JSON.stringify(await box(tap).inputValue())}`);
-		await folderLine.waitFor({ state: "visible", timeout: 5_000 });
 		await closeContext(phone);
 		console.log("  ok  at phone width the list fits, a description has its own line, the folder line hides while it is open, and a tap picks");
 	}

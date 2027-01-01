@@ -29,10 +29,9 @@ import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { chromium, type Locator, type Page } from "playwright";
 import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { openAppHome, openRoomPanel } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 const waitUntil = waitEvery(100);
 
@@ -205,12 +204,12 @@ async function diagramState(page: Page) {
 	}));
 }
 
-/** The colour a token resolves to on the page, as the browser writes it (rgb). */
-function tokenColour(page: Page, token: string): Promise<string> {
-	return page.evaluate((name) => {
+/** The colour a token resolves to on the page, or inside `within`, as the browser writes it (rgb). */
+function tokenColour(page: Page, token: string, within = "body"): Promise<string> {
+	return page.locator(within).first().evaluate((place, name) => {
 		const probe = document.createElement("span");
 		probe.style.color = `var(${name})`;
-		document.body.append(probe);
+		place.append(probe);
 		const colour = getComputedStyle(probe).color;
 		probe.remove();
 		return colour;
@@ -338,7 +337,8 @@ try {
 		const shikiAtStart = start.filter((file) => /createHighlighterCore|createJavaScriptRegexEngine|vscode-textmate/.test(fs.readFileSync(path.join(dist, file), "utf8")));
 		assert(shikiAtStart.length === 0, `no Shiki code in what the page loads at start, found in ${shikiAtStart}`);
 		assert(assets.some((file) => fs.readFileSync(path.join(dist, "assets", file), "utf8").includes("createJavaScriptRegexEngine")), "Shiki's JavaScript engine is a chunk of the build");
-		const wasmAtStart = start.filter((file) => /WebAssembly|\bwasm\b/.test(fs.readFileSync(path.join(dist, file), "utf8")));
+		// The folder of the PDF reader's own, which the page never asks for, is only a name there (pdf-tools.ts).
+		const wasmAtStart = start.filter((file) => /WebAssembly|\.wasm\b/.test(fs.readFileSync(path.join(dist, file), "utf8")));
 		assert(wasmAtStart.length === 0, `no WebAssembly in what the page loads at start, found in ${wasmAtStart}`);
 		// Shiki's WebAssembly engine comes inside a script, so it is known by a function name it keeps when minified.
 		const shikiWasm = assets.filter((file) => fs.readFileSync(path.join(dist, "assets", file), "utf8").includes("getLastOnigError"));
@@ -351,14 +351,13 @@ try {
 		assert(glsl.length === 0, `no chunk holds the GLSL grammar, found in ${glsl}`);
 	});
 
-	await check("the built page starts with no KaTeX and no chart drawing, and holds one KaTeX, shared with the diagrams' maths", async () => {
+	await check("the built page starts with no KaTeX, and holds one KaTeX, shared with the diagrams' maths", async () => {
 		const dist = path.join(repoRoot, "apps", "web-ui", "dist");
 		const assets = fs.readdirSync(path.join(dist, "assets"));
 		const read = (file: string) => fs.readFileSync(path.join(dist, file), "utf8");
 		const start = [...read("index.html").matchAll(/(?:src|href)="\/(assets\/[^"]+\.(?:js|css))"/g)].map((match) => match[1]);
-		// The chart's rules are in the page's stylesheet; its drawing code (ChartBlock.tsx) is not.
-		const late = start.filter((file) => (file.endsWith(".css") ? /font-family:\s*KaTeX_/ : /KaTeX parse error|answer-chart-hit/).test(read(file)));
-		assert(start.length > 0 && late.length === 0, `what index.html loads at start holds no KaTeX, its stylesheet or the chart drawing, found in ${late}`);
+		const late = start.filter((file) => (file.endsWith(".css") ? /font-family:\s*KaTeX_/ : /KaTeX parse error/).test(read(file)));
+		assert(start.length > 0 && late.length === 0, `what index.html loads at start holds no KaTeX nor its stylesheet, found in ${late}`);
 		const katex = assets.filter((file) => file.endsWith(".js") && read(`assets/${file}`).includes("KaTeX parse error"));
 		assert(katex.length === 1, `the build holds one KaTeX, got ${katex}`);
 		const users = assets.filter((file) => file.endsWith(".js") && read(`assets/${file}`).includes(katex[0]));
@@ -394,7 +393,6 @@ try {
 	try {
 		// The theme follows the device ("System"), which starts dark here.
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
-		await keepARoute(ctx);
 		await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
 		await ctx.addInitScript(() => {
 			try { localStorage.setItem("exxperts.appearance", "system"); } catch {}
@@ -427,27 +425,35 @@ try {
 		await page.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await composer.waitFor({ timeout: 15000 });
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		// Every load the open room makes is over: a KaTeX load among them would be in the list.
 		await page.waitForLoadState("networkidle");
 		assert(katexLoads.length === 0, `the page loads no KaTeX before a formula, got ${JSON.stringify(katexLoads)}`);
-		// The Learning switch's lila under Send, `#8ca5ff`, in both themes, under a white arrow as the switch's knob is.
-		const LILA = "rgb(140, 165, 255)";
+		// In a room Send, and Stop after it, have its door's colour, as the page has it on what is on there.
+		const running = () => page.locator(".in-room").first().evaluate((room) => {
+			const shown = room.appendChild(document.createElement("i"));
+			shown.style.cssText = "background-color: var(--exx-on); color: var(--exx-on-ink)";
+			const { backgroundColor: fill, color: mark } = getComputedStyle(shown);
+			shown.remove();
+			return { fill, mark };
+		});
 		const fillOf = (button: Locator) => button.evaluate((element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color]);
 
-		await check("Send is the Learning switch's lila with a white arrow once there is something to send, dark and light, and faded before", async () => {
+		await check("Send has the room's colour, its arrow clear on it, once there is something to send, dark and light, and faded before", async () => {
 			const send = page.locator("button.send-btn:not(.stop-btn)");
+			await openRoomPanel(page, "Memory");
 			for (const theme of ["light", "dark"] as const) {
 				await setTheme(page, theme);
-				await composer.fill("");
+				const on = await running();
+				// A space is nothing to send; in an empty box the voice button stands here.
+				await composer.fill(" ");
 				assert(await send.isDisabled(), `${theme}: Send waits for words`);
 				const [faded] = await fillOf(send);
-				assert(faded !== LILA, `${theme}: Send with nothing to send is not the lila, got ${faded}`);
+				assert(faded !== on.fill, `${theme}: Send with nothing to send is not the full colour, got ${faded}`);
 				await composer.fill("Something to send.");
 				assert(await send.isEnabled(), `${theme}: Send can be pressed`);
 				const [fill, arrow] = await fillOf(send);
-				const switchOn = await page.locator(".memory-switch-toggle:checked").evaluate((element) => getComputedStyle(element).backgroundColor);
-				assert(fill === LILA && fill === switchOn && arrow === "rgb(255, 255, 255)", `${theme}: Send is ${LILA}, the Learning switch's ${switchOn}, under a white arrow, got ${fill} under ${arrow}`);
+				assert(fill === on.fill && arrow === on.mark, `${theme}: Send is ${JSON.stringify(on)}, got ${fill} under ${arrow}`);
 			}
 		});
 
@@ -476,7 +482,7 @@ try {
 			}
 		});
 
-		await check("while the answer runs Stop is a bare lila square on Send's centre, its whole box still the button, dark and light", async () => {
+		await check("while the answer runs Stop has the room's colour with a square in its middle, dark and light", async () => {
 			const stop = page.locator("button.stop-btn");
 			for (const theme of ["light", "dark"] as const) {
 				await setTheme(page, theme);
@@ -484,19 +490,18 @@ try {
 				const look = await stop.evaluate((button) => {
 					const square = button.querySelector("span")!;
 					const [outer, inner] = [button.getBoundingClientRect(), square.getBoundingClientRect()];
-					const switchOn = document.querySelector(".memory-switch-toggle:checked");
 					return {
 						fill: getComputedStyle(button).backgroundColor,
 						square: getComputedStyle(square).backgroundColor,
-						switchOn: switchOn && getComputedStyle(switchOn).backgroundColor,
 						size: [outer.width, inner.width, inner.height],
 						off: [inner.left + inner.width / 2 - (outer.left + outer.width / 2), inner.top + inner.height / 2 - (outer.top + outer.height / 2)],
 					};
 				});
-				assert(look.fill === "rgba(0, 0, 0, 0)", `${theme}: Stop's button has no fill, got ${look.fill}`);
-				assert(look.square === LILA && look.square === look.switchOn, `${theme}: Stop's square is Send's lila, the Learning switch's ${look.switchOn}, got ${look.square}`);
+				const { fill, mark } = await running();
+				assert(look.fill === fill && fill !== "rgba(0, 0, 0, 0)", `${theme}: Stop has the room's colour ${fill}, got ${look.fill}`);
+				assert(look.square === mark && mark !== fill, `${theme}: Stop's square reads on it, got ${look.square}`);
 				const [box, width, height] = look.size;
-				assert(box === 30 && width === 18 && height === 18, `${theme}: a 30 px Stop draws an 18 px square, got ${JSON.stringify(look.size)}`);
+				assert(box === 32 && width === 11 && height === 11, `${theme}: a 32 px Stop draws an 11 px square, got ${JSON.stringify(look.size)}`);
 				assert(look.off.every((delta) => Math.abs(delta) < 0.5), `${theme}: the square sits on the button's centre, off by ${JSON.stringify(look.off)}`);
 			}
 		});
@@ -641,7 +646,7 @@ try {
 			await page.route(drawingScript, async (route) => { await held; await route.continue(); });
 			await page.reload({ waitUntil: "domcontentloaded" });
 			await composer.waitFor({ timeout: 15000 });
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await composer.fill(MANY_PROMPT);
 			await page.locator("button.send-btn").click();
 			const answer = page.locator(".assistant-markdown").filter({ hasText: "Many flows:" });
@@ -836,8 +841,10 @@ try {
 		await check("formulas and charts take this theme's colours, dark and light", async () => {
 			for (const theme of ["dark", "light"] as const) {
 				await setTheme(page, theme);
-				const want = await tokenColour(page, "--chart-1");
-				await waitUntil(async () => (await contentAnswer.locator(".answer-chart-bar").first().evaluate((bar) => getComputedStyle(bar).fill)) === want, `${theme}: the bars are in --chart-1, ${want}`, 15000);
+				// The room's own colour, in light dark enough for a thin line.
+				const want = await tokenColour(page, `--room-own-${theme === "dark" ? "dark" : "edge"}`, ".in-room");
+				assert(want !== (await tokenColour(page, "--chart-1")), "the room's colour isn't the app's");
+				await waitUntil(async () => (await contentAnswer.locator(".answer-chart-bar").first().evaluate((bar) => getComputedStyle(bar).fill)) === want, `${theme}: the bars are in the room's colour, ${want}`, 15000);
 				const ink = await contentAnswer.evaluate((answer) => {
 					const formula = answer.querySelector(".maths-display .katex-html")!;
 					return { formula: getComputedStyle(formula).color, text: getComputedStyle(answer.querySelector("p")!).color, height: formula.getBoundingClientRect().height };
@@ -897,8 +904,8 @@ try {
 			assert(copied === tex.trim() && copied.length > 0, `the formula's LaTeX is on the clipboard, got ${JSON.stringify(copied)} for ${JSON.stringify(tex)}`);
 			assert((await contentAnswer.locator(".maths:not(.maths-display)").count()) > 0 && (await contentAnswer.locator(".maths:not(.maths-display) button").count()) === 0, "a formula inside a sentence or a cell carries no tools");
 			assert((await table.locator(".figure-tools button").count()) === 1 && (await formula.locator(".figure-tools button").count()) === 1, "each has Copy alone");
-			const fromRight = await contentAnswer.evaluate((answer) => [".figure-table .figure-icon", ".figure-maths .figure-icon", ".code-block .figure-icon"].map((selector) => Math.round(answer.getBoundingClientRect().right - answer.querySelector(selector)!.getBoundingClientRect().right)));
-			assert(new Set(fromRight).size === 1, `Copy stands the same distance from the right on a table, a formula and code, got ${fromRight}`);
+			const fromRight = await contentAnswer.evaluate((answer) => [".figure-table", ".figure-maths", ".code-block"].map((selector) => Math.round(answer.querySelector(selector)!.getBoundingClientRect().right - answer.querySelector(`${selector} .figure-icon`)!.getBoundingClientRect().right)));
+			assert(Math.max(...fromRight) - Math.min(...fromRight) <= 1, `Copy stands the same distance from the right edge of a table, a formula and code, but for a frame's line, got ${fromRight}`);
 		});
 
 		await check("every language the page's table names is coloured, under its readable name", async () => {
@@ -948,7 +955,8 @@ try {
 				});
 				assert(where.drawingTop >= where.toolsBottom, `a drawing starts below the tools, got ${JSON.stringify(where)}`);
 				// A finger needs 44px: a tap a little above or below a tool, or on its edge, still reaches it.
-				await drawn.evaluate((figure) => figure.scrollIntoView({ block: "center" }));
+				// Up as by hand first: a chat that a script alone scrolls goes back to its end while the room still settles.
+				await drawn.evaluate((figure) => { figure.closest(".messages")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 })); figure.scrollIntoView({ block: "center" }); });
 				const tapsOn = (figure: Locator) => figure.evaluate((element) => [...element.querySelectorAll(".figure-tools button")].map((tool) => {
 					const box = tool.getBoundingClientRect();
 					const x = box.left + box.width / 2;
@@ -1030,7 +1038,8 @@ try {
 							}
 							const said = copy.lines.map((line) => line.text).join(" ");
 							for (const whole of [COPY_TITLE, COPY_NOTE, ...(kind === "pie" ? COPY_SERIES.slice(0, 1) : COPY_SERIES)]) assert(said.includes(whole), `${theme} ${kind}: the copy holds "${whole}" in full, got "${said}"`);
-							assert(copy.lines.every((line) => line.right <= copy.box.width - 11), `${theme} ${kind}: every line ends inside the picture, ${copy.box.width} wide, got ${JSON.stringify(copy.lines)}`);
+							// A little into its margin of 12: the picture has no page font, and a wider one may take its place.
+							assert(copy.lines.every((line) => line.right <= copy.box.width - 4), `${theme} ${kind}: every line ends inside the picture, ${copy.box.width} wide, got ${JSON.stringify(copy.lines)}`);
 							assert(copy.lines.length >= 5, `${theme} ${kind}: the long words wrap over their lines, got ${JSON.stringify(copy.lines)}`);
 							assert(copy.drawingTop >= Math.max(...copy.lines.map((line) => line.y)) && copy.box.height - copy.drawingTop >= (kind === "pie" ? shown.height : shown.height - 1), `${theme} ${kind}: the drawing sits whole below the words, got ${copy.drawingTop} under ${JSON.stringify(copy.lines)}, ${copy.box.height} high for a drawing of ${shown.height}`);
 							assert(Math.abs(copy.png.width - 2 * copy.box.width) <= 2 && Math.abs(copy.png.height - 2 * copy.box.height) <= 2, `${theme} ${kind}: the PNG is the whole picture at twice its size, got ${JSON.stringify(copy.png)} for ${JSON.stringify(copy.box)}`);

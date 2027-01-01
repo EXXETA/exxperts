@@ -1,33 +1,15 @@
-import crypto from "node:crypto";
 import { isAllowedTunnelPeerAddress, createRemoteModeManager } from "./remote-mode.js";
-import { createRemoteDeviceStore, REMOTE_DEVICE_TTL_MS } from "./remote-devices.js";
+import { COOKIE_AGAIN_MS, createRemoteDeviceStore, REMOTE_DEVICE_TTL_MS } from "./remote-devices.js";
 import { createRemoteRoomExposureStore } from "./remote-room-exposure.js";
 import { createRemoteAuditLog } from "./remote-audit-log.js";
+import { NOT_PAIRED_PAGE, PHONE_OPEN_PATHS, REMOVED_PAGE } from "./phone/pairing-pages.js";
+import { nothingHerePage, pageKeyGonePage, PLAIN_PAGE_POLICY, unauthenticatedPage } from "./plain-page.js";
 import { serverHooks } from "./server-hooks.js";
 import { serverStopping, SERVER_STOPPING_CODE, stopRefuses, refuseWhileStopping } from "./server-stop.js";
-import { app, AUTH_COOKIE_NAME, AUTH_HEADER_NAME, AUTH_TOKEN, AUTH_TOKEN_FILE, PORT } from "./server-app.js";
+import { app, AUTH_HEADER_NAME, AUTH_TOKEN, AUTH_TOKEN_FILE, PORT } from "./server-app.js";
+import { afterSignInLink, browserCookie, carriesPageKey, cookieValue, needsPageKey, pageKeyFor, proofFor, sameSecret, signedInCookies } from "./browser-sign-in.js";
 
-// Both comparison sites (cookie and header) go through this so a candidate is
-// never compared with an early-exit string equality. timingSafeEqual requires
-// equal lengths; a length mismatch is an immediate non-match by definition.
-function timingSafeTokenMatch(candidate: string): boolean {
-	if (!candidate) return false;
-	const candidateBuffer = Buffer.from(candidate);
-	const tokenBuffer = Buffer.from(AUTH_TOKEN);
-	if (candidateBuffer.length !== tokenBuffer.length) return false;
-	return crypto.timingSafeEqual(candidateBuffer, tokenBuffer);
-}
-
-// The token is a hex string, so no cookie-value decoding is needed; a single
-// hand-rolled Cookie header parse keeps this dependency-free.
-function cookieValue(cookieHeader: unknown, name: string): string {
-	for (const part of String(cookieHeader ?? "").split(";")) {
-		const separator = part.indexOf("=");
-		if (separator === -1) continue;
-		if (part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim();
-	}
-	return "";
-}
+const timingSafeTokenMatch = (candidate: string): boolean => sameSecret(candidate, AUTH_TOKEN);
 
 // Origins the app itself is served from: the packaged server's own port plus
 // the Vite dev server outside production. Browsers treat every localhost port
@@ -39,60 +21,6 @@ function isAppOrigin(origin: string): boolean {
 	if (process.env.NODE_ENV !== "production") allowed.push("http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173");
 	return allowed.includes(origin);
 }
-
-// Served to a browser navigation that arrives without the session cookie
-// (someone typed the URL, or a stale bookmark). Self-contained on purpose:
-// asset routes also require auth, so this page must not reference any.
-const UNAUTHENTICATED_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Exxperts</title>
-<style>
-body { font-family: system-ui, sans-serif; background: #111; color: #eee; display: flex; min-height: 100vh; align-items: center; justify-content: center; margin: 0; }
-main { max-width: 34rem; padding: 2rem; }
-h1 { font-size: 1.3rem; }
-code { background: #222; border-radius: 4px; padding: 0.1rem 0.4rem; }
-p { line-height: 1.5; }
-</style>
-</head>
-<body>
-<main>
-<h1>This browser isn't signed in to exxperts</h1>
-<p>In the desktop app, choose Open in Browser. If you started exxperts in a terminal, open the sign-in link it printed there.</p>
-<p>After that, this browser stays signed in.</p>
-</main>
-</body>
-</html>
-`;
-
-// Served to a phone browser that reaches the tunnel listener without a
-// device cookie (expired, revoked, or never enrolled). Self-contained like
-// the loopback hint page: asset routes require device auth too.
-const REMOTE_UNAUTHENTICATED_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Exxperts</title>
-<style>
-body { font-family: system-ui, sans-serif; background: #111; color: #eee; display: flex; min-height: 100vh; align-items: center; justify-content: center; margin: 0; }
-main { max-width: 34rem; padding: 2rem; }
-h1 { font-size: 1.3rem; }
-p { line-height: 1.5; }
-</style>
-</head>
-<body>
-<main>
-<h1>This device is not paired with Exxperts</h1>
-<p>On the computer running Exxperts, generate a pairing code and scan it with this device. Pairing needs an approval on the computer; after that this device stays signed in.</p>
-<p>If this phone was already paired, open exactly the address shown in the app's Phone access settings. Pairing is tied to that exact address, so another spelling of the same machine will not be recognized.</p>
-<p>A device is also signed out when it is removed in those settings or has gone unused for a month. Pairing again once after that is normal.</p>
-</main>
-</body>
-</html>
-`;
 
 // Live route inventory, for the remote-route-policy coverage check: every
 // registered route must carry an explicit remote classification, and the
@@ -125,7 +53,7 @@ app.addHook("onRequest", async (req, reply) => {
 	const proxyHeader = findProxyHeader(req.headers);
 	if (proxyHeader) {
 		return reply.code(403).send({
-			error: `Request carries the proxy header "${proxyHeader}". Reverse proxies are not supported: Exxperts is a local, single-user app and must be reached directly at its loopback address. See SECURITY.md in the repository.`,
+			error: `Request carries the proxy header "${proxyHeader}". Reverse proxies are not supported: exxperts is a local, single-user app and must be reached directly at its loopback address. See SECURITY.md in the repository.`,
 			code: "reverse_proxy_unsupported",
 		});
 	}
@@ -178,10 +106,11 @@ app.addHook("onRequest", async (req, reply) => {
 			return reply.code(404).send({ error: "not found" });
 		}
 		// The enrollment surface is the tunnel's only pre-auth surface (the
-		// loopback /auth/session analog). The route handlers validate codes,
+		// loopback /auth/session analog), with the first opening of an app on
+		// a phone's home screen and the logo. The route handlers validate codes,
 		// rate-limit, and log; nothing else on the tunnel is reachable
 		// without a device key.
-		if (tunnelPathname === "/remote/enroll" || tunnelPathname === "/remote/enroll.js" || tunnelPathname === "/remote/enroll/exchange" || tunnelPathname === "/remote/enroll/status") {
+		if (PHONE_OPEN_PATHS.has(tunnelPathname)) {
 			return;
 		}
 		// Device-key auth. Deliberately never consults the master token: it
@@ -202,9 +131,9 @@ app.addHook("onRequest", async (req, reply) => {
 				return reply.code(429).send({ error: "Too many failed attempts. Wait a minute and try again.", code: "remote_rate_limited" });
 			}
 			if (req.method === "GET" && (tunnelPathname === "/" || String(req.headers.accept ?? "").includes("text/html"))) {
-				return reply.code(401).headers(staticSecurityHeadersFor(req)).type("text/html; charset=utf-8").send(REMOTE_UNAUTHENTICATED_PAGE);
+				return reply.code(401).headers(staticSecurityHeadersFor(req)).type("text/html; charset=utf-8").send(remoteDevices.wasRemoved(cookieValue(req.headers.cookie, REMOTE_DEVICE_COOKIE_NAME)) ? REMOVED_PAGE : NOT_PAIRED_PAGE);
 			}
-			return reply.code(401).send({ error: "This device is not paired with Exxperts. Generate a pairing code on the computer and scan it with this device.", code: "remote_device_auth_required" });
+			return reply.code(401).send({ error: "This device is not paired with exxperts. Generate a pairing code on the computer and scan it with this device.", code: "remote_device_auth_required" });
 		}
 		// Authenticated device: bind the socket for per-device revocation,
 		// refresh last-seen, attach the record for capability checks, and let
@@ -216,14 +145,14 @@ app.addHook("onRequest", async (req, reply) => {
 		return;
 	}
 	if (!requestRemoteAddresses(req).some(isLoopbackAddress)) {
-		return reply.code(403).send({ error: "This server only accepts local requests from the Exxperts app.", code: "local_request_required" });
+		return reply.code(403).send({ error: "This server only accepts local requests from the exxperts app.", code: "local_request_required" });
 	}
 	if (!isLoopbackHostHeader(String(req.headers.host ?? ""))) {
-		return reply.code(403).send({ error: "This server only accepts local requests from the Exxperts app.", code: "local_request_required" });
+		return reply.code(403).send({ error: "This server only accepts local requests from the exxperts app.", code: "local_request_required" });
 	}
 	const origin = String(req.headers.origin ?? "").trim();
 	if (origin && !isLoopbackOrLocalhostOrigin(origin)) {
-		return reply.code(403).send({ error: "This server only accepts local requests from the Exxperts app.", code: "local_request_required" });
+		return reply.code(403).send({ error: "This server only accepts local requests from the exxperts app.", code: "local_request_required" });
 	}
 	// Client auth, after the network-shape checks above: every route except the
 	// launcher's readiness probe and the token exchange itself requires the
@@ -238,22 +167,33 @@ app.addHook("onRequest", async (req, reply) => {
 	// token itself is never classified as cookie-backed, so it is exempt from
 	// the WS origin pinning below even if a cookie also rides along. Do not
 	// "simplify" this into two independent checks.
-	const cookieAuthenticated = headerAuthenticated ? false : timingSafeTokenMatch(cookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
-	if (!headerAuthenticated && !cookieAuthenticated) {
+	const cookie = headerAuthenticated ? null : browserCookie(req.headers.cookie);
+	if (!headerAuthenticated && !cookie) {
 		if (req.method === "GET" && (pathname === "/" || String(req.headers.accept ?? "").includes("text/html"))) {
 			// A browser navigation without the cookie gets a plain page saying how
 			// to open the app, instead of a JSON error nobody can act on.
-			return reply.code(401).headers(STATIC_SECURITY_HEADERS).type("text/html; charset=utf-8").send(UNAUTHENTICATED_PAGE);
+			return reply.code(401).headers(SIGNED_OUT_PAGE_HEADERS).type("text/html; charset=utf-8").send(unauthenticatedPage());
 		}
 		return reply.code(401).send({ error: `This request is not authenticated. Open the app with the exxperts command, or send the token from ${AUTH_TOKEN_FILE} in the X-Exxperts-Auth header.`, code: "auth_required" });
 	}
+	if (!cookie) return;
 	// The cookie rides along automatically on anything same-site, and browsers
 	// treat every localhost port as same-site, so a page served by any OTHER
 	// local program could open an authenticated WebSocket with it (WS has no
-	// CORS). Cookie-backed upgrades are therefore pinned to the app's own
-	// origins; header callers prove possession of the token itself.
-	if (cookieAuthenticated && String(req.headers.upgrade ?? "").toLowerCase() === "websocket" && !isAppOrigin(origin)) {
-		return reply.code(403).send({ error: "WebSocket connections using the browser session must come from the Exxperts app page itself.", code: "ws_origin_required" });
+	// CORS), or send a request that changes something, whose answer it can't
+	// read but doesn't need. Both are therefore pinned to the app's own
+	// origins, which a browser names on each; header callers prove possession
+	// of the token itself.
+	if (String(req.headers.upgrade ?? "").toLowerCase() === "websocket" && !isAppOrigin(origin)) {
+		return reply.code(403).send({ error: "WebSocket connections using the browser session must come from the exxperts app page itself.", code: "ws_origin_required" });
+	}
+	if (req.method !== "GET" && req.method !== "HEAD" && !isAppOrigin(origin)) {
+		return reply.code(403).send({ error: "Requests using the browser session must come from the exxperts app page itself.", code: "app_origin_required" });
+	}
+	// The cookie alone is also what another local server gets to see, so it
+	// opens no more than browser-sign-in.ts says.
+	if (cookie === "now" && needsPageKey(req.method, req.routeOptions.url) && !carriesPageKey(req.headers)) {
+		return reply.code(401).send({ error: "This page isn't signed in to exxperts any more. Reload it.", code: "page_key_required" });
 	}
 });
 
@@ -274,22 +214,47 @@ app.addHook("preHandler", (req, reply, done) => {
 	done();
 });
 
+// A browser that opens an address where nothing is gets a page with a way back; a program keeps the framework's own
+// answer. Only for whoever the checks above let in as signed in: the tunnel's open paths ask for no key, and on a
+// shared server its edge alone knows who is. Callback style, for the same reason as the hook above.
+app.addHook("preHandler", (req, reply, done) => {
+	if (!req.is404 || req.method !== "GET" || !String(req.headers.accept ?? "").includes("text/html")) return done();
+	if (edgeRequest || (remoteMode.isRemoteSocket((req.raw as any)?.socket) && !(req as any).exxRemoteDevice)) return done();
+	if (/^\/(?:api|ws)(?:[/?]|$)/i.test(String(req.raw.url ?? ""))) return done();
+	reply.code(404).headers(staticSecurityHeadersFor(req)).header("cache-control", "no-store").type("text/html; charset=utf-8").send(nothingHerePage());
+});
+
 // A shared-server entry's own routes (server-hooks.ts; none on the desktop).
 serverHooks().routes?.(app);
 
-app.get("/healthz", async () => ({ ok: true, persona: process.env.EXXETA_PERSONA ?? "business" }));
+// A program that is about to hand this server a sign-in link asks it first to prove that it is the app (bin/lib/sign-in-link.cjs).
+app.get("/healthz", async (req) => {
+	const proof = proofFor((req.query as Record<string, unknown> | undefined)?.prove);
+	return { ok: true, persona: process.env.EXXETA_PERSONA ?? "business", ...(proof === null ? {} : { proof }) };
+});
 
-// Browser handoff: the launcher opens /auth/session?token=<token>; a matching
-// token becomes an HttpOnly session cookie and the browser is redirected to
-// "/", so the token never stays in the address bar or history. Deliberately
-// not Secure: the app is plain http on loopback by design (SECURITY.md).
+// Browser handoff: a program opens /auth/session?open=<code>, a person the
+// link the terminal prints, /auth/session?token=<token>. Either becomes the
+// browser's cookie, and the page then fetches its key (browser-sign-in.ts), so
+// neither token nor key stays in the address bar or the history.
 app.get("/auth/session", async (req, reply) => {
-	const token = String((req.query as Record<string, unknown> | undefined)?.token ?? "");
-	if (!timingSafeTokenMatch(token)) {
+	const next = afterSignInLink(req.query as Record<string, unknown> | undefined, req.headers.cookie);
+	if (next === null) {
 		return reply.code(403).send({ error: "Invalid auth token. Start the app with the exxperts command and use the link it opens.", code: "auth_invalid" });
 	}
-	reply.header("set-cookie", `${AUTH_COOKIE_NAME}=${AUTH_TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`);
-	return reply.redirect("/", 302);
+	reply.header("set-cookie", signedInCookies(req.headers.cookie));
+	return reply.redirect(next, 302);
+});
+
+// Asked by a page without its key: once after a sign-in link, and once in a
+// browser that was signed in before pages had keys. A page that has lost its
+// key gets the page that says how to sign in.
+app.post("/auth/page-key", async (req, reply) => {
+	const key = pageKeyFor(String((req.body as { code?: unknown } | null)?.code ?? ""), req.headers.cookie);
+	reply.header("cache-control", "no-store");
+	if (key === null) return reply.code(401).headers(SIGNED_OUT_PAGE_HEADERS).type("text/html; charset=utf-8").send(browserCookie(req.headers.cookie) === "now" ? pageKeyGonePage() : unauthenticatedPage());
+	reply.header("set-cookie", signedInCookies(req.headers.cookie));
+	return { key };
 });
 
 // Remote mode (SECURITY.md's "explicit opt-in may come later", now explicit):
@@ -312,8 +277,10 @@ const remoteAudit = createRemoteAuditLog(app.log);
 const REMOTE_DEVICE_COOKIE_NAME = "exxperts_remote_device";
 
 // The Max-Age is a hint for the browser; the device record's server-side
-// expiry (same 30 days, sliding on use) is what actually authorizes.
-const REMOTE_DEVICE_COOKIE_MAX_AGE_S = Math.floor(REMOTE_DEVICE_TTL_MS / 1000);
+// expiry (30 days, sliding on use) is what actually authorizes. The cookie is
+// sent again once a day at most, so it lasts that day longer and never goes
+// before the key does.
+const REMOTE_DEVICE_COOKIE_MAX_AGE_S = Math.floor((REMOTE_DEVICE_TTL_MS + COOKIE_AGAIN_MS) / 1000);
 
 // Fixed-window rate limiting for the tunnel listener's unauthenticated
 // surface. Single-user product, so global windows (not per-IP) are the
@@ -337,6 +304,11 @@ const enrollBeginLimiter = makeFixedWindowLimiter(10);
 const enrollStatusLimiter = makeFixedWindowLimiter(120);
 
 const remoteAuthFailureLimiter = makeFixedWindowLimiter(30);
+
+/** The paired device whose key this request carries, for the pages a device opens before the checks above know it; null for any other. */
+function remoteDeviceOf(req: { headers: { cookie?: string } }) {
+	return remoteDevices.authenticate(cookieValue(req.headers.cookie, REMOTE_DEVICE_COOKIE_NAME));
+}
 
 // Admin surface for the CLI and the Settings mirror. Loopback-only by
 // intent: a request arriving over the tunnel must never be able to flip
@@ -437,6 +409,9 @@ const STATIC_SECURITY_HEADERS: Record<string, string> = {
 	"referrer-policy": "no-referrer",
 };
 
+// The page for a browser that isn't signed in carries its own font, which the policy above doesn't take.
+const SIGNED_OUT_PAGE_HEADERS: Record<string, string> = { ...STATIC_SECURITY_HEADERS, "content-security-policy": PLAIN_PAGE_POLICY };
+
 // A shared-server entry's page headers (server-hooks.ts); on the desktop the very object above.
 const PAGE_SECURITY_HEADERS = serverHooks().pageSecurityHeaders?.(STATIC_SECURITY_HEADERS) ?? STATIC_SECURITY_HEADERS;
 
@@ -492,6 +467,10 @@ const ARTIFACT_SECURITY_HEADERS: Record<string, string> = {
 	"cache-control": "no-store",
 };
 
+// What a content policy leaves open to a script in a sealed frame that asks for nothing: a call from browser to browser, a
+// page's name looked up before the move to it is refused. Only some browsers keep the list.
+const NO_WAY_OUT = { "connection-allowlist": "(); webrtc=block", "x-dns-prefetch-control": "off" };
+
 // The sealed frame an Office engine runs in (apps/web-ui/src/components/file-previews/office/engine-frame.html),
 // served from the app's own files. The engine reads a chat file's bytes, so its frame gets an opaque origin, even when
 // opened directly (the sandbox directive), runs only its own inline script (by hash) and the engine it is handed as a
@@ -509,6 +488,7 @@ function officeFrameSecurityHeaders(scriptHash: string): Record<string, string> 
 			"form-action 'none'",
 			"frame-ancestors 'self'",
 		].join("; "),
+		...NO_WAY_OUT,
 		"x-content-type-options": "nosniff",
 		"referrer-policy": "no-referrer",
 	};
@@ -516,14 +496,20 @@ function officeFrameSecurityHeaders(scriptHash: string): Record<string, string> 
 
 // The sealed frame a web page of the room's files runs in (apps/web-ui/src/components/file-previews/page-frame.html).
 // The page is model-made or anyone's, and its scripts run: in an opaque origin, even when the frame is opened directly
-// (the sandbox directive), with no sign-in, no fetch, socket, form or window, so nothing in it reaches the app or the
-// room's files. From the internet it loads only scripts, styles and fonts, and only from the few sites charts and page
-// tools are loaded from. Such an address can itself carry words to those sites, and so can WebRTC to any address: no
-// browser's policy closes it, so the page only loses it (scripted-page.ts).
+// (the sandbox directive), with no sign-in, no fetch, socket or window and no form that leads anywhere, so nothing in it
+// reaches the app or the room's files. From the internet it loads only scripts, styles and fonts, and only from the few sites charts and page
+// tools are loaded from. Such an address can itself carry words to those sites. A content policy leaves other ways out
+// (WebRTC, also in a frame the page makes; the name of a page it moves to, looked up before the move is refused), so
+// connection-allowlist, which such a frame inherits, holds every connection to the same sites. Only some browsers keep
+// it: in any other the page runs on the person's press (keepsList, folder-views.tsx). redirects=allow: the sites
+// send a tool's short address on to its newest version, and the policy above still judges where it leads.
+// allow-forms lets a form tell the page's own script what was typed: without it a to-do list's Add does nothing. Where a
+// form would lead is refused by form-action before anything is sent, and by the list and the app's frame-src behind it, as
+// any other move of the frame is (scripted-page.ts keeps the page there then).
 const PAGE_FRAME_TOOLS = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.plot.ly https://d3js.org https://code.jquery.com https://cdn.tailwindcss.com";
 const PAGE_FRAME_SECURITY_HEADERS: Record<string, string> = {
 	"content-security-policy": [
-		"sandbox allow-scripts",
+		"sandbox allow-scripts allow-forms",
 		"default-src 'none'",
 		`script-src 'unsafe-inline' 'unsafe-eval' ${PAGE_FRAME_TOOLS}`,
 		`style-src 'unsafe-inline' ${PAGE_FRAME_TOOLS}`,
@@ -535,9 +521,31 @@ const PAGE_FRAME_SECURITY_HEADERS: Record<string, string> = {
 		"form-action 'none'",
 		"frame-ancestors 'self'",
 	].join("; "),
+	"connection-allowlist": `(response-origin ${PAGE_FRAME_TOOLS.split(" ").map((site) => `"${site}"`).join(" ")}); redirects=allow; webrtc=block`,
 	"x-content-type-options": "nosniff",
 	"x-dns-prefetch-control": "off",
 	"referrer-policy": "no-referrer",
 };
 
-export { ARTIFACT_SECURITY_HEADERS, PAGE_FRAME_SECURITY_HEADERS, officeFrameSecurityHeaders, REMOTE_DEVICE_COOKIE_MAX_AGE_S, REMOTE_DEVICE_COOKIE_NAME, enrollBeginLimiter, enrollStatusLimiter, isLocalPromptDiagnosticsRequest, isLocalSystemChooseFolderRequest, isLoopbackAddress, isLoopbackOrLocalhostOrigin, isPromptDiagnosticsEnabled, refuseRemoteAdminFromTunnel, registeredRouteInventory, remoteAudit, remoteDevices, remoteMode, remoteRoomExposure, requestRemoteAddresses, staticSecurityHeadersFor };
+// The frame a web page runs in under the answer that made it (file-previews/chat-page-frame.html). Beside the chat a
+// person opened the page; here it runs as soon as it is in sight, so it gets the same shut room without the tool sites:
+// nothing in it can reach any address, also not in words an address carries.
+const CHAT_PAGE_FRAME_SECURITY_HEADERS: Record<string, string> = {
+	...PAGE_FRAME_SECURITY_HEADERS,
+	"content-security-policy": [
+		"sandbox allow-scripts allow-forms",
+		"default-src 'none'",
+		"script-src 'unsafe-inline' 'unsafe-eval'",
+		"style-src 'unsafe-inline'",
+		"img-src data: blob:",
+		"font-src data:",
+		"media-src data: blob:",
+		"connect-src 'none'",
+		"base-uri 'none'",
+		"form-action 'none'",
+		"frame-ancestors 'self'",
+	].join("; "),
+	"connection-allowlist": "(); webrtc=block",
+};
+
+export { ARTIFACT_SECURITY_HEADERS, CHAT_PAGE_FRAME_SECURITY_HEADERS, cookieValue, PAGE_FRAME_SECURITY_HEADERS, officeFrameSecurityHeaders, REMOTE_DEVICE_COOKIE_MAX_AGE_S, REMOTE_DEVICE_COOKIE_NAME, enrollBeginLimiter, enrollStatusLimiter, isLocalPromptDiagnosticsRequest, isLocalSystemChooseFolderRequest, isLoopbackAddress, isLoopbackOrLocalhostOrigin, isPromptDiagnosticsEnabled, refuseRemoteAdminFromTunnel, registeredRouteInventory, remoteAudit, remoteDevices, remoteMode, remoteRoomExposure, remoteDeviceOf, requestRemoteAddresses, staticSecurityHeadersFor };

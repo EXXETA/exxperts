@@ -1,0 +1,14 @@
+/* IDEAS FOR ANOTHER ROOM (room-ideas.tsx), on All rooms while there are few. Rows without frames: they are not rooms yet. */
+.room-ideas > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin-bottom: 4px; }
+/* The cross ends on the edge the rows end on, and its fill hangs outside. */
+.room-ideas > header > .rs-btn { margin-right: -7px; }
+.landing .room-ideas h2 { margin: 0; font-family: var(--exx-font-sans); font-size: var(--size-body); font-weight: 500; line-height: 22px; }
+.room-ideas > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 4px 12px; margin: 0; padding: 0; list-style: none; }
+.room-ideas li { display: grid; }
+/* The row's fill reaches a little beyond its door, so the doors stand on the edge the tiles have. */
+.room-idea { display: flex; align-items: center; gap: 16px; min-width: 0; margin-inline: -8px; padding: 12px 8px; border: 0; border-radius: var(--exx-radius-control); background: none; color: var(--exx-text); font: inherit; text-align: left; cursor: pointer; transition: background var(--move-small); }
+.room-idea:hover { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
+.room-idea:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.room-idea > span:not(.room-mark) { display: grid; min-width: 0; }
+.room-idea strong { font-size: var(--size-body); font-weight: 500; line-height: 20px; }
+.room-idea small { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }

@@ -1,11 +1,14 @@
 import { useSyncExternalStore } from "react";
 import { apiFetch } from "./api";
+import type { ConversationModelOption } from "./room-models-api";
 import { newRequestId } from "./components/room-memory-entries";
-import { askHistoryToSend, type AskHistoryMessage } from "../../web-server/src/ask-chat";
+import { askAnswerMs, askHistoryToSend, type AskHistoryMessage } from "../../web-server/src/ask-chat";
 import type { AskChat, AskExchange, AskRooms } from "../../web-server/src/ask-chat";
+import type { AskMark } from "../../web-server/src/ask-chat";
+import { readRoundTable, type RoundTable } from "../../web-server/src/round-table";
 
 // What the page has of the person's Ask your rooms chat, kept here rather than
-// in the Home screen so that leaving Home for a room loses nothing: the chat
+// in its window so that closing that loses nothing: the chat
 // as the server keeps it (GET /api/memory/ask/chat), the rooms picked, the
 // model that answers, the draft and the question on its way. The draft stays only
 // while the page is open, like a room's draft. Where the server keeps nothing
@@ -17,66 +20,52 @@ export type ChatKept = { is: "reading" } | { is: "page" } | { is: "server"; chat
 
 /**
  * The question on its way: none, one this page sent with its answer so far
- * (its ticket drops a late answer after New chat), or a request that failed.
- * One being asked carries the id Stop names it by, how far it is (`phase`:
- * waiting while Clear chat is on its way, sent, or out once its answer has begun
- * to come back, when the server has it), Stop (`stop`: not pressed, or the
- * server's own answer to it ended that way; asked, its answer on its way or
- * yes; lost, sent with its answer lost, so it may have stopped and can be
- * pressed again), and the provider its words so far come from.
- * A request that got no answer keeps what it sent: should the server have
- * kept the question after all, the chat shows it and the failure goes, and so
- * do its words put back in the box while the box is at `draftRev`, the
- * revision that held them (null: never).
+ * (its ticket drops a late answer after New chat; `table`: asked side by side, the rooms' answers so far under the id
+ * its Stop and Skip name), or a request that failed. A request that got no
+ * answer keeps what it sent: should the server have kept the question after
+ * all, the chat shows it and the failure goes, and so do its words in the box
+ * while the box is at `draftRev`, the revision that held them (null: never).
  */
-export type QuestionOnItsWay =
-	| { is: "idle" }
-	| { is: "asking"; ticket: number; askId: string; question: string; soFar: string; provider: string; phase: "waiting" | "sent" | "out"; stop: "none" | "asked" | "lost" }
-	| { is: "failed"; line: AskLine; sent?: { question: string; known: readonly string[]; draftRev: number | null } };
+export type QuestionOnItsWay = { is: "idle" } | { is: "asking"; ticket: number; /** What its Stop names it by. */ id: string; question: string; soFar: string; table?: { id: string; now: RoundTable | null } } | { is: "failed"; line: AskLine; sent?: { question: string; known: readonly string[]; draftRev: number | null } };
 
-/** A line under the chat, by what happened; memory-ask.tsx gives each its words. */
+/** A line under the chat, by what happened; ask-all-rooms.tsx gives each its words. */
 export type AskLine = { is: "full" } | { is: "unreadable" } | { is: "said"; words: string } | { is: "too-long" } | { is: "no-answer" };
 
 /** The id of an exchange only this page has: a page-only chat's, or a question whose request never arrived. */
 const UNSENT = "page-";
 
-export type AskModel = { provider: string; model: string };
+/** `effort`: how hard it thinks here, once the person has set it. */
+export type AskModel = { provider: string; model: string; effort?: string };
+/** The steps a model can think at, and the one it answers at here. */
+export type AskModelLevels = { provider: string; model: string; effort: ConversationModelOption["effort"] };
 
 export type AskYourRoomsState = {
 	kept: ChatKept;
 	exchanges: readonly AskExchange[];
 	/** "all", or the ids picked; an explicit pick may be empty when its rooms went. */
 	picked: AskRooms;
+	/** Each room answers by itself, side by side, and then they are compared (round-table.ts); else one answer from them all. */
+	sideBySide: boolean;
 	draft: string;
 	/** Moves with every change of the draft, and with every edit of hers: the page empties the box of a question's words
-	 *  it put back only while it is at the revision that held them, never by comparing words later. */
+	 *  only while it is at the revision that put them back in it, never by comparing words later. */
 	draftRev: number;
-	/** Moves each time the page itself puts words in the box or empties it, never with her edits or her send: the box
-	 *  takes the draft again at each move. */
-	boxFills: number;
 	/** Moves only with her own edits of the box: Clear chat empties the box only when she hasn't edited it since the press,
 	 *  whatever the page itself emptied or put back meanwhile. */
 	herEdits: number;
-	/** Her last paste didn't fit whole: the line under the box says so until her next edit. */
-	pasteCut: boolean;
 	/** The model that answers, as its button shows it: undefined while it isn't known (not read yet, the read failed, and always
 	 *  on a shared server), null once a read found none that can answer, so one has to be picked. */
 	model: AskModel | null | undefined;
+	/** How hard each model that can answer here thinks; empty until read. */
+	levels: readonly AskModelLevels[];
 	question: QuestionOnItsWay;
-	/** 0 until Clear chat fails: the chat is kept as it was and a line says so. Each failure counts one up, so each
-	 *  brings the line into view. */
-	clearFailed: number;
-	/** Home shows the chat, not its own start: the chat opens again when she comes back to Home, also after a reload. */
-	chatOpen: boolean;
+	/** New chat failed: the chat is kept as it was and this line says so. */
+	clearFailed: boolean;
+	/** The chat was just cleared: Undo brings it back for a short while, until something new is asked. `failed`: it was too late. */
+	cleared: { /** The empty chat that took its place. */ now: ChatKept; exchanges: readonly AskExchange[]; failed?: boolean } | null;
 };
 
-// This tab's own storage: it outlives a reload and ends with the tab. It holds only that the chat was open.
-const OPEN_KEY = "exxperts-home-chat-open";
-function wasOpen(): boolean {
-	try { return sessionStorage.getItem(OPEN_KEY) === "1"; } catch { return false; }
-}
-
-const START: AskYourRoomsState = { kept: { is: "reading" }, exchanges: [], picked: "all", draft: "", draftRev: 0, boxFills: 0, herEdits: 0, pasteCut: false, model: undefined, question: { is: "idle" }, clearFailed: 0, chatOpen: wasOpen() };
+const START: AskYourRoomsState = { kept: { is: "reading" }, exchanges: [], picked: "all", sideBySide: false, draft: "", draftRev: 0, herEdits: 0, model: undefined, levels: [], question: { is: "idle" }, clearFailed: false, cleared: null };
 
 let state = START;
 let tickets = 0;
@@ -85,36 +74,29 @@ let reads = 0;
 let readFloor = 0;
 /** New chat while its request is on its way, to whether it cleared: a question sent meanwhile waits for it. */
 let clearing: Promise<boolean> | null = null;
+/** How long Undo stands after a chat is cleared; the server keeps it a little longer (ask-chat-store.ts). */
+const UNDO_CLEAR_MS = 60_000;
 /** How long New chat's request may take before it counts as not cleared, so a question waiting for it comes back. */
 const NEW_CHAT_LIMIT_MS = 15_000;
 /** For each question whose request never arrived: the kept question it follows (null: first), and the ones this page knew when it was sent. */
 const unsentPlaces = new Map<string, { after: string | null; known: readonly string[] }>();
-/** Stops pressed before their question's answer began, by its id: each goes to the server once the answer begins, also after Clear chat. */
-const stopsToSend = new Set<string>();
 
-/**
- * The kept chat with this page's unsent questions, each where it was asked; one the chat now holds (a question this page
- * didn't know yet, same words) goes. A question this page stopped whose copy there is still being answered (a read from
- * before its end was saved) stands in that copy's place, so what came of it stays.
- */
+/** The kept chat with this page's unsent questions, each where it was asked; one the chat now holds (a question this page didn't know yet, same words) goes. */
 function withUnsent(kept: readonly AskExchange[], unsent: readonly AskExchange[]): AskExchange[] {
 	const place = (e: AskExchange) => unsentPlaces.get(e.id);
-	const holds = (k: AskExchange, u: AskExchange) => k.question === u.question && !(place(u)?.known ?? []).includes(k.id);
-	const left = unsent.filter((u) => !kept.some((k) => holds(k, u)));
+	const left = unsent.filter((u) => !kept.some((k) => k.question === u.question && !(place(u)?.known ?? []).includes(k.id)));
 	const after = (id: string | null) => left.filter((u) => (place(u)?.after ?? null) === id);
-	const standIn = (k: AskExchange) => (k.state === "asking" ? unsent.find((u) => u.state === "stopped" && holds(k, u)) : undefined) ?? k;
 	return [
 		...after(null),
-		...kept.flatMap((k) => [standIn(k), ...after(k.id)]),
+		...kept.flatMap((k) => [k, ...after(k.id)]),
 		...left.filter((u) => { const a = place(u)?.after ?? null; return a !== null && !kept.some((k) => k.id === a); }),
 	];
 }
 const listeners = new Set<() => void>();
 
-/** `boxHasIt`: the draft is what the box already shows (her edit, or the box emptied by her send), so the box isn't filled again. */
-function set(next: Partial<AskYourRoomsState>, boxHasIt = false): void {
+function set(next: Partial<AskYourRoomsState>): void {
 	const moved = next.draft !== undefined && next.draft !== state.draft;
-	state = { ...state, ...next, ...(moved ? { draftRev: state.draftRev + 1, ...(boxHasIt ? {} : { boxFills: state.boxFills + 1 }) } : {}) };
+	state = { ...state, ...next, ...(moved ? { draftRev: state.draftRev + 1 } : {}) };
 	for (const listener of listeners) listener();
 }
 
@@ -140,12 +122,12 @@ function takeChat(chat: AskChat, readNo = reads): void {
 		kept: { is: "server", chatId: chat.chatId, version: chat.version },
 		exchanges: withUnsent(chat.exchanges, unsent),
 		...(sentAndKept ? { question: { is: "idle" as const }, draft: state.draftRev === q.sent!.draftRev ? "" : state.draft } : {}),
-		clearFailed: 0,
+		clearFailed: false,
 	});
 }
 
 /**
- * Read the kept chat: when Home opens, when the window comes back into view,
+ * Read the kept chat: when its window opens, when the app's window comes back into view,
  * every 8 s, and every 2 s while a question is being answered
  * elsewhere. While this page's own question is out, its answer brings the
  * chat, and a read only looks for New chat pressed in another window.
@@ -183,20 +165,10 @@ export function answeredElsewhere(s: AskYourRoomsState): boolean {
 	return s.question.is !== "asking" && s.exchanges.some((e) => e.state === "asking");
 }
 
-/** Her edit of the box: its words are hers from here, even when they come out the same. `cut`: a paste in it didn't fit whole. */
-export function setDraft(draft: string, cut = false): void { set({ draft, draftRev: state.draftRev + 1, herEdits: state.herEdits + 1, pasteCut: cut }, true); }
-/** A paste into a full box: nothing went in, so no edit follows to say so. */
-export function sayPasteCut(): void { set({ pasteCut: true }); }
+/** Her edit of the box: its words are hers from here, even when they come out the same. */
+export function setDraft(draft: string): void { set({ draft, draftRev: state.draftRev + 1, herEdits: state.herEdits + 1 }); }
+export function answerSideBySide(sideBySide: boolean): void { set({ sideBySide }); }
 export function pickAllRooms(): void { set({ picked: "all" }); }
-
-/** Home shows the chat, or its own start again. */
-export function showChat(open: boolean): void {
-	set({ chatOpen: open });
-	try {
-		if (open) sessionStorage.setItem(OPEN_KEY, "1");
-		else sessionStorage.removeItem(OPEN_KEY);
-	} catch { /* the chat still opens and closes here; a reload starts Home from its top */ }
-}
 
 export function togglePickedRoom(id: string): void {
 	const now = state.picked === "all" ? [] : state.picked;
@@ -227,106 +199,85 @@ let confirmed: { model: AskModel | null | undefined; at: number } = { model: und
 export async function readAskModel(): Promise<void> {
 	if (savesOut > 0) return;
 	const picksBefore = modelPicks;
-	const res = await apiFetch("/api/memory/ask/model").catch(() => null);
-	const body = res?.ok ? await res.json().catch(() => null) as { model?: AskModel | null } | null : null;
+	const res = await apiFetch("/api/memory/ask/model?levels=1").catch(() => null);
+	const body = res?.ok ? await res.json().catch(() => null) as { model?: AskModel | null; levels?: AskModelLevels[] } | null : null;
 	if (!body || body.model === undefined || modelPicks !== picksBefore) return;
 	if (picksBefore + 0.5 > confirmed.at) confirmed = { model: body.model, at: picksBefore + 0.5 };
-	set({ model: body.model });
+	set({ model: body.model, levels: body.levels ?? state.levels });
 }
 
 /**
- * Kept for Ask your rooms alone. The newest pick shows; once its save has answered, the menu shows the model the server
+ * Kept for Ask your rooms alone, with how hard it thinks here: a model picked without a level keeps the one set. The newest pick shows; once its save has answered, the menu shows the model the server
  * keeps: that pick, or, when it was refused, the one the server said it keeps, never a pick it refused. A save whose
  * answer is lost may have been kept or not, so the server is read again.
  */
-export async function pickAskModel(model: AskModel): Promise<void> {
+export async function pickAskModel(pick: AskModel): Promise<void> {
+	const effort = pick.effort ?? state.model?.effort;
+	const model: AskModel = { ...pick, ...(effort ? { effort } : {}) };
 	modelPicks += 1;
 	savesOut += 1;
 	set({ model });
 	const save = lastSave.then(() => apiFetch("/api/memory/ask/model", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(model) }).catch(() => null));
 	lastSave = save;
-	const pick = modelPicks;
+	const at = modelPicks;
 	const res = await save.finally(() => { savesOut -= 1; });
 	const kept = res?.ok ? (await res.json().catch(() => null) as { model?: AskModel } | null)?.model ?? model : undefined;
-	if (kept && pick > confirmed.at) confirmed = { model: kept, at: pick };
+	if (kept && at > confirmed.at) confirmed = { model: kept, at };
 	// A later pick has the last word, also when it is made while this answer is read.
-	if (pick !== modelPicks) return;
+	if (at !== modelPicks) return;
 	set({ model: kept ?? confirmed.model });
 	if (!res) void readAskModel();
 }
 
 /** The messages a follow-up sends: questions, and the answers with the provider that gave them. */
 function historyOf(exchanges: readonly AskExchange[]): AskHistoryMessage[] {
-	return askHistoryToSend(exchanges.flatMap((e): AskHistoryMessage[] => (e.state === "answered" || (e.state === "stopped" && e.answer) ? [{ role: "user", content: e.question }, { role: "assistant", content: e.answer, provider: e.provider }] : [{ role: "user", content: e.question }])));
+	return askHistoryToSend(exchanges.flatMap((e): AskHistoryMessage[] => (e.state === "answered" ? [{ role: "user", content: e.question }, { role: "assistant", content: e.answer, provider: e.provider }] : [{ role: "user", content: e.question }])));
 }
 
-type AskAnswer = { ok?: boolean; reason?: string; message?: string; answer?: string; sources?: string[]; note?: string; provider?: string; chat?: AskChat };
-
-/** The question still being asked is this one: an answer, a stop or a failure for an older one changes nothing. */
-const stillAsking = (ticket: number) => state.question.is === "asking" && state.question.ticket === ticket;
+type AskAnswer = { ok?: boolean; reason?: string; message?: string; answer?: string; sources?: string[]; marks?: AskMark[]; note?: string; provider?: string; table?: RoundTable; chat?: AskChat };
 
 /**
  * Send a question. `rooms` is what the picker asks: undefined for every room.
- * Sent from the box, the box has emptied itself and the question shows in the
- * chat alone; asked another way (Ask again, a suggestion), a box holding just
- * these words empties too, so they aren't sent twice. Whether it was
- * taken comes back: never while another question is out or the chat is read.
  * In a page-only chat the question and its outcome are kept here; otherwise
  * the server keeps them and its answer brings the chat. A chat New chat
  * replaced meanwhile drops the answer, and a chat the server no longer keeps
  * comes back with the question in the box. A question sent while New chat is
  * on its way shows as sent and waits for it, then goes to the new chat; should
  * New chat fail, it is back in the box with New chat's failure line.
+ * `sideBySide` asks each of `rooms` for its own answer.
  */
-export function askQuestion(question: string, rooms: string[] | undefined, fromBox = false): boolean {
+export function askQuestion(question: string, rooms: string[] | undefined, sideBySide = false): void {
 	const q = question.trim();
-	if (!q || state.question.is === "asking" || state.kept.is === "reading") return false;
+	if (!q || state.question.is === "asking" || state.kept.is === "reading") return;
 	const ticket = ++tickets;
-	set({ question: { is: "asking", ticket, askId: newRequestId(), question: q, soFar: "", provider: "", phase: "waiting", stop: "none" }, clearFailed: 0, ...(fromBox || state.draft.trim() === q ? { draft: "" } : {}) }, fromBox);
-	const stillOurs = () => stillAsking(ticket);
-	if (!clearing) { send(q, rooms, ticket, stillOurs); return true; }
+	const id = sideBySide ? `table-${newRequestId()}` : newRequestId(), tableId = sideBySide ? id : undefined;
+	// The question stands in the chat from here, so a box that holds it empties at once, as a room's does; one that holds
+	// something else (a suggestion pressed, Ask again) keeps it.
+	set({ question: { is: "asking", ticket, id, question: q, soFar: "", ...(tableId ? { table: { id: tableId, now: null } } : {}) }, draft: state.draft.trim() === q ? "" : state.draft, clearFailed: false, cleared: null });
+	const stillOurs = () => state.question.is === "asking" && state.question.ticket === ticket;
+	if (!clearing) { send(q, rooms, ticket, stillOurs, id, tableId); return; }
 	void clearing.then((cleared) => {
 		if (!stillOurs()) return;
-		if (cleared) send(q, rooms, ticket, stillOurs);
+		if (cleared) send(q, rooms, ticket, stillOurs, id, tableId);
 		// Not cleared: the question is in the box, ahead of anything that took its place there meanwhile.
 		else set({ question: { is: "idle" }, draft: state.draft.includes(q) ? state.draft : state.draft.trim() ? `${q} ${state.draft}` : q });
 	});
-	return true;
 }
 
-/** Whether Stop can be pressed: a question is sent, and isn't only waiting for Clear chat, when nothing runs yet. */
-export const canStop = (q: QuestionOnItsWay): boolean => q.is === "asking" && q.phase !== "waiting";
-
-/**
- * Stop: the question being answered stops where its answer is, and the chat
- * keeps what came. One sent but not out yet is stopped once it is: the server
- * has it then. When the server had nothing running for it (its answer had just
- * ended), Stop can be pressed again. Whether there was a question to stop comes back.
- */
-export function stopQuestion(): boolean {
-	const q = state.question;
-	if (q.is !== "asking" || !canStop(q) || q.stop === "asked") return false;
-	set({ question: { ...q, stop: "asked" } });
-	if (q.phase === "out") askServerToStop(q.ticket, q.askId);
-	else stopsToSend.add(q.askId);
-	return true;
+/** Stop a question, by the id it was sent with or its exchange's, or, asked side by side, with `skip` (a room, or the comparison) go on without it. */
+export function stopAsking(id: string, skip?: string): void {
+	void apiFetch("/api/round-table/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, ...(skip ? { skip } : {}) }) }).catch(() => {});
 }
 
-function askServerToStop(ticket: number, askId: string): void {
-	const now = (stop: "none" | "lost") => { if (stillAsking(ticket) && state.question.is === "asking") set({ question: { ...state.question, stop } }); };
-	apiFetch("/api/memory/ask/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ askId }) })
-		.then((res) => (res.ok ? res.json() as Promise<{ stopped?: boolean }> : null))
-		.then((body) => { if (body?.stopped !== true) now("none"); }, () => now("lost"));
-}
-
-/** The answer's lines as they come: each `soFar` is the whole answer until then, and the last line is the result. A refusal comes as one line alone. */
-async function readAnswer(res: Response, onSoFar: (soFar: string, provider: string | undefined) => void): Promise<AskAnswer> {
+/** The answer's lines as they come: each `soFar` is the whole answer until then (side by side, each `table`), and the last line is the result. A refusal comes as one line alone. */
+async function readAnswer(res: Response, onSoFar: (soFar: string, table: RoundTable | null) => void): Promise<AskAnswer> {
 	let left = "", last: AskAnswer | null = null;
 	const read = (line: string) => {
 		if (!line.trim()) return;
 		const said = JSON.parse(line) as AskAnswer & { soFar?: string };
-		if (said.soFar === undefined) last = said;
-		else onSoFar(said.soFar, said.provider);
+		if (said.soFar !== undefined) onSoFar(said.soFar, null);
+		else if (said.ok === undefined && said.table) onSoFar("", readRoundTable(said.table));
+		else last = said;
 	};
 	const reader = res.body!.getReader(), decoder = new TextDecoder();
 	for (;;) {
@@ -342,80 +293,58 @@ async function readAnswer(res: Response, onSoFar: (soFar: string, provider: stri
 }
 
 /**
- * The question's request, to the chat on screen now, with its history. A
- * question refused or cut is back in an empty box, and stays where it is in
- * one that holds something else; one answered or stopped stays in the chat alone,
- * also when she stopped it and its answer's stream broke before its end.
+ * The question's request, to the chat on screen now, with its history. What is
+ * in the box meanwhile is a new draft, the same words too. A question refused or
+ * cut is back in an empty box, and stays out of one that holds something else.
  */
-function send(q: string, rooms: string[] | undefined, ticket: number, stillOurs: () => boolean): void {
+function send(q: string, rooms: string[] | undefined, ticket: number, stillOurs: () => boolean, id: string, tableId?: string): void {
 	const pageOnly = state.kept.is === "page";
 	const chatId = state.kept.is === "server" ? state.kept.chatId : state.kept.is === "unreadable" ? "" : undefined;
 	const history = historyOf(state.exchanges);
 	const known = state.exchanges.map((e) => e.id);
 	const follows = state.exchanges.filter((e) => !e.id.startsWith(UNSENT)).at(-1)?.id ?? null;
 	const ctrl = new AbortController();
-	const timer = setTimeout(() => ctrl.abort(), 65_000);
+	// Side by side has no limit here: the server ends each room's answer in time, and Stop ends them all.
+	const timer = tableId ? undefined : setTimeout(() => ctrl.abort(), askAnswerMs(state.model?.effort) + 5_000);
 	const askedAt = Date.now();
-	const pageExchange = (end: Partial<AskExchange> & Pick<AskExchange, "state">): AskExchange => ({ id: `${UNSENT}${ticket}`, question: q, askedAt, ...end } as AskExchange);
+	const pageExchange = (end: Partial<AskExchange> & Pick<AskExchange, "state">): AskExchange => ({ id: `${UNSENT}${ticket}`, question: q, askedAt, ...(tableId ? { sideBySide: true } : {}), ...end } as AskExchange);
 	const back = () => (state.draft.trim() ? state.draft : q);
-	const asking = state.question.is === "asking" ? state.question : null;
-	if (!asking) return;
-	set({ question: { ...asking, phase: "sent" } });
-	apiFetch("/api/memory/ask", {
+	apiFetch(tableId ? "/api/round-table" : "/api/memory/ask", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ question: q, rooms, history, stream: true, askId: asking.askId, ...(state.model ? { model: state.model } : {}), ...(chatId !== undefined ? { chatId } : {}) }),
+		body: JSON.stringify({ question: q, rooms, id, ...(tableId ? {} : { history, stream: true }), ...(state.model ? { model: state.model, ...(savesOut > 0 ? { modelPicked: true } : {}) } : {}), ...(chatId !== undefined ? { chatId } : {}) }),
 		signal: ctrl.signal,
 	})
-		.then((r) => {
-			// The answer has begun to come back, so the server has the question: a Stop pressed before now goes to it, also
-			// when Clear chat has dropped the question since.
-			if (stillOurs() && state.question.is === "asking") set({ question: { ...state.question, phase: "out" } });
-			if (stopsToSend.delete(asking.askId)) askServerToStop(ticket, asking.askId);
-			return readAnswer(r, (soFar, provider) => { if (stillOurs() && state.question.is === "asking") set({ question: { ...state.question, soFar, provider: provider ?? state.question.provider } }); });
-		})
+		.then((r) => readAnswer(r, (soFar, table) => { if (stillOurs()) set({ question: { is: "asking", ticket, id, question: q, soFar, ...(tableId ? { table: { id: tableId, now: table } } : {}) } }); }))
 		.then((d) => {
 			if (!stillOurs()) return;
-			const stopped = d.reason === "stopped";
-			set({ question: { is: "idle" }, ...(d.ok || stopped ? {} : { draft: back() }) });
+			set({ question: { is: "idle" }, draft: d.ok ? state.draft : back() });
 			if (d.reason === "stale-chat" && d.chat) { takeChat(d.chat); return; }
 			if (d.reason === "chat-full") { set({ question: { is: "failed", line: { is: "full" } } }); return; }
 			if (d.reason === "chat-unreadable") { set({ kept: { is: "unreadable" }, question: { is: "failed", line: { is: "unreadable" } } }); return; }
 			if (pageOnly) {
-				const end = d.ok ? { state: "answered" as const, answer: d.answer ?? "", sources: d.sources ?? [], provider: d.provider ?? "", ...(d.note ? { note: d.note } : {}) }
-					: stopped ? { state: "stopped" as const, answer: d.answer ?? "", sources: d.sources ?? [], provider: d.provider ?? "" }
-					: { state: "failed" as const, message: d.message || "Couldn't answer that." };
+				const end = d.ok ? { state: "answered" as const, answer: d.answer ?? "", sources: d.sources ?? [], ...(d.marks ? { marks: d.marks } : {}), provider: d.provider ?? "", ...(d.note ? { note: d.note } : {}), ...(d.table ? { table: d.table } : {}) } : { state: "failed" as const, message: d.message || "Couldn't answer that." };
 				set({ exchanges: [...state.exchanges, pageExchange(end)] });
 				return;
 			}
 			if (d.chat) takeChat(d.chat);
-			else if (!d.ok && !stopped) set({ question: { is: "failed", line: { is: "said", words: d.message || "Couldn't answer that." } } });
+			else if (!d.ok) set({ question: { is: "failed", line: { is: "said", words: d.message || "Couldn't answer that." } } });
 			void readAskChat();
 		})
 		.catch((e) => {
 			if (!stillOurs()) return;
-			const was = state.question;
-			if (was.is === "asking" && was.stop !== "none" && was.phase === "out") {
-				// She stopped it and the server had it: what came stays, as stopped, and nothing goes back in the box. A kept
-				// chat holds the server's own copy, which takes this one's place once read; a follow-up asked before then
-				// carries this one.
-				if (!pageOnly) unsentPlaces.set(`${UNSENT}${ticket}`, { after: follows, known });
-				set({ question: { is: "idle" }, exchanges: [...state.exchanges, pageExchange({ state: "stopped", answer: was.soFar, sources: [], provider: was.provider })] });
-				if (!pageOnly) void readAskChat();
-				return;
-			}
 			const line: AskLine = e?.name === "AbortError" ? { is: "too-long" } : { is: "no-answer" };
 			// The question stays on screen, cut, and is back in an empty box.
 			const shown = [...state.exchanges, pageExchange({ state: "cut" })];
 			if (!pageOnly) unsentPlaces.set(`${UNSENT}${ticket}`, { after: follows, known });
-			// An empty box takes the question back; one she has typed in keeps her words.
+			// Whether the box takes the question's own words back.
 			const own = !state.draft.trim();
 			set({ draft: back() });
 			if (pageOnly) set({ question: { is: "failed", line }, exchanges: shown });
 			else set({ question: { is: "failed", line, sent: { question: q, known, draftRev: own ? state.draftRev : null } }, exchanges: shown });
 			void readAskChat();
 		})
-		.finally(() => { clearTimeout(timer); stopsToSend.delete(asking.askId); });
+		.finally(() => clearTimeout(timer));
 }
 
 /**
@@ -431,12 +360,16 @@ function send(q: string, rooms: string[] | undefined, ticket: number, stillOurs:
  */
 export async function newChat(): Promise<void> {
 	if (clearing) { await clearing; return; }
+	// Rooms still answering side by side answer for nobody now.
+	if (state.question.is === "asking" && state.question.table) stopAsking(state.question.table.id);
 	const pressed = { ticket: tickets, herEdits: state.herEdits, picked: state.picked };
 	// From here no answer still on its way lands: a dropped question's answer is dropped on screen, a new chatId on disk.
 	const clear = (kept: ChatKept) => {
 		const waiting = state.question.is === "asking" && state.question.ticket > pressed.ticket;
 		tickets++; readFloor = reads; unsentPlaces.clear();
-		set({ kept, exchanges: [], picked: waiting || state.picked !== pressed.picked ? state.picked : "all", draft: state.herEdits === pressed.herEdits ? "" : state.draft, question: waiting ? state.question : { is: "idle" }, clearFailed: 0 });
+		const cleared = !waiting && state.exchanges.length > 0 ? { now: kept, exchanges: state.exchanges } : null;
+		set({ kept, exchanges: [], picked: waiting || state.picked !== pressed.picked ? state.picked : "all", draft: state.herEdits === pressed.herEdits ? "" : state.draft, question: waiting ? state.question : { is: "idle" }, clearFailed: false, cleared });
+		if (cleared) setTimeout(() => { if (state.cleared === cleared || state.cleared?.failed) set({ cleared: null }); }, UNDO_CLEAR_MS);
 	};
 	if (state.kept.is === "page") { clear(state.kept); return; }
 	const cleared = (async () => {
@@ -449,10 +382,25 @@ export async function newChat(): Promise<void> {
 			if (body?.kept === false) { clear({ is: "page" }); return true; }
 			chat = body?.chat;
 		} catch { /* no answer in time: not cleared */ } finally { clearTimeout(timer); }
-		if (!chat) { set({ clearFailed: state.clearFailed + 1 }); return false; }
+		if (!chat) { set({ clearFailed: true }); return false; }
 		clear({ is: "server", chatId: chat.chatId, version: chat.version });
 		return true;
 	})();
 	clearing = cleared.finally(() => { clearing = null; });
 	await clearing;
+}
+
+/** Undo of New chat: the questions and answers are back as they were. Where it is too late, a line says so. */
+export async function undoNewChat(): Promise<void> {
+	const { cleared } = state;
+	if (!cleared || cleared.failed) return;
+	if (cleared.now.is !== "server") { set({ exchanges: cleared.exchanges, cleared: null }); return; }
+	try {
+		const res = await apiFetch("/api/memory/ask/chat/undo-clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId: cleared.now.chatId }) });
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		const { chat } = await res.json() as { chat: AskChat };
+		reads++; readFloor = reads;
+		takeChat(chat);
+		set({ cleared: null });
+	} catch { if (state.cleared === cleared) set({ cleared: { ...cleared, failed: true } }); }
 }

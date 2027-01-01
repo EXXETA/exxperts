@@ -1,5 +1,6 @@
-// A task's Learning switch as its room's Learning decides it, by both ways in
-// (the Scheduled page and Room settings, Scheduled). In a room whose Learning
+// A task's Learning switch as its room's Learning decides it, by its one way in,
+// the Scheduled page (a shared server's Room settings has a page of tasks too, and
+// their window has no such switch). In a room whose Learning
 // is off: off and locked from the window's first frame, while the room's own
 // read is still out, with no slide when it lands and never a line that says
 // the room can learn; the same when the room is chosen in the window. In a room
@@ -17,7 +18,6 @@ import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, free
 import { startSmokeServer } from "./smoke-server-start.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
-import { keepARoute } from "./smoke-keep-route.js";
 import { assert, DARK, desktop, goToPage, LIGHT, phone, same, type Theme } from "./settings-look-smoke-parts.js";
 import { TASK_LEARNING_LABEL, TASK_LEARNING_ROOM_OFF_LABEL } from "../../web-ui/src/components/scheduled-tasks.js";
 
@@ -110,13 +110,16 @@ async function listWithoutLearning(page: Page): Promise<void> {
 	});
 }
 
-async function openPage(browser: Browser, before?: (page: Page) => Promise<void>, screen = desktop()): Promise<Page> {
+async function openPage(browser: Browser, before?: (page: Page) => Promise<void>, screen = desktop(), sharedServer = false): Promise<Page> {
 	// Motion as a person has it by default: a switch that slides is seen to slide.
 	const context = await browser.newContext({ ...screen, reducedMotion: "no-preference" });
-	await keepARoute(context);
 	// tsx wraps named functions in a helper the page does not have.
 	await context.addInitScript("globalThis.__name = (target) => target");
 	await context.addInitScript(FRAME_RECORDER);
+	if (sharedServer) await context.route("**/api/remote/client-context", async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), sharedServer: true } });
+	});
 	const page = await context.newPage();
 	page.setDefaultTimeout(8_000);
 	await before?.(page);
@@ -125,7 +128,7 @@ async function openPage(browser: Browser, before?: (page: Page) => Promise<void>
 	return page;
 }
 
-const taskWindow = (page: Page, title = "Edit scheduled task") => page.getByRole("dialog", { name: title, exact: true });
+const taskWindow = (page: Page, title = "Edit task") => page.getByRole("dialog", { name: title, exact: true });
 const learningSwitch = (window: Locator) => window.getByRole("switch", { name: TASK_LEARNING_LABEL, exact: true });
 /** The Learning row's words, the switch's label. */
 const learningLabel = (window: Locator) => window.locator(".sched-switches label").filter({ has: window.page().getByRole("switch", { name: TASK_LEARNING_LABEL, exact: true }) });
@@ -140,7 +143,7 @@ async function bySchedulePage(page: Page, task: string): Promise<Locator> {
 	return taskWindow(page);
 }
 
-/** Room settings, Scheduled, of the task's room. */
+/** Room settings, Scheduled, of the task's room: a page only a shared server has. */
 async function byRoomSettings(page: Page, task: string, room: string): Promise<Locator> {
 	await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: room }));
 	await page.locator(".rs-shell").waitFor();
@@ -149,7 +152,7 @@ async function byRoomSettings(page: Page, task: string, room: string): Promise<L
 	await taskWindow(page).waitFor();
 	return taskWindow(page);
 }
-const WAYS_IN = { "the Scheduled page": (page: Page, task: string) => bySchedulePage(page, task), "Room settings": (page: Page, task: string, room: string) => byRoomSettings(page, task, room) } as const;
+const WAYS_IN: Record<string, (page: Page, task: string) => Promise<Locator>> = { "the Scheduled page": bySchedulePage };
 
 /** Waits until the page has painted twice since now: any transition a change started has run by then. */
 const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -221,7 +224,7 @@ try {
 				try {
 					const release = await holdLearningRead(page, OFF_ROOM);
 					await resetFrames(page);
-					const window = await open(page, OFF_TASK, OFF_ROOM);
+					const window = await open(page, OFF_TASK);
 					offAndLockedThroughout((await framesOf(page)).frames, [], `${way}, the read still out: the room list already says Learning is off`, TASK_LEARNING_ROOM_OFF_LABEL);
 					same(await learningLabel(window).innerText(), TASK_LEARNING_ROOM_OFF_LABEL, `${way}: the row says the room's Learning is off`);
 					await noLineUnder(window, way);
@@ -240,7 +243,7 @@ try {
 				try {
 					const release = await holdLearningRead(page, OFF_ROOM);
 					await resetFrames(page);
-					const window = await open(page, OFF_TASK, OFF_ROOM);
+					const window = await open(page, OFF_TASK);
 					const waiting = (await framesOf(page)).frames;
 					offAndLockedThroughout(waiting, [], `${way}, the read still out: the row's own label, never one that turns out wrong`, TASK_LEARNING_LABEL);
 					await release();
@@ -257,7 +260,7 @@ try {
 				try {
 					const release = await holdLearningRead(page, ON_ROOM);
 					await resetFrames(page);
-					const window = await open(page, ON_TASK, ON_ROOM);
+					const window = await open(page, ON_TASK);
 					const waiting = (await framesOf(page)).frames;
 					offAndLockedThroughout(waiting, [], `${way}, the read still out`, TASK_LEARNING_LABEL);
 					await resetFrames(page);
@@ -276,7 +279,7 @@ try {
 				try {
 					const release = await holdLearningRead(page, ON_ROOM);
 					await resetFrames(page);
-					const window = await open(page, ON_TASK, ON_ROOM);
+					const window = await open(page, ON_TASK);
 					await release();
 					await twoFrames(page);
 					const { frames, runs } = await framesOf(page);
@@ -298,8 +301,8 @@ try {
 			try {
 				await page.evaluate(() => { location.hash = "#/scheduled"; });
 				await page.getByRole("button", { name: "New task", exact: true }).first().click();
-				const window = taskWindow(page, "New scheduled task");
-				await window.waitFor();
+				const window = taskWindow(page, "New task");
+				await window.getByRole("button", { name: "More", exact: true }).click();
 				const release = await holdLearningRead(page, OFF_ROOM);
 				await resetFrames(page);
 				await window.getByRole("button", { name: /^Room:/ }).click();
@@ -327,7 +330,7 @@ try {
 					try {
 						const numbers: string[] = [];
 						for (const [state, room, task] of [["on", ON_ROOM, ON_TASK], ["switched off", ON_ROOM, ON_TASK], ["locked", OFF_ROOM, OFF_TASK]] as const) {
-							const window = await open(page, task, room);
+							const window = await open(page, task);
 							if (room === ON_ROOM) await learningSwitch(window).and(page.locator(":checked:enabled")).waitFor();
 							else await learningLabel(window).getByText(TASK_LEARNING_ROOM_OFF_LABEL, { exact: true }).waitFor();
 							if (state === "switched off") await learningSwitch(window).click();
@@ -359,14 +362,13 @@ try {
 					}
 				});
 			}
-			// At 390 wide a row stacks into a card, its name and room on top; the switch stands beside them.
-			const besideWhat = screenName === "desktop" ? "its row" : "its task's name and room";
+			const besideWhat = "its row";
 			await row(`the Scheduled page's list, ${screenName}, ${theme}: each task's switch at one right edge down the list, centred on ${besideWhat}`, async () => {
 				const page = await openPage(browser, undefined, screen(theme));
 				try {
 					await page.evaluate(() => { location.hash = "#/scheduled"; });
 					await page.locator(".task-row input[role=switch]").nth(2).waitFor();
-					const rows = await page.evaluate((whole) => [...document.querySelectorAll(".task-row")].map((one) => { const r = (whole ? one : one.querySelector(".task-name")!).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }), screenName === "desktop");
+					const rows = await page.evaluate(() => [...document.querySelectorAll(".task-row")].map((one) => { const r = one.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
 					const looks = await switchLooks(page, ".task-row");
 					same(looks.length, 3, "a switch for each of the three tasks");
 					const numbers = looks.map((look, i) => {
@@ -383,6 +385,19 @@ try {
 			});
 		}
 
+		await row("on a shared server a task opened from Room settings has no Learning switch", async () => {
+			const page = await openPage(browser, undefined, desktop(), true);
+			try {
+				const window = await byRoomSettings(page, ON_TASK, ON_ROOM);
+				await window.getByRole("button", { name: "Save", exact: true }).waitFor();
+				await twoFrames(page);
+				same(await learningSwitch(window).count(), 0, "no switch");
+				same((await framesOf(page)).frames.length, 0, "and none for a moment");
+			} finally {
+				await page.context().close();
+			}
+		});
+
 		await row("opening a task's window, the room's read landing, and Save never change the task's own Learning switch as saved", async () => {
 			const page = await openPage(browser);
 			const sent: unknown[] = [];
@@ -393,7 +408,7 @@ try {
 						// Save untouched, then Save with only the name changed and back.
 						let named: string = task;
 						for (const rename of [null, `${task} 2`, task]) {
-							const window = await open(page, named, room);
+							const window = await open(page, named);
 							await (room === OFF_ROOM ? learningLabel(window).getByText(TASK_LEARNING_ROOM_OFF_LABEL, { exact: true }) : learningSwitch(window).and(page.locator(":checked:enabled"))).waitFor();
 							if (rename) await window.getByRole("textbox", { name: "Name", exact: true }).fill(rename);
 							await window.getByRole("button", { name: "Save", exact: true }).click();

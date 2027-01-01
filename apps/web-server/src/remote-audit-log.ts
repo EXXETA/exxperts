@@ -26,6 +26,9 @@ export type RemoteAuditEvent =
 	| "enroll_requested"
 	| "enroll_approved"
 	| "enroll_denied"
+	| "install_pass_minted"
+	| "install_pass_invalid"
+	| "install_opened"
 	| "device_revoked"
 	| "device_capability_changed";
 

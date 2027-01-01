@@ -3,17 +3,21 @@ import path from "node:path";
 import { agentSkillsDir, isSkillId, writeSkillProvenance, sha256, localSkillProvenance, isNotPlainOrAbsent, installedSkillFilesSha256, readSkillFileText, readSkillIdentity, writeSkillFileText, reserveSkillIdentity, readSkillProvenance, removeManagedSkillDir, replaceSkillDir, restoreCutReplaces, SKILL_PROVENANCE_FILENAME, type SkillProvenance } from "./skills-store.js";
 import { keptFileMode, scanInvisibleUnicode, skillOverLimit, SkillTooBigError } from "./skills-import.js";
 import { repositoryFailedLine, SKILL_CHANGED_SINCE_REVIEW, SKILL_NAME_TAKEN, SKILL_REPLACE_FAILED_LINE, SKILL_TOO_BIG, SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_GONE, SKILL_UPLOAD_MAX_BYTES, SKILL_UPLOAD_NAME_HEADER, SKILL_UPLOAD_NAME_MAX_CHARS, skillChangedSinceReviewLine, skillNameTakenLine, type SkillTooBig } from "../../web-ui/src/skill-source-copy.js";
-import { getCheckout, removeCheckout, parseSkillFrontmatter as parseFrontmatter, installCheckoutCleanup, resolveRepoSource, fetchRepoCheckout, fitSkillName, offeredRepoSkills, registerCheckout, repoFailureOf, scanRepoSkills, readRepoCandidate, repoSkillFiles, fileModeAndHead, vendorRepoSkill, resolveFeaturedSources, loadFeaturedSource, skillVersion, type RepoOrigin } from "./skills-repo-fetch.js";
+import { getCheckout, removeCheckout, parseSkillFrontmatter as parseFrontmatter, installCheckoutCleanup, resolveRepoSource, fetchRepoCheckout, fitSkillName, offeredRepoSkills, registerCheckout, repoFailureOf, scanRepoSkills, readRepoCandidate, repoSkillFiles, fileModeAndHead, vendorRepoSkill, resolveFeaturedSources, loadFeaturedSource, type RepoOrigin } from "./skills-repo-fetch.js";
 import { checkSkillLibrary, checkSkillUpdates, closeSkillUpdateNotices, setSkillAutoUpdate, skillUpdatesReader, SKILLS_ALLOW_LOCAL_REPO, updateSkill, type SkillNoticeShown, type SkillUpdateRequest } from "./skill-updates.js";
+import { isRefused, letUnsavedGo, skillAsSaved } from "./skill-edit.js";
+import { SKILL_CHANGED_MEANWHILE, skillText } from "./skill-edit-shapes.js";
+import { changeKept, forgetSkillVersions, hasUnsaved, keepSkillSetAside, skillVersions } from "./skill-versions.js";
 import { app } from "./server-app.js";
+import { pluginsOfCheckout, pluginsOfUpload } from "./plugins/plugin-routes.js";
 import { viewerOf } from "./persistent-agent-status.js";
-import { buildSkillCandidateFromUpload, buildUserSkillMarkdown, frontmatterFlagTrue, getUserSkillFile, keptSkillId, keptUploadManifest, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, skillExistsAnySource, skillRoomsByName, validateSkillWritePayload } from "./skills-library.js";
+import { buildSkillCandidateFromUpload, buildUserSkillMarkdown, editedSkillManifest, getUserSkillFile, keptSkillId, keptUploadManifest, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, skillExistsAnySource, skillFieldsIn, skillHeadDamaged, skillRoomsByName, validateSkillWritePayload } from "./skills-library.js";
 
 app.get("/api/skills", async (req) => {
 	const roomsByName = skillRoomsByName(await viewerOf(req), req);
 	const filesOf = librarySkillFilesReader();
 	const updatesOf = skillUpdatesReader();
-	return listSkills().map((skill) => librarySkillView(skill, roomsByName, filesOf(skill.name), updatesOf));
+	return listSkills().map((skill) => ({ ...librarySkillView(skill, roomsByName, filesOf(skill.name), updatesOf), ...(skill.source === "user" && hasUnsaved(skill.name) ? { unsaved: true } : {}) }));
 });
 
 app.get("/api/skills/:id", async (req, reply) => {
@@ -26,8 +30,17 @@ app.get("/api/skills/:id", async (req, reply) => {
 	// candidate carries. Its files are the ones a room where it is on can open, so a
 	// skill whose folder never opens to a room (see librarySkillFolderView) lists none.
 	const read = librarySkillFiles(skill.name);
-	return reply.send({ ...librarySkillView(skill, skillRoomsByName(await viewerOf(req), req), read), scanFindings: scanInvisibleUnicode(`${skill.body}\n${skill.description ?? ""}`).findings, files: read.files });
+	return reply.send({ ...librarySkillView(skill, skillRoomsByName(await viewerOf(req), req), read), scanFindings: scanInvisibleUnicode(`${skill.body}\n${skill.description ?? ""}`).findings, files: read.files, ...skillOwnState(skill) });
 });
+
+/** Of one of the person's own skills: how often it changed, whether something typed in it waits to be saved, and whether its top is damaged. */
+function skillOwnState(skill: ReturnType<typeof listSkills>[number]): { changes?: number; unsaved?: true; damaged?: true } {
+	const manifest = skill.source === "user" && !skill.unreadable && !skill.nameTaken ? getUserSkillFile(skill.name)?.manifest : null;
+	if (typeof manifest !== "string") return {};
+	let versions = 0;
+	try { versions = skillVersions(skill.name).length; } catch { /* its versions can't be read: the page shows none */ }
+	return { ...(versions > 1 ? { changes: versions - 1 } : {}), ...(hasUnsaved(skill.name) ? { unsaved: true as const } : {}), ...(skillHeadDamaged(manifest) ? { damaged: true as const } : {}) };
+}
 
 /** A skill past the size limit: a code and its real numbers, for the page's words. */
 function tooBigAnswer(refusal: SkillTooBig) {
@@ -99,11 +112,14 @@ function uploadedFileName(value: string | string[] | undefined): string {
 // after every hook of the server's own, which it takes with it.
 void app.register(async (scope) => {
 	scope.addContentTypeParser(SKILL_UPLOAD_CONTENT_TYPE, { parseAs: "buffer" }, (_req, body, done) => done(null, body));
-	scope.post("/api/skills/upload", { bodyLimit: SKILL_UPLOAD_MAX_BYTES }, async (req, reply) => {
+	scope.post("/api/skills/upload", { bodyLimit: SKILL_UPLOAD_MAX_BYTES, config: { fileMost: SKILL_UPLOAD_MAX_BYTES } }, async (req, reply) => {
 		const buffer = Buffer.isBuffer(req.body) ? req.body : null;
-		if (!buffer || buffer.byteLength === 0) return reply.code(400).send({ error: "no file content" });
+		if (!buffer || buffer.byteLength === 0) return reply.code(400).send({ error: "This file is empty." });
 		let candidate: Awaited<ReturnType<typeof buildSkillCandidateFromUpload>>;
 		try {
+			// A zip of a plugin, or of several skills, is looked at as one package.
+			const packed = await pluginsOfUpload(uploadedFileName(req.headers[SKILL_UPLOAD_NAME_HEADER]), buffer);
+			if (packed) return reply.send(packed);
 			candidate = await buildSkillCandidateFromUpload(uploadedFileName(req.headers[SKILL_UPLOAD_NAME_HEADER]), buffer);
 		} catch (e) {
 			if (e instanceof SkillTooBigError) return reply.code(413).send(tooBigAnswer(e.refusal));
@@ -176,10 +192,10 @@ app.post("/api/skills/accept", async (req, reply) => {
 		// Checked with nothing awaited before the write, so no other request can change the skill in between.
 		if (replacesAnotherVersion(value.id, raw.replacesVersion)) return reply.code(409).send(changedSinceReviewAnswer(value.id));
 		try {
-			replaceSkillDir(value.id, (dir) => {
+			changeKept(value.id, "replace", { files: true }, () => replaceSkillDir(value.id, (dir) => {
 				fill(dir);
 				writeSkillProvenance(dir, provenance(identity));
-			});
+			}));
 		} catch (error) {
 			// Rarely the old folder can't be put back either: it then waits beside the library for the next start, so the answer promises neither.
 			req.log.warn({ err: error }, "replacing a skill failed");
@@ -255,39 +271,58 @@ app.post("/api/skills", async (req, reply) => {
 	return reply.code(201).send(created ? librarySkillView(created, skillRoomsByName(await viewerOf(req), req)) : { name: value.id, displayName: value.displayName, description: value.description, body: value.instructions, source: "user", protected: false, rooms: [], fileCount: 0, provenance: { source: "local", license: null, importedAt: new Date().toISOString() }, license: null });
 });
 
+/**
+ * The person's own change of a skill, in one write: a room reads the old text or the new, never one half typed. `from`
+ * names the version the page had; the skill is another by now, and the page gets it to put both together, or asks.
+ * `waits`: what the page last knew to be kept beside the skill (skill-edit.ts).
+ * `aside`: the person chose the skill's own text over theirs, which is only kept among its earlier versions.
+ */
 app.put("/api/skills/:id", async (req, reply) => {
 	// One of the person's own, by its folder: another spelling of that name finds it too.
 	const id = fitSkillName(String((req.params as any).id ?? ""));
 	const found = getUserSkillFile(id);
-	if (!found || found.manifest === null) return reply.code(404).send({ error: `editable user skill not found: ${id}` });
-	const { file } = found;
+	if (!found || found.manifest === null) return reply.code(404).send({ error: `editable user skill not found: ${id}`, code: "skill-gone" });
+	const raw = (req.body ?? {}) as { from?: unknown; aside?: unknown; waits?: unknown; displayName?: unknown; description?: unknown; instructions?: unknown; body?: unknown };
+	const saved = skillAsSaved(id);
 	// Grandfather the stored description: a body-only edit of a pre-existing skill whose
 	// description already exceeds ≤1024 must not be blocked by that rule (spec fix). The
 	// limit is still enforced the moment the description actually changes.
 	const stored = parseFrontmatter(found.manifest).fm;
-	const validation = validateSkillWritePayload(req.body ?? {}, id, { grandfatheredDescription: (stored.description || "").trim() });
+	const validation = validateSkillWritePayload(raw, id, { grandfatheredDescription: skillFieldsIn(id, found.manifest).line || (stored.description || "").trim() });
 	if (!validation.ok) return reply.code(validation.code).send({ error: validation.error });
 	const value = validation.value;
-	// The mark and the version are the author's: an edit keeps what the stored file says, whatever the body sends.
-	const editedManifest = buildUserSkillMarkdown({ ...value, disableModelInvocation: frontmatterFlagTrue(stored["disable-model-invocation"]), version: skillVersion(found.manifest) });
-	// Never through a link put there since the read above (`writeSkillFileText`);
-	// any other failure, such as a read-only SKILL.md, is the real error.
-	try {
-		writeSkillFileText(path.dirname(file), "SKILL.md", editedManifest);
-	} catch (error) {
-		if (isNotPlainOrAbsent(error)) return reply.code(404).send({ error: `editable user skill not found: ${id}` });
-		throw error;
+	if (raw.from !== undefined) {
+		if (isRefused(saved)) return reply.code(saved.status).send(saved);
+		if (raw.from !== saved.version && raw.aside !== true) return reply.code(409).send({ error: "the skill changed meanwhile", code: SKILL_CHANGED_MEANWHILE, now: saved });
 	}
-	// Refresh the sha256 over the whole SKILL.md. Origin (source/license/importedAt)
-	// survives: a local edit of an imported skill must not erase where it came from.
-	// So does its identity, so the rooms that have it on keep it on. A record
-	// that can't be read stays as it is: a fresh one would give the skill another
-	// identity, or none, and take it out of the wrong rooms.
-	const identity = readSkillIdentity(path.dirname(file));
-	if (identity !== "unreadable") {
-		const existingProvenance = readSkillProvenance(path.dirname(file));
-		writeSkillProvenance(path.dirname(file), { ...(existingProvenance ?? localSkillProvenance(editedManifest)), sha256: sha256(editedManifest), ...(identity ? { identity } : {}) });
+	// Every field the page doesn't show, such as the author's mark, the version and the licence, stays as the file says it, whatever the body sends.
+	const editedManifest = editedSkillManifest(id, found.manifest, { name: value.displayName, line: value.description, instructions: String(raw.instructions ?? raw.body ?? "") });
+	const skillDir = path.dirname(found.file);
+	const files = librarySkillFiles(id).files.length;
+	const overLimit = skillOverLimit(Math.max(files, 1), Buffer.byteLength(editedManifest));
+	if (overLimit) return reply.code(413).send(tooBigAnswer(overLimit));
+	if (raw.aside === true) keepSkillSetAside(id, editedManifest);
+	else if (editedManifest !== found.manifest) {
+		// Never through a link put there since the read above (`writeSkillFileText`);
+		// any other failure, such as a read-only SKILL.md, is the real error.
+		try {
+			changeKept(id, "you", { files: false }, () => writeSkillFileText(skillDir, "SKILL.md", editedManifest));
+		} catch (error) {
+			if (isNotPlainOrAbsent(error)) return reply.code(404).send({ error: `editable user skill not found: ${id}`, code: "skill-gone" });
+			throw error;
+		}
+		// Refresh the sha256 over the whole SKILL.md. Origin (source/license/importedAt)
+		// survives: a local edit of an imported skill must not erase where it came from.
+		// So does its identity, so the rooms that have it on keep it on. A record
+		// that can't be read stays as it is: a fresh one would give the skill another
+		// identity, or none, and take it out of the wrong rooms.
+		const identity = readSkillIdentity(skillDir);
+		if (identity !== "unreadable") {
+			const existingProvenance = readSkillProvenance(skillDir);
+			writeSkillProvenance(skillDir, { ...(existingProvenance ?? localSkillProvenance(editedManifest)), sha256: sha256(editedManifest), ...(identity ? { identity } : {}) });
+		}
 	}
+	if (raw.from !== undefined) letUnsavedGo(id, raw.waits, skillText({ name: String(raw.displayName ?? ""), line: String(raw.description ?? ""), instructions: String(raw.instructions ?? "") }));
 	const updated = listSkills().find((skill) => skill.name === id);
 	return reply.send(updated ? librarySkillView(updated, skillRoomsByName(await viewerOf(req), req)) : { name: id, displayName: value.displayName, description: value.description, body: value.instructions, source: "user", protected: false, rooms: [], fileCount: 0, provenance: null, license: null });
 });
@@ -307,6 +342,7 @@ app.delete("/api/skills/:id", async (req, reply) => {
 		try { fs.unlinkSync(path.join(path.dirname(file), SKILL_PROVENANCE_FILENAME)); } catch {}
 		try { fs.rmdirSync(path.dirname(file)); } catch {}
 	}
+	forgetSkillVersions(id);
 	return reply.send({ ok: true, deleted: id });
 });
 
@@ -342,7 +378,7 @@ app.post("/api/skills/repo/scan", async (req, reply) => {
 		return reply.code(502).send({ error: repositoryFailedLine(failure, resolved.value.ref, "pasted") });
 	}
 	const token = registerCheckout(fetched.dir, resolved.value.display, fetched.origin);
-	return reply.send({ token, source: resolved.value.display, skills: offeredRepoSkills(scanRepoSkills(fetched.dir, resolved.value.display)) });
+	return reply.send({ token, source: resolved.value.display, skills: offeredRepoSkills(scanRepoSkills(fetched.dir, resolved.value.display)), ...pluginsOfCheckout({ dir: fetched.dir, source: resolved.value.display, origin: fetched.origin }) });
 });
 
 app.post("/api/skills/repo/candidate", async (req, reply) => {
@@ -407,7 +443,7 @@ app.post("/api/skills/repo/import", async (req, reply) => {
 		if (identity === "unreadable") return reply.code(409).send({ error: "the skill's import record can't be read", code: "skill-unreadable" });
 		if (replacesAnotherVersion(id, body.replacesVersion)) return reply.code(409).send(changedSinceReviewAnswer(id));
 		try {
-			replaceSkillDir(id, (dir) => fill(dir, identity));
+			changeKept(id, "replace", { files: true }, () => replaceSkillDir(id, (dir) => fill(dir, identity)));
 		} catch (error) {
 			if (error instanceof SkillTooBigError) return reply.code(413).send(tooBigAnswer(error.refusal));
 			req.log.warn({ err: error }, "replacing a skill from its repository failed");
@@ -431,7 +467,7 @@ app.post("/api/skills/repo/import", async (req, reply) => {
 });
 
 /** The repository part of a skill's record, from the checkout it was added from; none when the checkout's version is unknown. */
-function repositoryRecord(origin: RepoOrigin | undefined, repositoryPath: string, skillDir: string): Pick<SkillProvenance, "repository"> {
+export function repositoryRecord(origin: RepoOrigin | undefined, repositoryPath: string, skillDir: string): Pick<SkillProvenance, "repository"> {
 	const filesSha256 = installedSkillFilesSha256(skillDir);
 	if (!origin || !filesSha256) return {};
 	return { repository: { address: origin.address, ...(origin.ref ? { ref: origin.ref } : {}), refKind: origin.refKind, path: repositoryPath, commit: origin.commit, filesSha256 } };

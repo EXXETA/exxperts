@@ -1,19 +1,32 @@
-import { Component, createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Component, createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import type { Components, ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { rehypeShortReport } from "../report-short";
 import { createAnswerSplitter } from "./answer-blocks";
 import { readChart } from "./chart-block";
+import { ChartBlock } from "./ChartBlock";
+import { SaidIn, saidInRoom } from "./said-in";
+import { ConnectLink } from "../everyday-apps/connect-link";
+import { connectLinkApp } from "../everyday-apps/connect-store";
+import { guidePlaceOf, openGuidePlace } from "../guide-places";
+import { placeOf } from "../../../web-server/src/file-place";
+import { fileInLink } from "../file-in-link";
+import { AnswerFileLink } from "./answer-file";
+import { AnswerPlace } from "./answer-place";
 import { CodeBlock } from "./CodeBlock";
 import { CopyTableTool, FigureStrip, FigureTools } from "./figure-tools";
+import { besideLongRows, gfmNodes } from "./gfm-nodes";
 import { ImageActions } from "./ImageActions";
 import { Maths } from "./Maths";
 import { DISPLAY_MATHS_LINE, dollarFormulaAt, displayMathsSyntax, inlineMathsConstruct, MATHS_SIGN, mathsFromMarkdown } from "./maths-syntax";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { repairTail, type CodeRange } from "./stream-repair";
+import { onlyLooksHere } from "../remote-client-context";
+import { byName } from "../by-name";
+import { t } from "../words";
 
 type HastNode = NonNullable<ExtraProps["node"]>;
 
@@ -40,7 +53,11 @@ function fencedCode(pre: HastNode | undefined): { text: string; language: string
 
 // Only ~~text~~ crosses out: a single tilde is a Windows short name
 // (ENV~1), a range (5~10 min) or a home path, never strikethrough.
-const GFM: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
+const GFM = function (this: { data(): object }) {
+	remarkGfm.call(this as never, { singleTilde: false });
+	const { fromMarkdownExtensions } = this.data() as { fromMarkdownExtensions: unknown[] };
+	fromMarkdownExtensions.push(besideLongRows(fromMarkdownExtensions.pop() as ReturnType<typeof gfmNodes>));
+} as never;
 
 type MdastNode = { type: string; value?: string; children?: MdastNode[]; data?: Record<string, unknown> };
 
@@ -62,7 +79,7 @@ function remarkKeepLineBreaks() {
 
 // HTML is never rendered as HTML. These few tags show as the element they
 // mean; layout tags, comments and empty anchors leave only their text.
-const HTML_ELEMENTS: Record<string, string> = { b: "strong", strong: "strong", i: "em", em: "em", kbd: "kbd", sup: "sup", sub: "sub" };
+const HTML_ELEMENTS: Record<string, string> = byName({ b: "strong", strong: "strong", i: "em", em: "em", kbd: "kbd", sup: "sup", sub: "sub" });
 const HTML_TEXT_TAG = /^<\/?(?:details|summary|div|p|span|u|small|mark|center)(?:\s[^>]*)?>$/i;
 const HTML_KNOWN_TAG = /<!--[\s\S]*?-->|<\/?(?:b|strong|i|em|kbd|sup|sub|br|a|details|summary|div|p|span|u|small|mark|center)(?:\s[^>]*)?\/?>/gi;
 
@@ -297,7 +314,7 @@ function codeRanges(text: string): CodeRange[] {
 		if ((node.type === "code" || node.type === "inlineCode") && start.offset !== undefined && end.offset !== undefined) ranges.push({ start: start.offset, end: end.offset, block: node.type === "code" });
 		else node.children?.forEach(visit);
 	};
-	visit(fromMarkdown(text, { extensions: [gfm({ singleTilde: false })], mdastExtensions: [gfmFromMarkdown()] }) as never);
+	visit(fromMarkdown(text, { extensions: [gfm({ singleTilde: false })], mdastExtensions: [gfmNodes()] }) as never);
 	return ranges;
 }
 
@@ -412,6 +429,18 @@ function remarkAsWritten(this: { data(): object; parser?: Parse }) {
 	};
 }
 
+/**
+ * A file's Markdown as the panel reads it, for the editor (file-edit/markdown-read.ts), its places counted in `text`; null
+ * for one read from a mended copy, whose places are others.
+ */
+export function readFileMarkdown(text: string): ReturnType<typeof fromMarkdown> | null {
+	const data = { micromarkExtensions: [gfm({ singleTilde: false })] as never[], fromMarkdownExtensions: [gfmNodes()] as never[] };
+	const reader: { data(): object; parser?: Parse } = { data: () => data, parser: (doc) => fromMarkdown(doc, { extensions: data.micromarkExtensions, mdastExtensions: data.fromMarkdownExtensions }) };
+	remarkAsWritten.call(reader);
+	const tree = reader.parser!(text, undefined as never) as ReturnType<typeof fromMarkdown>;
+	return tree.position?.end.offset === text.length ? tree : null;
+}
+
 const MARKDOWN_PLUGINS = [GFM, remarkPlainHtml, remarkAsWritten];
 // A file's Markdown keeps its HTML exactly as written: react-markdown shows raw HTML as text.
 const FILE_PLUGINS = [GFM, remarkAsWritten];
@@ -424,8 +453,7 @@ type HastChild = { type: string; tagName?: string; value?: string; properties?: 
  * a path gets a break chance after each backslash and slash, so a narrow
  * column of a finished table reads `C:\Users\<username>\` over
  * `AppData\Roaming` and keeps `%LOCALAPPDATA%` whole instead of cutting them
- * every few letters; a table that cannot fit then scrolls in its frame. While
- * the answer streams, its equal columns still break a word wider than them.
+ * every few letters; a table that cannot fit then scrolls in its frame.
  * The text itself is unchanged.
  */
 function cellPathBreaks(node: HastChild, inCell: boolean): void {
@@ -445,7 +473,67 @@ function rehypeCellPathBreaks() {
 	return (tree: HastChild) => cellPathBreaks(tree, false);
 }
 
-const ANSWER_REHYPE_PLUGINS = [rehypeCellPathBreaks];
+/** A cell with more on one line than this is prose and may wrap; a name, a number or a heading stays on its line. */
+export const CELL_PROSE = 28;
+/** And a name longer than this, where the table is narrow. */
+export const CELL_LONG_NAME = 16;
+/** Short columns share a table's width evenly up to this many. */
+export const EVEN_COLUMNS = 5;
+/** An amount with its unit, "CHF 140" or "14 min": never on two lines, on a phone neither. */
+export const CELL_AMOUNT = /^\D{0,4}\d[\d.,'’\s]*\D{0,4}$/;
+
+const cellWords = (node: HastChild): string => (node.tagName === "br" ? "\n" : node.value ?? (node.children ?? []).map(cellWords).join(""));
+
+/** The letters on a cell's longest line. */
+function cellLength(cell: HastChild): number {
+	return Math.max(...cellWords(cell).split("\n").map((line) => line.trim().length));
+}
+
+/**
+ * Marks what a table's columns need, from the first row that arrives: which cells hold prose and may wrap, and that
+ * their columns share the room that is left. With none, all columns share it evenly, up to five; in a wider table the last
+ * takes it, or the first where the last holds numbers, which stand together at the right edge. A `:has()` asking each row for its prose would have every table in the
+ * chat looked at again whenever a button beside the message box comes or goes. Every other column is as wide as its words,
+ * so a letter more in one moves nothing before it, and the table looks the same while it is written as when it is done.
+ * Each cell also carries its column's header (data-column), for a phone that shows the rows as cards.
+ */
+function tableColumns(node: HastChild): void {
+	for (const child of node.children ?? []) {
+		if (child.type !== "element") continue;
+		if (child.tagName !== "table") {
+			tableColumns(child);
+			continue;
+		}
+		const rows = (child.children ?? []).flatMap((part) => part.children ?? []).filter((row) => row.tagName === "tr").map((row) => (row.children ?? []).filter((cell) => cell.type === "element"));
+		const head = rows[0] ?? [];
+		const names = head.map((cell) => (cell.tagName === "th" ? cellWords(cell).replace(/\s+/g, " ").trim() : ""));
+		const prose = new Set<number>();
+		for (const row of rows) row.forEach((cell, column) => {
+			const length = cellLength(cell);
+			if (row !== head && names[column]) cell.properties = { ...cell.properties, dataColumn: names[column] };
+			if (column === 0 && length > CELL_LONG_NAME) child.properties = { ...child.properties, dataLongNames: true };
+			if (row !== head && CELL_AMOUNT.test(cellWords(cell).trim())) cell.properties = { ...cell.properties, className: ["md-cell-amount"] };
+			if (length <= CELL_PROSE) return;
+			cell.properties = { ...cell.properties, className: ["md-cell-prose"] };
+			if (row !== head) prose.add(column);
+		});
+		if (!prose.size && head.length <= EVEN_COLUMNS) {
+			child.properties = { ...child.properties, dataEven: true };
+			head.forEach((_, column) => prose.add(column));
+		}
+		if (!prose.size && head.length) prose.add(head[head.length - 1]!.properties?.align === "right" ? 0 : head.length - 1);
+		for (const column of prose) if (head[column]) head[column].properties = { ...head[column].properties, dataRest: Math.min(prose.size, 5) };
+	}
+}
+
+function rehypeTableColumns() {
+	return (tree: HastChild) => tableColumns(tree);
+}
+
+const REHYPE_PLUGINS = [rehypeTableColumns];
+const ANSWER_REHYPE_PLUGINS = [rehypeTableColumns, rehypeCellPathBreaks];
+// First, so that a column is measured by what it shows.
+const REPORT_REHYPE_PLUGINS = [rehypeShortReport, ...ANSWER_REHYPE_PLUGINS];
 
 /**
  * Block-level syntax the answer's renderer adds beyond GFM, as micromark
@@ -552,23 +640,75 @@ function headingAnchor(node: HastNode | undefined): string {
 	return text(node).trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s+/g, "-");
 }
 
-/** Marks the sides of a table frame whose scroller hides columns, so its band shows there. */
-export function markTableFrame(frame: HTMLElement): void {
+// A smoke draws an answer to text, where a layout effect only warns.
+const useBeforePaint = typeof document === "undefined" ? useEffect : useLayoutEffect;
+
+/**
+ * Marks the sides of a table frame whose scroller hides columns, so its shade shows there, and whether its first
+ * column may stay in place while the others scroll: one wider than half the frame would leave them no room.
+ * On a paired phone a table that doesn't fit shows each row as a card instead (data-cards, 43-phone-app.css), as long as
+ * the cards stay few enough to read through. One that doesn't fit its answer sets short phrases on a second line (data-tight)
+ * before it hides a column. With `now` false it only measures, and what it returns marks.
+ */
+export function markTableFrame(frame: HTMLElement, now = true): (() => void) | undefined {
 	const scroller = frame.firstElementChild;
 	if (!scroller) return;
-	frame.toggleAttribute("data-more-left", scroller.scrollLeft > 1);
-	frame.toggleAttribute("data-more-right", scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1);
+	// Marked before, it keeps its height while it is measured: shorter for that moment, the chat at its end would be moved up by the difference.
+	if (frame.matches("[data-tight], [data-cards]")) frame.style.height = `${frame.offsetHeight}px`;
+	// Measured as a table: as cards it always fits.
+	frame.removeAttribute("data-cards");
+	frame.removeAttribute("data-tight");
+	if (document.documentElement.classList.contains("phone-app") && scroller.scrollWidth > scroller.clientWidth + 1) {
+		const table = scroller.querySelector("table");
+		const columns = table?.tHead?.rows[0]?.cells.length ?? 0;
+		frame.toggleAttribute("data-cards", columns > 1 && columns <= 8 && table!.rows.length <= 13);
+	}
+	const { scrollLeft, clientWidth, scrollWidth } = scroller;
+	const first = scroller.querySelector("th, td");
+	const holdsFirst = !!first && first.getBoundingClientRect().width <= clientWidth / 2;
+	const mark = () => {
+		let over = scrollWidth - clientWidth;
+		if (over > 1 && !frame.hasAttribute("data-cards")) {
+			frame.setAttribute("data-tight", "");
+			over = scroller.scrollWidth - scroller.clientWidth;
+		}
+		frame.toggleAttribute("data-more-left", over > 1 && scrollLeft > 1);
+		frame.toggleAttribute("data-more-right", over > 1 && scrollLeft < over - 1);
+		frame.toggleAttribute("data-holds-first", holdsFirst);
+		frame.style.height = "";
+	};
+	if (now) mark();
+	return mark;
 }
 
-// The band sits on the frame, outside the scroller, so it stays at the edge and paints above the table.
+// Each table measured right after another was marked makes the browser lay the page out anew, which a chat full of tables
+// pays for on every one. So the tables of one step are all measured first, still before the page paints, and then marked.
+const framesToMark = new Set<HTMLElement>();
+/** Marks those waiting now. A chat asks before it measures where to stand: a marked table is shorter or taller, and one marked after moved the whole chat for a picture. */
+export function markTablesNow(): void {
+	const frames = [...framesToMark].filter((each) => each.isConnected);
+	framesToMark.clear();
+	for (const mark of frames.map((each) => markTableFrame(each, false))) mark?.();
+}
+function markTableFrameSoon(frame: HTMLElement): void {
+	// As cards or not, a table changes its height, and what scrolls the chat reads that in the same step.
+	if (document.documentElement.classList.contains("phone-app")) return void markTableFrame(frame);
+	if (framesToMark.size === 0) queueMicrotask(markTablesNow);
+	framesToMark.add(frame);
+}
+
+// The shade at the end sits on the frame, outside the scroller, so it stays at the edge and paints above the table.
 function TableFrame({ copy, children }: { copy: boolean; children: React.ReactNode }) {
 	const frame = useRef<HTMLDivElement>(null);
+	// Before paint, so a table that has just outgrown its frame never shows a moment without its strip.
+	useBeforePaint(() => {
+		if (frame.current) markTableFrameSoon(frame.current);
+	});
 	useEffect(() => {
 		const element = frame.current;
 		const scroller = element?.firstElementChild;
 		if (!element || !scroller) return;
-		const mark = () => markTableFrame(element);
-		mark();
+		const mark = () => markTableFrameSoon(element);
 		scroller.addEventListener("scroll", mark, { passive: true });
 		const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(mark);
 		resized?.observe(scroller);
@@ -609,7 +749,7 @@ function DiagramBeingDrawn({ children }: { children: React.ReactNode }) {
 	);
 }
 
-/** A chart still being written, or its drawing code still loading: a quiet box the chart's size. */
+/** A chart still being written: a quiet box the chart's size. */
 function ChartBeingDrawn() {
 	return (
 		<figure className="figure-card answer-chart-card answer-chart-writing" aria-label="Drawing chart">
@@ -618,10 +758,7 @@ function ChartBeingDrawn() {
 	);
 }
 
-// The chart's drawing code comes with the first chart.
-const ChartBlock = lazy(() => import("./ChartBlock"));
-
-/** A chart whose drawing code cannot load or draw shows as its code, never as the app's error screen. */
+/** A chart whose drawing code cannot draw it shows as its code, never as the app's error screen. */
 class ChartOrCode extends Component<{ code: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
 	state = { failed: false };
 
@@ -649,11 +786,8 @@ function markdownComponents(onOpenRoomFile?: (name: string, fromRoom?: string) =
 		h4: heading("h4"),
 		h5: heading("h5"),
 		h6: heading("h6"),
-		// While the answer is written its tables keep equal, fixed columns, so
-		// a growing row never re-balances them; they take their own widths once, at the end.
 		table({ node: _node, children, ...props }) {
-			const streaming = useContext(AnswerStreaming);
-			return <TableFrame copy={answer}><InTable.Provider value={true}><table {...props} data-streaming={streaming || undefined}>{children}</table></InTable.Provider></TableFrame>;
+			return <TableFrame copy={answer}><InTable.Provider value={true}><table {...props}>{children}</table></InTable.Provider></TableFrame>;
 		},
 		a({ href, children, node: _node, ...props }) {
 			const address = typeof href === "string" ? href : "";
@@ -665,12 +799,23 @@ function markdownComponents(onOpenRoomFile?: (name: string, fromRoom?: string) =
 					const go = (link: HTMLElement) => scrollToAnchor(link, address.slice(1));
 					return <a {...props} role="link" tabIndex={0} onClick={(event) => go(event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); go(event.currentTarget); } }}>{children}</a>;
 				}
+				const from = saidInRoom(address);
+				if (from) return <SaidIn roomId={from} />;
+				const connects = connectLinkApp(address);
+				if (connects) return <ConnectLink {...props} app={connects}>{children}</ConnectLink>;
+				const inFile = placeOf(address);
+				if (inFile) return <AnswerPlace place={inFile}>{children}</AnswerPlace>;
+				const place = guidePlaceOf(address);
+				if (place) return <a {...props} href={address} onClick={(event) => { event.preventDefault(); openGuidePlace(place); }}>{children}</a>;
 				return <a href={address} {...props} onClick={(event) => { event.preventDefault(); scrollToAnchor(event.currentTarget, address.slice(1)); }}>{children}</a>;
 			}
 			// A file, a relative or any other address opens nothing here: it shows as text the person can copy.
 			if (!opensOutside(address)) {
 				const written = readableAddress(address);
-				return written && String(children) !== written ? <span>{children} <code>{written}</code></span> : written ? <code>{written}</code> : <span>{children}</span>;
+				const file = onLink ? null : fileInLink(address);
+				// An address of no computer here would only send somebody looking: its words stand alone.
+				const asText = file?.nowhere ? <span>{children}</span> : written && String(children) !== written ? <span>{children} <code>{written}</code></span> : written ? <code>{written}</code> : <span>{children}</span>;
+				return file ? <AnswerFileLink link={file} otherwise={asText}>{children}</AnswerFileLink> : asText;
 			}
 			// A file's link carries no address a long press or a context menu could open: a click or Enter asks first.
 			if (onLink) {
@@ -690,10 +835,15 @@ function markdownComponents(onOpenRoomFile?: (name: string, fromRoom?: string) =
 			const url = typeof src === "string" ? src : "";
 			// Words someone else wrote (a colleague's note): no picture is fetched, not even one of this server, and
 			// its address shows as text, so whoever adds the words to memory sees all they hold.
-			if (!images) return <span>{url ? (alt ? `${alt} (image: ${url})` : `image: ${url}`) : alt ?? ""}</span>;
+			if (!images) return <span>{url ? (alt ? t("{alt} (image: {address})", { alt, address: url }) : t("image: {address}", { address: url })) : alt ?? ""}</span>;
+			const elsewhere = url ? fileInLink(url) : null;
+			if (elsewhere?.nowhere) return <AnswerFileLink link={elsewhere} otherwise={<span>{alt || elsewhere.name}</span>}>{alt || elsewhere.name}</AnswerFileLink>;
 			if (url && isSafeImageSrc(url)) {
+				const shelfFile = roomFileFromSrc(url);
+				// A phone that may only look gets no files: the picture's words and name in place of a broken one.
+				if (shelfFile && onlyLooksHere()) return <span>{alt ? `${alt} (${shelfFile.name})` : shelfFile.name}</span>;
 				const image = <img src={url} alt={alt ?? ""} loading="lazy" />;
-				const roomFile = onOpenRoomFile ? roomFileFromSrc(url) : null;
+				const roomFile = onOpenRoomFile ? shelfFile : null;
 				if (roomFile === null) return image;
 				// A shelf picture also carries the copy/download cluster on its
 				// corner; a picture from anywhere else is not the room's to save.
@@ -706,7 +856,7 @@ function markdownComponents(onOpenRoomFile?: (name: string, fromRoom?: string) =
 			if (!url) return <span>{alt ?? ""}</span>;
 			return (
 				<a href={url} target="_blank" rel="noopener noreferrer">
-					{alt ? `${alt} (image: ${url})` : `image: ${url}`}
+					{alt ? t("{alt} (image: {address})", { alt, address: url }) : t("image: {address}", { address: url })}
 				</a>
 			);
 		},
@@ -742,7 +892,7 @@ function markdownComponents(onOpenRoomFile?: (name: string, fromRoom?: string) =
 				if (fenced.fence && streaming) return <ChartBeingDrawn />;
 				const read = fenced.fence ? null : readChart(fenced.text);
 				// Keyed by its text: other numbers start with no value hovered.
-				if (read?.ok) return <ChartOrCode key={fenced.text} code={asCode}><Suspense fallback={<ChartBeingDrawn />}><ChartBlock chart={read.chart} /></Suspense></ChartOrCode>;
+				if (read?.ok) return <ChartOrCode key={fenced.text} code={asCode}><ChartBlock chart={read.chart} /></ChartOrCode>;
 			}
 			if (language === "math" && fenced.fence !== "opening") return <Maths tex={fenced.text} display written={fenced.text} writing={streaming && fenced.fence === "open"} copy={answer} />;
 			return asCode;
@@ -787,7 +937,7 @@ const AnswerBlock = memo(function AnswerBlock({ text, components }: { text: stri
  * before it is drawn (stream-repair.ts), only for the drawing: the text
  * itself, stored, saved and copied, is never changed.
  */
-function MarkdownRendererImpl({ children, streaming = false, onOpenRoomFile, codeTokens = false, answer = false, images = true, asFile }: { children: string; streaming?: boolean; onOpenRoomFile?: (name: string, fromRoom?: string) => void; codeTokens?: boolean; answer?: boolean; images?: boolean; asFile?: { onLink: (address: string) => void } }) {
+function MarkdownRendererImpl({ children, streaming = false, onOpenRoomFile, codeTokens = false, answer = false, lines = false, images = true, asFile, report = false }: { children: string; streaming?: boolean; onOpenRoomFile?: (name: string, fromRoom?: string) => void; codeTokens?: boolean; answer?: boolean; /** Single line breaks stay, as in an answer. */ lines?: boolean; images?: boolean; asFile?: { onLink: (address: string) => void }; /** A job's finished report: long addresses show as names (report-short.ts). */ report?: boolean }) {
 	const onLink = asFile?.onLink;
 	const components = useMemo(() => markdownComponents(onOpenRoomFile, codeTokens, answer, images, onLink), [onOpenRoomFile, codeTokens, answer, images, onLink]);
 	const [streamed, setStreamed] = useState(streaming);
@@ -797,7 +947,7 @@ function MarkdownRendererImpl({ children, streaming = false, onOpenRoomFile, cod
 		const blocks = split(children);
 		return <AnswerStreaming.Provider value={streaming}>{blocks.map((block, i) => <AnswerBlock key={i} text={streaming && i === blocks.length - 1 ? repairAnswerTail(block.raw) : block.raw} components={components} />)}</AnswerStreaming.Provider>;
 	}
-	return <AnswerStreaming.Provider value={streaming}><ReactMarkdown remarkPlugins={answer ? ANSWER_PLUGINS : asFile ? FILE_PLUGINS : MARKDOWN_PLUGINS} rehypePlugins={answer ? ANSWER_REHYPE_PLUGINS : undefined} components={components} urlTransform={keepLinkAddress}>{children}</ReactMarkdown></AnswerStreaming.Provider>;
+	return <AnswerStreaming.Provider value={streaming}><ReactMarkdown remarkPlugins={answer || lines ? ANSWER_PLUGINS : asFile ? FILE_PLUGINS : MARKDOWN_PLUGINS} rehypePlugins={report ? REPORT_REHYPE_PLUGINS : answer ? ANSWER_REHYPE_PLUGINS : REHYPE_PLUGINS} components={components} urlTransform={keepLinkAddress}>{children}</ReactMarkdown></AnswerStreaming.Provider>;
 }
 
 export const MarkdownRenderer = memo(MarkdownRendererImpl);

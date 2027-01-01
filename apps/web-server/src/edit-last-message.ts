@@ -7,6 +7,7 @@
 // down, so a second edit of the same message tells the model about both.
 
 import { APP_PROMPT_MARK } from "@exxeta/exxperts-runtime";
+import { withoutReplyQuotes } from "./reply-quotes.js";
 import { defangNoteMarkers, withoutAnswerNote, withoutMemoryChanged, withoutMessageFrom, withoutMessageFromMarkers, withoutRoomNotes } from "./cut-answer-note.js";
 import { commandRan } from "./persistent-room-bash-approval.js";
 import { answerGoesOn } from "./answer-goes-on.js";
@@ -227,7 +228,7 @@ export function typedMessageText(content: unknown): string | undefined {
 /** A user message's text as its page sent it, file notes included, without the notes the room puts in front of it; nothing for one with an image. */
 export function sentMessageText(content: unknown): string | undefined {
 	const wire = textOnly(content);
-	return wire === undefined ? undefined : withoutMessageFrom(withoutSkillNote(withoutEditNote(withoutAnswerNote(withoutRoomNotes(withoutMemoryChanged(wire))))));
+	return wire === undefined ? undefined : withoutReplyQuotes(withoutMessageFrom(withoutSkillNote(withoutEditNote(withoutAnswerNote(withoutRoomNotes(withoutMemoryChanged(wire)))))));
 }
 
 function typedText(entry: EditEntry): string | undefined {

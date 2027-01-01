@@ -53,6 +53,7 @@
  * which message repeats an earlier part (`echoOf`), so such a turn's
  * messages skip the page's own echo test.
  */
+import { OUTPUT_LIMIT_STARVED_NOTICE, THOUGHT_IN_CIRCLES_NOTICE } from "../../web-server/src/no-answer-lines";
 
 import { cutWords, LONG_WORD, NOTHING_OPEN, openAfterLines, type OpenAtLine } from "./reveal-cut";
 
@@ -139,9 +140,13 @@ const ORPHAN_HOLD_MAX_MS = 500;
  * Pure on purpose, like the rest of this module: the host decides where the
  * line goes, this decides whether there is one.
  */
-export const OUTPUT_LIMIT_STARVED_NOTICE =
-	"The model used its entire reply allowance on internal reasoning and never reached an answer. Lower the reasoning effort and try again.";
+export { OUTPUT_LIMIT_STARVED_NOTICE, THOUGHT_IN_CIRCLES_NOTICE };
 export const OUTPUT_LIMIT_TRUNCATED_NOTICE = "The reply hit this model's output limit and may be cut off.";
+/** An answer the app stopped (web-server repeating-answer.ts). */
+export const REPEATED_ITSELF_NOTICE = "The reply only repeated itself, so exxperts stopped it. Ask again if something is missing.";
+/** The same where the app has the room write it anew by itself, once. */
+export const REPEATED_ASKED_AGAIN_NOTICE = "The reply only repeated itself, so exxperts stopped it and asked again.";
+export const THOUGHT_ASKED_AGAIN_NOTICE = "The AI went round in circles while thinking, so exxperts stopped it and asked again.";
 
 /** Anything the transcript actually shows: answer text or a tool chip. Thinking is not it. */
 export function hasUserVisibleAssistantContent(content: unknown): boolean {
@@ -160,8 +165,13 @@ export function hasUserVisibleAssistantContent(content: unknown): boolean {
  * either produced a real answer or already has its own line (provider errors,
  * Stop).
  */
-export function outputLimitNoticeFor(message: { stopReason?: unknown; content?: unknown } | null | undefined): string | null {
+export function outputLimitNoticeFor(message: { stopReason?: unknown; content?: unknown; repeatedItself?: unknown; askedAgain?: unknown } | null | undefined): string | null {
 	if (!message || String(message.stopReason ?? "") !== "length") return null;
+	if (message.repeatedItself === true) {
+		const again = message.askedAgain === true;
+		if (!hasUserVisibleAssistantContent(message.content)) return again ? THOUGHT_ASKED_AGAIN_NOTICE : THOUGHT_IN_CIRCLES_NOTICE;
+		return again ? REPEATED_ASKED_AGAIN_NOTICE : REPEATED_ITSELF_NOTICE;
+	}
 	return hasUserVisibleAssistantContent(message.content) ? OUTPUT_LIMIT_TRUNCATED_NOTICE : OUTPUT_LIMIT_STARVED_NOTICE;
 }
 
@@ -261,7 +271,7 @@ export type AssistantStreamAction =
 	| { type: "delta"; text: string; now: number }
 	| { type: "text_end"; blockText: string; now: number }
 	/** `echoOf`: the server found this message repeats that part and wrote none. */
-	| { type: "message_end"; finalText: string; stopReason?: string; now: number; echoOf?: string }
+	| { type: "message_end"; finalText: string; stopReason?: string; /** The app took away the end of it, so it is shorter than what is on screen. */ shortened?: boolean; now: number; echoOf?: string }
 	| { type: "auto_retry_start"; now: number }
 	/** A step starts inside the open message (a tool call, a thinking block, the provider's own web search): the text so far closes, and the rest opens below the step. */
 	| { type: "break"; now: number }
@@ -427,7 +437,7 @@ function finalizeNow(state: AssistantStreamState, effects: AssistantStreamEffect
 		// or an instant hard-finish): the item still has to exist — through the
 		// same quarantine gate as any other first paint.
 		if (!state.openedByMessageStart && isReplayOfRecentFinal(state, text, now)) {
-			effects.push({ kind: "warn", message: "[stream] dropped replayed fragment at finalize", detail: { chars: text.length } });
+			effects.push({ kind: "warn", message: "[stream] dropped replayed fragment at finalize", detail: { chars: text.length } }); // not shown
 		} else {
 			state.itemId = openItemId(state, now);
 		}
@@ -595,7 +605,7 @@ function reveal(state: AssistantStreamState, effects: AssistantStreamEffect[], n
 	if (!state.itemId && !state.openedByMessageStart && isReplayOfRecentFinal(state, state.buffer, now)) {
 		effects.push({
 			kind: "warn",
-			message: "[stream] dropped replayed fragment of a finalized answer",
+			message: "[stream] dropped replayed fragment of a finalized answer", // not shown
 			detail: { chars: state.buffer.length },
 		});
 		state.buffer = "";
@@ -628,7 +638,7 @@ function reveal(state: AssistantStreamState, effects: AssistantStreamEffect[], n
 function drainAllAndFinalize(state: AssistantStreamState, effects: AssistantStreamEffect[], now: number): string | null {
 	if (state.phase === "idle" && !state.buffer) return null;
 	if (state.buffer && !state.itemId && !state.openedByMessageStart && isReplayOfRecentFinal(state, state.buffer, now)) {
-		effects.push({ kind: "warn", message: "[stream] dropped replayed fragment at flush", detail: { chars: state.buffer.length } });
+		effects.push({ kind: "warn", message: "[stream] dropped replayed fragment at flush", detail: { chars: state.buffer.length } }); // not shown
 		state.buffer = "";
 	}
 	state.displayed += state.buffer;
@@ -652,7 +662,7 @@ export function reduceAssistantStream(
 			// The composer only sends while no turn is running, so an active
 			// phase here is a hard error in the host wiring — recover visibly.
 			if (state.phase !== "idle") {
-				effects.push({ kind: "warn", message: "[stream] new turn while a message was still open", detail: { phase: state.phase } });
+				effects.push({ kind: "warn", message: "[stream] new turn while a message was still open", detail: { phase: state.phase } }); // not shown
 				finalizeNow(state, effects, action.now);
 			}
 			state.retryReservation = null;
@@ -706,7 +716,7 @@ export function reduceAssistantStream(
 		case "part_id": {
 			// Only a part not yet open takes it: an open one keeps the id it shows under.
 			if (state.phase === "streaming" && !state.itemId) state.partId = action.itemId;
-			else effects.push({ kind: "warn", message: "[stream] part id while a part was open", detail: { itemId: action.itemId } });
+			else effects.push({ kind: "warn", message: "[stream] part id while a part was open", detail: { itemId: action.itemId } }); // not shown
 			return { state, effects };
 		}
 
@@ -714,7 +724,7 @@ export function reduceAssistantStream(
 			if (state.phase === "draining") {
 				// Deltas belong to a message_start-opened message; getting one
 				// while the previous message drains means the boundary was lost.
-				effects.push({ kind: "warn", message: "[stream] delta while previous message was draining", detail: { chars: action.text.length } });
+				effects.push({ kind: "warn", message: "[stream] delta while previous message was draining", detail: { chars: action.text.length } }); // not shown
 				finalizeNow(state, effects, action.now);
 			}
 			if (state.phase === "idle") {
@@ -733,7 +743,7 @@ export function reduceAssistantStream(
 					isReplayOfRecentFinal(state, state.buffer, action.now) &&
 					!isReplayOfRecentFinal(state, state.buffer + action.text, action.now)
 				) {
-					effects.push({ kind: "warn", message: "[stream] dropped replayed fragment at message boundary", detail: { chars: state.buffer.length } });
+					effects.push({ kind: "warn", message: "[stream] dropped replayed fragment at message boundary", detail: { chars: state.buffer.length } }); // not shown
 					state.buffer = "";
 					state.orphanHoldStartedAt = null;
 				}
@@ -753,7 +763,7 @@ export function reduceAssistantStream(
 			if (state.phase === "streaming" && !state.buffer && blockText) {
 				if (!state.itemId) {
 					if (!state.openedByMessageStart && isReplayOfRecentFinal(state, blockText, action.now)) {
-						effects.push({ kind: "warn", message: "[stream] dropped replayed text_end of a finalized answer", detail: { chars: blockText.length } });
+						effects.push({ kind: "warn", message: "[stream] dropped replayed text_end of a finalized answer", detail: { chars: blockText.length } }); // not shown
 						state.phase = "idle";
 						state.openedByMessageStart = false;
 						return { state, effects };
@@ -775,6 +785,10 @@ export function reduceAssistantStream(
 
 		case "message_end": {
 			const finalText = afterShown(state, action.finalText, true);
+			if (action.shortened && finalText) {
+				state.displayed = state.displayed.slice(0, finalText.length);
+				state.buffer = "";
+			}
 			if (action.stopReason === "error") {
 				// Mid-stream provider failure: show what arrived, then reserve
 				// the bubble — an auto-retry regenerates the whole answer and
@@ -794,7 +808,7 @@ export function reduceAssistantStream(
 				// The server wrote no part for it: what this message showed, from a text_end with no deltas too, goes.
 				for (const id of state.messageParts) if (id !== action.echoOf) effects.push({ kind: "drop", id, why: "echo" });
 				closeWithoutPart(state);
-				effects.push({ kind: "warn", message: "[stream] dropped duplicate message_end replay", detail: { chars: finalText.length } });
+				effects.push({ kind: "warn", message: "[stream] dropped duplicate message_end replay", detail: { chars: finalText.length } }); // not shown
 				return { state, effects };
 			}
 
@@ -803,7 +817,7 @@ export function reduceAssistantStream(
 				// draining means the message boundary was lost — finalize the
 				// old answer instead of silently swapping its authoritative
 				// text (which would merge two answers into one bubble).
-				effects.push({ kind: "warn", message: "[stream] message_end while previous message was draining", detail: { chars: finalText.length } });
+				effects.push({ kind: "warn", message: "[stream] message_end while previous message was draining", detail: { chars: finalText.length } }); // not shown
 				finalizeNow(state, effects, action.now);
 			}
 
@@ -836,7 +850,7 @@ export function reduceAssistantStream(
 			// A keyed message is an echo only by the server's word (above), never by this test.
 			const echo = !state.messageKeyed && (isExactRecentFinal(state, finalText, action.now) || (!wasOpenedByMessageStart && isReplayOfRecentFinal(state, finalText, action.now)));
 			if (echo) {
-				effects.push({ kind: "warn", message: "[stream] dropped duplicate message_end replay", detail: { chars: finalText.length } });
+				effects.push({ kind: "warn", message: "[stream] dropped duplicate message_end replay", detail: { chars: finalText.length } }); // not shown
 				return { state, effects };
 			}
 			state.phase = "draining";

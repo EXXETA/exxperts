@@ -1,4 +1,5 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
+import JSZip from "jszip";
 import {
   buildResidentRegionLayoutRequest,
   getLayoutKernelInputs,
@@ -19,10 +20,12 @@ import {
   createYrsSession,
   type YrsPositionProjection,
 } from "@betteroffice/docx/yrs";
-import { loadFace, sheetFace, wordFonts } from "./fonts";
+import { loadFace, type RealFace, realFaceKey, realFaces, sheetFace, wordFonts } from "./fonts";
+import { sharpPictures } from "./sharp-pictures";
 import { maxImageSide, type VectorBitmap } from "./vector-pictures";
 import { withWholeMissingGlyphs } from "./word-glyphs";
 import { createBitmapImageResolver } from "./word-images";
+import { withOpenTables } from "./word-tables";
 import { layerFont, type WordPageSize, type WordSpan } from "./word-protocol";
 import { pageText, positionTarget, type TextMeasure } from "./word-text";
 import { PreviewError } from "./previewFailure";
@@ -73,19 +76,9 @@ type Lazy<T> = { value: T | undefined };
  */
 export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | undefined) {
   const session = await createYrsSession();
-  const document = session.openDocx(bytes, true, { mediaTokens: true }).document;
+  const sharp = await sharpPictures(await JSZip.loadAsync(bytes).catch(() => undefined));
+  const document = session.openDocx(await withOpenTables(bytes), true, { mediaTokens: true }).document;
   const settings = document.package.settings;
-
-  const measure = createRustMeasureSource({
-    engine: {
-      registerFont: (font) => session.registerFont(font),
-      registerSubstituteFont: (id, family) => session.registerSubstituteFont(id, family),
-      clearFonts: () => session.clearFonts(),
-    },
-    bundled: wordFonts(),
-  });
-
-  measure.setCompat(settings?.compatibilityFlags);
 
   const request = buildResidentRegionLayoutRequest(document, 0, {
     themeColors: Object.fromEntries(
@@ -105,9 +98,22 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
     ...(scripts ? { scripts: scripts.filter(isBundledWordScript) } : {}),
   }));
 
+  const real = await realFaces(requirements);
+
+  const measure = createRustMeasureSource({
+    engine: {
+      registerFont: (font) => session.registerFont(font),
+      registerSubstituteFont: (id, family) => session.registerSubstituteFont(id, family),
+      clearFonts: () => session.clearFonts(),
+    },
+    bundled: wordFonts(real),
+  });
+
+  measure.setCompat(settings?.compatibilityFlags);
+
   await Promise.all([
     measure.prepareFontRequirements(requirements),
-    fonts && addCanvasFaces(fonts, requirements),
+    fonts && addCanvasFaces(fonts, requirements, real),
   ]);
 
   const measurement = measure.measurementConfigForRequirements(requirements);
@@ -221,7 +227,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       return session.outlineGlyphJson(font, glyph);
     },
   });
-  const images = createBitmapImageResolver((token) => session.mediaSource(token));
+  const images = createBitmapImageResolver((token) => session.mediaSource(token), sharp);
   const surface = new OffscreenCanvas(1, 1);
   const fitting = new OffscreenCanvas(1, 1).getContext("2d");
   const painted = new WeakMap<DisplayPage, DisplayPage>();
@@ -348,10 +354,24 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 async function addCanvasFaces(
   fonts: FontFaceSet,
   requirements: readonly { family: string; bold: boolean; italic: boolean }[],
+  real: ReadonlyMap<string, RealFace>,
 ) {
   const faces = new Map<string, Promise<FontFace>>();
 
   for (const { family, bold, italic } of requirements) {
+    const own = real.get(realFaceKey(family, bold, italic));
+
+    if (own) {
+      faces.set(
+        `${family}\u0000${bold}\u0000${italic}`,
+        new FontFace(family, own.bytes, {
+          weight: own.bold ? "700" : "400",
+          style: own.italic ? "italic" : "normal",
+        }).load(),
+      );
+      continue;
+    }
+
     const face = sheetFace(family, bold, italic);
 
     if (!face || face.script?.startsWith("cjk-")) continue;

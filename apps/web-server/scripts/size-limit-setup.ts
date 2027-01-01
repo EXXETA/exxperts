@@ -16,11 +16,15 @@ import net, { type AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
+import { longAnswer } from "./smoke-long-answer.js";
 import { authedFetch, freePort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
-import { factsReply, LEARN_TASK, promptTextOf } from "./smoke-learn-model.js";
+import { factsReply, GENDER_TASK, LANGUAGE_TASK, LEARN_TASK, OLDER_NOTES_TASK, promptTextOf, SHORTEN_TASK, STILL_TO_DO_TASK, TOLD_TASK, WITH_IT_TASK } from "./smoke-learn-model.js";
+
+/** The small calls a learn makes beside its own: no summary of the chat, which is what else comes without tools. */
+const BESIDE_A_LEARN = [TOLD_TASK, STILL_TO_DO_TASK, OLDER_NOTES_TASK, GENDER_TASK, LANGUAGE_TASK, SHORTEN_TASK, WITH_IT_TASK];
 
 /**
  * Points this smoke's own process at a scratch home before it imports a room module: the home, the rooms and the
@@ -108,6 +112,8 @@ export class SizeLimitGateway {
 	answerLearns = false;
 	/** While set, a refused learn's call fails as a call the learn counts, so it skips the part. */
 	learnsFail = false;
+	/** What the reported usage counts per token the app estimates, as Claude counts more. */
+	countsPerEstimate = 1;
 	/** While set, a learn's call waits for `letLearnsGo`. */
 	holdLearns = false;
 	/** While set, the ops an answered learn proposes beside its notes, from its prompt: a change to a note it is shown, say. */
@@ -125,6 +131,10 @@ export class SizeLimitGateway {
 	refuseChats = 0;
 	/** Refuses the next so many summaries, as a provider that is down does. */
 	refuseSummaries = 0;
+	/** Ends the next so many summaries at the output limit, half written. */
+	cutSummaries = 0;
+	/** While set, every request's connection drops before an answer, as without internet. */
+	down = false;
 	/** Ends the next so many chat answers with a network error after their words, as a provider whose connection dropped does. */
 	breakChats = 0;
 	/** Never answers a chat request over this size, nor refuses it. */
@@ -159,6 +169,8 @@ export class SizeLimitGateway {
 	sayBeforeReading: string | undefined;
 	/** While set, each chat answer starts with this thinking, made from her message's words. */
 	thinkWith: ((asked: string) => string) | undefined;
+	/** While set, the words after a thought wait for it: a page shows a thought that is over only where it was opened. */
+	afterThinking: (() => Promise<void>) | undefined;
 	url = "";
 	private readonly server = http.createServer((req, res) => this.answer(req, res));
 
@@ -206,6 +218,14 @@ export class SizeLimitGateway {
 				else answer();
 				return;
 			}
+			if (tools.length === 0 && BESIDE_A_LEARN.some((task) => raw.includes(task))) {
+				const base = { id: "beside_a_learn", object: "chat.completion.chunk", created: 1, model: body.model };
+				res.writeHead(200, { "content-type": "text/event-stream" });
+				res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "```json\n{\"ops\": []}\n```" }, finish_reason: null }] })}\n\n`);
+				res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } })}\n\n`);
+				res.end("data: [DONE]\n\n");
+				return;
+			}
 			const summary = tools.length === 0;
 			const pictures = messages.flatMap((message) => (Array.isArray(message.content) ? message.content : [])).filter((part: any) => part?.type === "image_url").length;
 			const counted = summary ? this.refuseSummaries > 0 : this.refuseChats > 0;
@@ -217,6 +237,10 @@ export class SizeLimitGateway {
 			const refused = tooLong || counted || (!summary && ((this.limitBytes !== undefined && raw.length > this.limitBytes) || (this.limitPictures !== undefined && pictures >= this.limitPictures)));
 			this.requests.push({ bytes: raw.length, pictures, summary, refused, key: req.headers.authorization, model: String(body.model), ...(tokens === undefined ? {} : { tokens }) });
 			this.sent.push({ messages: messages.map((message) => ({ role: String(message.role), text: textOf(message) })), tools: (body.tools ?? []).map((tool: any) => ({ name: tool?.function?.name, description: tool?.function?.description, parameters: tool?.function?.parameters })) });
+			if (this.down) {
+				req.socket.destroy();
+				return;
+			}
 			if (refused) {
 				const refusal = tooLong ? TOO_LONG_FOR_MODEL : this.refusal;
 				res.writeHead(refusal.status, { "content-type": "application/json" }).end(JSON.stringify(refusal.body));
@@ -224,13 +248,13 @@ export class SizeLimitGateway {
 			}
 			const heldSummary = summary && this.holdSummaries;
 			if (!summary && this.silentBytes !== undefined && raw.length > this.silentBytes) return;
-			const respond = () => {
+			const respond = async () => {
 				// Not the person's: the room-state copy, and the message that carries a tool result's pictures.
 				const appText = (message: any) => textOf(message).startsWith(ROOM_STATE_HEADING) || textOf(message).startsWith("Attached image(s) from tool result:");
 				const asked = messages.map((message) => message.role === "user" && !appText(message)).lastIndexOf(true);
 				const words = textOf(messages[asked]);
 				const range = /\bread ([a-z]+)-(\d+)\.\.(\d+)/.exec(words);
-				const one = /\bread (\S+\.png)/.exec(words);
+				const one = /\bread (\S+\.(?:png|txt))/.exec(words);
 				const names = range
 					? Array.from({ length: Number(range[3]) - Number(range[2]) + 1 }, (_, i) => `${range[1]}-${String(Number(range[2]) + i).padStart(2, "0")}.png`)
 					: one ? [one[1]!] : [];
@@ -238,10 +262,11 @@ export class SizeLimitGateway {
 				const resultsBack = messages.slice(asked + 1).some((message) => message.role === "tool");
 				const base = { id: `cmpl_${this.requests.length}`, object: "chat.completion.chunk", created: 1, model: body.model };
 				const send = (delta: unknown, finish: string | null, extra: object = {}) => res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason: finish }], ...extra })}\n\n`);
-				const filler = (text: string, chars: number) => (tokens === undefined || text.length >= chars ? text : `${text} ${"We went over the budget, the seals, the sign-off and who owns each open thread. ".repeat(Math.ceil(chars / 80)).slice(0, chars - text.length - 1)}`);
+				const filler = (text: string, chars: number) => (tokens === undefined || text.length >= chars ? text : `${text} ${longAnswer(chars - text.length - 1)}`);
 				const repeated = summary && this.summaryRepeats ? [...new Set(raw.toString("utf8").match(this.summaryRepeats) ?? [])].map((code) => ` ${code}`).join("") : "";
 				const reply = filler(summary ? `## Goal\n${/\bread [a-z]+-\d+\.\.\d+/.exec(raw.toString("utf8"))?.[0] ?? "Read the pictures."}${repeated}` : this.answerWith ?? `Answered: ${words.slice(-40)}`, summary ? this.summaryChars : this.answerChars);
-				const usage = { usage: tokens === undefined ? { prompt_tokens: 150, completion_tokens: 30, total_tokens: 180 } : { prompt_tokens: tokens, completion_tokens: Math.ceil(reply.length / 4), total_tokens: tokens + Math.ceil(reply.length / 4) } };
+				const counted = (prompt: number, completion: number) => ({ prompt_tokens: Math.ceil(prompt * this.countsPerEstimate), completion_tokens: Math.ceil(completion * this.countsPerEstimate), total_tokens: Math.ceil(prompt * this.countsPerEstimate) + Math.ceil(completion * this.countsPerEstimate) });
+				const usage = { usage: tokens === undefined ? { prompt_tokens: 150, completion_tokens: 30, total_tokens: 180 } : counted(tokens, Math.ceil(reply.length / 4)) };
 				res.writeHead(200, { "content-type": "text/event-stream" });
 				if (names.length > 0 && !resultsBack && tools.includes("read")) {
 					if (this.sayBeforeReading) send({ content: this.sayBeforeReading }, null);
@@ -256,12 +281,17 @@ export class SizeLimitGateway {
 					send({ tool_calls: [{ index: 0, id: `call_${this.requests.length}`, type: "function", function: { name: "memory_learn_now", arguments: "{}" } }] }, null);
 					send({}, "tool_calls", usage);
 				} else {
-					if (!summary && this.thinkWith) send({ reasoning_content: this.thinkWith(words) }, null);
+					if (!summary && this.thinkWith) {
+						send({ reasoning_content: this.thinkWith(words) }, null);
+						await this.afterThinking?.();
+					}
 					// A summary keeps what was asked for, so the model reads those pictures again.
 					send({ content: reply }, null);
 					const broken = !summary && this.breakChats > 0;
 					if (broken) this.breakChats -= 1;
-					send({}, broken ? "network_error" : "stop", usage);
+					const cut = summary && this.cutSummaries > 0;
+					if (cut) this.cutSummaries -= 1;
+					send({}, broken ? "network_error" : cut ? "length" : "stop", usage);
 				}
 				res.end("data: [DONE]\n\n");
 			};
@@ -501,8 +531,7 @@ export class SizeLimitRooms {
 		const walk = (dir: string) => {
 			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
 				const full = path.join(dir, entry.name);
-				// The commands' box comes and goes while the room is open, and holds no saved conversation.
-				if (entry.isDirectory() && entry.name !== "box") walk(full);
+				if (entry.isDirectory()) walk(full);
 				else if (entry.name.endsWith(".jsonl") && full.includes(roomId)) count += fs.readFileSync(full, "utf8").split('"type":"image"').length - 1;
 			}
 		};

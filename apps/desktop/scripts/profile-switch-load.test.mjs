@@ -1,11 +1,11 @@
-// Unit tests for the window's sign-in after a profile switch
+// Unit tests for the window's load at a start and its sign-in after a profile switch
 // (src/profile-switch-load.ts), with the rejections electron's loadURL gives.
 //
 //   node --test --import tsx apps/desktop/scripts/profile-switch-load.test.mjs   (from the repository root)
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { isTakenOver, loadPastTakeovers, SIGN_IN_LOAD_TRIES } from "../src/profile-switch-load.ts";
+import { isOwnSign, isTakenOver, loadPastTakeovers, SIGN_IN_LOAD_TRIES } from "../src/profile-switch-load.ts";
 
 const loadError = (code, errno) => Object.assign(new Error(`${code} (${errno}) loading 'http://localhost:8787/'`), { code, errno });
 const takenOver = () => loadError("ERR_ABORTED", -3);
@@ -63,7 +63,13 @@ test("a load that never finishes is a failure", async () => {
   assert.equal(win.steps.filter((step) => step === "load").length, SIGN_IN_LOAD_TRIES);
 });
 
-test("only electron's aborted code is a takeover", () => {
-  assert.equal(isTakenOver(takenOver()), true);
+test("only electron's aborted code is a takeover, also without its word", () => {
+  for (const aborted of [takenOver(), loadError("", -3)]) assert.equal(isTakenOver(aborted), true);
   for (const other of [loadError("ERR_FAILED", -2), loadError("ERR_CONNECTION_REFUSED", -102), new Error("The exxperts server did not become ready on port 8787 within 60s."), undefined, null]) assert.equal(isTakenOver(other), false);
+});
+
+test("only the page's own sign to the shell is no failed start", () => {
+  const brokenOffBy = (url, error = takenOver()) => Object.assign(error, { url });
+  assert.equal(isOwnSign(brokenOffBy("exxperts://task-done")), true);
+  for (const other of [takenOver(), brokenOffBy("http://localhost:8787/"), brokenOffBy("exxperts://task-done", loadError("ERR_FAILED", -2)), new Error("exxperts://task-done"), undefined, null]) assert.equal(isOwnSign(other), false);
 });

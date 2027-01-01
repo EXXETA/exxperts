@@ -24,8 +24,9 @@
  */
 
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
+import type { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { gfmNodes } from "./gfm-nodes";
 
 type Extension = ReturnType<typeof gfm>;
 
@@ -59,7 +60,7 @@ type MdastExtension = ReturnType<typeof gfmFromMarkdown>[number];
 /** Blocks of `text` from `base` on, or null when the whole text must stay one block. */
 function splitFrom(text: string, base: number, extensions: Extension[], mdastExtensions: MdastExtension[]): AnswerBlock[] | null {
 	const tail = text.slice(base);
-	const tree = fromMarkdown(tail, { extensions: [gfm({ singleTilde: false }), ...extensions], mdastExtensions: [gfmFromMarkdown(), ...mdastExtensions] }) as unknown as TopNode;
+	const tree = fromMarkdown(tail, { extensions: [gfm({ singleTilde: false }), ...extensions], mdastExtensions: [gfmNodes(), ...mdastExtensions] }) as unknown as TopNode;
 	const nodes = tree.children ?? [];
 	if (nodes.some(holdsDefinition)) return null;
 	const starts: number[] = [];

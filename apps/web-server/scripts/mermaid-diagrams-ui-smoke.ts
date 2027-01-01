@@ -38,6 +38,7 @@ function assert(condition: unknown, message: string): asserts condition {
 // but loses its labels still fails. `maths` diagrams must carry MathML.
 type Diagram = { name: string; source: string; shows: string; maths?: boolean };
 
+const LINKED = "flowchart with links";
 const DRAWN: Diagram[] = [
 	{ name: "flowchart", shows: "Approve", source: "flowchart TD\n  start([Request]) --> check{Within budget?}\n  check -->|yes| approve[Approve]\n  check -->|no| review[Ask finance]\n  subgraph Finance\n    review --> decide[Decide]\n  end\n  decide --> approve" },
 	{ name: "graph", shows: "Gamma", source: "graph LR\n  A[Alpha] --> B(Beta) --> C{{Gamma}}" },
@@ -85,6 +86,8 @@ const DRAWN: Diagram[] = [
   participant P as Physicist
   participant W as World
   P->>W: $$E=mc^2$$` },
+	{ name: LINKED, shows: "Timetable", source: "flowchart LR\n  A[Timetable] --> B[Done]\n  click A \"https://example.org/timetable\"\n  click B \"https://example.org/done\" _self" },
+	{ name: `${LINKED} beside maths`, shows: "Timetable", maths: true, source: "flowchart LR\n  A[\"$$x$$ <a href='https://example.org/label'>here</a>\"] --> B[Timetable]\n  click B \"https://example.org/timetable\"" },
 ];
 const BROKEN: Diagram = { name: "not mermaid", shows: "zorpchart", source: "zorpchart\n  A --> B" };
 const ALL = [...DRAWN, BROKEN];
@@ -131,7 +134,8 @@ function drawnIn(figures: Element[], { scheme, pieIndex, c4Indexes }: { scheme: 
 	const resolved = (token: string) => {
 		const probe = document.createElement("span");
 		probe.style.color = `var(${token})`;
-		document.body.append(probe);
+		// In the chat, where a pie begins with the room's own colour.
+		figures[pieIndex]?.append(probe);
 		const colour = getComputedStyle(probe).color;
 		probe.remove();
 		return colour;
@@ -180,7 +184,8 @@ function readingProblems(figures: Element[], { pieIndex, c4Index, crossingIndex,
 		}
 		return found;
 	};
-	const rgb = (colour: string) => (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+	const drawn = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+	const rgb = (colour: string) => { drawn.fillStyle = colour; drawn.fillRect(0, 0, 1, 1); return [...drawn.getImageData(0, 0, 1, 1).data].slice(0, 3); };
 	const luminance = (colour: string) => {
 		const [r, g, b] = rgb(colour).map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 		return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
@@ -231,6 +236,24 @@ function readingProblems(figures: Element[], { pieIndex, c4Index, crossingIndex,
 	return problems;
 }
 
+/** What a chart is first drawn with: the room's own colour, and the next chart colour after it. */
+const IN_CHART_COLOURS: [kind: string, part: string, paint: "fill" | "stroke", token: string][] = [
+	["xychart-beta", ".bar-plot-0 rect", "fill", "--chart-1"], ["xychart-beta", ".line-plot-1 path", "stroke", "--chart-2"],
+	["radar-beta", ".radarCurve-0", "stroke", "--chart-1"], ["sankey-beta", ".nodes rect", "fill", "--chart-1"],
+	["quadrantChart", ".data-point circle", "fill", "--chart-1"], ["venn-beta", ".venn-circle path", "stroke", "--chart-1"],
+	["gitGraph", ".commit0", "fill", "--chart-1"], ["treemap-beta", ".treemapLeaf", "fill", "--chart-1"],
+];
+function otherColours(figures: Element[], wanted: (readonly [at: number, kind: string, part: string, paint: "fill" | "stroke", token: string])[]): string[] {
+	return wanted.flatMap(([at, kind, part, paint, token]) => {
+		const probe = document.createElement("span"), drawn = figures[at]?.querySelector(`.mermaid-diagram-svg svg ${part}`);
+		probe.style.color = `var(${token})`;
+		figures[at]?.append(probe);
+		const want = getComputedStyle(probe).color, got = drawn ? getComputedStyle(drawn)[paint] : "nothing";
+		probe.remove();
+		return got === want ? [] : [`${kind}: ${part} is ${got}, not ${token}, ${want}`];
+	});
+}
+
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
@@ -274,7 +297,7 @@ try {
 		await page.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await composer.waitFor({ timeout: 15000 });
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		await composer.fill("Draw every kind of diagram.");
 		await page.locator("button.send-btn").click();
 
@@ -317,6 +340,27 @@ try {
 		assert(failures.length === 0, `diagrams that did not draw as they should:\n  ${failures.join("\n  ")}`);
 		console.log(`  ok  ${DRAWN.length} diagrams drawn, ${DRAWN.filter((d) => d.maths).length} of them with maths`);
 		console.log("  ok  a fence that is not mermaid shows as its source");
+		// A link in a drawing opens a tab of its own, on the card and in the expanded window; the app stays where it is.
+		{
+			await ctx.route("https://example.org/**", (route) => route.fulfill({ contentType: "text/html", body: "Timetable" }));
+			const links = await page.locator(".mermaid-diagram-svg svg a").evaluateAll((each) => each.map((link) => `${link.getAttribute("target")} ${link.getAttribute("rel")}`));
+			assert(links.length >= 4 && links.every((link) => link === "_blank noopener noreferrer"), `every drawn link opens apart: ${JSON.stringify(links)}`);
+			const address = page.url();
+			const figure = outcomes.nth(ALL.findIndex((diagram) => diagram.name === LINKED));
+			const opensApart = async (link: ReturnType<typeof page.locator>) => {
+				const [tab] = await Promise.all([ctx.waitForEvent("page", { timeout: 10_000 }), link.click()]);
+				await tab.waitForURL("https://example.org/timetable");
+				assert(await tab.evaluate(() => window.opener === null), "the new tab has no hold on the app's");
+				await tab.close();
+				assert(page.url() === address, `the app stays where it is, now at ${page.url()}`);
+			};
+			await opensApart(figure.locator(".mermaid-diagram-svg svg a").first());
+			await figure.locator('[aria-label="Open expanded diagram"]').click();
+			await opensApart(page.locator(".mermaid-viewer-svg svg a").first());
+			await page.keyboard.press("Escape");
+			await page.locator(".mermaid-viewer-overlay").waitFor({ state: "detached" });
+			console.log("  ok  a link in a drawing opens a tab of its own");
+		}
 		// What a person reads in the pie and the C4 drawing, in light and in
 		// dark (the page follows the browser's scheme and draws again).
 		const pieIndex = ALL.findIndex((diagram) => diagram.name === "pie");
@@ -329,6 +373,7 @@ try {
 			// the wait is for the drawn colours, not for the theme switch.
 			await waitUntil(() => outcomes.evaluateAll(drawnIn, { scheme, pieIndex, c4Indexes: [c4Index, crossingIndex] }), `the pie and C4 drawn in ${scheme}'s colours`, 15_000);
 			const problems = await outcomes.evaluateAll(readingProblems, { pieIndex, c4Index, crossingIndex, wideIndex });
+			problems.push(...await outcomes.evaluateAll(otherColours, IN_CHART_COLOURS.map((each) => [ALL.findIndex(({ name }) => name === each[0]), ...each] as const)));
 			assert(problems.length === 0, `${scheme}: diagram text a person cannot read:\n  ${problems.join("\n  ")}`);
 			console.log(`  ok  ${scheme}: pie labels and C4 box text at 4.5:1 or more; C4 relation labels clear of the boxes, lines, arrowheads and each other`);
 		}

@@ -1,0 +1,32 @@
+/* The plan of a research job on its card (plan-card.tsx): its questions first, as they are what the person reads; where,
+   how long and how much in the panel's own facts under them. */
+.plan-body { display: grid; gap: 12px; min-width: 0; }
+.plan-questions { display: grid; gap: 5px; margin: 0; padding-left: 20px; color: var(--fg); font: var(--type-body); overflow-wrap: anywhere; }
+.plan-questions > li::marker { color: var(--muted); }
+.plan-facts > .ask-fact { align-items: baseline; }
+.plan-then { color: var(--muted); }
+/* The limit is a word of the line until somebody wants to change it, so its field has no ground of its own but on it. */
+.plan-pick { appearance: none; field-sizing: content; max-width: 100%; margin: -3px 2px -3px -7px; padding: 3px 21px 3px 7px; border: 0; border-radius: 6px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23929292' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 3.2 5 6.8l3.5-3.6'/%3E%3C/svg%3E") no-repeat right 7px center / 9px; color: var(--fg); font: inherit; cursor: pointer; }
+.plan-pick:is(:hover, :focus-visible) { background-color: color-mix(in srgb, var(--fg) 7%, transparent); }
+.plan-pick > option { background: var(--panel); color: var(--fg); }
+.plan-fields { display: grid; gap: 6px; }
+.plan-field { display: flex; align-items: center; gap: 4px; }
+.plan-input { flex: 1; box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; outline: none; background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); font: var(--type-body); }
+.plan-input:focus { border-color: color-mix(in srgb, var(--fg) 45%, transparent); }
+.plan-add { justify-self: start; }
+@media (hover: none), (max-width: 760px) {
+	.plan-input { height: 44px; }
+	.plan-pick { min-height: 36px; margin-block: -9px; }
+}
+/* On a phone all of it is in sight with its answers: what Start allows may not hide under a scroll. So the two answers beside
+   Start share a line, and the card may take more of the screen than a question does. */
+@container (max-width: 420px) {
+	.ask-panel .plan-then { display: none; }
+	.plan-questions { gap: 3px; }
+	.ask-panel-in:has(.plan-body) ~ .ask-actions { display: grid; grid-template-columns: 1fr 1fr; }
+	.ask-panel-in:has(.plan-body) ~ .ask-actions > .ask-actions-end { display: contents; }
+	.ask-panel-in:has(.plan-body) ~ .ask-actions .rs-btn-primary { grid-column: 1 / -1; order: -1; }
+}
+@media (max-width: 760px) {
+	.ask-panel:has(.plan-body) { max-height: calc((100dvh - var(--phone-keyboard-lift, 0px)) * 0.68); }
+}

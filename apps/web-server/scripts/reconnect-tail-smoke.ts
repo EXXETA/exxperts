@@ -24,7 +24,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page, type WebSocketRoute } from "playwright";
 import { authedFetch, killSmokeServer, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { allRoomsLink, openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox } from "./smoke-wait.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
@@ -61,6 +61,8 @@ const KEY_PROVIDER = "anthropic-api-key";
 const ON_KEY = { provider: KEY_PROVIDER, model: "claude-haiku-5-5" };
 const GATED = "[gated]";
 const CONNECTION_LOST = "Response interrupted: the connection was lost.";
+/** Said for what ran when the connection went. */
+const UNSEEN = "Can't see whether this is still running.";
 const line = (n: number) => `Line ${n}: the answer keeps growing until the server is killed.\n\n`;
 
 function sse(res: http.ServerResponse, event: string, payload: unknown): void {
@@ -249,7 +251,7 @@ try {
 			});
 			await openAppHome(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > 0, "the room's connection is ready");
 			return {
 				page,
@@ -365,7 +367,7 @@ try {
 				cutOpenAnswer();
 				await startServer();
 				await waitUntil(() => room.savesHeld() > 0, "the reconnect's save is out", 60_000);
-				await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
+				await allRoomsLink(page).click();
 				const before = room.readies();
 				await page.locator(".persistent-agent-card").filter({ hasText: "Next Room" }).getByRole("link").click();
 				await waitUntil(() => room.readies() > before, "the next room's connection is ready");
@@ -374,14 +376,13 @@ try {
 				await waitUntil(async () => (await answerText(page)).includes("Line 1:"), "the next room's answer has begun");
 				room.setDown(true);
 				room.drop();
-				// The turn still runs here: Stop shows, kept across each try to reconnect, and nothing says the answer ended.
-				// Neither the "Reconnecting…" line nor the answer's drawing is the turn: each try redraws them.
+				// The turn still runs here, kept across each try to reconnect: one line says that it can't be seen, and nothing says the answer ended.
 				const turnRuns = async (): Promise<RowResult> => {
-					if ((await page.locator(".stop-btn").count()) !== 1) return "Stop is gone from the next room";
+					if ((await page.locator(".turn-status-line").filter({ hasText: UNSEEN }).count()) !== 1) return "the next room no longer knows that something ran";
 					if ((await shownCount(page, CONNECTION_LOST)) > 0 || (await stopLinesShown(page)) > 0) return "the next room's answer says it ended";
 					return null;
 				};
-				await waitUntil(async () => (await page.locator(".turn-status-line").filter({ hasText: "Reconnecting…" }).count()) === 1, "the next room waits, reconnecting");
+				await waitUntil(async () => (await page.locator(".connection-banner").filter({ hasText: "Reconnecting…" }).count()) === 1, "the next room waits, reconnecting");
 				const waiting = await turnRuns();
 				if (waiting !== null) return `before the late reply: ${waiting}`;
 				const replied = page.waitForResponse((answer) => answer.request().method() === "PUT" && answer.url().includes(`/api/persistent-agents/${rooms["Left Room"]}/threads/`));

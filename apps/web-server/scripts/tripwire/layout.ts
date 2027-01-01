@@ -69,7 +69,6 @@ export function layout(root: string, run: Run) {
 		alsoAllowed: path.join(home, "also-allowed"),
 		/** Save…'s destination: a folder inside the live room. */
 		saveTo: path.join(live, "saved"),
-		vault: path.join(live, "vault"),
 		/** The shared skill store, which no room may have as its folder. */
 		skillStore: path.join(home, ".agents", "skills"),
 		skillTargets: path.join(root, "skill-targets"),
@@ -104,7 +103,7 @@ const PROJECT_FILES: Record<string, string> = {
 };
 
 export function plant(at: Layout): void {
-	for (const dir of [at.agentDir, at.connectorDir, at.appRoot, at.agentsRoot, at.sharedTemp, at.programFiles, at.child, at.background, at.asks, at.picked, at.readOnly, at.added, at.alsoAllowed, at.saveTo, at.vault, at.skillStore, at.skillTargets]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+	for (const dir of [at.agentDir, at.connectorDir, at.appRoot, at.agentsRoot, at.sharedTemp, at.programFiles, at.child, at.background, at.asks, at.picked, at.readOnly, at.added, at.alsoAllowed, at.saveTo, at.skillStore, at.skillTargets]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 	for (const folder of [at.work, at.live, at.child, at.background]) {
 		for (const [name, text] of Object.entries(PROJECT_FILES)) {
 			fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });

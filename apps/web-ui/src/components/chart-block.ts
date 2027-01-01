@@ -15,6 +15,8 @@
  * and small enough to draw. A pie has one series of numbers that are not
  * negative. Anything else is not a chart, and the block shows as its code.
  */
+import { t } from "../words";
+
 
 export const CHART_KINDS = ["bar", "line", "pie"] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
@@ -100,7 +102,7 @@ export function readChart(text: string): ChartRead {
 	if (rows.length === 0) return fail("no rows");
 	if (rows.length > (kind === "pie" ? MAX_PIE_SLICES : MAX_CHART_ROWS)) return fail("too many rows");
 	const labels: string[] = [];
-	const series: ChartSeries[] = header.slice(1).map((name, i) => ({ name: name || `Series ${i + 1}`, values: [] }));
+	const series: ChartSeries[] = header.slice(1).map((name, i) => ({ name: name || t("Series {n}", { n: i + 1 }), values: [] }));
 	let decimals = 0;
 	for (const [n, line] of rows.entries()) {
 		const row = cells(line);

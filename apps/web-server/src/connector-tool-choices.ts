@@ -22,7 +22,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { stateHome } from "../../../pi-package/product-state-paths.js";
+import { settledEnv } from "./everyday-apps/everyday-rights.js";
 import { CONNECTOR_TOOL_CHOICES, type ConnectorToolChoice } from "./room-approval-titles.js";
 import { isSharedServer } from "./server-hooks.js";
 
@@ -73,13 +75,16 @@ export function isConnectorToolChoice(value: unknown): value is ConnectorToolCho
  * entry it connected from.
  */
 export function connectorWhere(definition: Record<string, unknown> | undefined): string {
-	return JSON.stringify([definition?.url ?? null, definition?.command ?? null, definition?.args ?? null, definition?.cwd ?? null, definition?.env ?? null]);
+	return JSON.stringify([definition?.url ?? null, definition?.command ?? null, definition?.args ?? null, definition?.cwd ?? null, settledEnv(definition)]);
 }
 
 /** The connector's pin: a hash of where it is, never the entry itself, which can hold a key. The page names the connector it showed by it. */
 export function connectorPin(definition: Record<string, unknown> | undefined): string {
-	return createHash("sha256").update(connectorWhere(definition)).digest("hex");
+	return pinOf(connectorWhere(definition));
 }
+
+/** A pin's hash. What it is of never goes to disk: a connector's settings can hold a password. */
+export const pinOf = (where: string): string => createHash("sha256").update(where).digest("hex");
 
 /** A value with every object's keys in order, so another app writing the same entry in another order reads the same. */
 function inKeyOrder(value: unknown): unknown {
@@ -182,10 +187,8 @@ function changeConnector(connector: string, change: (tools: ConnectorToolChoices
 	else delete connectors[connector];
 	const file = choicesPath();
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-	const tmp = `${file}.${process.pid}.tmp`;
 	const shaped = Object.fromEntries(Object.entries(connectors).map(([name, tools]) => [name, { tools }]));
-	fs.writeFileSync(tmp, `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, connectors: shaped }, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeFileAtomic(file, `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, connectors: shaped }, null, 2)}\n`);
 	return before;
 }
 

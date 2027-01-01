@@ -5,7 +5,7 @@
 // CloudStorage itself and the rest of ~/Library stay refused. A refused folder
 // says why and what to choose instead, in Room settings and in the folder
 // question's panel, in the words of room-box/card-text.ts. Driven through the
-// routes Room settings uses, with the computer's folder window stood in for.
+// route the page chooses a folder with.
 //
 // It plants folders in the home it runs under, so it refuses to start anywhere
 // but the throwaway home `npm run smokes` makes.
@@ -29,30 +29,20 @@ if (path.dirname(home) !== sharedTemp || !path.basename(home).startsWith("exxper
 }
 Object.assign(process.env, SMOKE_SERVER_AUTH_ENV);
 
-const WINDOW_PROGRAMS = ["osascript", "zenity"];
-// Every program the server starts, by name, but the folder window's.
+// Every program the server starts, by name.
 const started: string[] = [];
-const folderWindow = { pick: "" };
 for (const fn of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"] as const) {
 	const real = (childProcess as any)[fn];
 	(childProcess as any)[fn] = (command: string, ...rest: any[]) => {
 		const program = path.basename(String(command).split(" ")[0]);
-		if (fn === "execFile" && WINDOW_PROGRAMS.includes(program)) {
-			const callback = rest.find((each) => typeof each === "function");
-			// Each window's script: zenity prints the path itself; osascript prints it as JSON.
-			setImmediate(() => callback(null, program === "zenity" ? `${folderWindow.pick}\n` : `${JSON.stringify(folderWindow.pick)}\n`, ""));
-			return { kill() {}, on() {} };
-		}
 		started.push(program);
 		return real(command, ...rest);
 	};
 }
 syncBuiltinESMExports();
-// zenity opens its window on a display; on a Linux runner with none the chooser answers unavailable before the stand-in above is asked.
-process.env.DISPLAY ||= ":0";
 
 const agents = await import("../src/persistent-agents.js");
-const { readAlsoAllowed, saveAlsoAllowedFolders } = await import("../src/room-box/also-allowed.js");
+const { saveAlsoAllowedFolders } = await import("../src/room-box/also-allowed.js");
 const cards = await import("../src/room-box/card-text.js");
 const { realPathOf } = await import("../src/room-box/box-closed.js");
 const { folderGrantable, roomFolderGrantable } = await import("../src/room-box/folder-offer.js");
@@ -95,13 +85,6 @@ const desk = made("Documents", "Desk");
 /** Room settings' Folder, Choose folder: the folder the person picked, saved as the room's own, or why not. */
 const chooseRoomFolder = (folder: string) => call("PUT", `/api/persistent-agents/${room}/workspace-default`, { root: folder, workspaceAccessMode: "localFiles" });
 const roomFolderNow = async () => (await call("GET", `/api/persistent-agents/${room}/workspace-default`)).body;
-/** Room settings' Add a folder…, with the window's pick. */
-const addFolder = (folder: string) => {
-	folderWindow.pick = folder;
-	return call("POST", `/api/persistent-agents/${room}/also-allowed/folders`, {}, { "x-exxperts-local-action": "choose-folder" });
-};
-const allowChanges = (folder: string) => call("POST", `/api/persistent-agents/${room}/also-allowed/access`, { path: folder, access: "write" });
-
 const oneDrive = made("Library", "CloudStorage", "OneDrive-Contoso");
 const plans = made("Library", "CloudStorage", "OneDrive-Contoso", "Plans");
 const googleDrive = made("Library", "CloudStorage", "GoogleDrive-ana@example.com", "My Drive", "Budget");
@@ -123,26 +106,6 @@ await row("Room settings' Folder takes a folder in OneDrive, Google Drive or Dro
 		assert(refused.status === 400 && refused.body?.code === "folder_refused", `${folder}: ${refused.status} ${JSON.stringify(refused.body)}`);
 		assert((await roomFolderNow()).policy?.roots?.[0]?.path === desk, `${folder}: the room lost its folder`);
 	}
-});
-
-await row("Room settings' Add a folder… takes a cloud drive folder with no mark to read, and Allow changes then lets the room change it; CloudStorage itself and Library/Caches are refused and the list stays as it was", async () => {
-	assert((await chooseRoomFolder(desk)).status === 200, "the room's folder");
-	saveAlsoAllowedFolders(room, []);
-	for (const folder of [plans, googleDrive, dropbox]) {
-		const added = await addFolder(folder);
-		assert(added.status === 200 && added.body.state === "added", `${folder}: ${JSON.stringify(added.body)}`);
-		const row = added.body.list.folders.find((entry: { path: string }) => entry.path === folder);
-		assert(row?.access === "read" && row.canAllowChanges === true, `${folder} on the list: ${JSON.stringify(row)}`);
-		const changed = await allowChanges(folder);
-		assert(changed.status === 200 && readAlsoAllowed(room).folders.some((entry) => entry.path === folder && entry.access === "write"), `${folder}, Allow changes: ${changed.status} ${JSON.stringify(changed.body)}`);
-	}
-	const before = JSON.stringify(readAlsoAllowed(room));
-	for (const folder of [storage, caches]) {
-		const refused = await addFolder(folder);
-		assert(refused.status === 200 && refused.body.state === "refused", `${folder}: ${JSON.stringify(refused.body)}`);
-	}
-	assert(JSON.stringify(readAlsoAllowed(room)) === before, "a refused pick changed the list");
-	saveAlsoAllowedFolders(room, []);
 });
 
 await row("judging a cloud drive folder starts no program, xattr none, for the room's folder, the list and the folder question alike", async () => {
@@ -183,16 +146,12 @@ await row("a refused folder says why and what to choose instead, the folder in t
 			// Room settings turns the app's own data down before this rule, in words of its own.
 			const settings = await chooseRoomFolder(folder);
 			assert(settings.status === 400 && (folder === appData || settings.body?.error === line), `Room settings, ${folder}: ${JSON.stringify(settings.body)}`);
-			const listed = await addFolder(folder);
-			assert(listed.body?.state === "refused" && listed.body.line === line, `Add a folder, ${folder}: ${JSON.stringify(listed.body)}`);
 			const panel = judgePick(folder, { roomId: room, room: { folder: desk, canChangeFiles: true } as any, access: "read", lasts: "room", refused: cards.FOLDER_PICK_REFUSED_IN_PANEL });
 			assert("line" in panel && panel.line === line, `the panel, ${folder}: ${JSON.stringify("line" in panel ? panel.line : "given")}`);
 		}
 		// The folder beside the one in the way is taken, in each place.
 		const panel = judgePick(beside, { roomId: room, room: { folder: desk, canChangeFiles: true } as any, access: "read", lasts: "room", refused: cards.FOLDER_PICK_REFUSED_IN_PANEL });
 		assert("folder" in panel, `the panel, ${beside}: ${"line" in panel ? panel.line : "already"}`);
-		const listed = await addFolder(beside);
-		assert(listed.body?.state === "added", `Add a folder, ${beside}: ${JSON.stringify(listed.body)}`);
 		assert((await chooseRoomFolder(beside)).status === 200, `Room settings, ${beside}`);
 	} finally {
 		process.env.PATH = pathBefore;

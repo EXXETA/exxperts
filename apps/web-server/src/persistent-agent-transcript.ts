@@ -1,11 +1,12 @@
-import { ROOM_STATE_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
+import { ATTACHED_WORDS_CUSTOM_TYPE, ROOM_STATE_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
 import { buildConsultHandoffBlockFromItem } from "./consult-handoff.js";
 import { buildSpecialistHandoffBlock } from "./specialist-handoff.js";
 import { readSessionPathEntries } from "./session-path-reader.js";
 import { readLearnedEntries, readTypedEntries } from "./room-learned-mark.js";
 import { withoutItemsKeptOut } from "./old-conversation-marks.js";
 import { skillNotesAsLines } from "./skill-pick.js";
-import { withoutMemoryChanged, withoutMessageFromLine } from "./cut-answer-note.js";
+import { withoutQuotesKeptOut } from "./reply-quotes.js";
+import { withoutAnswerToldAgain, withoutMemoryChanged, withoutMessageFromLine } from "./cut-answer-note.js";
 import { messagesWithSenderLine } from "./edit-last-message.js";
 import { type CheckpointTranscriptItem, type CheckpointTranscriptSourceResult, fingerprintL1bSource } from "./persistent-agent-types.js";
 import type { L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
@@ -13,6 +14,7 @@ import { assertPersistentAgentThreadNotInFlight, createPersistentAgentInstance, 
 import { getPersistentAgentThread } from "./persistent-agent-threads.js";
 import { settleRoom } from "./room-settle.js";
 import { openPersistentAgentPiSessionManager, readPersistentAgentBootPromptSnapshot } from "./persistent-agent-conversation-model.js";
+import { withoutPlaces } from "./file-place.js";
 
 // Tool output is the one kind of transcript text that is bounded here: it is
 // the room's machinery rather than its words, and the prompt caps it far lower
@@ -53,7 +55,7 @@ function checkpointAssistantTextFromContent(raw: unknown): string {
 		if (part?.type === "text") parts.push(String(part.text ?? ""));
 		if (part?.type === "toolCall") parts.push(`[tool call requested: ${String(part.name ?? "tool").trim() || "tool"}]`);
 	}
-	return normalizedCheckpointTranscriptText(parts.join("\n"));
+	return normalizedCheckpointTranscriptText(withoutPlaces(parts.join("\n")));
 }
 
 function normalizeLegacyCheckpointTranscriptItems(rawItems: unknown[]): CheckpointTranscriptItem[] {
@@ -110,8 +112,9 @@ function checkpointTranscriptItemFromAgentMessage(message: any, index: number, w
 	const id = `ctx_${String(index + 1).padStart(4, "0")}`;
 	if (message?.role === "user") {
 		// A skill the person picked is one line here: its text is never remembered as theirs. The line naming who sent it is not theirs either,
-		// nor the line saying what changed in memory, which can hold the words of a note deleted again since.
-		const said = withoutMemoryChanged(checkpointTextFromContent(message.content));
+		// nor the line saying what changed in memory, which can hold the words of a note deleted again since, nor the note quoting an unfinished answer.
+		// What it replies to stays, as a quote, but for what was said with Memory off.
+		const said = withoutQuotesKeptOut(withoutAnswerToldAgain(withoutMemoryChanged(checkpointTextFromContent(message.content))));
 		const text = skillNotesAsLines(withSenderLine ? withoutMessageFromLine(said) : said);
 		return text ? { kind: "user", id, text } : null;
 	}
@@ -136,6 +139,8 @@ function checkpointTranscriptItemFromAgentMessage(message: any, index: number, w
 	if (message?.role === "custom") {
 		// The room's live state the app sends the model, never the person's words.
 		if (message.customType === ROOM_STATE_CUSTOM_TYPE) return null;
+		// An attached file's words, given in place of a read_file step.
+		if (message.customType === ATTACHED_WORDS_CUSTOM_TYPE) return { kind: "toolResult", id, name: "read_file", status: "success", text: boundedCheckpointToolOutput(checkpointContentText(message.content)) };
 		const text = checkpointTextFromContent(message.content);
 		return text ? { kind: "user", id, text } : null;
 	}

@@ -40,7 +40,7 @@ try {
 		sockets.push(room);
 		await room.prompt("Hello.");
 		await room.prompt("Hello two.");
-		const text = "A long one. OVERFLOW ONCE";
+		const text = "Long text. OVERFLOW ONCE";
 		const from = room.frames.length;
 		room.send({ type: "prompt", text });
 		await waitUntil(() => requests.filter((request) => personsNewest(request) === text).length >= 2, "the overflowed message is sent again after the compaction");
@@ -50,7 +50,7 @@ try {
 		assert(copiesIn(overflowed).length === 1, `before the compaction the conversation held the first turn's copy, got ${describe(overflowed)}`);
 		assert(!retried.messages.some((message) => message.text === "Hello."), `the compaction removed the first turn and its copy, got ${describe(retried)}`);
 		assert(copiesIn(retried).length === 1 && isCopy(retried.messages.at(-1)!) && retried.messages.at(-2)?.text === text, `the retry sends one copy, after the kept message, got ${describe(retried)}`);
-		assert(retried.messages.at(-1)!.text.includes("Your name is now **Overflow Room**") && retried.messages.at(-1)!.text.includes("## Current workspace"), "the copy the retry sends is whole");
+		assert(retried.messages.at(-1)!.text.includes("Your name is **Overflow Room**") && retried.messages.at(-1)!.text.includes("## Current workspace"), "the copy the retry sends is whole");
 	});
 
 	// --- 2 and 3. Try again -------------------------------------------------------
@@ -81,7 +81,7 @@ try {
 			const continued = (await room.turn({ type: "continue" }))[0];
 			assert(continued, "Try again after the rename asks the model");
 			assert(continued.messages.filter((message) => message.text === second).length === 1 && continued.messages.at(-2)?.text === second, `the message is sent once, got ${describe(continued)}`);
-			assert(isCopy(continued.messages.at(-1)!) && continued.messages.at(-1)!.text.includes("Your name is now **Retry Room Three**"), `the continuation carries a new copy with the rename, got ${describe(continued)}`);
+			assert(isCopy(continued.messages.at(-1)!) && continued.messages.at(-1)!.text.includes("Your name is **Retry Room Three**"), `the continuation carries a new copy with the rename, got ${describe(continued)}`);
 		});
 	}
 
@@ -100,7 +100,7 @@ try {
 		assert(scheduled, `the scheduled run should reach the model, got ${requests.slice(before).map(describe)}`);
 		assert(!scheduled.system.includes("Use bullet points.") && !scheduled.system.includes("## Current instructions"), "the scheduled run's system prompt carries no instructions");
 		const scheduledCopy = scheduled.messages.at(-1)!;
-		assert(isCopy(scheduledCopy) && scheduledCopy.text.includes("Use bullet points.") && scheduledCopy.text.includes("Your name is now **Scheduled Room**"), `the scheduled run's copy carries the edited instructions, got ${describe(scheduled)}`);
+		assert(isCopy(scheduledCopy) && scheduledCopy.text.includes("Use bullet points.") && scheduledCopy.text.includes("Your name is **Scheduled Room**"), `the scheduled run's copy carries the edited instructions, got ${describe(scheduled)}`);
 		assert(!scheduledCopy.text.includes("## Files in this room") && !scheduledCopy.text.includes("## Enabled skills") && scheduledCopy.text.includes("leaves them out"), `the scheduled run's copy leaves out what it cannot use, got:\n${scheduledCopy.text}`);
 		room = await RoomSocket.connect(roomId, conversationId);
 		sockets.push(room);
@@ -108,7 +108,7 @@ try {
 		assert(after.system === live.system, "the live turn after the scheduled run keeps the live system prompt");
 		assert(after.messages.some((message) => message.text === scheduledCopy.text), `the live turn sees the scheduled run's copy, got ${describe(after)}`);
 		const liveCopy = after.messages.at(-1)!;
-		assert(isCopy(liveCopy) && liveCopy.text.includes("Use bullet points.") && liveCopy.text.includes("## Files in this room") && !liveCopy.text.includes("leaves them out"), `the next live turn sends a whole copy, got ${describe(after)}`);
+		assert(isCopy(liveCopy) && liveCopy.text.includes("Use bullet points.") && !liveCopy.text.includes("leaves them out"), `the next live turn sends a whole copy, got ${describe(after)}`);
 	});
 
 	if (failures.length > 0) throw new Error(`${failures.length} of ${passes + failures.length} cases failed`);

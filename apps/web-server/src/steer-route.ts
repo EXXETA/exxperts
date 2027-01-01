@@ -15,6 +15,8 @@ export interface SteerRequest {
 	now: boolean;
 	/** The page showed Memory off as the person sent it. */
 	memoryOff: boolean;
+	/** The paired phone it came from. The server names it, never the frame. */
+	device?: string;
 }
 
 /** A frame's `shown`: how many characters of the answer the page had shown, or undefined for anything that is no count. */

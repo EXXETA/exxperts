@@ -7,6 +7,7 @@
 //   R2 the reader: chunk edges, long and broken lines, the log's end, failures
 //   R3 the duplicate check: its 32 MiB bound and a log it cannot read
 //   R4 /api/usage and the CSV
+//   R5 a row the disk doesn't take: told as an error, kept, written with the next one
 //
 // A log that refuses reads but takes appends (mode 0200) is what a log past
 // Node's longest string was to the old reader: the case that appended every
@@ -130,9 +131,9 @@ try {
 	}
 	const probe = row(i++, { agent: "probe" });
 	const charAt = Buffer.from(probe).indexOf(Buffer.from("日"));
-	const fillerBase = Buffer.byteLength(JSON.stringify({ ts: 1, agent: "filler", pad: "" })) + 1;
+	const fillerBase = Buffer.byteLength(JSON.stringify({ ts: 1, agent: "filler", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, pad: "" })) + 1;
 	const pad = MiB - 1 - charAt - bytes - fillerBase;
-	lines.push(JSON.stringify({ ts: 1, agent: "filler", pad: "x".repeat(pad) }));
+	lines.push(JSON.stringify({ ts: 1, agent: "filler", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, pad: "x".repeat(pad) }));
 	bytes += fillerBase + pad;
 	assert(bytes + charAt === MiB - 1, `R2 setup: the probe's character starts at ${bytes + charAt}, not one byte before the chunk's edge`);
 	lines.push(probe);
@@ -278,6 +279,44 @@ try {
 	await app.close();
 	clearLog();
 	console.log("R4 ok: /api/usage and its CSV answer an error, never an empty log");
+
+	// --- R5: a row the disk doesn't take --------------------------------------
+	{
+		const { recordUsage } = await import("../src/usage-recording.js");
+		const { app } = await import("../src/server-app.js");
+		const told: string[] = [];
+		app.log.error = ((message: string) => void told.push(message)) as typeof app.log.error;
+		const write = (n: number) => recordUsage(JSON.parse(row(n)));
+		const inputs = () => rowsOnDisk().map((r) => r.input);
+		clearLog();
+		fs.mkdirSync(logFile);
+		write(1);
+		usageLog.appendUsageOnce({ ...JSON.parse(row(2)), kind: "scheduled", runId: "bg_waits" });
+		assert(told.length === 1, `R5: a row that could not be written is an error for the operator, got ${JSON.stringify(told)}`);
+		clearLog();
+		usageLog.appendUsageOnce({ ...JSON.parse(row(2)), kind: "scheduled", runId: "bg_waits" });
+		assert(rowsOnDisk().length === 0, "R5: a run whose row waits is not billed again");
+		write(3);
+		assert(inputs().join() === "1,2,3", `R5: the rows that waited come with the next one, in order and once, got ${inputs()}`);
+
+		// A full disk takes a part of a line.
+		const real = fs.writeSync;
+		(fs as any).writeSync = (fd: number, bytes: Buffer, from = 0) => {
+			if (from > 0) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+			return real(fd, bytes, 0, 20);
+		};
+		const before = fs.readFileSync(logFile, "utf8");
+		try {
+			write(4);
+		} finally {
+			(fs as any).writeSync = real;
+		}
+		assert(fs.readFileSync(logFile, "utf8") === before, "R5: the part a full disk took is taken back");
+		write(5);
+		assert(inputs().join() === "1,2,3,4,5", `R5: whole rows after a full disk, got ${inputs()}`);
+		clearLog();
+		console.log("R5 ok: a row the disk doesn't take is told as an error, waits, and comes whole with the next one");
+	}
 
 	console.log("usage log reads smoke passed");
 } finally {

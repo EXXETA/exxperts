@@ -7,48 +7,28 @@
 
 import type { AwayLimitFailure } from "../../web-server/src/thread-items-by-id";
 import { STOP_CUT_ANSWER_FIRST, STOP_CUT_ANSWER_SENTENCE, type TurnEndedBy } from "../../web-server/src/turn-ended-by";
+import { clockWhen } from "./clock";
 
 /** A model that could not be reached: over the internet, or at an address on this computer, where a local model's app answers. */
 export type Unreached = "connection" | "local-connection";
 
 /**
- * A failed turn's cause: a spent usage limit or credit, still busy once the runtime's own retries gave up, a dropped connection, a refusal, an answer cut off part way, a request larger than the account takes at once, one refused for its bytes, more than the model reads at once, an empty answer, or anything else.
+ * A failed turn's cause: a spent usage limit or credit, still busy once the runtime's own retries gave up, a dropped connection, a refusal, an answer cut off part way, a request larger than the account takes at once, one refused for its bytes, more than the model reads at once, an empty answer, minutes in which nothing came, or anything else.
  * A refused sign-in and a model no longer offered are named only when the status said so: the page reads them from the words otherwise.
+ * The person's own monthly limit, reached between two steps of an answer, is one too: the next call was never made. So are saved sign-ins the computer's key store keeps closed.
  * A gateway's bare "not found" is its own cause: there it almost always means a wrong address or model name.
  */
-export type TurnFailure = "quota" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "still-busy" | Unreached | "refused" | "cut-off" | "too-large" | "request-size" | "overflow" | "empty-answer" | "signed-out" | "not-offered" | "other";
+export type TurnFailure = "quota" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "still-busy" | Unreached | "refused" | "cut-off" | "too-large" | "request-size" | "overflow" | "empty-answer" | "silent" | "signed-out" | "not-offered" | "spending-limit" | "sign-ins-closed" | "other";
 
-/** Why the runtime is asking again: the model is busy, the connection dropped, or its provider had an error. */
-export type RetryFailure = "busy" | "connection" | "provider-error";
+/** Why the runtime is asking again: the model is busy, sent nothing for minutes, the connection dropped, or its provider had an error. */
+export type RetryFailure = "busy" | "silent" | "connection" | "provider-error";
 
 // A model that could not be reached: the chat's line, the Memory model's
 // notice and Review's and Memorize's paused lines say the cause after the
 // model's name, then what is safe, then the way on.
 
-/** Who can lift a spent usage limit or credit: a key's own account, the Claude key's console, a company gateway's owner, a sign-in's plan, or a shared server's admin. */
-export type QuotaWay = { kind: "key" | "gateway"; provider: string } | { kind: "sign-in"; provider: string; resetsAt?: string } | { kind: "claude-key" | "shared" };
-
-/**
- * The clock time a person reads, in their own zone and clock: "5:27 PM" where their locale keeps a 12-hour clock, "17:27" where it
- * keeps a 24-hour one. The memory wait line and a plan's reset both read it here, on the page, from the time the server sends as data.
- */
-export function clockTime(iso: string): string {
-	const at = new Date(iso);
-	if (Number.isNaN(at.getTime())) return "";
-	const twelveHour = /^h1[12]$/.test(new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle ?? "");
-	return at.toLocaleTimeString(undefined, { hour: twelveHour ? "numeric" : "2-digit", minute: "2-digit" });
-}
-
-/** When something happens, by the clock: "at 15:40", "tomorrow at 09:10", or "on 23 Oct at 09:10". */
-export function clockWhen(iso: string, now = new Date()): string {
-	const at = new Date(iso);
-	const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-	const tomorrow = new Date(now);
-	tomorrow.setDate(now.getDate() + 1);
-	if (sameDay(at, now)) return `at ${clockTime(iso)}`;
-	if (sameDay(at, tomorrow)) return `tomorrow at ${clockTime(iso)}`;
-	return `on ${at.toLocaleDateString(undefined, { day: "numeric", month: "short" })} at ${clockTime(iso)}`;
-}
+/** Who can lift a spent usage limit or credit: a key's own account, the Claude key's console, a company gateway's owner, a sign-in's plan, or a shared server's admin. A key whose account is at a limit that ends by itself reads as a plan does (`byKey`): no credit is missing, so waiting is the way on. */
+export type QuotaWay = { kind: "key" | "gateway"; provider: string; /** The provider's words name credit, not a limit. */ noCredit?: true; /** They name a limit, not credit. */ limitOnly?: true } | { kind: "sign-in"; provider: string; resetsAt?: string; byKey?: true } | { kind: "claude-key" | "free-day" | "shared"; noCredit?: true };
 
 /** When a sign-in plan resets, by the clock, so a line made once stays true: "at 15:40", "tomorrow at 09:10"; null once it is past or unknown. */
 function planResetWhen(resetsAt: string | undefined): string | null {
@@ -65,13 +45,16 @@ function planResetPassed(resetsAt: string | undefined): boolean {
 /** A spent usage limit or credit, after the model's name; a sign-in's is its plan's. */
 const QUOTA_CAUSE = "has reached its usage limit or run out of credit";
 export function quotaCause(way: QuotaWay | undefined): string {
-	return way?.kind === "sign-in" ? "has reached your plan's usage limit" : QUOTA_CAUSE;
+	if (way && "noCredit" in way && way.noCredit) return "has no credit left";
+	if (way && "limitOnly" in way && way.limitOnly) return "has reached its usage limit";
+	return way?.kind === "sign-in" ? (way.byKey ? "has reached your account's limit" : "has reached your plan's usage limit") : way?.kind === "free-day" ? "has used up today's free answers" : QUOTA_CAUSE;
 }
 
 /** What a person can do about it where a button offers another model; for a sign-in, when its plan resets, if that is known. */
 export function quotaWayOn(way: QuotaWay | undefined): string {
 	switch (way?.kind) {
 		case "key": return `Check your plan or balance with ${way.provider}.`;
+		case "free-day": return "Try again tomorrow.";
 		case "claude-key": return "Check the balance at console.anthropic.com.";
 		case "gateway": return `Ask whoever runs ${way.provider} about the limit.`;
 		case "shared": return "Tell your admin.";
@@ -92,10 +75,10 @@ export function quotaOffersTryAgain(way: QuotaWay | undefined): boolean {
 /** In chat no button offers another model, so the way on offers it too. */
 function quotaChatWayOn(way: QuotaWay | undefined): string {
 	const when = way?.kind === "sign-in" ? planResetWhen(way.resetsAt) : null;
-	if (when) return `It resets ${when}: try again then, or choose another model in Room settings, Model.`;
-	if (way?.kind === "sign-in" && planResetPassed(way.resetsAt)) return "It has reset: try again, or choose another model in Room settings, Model.";
+	if (when) return `It resets ${when}: try again then, or choose another model.`;
+	if (way?.kind === "sign-in" && planResetPassed(way.resetsAt)) return "It has reset: try again, or choose another model.";
 	const wayOn = quotaWayOn(way);
-	return wayOn ? `${wayOn.slice(0, -1)}, or choose another model in Room settings, Model.` : "Choose another model in Room settings, Model.";
+	return wayOn ? `${wayOn.slice(0, -1)}, or choose another model.` : "Choose another model.";
 }
 
 /** A 403's cause, after the model's name: the provider refused the request, not the key. */
@@ -169,15 +152,18 @@ export type MessageWhere = "lost" | "above" | "back" | "held";
 /** A failure line's words once a shared room gave its message back to its sender as their held message. */
 export const MESSAGE_WENT_BACK = "The message went back to its sender.";
 
-/** The same, where the line is its one sender's alone (the desktop): their message is below, not sent, with Try again. */
-export const MESSAGE_NOT_SENT_BELOW = "Your message wasn't sent: it's below.";
+/** The same, where the line is its one sender's alone (the desktop): it stands under their message, which waits there with Try again. */
+export const MESSAGE_NOT_SENT = "Your message wasn't sent.";
+/** The same as older builds saved it, when the line stood above the message. */
+const OLDER_NOT_SENT = "Your message wasn't sent: it's below.";
+/** A held message's line in today's words. */
+export const heldLineWords = (text: string): string => text.replace(MESSAGE_WENT_BACK, MESSAGE_NOT_SENT).replace(OLDER_NOT_SENT, MESSAGE_NOT_SENT);
 
 /**
- * Whether a line is drawn, as the not-sent messages below stand (their ids, and the ids of the messages whose words they
- * hold): one that says its message is below, not sent, only while that message is there, so a Remove takes it too.
- * Every other line is.
+ * Whether a line is about a message not sent: on the desktop it is drawn under that message (QueuedBubble.failed), and only
+ * while the message is there, so a Remove takes it too. Every other line stands in the chat.
  */
-export const heldLineShown = (item: { kind: string; messageHeld?: true; returnedId?: string }, notSent: ReadonlySet<string>): boolean => item.kind !== "system" || !item.messageHeld || (item.returnedId !== undefined && notSent.has(item.returnedId));
+export const isHeldLine = (item: { kind: string; messageHeld?: true }): boolean => item.kind === "system" && item.messageHeld === true;
 
 const WHERE_SENTENCE: Record<MessageWhere, string> = { lost: "Nothing was lost.", above: "Your message is still above.", back: "", held: MESSAGE_WENT_BACK };
 
@@ -207,7 +193,13 @@ export function lineWithMessage<T extends SavedFailureLine>(line: T, where: Mess
 	return { ...rest, ...failureLine(line.parts ?? { cause: line.text }, where, heldWords) } as T & SavedFailureLine;
 }
 
-const CHOOSE_MODEL = "Choose another model in Room settings, Model.";
+const CHOOSE_MODEL = "Choose another model.";
+
+/** Saved sign-ins the computer's key store keeps closed: the server's own words for its kind of computer (closed-words.ts), the first sentence the cause. */
+export function signInsClosedLine(words: string): FailureLineParts {
+	const [cause, ...wayOn] = words.split(/(?<=\.) /);
+	return { cause: cause!, wayOn: wayOn.join(" ") };
+}
 
 /** `quotaWay`: who can lift a spent limit, as the server worked it out; a line without it falls back to the admin on a shared server, else the Claude key's console. `shared`: the admin is the way on for what the person cannot change there (the connection, a gateway's key or address). `gateway`: the provider as AI setup names it; `gatewayFind`: what its model list said after a bare "not found". */
 export function turnFailureLine(modelName: string, failure: TurnFailure | undefined, provider?: string, quotaWay?: QuotaWay, shared = false, gateway?: string, gatewayFind?: GatewayFind): FailureLineParts {
@@ -215,17 +207,19 @@ export function turnFailureLine(modelName: string, failure: TurnFailure | undefi
 		const way = quotaWay ?? (shared ? { kind: "shared" as const } : provider === "anthropic-api-key" ? { kind: "claude-key" as const } : undefined);
 		return { cause: `${modelName} ${quotaCause(way)}.`, wayOn: quotaChatWayOn(way) };
 	}
+	if (failure === "spending-limit") return { cause: "This answer stopped because your monthly limit is reached.", wayOn: "Raise the limit on the Usage page, then try again." };
 	if (failure === "region-or-plan") return { cause: `${modelName} ${REGION_OR_PLAN_CAUSE}.`, wayOn: CHOOSE_MODEL };
-	if (failure === "gateway-refused") return { cause: `${modelName} ${GATEWAY_REFUSED_CAUSE}.`, wayOn: `${gatewayRefusedWayOn(shared)}, or choose another model in Room settings, Model.` };
+	if (failure === "gateway-refused") return { cause: `${modelName} ${GATEWAY_REFUSED_CAUSE}.`, wayOn: `${gatewayRefusedWayOn(shared)}, or choose another model.` };
 	if (failure === "gateway-not-found") return gatewayNotFoundLine(gateway || provider || "The gateway", modelName, gatewayFind, shared);
 	if (failure === "still-busy") return { cause: `${modelName} is still busy after several tries.`, wayOn: "Try again later." };
-	if (failure === "empty-answer") return { cause: `${modelName} sent back an empty answer.`, wayOn: "Try again; if it repeats, choose another model in Room settings, Model." };
+	if (failure === "empty-answer") return { cause: `${modelName} sent back an empty answer.`, wayOn: "Try again; if it repeats, choose another model." };
+	if (failure === "silent") return { cause: `${modelName} was asked twice and sent nothing for minutes.`, wayOn: "Try again; if it repeats, choose another model." };
 	if (failure === "connection" || failure === "local-connection") return { cause: `${modelName} ${unreachedCause(failure, shared)}.`, wayOn: unreachedWayOn(failure, shared) };
 	if (failure === "refused") return { cause: `${modelName} declined to answer this message.`, wayOn: "You can reword it, or choose another model." };
-	if (failure === "too-large") return { cause: `${modelName} can't take this much at once on your account.`, wayOn: shared ? "Remember, then continue, or choose another model in Room settings, Model." : CHOOSE_MODEL };
+	if (failure === "too-large") return { cause: `${modelName} can't take this much at once on your account.`, wayOn: shared ? "Remember, then continue, or choose another model." : CHOOSE_MODEL };
 	if (failure === "request-size") return { cause: `${modelName} can't take this much at once.`, wayOn: "Ask for fewer pictures or files at a time." };
 	if (failure === "cut-off") return { cause: `${modelName} stopped in the middle of its answer.`, wayOn: "Try again." };
-	return { cause: `${modelName} could not answer this message.`, wayOn: "Try again; if it repeats, choose another model in Room settings, Model." };
+	return { cause: `${modelName} could not answer this message.`, wayOn: "Try again; if it repeats, choose another model." };
 }
 
 /**
@@ -260,18 +254,18 @@ export function isAwayLimitStop(cause: FailureCause | undefined): boolean {
  * `shared`: Review is there; on the desktop it is gone, and a larger model is the way on.
  */
 export function overflowLine(modelName: string, shared = true): FailureLineParts {
-	if (!shared) return { cause: `${modelName} can't read this chat and the room's notes at once.`, wayOn: "Continue on a model that can read more at once in Room settings, Model." };
-	return { cause: `${modelName} can't read this conversation and the room's memory at once.`, wayOn: "Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model." };
+	if (!shared) return { cause: `${modelName} can't read this chat and the room's notes at once.`, wayOn: "Continue on a model that can read more at once." };
+	return { cause: `${modelName} can't read this conversation and the room's memory at once.`, wayOn: "Shrink memory with Review from Maintain, or continue on a model that can read more at once." };
 }
 
 /** The message alone is more than the model reads at once, so shrinking memory cannot help. */
 export function messageOverWindowLine(modelName: string): FailureLineParts {
-	return { cause: `${modelName} can't read this message at once.`, wayOn: "Shorten it, or continue on a model that can read more at once in Room settings, Model." };
+	return { cause: `${modelName} can't read this message at once.`, wayOn: "Shorten it, or continue on a model that can read more at once." };
 }
 
 /** In a room with nothing in memory, a message that fits by itself: the conversation as the model gets it is more than it reads at once. */
 export function conversationOverWindowLine(modelName: string): FailureLineParts {
-	return { cause: `${modelName} can't read this conversation at once.`, wayOn: "Continue on a model that can read more at once in Room settings, Model." };
+	return { cause: `${modelName} can't read this conversation at once.`, wayOn: "Continue on a model that can read more at once." };
 }
 
 /**
@@ -284,7 +278,7 @@ export function couldNotShortenLine(modelName: string, summaryCut: boolean, mess
 	if (desktop?.noModelReadsMore && !summaryCut) return { parts: { cause: `The room couldn't shorten this chat enough for ${modelName}, and no model here reads more at once, so this chat can't go on.` }, failure: "chat-cannot-go-on" };
 	const cause = desktop ? `The room couldn't shorten this chat enough for ${modelName}.` : `The room could not shorten this conversation enough for ${modelName}.`;
 	const better = summaryCut ? "writes longer answers" : "reads more at once";
-	const wayOn = desktop ? `Continue on a model that ${summaryCut ? "writes longer answers" : "can read more at once"} in Room settings, Model.` : `Your memory is unchanged. Remember, then continue, or choose a model that ${better} in Room settings, Model.`;
+	const wayOn = desktop ? `Continue on a model that ${summaryCut ? "writes longer answers" : "can read more at once"}.` : `Your memory is unchanged. Remember, then continue, or choose a model that ${better}.`;
 	return { parts: messageAbove ? { cause, wayOn } : { cause: `${cause} ${wayOn}` }, failure: "could-not-shorten" };
 }
 
@@ -297,8 +291,8 @@ const tokenCount = (value: number) => Math.round(value).toLocaleString("en-US");
  */
 export function windowSetLargerLine(modelName: string, limit: number, window: number, shared = false): FailureLineParts {
 	return shared
-		? { cause: `${modelName} can read only ${tokenCount(limit)} tokens at once, less than the context window set for it (${tokenCount(window)}).`, wayOn: "Tell your admin, or choose another model in Room settings, Model." }
-		: { cause: `${modelName} can read only ${tokenCount(limit)} tokens at once, less than the context window set in AI models (${tokenCount(window)}).`, wayOn: "Correct it in AI models, or choose another model in Room settings, Model." };
+		? { cause: `${modelName} can read only ${tokenCount(limit)} tokens at once, less than the context window set for it (${tokenCount(window)}).`, wayOn: "Tell your admin, or choose another model." }
+		: { cause: `${modelName} can read only ${tokenCount(limit)} tokens at once, less than the context window set in AI models (${tokenCount(window)}).`, wayOn: "Correct it in AI models, or choose another model." };
 }
 
 // How providers name the most a model reads at once, from their documented
@@ -364,8 +358,8 @@ export interface FailureButtons {
 }
 
 // Try again only where trying now can work: never for credit, a plan whose reset is ahead or unknown, a model the account, region or plan lacks, or a request too long. A declined message may pass the next time.
-const TRYING_AGAIN_CAN_WORK: ReadonlySet<FailureCause> = new Set<FailureCause>(["connection", "local-connection", "other", "cut-off", "empty-answer", "still-busy", "refused", "away-no-progress", "away-time-limit"]);
-const ANOTHER_MODEL_NAMED: ReadonlySet<FailureCause> = new Set<FailureCause>(["quota", "region-or-plan", "gateway-refused", "refused", "too-large", "empty-answer", "other", "not-on-account", "not-offered", "overflow", "message-over-window", "conversation-over-window", "window-set-larger", "could-not-shorten"]);
+const TRYING_AGAIN_CAN_WORK: ReadonlySet<FailureCause> = new Set<FailureCause>(["connection", "local-connection", "other", "cut-off", "empty-answer", "silent", "still-busy", "refused", "spending-limit", "sign-ins-closed", "away-no-progress", "away-time-limit"]);
+const ANOTHER_MODEL_NAMED: ReadonlySet<FailureCause> = new Set<FailureCause>(["quota", "region-or-plan", "gateway-refused", "refused", "too-large", "empty-answer", "silent", "other", "not-on-account", "not-offered", "overflow", "message-over-window", "conversation-over-window", "window-set-larger", "could-not-shorten"]);
 
 /**
  * `shared`: on a shared server a gateway's key and address are the admin's, and no button tells the admin. `gatewayFind`: after a
@@ -385,17 +379,17 @@ export function failureButtons(cause: FailureCause | undefined, quotaWay: QuotaW
 
 /**
  * The newest line's words: a button takes the place of the words that say where its way on is, and of a sentence that says only what it does.
- * `othersChoose`: for someone who can only chat, who can choose another model, said in place of sending them to Room settings, Model.
+ * `othersChoose`: for someone who can only chat, who can choose another model, said in place of sending them to choose one.
  */
 export function failureLineWords(text: string, buttons: FailureButtons, othersChoose?: string): string {
 	let words = text;
 	if (othersChoose) {
 		words = words
-			.replace(/(^|\s)(?:Choose another model|Continue on a model that can read more at once) in Room settings, Model\.(?=\s|$)/g, `$1${othersChoose}`)
-			.replace(/[,;] (?:or |if it repeats, )?(?:choose another model|continue on a model that can read more at once)(?: in Room settings, Model)?\./g, `. ${othersChoose}`);
+			.replace(/(^|\s)(?:Choose another model|Continue on a model that can read more at once)\.(?=\s|$)/g, `$1${othersChoose}`)
+			.replace(/[,;] (?:or |if it repeats, )?(?:choose another model|continue on a model that can read more at once)\./g, `. ${othersChoose}`);
 	}
 	if (buttons.tryAgain) words = words.replace(/(^|\s)Try again\.(?=\s|$)/g, "$1");
-	if (buttons.chooseModel) words = words.replace(/(^|\s)Choose another model in Room settings, Model\.(?=\s|$)/g, "$1").replace(/ in Room settings, Model(?=[.,;:])/g, "");
+	if (buttons.chooseModel) words = words.replace(/(^|\s)Choose another model\.(?=\s|$)/g, "$1");
 	if (buttons.replaceKey) words = words.replace(/ in Settings, AI (?:models|setup)(?=[.,;:])/g, "");
 	if (buttons.reviewMemory) words = words.replace(/ with Review from Maintain(?=[.,;:])/g, " with Review");
 	if (buttons.aiSetup) words = words.replace(/ in AI (?:models|setup)(?=[.,;:])/g, "");
@@ -468,6 +462,16 @@ export function answerStopNote(text: string): { answer: string; stopLine: string
 	return { answer: text, stopLine: null };
 }
 
+/** The item under which the person's own Stop of the newest answer shows, or null: the answer ended otherwise, or their message is not one to send again (another person's, a task's). */
+export function stoppedAnswerId(items: ReadonlyArray<{ kind: string; id: string; text?: string; stopMine?: unknown; task?: unknown; sender?: { is: string } }>): string | null {
+	const asked = items.map((item) => item.kind).lastIndexOf("user");
+	const message = items[asked];
+	if (!message || message.task || (message.sender && message.sender.is !== "you")) return null;
+	const stops = items.slice(asked + 1).filter((item) => (item.kind === "system" && item.stopMine) || ((item.kind === "system" || item.kind === "assistant") && answerStopNote(String(item.text ?? "")).stopLine === STOPPED_LINE));
+	// An answer with words of its own shows the line, and a later line of the same stop then doesn't.
+	return (stops.find((item) => item.kind === "assistant") ?? stops[0])?.id ?? null;
+}
+
 /** A stop note as this build says it: an older build's Stop note reads as Stop's. */
 function shownStopLine(note: string): string {
 	return note === STOPPED_FOR_NEXT_LINE ? STOPPED_FOR_NEXT_LINE : STOPPED_LINE;
@@ -499,6 +503,15 @@ export function turnEndedLine(endedBy: TurnEndedBy): string {
 	}
 }
 
+/** The other notes the app leaves in an answer's text, as `_note_` at its end or alone: they are drawn with it, where Stop's has its own line. */
+const NOTES_IN_ANSWER: ReadonlySet<string> = new Set([STOP_CUT_ANSWER_SENTENCE, STOP_CUT_ANSWER_FIRST, "Response interrupted because you left the room.", "Response interrupted: the connection was lost.", "Response interrupted."]);
+
+/** That note, where an answer ends with one. */
+export function noteAtEnd(text: string): string | null {
+	const note = /(?:^|\n)_([^_\n]+)_\s*$/.exec(text)?.[1] ?? text.trim();
+	return NOTES_IN_ANSWER.has(note) ? note : null;
+}
+
 /** The line under an edit the server refused because the conversation moved on; the edit is in the box. */
 export const EDIT_REFUSED_LINE = "The conversation moved on, so this message can't be edited.";
 
@@ -507,7 +520,8 @@ const OLDER_EDIT_REFUSED_LINE = "The conversation moved on, so this message can'
 
 export function retryNoteLine(modelName: string, failure: RetryFailure | undefined): string {
 	if (failure === "busy") return `${modelName} is busy. Trying again…`;
-	if (failure === "connection") return "Connection hiccup. Retrying…";
+	if (failure === "silent") return `${modelName} sent nothing for minutes. Trying again…`;
+	if (failure === "connection") return "The connection dropped. Trying again…";
 	return `${modelName} hit an error at its provider. Trying again…`;
 }
 
@@ -585,11 +599,15 @@ const SAVED_RAW_FAILURE_LINE = /^The model could not respond · (?:([\s\S]*) · 
 const SAVED_OVERFLOW_LINE_DETAIL = /^(The model could not respond: the conversation plus this room's memory (?:are more than it can read at once|exceed its context window)) · ([\s\S]*)(\. Run Review from Maintain to shrink memory, or [^.]+\.)$/;
 
 
+/** Older builds named a place for a room's model, which is chosen under the message box now. */
+const withoutOldPlace = (words: string) => words.replace(/( model(?: that [^.,;]+)?) in Room settings, General(?=[.,;])/g, "$1");
+
 /**
  * A saved failure line as it shows when the conversation opens: a line an older build saved is read into fields here, once, and a
  * plan's reset is worded for now ("at 15:40" is false the next morning).
  */
-export function savedFailureLineShown<T extends SavedFailureLine>(line: T): T & SavedFailureLine {
+export function savedFailureLineShown<T extends SavedFailureLine>(saved: T): T & SavedFailureLine {
+	const line = !saved.text.includes("Room settings, General") ? saved : { ...saved, text: withoutOldPlace(saved.text), ...(saved.parts ? { parts: { ...saved.parts, ...(saved.parts.wayOn === undefined ? {} : { wayOn: withoutOldPlace(saved.parts.wayOn) }) } } : {}) };
 	// A line whose message is back is worded again from its parts: older builds said so in its text.
 	const read = !line.parts ? savedLineRead(line) : line.messageBack ? { ...line, text: failureLineText(line.parts, "back") } : line;
 	if (read.failure !== "quota" || read.quotaWay?.kind !== "sign-in" || read.parts?.wayOn === undefined) return read;

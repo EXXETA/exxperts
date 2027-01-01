@@ -326,6 +326,8 @@ export interface AgentToolResult<T> {
 	 * Early termination only happens when every finalized tool result in the batch sets this to true.
 	 */
 	terminate?: boolean;
+	/** The call read nothing and ran nothing, and the content is the program's own refusal. An error a tool throws can say so by the same name. */
+	refused?: true;
 }
 
 /**

@@ -295,22 +295,33 @@ export function migrateSessionEntries(entries: FileEntry[]): void {
 	migrateToCurrentVersion(entries);
 }
 
-/** Exported for compaction.test.ts */
-export function parseSessionEntries(content: string): FileEntry[] {
-	const entries: FileEntry[] = [];
-	const lines = content.trim().split("\n");
-
-	for (const line of lines) {
-		if (!line.trim()) continue;
+/**
+ * The entry a line of a session file holds, or undefined for an empty line and for a part of
+ * one. A full disk could leave a part there with the next entry whole behind it, before an append took such a part away
+ * again: then it is that entry. Without it the entries after it have no parent, and the chat before them is lost to the AI.
+ */
+function sessionEntryOnLine(line: string): FileEntry | undefined {
+	if (!line.trim()) return undefined;
+	try {
+		return JSON.parse(line) as FileEntry;
+	} catch {
+		// A part, maybe with an entry behind it
+	}
+	const start = '{"type":"';
+	for (let at = line.indexOf(start, 1); at > 0; at = line.indexOf(start, at + 1)) {
 		try {
-			const entry = JSON.parse(line) as FileEntry;
-			entries.push(entry);
+			const entry = JSON.parse(line.slice(at)) as SessionEntry;
+			if (typeof entry.id === "string" && entry.parentId !== undefined) return entry;
 		} catch {
-			// Skip malformed lines
+			// A part inside an entry
 		}
 	}
+	return undefined;
+}
 
-	return entries;
+/** A session file's entries, header first, for everyone who reads one: read in two ways, a file never compares as the one it is. */
+export function parseSessionEntries(content: string): FileEntry[] {
+	return content.trim().split("\n").flatMap((line) => sessionEntryOnLine(line) ?? []);
 }
 
 export function getLatestCompactionEntry(entries: SessionEntry[]): CompactionEntry | null {
@@ -454,20 +465,9 @@ export function loadEntriesFromFile(filePath: string): FileEntry[] {
 	if (!existsSync(filePath)) return [];
 
 	const content = readFileSync(filePath, "utf8");
-	const entries: FileEntry[] = [];
 	// A last record without its newline would glue the next appended entry onto it.
 	const unterminated = content.length > 0 && !content.endsWith("\n");
-	const lines = content.trim().split("\n");
-
-	for (const line of lines) {
-		if (!line.trim()) continue;
-		try {
-			const entry = JSON.parse(line) as FileEntry;
-			entries.push(entry);
-		} catch {
-			// Skip malformed lines
-		}
-	}
+	const entries = parseSessionEntries(content);
 
 	// Validate session header before repairing the file.
 	if (entries.length === 0) return entries;

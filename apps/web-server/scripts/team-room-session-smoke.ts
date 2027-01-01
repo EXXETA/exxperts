@@ -27,7 +27,9 @@ import { STOP_QUESTIONS_SENTENCE } from "../src/server-stop.js";
 import { RECONNECT_QUIETLY_CLOSE_CODE } from "../src/server-hooks.js";
 import { transferId } from "../src/turn-pieces-store.js";
 import { ifItComes, sendFromBox, waitEvery } from "./smoke-wait.js";
+import { allRoomsLink } from "./smoke-open-app.js";
 import { NOT_NOW, onlyAskerAnswers, PAGE_CARD_LINE, SITE_ALLOW_ONCE, WAITING_FOR_OTHERS, waitingForAsker } from "../src/room-box/card-text.js";
+import { openSettingsHere } from "./smoke-open-app.js";
 
 if (os.platform() === "win32") {
 	console.log("SKIPPED: the kill harness's servers are not yet run on a real Windows PC");
@@ -2199,7 +2201,7 @@ async function scheduledRunProblems(run: Run, page: PageSocket, job: { id: strin
 }
 
 // Tools a scheduled run never has: commands, questions for a person at the computer, the shelf, memory and skills.
-const NOT_SCHEDULED_TOOLS = ["bash", "run_outside_box", "ask_for_folder", "ask_for_commands", "read_file", "search_file", "memory_recall", "read_skill"];
+const NOT_SCHEDULED_TOOLS = ["bash", "run_outside_box", "ask_for_folder", "ask_for_commands", "ask_for_computer", "read_file", "search_file", "memory_recall", "read_skill"];
 // The request that asked it: the first whose messages hold it (later ones carry it as history, and may end on the room's state).
 const requestAsking = (text: string) => requestsHeard.find((request) => request.messages.includes(text));
 
@@ -2758,6 +2760,8 @@ async function desktopFrames(run: Run): Promise<Record<string, unknown[]>> {
 		await step("queue", async () => {
 			page.send({ type: "prompt", id: "k_desk_queue", text: "A desktop question hold-answer-desk-queue" });
 			await waitUntil(() => answerIsHeld("hold-answer-desk-queue"), "the model holds the answer");
+			// Its first words are on the page: on a busy computer the message would come before them.
+			await page.waitFor((frame) => page.frames.indexOf(frame) >= from && frame.type === "event" && (frame.event as any)?.type === "message_update", "the answer's first words");
 			page.send({ type: "steer", id: "s_desk", text: "queued on the desktop", shown: 0 });
 			await page.waitFor((frame) => frame.type === "steer_waiting", "the message waits");
 			releaseAnswer("hold-answer-desk-queue");
@@ -2766,6 +2770,7 @@ async function desktopFrames(run: Run): Promise<Record<string, unknown[]>> {
 		await step("stop", async () => {
 			page.send({ type: "prompt", id: "k_desk_stop", text: "A desktop question hold-answer-desk-stop" });
 			await waitUntil(() => answerIsHeld("hold-answer-desk-stop"), "the model holds the answer");
+			await page.waitFor((frame) => page.frames.indexOf(frame) >= from && frame.type === "event" && (frame.event as any)?.type === "message_update", "the answer's first words");
 			page.send({ type: "abort", shown: 0 });
 			await page.waitFor((frame) => page.frames.indexOf(frame) >= from && ended(frame), "the answer ends");
 			releaseAnswer("hold-answer-desk-stop");
@@ -3214,7 +3219,7 @@ async function restartRow(run: Run, restart: () => Promise<void>, browser: Brows
 		await restart();
 		releaseAnswer(hold);
 		for (const [name, page] of [["A", a], ["B", b]] as const) {
-			await check(problems, `${name} shows the stop line once and the answer's words`, () => waitUntil(async () => (await page.getByText(stopLine).count()) === 1 && (await page.getByText(HELD_WORDS).count()) >= 1 && await page.locator('button[title="Send"]').first().isVisible(), `${name} after the restart`, 30_000).catch(async (error) => { throw new Error(`${(error as Error).message}: ${name} shows ${(await page.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ").slice(-400)}`); }));
+			await check(problems, `${name} shows the stop line once and the answer's words`, () => waitUntil(async () => (await page.getByText(stopLine).count()) === 1 && (await page.getByText(HELD_WORDS).count()) >= 1 && await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().isVisible(), `${name} after the restart`, 30_000).catch(async (error) => { throw new Error(`${(error as Error).message}: ${name} shows ${(await page.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ").slice(-400)}`); }));
 		}
 		const lines = (await threadItems(run, await roomConversation(run))).filter((item) => item.kind === "system" && item.text === STOP_CUT_ANSWER_SENTENCE).length;
 		if (lines !== 1) problems.push(`the stored line is there ${lines} times`);
@@ -3347,10 +3352,10 @@ async function roomInBrowser(run: Run, browser: Browser, name: string, toPage?: 
 	await closeWhatsNewIfShown(page);
 	// A room nobody has open lands on Home: its card's Resume (or Enter) opens it, as a person does. Either shows first.
 	const card = page.locator(".persistent-agent-card").filter({ hasText: "Kill Room" });
-	const send = page.locator('button[title="Send"]').first();
+	const send = page.locator(':is(button[title="Send"], .voice-talk-btn)').first();
 	await ifItComes(`${name}: the room or its card shows`, () => Promise.race([send.waitFor({ timeout: 15_000 }), card.first().waitFor({ timeout: 15_000 })]));
 	if (!(await send.isVisible()) && await card.count()) await card.getByRole("link").first().click();
-	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 }).catch(async (error) => {
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 }).catch(async (error) => {
 		throw new Error(`${name} did not open the room; it shows: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 400)}`, { cause: error });
 	});
 	return page;
@@ -3576,10 +3581,10 @@ const pageRows: PageRow[] = [
 			const a = await roomInBrowser(run, browser, "a", toA);
 			try {
 				await transferInBrowser(a, `What should the team know? ${word}`);
-				await a.getByRole("button", { name: "All rooms", exact: true }).first().click();
+				await allRoomsLink(a).click();
 				const fresh = a.locator(".persistent-agent-card").filter({ hasText: "Fresh Room" }).first();
 				await fresh.getByRole("link").first().click({ timeout: 15_000 });
-				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await waitUntil(async () => (await a.evaluate(() => location.hash)).includes(freshRoom), "the fresh room is open", 10_000);
 				const message = "A first message in the fresh room";
 				await sendInBrowser(a, message);
@@ -3619,7 +3624,7 @@ const pageRows: PageRow[] = [
 				toA.connecting = false;
 				toA.cut?.();
 				await check(problems, "A connects again", () => waitUntil(() => toA.connecting === true, "A's new connection", 30_000));
-				await a.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+				await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 				await a.getByText("B's message that takes the transfer").first().waitFor({ timeout: 15_000 });
 				const message = "A's message after it came back";
 				await sendInBrowser(a, message);
@@ -3687,14 +3692,14 @@ const pageRows: PageRow[] = [
 				await roomIdle(run, "B's answer");
 				await check(problems, "B's message took the transfer", () => waitUntil(async () => !(await stored()).includes(word), "the taken transfer", 10_000));
 				const leaving = a.waitForRequest((request) => request.method() === "PUT" && /\/threads\//.test(request.url()), { timeout: 10_000 }).catch(() => undefined);
-				await a.getByRole("button", { name: "All rooms", exact: true }).first().click();
+				await allRoomsLink(a).click();
 				await leaving;
 				await a.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).first().waitFor({ timeout: 15_000 });
 				await check(problems, "A's save on the way out queues nothing", () => waitUntil(async () => !(await stored()).includes(word), "the queue after A left", 5_000));
 				answers.mode = "through";
 				toA.holdIf = undefined;
 				await a.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).first().getByRole("link").first().click();
-				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await a.getByText("B's message that takes the transfer before A leaves").first().waitFor({ timeout: 15_000 });
 				const message = "A's message after it came back from Home";
 				await sendInBrowser(a, message);
@@ -3861,7 +3866,7 @@ const pageRows: PageRow[] = [
 				const saved = await authedFetch(roomUrl(run, "/threads/pi_page_moved"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: "active", origin: "home", items: [] }) });
 				if (!saved.ok) problems.push(`the save was refused: ${saved.status}`);
 				for (const page of [a, b]) {
-					await check(problems, `${page === a ? "A" : "B"} follows the save`, () => waitUntil(async () => !(await transcript(page)).includes("Words before the room moves") && await page.locator('button[title="Send"]').first().isVisible(), "the page shows the new conversation", 15_000));
+					await check(problems, `${page === a ? "A" : "B"} follows the save`, () => waitUntil(async () => !(await transcript(page)).includes("Words before the room moves") && await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().isVisible(), "the page shows the new conversation", 15_000));
 				}
 				if ((await box(b).inputValue()) !== "B's words kept across the move") problems.push(`B's box keeps its words after the save, got ${JSON.stringify(await box(b).inputValue())}`);
 				if (await roomConversation(run) !== "pi_page_moved") problems.push(`the pages opened the room's conversation and made no other, got ${await roomConversation(run)}`);
@@ -3873,7 +3878,7 @@ const pageRows: PageRow[] = [
 				const forgot = await (await askForget(roomUrl(run, "/memento"), "pi_page_moved"))();
 				if (!forgot.ok) problems.push(`Forget was refused: ${forgot.status} ${await forgot.text()}`);
 				const afterForget = await roomConversation(run);
-				await check(problems, "B follows Forget with its box cleared", () => waitUntil(async () => (await box(b).inputValue()) === "" && !(await transcript(b)).includes("Words in the moved conversation") && await b.locator('button[title="Send"]').first().isVisible(), "B shows the new conversation with an empty box", 15_000));
+				await check(problems, "B follows Forget with its box cleared", () => waitUntil(async () => (await box(b).inputValue()) === "" && !(await transcript(b)).includes("Words in the moved conversation") && await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().isVisible(), "B shows the new conversation with an empty box", 15_000));
 				for (const page of [a, b]) {
 					if ((await transcript(page)).includes(ROOM_MOVED_ON_SENTENCE)) problems.push(`${page === a ? "A" : "B"} shows the moved-on line`);
 				}
@@ -3924,7 +3929,7 @@ const pageRows: PageRow[] = [
 				await b.goto(`${run.base}/#/room/${AGENT}`);
 				await closeWhatsNewIfShown(b);
 				const card = b.locator(".persistent-agent-card").filter({ hasText: "Kill Room" });
-				const send = b.locator('button[title="Send"]').first();
+				const send = b.locator(':is(button[title="Send"], .voice-talk-btn)').first();
 				// The room, or Home with its card: whichever shows first says whether Resume is needed.
 				await ifItComes("B shows the room or its card", () => Promise.race([send.waitFor({ timeout: 15_000 }), card.first().waitFor({ timeout: 15_000 })]));
 				if (!(await send.isVisible()) && await card.count()) await card.getByRole("link").first().click();
@@ -4025,12 +4030,17 @@ const pageRows: PageRow[] = [
 				await check(problems, "Lena's page offers the card's answers", () => a.getByRole("button", { name: startsWith(NOT_NOW) }).first().waitFor({ timeout: 15_000 }));
 				await check(problems, "Ben's page shows the card waiting for Lena", () => b.getByText(waitingForAsker("Lena")).first().waitFor({ timeout: 15_000 }));
 				// Ben's head waits, still, as Lena's does while she is asked; only the card names her.
-				await check(problems, "Ben's head says Waiting, with a still dot and no sweep", async () => {
+				await check(problems, "Ben's head says Waiting, with an open, still door and no sweep", async () => {
 					const head = b.locator(".wk-card").filter({ has: b.locator(".ask-waiting") }).first().locator(".wk-head");
 					let said = "";
 					await waitUntil(async () => (said = (await head.locator(".wk-label").innerText()).trim()) === WAITING_FOR_OTHERS, "Ben's head", 10_000).catch(() => { throw new Error(`it says ${JSON.stringify(said)}`); });
-					const dot = await head.locator(".wk-dot").evaluate((element) => getComputedStyle(element).animationName);
-					if (dot !== "none") throw new Error(`its dot moves (${dot})`);
+					// The mark is the room's own door: open while the room waits, dots and a light that never rest while it works.
+					const door = await head.locator(".wk-door").evaluate((element) => ({
+						waits: Boolean(element.querySelector(".room-mark.is-input-needed")),
+						moves: element.getAnimations({ subtree: true }).filter((move) => move.effect?.getComputedTiming().iterations === Infinity).length,
+					}), undefined, { timeout: 10_000 });
+					if (!door.waits) throw new Error("its door does not stand open for a question");
+					if (door.moves) throw new Error("its door moves");
 					if (await head.locator(".wk-sweep").count()) throw new Error("its words sweep");
 				});
 				// The same card Lena is asked, greyed: the page's address and what it means, as on hers.
@@ -4049,8 +4059,8 @@ const pageRows: PageRow[] = [
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Lena's Not now takes a press", 10_000);
 				await notNow.click();
 				await check(problems, "Ben's card closes with Lena's answer", () => waitUntil(async () => (await b.getByText(waitingForAsker("Lena")).count()) === 0 && (await b.getByText(onlyAskerAnswers("Lena")).count()) === 0, "Ben's card closed", 15_000));
-				await check(problems, "Ben's page says Lena said no", () => waitUntil(async () => (await wordsUnfolded(b)).includes("Lena said no"), "Ben's step words", 10_000));
-				await check(problems, "Lena's page says she said no", () => waitUntil(async () => (await wordsUnfolded(a)).includes("you said no"), "Lena's step words", 10_000));
+				await check(problems, "Ben's page says Lena said no", () => waitUntil(async () => (await wordsUnfolded(b)).includes("Lena didn't allow"), "Ben's step words", 10_000));
+				await check(problems, "Lena's page says she said no", () => waitUntil(async () => (await wordsUnfolded(a)).includes("You didn't allow"), "Lena's step words", 10_000));
 				await roomIdle(run, "Lena's answer");
 				// Each page saves what it shows: a message from Ben's page makes sure its save has gone too.
 				await sendInBrowser(b, "Ben's message after the card");
@@ -4066,11 +4076,11 @@ const pageRows: PageRow[] = [
 				let shownAgain = "";
 				await check(problems, "Ben's page opened again says Lena, or nobody, said no", () => waitUntil(async () => {
 					shownAgain = await wordsUnfolded(bAgain);
-					return shownAgain.includes("Lena said no") || shownAgain.includes("Not run · declined");
+					return shownAgain.includes("Lena didn't allow") || shownAgain.includes("Not allowed: ");
 				}, "the step's words", 15_000).catch(async (error) => {
 					throw new Error(`${(error as Error).message}; the conversation holds ${JSON.stringify((await threadItems(run, conversation)).map((item) => `${item.kind}:${item.id}`))}`, { cause: error });
 				}));
-				const saidByYou = shownAgain.split("you said no").length - 1;
+				const saidByYou = shownAgain.split(/you didn't allow/i).length - 1;
 				if (saidByYou !== 0) problems.push(`Ben's page opened again says he said no, ${saidByYou} times`);
 			} finally {
 				releaseAnswer(hold);
@@ -4114,7 +4124,7 @@ const pageRows: PageRow[] = [
 				const cards = items.filter((item) => item.kind === "approval" && item.title === cardTitle).length;
 				if (lines !== 1 || cards !== 1) problems.push(`the conversation holds one line and one card, got ${lines} lines and ${cards} cards`);
 				await b.reload();
-				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				const shownLines = await b.getByText(notice).count();
 				if (shownLines !== 1) problems.push(`after a reload B shows one line, got ${shownLines}`);
 			} finally {
@@ -4133,7 +4143,7 @@ const pageRows: PageRow[] = [
 			const shows = async () => (await b.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 400);
 			const enterAgain = async () => {
 				await b.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).getByRole("link").first().click({ timeout: 10_000 }).catch(async (error) => { throw new Error(`B could not enter from Home; it shows: ${await shows()}`, { cause: error }); });
-				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 }).catch(async (error) => { throw new Error(`B did not open the room; it shows: ${await shows()}`, { cause: error }); });
+				await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 }).catch(async (error) => { throw new Error(`B did not open the room; it shows: ${await shows()}`, { cause: error }); });
 			};
 			const goHome = async () => {
 				await b.locator(".sidebar-home-btn, .topbar-home-btn").first().click();
@@ -4155,7 +4165,7 @@ const pageRows: PageRow[] = [
 					await box(b).fill("B's draft left for another room");
 					await b.evaluate((id) => { location.hash = `#/room/${id}`; }, other);
 					await b.getByText("Other Room").first().waitFor({ timeout: 15_000 });
-					await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+					await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 					const forgotAgain = await (await askForget(roomUrl(run, "/memento"), await roomConversation(run)))();
 					if (!forgotAgain.ok) problems.push(`the second Forget was refused: ${forgotAgain.status} ${await forgotAgain.text()}`);
 					await goHome();
@@ -4212,7 +4222,7 @@ const pageRows: PageRow[] = [
 				await b.context().setOffline(false);
 				await check(problems, "B comes back on an empty screen with an empty box", () => waitUntil(async () => {
 					const shown = (await b.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ");
-					return (await box(b).inputValue()) === "" && !shown.includes("Words B saw before going away") && !shown.includes(sent) && await b.locator('button[title="Send"]').first().isVisible();
+					return (await box(b).inputValue()) === "" && !shown.includes("Words B saw before going away") && !shown.includes(sent) && await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().isVisible();
 				}, "B shows the new conversation", 30_000).catch(async (error) => { throw new Error(`${(error as Error).message}: box ${JSON.stringify(await box(b).inputValue())}, shows ${(await b.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ").slice(-300)}`); }));
 				await new Promise((resolve) => setTimeout(resolve, 2_000));
 				for (const word of [typed, sent]) {
@@ -4260,12 +4270,12 @@ const pageRows: PageRow[] = [
 				const lines = items.filter((item) => item.kind === "system" && String(item.text).includes(MESSAGE_WENT_BACK));
 				if (lines.length !== 1) problems.push(`the line saying where the message went is saved ${lines.length} times`);
 				await b.reload();
-				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				if ((await questionsOn(b)).includes(failed)) problems.push("B after a reload shows the question that went back");
 				await check(problems, "B after a reload says where the message went, once", () => waitUntil(async () => (await b.getByText(MESSAGE_WENT_BACK).count()) === 1, "the line after a reload", 10_000));
 				await box(a).fill("");
 				await a.reload();
-				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await check(problems, "A after a reload still holds its message", () => waitUntil(async () => (await heldOn(a)).includes(failed), "A's held message after a reload", 10_000));
 			} finally {
 				await box(a).fill("").catch(() => undefined);
@@ -4297,7 +4307,7 @@ const pageRows: PageRow[] = [
 				const notices = items.filter((item) => item.kind === "system" && item.text === OUTPUT_LIMIT_TRUNCATED_NOTICE);
 				if (notices.length !== 1) problems.push(`the notice is saved ${notices.length} times: ${JSON.stringify(notices.map((item) => item.id))}`);
 				await b.reload();
-				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await check(problems, "B after a reload shows the notice", () => b.getByText(OUTPUT_LIMIT_TRUNCATED_NOTICE).first().waitFor({ timeout: 15_000 }));
 				const shown = await b.getByText(OUTPUT_LIMIT_TRUNCATED_NOTICE).count();
 				if (shown !== 1) problems.push(`B after its reload shows the notice ${shown} times`);
@@ -4377,12 +4387,12 @@ const pageRows: PageRow[] = [
 				const stored = (await threadItems(run, await roomConversation(run))).filter((item) => item.kind === "user" && item.text === question);
 				if (stored.length) problems.push(`the not-sent question is not in the stored conversation, got ${stored.length}`);
 				await a.reload();
-				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await shownOnce(a, "A after its reload");
 				const linesOnA = (await linesOn(a)) - base.get("A")!;
 				if (linesOnA !== 1) problems.push(`A after its reload shows one failure line for the question, got ${linesOnA}`);
 				await c.reload();
-				await c.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await c.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await c.getByText(before).first().waitFor({ timeout: 15_000 });
 				const onBen = [(await linesOn(c)) - base.get("Ben")!, await notSent(c).count(), await inConversation(c).count()];
 				if (onBen[0] !== 0 || onBen[1] !== 0 || onBen[2] !== 0) problems.push(`Ben after his reload shows no failure line and nothing of the question, got ${onBen[0]} lines, ${onBen[1]} not sent, ${onBen[2]} in the conversation`);
@@ -4465,7 +4475,7 @@ const pageRows: PageRow[] = [
 				if (asked !== 1 || !answered) problems.push(`the stored conversation holds the question once and its answer, got ${asked} and ${answered}`);
 				for (const [name, page] of pages) {
 					await page.reload();
-					await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+					await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 					await check(problems, `${name} after a reload shows the answer`, () => page.getByText("A held answer begins.").last().waitFor({ timeout: 15_000 }));
 					const shown = [(await linesOn(page)) - base.get(name)!, await notSent(page).count()];
 					if (shown[0] !== 0 || shown[1] !== 0) problems.push(`${name} after a reload shows no failure line and nothing not sent for the question, got ${shown[0]} lines and ${shown[1]} not sent`);
@@ -4501,7 +4511,7 @@ const pageRows: PageRow[] = [
 				await b.context().setOffline(false);
 				await check(problems, "B comes back on the room's conversation with its draft", () => waitUntil(async () => {
 					const shown = (await b.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ");
-					return (await box(b).inputValue()) === draft && !shown.includes("Words before the room moved on") && await b.locator('button[title="Send"]').first().isVisible();
+					return (await box(b).inputValue()) === draft && !shown.includes("Words before the room moved on") && await b.locator(':is(button[title="Send"], .voice-talk-btn)').first().isVisible();
 				}, "B shows the room's conversation", 30_000).catch(async (error) => { throw new Error(`${(error as Error).message}: box ${JSON.stringify(await box(b).inputValue())}, shows ${(await b.locator("main").innerText().catch(() => "")).replace(/\s+/g, " ").slice(-300)}`); }));
 				if (await roomConversation(run) !== "pi_page_away_move") problems.push(`the room stays on its conversation, got ${await roomConversation(run)}`);
 			} finally {
@@ -4599,7 +4609,7 @@ const pageRows: PageRow[] = [
 				await sendInBrowser(a, `A question still answering ${hold}`);
 				await waitUntil(() => answerIsHeld(hold), "the model holds the answer", 15_000);
 				await b.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
-				await b.getByRole("button", { name: "Room settings" }).first().click();
+				await openSettingsHere(b);
 				await b.getByRole("button", { name: "Archive or delete" }).click();
 				await b.locator(".settings-dialog").getByRole("button", { name: "Delete", exact: true }).click();
 				await b.getByRole("alertdialog").getByRole("button", { name: "Delete room", exact: true }).click();
@@ -4774,7 +4784,7 @@ const desktopPageRows: PageRow[] = [
 				await roomIdle(run, "the edited answer");
 				toA.holdIf = undefined;
 				await a.reload();
-				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await a.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 				await check(problems, "after the reload the page shows the edited question in place of the old one", () => waitUntil(async () => {
 					const texts = await userTexts();
 					return texts.filter((text) => text === after).length === 1 && !texts.includes(before);
@@ -4834,13 +4844,13 @@ const scheduledPageRows: PageRow[] = [
 				await check(problems, "the page in front has seen the answer", () => waitUntil(() => !fs.existsSync(markFile(run)), "the Response ready mark is cleared", 10_000));
 				const question = a.locator(".bubble-row.user").filter({ hasText: prompt }).last();
 				await question.hover().catch(() => undefined);
-				if (await question.locator('button[title="Edit"]').count()) problems.push("the scheduled question offers Edit");
+				if (await question.locator('.message-edit-user[aria-label="Edit"]').count()) problems.push("the scheduled question offers Edit");
 				// Its neighbour: the page's own typed question, once answered, offers Edit.
 				await sendInBrowser(a, "A typed question after the schedule");
 				await roomIdle(run, "the typed answer");
 				const typed = a.locator(".bubble-row.user").filter({ hasText: "A typed question after the schedule" }).last();
 				await typed.hover().catch(() => undefined);
-				await check(problems, "the typed question offers Edit", () => typed.locator('button[title="Edit"]').first().waitFor({ state: "attached", timeout: 10_000 }));
+				await check(problems, "the typed question offers Edit", () => typed.locator('.message-edit-user[aria-label="Edit"]').first().waitFor({ state: "attached", timeout: 10_000 }));
 			} finally {
 				await a.context().close();
 				await roomIdle(run, "after the row").catch(() => undefined);
@@ -4873,7 +4883,7 @@ const gonePageRow = (how: "archived" | "deleted"): PageRow => ({
 			// The plain result of the person's own step: a status, never an alert.
 			if (await b.getByRole("alert").filter({ hasText: line }).count()) problems.push("the line is shown as an alert");
 			else if (!(await b.getByRole("status").filter({ hasText: line }).count())) problems.push("the line is not shown as a status");
-			if (await b.locator('button[title="Send"]').count()) problems.push("B still shows the room's box");
+			if (await b.locator(':is(button[title="Send"], .voice-talk-btn)').count()) problems.push("B still shows the room's box");
 			if (fs.existsSync(path.join(agentsRootOf(run.home), AGENT)) && how === "deleted") problems.push("nothing of the deleted room is saved back by B");
 		} finally {
 			await b.context().close();

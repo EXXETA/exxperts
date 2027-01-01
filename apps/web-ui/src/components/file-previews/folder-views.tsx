@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { type FileHeaders, FileViewLine, useShownFile } from "./file-view";
-import { CANT_SHOW, TOO_BIG } from "./file-view-words";
+import { CANT_SHOW, RUN_PAGE, RUN_PAGE_ASKED, TOO_BIG } from "./file-view-words";
 import { ScaledFrame, useFileZoom } from "./file-zoom";
+import { readText } from "./text-letters";
 
 // Loaded when a web page first shows, as the Office engine's frame is: its frame file is the page build's own.
 const PageFrame = lazy(() => import("./page-frame").then((module) => ({ default: module.PageFrame })));
@@ -31,8 +32,6 @@ const PICTURE_TYPES: Record<string, string> = {
 
 /** The picture kinds a folder file shows as. */
 export const folderPictureKind = (extension: string): boolean => extension in PICTURE_TYPES;
-
-const readText = (response: Response) => response.text();
 
 export function FolderPicture({ url, fileKey, headers, extension, alt }: { url: string; fileKey: string; headers: FileHeaders; extension: string; alt: string }) {
 	const shown = useShownFile(url, fileKey, async (response) => new Blob([await response.arrayBuffer()], { type: PICTURE_TYPES[extension] ?? "application/octet-stream" }), headers);
@@ -72,11 +71,28 @@ export function FolderText({ url, fileKey, headers, title }: { url: string; file
 	return <ScaledFrame><iframe className="artifact-viewer-frame artifact-viewer-frame-text" sandbox="" srcDoc={`${PAGE_TERMS}${textPage(shown.data)}`} title={title} referrerPolicy="no-referrer" /></ScaledFrame>;
 }
 
-/** A web page in its sealed frame, its scripts running. */
+/**
+ * Whether this browser holds a web page's frame to its list of addresses (connection-allowlist,
+ * PAGE_FRAME_SECURITY_HEADERS): Chromium from 156 on does; Firefox and Safari don't, nor does any browser on an iPhone.
+ * A page can't ask its browser, so this goes by the version.
+ */
+export const keepsList = () => Number(/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 156;
+
+/** The web pages the person ran in this window, so none asks twice. */
+const ran = new Set<string>();
+
+/** A web page in its sealed frame, its scripts running: at once where the browser keeps what is in it from going out, else once the person says so. */
 export function FolderPage({ url, fileKey, headers, title }: { url: string; fileKey: string; headers?: FileHeaders; title: string }) {
 	const shown = useShownFile(url, fileKey, readText, headers);
+	const [runs, setRuns] = useState(() => keepsList() || ran.has(url));
 	if (shown.state === "loading") return <div className="artifact-viewer-body" aria-busy="true" />;
 	if (shown.state === "failed") return <FileViewLine line={shown.line} />;
+	if (!runs) return (
+		<div className="artifact-viewer-ask">
+			<p>{RUN_PAGE_ASKED}</p>
+			<button type="button" className="rs-btn rs-btn-sm" onClick={() => { ran.add(url); setRuns(true); }}>{RUN_PAGE}</button>
+		</div>
+	);
 	return (
 		<div className="artifact-viewer-body artifact-viewer-body-frame">
 			<ScaledFrame page={shown.data}><Suspense fallback={<div className="file-view-loading" aria-busy="true" />}><PageFrame page={shown.data} title={title} /></Suspense></ScaledFrame>

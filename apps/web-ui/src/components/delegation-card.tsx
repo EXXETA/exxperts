@@ -3,6 +3,8 @@ import { MarkdownRenderer } from "./Markdown";
 import { CONSULT_ALREADY_RUNNING } from "../../../web-server/src/consult";
 import { askAgainOf, canFollowUp, canTransferConsult, consultHasDrift, type ConsultExchange, type ConsultState } from "../consult-stream";
 import { ANOTHER_ROOM, ROOM_GONE } from "../mention-popover";
+import { personLocale } from "../person-locale";
+import { language, said } from "../words";
 
 /**
  * The DelegationCard family (Consult MR-4). One base component with slots;
@@ -99,7 +101,7 @@ function formatAsOfDate(iso: string | null): string | null {
 	if (!iso) return null;
 	const ms = Date.parse(iso);
 	if (Number.isNaN(ms)) return null;
-	return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+	return new Date(ms).toLocaleDateString(personLocale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
 /**
@@ -109,11 +111,12 @@ function formatAsOfDate(iso: string | null): string | null {
  * not say it again.
  */
 export function consultSourceLine(owner: string, asOfIso: string | null, now: number = Date.now()): string {
-	const possessive = /s$/i.test(owner) ? `${owner}'` : `${owner}'s`;
+	// Only English puts something behind the name.
+	const possessive = language() !== "en" ? owner : /s$/i.test(owner) ? `${owner}'` : `${owner}'s`;
 	const ms = asOfIso ? Date.parse(asOfIso) : Number.NaN;
 	if (Number.isNaN(ms)) return `From ${possessive} memory`;
 	const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
-	const day = new Date(ms).toLocaleDateString(undefined, sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+	const day = new Date(ms).toLocaleDateString(personLocale(), sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
 	return `From ${possessive} memory · ${day}`;
 }
 
@@ -330,7 +333,7 @@ export function ConsultDock({ state, roomGone = false, onMinimize, onOpen, onSto
 			notices.push(
 				<div className="consult-warning" role="status" key="warnings">
 					{state.warnings.map((w, i) => (
-						<div key={i}>⚠ {w}</div>
+						<div key={i}>⚠ {said(w)}</div>
 					))}
 				</div>,
 			);
@@ -341,8 +344,8 @@ export function ConsultDock({ state, roomGone = false, onMinimize, onOpen, onSto
 		// is still offered (footer below) and the follow-up input re-enables; only
 		// exchange 1 failing (empty stack) keeps the dismiss-only footer.
 		// A room gone meanwhile: the server's words for it name the room's id, so they wait for the list to have the room.
-		if (state.phase === "failed") subline = roomGone ? `${ROOM_GONE}.` : state.failureRead === "listed" ? state.errorMessage ?? "Consult failed." : "Consult failed.";
-		else subline = state.errorMessage ?? "Consult stopped.";
+		if (state.phase === "failed") subline = roomGone ? `${ROOM_GONE}.` : state.failureRead === "listed" && state.errorMessage ? said(state.errorMessage) : "Consult failed.";
+		else subline = state.errorMessage ? said(state.errorMessage) : "Consult stopped.";
 		// A card cut by the time limit says to ask again: its button does, and is the one to press.
 		const askAgain = askAgainOf(state, roomGone) !== null;
 		footerActions = (
@@ -356,7 +359,7 @@ export function ConsultDock({ state, roomGone = false, onMinimize, onOpen, onSto
 					</button>
 				)}
 				{askAgain && (
-					<button className="rs-btn rs-btn-primary rs-btn-sm btn" type="button" onClick={onAskAgain} disabled={state.runningElsewhere !== null} title={state.runningElsewhere !== null ? CONSULT_ALREADY_RUNNING : "Ask the same question again"}>
+					<button className="rs-btn rs-btn-primary rs-btn-sm btn" type="button" onClick={onAskAgain} disabled={state.runningElsewhere !== null} title={state.runningElsewhere !== null ? said(CONSULT_ALREADY_RUNNING) : "Ask the same question again"}>
 						Ask again
 					</button>
 				)}

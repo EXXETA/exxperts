@@ -27,8 +27,7 @@ process.env.EXXPERTS_CODING_AGENT_DIR = path.join(tempHome, ".exxperts", "agent"
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = root;
 
 const agents = await import("../src/persistent-agents.js");
-const { conversationForgotten, eraseConversationWords, eraseForgottenTask, resetForgetSweepForTests } = await import("../src/forget-erase.js");
-const registry = await import("../src/persistent-room-specialist-registry.js");
+const { conversationForgotten, eraseConversationWords, resetForgetSweepForTests } = await import("../src/forget-erase.js");
 
 const MODEL = { provider: "openai-compatible", model: "gpt-5.5", label: "GPT-5.5" };
 const cwd = path.join(tempHome, "cwd");
@@ -72,6 +71,21 @@ function plant(file: string, text: string): void {
 }
 
 try {
+	// --- A killed save's copy goes, never one another process writes just then ------
+	{
+		const { settleCommits } = await import("../src/memory-commit.js");
+		const { spawn } = await import("node:child_process");
+		const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"]);
+		try {
+			const dir = path.join(tempHome, "copies-room"), commit = path.join(dir, "runtime", "commit");
+			for (const pid of [other.pid, process.pid, 999_999]) plant(path.join(commit, `memory.json.tmp-${pid}-1`), "{}");
+			settleCommits("copies-room", dir);
+			assert(fs.readdirSync(commit).join() === `memory.json.tmp-${other.pid}-1`, `of a save's copies only the one being written stays, got ${fs.readdirSync(commit)}`);
+		} finally {
+			other.kill();
+		}
+	}
+
 	// --- A Forget erases every store ----------------------------------------------
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Forget Erase Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	const room = path.join(root, agentId);
@@ -85,6 +99,8 @@ try {
 	plant(path.join(room, "runtime", "workspace-policies", `${threadId}.json`), JSON.stringify({ conversationId: threadId, folders: [] }));
 	plant(path.join(room, "runtime", "held-messages", `${threadId}.json`), JSON.stringify({ schemaVersion: 1, messages: [{ id: "h1", text: `Ask about ${WORD} later.` }] }));
 	plant(path.join(room, "runtime", "held-messages", `${threadId}.json.1.2.tmp`), `{"messages":[{"text":"${WORD}"}]}`);
+	const startFile = path.join(room, "runtime", "chat-calls", `${threadId}.start.json`);
+	plant(startFile, JSON.stringify({ start: "a".repeat(64) }));
 	plant(path.join(room, "runtime", "held-messages", "c_other.json"), JSON.stringify({ schemaVersion: 1, messages: [{ id: "h2", text: "Another conversation's held message." }] }));
 	plant(path.join(room, "runtime", "turn-pieces", `${threadId}.note.json`), JSON.stringify({ schemaVersion: 1, value: { kind: "stop", shown: `The answer began with ${WORD}` } }));
 	plant(path.join(room, "runtime", "turn-pieces", `${threadId}.kept.json.tmp-1-2`), `{"value":{"own":[{"text":"${WORD}"}]}}`);
@@ -101,17 +117,10 @@ try {
 	plant(path.join(room, "files", "report.md"), "A report the task wrote onto the shelf: it stays.");
 	assert(filesHolding(WORD).length >= 13, `the word is planted in every store, got ${JSON.stringify(filesHolding(WORD))}`);
 
-	// A specialist task still running from the conversation, and one from another.
-	const runningTask = (taskId: string, conversationId: string) => registry.registerSpecialistTask(agentId, { taskId, conversationId, templateId: "deck", templateVersion: 1, templateLabel: "Slide deck", title: "A deck", model: MODEL, abortController: new AbortController() });
-	const forgottenTask = runningTask("t_forget1", threadId);
-	const otherTask = runningTask("t_other1", "c_other");
-
 	const result = agents.writePersistentAgentMementoBoundary(agentId, threadId, new Date("2026-10-08T10:00:00.000Z"), { runtimeCwd: cwd });
-	// Forget is the trash icon: the conversation's running task stops and its result is thrown away.
-	assert(forgottenTask.abortController.signal.aborted && forgottenTask.discarded === true && !forgottenTask.stoppedByUser, "Forget stops the conversation's running task and marks its result discarded");
-	assert(!otherTask.abortController.signal.aborted && !otherTask.discarded, "another conversation's task keeps running");
 	assert(conversationForgotten(room, threadId) && !conversationForgotten(room, "c_other"), "a task's handoff can tell its conversation was forgotten, even one that ended before the stop reached it");
 	assert(filesHolding(WORD).length === 0, `after Forget no file holds the conversation's words, got ${JSON.stringify(filesHolding(WORD))}`);
+	assert(!fs.existsSync(startFile), "nor stays what is kept of how its last request began");
 	const tombstone = JSON.parse(fs.readFileSync(path.join(room, "runtime", "threads", `${threadId}.json`), "utf-8"));
 	assert(tombstone.state === "closed" && tombstone.closedReason === "memento" && tombstone.items.length === 0 && !tombstone.pendingHandoffs, `the closed record stays with no words, got ${JSON.stringify(tombstone)}`);
 	const event = JSON.parse(fs.readFileSync(path.join(room, "events", "memento", `${result.mementoId}.json`), "utf-8"));
@@ -124,13 +133,6 @@ try {
 	plant(path.join(room, "runtime", "pi-sessions", `${threadId}.jsonl`), `{"text":"Late words about ${WORD}"}\n`);
 	agents.finishPersistentAgentTurn(agentId, threadId, { terminalReason: "completed" });
 	assert(filesHolding(WORD).length === 0, `the end of a turn on a forgotten conversation erases what it wrote late, got ${JSON.stringify(filesHolding(WORD))}`);
-	// A task that writes after the erase leaves nothing once it ends.
-	plant(path.join(appDir, "artifacts", "tasks", "t_forget1", "deck.md"), `Late slide about ${WORD}`);
-	plant(path.join(room, "runtime", "task-ledger", "t_forget1.json"), JSON.stringify({ taskId: "t_forget1", conversationId: threadId, summary: WORD }));
-	eraseForgottenTask(room, "t_forget1");
-	assert(filesHolding(WORD).length === 0 && !fs.existsSync(path.join(appDir, "artifacts", "tasks", "t_forget1")), `a discarded task's late files and row are erased when it ends, got ${JSON.stringify(filesHolding(WORD))}`);
-	registry.removeSpecialistTask(agentId, "t_forget1");
-	registry.removeSpecialistTask(agentId, "t_other1");
 	let refused = false;
 	try { agents.writePersistentAgentThread(agentId, threadId, { state: "active", items: [{ kind: "user", id: "late", text: WORD }] }); } catch { refused = true; }
 	assert(refused && filesHolding(WORD).length === 0, "a late save from a client cannot bring the conversation back");

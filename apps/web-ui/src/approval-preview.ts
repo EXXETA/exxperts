@@ -67,8 +67,11 @@ export function approvalPreviewFromItem(item: ApprovalItem): ApprovalPreviewData
 	// pre-wrap approval detail so the line structure and the fence survive.
 	if (detail.includes("───")) return null;
 
-	const file = lineValue(detail, "File") || lineValue(detail, "Path");
-	const folder = lineValue(detail, "Folder") || lineValue(detail, "Knowledge base") || lineValue(detail, "Vault");
+	const file = lineValue(detail, "File") || lineValue(detail, "Path"); // not shown
+	const folder = lineValue(detail, "Folder") || lineValue(detail, "Knowledge base") || lineValue(detail, "Vault"); // not shown
+	// A list of notes a room asks to delete is the question itself. Two or more read as Markdown, and the card showed
+	// only its title and Allow.
+	if (!file && !folder && detail.startsWith("- ")) return null;
 	const title = file ? `${folder ? `${folder.replace(/\/$/, "")}/` : ""}${file}` : item.title;
 	const content = extractContent(detail);
 	if (!content.trim()) return null;

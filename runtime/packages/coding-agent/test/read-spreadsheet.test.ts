@@ -167,9 +167,9 @@ describe("read tool spreadsheet preview", () => {
 });
 
 describe("renderSpreadsheetPreview", () => {
-	it("matches the golden preview for a small workbook", () => {
+	it("matches the golden preview for a small workbook", async () => {
 		const buffer = workbookBuffer({ Data: [["Name", "Qty"], ["Ada", 1], ["Grace", 2]] });
-		const preview = renderSpreadsheetPreview(buffer, "golden.xlsx", {});
+		const preview = await renderSpreadsheetPreview(buffer, "golden.xlsx", {});
 		expect(preview.text).toBe(
 			[
 				"# Spreadsheet preview: golden.xlsx",
@@ -199,9 +199,9 @@ describe("renderSpreadsheetPreview", () => {
 		});
 	});
 
-	it("escapes pipes in cell values", () => {
+	it("escapes pipes in cell values", async () => {
 		const buffer = workbookBuffer({ Data: [["a|b", "c"]] });
-		const preview = renderSpreadsheetPreview(buffer, "pipes.xlsx", {});
+		const preview = await renderSpreadsheetPreview(buffer, "pipes.xlsx", {});
 		expect(preview.text).toContain("| a\\|b | c |");
 	});
 });

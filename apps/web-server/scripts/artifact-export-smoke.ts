@@ -164,7 +164,8 @@ try {
 	// {relativePath, savedTo} to the task's ledger row; a task without a row
 	// (pre-ledger) exports fine and stays recordless.
 	{
-		const { createTaskLedgerRecord, listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
+		const { createTaskLedgerRecord } = await import("./old-task-rows.js");
+		const { listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
 		const ledgerTaskDir = path.join(store, "tasks", "tsk-export9");
 		fs.mkdirSync(ledgerTaskDir, { recursive: true });
 		fs.writeFileSync(path.join(ledgerTaskDir, "report.html"), HTML_BODY);

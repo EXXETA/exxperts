@@ -1,0 +1,199 @@
+/* EVERYDAY APPS: those still to add in a room's settings, and the window that connects one. On both pages an app to add is a row of .connector-directory. */
+
+.room-connector-groups + .everyday-apps { margin-top: 24px; }
+.everyday-apps > .room-connector-group-title { margin: 0 0 4px; }
+
+.everyday-select { max-width: 100%; margin-left: -8px; }
+
+/* The link a room writes when it needs an app that isn't connected: the one step to take, so it stands out from the words. */
+.md a[href^="#connect-"]:not([data-in-words]) { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0; padding: 0 16px 0 14px; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); color: var(--exx-text); font-weight: 500; text-decoration: none; transition: background-color var(--move-small) var(--move-ease); }
+.md a[href^="#connect-"]:not([data-in-words])::before { content: ""; width: 18px; height: 18px; background: var(--exx-link); mask: var(--connect-mark) center / contain no-repeat; }
+.md a[href^="#connect-"]:not([data-in-words]):active { background: var(--exx-row-press); }
+@media (hover: hover) { .md a[href^="#connect-"]:not([data-in-words]):hover { background: color-mix(in srgb, var(--exx-text) 5%, var(--exx-surface-card)); } }
+.md a[href="#connect-mail"] { --connect-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='3.5' width='12' height='9' rx='1.5'/%3E%3Cpath d='M2.5 4.5L8 8.7l5.5-4.2'/%3E%3C/svg%3E"); }
+.md a[href="#connect-calendar"] { --connect-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='3.5' width='11' height='10' rx='1.5'/%3E%3Cpath d='M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5'/%3E%3C/svg%3E"); }
+.md a:is([href="#connect-slack"], [href="#connect-google"], [href="#connect-microsoft"], [href="#connect-notion"], [href="#connect-linear"]) { --connect-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M8 3v10M3 8h10'/%3E%3C/svg%3E"); }
+
+/* The question before a mail or an event goes out. Who it goes to stays above what scrolls; what others or the model wrote has a frame. */
+/* The odd half line shows that more people follow. */
+.everyday-who { grid-template-columns: fit-content(104px) minmax(0, 1fr); flex: none; max-height: min(6.5lh, 20dvh); overflow-y: auto; overscroll-behavior: contain; }
+.everyday-who dd bdi { display: block; color: var(--exx-text); font-weight: 700; }
+/* Each fact is a list of its own, and all of them stand in the same two columns. */
+/* Whom it goes to and what it says stand in one column, though only the second scrolls. */
+:is(.everyday-call, .everyday-who.everyday-who) { grid-template-columns: minmax(72px, max-content) minmax(0, 1fr); }
+.everyday-call { display: grid; gap: 8px 14px; }
+.everyday-call > * { grid-column: 1 / -1; min-width: 0; }
+.everyday-call > .ask-facts { grid-template-columns: subgrid; }
+.everyday-call-text { box-sizing: border-box; margin: 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: 400 var(--size-body)/22px var(--exx-font-sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+.everyday-call section > .ask-line { margin-bottom: 4px; }
+.everyday-call-text > span { display: block; }
+.everyday-call-text > em { display: flex; align-items: center; gap: 12px; margin: 8px 0; color: var(--exx-text-muted); font: 400 var(--size-small)/18px var(--exx-font-sans); user-select: none; }
+.everyday-call-text > em::before, .everyday-call-text > em::after { content: ""; flex: 1; border-top: 1px dashed var(--exx-border-card); }
+ul.everyday-call-text { display: grid; gap: 8px; list-style: none; }
+.everyday-call-text li > bdi { display: block; }
+.everyday-call-text li > .everyday-call-from { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+
+/* The window. Its head and foot stay. What is between them is short enough for most screens; where it scrolls, it leaves
+   softly at both ends, never cut by a line. */
+.everyday-veil { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 16px 24px; background: var(--exx-veil); animation: everyday-veil-in var(--move-small) var(--move-ease); }
+.everyday-window { display: flex; flex-direction: column; width: min(520px, 100%); max-height: min(840px, calc(100dvh - 32px)); overflow: hidden; border: 1px solid var(--calm-edge); border-radius: var(--calm-window); background: var(--calm-page); box-shadow: var(--exx-shadow-window); color: var(--exx-text); font: 400 var(--size-body)/22px var(--exx-font-sans); outline: 0; animation: everyday-window-in var(--move-large) var(--move-ease); }
+.everyday-head { display: flex; flex: none; align-items: center; gap: 12px; padding: 18px 14px 4px 24px; }
+.everyday-head h2 { overflow: hidden; margin: 0; font: 500 var(--size-window)/24px var(--exx-font-sans); letter-spacing: normal; text-overflow: ellipsis; white-space: nowrap; }
+.everyday-close { margin-left: auto; }
+.everyday-window .rs-btn:not(.rs-btn-icon) { --btn-radius: 999px; }
+.everyday-form { display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 0; }
+.everyday-body { flex: 1 1 auto; min-height: 0; padding: 14px 24px 24px; overflow: hidden auto; scroll-padding-block: 24px; mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 24px), transparent); }
+.everyday-fields { display: flex; flex-direction: column; gap: 20px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.everyday-lead { margin: 0; color: var(--exx-text-muted); text-wrap: pretty; }
+.everyday-hint { margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; text-wrap: pretty; }
+
+.everyday-steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; counter-reset: step; list-style: none; }
+.everyday-steps li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 28px; counter-increment: step; }
+.everyday-steps li::before { content: counter(step); display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--exx-quiet-fill, color-mix(in srgb, var(--exx-text) 8%, transparent)); color: var(--exx-text-soft); font: 700 var(--size-small)/1 var(--exx-font-sans); }
+
+.everyday-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.everyday-field label, .everyday-may legend, .everyday-inline label { padding: 0; color: var(--exx-text); font: 500 var(--size-body)/20px var(--exx-font-sans); }
+.everyday-window :is(input:not([type="radio"], [type="checkbox"]), select) { box-sizing: border-box; width: 100%; height: 44px; margin: 0; padding: 0 14px; border: 1px solid var(--calm-edge); border-radius: 10px; background-color: var(--calm-raised); box-shadow: none; color: var(--exx-text); font: 400 var(--size-body)/20px var(--exx-font-sans); }
+.everyday-window :is(input:not([type="radio"], [type="checkbox"]), select):focus-visible { border-color: var(--exx-focus); outline: 1px solid var(--exx-focus); }
+.everyday-window [aria-invalid="true"] { border-color: var(--exx-danger); }
+.everyday-window ::placeholder { color: var(--exx-text-muted); opacity: .75; }
+.everyday-window select { appearance: none; padding-right: 36px; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%); background-position: right 18px center, right 13px center; background-repeat: no-repeat; background-size: 5px 5px; }
+.everyday-server { display: grid; grid-template-columns: minmax(0, 1fr) 80px 128px; gap: 12px; }
+
+.everyday-may { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 0; border: 0; }
+.everyday-may legend { margin-bottom: 8px; }
+/* One card, the two choices as its rows; what the chosen one means stands under it. */
+.everyday-may label { display: flex; align-items: flex-start; gap: 12px; padding: 10px 14px; background: var(--calm-raised); cursor: pointer; }
+.everyday-may label:first-of-type { border-radius: var(--calm-card) var(--calm-card) 0 0; }
+.everyday-may label:last-of-type { border-radius: 0 0 var(--calm-card) var(--calm-card); }
+.everyday-may input { appearance: none; box-sizing: border-box; flex: none; width: 16px; height: 16px; margin: 2px 0 0; border: 1.5px solid var(--exx-icon-quiet); border-radius: 50%; }
+.everyday-may input:checked { border: 5px solid var(--exx-on-edge); }
+.everyday-may label:has(input:focus-visible) { outline: 2px solid var(--exx-focus); outline-offset: 1px; }
+.everyday-parts input, .everyday-parts input:checked { appearance: auto; accent-color: var(--exx-on-edge); border: 0; }
+.everyday-may label > span { display: flex; flex-direction: column; min-width: 0; }
+.everyday-may strong { font: 400 var(--size-body)/20px var(--exx-font-sans); }
+.everyday-may label span span { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.everyday-inline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.everyday-window .everyday-inline select { flex: none; width: 148px; }
+
+.everyday-ways { display: flex; flex-direction: column; margin-top: 16px; padding: 4px 0; overflow: hidden; border-radius: var(--calm-card); background: var(--calm-raised); }
+.everyday-ways > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; margin: 0; padding: 6px 14px; border: 0; border-radius: 0; background: none; color: var(--exx-text); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--move-small) var(--move-ease); }
+@media (hover: hover) { .everyday-ways > button:hover { background: var(--exx-row-hover); } }
+.everyday-ways > button:active { background: var(--exx-row-press); }
+.everyday-ways > button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; border-radius: 10px; }
+.everyday-ways > button > span:nth-child(2) { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.everyday-ways strong { font: 400 var(--size-body)/20px var(--exx-font-sans); }
+.everyday-ways > button > span:nth-child(2) > span { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.everyday-turn-on { flex: none; color: var(--exx-link); font: 500 var(--size-body)/20px var(--exx-font-sans); }
+
+.everyday-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 24px 20px; }
+.everyday-error { flex: 1 1 100%; margin: 0; color: var(--exx-danger); font-size: var(--size-body); line-height: 20px; text-wrap: pretty; }
+.everyday-waiting { display: inline-flex; align-items: center; gap: 8px; color: var(--exx-text-muted); font-size: var(--size-body); line-height: 20px; }
+.everyday-waiting svg { animation: everyday-turn 900ms linear infinite; }
+.everyday-seconds { font-variant-numeric: tabular-nums; }
+.everyday-buttons { display: flex; flex: 1; justify-content: flex-end; gap: 8px; min-width: 0; }
+
+.everyday-done { padding-top: 0; text-align: center; }
+.everyday-tick { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: color-mix(in srgb, var(--exx-success) 18%, transparent); color: var(--exx-success); }
+.everyday-done h3 { margin: 16px 0 4px; font: 700 var(--size-title)/28px var(--exx-font-sans); letter-spacing: normal; }
+.everyday-facts { display: flex; flex-direction: column; margin: 20px 0 0; text-align: left; }
+.everyday-facts > div { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 16px; padding: 12px 0;}
+.everyday-facts dt { color: var(--exx-text-muted); font-size: var(--size-body); line-height: 22px; }
+.everyday-facts dd { margin: 0; font-size: var(--size-body); line-height: 22px; text-wrap: pretty; }
+.everyday-room { display: inline-flex; align-items: center; gap: 8px; color: var(--exx-text); font-weight: 500; vertical-align: bottom; }
+
+@keyframes everyday-veil-in { from { opacity: 0; } }
+@keyframes everyday-window-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes everyday-turn { to { transform: rotate(1turn); } }
+
+@media (max-width: 760px) {
+	.everyday-veil { place-items: end stretch; padding: 0; }
+	.everyday-window { width: 100%; max-height: calc(100dvh - 24px); border-width: 1px 0 0; border-radius: var(--calm-window) var(--calm-window) 0 0; }
+	.everyday-head { padding: 16px 8px 8px 16px; }
+	.everyday-body { padding: 14px 16px 24px; }
+	.everyday-foot { padding: 0 16px calc(16px + env(safe-area-inset-bottom)); }
+	.everyday-buttons { flex-direction: column-reverse; }
+	.everyday-buttons .rs-btn { width: 100%; }
+	.everyday-steps li:has(.rs-btn) { grid-template-columns: 24px minmax(0, 1fr); }
+	.everyday-steps li .rs-btn { grid-column: 2; justify-self: start; }
+	.everyday-server { grid-template-columns: 88px minmax(0, 1fr); }
+	.everyday-server > :first-child { grid-column: 1 / -1; }
+	.everyday-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.everyday-veil, .everyday-window, .everyday-waiting svg { animation: none; }
+}
+
+/* Who gets what a room reads: in the foot, so it is in sight of the button whatever the form's length. */
+.everyday-who-reads { flex: 1 1 100%; }
+.everyday-who-reads strong { color: var(--exx-text); font-weight: 500; }
+.everyday-asks-server { margin: 0; color: var(--exx-text); font: 500 var(--size-body)/20px var(--exx-font-sans); }
+.everyday-asks-server:focus { outline: none; }
+.everyday-fields > .everyday-asked { margin: -8px 0 0; }
+.everyday-fields > .everyday-asked > bdi { display: block; }
+.everyday-fields > .rs-btn { align-self: start; }
+.everyday-address { color: var(--exx-text); font-weight: 500; overflow-wrap: anywhere; }
+
+/* A link whose app is on by now: a quiet mark, no longer the step to take. */
+.md a[href^="#connect-"]:not([data-in-words])[data-on] { color: var(--exx-text-muted); font-weight: 400; }
+.md a[href^="#connect-"]:not([data-in-words])[data-on]::before { background: var(--exx-success); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E"); }
+
+.everyday-asked { margin: 12px 0 0; padding: 12px 16px; border: 1px solid var(--exx-border-card); border-radius: 8px; background: var(--exx-surface-page); text-align: start; overflow-wrap: anywhere; }
+.everyday-rooms { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.everyday-facts > div:has(.choose-rooms) { align-items: center; }
+/* The body fades at its end, and what fades is cut there: not while its menu stands over the window. */
+.everyday-body:has(.sched-menu) { mask: none; }
+
+
+/* Part of the row of the choice it is about, so no line between them, with the way to fix it. */
+.everyday-may-error { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 0 12px; }
+.everyday-may-error p { margin: 0; color: var(--exx-danger); font-size: var(--size-body); line-height: 20px; text-wrap: pretty; }
+.everyday-may-error .rs-btn { flex: none; }
+@media (max-width: 760px) { .everyday-may-error { flex-direction: column; align-items: flex-start; gap: 8px; } }
+
+/* A step of the person's mail or calendar, opened: the letter as the question showed it. */
+.wk-out.everyday-step { display: grid; gap: 8px; max-height: none; font-family: inherit; }
+.everyday-step .everyday-call-text, .everyday-step .raw-result { max-height: 320px; overflow: auto; }
+.everyday-step .raw-result { font-family: inherit; }
+.everyday-step-when { margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+
+/* A mail on its card (mail-edit.tsx): changed where it stands, and what the same people got meanwhile. */
+.everyday-call .everyday-call-label { max-width: none; }
+.everyday-call-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.everyday-call-label > .rs-btn { flex: none; margin-block: -6px; margin-inline-end: calc(-1 * var(--exx-btn-inset-sm)); }
+.mail-edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; /* The browser draws a time's picker icon. */ color-scheme: dark; }
+:root[data-theme="light"] .mail-edit { color-scheme: light; }
+.mail-edit > :not(.mail-edit-time) { grid-column: 1 / -1; }
+@media (max-width: 640px) { .mail-edit > .mail-edit-time { grid-column: 1 / -1; } }
+.mail-edit label { display: grid; gap: 4px; }
+.mail-edit label > span { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.mail-edit :is(input, textarea) { box-sizing: border-box; width: 100%; margin: 0; padding: 8px 12px; border: 1px solid var(--exx-border-field); border-radius: 8px; background: var(--exx-surface-page); color: var(--exx-text); font: 400 var(--size-body)/22px var(--exx-font-sans); }
+.mail-edit textarea { display: block; min-height: calc(5lh + 18px); max-height: min(16lh, 40dvh); field-sizing: content; padding: 12px 16px; resize: vertical; }
+.mail-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.mail-edit-problem { margin: 0; color: var(--exx-danger); font-size: var(--size-small); line-height: 18px; }
+/* Writing takes more room than reading, and files must not push the letter they go with out of view. */
+.ask-panel:has(.everyday-call, .mail-edit) { max-height: calc((100dvh - var(--phone-keyboard-lift, 0px)) * 0.75); }
+.ask-panel-in:has(.mail-edit) { margin-inline: -6px; padding-inline: 6px; }
+.mail-since { flex: none; display: grid; gap: 4px; max-height: min(8lh, 22dvh); overflow-y: auto; overscroll-behavior: contain; padding: 10px 14px; border: 1px solid var(--exx-border-card); border-inline-start: 3px solid var(--exx-warning); border-radius: 8px; color: var(--exx-text); font: 400 var(--size-body)/20px var(--exx-font-sans); overflow-wrap: anywhere; }
+.everyday-call .ask-facts.is-odd { padding: 10px 14px; border: 1px solid var(--exx-border-card); border-inline-start: 3px solid var(--exx-warning); border-radius: 12px; }
+.is-odd .ask-fact dt { color: var(--exx-text); font-weight: 500; }
+.mail-since p { margin: 0; font-weight: 500; }
+.mail-since ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.mail-since time { margin-inline-end: 8px; color: var(--exx-text-muted); font-size: var(--size-small); }
+.everyday-files { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.everyday-file { position: relative; display: inline-flex; max-width: 100%; }
+.everyday-file.can-go .made-file { padding-inline-end: 42px; }
+.everyday-file > .rs-btn { position: absolute; inset-block: 0; inset-inline-end: 5px; margin-block: auto; }
+.ask-panel .everyday-files .made-file { min-height: 38px; padding-block: 6px; }
+/* What rooms did with an account, on its connector's page: each line opens to the letter or event. */
+.everyday-did ul { margin: 0; padding: 0; list-style: none; }
+.everyday-did > .rs-btn { margin-top: 12px; }
+.everyday-did-head { display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; padding: 12px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.everyday-did-head:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; border-radius: 6px; }
+.everyday-did-head :is(.settings-row-label, .settings-row-sub) { overflow-wrap: anywhere; }
+.everyday-did-head > svg { flex: none; margin-inline-start: auto; color: var(--exx-text-muted); transition: transform var(--move-small) var(--move-ease); }
+.everyday-did-head[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.everyday-did-body { display: grid; justify-items: stretch; gap: 8px; padding: 4px 0 16px; }
+.everyday-did-body > .rs-btn { justify-self: start; }
+
+/* What rooms do when a mail comes, on Scheduled in the look of the pages they watch. What it waits for shows whole. */

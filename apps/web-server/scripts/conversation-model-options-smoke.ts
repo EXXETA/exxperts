@@ -25,6 +25,9 @@ import { startSmokeServer } from "./smoke-server-start.js";
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
 import { waitEvery } from "./smoke-wait.js";
 
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
+
 const waitUntil = waitEvery(100);
 
 function assert(condition: unknown, message: string): asserts condition {

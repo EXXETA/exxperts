@@ -1,6 +1,7 @@
 // Core session management
 
 // Config paths
+export { defaultThinkingLevelOf } from "./core/defaults.js";
 export { getAgentDir, getModelsPath, VERSION } from "./config.js";
 export {
 	buildOpenAiCompatibleSetupPlan,
@@ -27,6 +28,8 @@ export {
 	type AuthCredential,
 	type AuthStatus,
 	AuthStorage,
+	type ClaudeCodeCredential,
+	type CopilotProgramCredential,
 	type AuthStorageBackend,
 	AuthStorageNotSavedError,
 	FileAuthStorageBackend,
@@ -157,8 +160,10 @@ export {
 } from "./core/extensions/index.js";
 // Footer data provider (git branch + extension statuses - data not otherwise available to extensions)
 export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.js";
-export { convertToLlm, ROOM_STATE_CUSTOM_TYPE } from "./core/messages.js";
+export { ATTACHED_WORDS_CUSTOM_TYPE, convertToLlm, ROOM_STATE_CUSTOM_TYPE } from "./core/messages.js";
 export { ModelRegistry, stripJsonComments } from "./core/model-registry.js";
+// What a service last said it offers, for the embedder that asks it.
+export { type KeptServiceModels, keepServiceModels, serviceModelsOf } from "./core/service-models-file.js";
 export { defaultModelPerProvider } from "./core/model-resolver.js";
 export { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./core/provider-display-names.js";
 export { BUILT_IN_MODEL_PROVIDERS, isApiKeyLoginProvider } from "./core/provider-login.js";

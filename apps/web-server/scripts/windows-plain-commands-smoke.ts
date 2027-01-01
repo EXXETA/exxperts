@@ -3,7 +3,7 @@
 // any computer but Windows, in one process, through the room's own command
 // tools: which shell in each case, how PowerShell is started and ended, that
 // what a conversation got at its bind stays, each text the model reads, the
-// outside tool, the wrapper, and doctor's line. The room's own connection is
+// outside tool, the wrapper, and the install check's line. The room's own connection is
 // bound here on a server in this process, with a stand-in for the model; a
 // server acting as Windows from its start is shell-missing-windows-smoke.ts's.
 //
@@ -180,7 +180,7 @@ const POWERSHELL_DESCRIPTION = "Run a Windows PowerShell 5.1 command in the room
 const GIT_LINE = "On Windows, shell commands need Git for Windows. Install it from gitforwindows.org; the room can run commands as soon as it is installed. If it still says this, restart exxperts.";
 const TOO_LONG = "This command is longer than Windows lets one command be. Split it into shorter commands.";
 const BLOCKED = "exxperts can't run commands here: this computer doesn't let it start Windows PowerShell.";
-const WRAPPER = "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Continue'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding } catch { }; try { $PSDefaultParameterValues['*:Encoding'] = 'utf8' } catch { }; $exxpertsCommand = $env:EXXPERTS_COMMAND; Remove-Item -LiteralPath Env:EXXPERTS_COMMAND -ErrorAction SilentlyContinue; $global:LASTEXITCODE = 0; $exxpertsOk = $false; Invoke-Expression ($exxpertsCommand + [char]10 + '$exxpertsOk = $?') | Out-Default; if ($exxpertsOk) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
+const WRAPPER = "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Continue'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding } catch { }; try { $PSDefaultParameterValues['*:Encoding'] = 'utf8' } catch { }; try { if ($PWD.ProviderPath -ne [Environment]::CurrentDirectory) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) -ErrorAction Stop } } catch { }; $exxpertsCommand = $env:EXXPERTS_COMMAND; Remove-Item -LiteralPath Env:EXXPERTS_COMMAND -ErrorAction SilentlyContinue; $global:LASTEXITCODE = 0; $exxpertsOk = $false; Invoke-Expression ($exxpertsCommand + [char]10 + '$exxpertsOk = $?') | Out-Default; if ($exxpertsOk) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
 
 /** A room's command tool bound now: the shell its text names and the shell its command runs in, which must agree. */
 async function boundNow(label: string): Promise<{ shell: "bash" | "powershell"; ran: { ok: boolean; text: string } }> {
@@ -256,7 +256,7 @@ await row("rule: with no PowerShell on the disk, or no Windows folder named, bas
 		away();
 		const neither = await boundNow(label);
 		assert(neither.shell === "bash" && !neither.ran.ok && neither.ran.text.startsWith("No bash shell found."), `${label}: ${show(neither)}`);
-		assert(!persistentRoomShellFound(), `${label}: the Folder page has no Git line`);
+		assert(!persistentRoomShellFound(), `${label}: the window What the room may do has no Git line`);
 		onPath("bash.exe", program(LAUNCHERS[0]));
 		await expectShell(`${label}, the launcher`, "bash");
 		assert(persistentRoomShellFound(), `${label}, the launcher: a Git line it never had`);
@@ -265,7 +265,7 @@ await row("rule: with no PowerShell on the disk, or no Windows folder named, bas
 	}
 });
 
-await row("rule: the Folder page counts PowerShell as a shell, looked up afresh", () => {
+await row("rule: the window What the room may do counts PowerShell as a shell, looked up afresh", () => {
 	assert(persistentRoomShellFound(), "PowerShell there, and the Git line shows");
 	uninstallPowerShell();
 	assert(!persistentRoomShellFound(), "PowerShell gone, and no Git line");
@@ -481,7 +481,7 @@ await row("outside: with Git, or beside the Mac's box, the texts are as before",
 	uninstallGit();
 	setShellLookupPlatformForTests(undefined);
 	const mac = boxedTools(undefined, true).outside;
-	assert(mac.description === `${OUTSIDE_START} They see the full command and your reason on a card and must say yes each time. Use this only when the bash tool has failed for that reason, never just to get at a place the room's protection keeps closed on purpose, such as the person's keys or a local address, unless the person asks.` && mac.parameters.properties.command.description === "The one bash command to run outside this room", show([mac.description, mac.parameters]));
+	assert(mac.description === `Only after bash has failed: ${OUTSIDE_START[0]!.toLowerCase()}${OUTSIDE_START.slice(1)} They see the full command and your reason on a card and must say yes each time. Never use it just to get at a place the room's protection keeps closed on purpose, such as the person's keys or a local address, unless the person asks. Your own tools, such as read_file or browser, are called directly and are no commands.` && mac.parameters.properties.command.description === "The one bash command to run outside this room", show([mac.description, mac.parameters]));
 });
 
 await row("outside: bound with Git, Git then taken away: the Git line before any card, though PowerShell is there; with neither shell from the start, the same line", async () => {
@@ -504,6 +504,7 @@ await row("wrapper: the box's is unchanged, and the plain one is its literal, wi
 		"$ErrorActionPreference = 'Continue'",
 		"try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding } catch { }",
 		"try { $PSDefaultParameterValues['*:Encoding'] = 'utf8' } catch { }",
+		"try { if ($PWD.ProviderPath -ne [Environment]::CurrentDirectory) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) -ErrorAction Stop } } catch { }",
 		"try { if ($env:EXXPERTS_TEMP) { $env:TEMP = $env:EXXPERTS_TEMP; $env:TMP = $env:EXXPERTS_TEMP } } catch { }",
 		"try { if ($env:HTTPS_PROXY) { [Net.WebRequest]::DefaultWebProxy = New-Object Net.WebProxy($env:HTTPS_PROXY) } } catch { }",
 		"$exxpertsCommand = $env:EXXPERTS_COMMAND",
@@ -517,16 +518,16 @@ await row("wrapper: the box's is unchanged, and the plain one is its literal, wi
 		"",
 	].join("\n");
 	assert(commandLine.COMMAND_WRAPPER === box, String(commandLine.COMMAND_WRAPPER));
-	assert(commandLine.PLAIN_COMMAND_WRAPPER === WRAPPER && !/["\\\r\n]/.test(WRAPPER) && WRAPPER.length === 611, `${WRAPPER.length}: ${String(commandLine.PLAIN_COMMAND_WRAPPER)}`);
+	assert(commandLine.PLAIN_COMMAND_WRAPPER === WRAPPER && !/["\\\r\n]/.test(WRAPPER) && WRAPPER.length === 771, `${WRAPPER.length}: ${String(commandLine.PLAIN_COMMAND_WRAPPER)}`);
 });
 
-// ---- 7. doctor ------------------------------------------------------------------------------------------
+// ---- 7. the install check ------------------------------------------------------------------------------------------
 
-/** doctor's line on bash and its hint, acting as Windows with these folders alone on PATH. */
-function doctorOnBash(folders: string[]): string {
-	const home = folderAt("doctor-home");
+/** The install check's line on bash and its hint, acting as Windows with these folders alone on PATH. */
+function checkOnBash(folders: string[]): string {
+	const home = folderAt("check-install-home");
 	const acting = `Object.defineProperty(process, "platform", { value: "win32" }); globalThis.fetch = () => Promise.reject(new Error("no network here"));`;
-	const ran = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(acting)}`, path.join(repoRoot, "scripts", "doctor.mjs"), "--profile", "archive"], {
+	const ran = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(acting)}`, path.join(repoRoot, "scripts", "check-install.mjs"), "--profile", "archive"], {
 		cwd: repoRoot,
 		env: { HOME: home, USERPROFILE: home, PATH: folders.join(path.delimiter), ProgramFiles: programFiles, LOCALAPPDATA: programFiles },
 		encoding: "utf8",
@@ -534,25 +535,25 @@ function doctorOnBash(folders: string[]): string {
 	});
 	const lines = `${ran.stdout ?? ""}${ran.stderr ?? ""}`.split("\n");
 	const at = lines.findIndex((line) => /bash (not )?found/.test(line));
-	assert(at >= 0, `doctor says nothing of bash (${ran.status}):\n${lines.join("\n").slice(-3000)}`);
+	assert(at >= 0, `the install check says nothing of bash (${ran.status}):\n${lines.join("\n").slice(-3000)}`);
 	return `${lines[at]}\n${lines[at + 1] ?? ""}`;
 }
 
-await row("doctor: the launcher alone, in each of its folders, is no bash; another bash on PATH is, the launcher's folder before it or not", () => {
+await row("the install check: the launcher alone, in each of its folders, is no bash; another bash on PATH is, the launcher's folder before it or not", () => {
 	const holding = (windowsFolder: string) => {
 		const folder = path.join(work, windowsFolder);
 		fs.mkdirSync(folder, { recursive: true });
 		fs.writeFileSync(path.join(folder, "bash.exe"), "");
 		return folder;
 	};
-	const launchers = ["doctor/Windows/System32", "doctor/Windows/Sysnative", "doctor/Windows/SysWOW64", "doctor/Microsoft/WindowsApps"].map(holding);
+	const launchers = ["check-install/Windows/System32", "check-install/Windows/Sysnative", "check-install/Windows/SysWOW64", "check-install/Microsoft/WindowsApps"].map(holding);
 	for (const folders of [...launchers.map((folder) => [folder]), launchers, []]) {
-		const line = doctorOnBash(folders);
+		const line = checkOnBash(folders);
 		assert(line.includes("bash not found (needed only for source installs; room commands run in Windows PowerShell)") && line.includes("install Git for Windows (https://gitforwindows.org; no admin rights needed, per-user install works)") && !/WSL/.test(line), line);
 	}
-	const git = holding("doctor/Git/bin");
+	const git = holding("check-install/Git/bin");
 	for (const folders of [[git], [launchers[0], git]]) {
-		const line = doctorOnBash(folders);
+		const line = checkOnBash(folders);
 		assert(line.includes("bash found (rooms shell tool)") && line.includes(path.join(git, "bash.exe")), line);
 	}
 });
@@ -748,7 +749,7 @@ await row("bind: commands turned on by the chat's card, with Git installed since
 	assert(next.texts.bash === BASH_DESCRIPTION && next.powerShellStarts === 0 && next.gave[0]?.trim() === "command-ran" && next.gave[1]?.includes(BASH_SKILL), show(next));
 });
 
-await row("bind: commands switched on in Room settings while the conversation is open: the next message looks once, and text, shell and skill are PowerShell", async () => {
+await row("bind: commands switched on in the room's Workspace while the conversation is open: the next message looks once, and text, shell and skill are PowerShell", async () => {
 	setRoomBoxForTests({ platform: "win32", windows: "off" });
 	const id = await madeRoom("Switched on later", { bashEnabled: true }, true);
 	const conversation = await opened(id);

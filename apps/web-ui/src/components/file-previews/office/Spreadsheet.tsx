@@ -1,7 +1,8 @@
 import { ScaledFrame } from "../file-zoom";
 import { observeResize } from "./t3-shims";
 import { markPainted } from "./t3-shims";
-import { msg, useGT, plural, part } from "./t3-shims";
+import { msg, useGT, plural as pluralOf, part } from "./t3-shims";
+import { plural, t } from "../../../words";
 import { useContext, useEffect, useRef, useState } from "react";
 import { m } from "./t3-shims";
 import {
@@ -20,7 +21,7 @@ import { FileSurfaceLoading, FileSurfaceNotice } from "./t3-shims";
 import type { WorkbookView } from "./officePreviewProtocol";
 import { createWorkerClient, isSupersededError } from "./worker-rpc";
 import { EngineFrame } from "./engine-frame";
-import type { SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./sheet-protocol";
+import type { SheetChart, SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./sheet-protocol";
 import {
   coverMerges,
   contains,
@@ -39,8 +40,12 @@ import {
   type Painted,
 } from "./sheet-paint";
 import { externalUrl, OfficeLinkContext } from "./links";
+import { useShownPlace } from "../place-in-file";
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
 
+
+/** `x` and `y`: how far the sheet is scrolled there. */
+type Target = CellAddr & { readonly x?: number; readonly y?: number };
 
 type Client = ReturnType<typeof createWorkerClient<SheetMethods>>;
 type Opened = {
@@ -49,7 +54,7 @@ type Opened = {
   engine: Client;
   tabs: readonly SheetTab[];
   layout: SheetLayout;
-  target?: CellAddr | undefined;
+  target?: Target | undefined;
 };
 export default function Spreadsheet(props: {
   bytes: ArrayBuffer;
@@ -79,7 +84,7 @@ export default function Spreadsheet(props: {
         setPreview({ opened: { ...value, engine, source } });
         onDetails(
           m(
-            msg`${plural(
+            msg`${pluralOf(
               { count: value.tabs.length },
               {
                 one: part`${{ count: value.tabs.length }} sheet`,
@@ -96,13 +101,16 @@ export default function Spreadsheet(props: {
       engine.close();
     };
   }, [source, view, onDetails, onError]);
-  const show = (sheet: number, target?: CellAddr) => {
+  const show = (sheet: number, target?: Target) => {
     if (!preview) return;
     const { opened } = preview;
     picking.current?.abort();
     // The previous reply may have queued a state update that React has yet to commit.
     setPreview(preview);
-    if (sheet === opened.layout.info.activeSheet) return;
+    if (sheet === opened.layout.info.activeSheet) {
+      if (target) setPreview({ opened: { ...opened, target } });
+      return;
+    }
     const controller = new AbortController();
     picking.current = controller;
     void opened.engine
@@ -115,11 +123,24 @@ export default function Spreadsheet(props: {
           setPreview({ opened, error: m(msg("This sheet could not be opened.")) });
       });
   };
+  const place = useShownPlace();
+  const wentTo = useRef<typeof place>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Go to the cell an answer rests on, once for each place asked for and as soon as the workbook is open.
+  useEffect(() => {
+    if (!preview || !place || wentTo.current === place) return;
+    wentTo.current = place;
+    const { at, sheet } = place.place;
+    const cell = /^([A-Z]{1,3})(\d+)$/.exec(at);
+    const tab = preview.opened.tabs.find((each) => each.name === sheet);
+    if (!cell || !tab) return;
+    show(tab.index, { row: Number(cell[2]) - 1, col: [...cell[1]!].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1 });
+  });
   if (!preview || preview.opened.source !== source) return <FileSurfaceLoading />;
   const { opened, error } = preview;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
+      <ChartsNotShown charts={opened.layout.charts} />
       <ScaledFrame>
       <SpreadsheetGrid
         key={opened.layout.info.activeSheet}
@@ -175,13 +196,34 @@ export default function Spreadsheet(props: {
   );
 }
 
+/** Over a sheet with charts that can't be drawn: the way to see them, in the file's own program, where this computer can open it. */
+function ChartsNotShown({ charts }: { charts: readonly SheetChart[] }) {
+  const line = useRef<HTMLDivElement>(null);
+  const [opens, setOpens] = useState(false);
+  const missing = charts.filter((chart) => !chart.drawn).length;
+  // The head's own button, with its line for when that fails; a phone or another computer has none.
+  const open = () => line.current?.closest(".artifact-viewer")?.querySelector<HTMLButtonElement>(".asset-viewer-open");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The head is drawn beside this view, so it can only be looked for once both stand.
+  useEffect(() => setOpens(!!open()));
+  if (!missing) return null;
+  return (
+    <FileSurfaceNotice>
+      <div ref={line} className="office-charts-line">
+        <span>{plural(missing, "A chart on this sheet can't be shown here.|{n} charts on this sheet can't be shown here.")}{opens ? "" : ` ${plural(missing, "Open the file in a spreadsheet program to see it.|Open the file in a spreadsheet program to see them.")}`}</span>
+        {opens && <button type="button" className="rs-text-btn" onClick={() => open()?.click()}>{t("Open the file")}</button>}
+      </div>
+    </FileSurfaceNotice>
+  );
+}
+
 function SpreadsheetGrid(props: {
   engine: Client;
   layout: SheetLayout;
-  initialCell: CellAddr | undefined;
+  initialCell: Target | undefined;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
   const { onNavigate, layout, engine, initialCell } = props;
+  const gt = useGT();
   const askLink = useContext(OfficeLinkContext);
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -234,6 +276,7 @@ function SpreadsheetGrid(props: {
     let resizingPending = false;
     // A press is dropped while the opening column fit runs and until the cells it moved are drawn again: the grid says it is busy.
     let opening = true;
+    let revealed = false;
     root.setAttribute("aria-busy", "true");
     let header: "row" | "column" | "all" | undefined;
     let pressed: { row: number; col: number } | undefined;
@@ -437,6 +480,7 @@ function SpreadsheetGrid(props: {
         .catch(() => undefined);
     };
     const select = (next: Selection) => {
+      revealed = true;
       // A newer selection replaces any jump still waiting for its cell position.
       revealController?.abort();
       selection = next;
@@ -445,6 +489,14 @@ function SpreadsheetGrid(props: {
     };
     const reveal = () => {
       const cell = selection.focus;
+      if (initialCell?.x !== undefined && cell.row === at(initialCell).focus.row && cell.col === at(initialCell).focus.col && !revealed) {
+        reachX = Math.max(reachX, initialCell.x + root.clientWidth);
+        reachY = Math.max(reachY, initialCell.y! + root.clientHeight);
+        resizeArea();
+        root.scrollTo(initialCell.x, initialCell.y!);
+        schedule();
+        return;
+      }
       const revealing = new AbortController();
       revealController = revealing;
       void engine
@@ -782,7 +834,10 @@ function SpreadsheetGrid(props: {
       void fitColumns(Array.from({ length: to - from + 1 }, (_, at) => from + at));
     };
     root.addEventListener("dblclick", doubleClick);
-    void fitColumns(Array.from({ length: 40 }, (_, at) => at), true);
+    // The columns that grew may have moved a cell that is gone to out of view.
+    void fitColumns(Array.from({ length: 40 }, (_, at) => at), true).then(() => {
+      if (initialCell && !controller.signal.aborted && selection.focus.row === at(initialCell).focus.row) reveal();
+    });
     root.addEventListener("pointerdown", pointerDown);
     root.addEventListener("pointermove", pointerMove);
     root.addEventListener("pointerup", pointerUp);
@@ -820,6 +875,13 @@ function SpreadsheetGrid(props: {
   }, [engine, layout, initialCell]);
   return (
     <div className="relative flex min-h-0 flex-1">
+      {layout.charts.length > 0 ? (
+        <ul className="sr-only" aria-label={gt`Charts`}>
+          {layout.charts.map((chart, at) => (
+            <li key={at}>{chart.drawn ? chart.title || t("Chart") : t("{chart}, not shown here", { chart: chart.title || t("Chart") })}</li>
+          ))}
+        </ul>
+      ) : null}
       <div
         ref={scroller}
         dir="ltr"

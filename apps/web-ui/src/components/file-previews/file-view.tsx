@@ -29,14 +29,16 @@ const onScreen = () => new Promise<void>((resolve) => {
  * newer key, or closing the file, cancels the older request, so the server
  * stops the work for a file nobody is looking at. While the file is open the
  * server says when it was saved again (shown-file-changed.ts), and the new one
- * is drawn; one that can't be read leaves the file as it shows.
+ * is drawn; one that can't be read leaves the file as it shows. `first` is what
+ * the page knows the file to hold already: it shows from the start.
  */
-export function useShownFile<T>(url: string, key: string, read: (response: Response) => Promise<T>, headers?: FileHeaders): Shown<T> {
-	const [shown, setShown] = useState<{ key: string; value: Shown<T> }>({ key, value: { state: "loading" } });
+export function useShownFile<T>(url: string, key: string, read: (response: Response) => Promise<T>, headers?: FileHeaders, first?: T): Shown<T> {
+	const from: Shown<T> = first === undefined ? { state: "loading" } : { state: "shown", data: first };
+	const [shown, setShown] = useState<{ key: string; value: Shown<T> }>({ key, value: from });
 	useEffect(() => {
 		const request = new AbortController();
 		const { signal } = request;
-		setShown({ key, value: { state: "loading" } });
+		setShown({ key, value: from });
 		void (async () => {
 			let version: string | null = null;
 			try {
@@ -74,6 +76,9 @@ export function fileViewUrl(roomId: string, name: string): string {
 	return `/api/persistent-agents/${encodeURIComponent(roomId)}/files/${encodeURIComponent(name)}/view`;
 }
 
+/** Where a place an answer rests on stands in a chat file now, beside its view route. */
+export const filePlaceUrl = (viewUrl: string) => viewUrl.replace(/\/view$/, "/place");
+
 /** One line in place of a file the panel can't draw. */
 export function FileViewLine({ line }: { line: string }) {
 	return <div className="artifact-viewer-error" role="alert">{line}</div>;
@@ -86,13 +91,16 @@ export function FileViewLine({ line }: { line: string }) {
  * since it can't rule one out; a later answer, on the page's next focus, draws
  * the views in a panel already open.
  */
+let answered = false;
 export function useSharedServer(): boolean | null {
 	// Read for the redraw it brings when a later ask answers; the answer itself is mayBeOnSharedServer's.
 	useRemoteClientContext();
-	const [asked, setAsked] = useState(false);
+	// A page asks once: what is drawn later knows it from its first picture on.
+	const [asked, setAsked] = useState(answered);
 	useEffect(() => {
 		let alive = true;
 		void fetchRemoteClientContext().then(() => {
+			answered = true;
 			if (alive) setAsked(true);
 		});
 		return () => {

@@ -100,7 +100,7 @@ function clonePersistentAgentModelLock(model: PersistentAgentModelLock): Persist
 	return { provider: model.provider, model: model.model, ...(model.label ? { label: model.label } : {}) };
 }
 
-export function classifyPersistentRoomBackgroundRunTarget(agentIdRaw: string, options: { expectedSchedulerLockId?: string } = {}): PersistentRoomBackgroundRunClassification {
+export function classifyPersistentRoomBackgroundRunTarget(agentIdRaw: string, options: { expectedSchedulerLockId?: string; /** As it would be once the page that holds the room has left it (room-gives-way.ts). */ pageLeaves?: true; /** The conversation a page has just left to its task. */ left?: string } = {}): PersistentRoomBackgroundRunClassification {
 	let status: PersistentAgentStatus;
 	try {
 		status = getPersistentAgentStatus(agentIdRaw);
@@ -132,7 +132,7 @@ export function classifyPersistentRoomBackgroundRunTarget(agentIdRaw: string, op
 	}
 	const paused = serverHooks().scheduledRunPause?.(roomId, status.unseenLandedAnswer);
 	if (paused) return { status: "blocked", reason: "owner_paused", target: noneTarget, message: paused, warnings };
-	const lock = activePersistentRoomLock(roomId, options);
+	const lock = options.pageLeaves ? null : activePersistentRoomLock(roomId, options);
 	// On a shared server the lock of a room's open pages is its host's: the schedule runs into their conversation once it is quiet.
 	const host = hostHoldingRoom(roomId, lock);
 	if (lock && !host) {
@@ -191,7 +191,8 @@ export function classifyPersistentRoomBackgroundRunTarget(agentIdRaw: string, op
 			warnings,
 		};
 	}
-	if (activeThread?.hasUserVisibleTurns) {
+	// One nobody has written in yet too, where its page waits to come back to it: what is written there meanwhile goes into it.
+	if (activeThread && (activeThread.hasUserVisibleTurns || activeThread.threadId === options.left)) {
 		try {
 			const thread = getPersistentAgentThread(roomId, activeThread.threadId);
 			if (!thread || thread.state === "closed") throw new Error("active thread is missing or closed");

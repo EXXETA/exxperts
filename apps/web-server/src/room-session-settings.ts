@@ -37,6 +37,21 @@ export function roomTailOf(session: NumberedSession): number | null {
 	return numbers?.roomGivesTail && numbers.keptTail > 0 ? numbers.keptTail : null;
 }
 
+/** The kept tail a session's shortening uses while `withKeptTail` runs. */
+const keptTails = new WeakMap<object, number>();
+
+/** Runs a shortening that keeps this much of the chat's end instead of the room's tail; without a number, as ever. */
+export async function withKeptTail<T>(session: { settingsManager: object }, keepRecentTokens: number | undefined, run: () => Promise<T>): Promise<T> {
+	if (keepRecentTokens === undefined) return run();
+	const { settingsManager } = session;
+	keptTails.set(settingsManager, keepRecentTokens);
+	try {
+		return await run();
+	} finally {
+		keptTails.delete(settingsManager);
+	}
+}
+
 /** A model a pick aims a shortening at: its window, not the bound model's. */
 export type AimedModel = { provider: string; id: string; contextWindow: number };
 /** A pick's aim: the picked model, the start text it would start with, and the kept tail where the pick names one. */
@@ -47,9 +62,9 @@ export type AimedAt = { model: AimedModel; systemPrompt: string; keepRecentToken
  * settings files as today, with the room's tail. `attach` names the session
  * once it exists; until then the files' own tail stands. `aimAt` reads the tail
  * for another model's window while a pick shortens the chat for it, or the
- * `keepRecentTokens` it names, and null goes back to the bound model's.
+ * `keepRecentTokens` it names, and null goes back to the bound model's. `aimedAt` is the model aimed at meanwhile.
  */
-export function roomSessionSettings(cwd: string, agentDir: string): { settingsManager: SettingsManager; attach(session: NumberedSession): void; aimAt(aim: AimedAt | null): void } {
+export function roomSessionSettings(cwd: string, agentDir: string): { settingsManager: SettingsManager; attach(session: NumberedSession): void; aimAt(aim: AimedAt | null): void; aimedAt(): AimedModel | null } {
 	const settingsManager = SettingsManager.create(cwd, agentDir);
 	let session: NumberedSession | null = null;
 	let aimed: AimedAt | null = null;
@@ -57,8 +72,8 @@ export function roomSessionSettings(cwd: string, agentDir: string): { settingsMa
 	settingsManager.getCompactionSettings = () => {
 		const settings = filesSettings();
 		// The bound session's own fields, read through it: a copy of it would lose what its class reads on demand.
-		const tail = aimed?.keepRecentTokens ?? (session ? roomTailOf(aimed ? { model: aimed.model, systemPrompt: aimed.systemPrompt, state: session.state } : session) : null);
+		const tail = keptTails.get(settingsManager) ?? aimed?.keepRecentTokens ?? (session ? roomTailOf(aimed ? { model: aimed.model, systemPrompt: aimed.systemPrompt, state: session.state } : session) : null);
 		return tail === null ? settings : { ...settings, keepRecentTokens: tail };
 	};
-	return { settingsManager, attach: (bound) => { session = bound; }, aimAt: (aim) => { aimed = aim; } };
+	return { settingsManager, attach: (bound) => { session = bound; }, aimAt: (aim) => { aimed = aim; }, aimedAt: () => aimed?.model ?? null };
 }

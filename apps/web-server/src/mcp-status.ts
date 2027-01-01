@@ -15,7 +15,11 @@ import { stateHome } from "../../../pi-package/product-state-paths.js";
 import { commandLineOf } from "./connector-command.js";
 import { mcpConnectorRoomUse, type McpConnectorRoomUse } from "./persistent-room-mcp-settings.js";
 import { isSharedServer } from "./server-hooks.js";
+import { withoutBoxes } from "./saved-sign-ins/keys.js";
 import { connectorAddressGone, openedConnectorEntry } from "./stored-values.js";
+import type { ConnectFailure, FailedAt, OwnApp } from "./everyday-apps/everyday-connect.js";
+import { alsoCovers } from "./everyday-apps/everyday-rights.js";
+import { type EverydayApp, everydayAppOf, everydayToolAlwaysAsks } from "./everyday-apps/everyday-tools.js";
 import type { ConnectorKey } from "./connector-form.js";
 import { marksReadOnly, toolOwnTitle, type MarkedTool } from "../../../pi-package/extensions/mcp/tool-marks.js";
 import { connectorChoicesIn, connectorPin, readConnectorToolChoices, toolChoicesShown, type ToolChoicesUnreadable } from "./connector-tool-choices.js";
@@ -67,6 +71,8 @@ export interface McpConnectorToolsStatus {
 	resources?: string[];
 	/** The tools its entry switches off by hand (`excludeTools`); not on a shared server. */
 	excluded?: string[];
+	/** The connector listed more tools than rooms take: these are the first of them. */
+	cut?: true;
 	cachedAt: number;
 }
 
@@ -141,11 +147,15 @@ export const programAnswerLimitMs = (command: string) => (downloadsAtFirstStart(
  * "too-slow" it didn't answer in time; "not-a-connector" it wrote something
  * that isn't the connector protocol.
  */
+/** The program of a mail or calendar account runs, but the account's own server doesn't let it in (everyday-connect.ts). */
+export interface AccountFailure { app: OwnApp; /** Connected by a private link. */ link?: true; /** A service exxperts knows, so its servers' names and ports are right. */ known?: true; why: ConnectFailure; because?: ConnectFailure; at?: FailedAt }
+
 export type ProgramStartFailure =
 	| { cause: "not-found"; program: string }
 	| { cause: "runtime-missing"; runtime: ConnectorRuntime }
 	| { cause: "python-is-python3"; found: PythonName }
-	| { cause: "stopped" | "too-slow" | "not-a-connector" };
+	| { cause: "stopped" | "too-slow" | "not-a-connector" }
+	| ({ cause: "account" } & AccountFailure);
 
 const PROGRAM_CAUSES = new Set(["stopped", "too-slow", "not-a-connector"]);
 
@@ -156,17 +166,20 @@ function programFailureRead(raw: unknown): ProgramStartFailure | undefined {
 	if (failure?.cause === "node-missing") return { cause: "runtime-missing", runtime: "node" };
 	if (failure?.cause === "runtime-missing" && typeof failure.runtime === "string" && Object.hasOwn(RUNTIMES, failure.runtime)) return { cause: "runtime-missing", runtime: failure.runtime as ConnectorRuntime };
 	if (failure?.cause === "python-is-python3" && PYTHON_NAMES.includes(failure.found as PythonName)) return { cause: "python-is-python3", found: failure.found as PythonName };
+	if (failure?.cause === "account") return raw as { cause: "account" } & AccountFailure;
 	return typeof failure?.cause === "string" && PROGRAM_CAUSES.has(failure.cause) ? { cause: failure.cause as "stopped" | "too-slow" | "not-a-connector" } : undefined;
 }
 
 /**
- * Why nothing a connector could use answered a web connector's check: nothing
+ * Why nothing a connector could use answered a web connector's check, or why
+ * nothing was sent or started at all ("sign-ins-locked", "key-gone" where
+ * Change key mends it, "saved-gone" where only adding it again does): nothing
  * is listening at its address; its name isn't found; an ordinary web page
  * answered; or its certificate isn't one this computer trusts.
  */
-export type ConnectorReach = "nothing-there" | "name-not-found" | "web-page" | "untrusted-certificate";
+export type ConnectorReach = "nothing-there" | "name-not-found" | "web-page" | "untrusted-certificate" | "sign-ins-locked" | "key-gone" | "saved-gone";
 
-const REACHES = new Set(["nothing-there", "name-not-found", "web-page", "untrusted-certificate"]);
+const REACHES = new Set(["nothing-there", "name-not-found", "web-page", "untrusted-certificate", "sign-ins-locked", "key-gone", "saved-gone"]);
 
 /** What the last connection check found, kept so the page shows it at once on its next open. */
 export interface McpConnectorCheck {
@@ -177,7 +190,7 @@ export interface McpConnectorCheck {
 	httpStatus?: number;
 	/** Why nothing answered, when the check could tell. */
 	reach?: ConnectorReach;
-	/** The server's own words, for Technical details; a shared server's status leaves them out. */
+	/** The server's own words, for Technical details; a shared server's status and a paired device's leave them out. */
 	error?: string;
 	/** Why a program didn't start, when the check could tell. */
 	programFailure?: ProgramStartFailure;
@@ -186,9 +199,9 @@ export interface McpConnectorCheck {
 export interface McpConnectorStatus {
 	name: string;
 	transport: "http" | "stdio";
-	/** On a shared server a web address leaves out its user part, query and fragment, where a key can sit. */
+	/** On a shared server and to a paired device, a web address leaves out its user part, query and fragment, where a key can sit, and to a device a program its arguments. */
 	target: string;
-	/** On a shared server only: the address held a part the target leaves out. */
+	/** On a shared server and to a paired device: the address held a part the target leaves out. */
 	addressKey?: true;
 	/** On a shared server only: a lost storage key emptied its address and key, so both are given again. */
 	addressNeeded?: true;
@@ -215,6 +228,8 @@ export interface McpConnectorStatus {
 	identity?: string;
 	/** What the person chose for its tools, by each tool's own name; a tool with nothing chosen isn't here. Not on a shared server. */
 	choices?: Record<string, ConnectorToolChoice>;
+	/** One of exxperts' own mail or calendar accounts, and its tools that ask before every use, whatever is chosen. */
+	everyday?: { app: EverydayApp; also?: EverydayApp[]; alwaysAsks: string[] };
 	/** The choices file is there and can't be read, so every tool asks first, and why; `choices` is then left out. */
 	choicesUnreadable?: ToolChoicesUnreadable;
 }
@@ -302,7 +317,7 @@ export function writeMcpConnectorCheck(name: string, check: McpConnectorCheck | 
 	else if (Object.hasOwn(checks, name)) delete checks[name];
 	else return;
 	// On a shared server no check keeps the service's words, one written before that rule included.
-	for (const [known, kept] of Object.entries(checks)) checks[known] = lastCheckShown(kept) as McpConnectorCheck;
+	for (const [known, kept] of Object.entries(checks)) checks[known] = lastCheckShown(kept, isSharedServer()) as McpConnectorCheck;
 	const file = connectorChecksPath();
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	const tmp = `${file}.${process.pid}.tmp`;
@@ -343,10 +358,10 @@ export function connectorKeyOf(entry: ConnectorSignInEntry): ConnectorKey {
 }
 
 /**
- * A web address as a shared server reads it back, opened: without the parts a
+ * A web address as a shared server and a paired device read it back, opened: without the parts a
  * key can sit in. One that does not open or parse is left out whole.
  */
-function sharedServerTarget(name: string, url: string): { target: string; addressKey?: true } {
+function shortTarget(name: string, url: string): { target: string; addressKey?: true } {
 	let parsed: URL;
 	try {
 		parsed = new URL(openedConnectorEntry(name, { url }).url);
@@ -369,10 +384,10 @@ function toolsOfferedToModel(cacheMod: { reconstructToolMetadata: (...args: unkn
 	return cacheMod.reconstructToolMetadata(name, cacheEntry, prefixMode, entry) as Array<{ originalName: string; description?: string; resourceUri?: string }>;
 }
 
-/** A last check as a status answers it: on a shared server without the service's words, which can repeat a key. */
-function lastCheckShown(check: McpConnectorCheck | undefined): McpConnectorCheck | null {
+/** A last check as a status answers it: on a shared server and to a paired device without the service's words, which can repeat a key. */
+function lastCheckShown(check: McpConnectorCheck | undefined, short: boolean): McpConnectorCheck | null {
 	if (!check) return null;
-	if (!isSharedServer()) return check;
+	if (!short) return check;
 	const { error: _words, ...shown } = check;
 	return shown;
 }
@@ -444,7 +459,8 @@ export async function listConfiguredMcpConnectorDisplayNames(): Promise<Record<s
 	return Object.fromEntries(Object.entries(servers).flatMap(([name, entry]) => (typeof entry?.displayName === "string" && entry.displayName ? [[name, entry.displayName]] : [])));
 }
 
-export async function getMcpConnectorsStatus(): Promise<McpConnectorsStatusResponse> {
+/** `toDevice`: for a paired phone, whose answer stays with whoever holds it, so no key and no program's arguments are in it. */
+export async function getMcpConnectorsStatus({ toDevice = false } = {}): Promise<McpConnectorsStatusResponse> {
 	ensureAgentDirEnv();
 	const [configMod, authMod, cacheMod, typesMod] = await Promise.all([
 		import(ADAPTER_CONFIG),
@@ -472,6 +488,7 @@ export async function getMcpConnectorsStatus(): Promise<McpConnectorsStatusRespo
 	const shared = isSharedServer();
 	const choices = shared ? null : readConnectorToolChoices();
 	const prefixMode = config.settings?.toolPrefix ?? "server";
+	const programLine = (command: string, args: unknown): string => (toDevice ? command : commandLineOf(command, Array.isArray(args) ? args : [], process.platform));
 
 	const servers: McpConnectorStatus[] = Object.entries(config.mcpServers ?? {}).map(([name, rawEntry]) => {
 		const entry = rawEntry as {
@@ -500,7 +517,7 @@ export async function getMcpConnectorsStatus(): Promise<McpConnectorsStatusRespo
 			transport: entry.url || addressNeeded ? "http" : "stdio",
 			...(addressNeeded ? { addressNeeded: true as const } : {}),
 			// A program as a line that, pasted back, adds the same program and arguments.
-			...(entry.url && isSharedServer() ? sharedServerTarget(name, entry.url) : { target: entry.url ?? (typeof entry.command === "string" ? commandLineOf(entry.command, Array.isArray(entry.args) ? entry.args : [], process.platform) : "") }),
+			...(entry.url && (shared || toDevice) ? shortTarget(name, entry.url) : { target: withoutBoxes(entry.url ?? (typeof entry.command === "string" ? programLine(entry.command, entry.args) : "")) }),
 			source: source ? { path: tildePath(source.path), kind: source.kind, importKind: source.importKind, ...(source.importKind && importFiles.has(source.importKind) ? { importFile: tildePath(importFiles.get(source.importKind)!) } : {}) } : null,
 			auth: {
 				mode,
@@ -524,6 +541,7 @@ export async function getMcpConnectorsStatus(): Promise<McpConnectorsStatusRespo
 							resources: resourceTools.map((tool) => tool.originalName),
 							excluded: (cacheEntry.tools ?? []).filter((tool: SavedTool) => typesMod.isToolExcluded(tool.name, name, prefixMode, (entry as { excludeTools?: unknown }).excludeTools)).map((tool: SavedTool) => tool.name),
 						}),
+						...(cacheEntry.toolsCut === true ? { cut: true as const } : {}),
 						cachedAt: cacheEntry.cachedAt,
 					}
 				: null,
@@ -534,8 +552,9 @@ export async function getMcpConnectorsStatus(): Promise<McpConnectorsStatusRespo
 			movesToAnotherSite: movesToAnotherSite(entry),
 			...(inSharedFiles.has(name) ? { inSharedFile: true as const } : {}),
 			usedIn: roomUse ? (roomUse.get(name) ?? []) : null,
-			lastCheck: lastCheckShown(checks[name]),
+			lastCheck: lastCheckShown(checks[name], shared || toDevice),
 			...(typeof entry.command === "string" && downloadsAtFirstStart(entry.command) ? { downloadsAtFirstStart: true as const } : {}),
+			...(everydayAppOf(rawEntry) ? { everyday: { app: everydayAppOf(rawEntry)!, ...(alsoCovers(rawEntry).length ? { also: alsoCovers(rawEntry) } : {}), alwaysAsks: ((cacheValid ? cacheEntry.tools : null) ?? []).filter((tool: SavedTool) => everydayToolAlwaysAsks(everydayAppOf(rawEntry), tool.name, savedToolReadOnly(tool))).map((tool: SavedTool) => tool.name) } } : {}),
 			...(choices ? { identity: connectorPin(rawEntry as Record<string, unknown>), ...(choices.readable ? { choices: toolChoicesShown(connectorChoicesIn(choices, name)) } : { choicesUnreadable: choices.why }) } : {}),
 		};
 	});

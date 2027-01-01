@@ -228,6 +228,10 @@ const documented: Delivered[] = [
 	reads("unreachable/quota", openai("OpenAI", 429, "Project spend limit reached")),
 	reads("unreachable/quota", openai("OpenAI", 429, "Organization usage limit reached")),
 	reads("unreachable/quota", openai("OpenAI", 429, "You exceeded your current quota, please check your plan and billing details.", "insufficient_quota")),
+	// A limit the person set at the provider: a 400, a 403 and a 429, none of which asking again helps.
+	reads("unreachable/quota", openai("Anthropic", 400, "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.")),
+	reads("unreachable/quota", openai("OpenRouter", 403, "Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys")),
+	reads("unreachable/quota", openai("xAI", 429, "Your team has either used all available credits or reached its monthly spending limit.")),
 	reads("busy/server-error", openai("OpenAI", 500, "The server had an error while processing your request. Sorry about that!", "server_error")),
 	reads("busy/overload", openai("OpenAI", 503, "Model temporarily overloaded")),
 	// OpenAI's Responses API docs: a failed response in the stream, as the runtime words it.
@@ -292,6 +296,10 @@ const documented: Delivered[] = [
 	reads("busy/server-error", openai("LiteLLM", 503, "litellm.ServiceUnavailableError: ServiceUnavailableError")),
 	reads("too-large", openai("LiteLLM", 400, "litellm.ContextWindowExceededError: ContextWindowExceededError: OpenAIException - This model's maximum context length is 8192 tokens.")),
 	reads("refused", openai("LiteLLM", 400, "litellm.ContentPolicyViolationError: ContentPolicyViolationError: AzureException - The response was filtered due to the prompt triggering Azure OpenAI's content management policy.")),
+	// OpenRouter's free models: the day's limit is not one a minute ends, and an account's privacy settings can leave no company to ask.
+	reads("unreachable/quota", openai("OpenRouter", 429, "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day")),
+	reads("busy/rate-limit", openai("OpenRouter", 429, "Rate limit exceeded: free-models-per-min.")),
+	reads("unreachable/not-on-account", openai("OpenRouter", 404, "No endpoints found matching your data policy (Free model training). Configure: https://openrouter.ai/settings/privacy")),
 	// Ollama's docs: its error strings, through its OpenAI-compatible endpoint.
 	reads("unreachable/not-offered", openai("Ollama", 404, 'model "llama9-scripted" not found, try pulling it first')),
 	reads("busy/server-error", openai("Ollama", 500, "the model failed to generate a response")),
@@ -788,20 +796,20 @@ pass("signed out, out of quota and no longer offered end at once, in the product
 		assert(turnFailureLine("Qwen", "local-connection", "local-llm") === local, `the chat's line for a model on this computer, got "${turnFailureLine("Qwen", "local-connection", "local-llm")}"`);
 		pass("a model that could not be reached says so, in the chat and the notice alike, on this computer too");
 
-		assert(turnFailureLine("GPT-5.5", "quota", "openai-codex") === "GPT-5.5 has reached its usage limit or run out of credit. Nothing was lost. Choose another model in Room settings, Model.", `a spent usage limit says what to do next, got "${turnFailureLine("GPT-5.5", "quota", "openai-codex")}"`);
-		assert(turnFailureLine("Claude Sonnet 5", "quota", "anthropic-api-key") === "Claude Sonnet 5 has reached its usage limit or run out of credit. Nothing was lost. Check the balance at console.anthropic.com, or choose another model in Room settings, Model.", "a Claude key's spent credit keeps the balance line");
+		assert(turnFailureLine("GPT-5.5", "quota", "openai-codex") === "GPT-5.5 has reached its usage limit or run out of credit. Nothing was lost. Choose another model.", `a spent usage limit says what to do next, got "${turnFailureLine("GPT-5.5", "quota", "openai-codex")}"`);
+		assert(turnFailureLine("Claude Sonnet 5", "quota", "anthropic-api-key") === "Claude Sonnet 5 has reached its usage limit or run out of credit. Nothing was lost. Check the balance at console.anthropic.com, or choose another model.", "a Claude key's spent credit keeps the balance line");
 		// A line with no way on (saved before it was known, or a hand-back) on a shared server points to the admin, never to the Claude console.
 		for (const provider of ["anthropic-api-key", "openai"]) {
 			const sharedLine = turnFailureLine("Claude Sonnet 5", "quota", provider, undefined, true);
-			assert(sharedLine === "Claude Sonnet 5 has reached its usage limit or run out of credit. Nothing was lost. Tell your admin, or choose another model in Room settings, Model.", `a quota with no way on, on a shared server, tells the admin, got "${sharedLine}"`);
+			assert(sharedLine === "Claude Sonnet 5 has reached its usage limit or run out of credit. Nothing was lost. Tell your admin, or choose another model.", `a quota with no way on, on a shared server, tells the admin, got "${sharedLine}"`);
 		}
 		pass("a spent usage limit says what to do next, and a Claude key names its balance");
 
 		const perMinute = "429 Request too large for gpt-4o in organization org-scripted on tokens per min (TPM): Limit 30000, Requested 45000. The input or output tokens must be reduced in order to run successfully.";
 		assert(turnFailureOf(perMinute, true, "openai") === "too-large", `a request larger than the per-minute limit is its own cause, got ${turnFailureOf(perMinute, true, "openai")}`);
 		// On the desktop Remember is gone, so the way on is another model; a shared server's line keeps Remember.
-		assert(turnFailureLine("GPT-4o", "too-large", "openai") === "GPT-4o can't take this much at once on your account. Nothing was lost. Choose another model in Room settings, Model.", `on the desktop it names another model, got "${turnFailureLine("GPT-4o", "too-large", "openai")}"`);
-		assert(turnFailureLine("GPT-4o", "too-large", "openai", undefined, true) === "GPT-4o can't take this much at once on your account. Nothing was lost. Remember, then continue, or choose another model in Room settings, Model.", "on a shared server it says how to make it smaller");
+		assert(turnFailureLine("GPT-4o", "too-large", "openai") === "GPT-4o can't take this much at once on your account. Nothing was lost. Choose another model.", `on the desktop it names another model, got "${turnFailureLine("GPT-4o", "too-large", "openai")}"`);
+		assert(turnFailureLine("GPT-4o", "too-large", "openai", undefined, true) === "GPT-4o can't take this much at once on your account. Nothing was lost. Remember, then continue, or choose another model.", "on a shared server it says how to make it smaller");
 		assert(turnFailureOf("429 Rate limit reached for gpt-4o in organization org-scripted on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000. Please try again in 2s.", true, "openai") === "still-busy", "a plain per-minute rate limit stays busy");
 		pass("a request larger than the per-minute limit says so; a plain rate limit stays busy");
 

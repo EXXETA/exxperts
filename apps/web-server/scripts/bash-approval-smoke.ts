@@ -26,7 +26,7 @@ const policyMod = await import("../src/persistent-room-workspace-policy.js");
 const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
 // Outside the rooms' own data, which no room opens.
 const roomFolder = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-bash-approval-project-"));
-/** A room with its folder and commands on (or off), as the Folder page saves it. */
+/** A room with its folder and commands on (or off), as the room's Workspace saves it. */
 const roomWithFolder = (agentId: string, bashEnabled: boolean) => policyMod.writePersistentRoomDefaultCapabilityPolicy(policyMod.createPersistentRoomDefaultCapabilityPolicy({
 	agentId, repoRoot, root: roomFolder, workspaceAccessMode: "localFiles", displayLabel: "Project", source: "manual", bashEnabled,
 }));
@@ -325,6 +325,58 @@ try {
 		assert(routePolicy.classifyRemoteRoute("GET", "/api/persistent-agents/:id/bash-settings") === "read", "GET bash-settings should be readable like the sibling settings routes");
 	}
 	console.log("ok: the auto-approve mutation is loopback-only");
+
+	// ── 3b. What can only fail asks nobody ──────────────────────────────────
+	{
+		const hooks: Record<string, (event: any, ctx: any) => Promise<any>> = {};
+		let asked = 0;
+		// Counted by a function: the assertion would else hold the number to its first value.
+		const askedIs = (count: number) => asked === count;
+		await approval.createPersistentRoomBashApprovalExtension({ beforeBashCall: async () => { asked += 1; return { allow: true }; } } as any)({ on: (name: string, handler: any) => { hooks[name] = handler; }, getActiveTools: () => ["read_file", "grep", "bash", "run_outside_box"] } as any);
+		const call = (toolName: string, command: string) => hooks.tool_call({ toolName, input: { command } }, {});
+		for (const tool of ["bash", "run_outside_box"]) assert(/read_file is one of your tools, not a program/.test((await call(tool, "read_file spending.csv"))?.reason ?? ""), `${tool}: a tool's name as a command is said to the model, and nobody is asked`);
+		assert(askedIs(0), "nor does the guard ask");
+		assert(await call("bash", "grep x file") === undefined && await call("bash", "make_report now") === undefined && askedIs(2), "a real program and a name that is no tool are commands");
+
+		const { createOutsideTool } = await import("../src/room-box/outside-tool.js");
+		const { NotNowCount } = await import("../src/room-box/folder-question.js");
+		let cards = 0, exitCode = 127;
+		const cardsAre = (count: number) => cards === count;
+		const outside = createOutsideTool(roomFolder, { exec: async () => ({ exitCode }) }, { questions: { canAsk: () => true, askOutside: async () => { cards += 1; return true; } }, notNow: new NotNowCount(), notStarted: () => undefined, commandsOff: () => null, shellFound: () => true, setOffered: () => undefined } as any);
+		const run = (command: string) => outside.tool.execute("t", { command }, undefined as any, undefined as any, {} as any).then(() => "ran", (error: Error) => error.message);
+		assert(/^Nothing ran and nobody was asked: nosuch isn't on this computer/.test(await run("nosuch a")) && cardsAre(0), "a program this computer hasn't got asks for no yes");
+		assert(/code 127/.test(await run("./nosuch a")) && cardsAre(1), "one that can't be judged before fails after its yes");
+		assert(/was not run again/.test(await run("./nosuch a")) && cardsAre(1), "the same command asks for no second yes");
+		exitCode = 0;
+		assert(await run("cd .") === "ran" && await run("./nosuch a") === "ran" && cardsAre(3), "after another command ran it may be asked for again");
+		exitCode = 127;
+		await run("./nosuch b");
+		outside.personSpoke();
+		await run("./nosuch b");
+		assert(cardsAre(5), "and once the person writes");
+	}
+	console.log("ok: a tool's name as a command, and a command whose program isn't there, ask for no yes that can only fail");
+
+	// ── 3c. Inside first, and where a file added in the chat lies ───────────
+	{
+		const { createRoomCommandTools } = await import("../src/room-command-tool.js");
+		const added = path.join(roomFolder, "added-in-chat", "spending.csv");
+		const missing = "FileNotFoundError: [Errno 2] No such file or directory: 'spending.csv'\n";
+		const exec = async (_command: string, _cwd: string, options: any) => { options.onData(Buffer.from(missing)); return { exitCode: 1 }; };
+		const box = { operations: () => ({ exec }), privateTemp: async () => roomFolder, readsSpills: () => false, noteSpill: () => {} } as any;
+		let cards = 0;
+		const cardsAre = (count: number) => cards === count;
+		const commands = createRoomCommandTools(roomFolder, { box, outside: { questions: { canAsk: () => true, askOutside: async () => { cards += 1; return false; } }, setOffered: () => undefined, insideFirst: true } }, undefined, undefined, undefined, undefined, () => [added, path.join(roomFolder, "added-in-chat", "other.csv")]);
+		const run = (name: string) => commands.tools.find((tool) => tool.name === name)!.execute("t", { command: "python3 sum.py", reason: "To add it up" }, undefined as any, undefined as any, {} as any).then(() => "ran", (error: Error) => error.message);
+		assert(/try it with bash first/.test(await run("run_outside_box")) && cardsAre(0), "a command for outside asks nobody before one was tried inside");
+		const inside = await run("bash");
+		assert(inside.includes(`Commands find it at ${added}`) && !inside.includes("other.csv"), `a command that didn't find a file added in the chat hears where that one lies, got ${inside}`);
+		await run("run_outside_box");
+		assert(cardsAre(1), "after one ran inside, the person is asked");
+		commands.personSpoke();
+		assert(/try it with bash first/.test(await run("run_outside_box")) && cardsAre(1), "and with their next message it begins again");
+	}
+	console.log("ok: a command goes outside only after one was tried inside, and a file added in the chat is found");
 
 	// ── 4. Wire bridge: a run frame flows, a detach auto-declines ──────────
 	{

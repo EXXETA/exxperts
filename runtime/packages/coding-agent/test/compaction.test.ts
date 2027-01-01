@@ -15,7 +15,7 @@ import {
 	prepareCompaction,
 	shouldCompact,
 } from "../src/core/compaction/index.js";
-import { ROOM_STATE_CUSTOM_TYPE } from "../src/core/messages.js";
+import { ATTACHED_WORDS_CUSTOM_TYPE, ROOM_STATE_CUSTOM_TYPE } from "../src/core/messages.js";
 import {
 	buildSessionContext,
 	type CompactionEntry,
@@ -381,6 +381,21 @@ describe("findCutPoint", () => {
 			expect((entries[historyEnd(result)] as SessionMessageEntry).message).toMatchObject({ content: "question 30" });
 		});
 
+		it("counts an attached file's words with the message they came with, and never cuts at them", () => {
+			const entries: SessionEntry[] = [];
+			for (let t = 0; t < 40; t++) {
+				entries.push(
+					createMessageEntry(createUserMessage(`question ${t}`)),
+					createCustomMessageEntry(ATTACHED_WORDS_CUSTOM_TYPE, "x".repeat(8000)),
+					createMessageEntry(createAssistantMessage(`answer ${t}`)),
+				);
+			}
+
+			const result = findCutPoint(entries, 0, entries.length, DEFAULT_COMPACTION_SETTINGS.keepRecentTokens);
+
+			expect(entries[historyEnd(result)]).toMatchObject({ message: { content: "question 30" } });
+		});
+
 		it("keeps a copy with the user message it follows when a turn is split", () => {
 			const entries: SessionEntry[] = [
 				createMessageEntry(createUserMessage("old")),
@@ -638,11 +653,47 @@ describe("prepareCompaction with nothing to summarize", () => {
 	});
 });
 
+describe("prepareCompaction after a refused request", () => {
+	const turn = (words: number, answer = 40) => [createMessageEntry(createUserMessage("w".repeat(words * 4))), createMessageEntry(createAssistantMessage("a".repeat(answer * 4)))];
+
+	it("lets a message go that fills the context by itself, and keeps what came after it", () => {
+		resetEntryCounter();
+		const entries = [...turn(100), ...turn(110000), ...turn(50), createMessageEntry(createUserMessage("the question"))];
+		// The usual cut keeps the long message, and takes nothing off that would help.
+		expect(prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS)?.firstKeptEntryId).toBe(entries[2].id);
+		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS, 111000);
+		expect(preparation).toMatchObject({ firstKeptEntryId: entries[4].id, isSplitTurn: false });
+		expect(preparation?.messagesToSummarize).toHaveLength(4);
+	});
+
+	it("keeps the usual cut where that leaves room", () => {
+		resetEntryCounter();
+		const entries = [...turn(60000), ...turn(15000), ...turn(15000), createMessageEntry(createUserMessage("the question"))];
+		const usual = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
+		expect(usual).toBeDefined();
+		expect(prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS, 60000)?.firstKeptEntryId).toBe(usual?.firstKeptEntryId);
+	});
+
+	it("leaves a chat whole that can't be the cause", () => {
+		resetEntryCounter();
+		const entries = [...turn(300), ...turn(300), createMessageEntry(createUserMessage("the question"))];
+		expect(prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS, 100000)).toBeUndefined();
+		expect(prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS, -5000)).toBeUndefined();
+	});
+
+	it("never cuts the message that is asked, however long", () => {
+		resetEntryCounter();
+		const entries = [...turn(100), ...turn(100), createMessageEntry(createUserMessage("w".repeat(500000)))];
+		expect(prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS, 1000)?.firstKeptEntryId).toBe(entries[4].id);
+		expect(prepareCompaction(entries.slice(4), DEFAULT_COMPACTION_SETTINGS, 1000)).toBeUndefined();
+	});
+});
+
 // ============================================================================
 // LLM integration tests (skipped without API key)
 // ============================================================================
 
-describe.skipIf(!process.env.ANTHROPIC_OAUTH_TOKEN)("LLM summarization", () => {
+describe.skipIf(!process.env.ANTHROPIC_API_KEY)("LLM summarization", () => {
 	it("should generate a compaction result for the large session", async () => {
 		const entries = loadLargeSessionEntries();
 		const model = getModel("anthropic", "claude-sonnet-4-5")!;
@@ -650,7 +701,7 @@ describe.skipIf(!process.env.ANTHROPIC_OAUTH_TOKEN)("LLM summarization", () => {
 		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
 		expect(preparation).toBeDefined();
 
-		const compactionResult = await compact(preparation!, model, process.env.ANTHROPIC_OAUTH_TOKEN!);
+		const compactionResult = await compact(preparation!, model, process.env.ANTHROPIC_API_KEY!);
 
 		expect(compactionResult.summary.length).toBeGreaterThan(100);
 		expect(compactionResult.firstKeptEntryId).toBeTruthy();
@@ -671,7 +722,7 @@ describe.skipIf(!process.env.ANTHROPIC_OAUTH_TOKEN)("LLM summarization", () => {
 		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
 		expect(preparation).toBeDefined();
 
-		const compactionResult = await compact(preparation!, model, process.env.ANTHROPIC_OAUTH_TOKEN!);
+		const compactionResult = await compact(preparation!, model, process.env.ANTHROPIC_API_KEY!);
 
 		// Simulate appending compaction to entries by creating a proper entry
 		const lastEntry = entries[entries.length - 1];

@@ -206,7 +206,7 @@ check(longText.includes("Not every file is listed here.") && longText.length < 3
 check(open(["scripts/run.sh"]).includes("If a write in the skill's folder is refused, never call ask_for_folder for it."), "the Mac's run line says never to ask for the skill's folder");
 // Commands off: the folder to read, and how scripts could run.
 const readText = open(["scripts/run.sh"], "read");
-check(readText.includes("Read them with the read tool. Commands are off in this room, so its scripts can't run here; if the task needs one, tell the person that on the room's Folder page they can switch Commands on.") && readText.endsWith("If a later read of this skill no longer gives this folder, do not use its files from memory.") && !readText.includes("bash tool"), `with commands off the folder is given to read, got ${readText}`);
+check(readText.includes("Read them with the read tool. Commands are off in this room, so its scripts can't run here; if the task needs one, tell the person that they can turn on Run commands in Room settings.") && readText.endsWith("If a later read of this skill no longer gives this folder, do not use its files from memory.") && !readText.includes("bash tool"), `with commands off the folder is given to read, got ${readText}`);
 // No folder: the count, and the way on only where the person has one.
 const closedDesk = section({ kind: "closed", count: 3, personCanOpen: true });
 const closedShared = section({ kind: "closed", count: 1, personCanOpen: false });

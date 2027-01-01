@@ -293,6 +293,7 @@ export function commandRequest(rules: WindowsRoomRules, call: CommandCall): Requ
 			// A program's own settings and caches land where it may write.
 			APPDATA: win.join(caches, "AppData", "Roaming"),
 			LOCALAPPDATA: win.join(caches, "AppData", "Local"),
+			PSModuleAnalysisCachePath: win.join(caches, "ModuleAnalysisCache"),
 			PATH: rule.path.join(";"),
 			// Windows' own module folders only, so PowerShell never loads a module from Documents.
 			PSModulePath: [win.join(root, "System32", "WindowsPowerShell", "v1.0", "Modules"), ...(programFiles === undefined ? [] : [win.join(programFiles, "WindowsPowerShell", "Modules")])].join(";"),

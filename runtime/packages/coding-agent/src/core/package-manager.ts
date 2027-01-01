@@ -24,13 +24,15 @@ function getEnv(): NodeJS.ProcessEnv {
 
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
-import { globSync } from "glob";
+// Its unpacked form: the packed one carries an older minimatch of its own, which no update of ours reaches.
+import { globSync } from "glob/raw";
 import ignore from "ignore";
 import { minimatch } from "minimatch";
 import { CONFIG_DIR_NAME } from "../config.js";
 import { shouldUseWindowsShell } from "../utils/child-process.js";
 import { type GitSource, parseGitUrl } from "../utils/git.js";
 import { canonicalizePath, isLocalPath } from "../utils/paths.js";
+import { readSmallFile } from "../utils/small-file.js";
 import { isStdoutTakenOver } from "./output-guard.js";
 import type { PackageSource, SettingsManager } from "./settings-manager.js";
 
@@ -237,7 +239,7 @@ function addIgnoreRules(ig: IgnoreMatcher, dir: string, rootDir: string): void {
 		const ignorePath = join(dir, filename);
 		if (!existsSync(ignorePath)) continue;
 		try {
-			const content = readFileSync(ignorePath, "utf-8");
+			const content = readSmallFile(ignorePath);
 			const patterns = content
 				.split(/\r?\n/)
 				.map((line) => prefixIgnorePattern(line, prefix))
@@ -516,7 +518,7 @@ function collectAutoThemeEntries(dir: string): string[] {
 
 function readPiManifestFile(packageJsonPath: string): PiManifest | null {
 	try {
-		const content = readFileSync(packageJsonPath, "utf-8");
+		const content = readSmallFile(packageJsonPath);
 		const pkg = JSON.parse(content) as { pi?: PiManifest };
 		return pkg.pi ?? null;
 	} catch {
@@ -1428,7 +1430,7 @@ export class DefaultPackageManager implements PackageManager {
 		const packageJsonPath = join(installedPath, "package.json");
 		if (!existsSync(packageJsonPath)) return undefined;
 		try {
-			const content = readFileSync(packageJsonPath, "utf-8");
+			const content = readSmallFile(packageJsonPath);
 			const pkg = JSON.parse(content) as { version?: string };
 			return pkg.version;
 		} catch {
@@ -2050,7 +2052,7 @@ export class DefaultPackageManager implements PackageManager {
 		}
 
 		try {
-			const content = readFileSync(packageJsonPath, "utf-8");
+			const content = readSmallFile(packageJsonPath);
 			const pkg = JSON.parse(content) as { pi?: PiManifest };
 			return pkg.pi ?? null;
 		} catch {

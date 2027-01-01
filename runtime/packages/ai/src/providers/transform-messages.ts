@@ -66,6 +66,12 @@ function isClaude(provider: string, modelId: string): boolean {
 }
 
 /**
+ * What a step without a result says to the model: the app was closed or killed while it ran, so nobody knows what came of
+ * it. "No result" alone reads as if nothing had happened, and a mail would go out twice.
+ */
+export const CUT_STEP_RESULT = "This step was cut off before its result came back. It may have been carried out all the same, in full or in part. Before you do it again, look whether it was; if you can't look, say so and ask.";
+
+/**
  * Normalize tool call ID for cross-provider compatibility.
  * OpenAI Responses API generates IDs that are 450+ chars with special characters like `|`.
  * Anthropic APIs require IDs matching ^[a-zA-Z0-9_-]+$ (max 64 chars).
@@ -170,7 +176,7 @@ export function transformMessages<TApi extends Api>(
 		return msg;
 	});
 
-	// Second pass: insert synthetic empty tool results for orphaned tool calls
+	// Second pass: insert synthetic tool results for orphaned tool calls
 	// This preserves thinking signatures and satisfies API requirements
 	const result: Message[] = [];
 	let pendingToolCalls: ToolCall[] = [];
@@ -183,7 +189,7 @@ export function transformMessages<TApi extends Api>(
 						role: "toolResult",
 						toolCallId: tc.id,
 						toolName: tc.name,
-						content: [{ type: "text", text: "No result provided" }],
+						content: [{ type: "text", text: CUT_STEP_RESULT }],
 						isError: true,
 						timestamp: Date.now(),
 					} as ToolResultMessage);

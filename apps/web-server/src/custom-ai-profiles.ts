@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { PERSISTENT_AGENT_AI_PROFILES } from "./persistent-agent-ai-profiles.js";
 import type { PersistentAgentAiProfile } from "./persistent-agent-ai-profiles.js";
 import { type ModelsRunIn, OPENAI_COMPATIBLE_PROVIDER_ID, readOpenAiCompatibleGateways, storedModelsRunIn, withModelsRunIn } from "./openai-compatible-gateways.js";
+import { namesEveryModel, withNewModels } from "./saved-model-lists.js";
+import { savedTextOrThrow } from "./saved-text.js";
 
 export const CUSTOM_AI_PROFILES_FILE = productAppStatePath("custom-ai-profiles.json");
 export const CUSTOM_AI_PROFILE_ID_PREFIX = "custom-";
@@ -48,6 +51,8 @@ export type CustomAiProfileEntry = {
 	roomModels: string[];
 	learnModel: string;
 	reviewMemoryModel: string;
+	/** Whether every model of the provider was ticked, so newer ones join; absent in lists saved before 0.18. */
+	everyModel?: boolean;
 	/** Where the key's models run, as a shared server's admin states it; absent is Unknown. */
 	runsIn?: ModelsRunIn;
 };
@@ -106,7 +111,7 @@ function parseEntry(raw: unknown, index: number, gatewayProviderIds: ReadonlySet
 	if (!reviewMemoryModel) return { error: `profiles[${index}].reviewMemoryModel is required.` };
 	const label = nonEmptyString(raw.label) ?? providerId;
 	const runsIn = storedModelsRunIn(raw.runsIn);
-	return { entry: { id, providerId, label, roomModels, learnModel, reviewMemoryModel, ...(runsIn ? { runsIn } : {}) } };
+	return { entry: { id, providerId, label, roomModels, learnModel, reviewMemoryModel, ...(typeof raw.everyModel === "boolean" ? { everyModel: raw.everyModel } : {}), ...(runsIn ? { runsIn } : {}) } };
 }
 
 export function customAiProfileFromEntry(entry: CustomAiProfileEntry): PersistentAgentAiProfile {
@@ -117,7 +122,7 @@ export function customAiProfileFromEntry(entry: CustomAiProfileEntry): Persisten
 		providerLabel: entry.label,
 		description: "User-configured provider profile for persistent-agent room and maintenance workflows.",
 		processes: {
-			persistentRoom: entry.roomModels.map((modelId) => ({ provider: entry.providerId, model: modelId })),
+			persistentRoom: withNewModels(entry.providerId, entry.roomModels, entry.everyModel).map((modelId) => ({ provider: entry.providerId, model: modelId })),
 			absorb: { provider: entry.providerId, model: entry.learnModel },
 			structuralReview: { provider: entry.providerId, model: entry.reviewMemoryModel },
 		},
@@ -125,13 +130,16 @@ export function customAiProfileFromEntry(entry: CustomAiProfileEntry): Persisten
 	};
 }
 
-export function readCustomAiProfiles(filePath = CUSTOM_AI_PROFILES_FILE): CustomAiProfilesReadResult {
+/** `toChange`: the file is saved whole afterwards, so this throws where the disk doesn't give it just now, or the other profiles would go. */
+export function readCustomAiProfiles(filePath = CUSTOM_AI_PROFILES_FILE, toChange = false): CustomAiProfilesReadResult {
 	const result: CustomAiProfilesReadResult = { profiles: [], entries: [], errors: [], path: filePath };
 	let raw: unknown;
 	try {
-		if (!fs.existsSync(filePath)) return result;
-		raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-	} catch {
+		const text = savedTextOrThrow(filePath);
+		if (text === null) return result;
+		raw = JSON.parse(text);
+	} catch (error) {
+		if (toChange && !(error instanceof SyntaxError)) throw error;
 		result.errors.push("Custom AI profiles file could not be read; ignoring it.");
 		return result;
 	}
@@ -163,9 +171,7 @@ export function readCustomAiProfiles(filePath = CUSTOM_AI_PROFILES_FILE): Custom
 function writeCustomAiProfilesFile(entries: CustomAiProfileEntry[], filePath: string): void {
 	const payload = { version: CUSTOM_AI_PROFILES_VERSION, profiles: entries };
 	fs.mkdirSync(path.dirname(filePath), { recursive: true });
-	const tmpPath = `${filePath}.${process.pid}.tmp`;
-	fs.writeFileSync(tmpPath, `${JSON.stringify(payload, null, "\t")}\n`, { mode: 0o600 });
-	fs.renameSync(tmpPath, filePath);
+	writeFileAtomic(filePath, `${JSON.stringify(payload, null, "\t")}\n`);
 }
 
 export type CustomAiProfileInput = {
@@ -174,6 +180,8 @@ export type CustomAiProfileInput = {
 	roomModels: string[];
 	/** The provider's memory model: Memorize and Review both run on it, as a room's one Memory row does. */
 	learnModel: string;
+	/** Whether every model of the list it was picked from was ticked. Told from the names where nobody says: the provider may offer more by now. */
+	everyModel?: boolean;
 	/** Where its models run: absent keeps the saved entry's, null clears it. */
 	runsIn?: ModelsRunIn | null;
 };
@@ -201,7 +209,7 @@ export function writeCustomAiProfile(input: CustomAiProfileInput, filePath = CUS
 	if (roomModels.length === 0) throw new Error("at least one room model is required");
 	const learnModel = nonEmptyString(input.learnModel);
 	if (!learnModel) throw new Error("learnModel is required");
-	const saved = readCustomAiProfiles(filePath).entries;
+	const saved = readCustomAiProfiles(filePath, true).entries;
 	const previous = saved.find((candidate) => candidate.providerId === providerId);
 	const entry: CustomAiProfileEntry = withModelsRunIn({
 		id: customAiProfileIdForProvider(providerId),
@@ -211,6 +219,7 @@ export function writeCustomAiProfile(input: CustomAiProfileInput, filePath = CUS
 		learnModel,
 		// Review follows the memory pick; a file written before keeps what it holds.
 		reviewMemoryModel: learnModel,
+		everyModel: input.everyModel ?? namesEveryModel(providerId, roomModels),
 		...(previous?.runsIn ? { runsIn: previous.runsIn } : {}),
 	}, input.runsIn);
 	const existing = saved.filter((candidate) => candidate.providerId !== providerId);
@@ -221,7 +230,7 @@ export function writeCustomAiProfile(input: CustomAiProfileInput, filePath = CUS
 }
 
 export function deleteCustomAiProfile(profileId: string, filePath = CUSTOM_AI_PROFILES_FILE): boolean {
-	const existing = readCustomAiProfiles(filePath).entries;
+	const existing = readCustomAiProfiles(filePath, true).entries;
 	const remaining = existing.filter((candidate) => candidate.id !== profileId);
 	if (remaining.length === existing.length) return false;
 	writeCustomAiProfilesFile(remaining, filePath);

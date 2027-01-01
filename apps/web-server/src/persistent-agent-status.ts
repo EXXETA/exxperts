@@ -3,15 +3,17 @@ import type { FastifyRequest } from "fastify";
 import { settleMemoryBudget } from "./memory-entries-store.js";
 import { notesToSortCount } from "./absorb-reread.js";
 import { countRecentContextEntries } from "./recent-context-entries.js";
-import { parseMemoryDocument } from "./memory-entries.js";
+import { isTemplateParagraph, parseMemoryDocument } from "./memory-entries.js";
+import { isScaffoldText } from "./memory-shown-words.js";
+import { noteInWords } from "./memory-shown-words.js";
 import { openItemsOf } from "./open-items.js";
 import path from "node:path";
 import { readPersistentRoomMaintenanceSettings, overMemoryBudget } from "./persistent-room-maintenance-settings.js";
 import { settleRoom } from "./room-settle.js";
 import { readPersistentRoomLastUsed } from "./persistent-room-last-used.js";
 import { type PersistentRoomScheduleSummary, summarizePersistentRoomScheduleJobs, listPersistentRoomScheduleJobs } from "../../../pi-package/extensions/schedule-prompt/index.js";
-import { type PersistentAgentPromptBudget, type PersistentAgentStatus, type PersistentAgentStatusValue, REQUIRED_L1B_SECTIONS } from "./persistent-agent-types.js";
-import { type AgentJson, type PersistentAgentInstance, createPersistentAgentInstance, defaultPersistentAgentRuntimeState, getPersistentAgentRuntimeState, isPersistentAgentArchived, isValidPersistentAgentId, PERSISTENT_AGENTS_ROOT, readJson, RECENT_CONTEXT_BLOCK_CAP, RECENT_CONTEXT_HARD_CAP, RECENT_CONTEXT_SOFT_CAP } from "./persistent-agent-store.js";
+import { type PersistentAgentPromptBudget, type PersistentAgentStatus, type PersistentAgentStatusValue, type PersistentAgentThreadRecord, REQUIRED_L1B_SECTIONS } from "./persistent-agent-types.js";
+import { type AgentJson, type PersistentAgentInstance, createPersistentAgentInstance, defaultPersistentAgentRuntimeState, getPersistentAgentRuntimeState, isPersistentAgentArchived, isWholeRuntimeState, isValidPersistentAgentId, PERSISTENT_AGENTS_ROOT, readJson, RECENT_CONTEXT_BLOCK_CAP, RECENT_CONTEXT_HARD_CAP, RECENT_CONTEXT_SOFT_CAP } from "./persistent-agent-store.js";
 import { activeThreadSummaryForRuntime } from "./persistent-agent-threads.js";
 import { clearPersistentAgentUnseenLandedAnswer, estimatePersistentRoomLastUsed, getPersistentAgentUnseenLandedAnswer, unseenLandedAnswerStillReachable } from "./persistent-agent-turns.js";
 import { buildMemoryStatus, extractChronosLine, extractMarkdownSections, reviewTargetEstimatedTokensFromL1b } from "./persistent-agent-memory-files.js";
@@ -19,7 +21,11 @@ import { buildPersistentAgentBootContext } from "./persistent-agent-boot.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
 import { oneChatOn } from "./one-chat-switch.js";
 import { readClearedScreen } from "./cleared-screen.js";
-import { cachedListRow, type ListRowReadTimeParts } from "./persistent-agent-row-cache.js";
+import { lastMessageOf } from "./room-last-message.js";
+import type { StoredLastMessage } from "./persistent-agent-types.js";
+import { ofLastTexts } from "./last-texts.js";
+import { recordMadeAt } from "./memory-changes.js";
+import { cachedListRow, NOTES_NOT_READ, type ListRowReadTimeParts } from "./persistent-agent-row-cache.js";
 
 export function getPersistentAgentStatus(agentIdRaw: string): PersistentAgentStatus {
 	settleRoom(agentIdRaw);
@@ -30,15 +36,29 @@ export function getPersistentAgentStatus(agentIdRaw: string): PersistentAgentSta
  * The room as its files stand, nothing settled first: for a reader that has called `settleRoom` itself.
  * `forList` skips the reads only the fields a room list leaves out need (the prompt budget preview,
  * the memory files' sizes), and so the warning a failed preview adds; `listPersistentAgents` then
- * strips the rest with `listRowOf`.
+ * strips the rest with `listRowOf`. The last message names its writer as stored: a route words it for who asks (room-last-message.ts).
  */
-/** When a learn or the move last saved, from the newest record in its folder; null when none can be read. */
+/** What a status counts in the notes themselves: worked out once for a memory that hasn't changed. */
+const notesCounted = ofLastTexts(6, (l1b: string) => {
+	const memory = parseMemoryDocument(l1b), open = openItemsOf(memory);
+	return {
+		sections: extractMarkdownSections(l1b),
+		fullEntries: countRecentContextEntries(l1b),
+		reviewTargetEstimatedTokens: reviewTargetEstimatedTokensFromL1b(l1b),
+		notesToSort: notesToSortCount(l1b),
+		openItems: open.length,
+		firstOpenItem: open.length > 0 ? noteInWords(open[0].text).slice(0, 160) : "",
+		notes: memory.topics.reduce((sum, topic) => sum + topic.entries.filter((entry) => entry.status !== "done" && !isTemplateParagraph(topic, entry) && !isScaffoldText(entry.text)).length, 0),
+	};
+});
+
+/** When a learn or the move last saved, from the newest record in its folder; null when none can be read. A record's name says when it was made: one that doesn't is dated by its file. */
 function newestLearnSaveAt(instance: PersistentAgentInstance): string | null {
 	try {
 		const dir = instance.chatLearnEventDir();
 		const newest = fs.readdirSync(dir)
 			.filter((file) => file.endsWith(".json"))
-			.map((file) => ({ file, at: fs.statSync(path.join(dir, file)).mtimeMs }))
+			.map((file) => ({ file, at: recordMadeAt(file) ?? fs.statSync(path.join(dir, file)).mtimeMs }))
 			.sort((a, b) => b.at - a.at)[0];
 		if (!newest) return null;
 		const approvedAt = (JSON.parse(fs.readFileSync(path.join(dir, newest.file), "utf-8")) as { approvedAt?: unknown }).approvedAt;
@@ -109,11 +129,20 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 	let lastMemoryWriteAt: string | null = null;
 	let notesToSort = 0;
 	let openItems = 0;
+	let firstOpenItem = "";
+	let notes = 0;
 	let reviewTargetEstimatedTokens: number | undefined;
-	if (l1bExists) {
-		const l1b = fs.readFileSync(l1bPath, "utf-8");
-		sections = extractMarkdownSections(l1b);
-		fullEntries = countRecentContextEntries(l1b);
+	let l1b: string | null = null;
+	try {
+		if (l1bExists) l1b = fs.readFileSync(l1bPath, "utf-8");
+	} catch {
+		// Held by another program, or on a disk that fails: this room can't be used now, and every other one still shows.
+		errors.push(NOTES_NOT_READ);
+	}
+	if (l1b !== null) {
+		const counted = notesCounted(l1b);
+		sections = [...counted.sections];
+		({ fullEntries, reviewTargetEstimatedTokens, notesToSort, openItems, firstOpenItem, notes } = counted);
 		// "memory saved" on the room card is the latest save of any kind: a
 		// Remember stamps the checkpoint line, a Memorize the consolidation line,
 		// and a learn's or the move's save only its own record, so a card that
@@ -127,12 +156,9 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 		// Every memory write stamps one of these four lines, so none of them
 		// means the memory is still the scaffold the room was created with.
 		lastMemoryWriteAt = latestStamp(["Last checkpoint at", "Last consolidation at", "Last review at", "Last edit at"]);
-		reviewTargetEstimatedTokens = reviewTargetEstimatedTokensFromL1b(l1b);
-		notesToSort = notesToSortCount(l1b);
-		openItems = openItemsOf(parseMemoryDocument(l1b)).length;
 	}
 	const missingSections = REQUIRED_L1B_SECTIONS.filter((section) => !sections.includes(section));
-	for (const section of missingSections) errors.push(`L1b missing mandatory section: ${section}`);
+	if (l1b !== null || !l1bExists) for (const section of missingSections) errors.push(`L1b missing mandatory section: ${section}`);
 
 	let registryMissingSections: string[] = [...REQUIRED_L1B_SECTIONS];
 	if (registryExists) {
@@ -176,21 +202,31 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 	// the answer without one (CLI bind, a thread retired by checkpoint from
 	// another door). A marker pointing at a conversation nobody can be "about
 	// to see" is dropped here so a file-backed note cannot badge a room forever.
-	if (unseenLandedAnswer && !unseenLandedAnswerStillReachable(instance.agentId, unseenLandedAnswer, runtime)) {
+	// A state that can't be read names no conversation either: that says nothing
+	// about the answer, so the marker waits for one that reads.
+	if (unseenLandedAnswer && !unseenLandedAnswerStillReachable(instance.agentId, unseenLandedAnswer, runtime) && isWholeRuntimeState(readJson(instance.runtimeStatePath()))) {
 		clearPersistentAgentUnseenLandedAnswer(instance.agentId);
 		unseenLandedAnswer = null;
 	}
 	if (l1bExists && !(archivedAt > 0)) settleMemoryBudget(instance.agentId);
 	const maintenanceSettings = readPersistentRoomMaintenanceSettings(instance.agentId);
 	const lastUsed = lastUsedOf(instance, archivedAt > 0);
+	let lastMessage: StoredLastMessage | undefined;
+	const readLastMessage = (thread: PersistentAgentThreadRecord) => {
+		try {
+			lastMessage = lastMessageOf(instance.agentId, root, thread);
+		} catch { /* a list says nothing of what it can't read; the room says it as it opens */ }
+	};
 	return {
 		id: instance.agentId,
 		exists: true,
 		status,
 		root,
 		runtime,
-		activeThread: activeThreadSummaryForRuntime(instance.agentId, runtime),
+		activeThread: activeThreadSummaryForRuntime(instance.agentId, runtime, readLastMessage),
+		...(lastMessage ? { lastMessage } : {}),
 		...(unseenLandedAnswer ? { unseenLandedAnswer } : {}),
+		...(unseenLandedAnswer?.stoppedEarly ? { stoppedEarly: true as const } : {}),
 		displayName: meta?.displayName,
 		description: meta?.description,
 		role: meta?.role,
@@ -201,6 +237,7 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 		// one fetch — no per-card lookup loop.
 		...(Number.isFinite(archivedAt) && archivedAt > 0 ? { archivedAt } : {}),
 		...(Number.isFinite(createdAt) && createdAt > 0 ? { createdAt } : {}),
+		...(meta?.temporary === true ? { temporary: true as const } : {}),
 		...(archivedBy ? { archivedBy } : {}),
 		...(archivedReason ? { archivedReason } : {}),
 		lastUsedAt: lastUsed?.lastUsedAt ?? null,
@@ -213,6 +250,8 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 		recentContext: { fullEntries, softCap: RECENT_CONTEXT_SOFT_CAP, hardCap: RECENT_CONTEXT_HARD_CAP, blockCap: RECENT_CONTEXT_BLOCK_CAP },
 		memoryStatus: buildMemoryStatus(fullEntries, RECENT_CONTEXT_SOFT_CAP, RECENT_CONTEXT_HARD_CAP, typeof meta?.lastCheckpointId === "string" ? meta.lastCheckpointId : null, lastCheckpointAt, lastMemoryWriteAt, notesToSort),
 		openItems,
+		...(firstOpenItem ? { firstOpenItem } : {}),
+		notes,
 		scheduleSummary,
 		promptBudget,
 		memoryBudgetTokens: maintenanceSettings.memoryBudgetTokens,
@@ -274,22 +313,24 @@ export function assertPersistentAgentAcceptsCheckpoint(status: PersistentAgentSt
 	if (!status.exists || (status.status !== "ready" && status.status !== "needs_absorb")) throw Object.assign(new Error(`persistent agent scaffold is not ready: ${status.status}`), { statusCode: 409 });
 }
 
-/** Every room folder's id, archived rooms included, sorted; reads no room file. */
-export function listPersistentAgentIds(): string[] {
-	const ids: string[] = [];
+/**
+ * Every room folder's id, archived rooms included, sorted; reads no room file. Null when the rooms' folder can't be read
+ * just now or isn't there: what clears away what belongs to no room asks here, since a room not seen is not a room gone.
+ */
+export function persistentAgentIdsIfReadable(): string[] | null {
 	try {
-		if (fs.existsSync(PERSISTENT_AGENTS_ROOT)) {
-			for (const entry of fs.readdirSync(PERSISTENT_AGENTS_ROOT, { withFileTypes: true })) {
-				if (!entry.isDirectory()) continue;
-				if (!isValidPersistentAgentId(entry.name)) continue;
-				ids.push(entry.name);
-			}
-		}
+		return fs.readdirSync(PERSISTENT_AGENTS_ROOT, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory() && isValidPersistentAgentId(entry.name))
+			.map((entry) => entry.name)
+			.sort((a, b) => a.localeCompare(b));
 	} catch {
-		// Preserve list compatibility: if the object store cannot currently be
-		// scanned, return the discovered set rather than injecting a default room.
+		return null;
 	}
-	return ids.sort((a, b) => a.localeCompare(b));
+}
+
+/** The same for a list: none when the rooms' folder can't be read, rather than a failure or a default room. */
+export function listPersistentAgentIds(): string[] {
+	return persistentAgentIdsIfReadable() ?? [];
 }
 
 /**

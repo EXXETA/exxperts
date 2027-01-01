@@ -128,6 +128,23 @@ classified(NINE_JUNE, "The Nordwind maintenance contract renews automatically on
 classified(NINE_JUNE, NINE_JULY, "conflict", "nine words, eight shared, Jaccard exactly 0.80, the date differs");
 classified("The Nordwind maintenance contract renews automatically on 1 June", "The Nordwind maintenance contract automatically renews on 1 June", "duplicate", "alike, same values in another order");
 classified("Nordwind contract renews on 1 June", "Nordwind contract renews on 1 July", "conflict", "the short shape under the twin test");
+// The same words, and not the same said: a sign, or which value goes with what.
+const RENT = "The rent is 500 euros in March and 600 euros in April.";
+classified(RENT, "The rent is 600 euros in March and 500 euros in April.", "conflict", "the two amounts swapped");
+classified(RENT, "The rent is 600 euros in April and 500 euros in March.", "duplicate", "its two halves the other way round");
+const VAN = "Lena pays 40 euros a month and Marco pays 55 euros a month for the van.";
+classified(VAN, "Lena pays 55 euros a month and Marco pays 40 euros a month for the van.", "conflict", "who pays what swapped");
+classified(VAN, "Marco pays 55 euros a month and Lena pays 40 euros a month for the van.", "duplicate", "Marco named first");
+classified("Marco pays Lena 40 euros for the van each month.", "Lena pays Marco 40 euros for the van each month.", "conflict", "who pays whom");
+classified("The meeting moved from Tuesday to Thursday this week.", "The meeting this week moved from Thursday to Tuesday.", "conflict", "from and to");
+classified("The meeting moved from Tuesday to Thursday this week.", "This week the meeting moved from Tuesday to Thursday.", "duplicate", "the same move in other words");
+classified("The green glaze has 25 percent feldspar, 42 quartz and 18 chalk.", "Green glaze: 42 percent feldspar, 25 quartz and 18 chalk.", "conflict", "two parts of a recipe");
+classified("Die Probe im Pfarrhaus ist am 31.12.2026 um 19 Uhr.", "Die Probe ist am 2026-12-31 um 19 Uhr im Pfarrhaus.", "duplicate", "one day written in two ways");
+classified("The freezer must stay at -18 degrees at night.", "The freezer must stay at 18 degrees at night.", "conflict", "a minus");
+classified("The freezer must stay at -18 degrees at night.", "The freezer must stay at minus 18 degrees at night.", "duplicate", "the minus as a word");
+classified("The tool is written in C++ by the team.", "The tool is written in C by the team.", "different", "two languages");
+classified("The bill for the hall is 500 € and due soon.", "The bill for the hall is 500 $ and due soon.", "conflict", "euros or dollars");
+check("what was asked to be forgotten is still found by its words alone", duplicates.sameByWords("The freezer must stay at -18 degrees at night.", "The freezer must stay at 18 degrees at night."));
 classified("Sprint 12 review on 3 May", "Sprint 12 review on 2 June", "conflict", "one value group, the date, differs");
 classified("Sprint 14 review on 3 May", "Sprint 15 review on 17 May", "different", "two groups differ, the sprint and the date");
 classified("Sprint 12 review on 3 May", "Sprint 13 review on 3 May", "different", "the sprint number opens the note and is its name, so two sprints on one day are two things");
@@ -303,6 +320,21 @@ function pairOf(a: Partial<ConflictNotePair["a"]>, b: Partial<ConflictNotePair["
 	check("without the room's names it carries none", !noteRepeatValues("- Nordwind supplies packaging.").includes("Nordwind"));
 	check("a sentence's first word that is no name stays out", !noteRepeatValues("- The code came up.", names).includes("The"));
 	check("an email address in lowercase is a value", noteRepeatValues("- Invoices go to alice.berg@example.com.").includes("alice.berg@example.com"));
+}
+
+// One that says no and one that doesn't, or another day, are two notes in every language, never one said twice.
+{
+	const { classifyNotePair } = duplicates;
+	for (const [a, b] of [
+		["Le bail ne se renouvelle pas tout seul chaque année.", "Le bail se renouvelle tout seul chaque année."], ["Il contratto non si rinnova da solo ogni anno.", "Il contratto si rinnova da solo ogni anno."],
+		["El contrato nunca se renueva solo cada año.", "El contrato se renueva solo cada año."], ["O contrato não se renova sozinho todos os anos.", "O contrato se renova sozinho todos os anos."],
+		["Le cours de piano de Lina est toujours le mardi après-midi.", "Le cours de piano de Lina est toujours le jeudi après-midi."], ["La lezione di piano di Lina è sempre il martedì.", "La lezione di piano di Lina è sempre il giovedì."],
+		["La clase de piano de Lina es siempre los martes.", "La clase de piano de Lina es siempre los jueves."], ["La consegna dei mobili nuovi è prevista per marzo.", "La consegna dei mobili nuovi è prevista per maggio."],
+	] as const) for (const [one, two] of [[a, b], [b, a]] as const) check(`"${one}" and "${two}" are not one note, got ${classifyNotePair(one, two)}`, classifyNotePair(one, two) === "conflict");
+	for (const [a, b] of [
+		["Le bail ne se renouvelle pas tout seul chaque année.", "Le bail ne se renouvelle pas tout seul, chaque année"], ["Non mangia mai carne la sera a casa.", "Non mangia mai carne, la sera, a casa"],
+		["La lezione di piano di Lina è sempre il martedì.", "La lezione di piano di Lina è sempre il martedì pomeriggio."],
+	] as const) check(`"${a}" and "${b}" are still one, got ${classifyNotePair(a, b)}`, classifyNotePair(a, b) !== "different");
 }
 
 finish();

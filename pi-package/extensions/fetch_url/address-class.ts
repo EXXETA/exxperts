@@ -12,7 +12,7 @@ export type AddressClass = "public" | "private" | "loopback" | "unspecified" | "
 function classifyIpv4(ip: string): AddressClass {
 	const parts = ip.split(".").map((n) => Number(n));
 	if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return "reserved";
-	const [a, b] = parts;
+	const [a, b, c] = parts;
 	if (a === 0) return "unspecified"; // 0.0.0.0/8
 	if (a === 127) return "loopback";
 	if (a === 169 && b === 254) return "link-local"; // incl. 169.254.169.254 metadata
@@ -20,7 +20,11 @@ function classifyIpv4(ip: string): AddressClass {
 	if (a === 172 && b >= 16 && b <= 31) return "private"; // 172.16.0.0/12
 	if (a === 192 && b === 168) return "private"; // 192.168.0.0/16
 	if (a === 100 && b >= 64 && b <= 127) return "private"; // 100.64.0.0/10 CGNAT
+	if (a === 192 && b === 0 && c === 0) return "reserved"; // 192.0.0.0/24, a network's own uses
 	if (a >= 224) return "reserved"; // multicast + reserved
+	// 198.18.0.0/15 is meant for tests, yet VPN and proxy programs answer with it
+	// for every site and take the connection to the real one. So it stays public:
+	// refusing it would close the web to whoever uses one.
 	return "public";
 }
 
@@ -52,20 +56,28 @@ function parseIpv6Groups(ip: string): number[] | null {
 	return groups;
 }
 
+/** The first 96 bits of the IPv6 forms whose last 32 are an IPv4 address: compatible, mapped, translated, and translated by a network with only IPv6 (NAT64). */
+const V4_IN_THE_LOW_BITS: ReadonlySet<string> = new Set(["0:0:0:0:0:0", "0:0:0:0:0:ffff", "0:0:0:0:ffff:0", "64:ff9b:0:0:0:0"]);
+
+const dottedQuad = (high: number, low: number): string => `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
+
 function classifyIpv6(ip: string): AddressClass {
 	const groups = parseIpv6Groups(ip);
 	if (!groups) return "reserved"; // unparseable → refuse
-	// IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96) addresses embed a
-	// v4 address in the low 32 bits; judge that v4 in ANY spelling — `new URL()`
-	// normalises "[::ffff:169.254.169.254]" to the hex form "::ffff:a9fe:a9fe",
-	// so matching only the dotted spelling is bypassable. "::1" and "::" are
-	// loopback and unspecified in their own right.
-	if (groups.slice(0, 5).every((g) => g === 0) && (groups[5] === 0xffff || groups[5] === 0)) {
-		if (groups[5] === 0 && groups[6] === 0 && groups[7] === 1) return "loopback";
-		return classifyIpv4(`${groups[6] >> 8}.${groups[6] & 0xff}.${groups[7] >> 8}.${groups[7] & 0xff}`);
-	}
+	// Some IPv6 addresses embed a v4 address that a network delivers to; judge
+	// that v4 in ANY spelling — `new URL()` normalises "[::ffff:169.254.169.254]"
+	// to the hex form "::ffff:a9fe:a9fe", so matching only the dotted spelling is
+	// bypassable. A public one stays public: a network with only IPv6 names every
+	// IPv4 site this way. "::1" and "::" are loopback and unspecified in their
+	// own right.
+	const prefix = groups.slice(0, 6).map((g) => g.toString(16)).join(":");
+	if (prefix === "0:0:0:0:0:0" && groups[6] === 0 && groups[7] === 1) return "loopback";
+	if (V4_IN_THE_LOW_BITS.has(prefix)) return classifyIpv4(dottedQuad(groups[6], groups[7]));
+	if (groups[0] === 0x2002) return classifyIpv4(dottedQuad(groups[1], groups[2])); // 6to4, 2002::/16
 	if ((groups[0] & 0xffc0) === 0xfe80) return "link-local"; // fe80::/10
+	if ((groups[0] & 0xffc0) === 0xfec0) return "private"; // site-local fec0::/10
 	if ((groups[0] & 0xfe00) === 0xfc00) return "private"; // unique local fc00::/7
+	if (groups[0] >= 0xff00) return "reserved"; // multicast ff00::/8
 	return "public";
 }
 

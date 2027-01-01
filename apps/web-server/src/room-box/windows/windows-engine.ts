@@ -9,10 +9,11 @@ import { persistentAgentRootPath, resolvePersistentRoomCapabilityPolicy } from "
 import { ROOM_FOLDER_REFUSED, roomFence } from "../../room-files.js";
 import { type AlsoAllowedFolder, readAlsoAllowed, saveAlsoAllowedFolders } from "../also-allowed.js";
 import { BoxFault, FolderMoved, type SiteAnswer, type SiteAsk } from "../box-process.js";
-import { boxRefusedLine } from "../card-text.js";
+import { boxRefusedLine, choseItsEnd } from "../card-text.js";
 import { CommandClocks } from "../box-session.js";
 import { appDataPlaces } from "../box-closed.js";
 import { soundFolders, unsoundForEveryone } from "../folder-offer.js";
+import { keptFolderOf } from "../../own-folder-names.js";
 import type { AnswerFolders } from "../folder-question.js";
 import { gitIdentity, makeTurnPlaces, removePlace, sweepOldTemps, type TurnPlaces } from "./box-root.js";
 import { COMMAND_WRAPPER } from "./command-line.js";
@@ -83,10 +84,11 @@ export function storedRoomFolders(roomId: string, conversationId: string, answer
 	if (fence?.refused) throw new FolderRefused();
 	if (!fence?.room) throw new FolderMoved();
 	const listed = readAlsoAllowed(roomId).folders;
-	const unsound = unsoundForEveryone(listed);
+	const itsOwn = keptFolderOf(roomId);
+	const unsound = unsoundForEveryone(listed, itsOwn);
 	const kept = unsound.length > 0 ? listed.filter((entry) => !unsound.includes(entry)) : listed;
 	if (unsound.length > 0) saveAlsoAllowedFolders(roomId, kept);
-	return { folder: fence.room.path, alsoAllowed: soundFolders(answer?.over(kept) ?? kept, fence.room.path) };
+	return { folder: fence.room.path, alsoAllowed: soundFolders(answer?.over(kept) ?? kept, fence.room.path, itsOwn) };
 }
 
 /**
@@ -427,6 +429,7 @@ export class WindowsRoomBox {
 				let endCommand: ((failed: boolean) => string[]) | undefined;
 				let noted = true;
 				let failed = true;
+				let chosen = false;
 				try {
 					// Read now, and again once its folders are held: a folder changed, refused or given meanwhile, or a room made read-only, reaches this command.
 					let holding = named(this.folders());
@@ -444,6 +447,7 @@ export class WindowsRoomBox {
 						});
 						if ("result" in step) {
 							failed = step.result.exitCode !== 0;
+							chosen = choseItsEnd(command, step.result.exitCode);
 							return step.result;
 						}
 						holding = [...new Set([...held, ...step.more])];
@@ -453,7 +457,7 @@ export class WindowsRoomBox {
 					throw error;
 				} finally {
 					// The proxy's refusals during this command follow it once, beside the line on a refused place.
-					const notes = ran ? [...(endCommand?.(noted && failed) ?? []), ...(noted && (denied || (failed && !printed)) ? [boxRefusedLine(this.options.asks?.() === true)] : [])] : [];
+					const notes = ran ? [...(endCommand?.(noted && failed) ?? []), ...(noted && (denied || (failed && !printed && !chosen)) ? [boxRefusedLine(this.options.asks?.() === true)] : [])] : [];
 					if (notes.length > 0) options.onData(Buffer.from(`\n${notes.join("\n")}\n`));
 				}
 			},

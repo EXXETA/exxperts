@@ -65,23 +65,29 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { MEMORY_ARCHIVE_ENTRIES_FILE, parseMemoryDocument, type ArchivedEntry, type MemoryEntry } from "./memory-entries.js";
+import { localDay, MEMORY_ARCHIVE_ENTRIES_FILE, parseMemoryDocument, type ArchivedEntry, type MemoryEntry } from "./memory-entries.js";
 import { readArchive } from "./memory-entries-store.js";
 import { recentContextSessions } from "./absorb-consolidation.js";
 import { summaryPageWords } from "./absorb-summary.js";
 import { settleRoom } from "./room-settle.js";
 import { filesOwedByDelete } from "./memory-commit.js";
 import { refuseWhileContentSaving } from "./linked-room-turn.js";
+import { broughtFrom, broughtMark } from "./memory-brought.js";
 import { contentRoomOf } from "./room-content-source.js";
 import { buildIndex, joinIndexes, relabelIndex, type SearchDocument, type SearchIndex, type SearchSource } from "./memory-search-index.js";
-import { readSessionPathMessages } from "./session-path-reader.js";
+import { ownWordsOf } from "./recall-own-words.js";
+import { readSessionPathEntries, readSessionPathMessages } from "./session-path-reader.js";
 import { skillNotesAsLines } from "./skill-pick.js";
+import { withoutQuotedWords } from "./reply-quotes.js";
 import { withoutMemoryChanged, withoutMessageFromLine } from "./cut-answer-note.js";
 import { messagesWithSenderLine } from "./edit-last-message.js";
 import { closedSegmentFiles, conversationsWithSegments, marksFileOf, readClosedSegment, roomClaims, segmentsDir, type ClosedSegment, type ClosedSegmentFile, type RoomClaims } from "./room-segments.js";
 import { conversationForgotten } from "./forget-erase.js";
 import { isSharedServer } from "./server-hooks.js";
+import { isScaffoldText } from "./memory-shown-words.js";
 import { movedConversations } from "./memory-summaries-to-notes.js";
+import { forgottenAt, forgottenByHandFile, forgottenInArchive, placesForgotten, withoutForgottenHere } from "./forgotten-by-hand.js";
+import { type ForgottenWords, forgottenInSession } from "./recall-forgotten.js";
 // The reason words live with the tool that reads them back to the room: a
 // person reading a search result and a room reading a recall are reading one
 // archive, and one table is how they keep saying the same thing.
@@ -92,6 +98,7 @@ import {
 	type AbsorbEventRecord,
 	type CheckpointEventRecord,
 } from "./persistent-agents.js";
+import { withoutPlaces } from "./file-place.js";
 
 /** A file whose mtime decides whether the cached corpus still holds. */
 export interface WatchedFile {
@@ -116,14 +123,20 @@ export interface RoomDocuments {
 /** The room's documents as the parts they were indexed in, in document order. */
 interface RoomParts extends RoomDocuments {
 	indexes: SearchIndex[];
+	own: SearchIndex[];
+	forgotten: ForgottenWords[];
 }
 
 export interface RoomCorpus {
 	docs: SearchDocument[];
 	index: SearchIndex;
+	/** The person's own words in the chats, message by message, each under its chunk's id (recall-own-words.ts). Empty on a shared server. */
+	own: SearchIndex;
 	counts: Record<SearchSource, number>;
 	builtFrom: WatchedFile[];
 	skipped: SkippedConversation[];
+	/** What the person had the room forget in the chats read, which recall leaves out of them. */
+	forgotten: ForgottenWords[];
 }
 
 export interface CollectRoomDocumentsOptions {
@@ -174,7 +187,8 @@ function noteDocuments(l1bPath: string, inRecentContext: Set<string>): SearchDoc
 	for (const topic of doc.topics) {
 		for (const entry of topic.entries) {
 			position += 1;
-			if (entry.status !== "done") docs.push(noteDocument(entry, topic.title, position));
+			// A new room's placeholder is no note: a search offered it, and its Memory then said "No notes yet".
+			if (entry.status !== "done" && !isScaffoldText(entry.text)) docs.push(noteDocument(entry, topic.title, position));
 		}
 	}
 	if (!isSharedServer()) for (const summary of recentContextSessions(doc.recentContext)) docs.push(summaryDocument(summary));
@@ -191,6 +205,12 @@ function summaryDocument(summary: ReturnType<typeof recentContextSessions>[numbe
 		meta: { kind: "summary" },
 	};
 }
+
+/** The room is told where it reads such a note, not only in its start text. */
+const broughtWords = (note: { origin?: string; source?: string }): string => {
+	const from = broughtFrom(note);
+	return from === null ? "" : `, ${broughtMark(from)}`;
+};
 
 function noteDocument(entry: MemoryEntry, topic: string, position: number): SearchDocument {
 	// A note in a file that has never been migrated carries no date of its own,
@@ -214,7 +234,7 @@ function noteDocument(entry: MemoryEntry, topic: string, position: number): Sear
 		source: "note",
 		topic,
 		date,
-		origin: saved ? `in memory, saved ${saved}` : "in memory, date unknown",
+		origin: `${saved ? `in memory, saved ${saved}` : "in memory, date unknown"}${broughtWords(entry)}`,
 		text: entry.text,
 		meta: { kind: entry.kind, pinned: entry.pinned, ...(entry.from ? { from: entry.from } : {}) },
 	};
@@ -229,14 +249,15 @@ function archiveDocuments(agentId: string): SearchDocument[] {
 	} catch {
 		return []; // an unreadable archive costs the archive, never the notes
 	}
-	return rows.map((row) => ({
+	const left = withoutForgottenHere(agentId);
+	return rows.flatMap((row) => { const text = left(row); return text === null ? [] : [{ ...row, text }]; }).map((row) => ({
 		id: row.id,
 		source: "archive" as const,
 		topic: row.topic,
 		date: row.archived,
-		origin: `archived ${row.archived}, ${MEMORY_RECALL_REASON_WORDS[row.why] ?? ARCHIVE_REASON_FALLBACK}${row.learned ? `, as of ${row.learned}` : ""}${row.until ? `, held until ${row.until}` : ""}`,
+		origin: `archived ${row.archived}, ${MEMORY_RECALL_REASON_WORDS[row.why] ?? ARCHIVE_REASON_FALLBACK}${row.learned ? `, as of ${row.learned}` : ""}${row.until ? `, held until ${row.until}` : ""}${broughtWords(row)}`,
 		text: row.text,
-		meta: { why: row.why, saved: row.saved, section: row.section, ...(row.until ? { until: row.until } : {}) },
+		meta: { why: row.why, saved: row.saved, ...(row.learned ? { learned: row.learned } : {}), section: row.section, ...(row.until ? { until: row.until } : {}) },
 	}));
 }
 
@@ -417,6 +438,8 @@ function memorizedConversations(absorbEvents: readonly AbsorbEventRecord[], chec
 interface TranscriptTurn {
 	speaker: "user" | "assistant";
 	text: string;
+	/** When it was said, in milliseconds; 0 where the message carries no time. */
+	at: number;
 }
 
 function textOfContent(content: unknown): string {
@@ -440,16 +463,24 @@ function textOfContent(content: unknown): string {
 function transcriptTurns(messages: readonly unknown[], withSenderLine: ReadonlySet<unknown>): TranscriptTurn[] {
 	const turns: TranscriptTurn[] = [];
 	for (const raw of messages) {
-		const message = raw as { role?: unknown; content?: unknown };
+		const message = raw as { role?: unknown; content?: unknown; timestamp?: unknown };
 		if (message?.role !== "user" && message?.role !== "assistant") continue;
 		// A skill the person picked is one line here: its text is never found as theirs. The line naming who sent it is not theirs either,
 		// nor the line saying what changed in memory, which can hold the words of a note deleted again since.
-		const said = message.role === "user" ? withoutMemoryChanged(textOfContent(message.content)) : textOfContent(message.content);
+		// A quoted message is found where it stands, not once more in each reply to it.
+		const said = message.role === "user" ? withoutQuotedWords(withoutMemoryChanged(textOfContent(message.content))) : withoutPlaces(textOfContent(message.content));
 		const text = message.role === "user" ? skillNotesAsLines(withSenderLine.has(raw) ? withoutMessageFromLine(said) : said) : said;
 		if (!text) continue;
-		turns.push({ speaker: message.role, text });
+		turns.push({ speaker: message.role, text, at: typeof message.timestamp === "number" ? message.timestamp : 0 });
 	}
 	return turns;
+}
+
+const BEGINNING_CHARS = 80;
+/** A message's first line with words, cut after a word where it is long. */
+function beginningOf(text: string): string {
+	const line = (text.split("\n").find((each) => /[\p{L}\p{N}]/u.test(each)) ?? "").replace(/["\s]+/g, " ").trim();
+	return line.length <= BEGINNING_CHARS ? line : line.slice(0, BEGINNING_CHARS + 1).replace(/\s+\S*$/, "").slice(0, BEGINNING_CHARS);
 }
 
 /**
@@ -457,22 +488,28 @@ function transcriptTurns(messages: readonly unknown[], withSenderLine: ReadonlyS
  * once the speaker is in front of them. Only ever reached by a message that is
  * longer than a whole chunk on its own; a sentence longer than the limit is cut
  * where the limit falls, because there is nothing smaller left to cut at.
+ * Every piece after the first says how its message begins: a long list pasted
+ * into the chat is named there only, and "Place 345: ..." from its middle was
+ * neither found by that name nor told apart from another list's.
  */
 function splitOversizedMessage(speaker: string, text: string, limit: number): string[] {
-	const room = limit - `${speaker}: `.length;
+	const begins = beginningOf(text);
+	const from = begins ? `[from a long message that begins "${begins}"] ` : "";
+	const room = limit - `${speaker}: ${from}`.length;
 	const sentences = text.match(/[^.!?\n]*(?:[.!?]+|\n+|$)/g)?.filter((sentence) => sentence.length > 0) ?? [text];
 	const pieces: string[] = [];
 	let current = "";
+	const add = (piece: string) => pieces.push(`${speaker}: ${pieces.length > 0 ? from : ""}${piece}`);
 	const flush = () => {
 		const trimmed = current.trim();
-		if (trimmed) pieces.push(`${speaker}: ${trimmed}`);
+		if (trimmed) add(trimmed);
 		current = "";
 	};
 	for (const sentence of sentences) {
 		let rest = sentence;
 		while (rest.length > room) {
 			flush();
-			pieces.push(`${speaker}: ${rest.slice(0, room)}`);
+			add(rest.slice(0, room));
 			rest = rest.slice(room);
 		}
 		if (current.length + rest.length > room) flush();
@@ -482,6 +519,23 @@ function splitOversizedMessage(speaker: string, text: string, limit: number): st
 	return pieces;
 }
 
+/** `began`: when its first message was said, which recall sets beside a later forget (recall-forgotten.ts). */
+interface TranscriptChunk {
+	text: string;
+	speakers: string[];
+	began: number;
+	/** What the person wrote themselves in it (recall-own-words.ts). */
+	own: string[];
+}
+
+const dayOf = (at: number): string => localDay(new Date(at));
+const sameDay = (a: number, b: number): boolean => dayOf(a) === dayOf(b);
+/**
+ * The day a chunk's words were said, where that is another than the day its conversation or part was set aside. One of a
+ * long chat is set aside days or weeks later, and a room told the person that they had said it then.
+ */
+const daySaid = (chunk: TranscriptChunk, setAside: string): string | null => (chunk.began > 0 && chunk.began < Date.parse(setAside) && !sameDay(chunk.began, Date.parse(setAside)) ? dayOf(chunk.began) : null);
+
 /**
  * The chunks of one conversation. Messages are the seam: a chunk holds whole
  * messages and stops at the last one that fits, because a question is answered
@@ -489,32 +543,43 @@ function splitOversizedMessage(speaker: string, text: string, limit: number): st
  * is a message that is bigger than a chunk by itself, which is split at its
  * sentence ends.
  */
-function chunkTurns(turns: readonly TranscriptTurn[], limit = CONVERSATION_CHUNK_CHARS): { text: string; speakers: string[] }[] {
-	const chunks: { text: string; speakers: string[] }[] = [];
+function chunkTurns(turns: readonly TranscriptTurn[], limit = CONVERSATION_CHUNK_CHARS): TranscriptChunk[] {
+	const chunks: TranscriptChunk[] = [];
 	let lines: string[] = [];
 	let speakers: string[] = [];
 	let length = 0;
+	let began = 0;
+	let own: string[] = [];
 	const flush = () => {
 		if (lines.length === 0) return;
-		chunks.push({ text: lines.join("\n"), speakers });
+		chunks.push({ text: lines.join("\n"), speakers, began, own });
+		own = [];
 		lines = [];
 		speakers = [];
 		length = 0;
 	};
-	const take = (line: string, speaker: string) => {
-		if (lines.length > 0 && length + 1 + line.length > limit) flush();
+	const take = (line: string, { speaker, at }: TranscriptTurn) => {
+		// Another day opens a chunk of its own: each says the day its words were said.
+		if (lines.length > 0 && (length + 1 + line.length > limit || (at > 0 && began > 0 && !sameDay(at, began)))) flush();
+		if (lines.length === 0) began = at;
 		length += line.length + (lines.length > 0 ? 1 : 0); // the newline that joins it to the line before
 		lines.push(line);
 		if (!speakers.includes(speaker)) speakers.push(speaker);
 	};
 	for (const turn of turns) {
 		const line = `${turn.speaker}: ${turn.text}`;
+		const wrote = turn.speaker === "user" ? ownWordsOf(turn.text) : [];
 		if (line.length > limit) {
 			flush();
-			for (const piece of splitOversizedMessage(turn.speaker, turn.text, limit)) take(piece, turn.speaker);
+			for (const piece of splitOversizedMessage(turn.speaker, turn.text, limit)) {
+				take(piece, turn);
+				// Each sentence with the chunk that holds it; one cut in two stays in the chunks alone.
+				own.push(...wrote.filter((words) => piece.includes(words)));
+			}
 			continue;
 		}
-		take(line, turn.speaker);
+		take(line, turn);
+		own.push(...wrote);
 	}
 	flush();
 	return chunks;
@@ -532,10 +597,14 @@ interface TranscriptRead {
 	size: number;
 	mtimeMs: number;
 	marksMtimeMs: number;
+	/** Of the places kept of notes deleted for good (forgotten-by-hand.ts). */
+	placesMtimeMs: number;
 	endsAt?: string;
-	chunks: { text: string; speakers: string[] }[];
+	chunks: TranscriptChunk[];
+	/** What the person had the room forget in it. */
+	forgotten: ForgottenWords[];
 	/** The documents under the names `label` stands for, and their index. */
-	indexed?: { label: string; docs: SearchDocument[]; index: SearchIndex };
+	indexed?: { label: string; docs: SearchDocument[]; index: SearchIndex; own: SearchIndex };
 }
 
 /**
@@ -565,12 +634,15 @@ function closedTranscript(agentId: string, relPath: string, sessionId: string, r
 	const stat = file ? fs.statSync(file, { throwIfNoEntry: false }) : undefined;
 	if (stat) read.add(file);
 	const marksMtimeMs = file ? watched(marksFileOf(file)).mtimeMs : 0;
+	const placesMtimeMs = watched(forgottenByHandFile(agentId)).mtimeMs;
 	const cached = stat ? TRANSCRIPTS.get(file) : undefined;
-	if (cached && stat && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.marksMtimeMs === marksMtimeMs && cached.endsAt === endsAt) return cached;
+	if (cached && stat && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.marksMtimeMs === marksMtimeMs && cached.placesMtimeMs === placesMtimeMs && cached.endsAt === endsAt) return cached;
 	fresh.read = true;
+	const places = placesForgotten(agentId);
 	const session = openPersistentAgentPiSessionManager(agentId, { sessionFileRelPath: relPath, sessionId }, runtimeCwd);
 	const chunks = chunkTurns(transcriptTurns(readSessionPathMessages(session, { endsAt }), messagesWithSenderLine(session)));
-	const entry: TranscriptRead = { size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0, marksMtimeMs, endsAt, chunks };
+	const forgotten = [...forgottenInSession(session, { endsAt, over: true }), ...forgottenAt(places, readSessionPathEntries(session, { endsAt, withMarked: true }))];
+	const entry: TranscriptRead = { size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0, marksMtimeMs, placesMtimeMs, endsAt, chunks, forgotten };
 	// A shared server keeps none between searches: what it keeps of a person's words is what a Forget there clears.
 	if (stat && !isSharedServer()) TRANSCRIPTS.set(file, entry);
 	return entry;
@@ -598,11 +670,12 @@ export function conversationSearchable(agentId: string, checkpointId: string, ru
  * A transcript's documents and their index: built once for its chunks, and only renamed when the names change (a
  * Recent Context id handed back, a day another conversation now shares). `label` stands for every name `docsOf` gives.
  */
-function indexedTranscript(entry: TranscriptRead, label: string, docsOf: (chunks: TranscriptRead["chunks"]) => SearchDocument[]): { docs: SearchDocument[]; index: SearchIndex } {
+function indexedTranscript(entry: TranscriptRead, label: string, docsOf: (chunks: TranscriptRead["chunks"]) => SearchDocument[]): { docs: SearchDocument[]; index: SearchIndex; own: SearchIndex } {
 	if (entry.indexed?.label === label) return entry.indexed;
 	const docs = docsOf(entry.chunks);
 	const index = entry.indexed ? relabelIndex(entry.indexed.index, docs) : buildIndex(docs);
-	entry.indexed = { label, docs, index };
+	const ownDocs = isSharedServer() ? [] : docs.flatMap((doc, at) => entry.chunks[at]!.own.map((text) => ({ ...doc, text })));
+	entry.indexed = { label, docs, index, own: entry.indexed ? relabelIndex(entry.indexed.own, ownDocs) : buildIndex(ownDocs) };
 	return entry.indexed;
 }
 
@@ -636,6 +709,7 @@ function* conversationParts(
 			skipped.push({ recentContextId, checkpointId: checkpoint.checkpointId, why: error instanceof Error ? error.message : String(error) });
 			continue;
 		}
+		parts.forgotten.push(...transcript.forgotten);
 		if (pace(fresh.read)) yield;
 		if (transcript.chunks.length === 0) {
 			skipped.push({ recentContextId, checkpointId: checkpoint.checkpointId, why: "the conversation's transcript holds no words of its own" });
@@ -678,12 +752,12 @@ function* conversationParts(
 		const origin = `from a conversation on ${date}${time}${outcome === "dropped" ? NO_NOTES_TAKEN : outcome === "summarized" ? KEPT_AS_ONE_NOTE : outcome === "remembered" && isSharedServer() ? NOT_YET_MEMORIZED : ""}`;
 		const label = JSON.stringify([recentContextId, conversation, checkpoint.conversationId, outcome, date, origin]);
 		const fresh = !transcript.indexed;
-		const { docs, index } = indexedTranscript(transcript, label, (chunks) =>
+		const { docs, index, own } = indexedTranscript(transcript, label, (chunks) =>
 			chunks.map((chunk, index) => ({
 				id: `${recentContextId}#${index + 1}@${conversation}`,
 				source: "conversation" as const,
-				date,
-				origin,
+				date: daySaid(chunk, checkpoint.approvedAt) ?? date,
+				origin: daySaid(chunk, checkpoint.approvedAt) ? origin.replace(`${date}${time}`, daySaid(chunk, checkpoint.approvedAt)!) : origin,
 				text: chunk.text,
 				meta: {
 					rcId: recentContextId,
@@ -692,19 +766,21 @@ function* conversationParts(
 					chunk: index + 1,
 					chunks: chunks.length,
 					speakers: chunk.speakers,
+					began: chunk.began,
 				},
 			})),
 		);
-		addPart(parts, docs, index);
+		addPart(parts, docs, index, own);
 		if (pace(fresh)) yield;
 	}
 }
 
 /** One part's documents and index added to the room's. */
-function addPart(parts: RoomParts, docs: readonly SearchDocument[], index: SearchIndex): void {
+function addPart(parts: RoomParts, docs: readonly SearchDocument[], index: SearchIndex, own?: SearchIndex): void {
 	if (docs.length === 0) return;
 	for (const doc of docs) parts.docs.push(doc);
 	parts.indexes.push(index);
+	if (own) parts.own.push(own);
 }
 
 // --- closed segments ---------------------------------------------------------
@@ -778,21 +854,22 @@ function* segmentParts(agentId: string, runtimeCwd: string, watchList: WatchedFi
 			} catch {
 				continue;
 			}
+			parts.forgotten.push(...transcript.forgotten);
 			const date = segment.closedAt.slice(0, 10);
 			const owner = segment.adopted?.conversationId ?? conversationId;
 			const label = JSON.stringify([segment.seq, conversationId, owner, date]);
 			fresh.read ||= !transcript.indexed;
-			const { docs, index } = indexedTranscript(transcript, label, (chunks) =>
+			const { docs, index, own } = indexedTranscript(transcript, label, (chunks) =>
 				chunks.map((chunk, index) => ({
 					id: `segment-${segment.seq}#${index + 1}@${conversationId}`,
 					source: "conversation" as const,
-					date,
-					origin: `from a conversation on ${date}`,
+					date: daySaid(chunk, segment.closedAt) ?? date,
+					origin: `from a conversation on ${daySaid(chunk, segment.closedAt) ?? date}`,
 					text: chunk.text,
-					meta: { conversationId: owner, segment: segment.seq, chunk: index + 1, chunks: chunks.length, speakers: chunk.speakers },
+					meta: { conversationId: owner, segment: segment.seq, chunk: index + 1, chunks: chunks.length, speakers: chunk.speakers, began: chunk.began },
 				})),
 			);
-			addPart(parts, docs, index);
+			addPart(parts, docs, index, own);
 			if (pace(fresh.read)) yield;
 		}
 	}
@@ -827,9 +904,9 @@ function* roomParts(roomId: string, options: CollectRoomDocumentsOptions): Gener
 	const meta = instance.readAgentJson();
 	const l1bPath = instance.l1bCurrentPath(meta);
 	const archiveEntriesPath = path.join(instance.l1bArchiveDir(meta), MEMORY_ARCHIVE_ENTRIES_FILE);
-	const builtFrom: WatchedFile[] = [watched(l1bPath), watched(archiveEntriesPath)];
+	const builtFrom: WatchedFile[] = [watched(l1bPath), watched(archiveEntriesPath), watched(forgottenByHandFile(instance.agentId))];
 	const skipped: SkippedConversation[] = [];
-	const parts: RoomParts = { docs: [], indexes: [], builtFrom, skipped };
+	const parts: RoomParts = { docs: [], indexes: [], own: [], builtFrom, skipped, forgotten: [] };
 
 	// The transcripts and records read for this room: the caches keep only these.
 	const read = new Set<string>();
@@ -842,6 +919,8 @@ function* roomParts(roomId: string, options: CollectRoomDocumentsOptions): Gener
 	// The notes first: they fill inRecentContext, which the Remembered walk reads.
 	const notes = [...noteDocuments(l1bPath, inRecentContext), ...archiveDocuments(instance.agentId)];
 	addPart(parts, notes, buildIndex(notes));
+	// An archive that can't be read doesn't tell what was forgotten: the search then says that it can't, and finds nothing of it.
+	if (meta) parts.forgotten.push(...forgottenInArchive(instance.agentId).map(({ text, at }) => ({ text, at })));
 	const memorized = memorizedConversations(absorbs, checkpoints, skipped, inRecentContext, movedConversations(instance.agentId));
 	const readFirst = new Set(memorized.flatMap((entry) => entry.checkpoint.runtimeBoundary?.oldSessionFileRelPath ?? []));
 	yield* conversationParts(instance.agentId, memorized, runtimeCwd, builtFrom, skipped, read, parts, pace);
@@ -905,8 +984,8 @@ function sourceRoomOf(roomId: string): string {
 }
 
 function corpusOf(parts: RoomParts): RoomCorpus {
-	const { docs, indexes, builtFrom, skipped } = parts;
-	return { docs, index: joinIndexes(indexes), counts: countBySource(docs), builtFrom, skipped };
+	const { docs, indexes, own, builtFrom, skipped, forgotten } = parts;
+	return { docs, index: joinIndexes(indexes), own: joinIndexes(own), counts: countBySource(docs), builtFrom, skipped, forgotten };
 }
 
 /**

@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { realPlace } from "../path-shapes.js";
+import { roomBoxComputer } from "./box-available.js";
 import { closedForReading, homeFolders, isInside, realPathOf } from "./box-closed.js";
+import { linuxCommandRules, linuxEnvironment, linuxFileRules } from "./linux/linux-rules.js";
 import { cacheEnvironment } from "./room-caches.js";
 
 /** What one room's commands may reach right now, read fresh for each command. */
@@ -13,6 +15,8 @@ export interface BoxPolicy {
 	/** The folders of the skills on in the room (`roomSkillFolders`): reopened for reading and running. They never add or take away a write: the room's write roots alone decide writes. */
 	skillFolders: readonly string[];
 	places: BoxPlaces;
+	/** Nobody watches these commands, so nothing they start may leave the group that is ended with them. */
+	endsWithAnswer?: boolean;
 	/** The app's own programs commands read and run and never write: its Python's build and the Python stand-ins, by real path (room-python/room-python.ts). */
 	programs?: readonly string[];
 }
@@ -40,6 +44,10 @@ export const NEVER_WRITABLE_FOLDERS = [
 
 /** Name globs other tools run from, closed in every write root, at any depth. Kept apart from the exact names: only the write-deny patterns glob. */
 export const NEVER_WRITABLE_GLOBS = ["*.code-workspace"] as const;
+
+/** One name of a path, in small letters: on a disk that ignores case, git opens `.GIT` as `.git`. */
+export const isNeverWritable = (name: string): boolean =>
+	name === ".git" || (NEVER_WRITABLE_FILES as readonly string[]).includes(name) || (NEVER_WRITABLE_FOLDERS as readonly string[]).includes(name) || NEVER_WRITABLE_GLOBS.some((glob) => name.endsWith(glob.slice(1)));
 
 /**
  * Of the names commands run from, what the file tools never change in a room
@@ -245,6 +253,9 @@ function regexLiteral(text: string): string {
 	return text.replace(/[.^$*+?()[\]{}|\\-]/g, "\\$&");
 }
 
+// A program that starts a session or a group of its own would outlive the end of its command's. setpgid is 82 and setsid 147 in Apple's sys/syscall.h.
+const STAYS_IN_ITS_GROUP = "(when (defined? 'syscall-unix) (deny syscall-unix (syscall-number 82) (syscall-number 147)))";
+
 // Its place in an app bundle, not one Mac's path: a copy, a renamed app and `~/Applications` too. The library allows every start before this.
 const LIBREOFFICE_STARTS_NOWHERE = `(deny process-exec (regex ${JSON.stringify(`${regexLiteral(".app/Contents/MacOS/soffice")}$`)}))`;
 
@@ -268,7 +279,7 @@ export function profileRules(policy: BoxPolicy, writeRoots: readonly string[]): 
 	const places = [policy.places.temp, policy.places.caches].map((place) => `(deny ${operations} (literal ${JSON.stringify(place)}))`);
 	const stay = (folder: string) => `(deny file-write-unlink file-write-create (literal ${JSON.stringify(folder)}))`;
 	const links = homeLinksTo([policy.folder, ...policy.alsoAllowed.map((entry) => entry.path)]).map((link) => `(allow file-read* (literal ${JSON.stringify(link)}))`);
-	return [...places, ...roomRoots.map(stay), ...links, LIBREOFFICE_STARTS_NOWHERE, "(deny process-info* (target others))"].join("\n");
+	return [...places, ...roomRoots.map(stay), ...links, LIBREOFFICE_STARTS_NOWHERE, ...(policy.endsWithAnswer ? [STAYS_IN_ITS_GROUP] : []), "(deny process-info* (target others))"].join("\n");
 }
 
 /**
@@ -299,8 +310,9 @@ export function homeLinksTo(folders: readonly string[]): string[] {
 type LiteralEntry = { path: string; literal: true };
 const literal = (place: string): LiteralEntry => ({ path: place, literal: true });
 
-/** The library's per-command file rules, and ours to add to its profile. */
+/** The library's per-command file rules, and ours to add to its profile. Linux's box has no library and its own rules (linux/linux-rules.ts). */
 export function boxRules(policy: BoxPolicy): { filesystem: Record<string, unknown>; profileRules: string } {
+	if (roomBoxComputer() === "linux") return { filesystem: { linux: linuxCommandRules(policy) }, profileRules: "" };
 	const { temp, caches, shim, gitTemplate } = policy.places;
 	const { broad, always } = closedForReading();
 	const roomRoots = [policy.folder, ...policy.alsoAllowed.filter((entry) => entry.access === "write").map((entry) => entry.path)];
@@ -387,6 +399,7 @@ function closedBelowRoots(operations: string, roots: readonly string[], names: r
  * nothing under CLOSED_TO_WRITES_ASKING_NOTHING alone. It has no network, and it can't read another program's start-up details.
  */
 export function fileRules(policy: FilePolicy): { filesystem: Record<string, unknown>; profileRules: string } {
+	if (roomBoxComputer() === "linux") return { filesystem: { linux: linuxFileRules(policy) }, profileRules: "" };
 	const { broad, always } = closedForReading();
 	const writable = policy.writes ? policy.roots.filter((root) => root.access === "write").map((root) => root.path) : [];
 	const opened = [...policy.roots.map((root) => root.path), ...policy.program];
@@ -418,7 +431,7 @@ const KEPT_VARIABLES = new Set(["PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM
 export function boxEnvironment(base: NodeJS.ProcessEnv, places: BoxPlaces): NodeJS.ProcessEnv {
 	const kept = Object.fromEntries(Object.entries(base).filter(([name]) => KEPT_VARIABLES.has(name) || name.startsWith("LC_")));
 	const cache = (name: string) => path.join(places.caches, name);
-	return {
+	const boxed: NodeJS.ProcessEnv = {
 		...kept,
 		// The shim first, so `mktemp` keeps to the private temp. The developer tools' own folder next, so Apple's launchers don't reach for the shared temp.
 		PATH: [places.shim, "/Library/Developer/CommandLineTools/usr/bin", base.PATH].filter(Boolean).join(":"),
@@ -437,6 +450,7 @@ export function boxEnvironment(base: NodeJS.ProcessEnv, places: BoxPlaces): Node
 		// A Python that calls itself externally managed refuses that install otherwise. Safe here: a boxed command can't write the system's Python, so the install goes into the room's caches.
 		PIP_BREAK_SYSTEM_PACKAGES: "1",
 	};
+	return roomBoxComputer() === "linux" ? linuxEnvironment(boxed, places) : boxed;
 }
 
 /**

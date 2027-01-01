@@ -1,4 +1,5 @@
 import { Mistral } from "@mistralai/mistralai";
+import { HTTPClient } from "@mistralai/mistralai/lib/http.js";
 import type {
 	ChatCompletionStreamRequest,
 	ChatCompletionStreamRequestMessage,
@@ -64,10 +65,12 @@ export const streamMistral: StreamFunction<"mistral-conversations", MistralOptio
 				throw new Error(`No API key for provider: ${model.provider}`);
 			}
 
+			const cacheKey = options?.cacheRetention === "none" ? undefined : options?.sessionId;
 			// Intentionally per-request: avoids shared SDK mutable state across concurrent consumers.
 			const mistral = new Mistral({
 				apiKey,
 				serverURL: model.baseUrl,
+				...(cacheKey ? { httpClient: withCacheKey(cacheKey) } : {}),
 			});
 
 			const normalizeMistralToolCallId = createMistralToolCallIdNormalizer();
@@ -223,6 +226,14 @@ function safeJsonStringify(value: unknown): string {
 	}
 }
 
+/** Mistral reads a chat from its cache by the body's prompt_cache_key. Its library doesn't know the field yet and drops it, so it goes in on the way out. */
+function withCacheKey(key: string): HTTPClient {
+	return new HTTPClient().addHook("beforeRequest", async (request) => {
+		const body = (await request.clone().json()) as object;
+		return new Request(request, { body: JSON.stringify({ ...body, prompt_cache_key: key }) });
+	});
+}
+
 function buildRequestOptions(model: Model<"mistral-conversations">, options?: MistralOptions) {
 	const requestOptions: {
 		signal?: AbortSignal;
@@ -239,7 +250,7 @@ function buildRequestOptions(model: Model<"mistral-conversations">, options?: Mi
 
 	// Mistral infrastructure uses `x-affinity` for KV-cache reuse (prefix caching).
 	// Respect explicit caller-provided header values.
-	if (options?.sessionId && !headers["x-affinity"]) {
+	if (options?.sessionId && options.cacheRetention !== "none" && !headers["x-affinity"]) {
 		headers["x-affinity"] = options.sessionId;
 	}
 

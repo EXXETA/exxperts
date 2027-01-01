@@ -9,7 +9,7 @@ import { replaceRefusedSinceReview } from "../skills-api";
 import { fetchFeaturedSources, fetchRepoCandidate, importRepoSkill, licenseLabel, repoCandidateToSkillCandidate, sharesName, skillCardDescription, type FeaturedSourceResult, type RepoFoundSkill, type RepoSkillCandidate } from "../skills-repo-api";
 import { GroupHeader } from "./pane-header";
 import { SkillReview } from "./SkillReview";
-import { useSettingsLookNext } from "../settings-look";
+import { said, t } from "../words";
 
 interface ReviewTarget {
 	source: string;
@@ -22,11 +22,8 @@ function addedKey(source: string, skill: RepoFoundSkill): string {
 	return `${source}\n${skill.path}`;
 }
 
-/** `back` is the page's way back, which the open review's title line carries in the new look. */
+/** `back` is the page's way back, which the open review's title line carries. */
 export function SkillBrowseDirectory({ onImported, back }: { onImported?: (name: string, replaced: boolean) => void; back?: ReactNode }) {
-	const lookNext = useSettingsLookNext();
-	// In the new look a line whose class doesn't say its kind is a message with a red dot.
-	const failedLine = (today: string) => lookNext ? `${today} skill-message skill-message-failed` : today;
 	const [sources, setSources] = useState<FeaturedSourceResult[] | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [target, setTarget] = useState<ReviewTarget | null>(null);
@@ -84,10 +81,10 @@ export function SkillBrowseDirectory({ onImported, back }: { onImported?: (name:
 		}
 	}, [target, candidate, onImported]);
 
-	if (loadError && lookNext) {
+	if (loadError) {
 		return (
 			<div className="skill-browse-retry">
-				<div className={failedLine("skill-browse-error")}>
+				<div className="skill-browse-error skill-message skill-message-failed">
 					<span>{loadError}</span>
 					<button type="button" className="rs-btn rs-btn-sm" onClick={() => void load()}>Try again</button>
 				</div>
@@ -111,8 +108,8 @@ export function SkillBrowseDirectory({ onImported, back }: { onImported?: (name:
 		return (
 			<div className="skill-browse-retry">
 				<div className="skill-browse-loading">Loading {target.skill.name}…</div>
-				{reviewError && <div className={failedLine("skill-browse-error")}>{reviewError}</div>}
-				<button type="button" className={lookNext ? "rs-btn rs-btn-quiet" : "rs-btn"} onClick={() => setTarget(null)}>Back</button>
+				{reviewError && <div className="skill-browse-error skill-message skill-message-failed">{reviewError}</div>}
+				<button type="button" className="rs-btn rs-btn-quiet" onClick={() => setTarget(null)}>Back</button>
 			</div>
 		);
 	}
@@ -122,11 +119,11 @@ export function SkillBrowseDirectory({ onImported, back }: { onImported?: (name:
 	const missingTool = sources.find((source) => source.missingTool)?.error ?? null;
 	return (
 		<section className="skill-browse-directory">
-			{missingTool && <div className={failedLine("skill-browse-source-warn")}>{missingTool}</div>}
+			{missingTool && <div className="skill-browse-source-warn skill-message skill-message-failed">{said(missingTool)}</div>}
 			{sources.map((source) => (
 				<div className="settings-group" key={source.source}>
 					<GroupHeader kicker={source.author} line={source.source} />
-					{source.error && !source.missingTool && <div className={failedLine("skill-browse-source-warn")}>{source.error}</div>}
+					{source.error && !source.missingTool && <div className="skill-browse-source-warn skill-message skill-message-failed">{said(source.error)}</div>}
 					<div className="settings-rows">
 						{source.skills.map((skill) => {
 							const description = skillCardDescription(skill.description);
@@ -145,7 +142,7 @@ export function SkillBrowseDirectory({ onImported, back }: { onImported?: (name:
 							);
 							// A skill past the limit can't be added, so its row offers no Add.
 							const add = (buttonClass: string) => skill.tooBig ? null : done ? (
-								<span className="settings-row-value" aria-label={`${skill.name} imported`}>Added</span>
+								<span className="settings-row-value" aria-label={t("{skill} imported", { skill: skill.name })}>Added</span>
 							) : (
 								<button
 									type="button"
@@ -158,29 +155,15 @@ export function SkillBrowseDirectory({ onImported, back }: { onImported?: (name:
 									Add
 								</button>
 							);
-							if (lookNext) {
-								return (
-									<div className="settings-row skill-browse-row" key={skill.path || skill.name}>
-										<div className="settings-row-main">{main}</div>
-										{/* A narrow line cuts a long licence with "…", so the whole line is its tip. */}
-										<span className="skill-browse-license" title={`${license.text}${skill.hasBundledScripts ? " · scripts" : ""}`}>
-											<span title={license.title}>{license.text}</span>
-											{skill.hasBundledScripts ? " · scripts" : ""}
-										</span>
-										<span className="skill-browse-add">{add("rs-btn rs-btn-sm")}</span>
-									</div>
-								);
-							}
 							return (
-								<div className="settings-row" key={skill.path || skill.name}>
-									<div className="settings-row-main">
-										{main}
-										<span className="settings-row-sub">
-											<span title={license.title}>{license.text}</span>
-											{skill.hasBundledScripts ? " · scripts" : ""}
-										</span>
-									</div>
-									{add("rs-btn")}
+								<div className="settings-row skill-browse-row" key={skill.path || skill.name}>
+									<div className="settings-row-main">{main}</div>
+									{/* A narrow line cuts a long licence with "…", so the whole line is its tip. */}
+									<span className="skill-browse-license" title={`${license.text}${skill.hasBundledScripts ? " · scripts" : ""}`}>
+										<span title={license.title}>{license.text}</span>
+										{skill.hasBundledScripts ? " · scripts" : ""}
+									</span>
+									<span className="skill-browse-add">{add("rs-btn rs-btn-sm")}</span>
 								</div>
 							);
 						})}

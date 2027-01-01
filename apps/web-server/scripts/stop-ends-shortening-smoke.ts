@@ -42,7 +42,8 @@ async function stopped(room: SizeLimitRoom, label: string): Promise<void> {
 	await waitUntil(() => room.framesFrom(from.frames).some((frame) => frame.event?.type === "agent_start"), `${label}: the next message is accepted`);
 	const took = Date.now() - pressed;
 	const next = await room.ended(from, `${label}: the next message`);
-	assert(next.answer.endsWith("Answered: hello") && !next.frames.some((frame) => frame.code === "turn_running"), `${label}: the next message is answered, got "${next.answer}" ${JSON.stringify(next.failures).slice(0, 300)}`);
+	// The stand-in says the end of what it was sent: the message, with the note in front that the one before was stopped, where that one stays in the chat.
+	assert(/Answered: (?:[^]*\n\n)?hello$/.test(next.answer) && !next.frames.some((frame) => frame.code === "turn_running"), `${label}: the next message is answered, got "${next.answer}" ${JSON.stringify(next.failures).slice(0, 300)}`);
 	assert(took < FREE_WITHIN_MS, `${label}: accepted within ${FREE_WITHIN_MS} ms of Stop, got ${took}`);
 	assert(gateway.requests.length === requests + 1, `${label}: only the next message's request followed Stop, got ${JSON.stringify(gateway.requests.slice(requests))}`);
 	await new Promise((resolve) => setTimeout(resolve, QUIET_MS));

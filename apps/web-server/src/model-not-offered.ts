@@ -16,10 +16,12 @@
  * "The model `gpt-6.1-sol` does not exist." matches whatever the id holds; the same words about anything but a model
  * (a project, a file) do not. OpenAI's words for a model this key cannot use match too, but every caller reads them
  * first as not available on the account (model-not-on-account.ts), true whether or not the model is retired.
+ * OpenRouter's own: "maker/model is not a valid model ID", and "No endpoints found for maker/model.", but not where it
+ * has some and the request asks for what none of them can do ("No endpoints found that support tool use").
  * A 404 counts only when "model" follows it before a slash: a URL's path ("/v1/model/info") never carries it.
  */
 export function modelNotOffered(message: string): boolean {
-	return /\b(?:does not|doesn't|has no) (?:have )?access to (?:this |the )?model\b|\bmodel not found\b|\bmodel_not_found\b|\bno longer offered\b|\bmodel\b(?:[^.]|\.(?=[\w-])){0,120}\bdoes not exist\b|\bnot_found_error\b(?:[^.]|\.(?=[\w-])){0,120}\bmodel\b|\b404\b(?:[^./]|\.(?=[\w-])){0,120}\bmodel\b/i.test(message);
+	return /\b(?:does not|doesn't|has no) (?:have )?access to (?:this |the )?model\b|\bmodel not found\b|\bmodel_not_found\b|\bno longer offered\b|\bmodel\b(?:[^.]|\.(?=[\w-])){0,120}\bdoes not exist\b|\bnot_found_error\b(?:[^.]|\.(?=[\w-])){0,120}\bmodel\b|\bis not a valid model id\b|\bno endpoints found for (?!.{0,120}\b(?:polic|support))|\b404\b(?:[^./]|\.(?=[\w-])){0,120}\bmodel\b/i.test(message);
 }
 
 /** Whose row it is: the room at hand, another room by name (a consult), AI setup's Default models, or Ask your rooms on the desktop, which offers none to choose. */
@@ -133,15 +135,16 @@ export function roomModelsDamagedLine(of: "room" | { room: string } | { rooms: r
 export function roomModelUnavailableLine(model: string, reason: "signed-out" | "not-offered", task: "conversation" | "memory", of: RoomModelRefusalOf = "room", signsIn = true, bare?: { model: string; provider: string }, shared = false): string {
 	const row = task === "memory" ? "memory model" : "model";
 	const subject = of === "room" ? `This room's ${row}` : typeof of === "object" ? `The ${row} of ${of.room}` : `The default ${row}`;
-	const settings = typeof of === "object" ? "its Room settings, Model" : "Room settings, Model";
-	if (reason === "signed-out" && shared) return `${subject}, ${model}, ${sharedCredentialState("signed-out")}. ${of === "defaults" ? "Tell your admin." : `Choose another model in ${settings}, or tell your admin.`}`;
+	// A room's model is chosen under its message box; only a shared server's Memory model stands in Room settings.
+	const settings = task === "conversation" && of === "room" ? "" : ` in ${typeof of === "object" ? "its " : ""}Room settings, General`;
+	if (reason === "signed-out" && shared) return `${subject}, ${model}, ${sharedCredentialState("signed-out")}. ${of === "defaults" ? "Tell your admin." : `Choose another model${settings}, or tell your admin.`}`;
 	const gone = credentialGoneWords(signsIn ? "signed-out" : "key-missing");
 	const words = reason === "signed-out" && !signsIn && bare ? modelCredentialWords(bare.model, bare.provider, model, "key-missing") : { subject: model, state: reason === "signed-out" ? gone.state : "is no longer offered" };
 	if (of === "ask") return `Ask your rooms can't answer: ${words.subject} ${words.state}.${reason === "signed-out" ? ` ${gone.again} in Settings, AI models.` : ""}`;
 	// On the desktop a room another room asks answers on its chat's model, which is chosen in its chat.
 	if (typeof of === "object" && task === "conversation") return `${subject}, ${words.subject}, ${words.state}. ${reason === "signed-out" ? `${gone.again} in Settings, AI models, or open ${of.room} and choose another model.` : `Open ${of.room} and choose another model.`}`;
 	const wayOut = of !== "defaults"
-		? reason === "signed-out" ? `${gone.again} in Settings, AI models, or choose another model in ${settings}.` : `Choose another ${task === "memory" ? "Memory model" : "model"} in ${settings}.`
+		? reason === "signed-out" ? `${gone.again} in Settings, AI models, or choose another model${settings}.` : `Choose another ${task === "memory" ? "Memory model" : "model"}${settings}.`
 		: reason === "signed-out" ? `${gone.again}, or choose another default, in Settings, AI models.` : shared ? "Your admin can choose another in AI models." : "Choose another default in Settings, AI models.";
 	return `${subject}, ${words.subject}, ${words.state}. ${wayOut}`;
 }

@@ -28,7 +28,22 @@ export const OLD_NOTES_TASK = "## Task: Rewrite these notes";
 export const NEWER_WORDS_TASK = "## Task: Bring older notes up to date";
 /** What starts a move's one question a batch on old sentences a later line may settle, as memory-learn-prompt.ts words it. */
 export const SETTLED_TASK = "## Task: Check old sentences against later lines";
-const isLearnCall = (prompt: string) => [LEARN_TASK, SUMMARIES_TASK, SHORTEN_TASK, OLD_NOTES_TASK, NEWER_WORDS_TASK, SETTLED_TASK].some((task) => prompt.includes(task));
+/** What starts a learn's one more ask, whether its new notes replace older ones it was not shown, as memory-learn-older.ts words it. */
+export const OLDER_NOTES_TASK = "## Task: Does a new note replace an older one";
+/** The ask, once a part, to put notes in the person's language again (memory-learn-prompt.ts languagePrompt). */
+export const GENDER_TASK = "## Task: Take a guess out of these notes";
+export const LANGUAGE_TASK = "## Task: Put these notes in the right language";
+/** The small call for what was told and no note holds (told-not-noted.ts). It is answered and counted beside the learn calls. */
+export const TOLD_TASK = "## Task: Notes for what was told";
+/** The small call for a note that says "to do" of what was just told as done (still-to-do.ts), kept apart the same way. */
+export const STILL_TO_DO_TASK = "## Task: Is this still to be done";
+/** The small call for notes told with a matter that is to be forgotten (told-with-it.ts). */
+export const WAY_NOW_TASK = "## Task: How each rule reads now";
+/** The second look at how a rule reads now, where code can't tell. */
+export const WAY_RIGHT_TASK = "## Task: Whether each rule is put right";
+export const WAYS_OUTGROWN_TASK = "## Task: Which rules no longer fit";
+export const WITH_IT_TASK = "## Task: Which notes go too";
+const isLearnCall = (prompt: string) => [OLDER_NOTES_TASK, GENDER_TASK, LANGUAGE_TASK, LEARN_TASK, SUMMARIES_TASK, SHORTEN_TASK, OLD_NOTES_TASK, NEWER_WORDS_TASK, SETTLED_TASK].some((task) => prompt.includes(task));
 
 export interface LearnCall { model: string; /** The account it was billed to: the key it was sent with. */ key: string; body: string; prompt: string }
 /** A room's own request: the tools it offered and what it held. */
@@ -38,6 +53,24 @@ export interface LearnModel {
 	/** The gateway's base URL, for models.json. */
 	url: string;
 	learnCalls: LearnCall[];
+	toldCalls: LearnCall[];
+	/** The reply to a call for what was told: no note unless a smoke sets another. */
+	toldReplyFor: (call: LearnCall) => string;
+	/** The calls for what may be done by now, and their reply: nothing is, unless a smoke says so. */
+	doneCalls: LearnCall[];
+	doneReplyFor: (call: LearnCall) => string;
+	/** How a way of working reads now (way-now.ts). `wayReplyFor` gives none that is clear unless a check says otherwise. */
+	wayCalls: LearnCall[];
+	wayReplyFor: (call: LearnCall) => string;
+	/** Which of the others no longer fit what the person told: each does unless a check says otherwise. */
+	outgrownCalls: LearnCall[];
+	outgrownReplyFor: (call: LearnCall) => string;
+	/** Whether that is right: no answer unless a check gives one. */
+	rightCalls: LearnCall[];
+	rightReplyFor: (call: LearnCall) => string;
+	/** The calls for notes told with what is to be forgotten, and their reply: none is sure, unless a smoke says so. */
+	withItCalls: LearnCall[];
+	withItReplyFor: (call: LearnCall) => string;
 	/** Every other request without tools (a probe, a title, Remember's reads), with its key and what it was sent. */
 	otherCalls: Array<{ model: string; key: string; body: string }>;
 	roomRequests: RoomRequest[];
@@ -75,6 +108,8 @@ export interface LearnModel {
 	refuseRooms: number;
 	/** The words a room's answer ends with. */
 	roomAnswer: string;
+	/** What the room says before it calls a tool; nothing while it is empty. */
+	roomSaysFirst: string;
 	close(): void;
 }
 
@@ -221,10 +256,46 @@ export async function startLearnModel(): Promise<LearnModel> {
 				const reply = () => {
 					if (res.destroyed) return;
 					if (calls.length === 0) stream(res, model, id, { content: state.roomAnswer }, "stop", { prompt_tokens: 150, completion_tokens: 2, total_tokens: 152 });
-					else stream(res, model, id, { tool_calls }, "tool_calls", { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 });
+					else stream(res, model, id, { ...(state.roomSaysFirst ? { content: state.roomSaysFirst } : {}), tool_calls }, "tool_calls", { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 });
 				};
 				if (state.holdRooms) state.roomsHeld.push(reply);
 				else reply();
+				return;
+			}
+			if (prompt.includes(TOLD_TASK)) {
+				const call: LearnCall = { model, key, body, prompt };
+				state.toldCalls.push(call);
+				stream(res, model, `cmpl_told_${state.toldCalls.length}`, { content: state.toldReplyFor(call) }, "stop", { prompt_tokens: 500, completion_tokens: 40, total_tokens: 540 });
+				return;
+			}
+			if (prompt.includes(STILL_TO_DO_TASK)) {
+				const call: LearnCall = { model, key, body, prompt };
+				state.doneCalls.push(call);
+				stream(res, model, `cmpl_done_${state.doneCalls.length}`, { content: state.doneReplyFor(call) }, "stop", { prompt_tokens: 300, completion_tokens: 10, total_tokens: 310 });
+				return;
+			}
+			if (prompt.includes(WITH_IT_TASK)) {
+				const call: LearnCall = { model, key, body, prompt };
+				state.withItCalls.push(call);
+				stream(res, model, `cmpl_with_it_${state.withItCalls.length}`, { content: state.withItReplyFor(call) }, "stop", { prompt_tokens: 300, completion_tokens: 10, total_tokens: 310 });
+				return;
+			}
+			if (prompt.includes(WAY_RIGHT_TASK)) {
+				const call: LearnCall = { model, key, body, prompt };
+				state.rightCalls.push(call);
+				stream(res, model, `cmpl_right_${state.rightCalls.length}`, { content: state.rightReplyFor(call) }, "stop", { prompt_tokens: 300, completion_tokens: 10, total_tokens: 310 });
+				return;
+			}
+			if (prompt.includes(WAYS_OUTGROWN_TASK)) {
+				const call: LearnCall = { model, key, body, prompt };
+				state.outgrownCalls.push(call);
+				stream(res, model, `cmpl_outgrown_${state.outgrownCalls.length}`, { content: state.outgrownReplyFor(call) }, "stop", { prompt_tokens: 300, completion_tokens: 10, total_tokens: 310 });
+				return;
+			}
+			if (prompt.includes(WAY_NOW_TASK)) {
+				const call: LearnCall = { model, key, body, prompt };
+				state.wayCalls.push(call);
+				stream(res, model, `cmpl_way_${state.wayCalls.length}`, { content: state.wayReplyFor(call) }, "stop", { prompt_tokens: 300, completion_tokens: 10, total_tokens: 310 });
 				return;
 			}
 			if (!isLearnCall(prompt)) {
@@ -260,6 +331,18 @@ export async function startLearnModel(): Promise<LearnModel> {
 	const state: LearnModel = {
 		url: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/v1`,
 		learnCalls: [],
+		toldCalls: [],
+		toldReplyFor: () => '```json\n{"ops": []}\n```',
+		doneCalls: [],
+		doneReplyFor: () => '```json\n{"done": []}\n```',
+		wayCalls: [],
+		wayReplyFor: () => "```json\n{\"rules\": {}}\n```",
+		outgrownCalls: [],
+		outgrownReplyFor: () => "```json\n{\"rules\": {}}\n```",
+		rightCalls: [],
+		rightReplyFor: () => "```json\n{\"rules\": {}}\n```",
+		withItCalls: [],
+		withItReplyFor: () => '```json\n{"notes": {}}\n```',
 		otherCalls: [],
 		roomRequests: [],
 		roomLegs: [],
@@ -290,6 +373,7 @@ export async function startLearnModel(): Promise<LearnModel> {
 		},
 		refuseRooms: 0,
 		roomAnswer: "Done.",
+		roomSaysFirst: "",
 		close: () => gateway.close(),
 	};
 	return state;
@@ -305,11 +389,11 @@ export function writeLearnModelSettings(input: { agentDir: string; appDir: strin
 	fs.writeFileSync(path.join(input.appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
 }
 
-/** Where learning starts in a room, as the update writes it: null for a room that had no chat then. */
+/** Where learning starts in a room, as the update writes it; null: a room made by this version, as its creation writes it. */
 export function plantLearnStart(roomDir: string, learnsFrom: { conversationId: string; entryId: string } | null): void {
 	const file = path.join(roomDir, "runtime", "memory-update.json");
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.writeFileSync(file, `${JSON.stringify({ schemaVersion: 1, learnsFrom, doneAt: new Date().toISOString() })}\n`);
+	fs.writeFileSync(file, `${JSON.stringify({ schemaVersion: 1, learnsFrom, doneAt: new Date().toISOString(), ...(learnsFrom ? {} : { answersMarked: true }) })}\n`);
 }
 
 /** Memory switched on at `at`, as the switch writes it. */
@@ -370,10 +454,10 @@ export async function learnRooms(input: { root: string; cwd: string; chat: { pro
 	const answered = (room: Pick<LearnRoom, "session">, text: string, stopReason: "stop" | "error" = "stop", at = Date.now()): string =>
 		room.session.appendMessage({ role: "assistant", content: [{ type: "text", text }], api: "openai-completions", provider: input.chat.provider, model: input.chat.model, usage, stopReason, timestamp: at });
 	/** A tool call and its output. */
-	function readTool(room: Pick<LearnRoom, "session">, output: string, tool: { name: string; arguments: object; id?: string } = { name: "calendar", arguments: {} }): void {
+	function readTool(room: Pick<LearnRoom, "session">, output: string, tool: { name: string; arguments: object; id?: string; details?: object } = { name: "calendar", arguments: {} }): void {
 		const id = tool.id ?? `call_${Math.random().toString(36).slice(2, 10)}`;
 		room.session.appendMessage({ role: "assistant", content: [{ type: "toolCall", id, name: tool.name, arguments: tool.arguments }], api: "openai-completions", provider: input.chat.provider, model: input.chat.model, usage, stopReason: "toolUse", timestamp: Date.now() });
-		room.session.appendMessage({ role: "toolResult", toolCallId: id, toolName: tool.name, content: [{ type: "text", text: output }], isError: false, timestamp: Date.now() });
+		room.session.appendMessage({ role: "toolResult", toolCallId: id, toolName: tool.name, content: [{ type: "text", text: output }], ...(tool.details ? { details: tool.details } : {}), isError: false, timestamp: Date.now() });
 	}
 
 	const notesOf = (agentId: string) => loadMemoryDocument(agentId, { migrate: false }).doc.topics.flatMap((topic) => topic.entries);

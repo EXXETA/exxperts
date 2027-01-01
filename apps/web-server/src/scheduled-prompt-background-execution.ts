@@ -2,6 +2,21 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { rowUsageOf } from "./call-usage.js";
+import { reportBriefFor } from "./scheduled-report-brief.js";
+import { noticeUnopenedReports } from "./scheduled-report-offers.js";
+import { noteRunFailed } from "./tasks-after-limit.js";
+import { AI_DID_NOT_ANSWER, AiDidNotAnswerError } from "./unattended-failure.js";
+import { isTickedOff, reminderSaid } from "./due-reminders.js";
+import { lineWhenDue, reminderName, remindsOf } from "./room-jobs/reminder-words.js";
+import { isMailWaitRun } from "./everyday-apps/mail-wait-offer.js";
+import { readMailWaits } from "./everyday-apps/mail-waits.js";
+import { isFolderWaitRun } from "./folder-waits/folder-wait-offer.js";
+import { arrivedFor, readFolderWaits } from "./folder-waits/folder-waits.js";
+import { isWaitRun } from "./folder-waits/wait-run.js";
+import { WATCH_PROMPT_MARK } from "./room-browser/watch-prompt.js";
+import { stillWanted } from "./asked-by-app.js";
+import { RUN_STOPPED_REASON, runsNow } from "./scheduled-runs-now.js";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import {
@@ -18,15 +33,18 @@ import {
 	type BackgroundRunStatus,
 	type BackgroundRunTarget,
 } from "./background-runs.js";
-import { executePersistentRoomBackgroundPrompt, type PersistentRoomBackgroundSpend } from "./persistent-room-background-execution.js";
-import { RUN_QUESTION_DECLINED } from "./scheduled-run-question-declined.js";
+import { executePersistentRoomBackgroundPrompt, type PersistentRoomBackgroundExecutionResult, type PersistentRoomBackgroundSpend } from "./persistent-room-background-execution.js";
+import { RUN_AWAY, RUN_QUESTION_DECLINED, RUN_STEP_KEPT } from "./scheduled-run-question-declined.js";
 import { livePathHasTurns } from "./scheduled-run-nothing-new.js";
 import { QUESTION_NOT_NOW_REASON, QUESTION_UNANSWERED_REASON, type RunAccount } from "./scheduled-run-questions.js";
 import { whileReserved, type AnswerAsker } from "./room-answer-asker.js";
 import { createPersistentAgentInstance, deletePersistentAgentThread, recordPersistentAgentUnseenLandedAnswer } from "./persistent-agents.js";
+import { spendingStop } from "./spending-limit.js";
+import { SPENDING_LIMIT_CODE, spendingStopRunSentence } from "./spending-limit-words.js";
 import { appendUsageOnce, resolveUsageAuthType, USAGE_ROW_UNCHECKED, usageMovedNothing } from "./usage-log.js";
 import { INTERRUPTED_SCHEDULED_RUN_SENTENCE, SERVER_STOPPED_REASON, SERVER_STOPPING_CODE, serverStopping } from "./server-stop.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { giveRoomTo, roomCanGiveWay } from "./room-gives-way.js";
 import { ROOM_HOST_ENDED, cardWaitsIn, hostHoldingRoom, roomHosts } from "./room-live-sessions.js";
 import { activePersistentRoomLock } from "./persistent-agent-store.js";
 import {
@@ -45,6 +63,12 @@ import {
 	validatePersistentRoomScheduleRoomId,
 	type PersistentRoomScheduleJob,
 } from "../../../pi-package/extensions/schedule-prompt/index.js";
+
+/** Whether an AI wrote what the task says to do: it was made from a card in the chat, or waits for a mail or a file as such a card says. */
+function wordsByAi(roomId: string, job: PersistentRoomScheduleJob): boolean {
+	const from = isMailWaitRun(job) ? readMailWaits(roomId).find((wait) => job.prompt.includes(wait.instructions))?.requestId : isFolderWaitRun(job) ? readFolderWaits(roomId).find((wait) => job.prompt.includes(wait.instructions))?.requestId : job.requestId;
+	return from?.startsWith("offer-") === true;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = process.env.EXXETA_HOME ? path.resolve(process.env.EXXETA_HOME) : path.resolve(__dirname, "..", "..", "..");
@@ -104,6 +128,8 @@ export interface ProcessScheduledPromptBackgroundRunExecutionOnceInput {
 	executePrompt?: typeof executePersistentRoomBackgroundPrompt;
 	/** How long a run's turn may take; without it, the edition's limit, none on the desktop. */
 	runLimitMs?: number;
+	/** After this long a run goes on by itself, and the other rooms' tasks no longer wait for it. */
+	setAsideMs?: number;
 	/** Whether a run whose lease ran out runs again; without it, the edition's rule, yes on the desktop. */
 	retriesInterrupted?: boolean;
 	/** The server's logger, for the lines an operator's alerts read. */
@@ -118,7 +144,7 @@ export const SCHEDULED_RUN_TIME_LIMIT_REASON = "time_limit";
 export const INTERRUPTED_BY_RESTART_REASON = "interrupted_by_restart";
 
 // The ends of a run through its limit whose message is the sentence the person reads in the room.
-const LIMIT_ENDS: ReadonlySet<string> = new Set([SCHEDULED_RUN_TIME_LIMIT_REASON, QUESTION_NOT_NOW_REASON, QUESTION_UNANSWERED_REASON]);
+const LIMIT_ENDS: ReadonlySet<string> = new Set([SCHEDULED_RUN_TIME_LIMIT_REASON, QUESTION_NOT_NOW_REASON, QUESTION_UNANSWERED_REASON, RUN_STOPPED_REASON, AI_DID_NOT_ANSWER]);
 
 export function scheduledRunTimeLimitSentence(limitMs: number): string {
 	const minutes = Math.max(1, Math.round(limitMs / 60_000));
@@ -127,6 +153,7 @@ export function scheduledRunTimeLimitSentence(limitMs: number): string {
 
 const DEFAULT_EXECUTION_LIMIT = 1;
 const HELD_ROOM_RETRY_MS = 60 * 1000;
+const SET_ASIDE_AFTER_MS = 10 * 60 * 1000;
 const DEFAULT_EXECUTION_LEASE_MS = 5 * 60 * 1000;
 const DEFAULT_EXECUTION_HEARTBEAT_MS = 30 * 1000;
 // How often a run through the room's host looks for a card of its answer waiting.
@@ -311,8 +338,8 @@ function dropRunThread(roomId: string, threadId: string, logger: ScheduledRunLog
 }
 
 /**
- * Scheduled turns spend tokens like chat turns; account them to the room in the
- * shared ledger. Provider auth just succeeded, so the authType lookup can assume
+ * What a run spent that isn't in the shared ledger yet, as one row: a run through the room's host.
+ * One here writes each call as it ends (persistent-room-background-execution.ts). Provider auth just succeeded, so the authType lookup can assume
  * configured. Keyed on the run id so a re-executed run can never bill the same
  * occurrence twice; a row written without that check is told to the operator.
  */
@@ -326,11 +353,7 @@ function billRun(runId: string, roomId: string, { model, usage }: PersistentRoom
 		provider: model.provider,
 		authType: resolveUsageAuthType(model.provider, true),
 		kind: "scheduled",
-		input: usage.input ?? 0,
-		output: usage.output ?? 0,
-		cacheRead: usage.cacheRead ?? 0,
-		cacheWrite: usage.cacheWrite ?? 0,
-		cost: usage.cost ?? 0,
+		...rowUsageOf(usage),
 		runId,
 		...(usage.calls ? { calls: usage.calls } : {}),
 	}, (message) => console.warn(message));
@@ -346,14 +369,17 @@ async function executeClaimedRun(input: {
 	heartbeatMs: number;
 	executePrompt: typeof executePersistentRoomBackgroundPrompt;
 	runLimitMs: number | undefined;
+	setAsideMs: number;
 	logger: ScheduledRunLogger | undefined;
-	/** Called when the run's first card waits: the tick stops waiting for it. */
+	/** Called when the run's first card waits, or it takes long: the tick stops waiting for it. */
 	parked: () => void;
+	/** The conversation a page has just left to this run. */
+	left: string | undefined;
 }): Promise<ScheduledPromptBackgroundExecutionTransitionSummary> {
 	let run = updateRunningReason({ run: input.claimed, token: input.token, now: input.now });
 	const previousStatus = input.claimed.status;
 	const { roomId } = roomScope(run);
-	const preReadiness = checkScheduledPromptBackgroundRunExecutionReadiness({ run, now: input.now, workerId: input.workerId });
+	const preReadiness = checkScheduledPromptBackgroundRunExecutionReadiness({ run, now: input.now, workerId: input.workerId, left: input.left });
 	if (preReadiness.status !== "queued" || preReadiness.readiness.result !== "ready" || !preReadiness.target || preReadiness.target.kind === "none") {
 		const updated = updateClaimedBackgroundRunStatus({
 			runId: run.runId,
@@ -390,9 +416,10 @@ async function executeClaimedRun(input: {
 
 	let stopHeartbeat: (() => void) | null = null;
 	let limitTimer: ReturnType<typeof setTimeout> | undefined;
+	let setAside: ReturnType<typeof setTimeout> | undefined;
 	let cardCheck: ReturnType<typeof setInterval> | undefined;
 	try {
-		const postReadiness = throughHost ? preReadiness : checkScheduledPromptBackgroundRunExecutionReadiness({ run, now: new Date(), workerId: input.workerId, expectedSchedulerLockId: lockId });
+		const postReadiness = throughHost ? preReadiness : checkScheduledPromptBackgroundRunExecutionReadiness({ run, now: new Date(), workerId: input.workerId, expectedSchedulerLockId: lockId, left: input.left });
 		if (postReadiness.status !== "queued" || postReadiness.readiness.result !== "ready" || !postReadiness.target || postReadiness.target.kind === "none") {
 			const updated = updateClaimedBackgroundRunStatus({
 				runId: run.runId,
@@ -438,16 +465,27 @@ async function executeClaimedRun(input: {
 			return { runId: updated.runId, previousStatus, finalStatus: updated.status, reason: updated.reason ?? "already_completed", ...(evidence.threadId ? { threadId: evidence.threadId } : {}) };
 		}
 
+		// A plain reminder is said by the app itself, also where no AI may be asked any more.
+		const reminder = !isSharedServer() && remindsOf(schedule.job.prompt) !== null, line = reminder ? lineWhenDue(schedule.job.prompt, schedule.job.type === "once") : null;
+		const overLimit = line !== null ? null : await spendingStop(roomId, finalTarget.model?.provider);
+		if (overLimit) {
+			const updated = terminalUpdate({ run, token: input.token, status: "blocked", reason: SPENDING_LIMIT_CODE, message: spendingStopRunSentence(overLimit), target: finalTarget, now: new Date() });
+			return { runId: updated.runId, previousStatus, finalStatus: updated.status, reason: updated.reason ?? SPENDING_LIMIT_CODE };
+		}
+
 		const inputArtifacts = writeScheduledPromptBackgroundRunInputArtifact({ run, prompt: schedule.prompt, snapshottedAt: new Date() });
 		run = updateRunningReason({ run, token: input.token, now: new Date(), target: finalTarget, artifacts: inputArtifacts });
 		stopHeartbeat = startHeartbeat({ roomId, lockOwner: owner, runId: run.runId, token: input.token, leaseMs: input.leaseMs, heartbeatMs: input.heartbeatMs });
 		const turnId = `scheduled_${run.runId}`;
 		const limit = new AbortController();
+		runsNow.set(run.runId, { runId: run.runId, roomId, taskId: schedule.job.id, name: schedule.job.name, startedAt: Date.now(), limit });
+		setAside = setTimeout(input.parked, input.setAsideMs);
 		const runLimitMs = input.runLimitMs;
 		if (runLimitMs !== undefined) {
 			limitTimer = setTimeout(() => limit.abort(Object.assign(new Error(scheduledRunTimeLimitSentence(runLimitMs)), { code: SCHEDULED_RUN_TIME_LIMIT_REASON })), runLimitMs);
 		}
-		// A cut run paid for what it did so far. A cut that moved nothing is no turn, as a failed call is none.
+		// Through the room's host, a cut or failed run paid for what it did so far; here each call is in the log as it ends.
+		// One that moved nothing is no turn, as a failed call is none.
 		const onCut = (spent: PersistentRoomBackgroundSpend) => {
 			if (spent.usage && !usageMovedNothing(spent.usage)) billRun(run.runId, roomId, spent, input.logger);
 		};
@@ -467,7 +505,7 @@ async function executeClaimedRun(input: {
 			cardCheck.unref?.();
 		}
 		const result = throughHost
-			? await throughHost.runScheduled({ runId: run.runId, prompt: schedule.prompt, signal: limit.signal, onCut, account })
+			? await throughHost.runScheduled({ runId: run.runId, prompt: schedule.prompt, byAi: wordsByAi(roomId, schedule.job), signal: limit.signal, onCut, account })
 			: await runHere(() => input.executePrompt({
 				roomId,
 				target: finalTarget,
@@ -476,17 +514,22 @@ async function executeClaimedRun(input: {
 				turnId,
 				connectionId: `scheduler:${run.runId}`,
 				signal: limit.signal,
-				onCut,
 				// Not now and an unanswered question end the run as the time limit does.
 				questions: { taskName: schedule.job.name, account, stop: (reason) => limit.abort(reason), cardOpened: input.parked },
 				tellOnlyNew: schedule.job.tellOnlyNew === true && !isSharedServer(),
 				memoryOff: schedule.job.memoryOff === true,
+				byAi: wordsByAi(roomId, schedule.job),
+				arrived: isSharedServer() ? null : arrivedFor(roomId, schedule.job),
+				...(reminder ? { reminder: { line } } : isSharedServer() ? {} : { brief: reportBriefFor(run, schedule.job) }),
+				task: { name: schedule.job.name, ...(run.source.dueAt ? { dueAt: run.source.dueAt } : {}) },
 			}));
-		const nothingNew = "nothingNew" in result && result.nothingNew === true;
+		// A page, a mail or a file nobody waits for any more is told to nobody, also where its run had just ended.
+		const unwanted = (isWaitRun(schedule.job) || schedule.job.prompt.startsWith(WATCH_PROMPT_MARK)) && !stillWanted(roomId, schedule.job.id);
+		const nothingNew = unwanted || ("nothingNew" in result && result.nothingNew === true);
 		// The output artifact is the idempotency evidence: it must land before the usage row so a
 		// crash in between makes lease recovery short-circuit to already_completed instead of
 		// generating (and billing) the same run a second time.
-		const outputArtifacts = writeScheduledPromptBackgroundRunOutputArtifact({ run, assistantText: result.assistantText, nothingNew, completedAt: new Date() });
+		const outputArtifacts = writeScheduledPromptBackgroundRunOutputArtifact({ run, assistantText: result.assistantText, nothingNew, closedPages: (result as Partial<PersistentRoomBackgroundExecutionResult>).closedPages, completedAt: new Date() });
 		billRun(run.runId, roomId, result, input.logger);
 		// Kept with the run, its conversation made for it alone can go: a cut before this leaves it, the answer still in it.
 		if ("dropThread" in result && result.dropThread === true) dropRunThread(roomId, result.threadId, input.logger);
@@ -496,16 +539,20 @@ async function executeClaimedRun(input: {
 		// the badge survives a restart. Best-effort: a completed, paid run must
 		// never fail on this bookkeeping.
 		// Through the room's session the host marks it, and tells its pages.
-		if (!throughHost && !nothingNew) try {
+		// A reminder is told by itself, and one ticked off before its room had answered leaves nothing to look at.
+		if (!throughHost && !nothingNew && !(reminder && isTickedOff(schedule.job.id, run.source.dueAt))) try {
+			if (reminder) reminderSaid(roomId, { turnId, id: schedule.job.id, name: reminderName(schedule.job) });
 			recordPersistentAgentUnseenLandedAnswer(roomId, {
 				threadId: result.threadId,
 				turnId,
 				terminalReason: "completed",
 				origin: "scheduled-run",
+				...(reminder ? { reminder: { id: schedule.job.id, name: reminderName(schedule.job) } } : {}),
 			});
 		} catch (error) {
 			console.warn(`failed to record unseen landed-answer marker for scheduled run ${run.runId}: ${safeErrorMessage(error)}`);
 		}
+		if (!nothingNew && !reminder) noticeUnopenedReports(roomId, schedule.job, run.runId);
 		const declinedQuestions = Array.isArray(result.declinedQuestions) ? result.declinedQuestions : [];
 		const succeededTarget: BackgroundRunTarget = {
 			...finalTarget,
@@ -526,7 +573,7 @@ async function executeClaimedRun(input: {
 					: "Scheduled prompt background run completed. Questions came up during the run and were answered with safe defaults; the conversation says which ones.",
 			target: succeededTarget,
 			artifacts: outputArtifacts,
-			...(declinedQuestions.length ? { warnings: [...run.warnings, RUN_QUESTION_DECLINED] } : {}),
+			...(declinedQuestions.length || result.keptSteps || result.away ? { warnings: [...run.warnings, ...(declinedQuestions.length ? [RUN_QUESTION_DECLINED] : []), ...(result.keptSteps ? [RUN_STEP_KEPT] : []), ...(result.away ?? []).map((app) => RUN_AWAY[app])] } : {}),
 			now: new Date(),
 		});
 		return { runId: updated.runId, previousStatus, finalStatus: updated.status, reason: updated.reason ?? "completed", threadId: result.threadId };
@@ -579,16 +626,19 @@ async function executeClaimedRun(input: {
 				message,
 				target: run.target ?? target,
 				...(run.artifacts ? { artifacts: run.artifacts } : {}),
-				error: { code: safeErrorCode(error), message },
+				error: { code: safeErrorCode(error), message, ...(error instanceof AiDidNotAnswerError ? { ai: error.ai } : {}) },
 				now: new Date(),
 			});
 		} catch {
 			throw error;
 		}
+		noteRunFailed(updated);
 		return { runId: updated.runId, previousStatus, finalStatus: updated.status, reason: updated.reason ?? "execution_failed", ...(updated.target?.threadId ? { threadId: updated.target.threadId } : {}) };
 	} finally {
 		clearTimeout(limitTimer);
+		clearTimeout(setAside);
 		clearInterval(cardCheck);
+		runsNow.delete(run.runId);
 		if (stopHeartbeat) stopHeartbeat();
 		if (owner) try { roomLock.release(roomId, owner); } catch {}
 	}
@@ -641,7 +691,7 @@ export async function processScheduledPromptBackgroundRunExecutionOnce(
 	const runLimitMs = input.runLimitMs ?? serverHooks().scheduledRunLimitMs?.();
 	const retriesInterrupted = input.retriesInterrupted ?? serverHooks().retriesInterruptedScheduledRuns?.() ?? true;
 
-	const recoveredRecords = recoverExpiredBackgroundRunLeases({ kind: "scheduled-prompt", now, limit, ...(retriesInterrupted ? {} : { endInsteadOfRetry: endInterruptedRun }) });
+	const recoveredRecords = recoverExpiredBackgroundRunLeases({ kind: "scheduled-prompt", now, limit, stillRuns: (runId) => runsNow.has(runId), ...(retriesInterrupted ? {} : { endInsteadOfRetry: endInterruptedRun }) });
 	reviveTransientlyBlockedBackgroundRuns({ kind: "scheduled-prompt", now, limit, metCurrentConversation: scheduledRunMetCurrentConversation });
 	const recovered = recoveredRecords.map((record) => ({
 		runId: record.runId,
@@ -670,6 +720,13 @@ export async function processScheduledPromptBackgroundRunExecutionOnce(
 			skipped.push({ runId: candidate.runId, reason: "room_already_processed_this_tick" });
 			continue;
 		}
+		// An open room nobody is using makes way for its task (room-gives-way.ts), and only for one that can run then.
+		const due = roomId ? readEnabledSchedulePrompt(candidate) : null;
+		let left: string | undefined;
+		if (roomId && due && "job" in due) {
+			const reminder = remindsOf(due.prompt) !== null;
+			if (roomCanGiveWay(roomId, lineWhenDue(due.prompt, due.job.type === "once") !== null) && checkScheduledPromptBackgroundRunExecutionReadiness({ run: candidate, now, workerId, pageLeaves: true }).readiness.result === "ready") left = await giveRoomTo(roomId, { name: reminder ? reminderName(due.job) : due.job.name, runId: candidate.runId });
+		}
 		if (waitsForHeldRoom(candidate, now)) continue;
 
 		const token = generateBackgroundRunLeaseToken();
@@ -689,13 +746,13 @@ export async function processScheduledPromptBackgroundRunExecutionOnce(
 		counts.claimed = claimedCount;
 		let parks!: () => void;
 		const cardWaits = new Promise<true>((resolve) => { parks = () => resolve(true); });
-		const running = executeClaimedRun({ claimed, token, workerId, now, leaseMs, heartbeatMs, executePrompt, runLimitMs, logger: input.logger, parked: parks });
+		const running = executeClaimedRun({ claimed, token, workerId, now, leaseMs, heartbeatMs, executePrompt, runLimitMs, setAsideMs: input.setAsideMs ?? SET_ASIDE_AFTER_MS, logger: input.logger, parked: parks, left });
 		const setAside = await Promise.race([running.then(() => false, () => false), cardWaits]);
 		try {
 			let tookTurn: boolean;
 			if (setAside) {
-				// Its card waits: the tick goes on without it. It keeps its room's lock and lease, so its room is done for
-				// the tick and runs nothing else until it ends, and it records its own end.
+				// Its card waits, or it takes long: the tick goes on without it. It keeps its room's lock and lease, so its room
+				// is done for the tick and runs nothing else until it ends, and it records its own end.
 				parked.push({ runId: claimed.runId, ended: running.catch(() => latestTransition(candidate.runId, candidate.status)) });
 				if (roomId) processedRooms.add(roomId);
 				tookTurn = true;

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getModelsPath, stripJsonComments } from "@exxeta/exxperts-runtime";
+import { getModelsPath, stripJsonComments, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { effectiveGatewayModel, GATEWAY_EFFORT_INTENSITIES, type EffectiveGatewayModel, type GatewayEffortIntensity, type GatewayThinkingLevels, type OpenAiCompatibleGateway } from "./openai-compatible-gateways.js";
 
 /**
@@ -92,7 +92,7 @@ function readModelsJsonLeniently(modelsPath: string): JsonObject {
 	return read.state === "ok" ? read.data : {};
 }
 
-function requireReadableModelsJson(modelsPath: string): { root: JsonObject; existed: boolean } {
+export function requireReadableModelsJson(modelsPath: string): { root: JsonObject; existed: boolean } {
 	const read = readModelsJson(modelsPath);
 	if (read.state === "absent") return { root: {}, existed: false };
 	if (read.state === "unreadable") {
@@ -129,9 +129,7 @@ function backupModelsJson(modelsPath: string): void {
 function writeModelsJson(modelsPath: string, data: JsonObject, existed: boolean): void {
 	fs.mkdirSync(path.dirname(modelsPath), { recursive: true, mode: 0o700 });
 	if (existed) backupModelsJson(modelsPath);
-	const tmpPath = `${modelsPath}.tmp-${process.pid}-${Date.now()}`;
-	fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, "\t")}\n`, { mode: 0o600 });
-	fs.renameSync(tmpPath, modelsPath);
+	writeFileAtomic(modelsPath, `${JSON.stringify(data, null, "\t")}\n`);
 }
 
 function providersOf(root: JsonObject): JsonObject {
@@ -253,17 +251,17 @@ function catalogEntryFromEffective(id: string, name: string, effective: Effectiv
 }
 
 /**
- * Anthropic-style cache markers, only where both halves are certain: the
- * gateway declared prompt caching for the deployment AND the model is
- * Claude-family, whose deployments read Anthropic's cache_control blocks.
- * Verified live: a marker on a GPT deployment is harmlessly ignored, because
- * it caches on its own, but pointless; one on a deployment that never
- * declared caching (deepseek behind Bedrock) fails the whole request with a
- * 500. Nova declares the flag too but is untested, so it is deliberately left
- * out until a real turn against it proves the markers survive.
+ * Anthropic-style cache markers for every Claude model whose gateway doesn't
+ * say that it takes none: Claude keeps nothing in its cache unless a prompt is
+ * marked, so without them the whole chat is paid in full with each message. A
+ * gateway often can't say (its key may not read the model's details), so
+ * silence is no reason to leave them out; the runtime takes them out again
+ * where they are refused. Other models get none: GPT caches on its own, and a
+ * marker has been seen failing the whole request of one that takes none
+ * (deepseek behind Bedrock). Nova is untested, so it is left out too.
  */
 function compatCacheControlFormat(modelId: string, effective: EffectiveGatewayModel): "anthropic" | undefined {
-	return effective.promptCaching === true && /claude/i.test(modelId) ? "anthropic" : undefined;
+	return effective.promptCaching !== false && (effective.claude || /claude/i.test(modelId)) ? "anthropic" : undefined;
 }
 
 /** Every model the gateway needs registered: its room models plus the one that runs Memorize and Review. */

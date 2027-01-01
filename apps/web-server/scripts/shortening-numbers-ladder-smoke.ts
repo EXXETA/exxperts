@@ -36,7 +36,7 @@ try {
 	const agents = await import("../src/persistent-agents.js");
 	const { writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
 	const { buildPersistentAgentBootContext } = await import("../src/persistent-agent-boot.js");
-	const { roomToolListTokens } = await import("../src/persistent-room-tool-policy.js");
+	const { roomToolListTokens } = await import("../src/room-tool-tokens.js");
 	const { resolvePersistentRoomEffectiveWorkspacePolicy } = await import("../src/persistent-room-workspace-policy.js");
 	const { roomNumbers, SMALLEST_MARGIN, startTextTokens } = await import("../src/room-shortening-numbers.js");
 

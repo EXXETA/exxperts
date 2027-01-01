@@ -147,7 +147,7 @@ try {
 			EXXPERTS_CODING_AGENT_DIR: agentDir,
 			EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot,
 		}) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 20_000);

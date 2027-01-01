@@ -26,7 +26,8 @@ import { startSmokeServer } from "./smoke-server-start.js";
 //   removes the pointer;
 // - adopt mode uses the target's data as-is and moves NOTHING;
 // - a pointer naming a missing folder fails resolution loudly (a synced
-//   drive that is not there must not silently look like data loss);
+//   drive that is not there must not silently look like data loss), and a
+//   move away from such a folder waits for it;
 // - a server a test starts writes a move's intent in the test's own home,
 //   never in the home of the account the test runs under, where the
 //   installed app would carry it out at its next start.
@@ -49,7 +50,7 @@ const stateProfiles = createRequire(import.meta.url)(path.join(repoRoot, "bin", 
 	planHomeMove: (currentHome: string, target: string) => { dir: string; mode: string; moving: string[] };
 	prepareHomeMove: (loginHome: string, currentHome: string, target: string) => { dir: string; mode: string; moving: string[]; token: string };
 	migrateStateFamily: (fromHome: string, toDir: string) => void;
-	performPendingHomeMove: (loginHome: string) => { to: string; mode: string } | null;
+	performPendingHomeMove: (loginHome: string) => { to: string; mode: string; aside?: string[]; kept?: string[] } | null;
 	homePointerPath: (loginHome: string) => string;
 	homeMoveIntentPath: (loginHome: string) => string;
 	writeHomePointer: (loginHome: string, dir: string | null) => void;
@@ -65,15 +66,21 @@ const unit = path.join(tempRoot, "unit");
 	const to = path.join(unit, "to");
 	fs.mkdirSync(path.join(from, ".exxperts", "app"), { recursive: true });
 	fs.writeFileSync(path.join(from, ".exxperts", "app", "sentinel.txt"), "precious");
-	fs.mkdirSync(path.join(from, ".exxperts-demo", ".exxperts"), { recursive: true });
+	// The rooms' Linux computers, whose disks a copy would fill.
+	for (const tree of [".exxperts", path.join(".exxperts-demo", ".exxperts")]) {
+		fs.mkdirSync(path.join(from, tree, "app", "linux-computer"), { recursive: true });
+		fs.writeFileSync(path.join(from, tree, "app", "linux-computer", "disk"), "as large as a disk");
+	}
+	fs.writeFileSync(path.join(from, ".exxperts-demo", ".exxperts", "app", "demo.txt"), "a second profile");
 	fs.mkdirSync(path.join(from, ".exxperts.deleting-husk"), { recursive: true });
 	fs.mkdirSync(path.join(from, "unrelated"), { recursive: true });
 	fs.writeFileSync(path.join(from, ".exxperts.home.json"), "{}");
 	fs.mkdirSync(to, { recursive: true });
 	assert(stateProfiles.listStateFamily(from).join(",") === ".exxperts,.exxperts-demo", "the family is the standard tree plus profiles, nothing dotted");
 	stateProfiles.migrateStateFamily(from, to);
+	for (const tree of [".exxperts", path.join(".exxperts-demo", ".exxperts")]) assert(!fs.existsSync(path.join(to, tree, "app", "linux-computer")), `the rooms' Linux computers were copied along: ${tree}`);
 	assert(fs.readFileSync(path.join(to, ".exxperts", "app", "sentinel.txt"), "utf8") === "precious", "the standard tree must arrive with its data");
-	assert(fs.existsSync(path.join(to, ".exxperts-demo")), "profiles must arrive too");
+	assert(fs.readFileSync(path.join(to, ".exxperts-demo", ".exxperts", "app", "demo.txt"), "utf8") === "a second profile", "profiles must arrive too");
 	assert(!fs.existsSync(path.join(from, ".exxperts")) && !fs.existsSync(path.join(from, ".exxperts-demo")), "the family must leave the old home");
 	assert(fs.existsSync(path.join(from, ".exxperts.deleting-husk")) && fs.existsSync(path.join(from, "unrelated")) && fs.existsSync(path.join(from, ".exxperts.home.json")), "everything that is not the family must stay behind");
 
@@ -215,6 +222,136 @@ const unit = path.join(tempRoot, "unit");
 	}
 }
 
+// 2e. A move cut off after its first folder was copied, with the old home written to before the next start (another copy
+// of the app, a synced folder): nothing written there is lost, and nothing is deleted that stands nowhere else.
+{
+	const cutOff = (name: string) => {
+		const login = path.join(tempRoot, name);
+		const to = path.join(tempRoot, `${name}-to`);
+		for (const [home, words] of [[login, "newest words"], [to, "older words"]] as const) {
+			fs.mkdirSync(path.join(home, ".exxperts", "app"), { recursive: true });
+			fs.writeFileSync(path.join(home, ".exxperts", "app", "chat.txt"), words);
+			fs.writeFileSync(path.join(home, ".exxperts", "app", "same.txt"), "the same in both");
+		}
+		fs.mkdirSync(path.join(login, ".exxperts-demo", ".exxperts"), { recursive: true });
+		fs.writeFileSync(path.join(login, ".exxperts-demo", ".exxperts", "demo.txt"), "a second profile");
+		fs.writeFileSync(`${stateProfiles.homeMoveIntentPath(login)}.running`, JSON.stringify({ from: login, to, mode: "migrate", attempt: 1 }));
+		const chat = (home: string) => path.join(home, ".exxperts", "app", "chat.txt");
+		return { login, to, chat };
+	};
+	const words = (file: string) => fs.readFileSync(file, "utf8");
+	const warn = console.warn;
+	const said: string[] = [];
+	console.warn = (line: string) => { said.push(line); };
+	try {
+		const changed = cutOff("home-cut-off");
+		const moved = stateProfiles.performPendingHomeMove(changed.login);
+		assert(words(changed.chat(changed.to)) === "newest words", "what was written to the old home after the cut must be in the new one");
+		assert(moved?.aside?.length === 1 && path.basename(moved.aside[0]!) === "Earlier copy of exxperts" && words(path.join(moved.aside[0]!, "app", "chat.txt")) === "older words", `the earlier copy must stay beside it under a plain name, got ${JSON.stringify(moved)}`);
+		assert(stateProfiles.listStateFamily(changed.to).join(",") === ".exxperts,.exxperts-demo" && stateProfiles.listStateFamily(changed.login).length === 0, "the move is finished, and the earlier copy counts as no data");
+		assert(said.some((line) => line.includes(moved.aside![0]!)), "where the earlier copy is must be said");
+
+		const equal = cutOff("home-cut-off-equal");
+		fs.writeFileSync(equal.chat(equal.login), "older words");
+		assert(stateProfiles.performPendingHomeMove(equal.login)?.aside?.length === 0 && fs.readdirSync(equal.to).sort().join(",") === ".exxperts,.exxperts-demo", "a finished copy that still holds everything is kept, with no second one");
+		assert(stateProfiles.listStateFamily(equal.login).length === 0, "and its source goes");
+
+		// The pointer already names the new home: the copy there is the data, whatever the old home holds.
+		const whole = cutOff("home-moved-whole");
+		stateProfiles.writeHomePointer(whole.login, whole.to);
+		const kept = stateProfiles.performPendingHomeMove(whole.login)?.kept;
+		assert(words(whole.chat(whole.to)) === "older words", "a home the pointer names is never written over");
+		assert(kept?.join() === path.join(whole.login, ".exxperts") && words(whole.chat(whole.login)) === "newest words", `what stands only in the old home must stay there, got ${JSON.stringify(kept)}`);
+		assert(!fs.existsSync(path.join(whole.login, ".exxperts-demo")), "a source whose copy holds everything goes");
+
+		// Written to while the copy runs.
+		const during = cutOff("home-written-during");
+		fs.rmSync(during.to, { recursive: true });
+		const cpSync = fs.cpSync;
+		fs.cpSync = ((...args: Parameters<typeof cpSync>) => {
+			cpSync(...args);
+			fs.writeFileSync(during.chat(during.login), "words of the last second");
+		}) as typeof cpSync;
+		try { stateProfiles.performPendingHomeMove(during.login); } finally { fs.cpSync = cpSync; }
+		assert(words(during.chat(during.to)) === "newest words" && words(during.chat(during.login)) === "words of the last second", "a source written to during the copy must not be deleted");
+	} finally {
+		console.warn = warn;
+	}
+}
+
+// 2f. A move away from a drive that isn't there when it is to happen: the app stays with the old place and says so, never
+// opens the empty new one, and makes the move once the drive is back.
+{
+	const refusal = (login: string): string => {
+		try {
+			return `opened ${stateProfiles.resolveStateHome(login, {}).home}`;
+		} catch (error) {
+			return (error as Error).message;
+		}
+	};
+	const planned = (name: string, mode: string) => {
+		const at = path.join(tempRoot, name);
+		const [login, drive, to, away] = ["login", "drive", "new", "away"].map((each) => path.join(at, each)) as [string, string, string, string];
+		fs.mkdirSync(login, { recursive: true });
+		fs.mkdirSync(path.join(drive, ".exxperts", "app"), { recursive: true });
+		fs.writeFileSync(path.join(drive, ".exxperts", "app", "chat.txt"), "my words");
+		if (mode === "migrate") stateProfiles.writeHomePointer(login, drive);
+		stateProfiles.prepareHomeMove(login, mode === "migrate" ? drive : login, mode === "migrate" ? to : drive);
+		const running = `${stateProfiles.homeMoveIntentPath(login)}.running`;
+		return { login, drive, to, away, running, arrived: () => fs.existsSync(path.join(to, ".exxperts", "app", "chat.txt")) };
+	};
+	// Unplugged, a drive takes its folder along, or leaves an empty one behind. The move may have begun before.
+	for (const emptyFolder of [false, true]) for (const begun of [false, true]) {
+		const { login, drive, to, away, running, arrived } = planned(`home-drive-gone-${emptyFolder}-${begun}`, "migrate");
+		if (begun) fs.renameSync(stateProfiles.homeMoveIntentPath(login), running);
+		fs.renameSync(drive, away);
+		if (emptyFolder) fs.mkdirSync(drive);
+		for (let start = 1; start <= 3; start++) {
+			assert(stateProfiles.performPendingHomeMove(login) === null && !fs.existsSync(to), "nothing moves while the drive isn't there");
+			assert(refusal(login).includes(drive) && /right now.*The move you started goes on once it is back/.test(refusal(login)), `the drive must be said to be missing, got ${refusal(login)}`);
+		}
+		fs.rmSync(drive, { recursive: true, force: true });
+		fs.renameSync(away, drive);
+		assert(stateProfiles.performPendingHomeMove(login)?.to === to && arrived() && stateProfiles.resolveStateHome(login, {}).home === to, "with the drive back, the move happens");
+	}
+	// It goes while the copy looks for what there is.
+	const during = planned("home-drive-gone-during", "migrate");
+	const mkdirSync = fs.mkdirSync;
+	fs.mkdirSync = ((...args: Parameters<typeof mkdirSync>) => {
+		if (args[0] === during.to) fs.renameSync(during.drive, during.away);
+		return mkdirSync(...args);
+	}) as typeof mkdirSync;
+	let failure: Error | null = null;
+	try { stateProfiles.performPendingHomeMove(during.login); } catch (error) { failure = error as Error; } finally { fs.mkdirSync = mkdirSync; }
+	assert(failure !== null && /is not there right now/.test(failure.message) && refusal(during.login).includes(during.drive), `a drive that goes during the move: ${failure?.message}, ${refusal(during.login)}`);
+	fs.renameSync(during.away, during.drive);
+	assert(stateProfiles.performPendingHomeMove(during.login)?.to === during.to && during.arrived(), "that move happens too once the drive is back");
+	// The drive is there all the while, but one look into it fails as the copy begins: the pointer never goes to an empty home.
+	const once = planned("home-look-fails-once", "migrate"), { readdirSync } = fs;
+	let begun = false, looks = 0;
+	fs.mkdirSync = ((...args: Parameters<typeof mkdirSync>) => { begun ||= args[0] === once.to; return mkdirSync(...args); }) as typeof mkdirSync;
+	fs.readdirSync = ((...args: Parameters<typeof readdirSync>) => {
+		if (begun && args[0] === once.drive && ++looks === 1) throw Object.assign(new Error("EIO"), { code: "EIO" });
+		return readdirSync(...args);
+	}) as typeof readdirSync;
+	failure = null;
+	try { stateProfiles.performPendingHomeMove(once.login); } catch (error) { failure = error as Error; } finally { Object.assign(fs, { mkdirSync, readdirSync }); }
+	assert(looks > 0 && failure !== null && stateProfiles.resolveStateHome(once.login, {}).home === once.drive && !once.arrived(), `the app stays with its data, got ${failure?.message}, ${refusal(once.login)}`);
+	// Who starts over without the drive is not moved away from there when it comes back.
+	const over = planned("home-drive-gone-over", "migrate");
+	// And a drive whose data was to be used, gone before that: the app stays where it is.
+	const adopting = planned("home-drive-gone-adopting", "adopt");
+	for (const { login, drive, away } of [over, adopting]) {
+		stateProfiles.writeHomePointer(login, null);
+		fs.renameSync(drive, away);
+		failure = null;
+		try { stateProfiles.performPendingHomeMove(login); } catch (error) { failure = error as Error; }
+		assert(failure !== null && /is not there right now/.test(failure.message) && !fs.existsSync(drive), `a drive that isn't there must be said to be missing, got ${failure?.message}`);
+		fs.renameSync(away, drive);
+		assert(stateProfiles.performPendingHomeMove(login) === null && stateProfiles.resolveStateHome(login, {}).home === login, "and the app stays where it is");
+	}
+}
+
 // 3. A pointer naming a missing folder fails loudly instead of falling back.
 {
 	const home = path.join(unit, "pointer-home");
@@ -290,9 +427,9 @@ async function api(route: string, init: AuthedFetchInit = {}): Promise<{ status:
 }
 
 // Apply a move and wait for the sentinel exit, like the switch smoke does.
-async function applyAndAwaitExit(server: ChildProcessWithoutNullStreams, dir: string, intentHome = loginHome): Promise<void> {
+async function applyAndAwaitExit(server: ChildProcessWithoutNullStreams, dir: string, intentHome = loginHome, mode?: string): Promise<void> {
 	const exited = new Promise<number | null>((resolve) => server.once("exit", (code) => resolve(code)));
-	const response = await api("/api/settings/state-home/apply", { method: "POST", body: JSON.stringify({ dir }) });
+	const response = await api("/api/settings/state-home/apply", { method: "POST", body: JSON.stringify({ dir, mode }) });
 	assert(response.status === 200 && response.body?.restarting === true, `apply: expected restarting reply, got ${response.status} ${JSON.stringify(response.body)}`);
 	assert(response.body.signInPath === `/auth/session?token=${encodeURIComponent(SMOKE_AUTH_TOKEN)}`, `apply reply must carry the sign-in link, got ${response.body.signInPath}`);
 	let exitTimer: NodeJS.Timeout | undefined;
@@ -315,6 +452,13 @@ try {
 	const plan = await api("/api/settings/state-home/plan", { method: "POST", body: JSON.stringify({ dir: newHome }) });
 	assert(plan.status === 200 && plan.body.mode === "migrate", `plan must be a migration, got ${JSON.stringify(plan.body)}`);
 	assert(plan.body.moving.includes(".exxperts") && plan.body.moving.includes(".exxperts-Demo A"), `the plan must disclose what moves, got ${JSON.stringify(plan.body.moving)}`);
+	assert(plan.body.linux === false, "no room has a Linux computer, so the question names none");
+	for (const app of [path.join(loginHome, ".exxperts-Demo A", ".exxperts", "app"), standardApp]) {
+		const linux = path.join(app, "linux-computer");
+		fs.mkdirSync(linux, { recursive: true });
+		assert((await api("/api/settings/state-home/plan", { method: "POST", body: JSON.stringify({ dir: newHome }) })).body.linux === true, `the plan says that the rooms' Linux computers stay behind: ${linux}`);
+		if (app !== standardApp) fs.rmSync(linux, { recursive: true });
+	}
 	assert((await api("/api/settings/state-home/plan", { method: "POST", body: JSON.stringify({ dir: loginHome }) })).status === 409, "planning the current home must 409");
 
 	// Apply, then play the supervisor: execute the move between legs.
@@ -351,7 +495,13 @@ try {
 	await waitForServer(server, baseUrl, 30000);
 	const adoptPlan = await api("/api/settings/state-home/plan", { method: "POST", body: JSON.stringify({ dir: synced }) });
 	assert(adoptPlan.status === 200 && adoptPlan.body.mode === "adopt" && adoptPlan.body.moving.length === 0, `adopt plan: ${JSON.stringify(adoptPlan.body)}`);
-	await applyAndAwaitExit(server, synced);
+	// Data that came into the folder after the question about an empty one brings programs of its own: nobody agreed to those.
+	for (const mode of [undefined, "migrate"]) {
+		const refused = await api("/api/settings/state-home/apply", { method: "POST", body: JSON.stringify({ dir: synced, mode }) });
+		assert(refused.status === 409 && /Choose it again/.test(refused.body.error), `a folder's data is used without its question: ${JSON.stringify(refused)}`);
+		assert(!fs.existsSync(stateProfiles.homeMoveIntentPath(loginHome)), "a refused move leaves an intent");
+	}
+	await applyAndAwaitExit(server, synced, loginHome, "adopt");
 	server = null;
 	assert(stateProfiles.performPendingHomeMove(loginHome)?.mode === "adopt", "the supervisor must record an adopt");
 	assert(fs.readFileSync(path.join(standardApp, "smoke-sentinel.txt"), "utf8") === "my precious data", "an adopt must move nothing out of the old home");

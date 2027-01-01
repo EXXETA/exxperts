@@ -11,6 +11,8 @@ import { useSyncExternalStore } from "react";
 let empty = true;
 // When the box last went from empty to holding text.
 let draftStartedAt: number | null = null;
+// When a draft that was put away and brought back was first begun: it is still the text it was, whatever stood over it then.
+let broughtBackAt: number | null = null;
 let pageFocus = true;
 const listeners = new Set<() => void>();
 
@@ -21,7 +23,16 @@ function notify(): void {
 export function setComposerEmpty(value: boolean): void {
 	if (empty === value) return;
 	empty = value;
-	draftStartedAt = value ? null : Date.now();
+	draftStartedAt = value ? null : broughtBackAt ?? Date.now();
+	broughtBackAt = null;
+	notify();
+}
+
+/** The box now holds another draft, begun at `at` when it was put away earlier (another room was open, or the page loaded again). */
+export function draftPlaced(at: number | undefined): void {
+	broughtBackAt = empty ? at ?? null : null;
+	if (empty) return;
+	draftStartedAt = at ?? Date.now();
 	notify();
 }
 
@@ -30,14 +41,17 @@ export function currentDraftStartedAt(): number | null {
 	return draftStartedAt;
 }
 
+/** How long a question has to stand before a text begun under it counts as an answer to it: until then the person was most likely reaching for the box, and never read it. */
+export const QUESTION_READ_MS = 2_000;
+
 /**
  * Whether sending the box's text declines a question that opened at
- * `openedAt`: only when the question was already open when the text was
- * started, so a question that opens under the person's typing never changes
- * what their Enter does.
+ * `openedAt`: only when the question had stood long enough to be read when the
+ * text was started, so a question that opens under the person's typing, or as
+ * they begin, never changes what their Enter does. Their message waits instead.
  */
 export function messageDeclinesQuestion(openedAt: number | undefined, startedAt: number | null): boolean {
-	return openedAt !== undefined && startedAt !== null && openedAt <= startedAt;
+	return openedAt !== undefined && startedAt !== null && openedAt + QUESTION_READ_MS <= startedAt;
 }
 
 /** A field that types, the message box included. */

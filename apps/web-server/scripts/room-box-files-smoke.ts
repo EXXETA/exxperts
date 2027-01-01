@@ -32,7 +32,7 @@ import { createPersistentRoomCapabilityPolicy, createPersistentRoomDefaultCapabi
 import { createPersistentRoomWorkspaceTools, openedWithoutAsking } from "../src/persistent-room-workspace-tools.js";
 import { createRoomCommandTools } from "../src/room-command-tool.js";
 import { registerServerHooks } from "../src/server-hooks.js";
-import { closedRefusal, type FencedPath, fencePath, type FenceRoot, neverChanged, ownTempRefusal, readOnlyFolder, type RoomFence, roomFence, RoomFilesError } from "../src/room-files.js";
+import { closedRefusal, type FencedPath, fencePath, type FenceRoot, neverChanged, ownTempRefusal, type RoomFence, roomFence, RoomFilesError } from "../src/room-files.js";
 import { fileProgramPidsIn } from "./smoke-file-programs.js";
 import { freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, waitForServer } from "./smoke-server-process.js";
 
@@ -629,7 +629,7 @@ async function main(): Promise<void> {
 		}
 	});
 
-	await row("in a room that asks nothing a folder set to Can read takes no write, from the fence or from the box's program past it; the room's folder beside it does", async () => {
+	await row("in a room that asks nothing a folder set to Can read takes no write from the box's program; the room's folder beside it does", async () => {
 		const readOnly = fs.realpathSync(fs.mkdtempSync(path.join(home, "can-read-")));
 		const inReadOnly = path.join(readOnly, ".vscode", "tasks.json");
 		for (const file of [inReadOnly, inRoom(".vscode", "tasks.json")]) {
@@ -640,8 +640,6 @@ async function main(): Promise<void> {
 		const kept = tools;
 		try {
 			tools = stateTools(() => true);
-			const wrote = await call("write", { path: inReadOnly, content: "changed\n", overwrite: true });
-			assert(wrote.failed && wrote.text.startsWith(readOnlyFolder(inReadOnly)), `the fence: ${wrote.text}`);
 			const fence = roomFence(policy, () => [], undefined, true);
 			const root = fence.roots().find((each) => each.path === readOnly);
 			assert(root?.access === "read", `the folder's place: ${JSON.stringify(root)}`);
@@ -918,33 +916,45 @@ async function main(): Promise<void> {
 				await new Promise((resolve) => setImmediate(resolve));
 			}
 		};
+		// A replace first reads what was there, for Undo, with a program of its own, and that one Stop does end: only the write counts.
+		let writeStarted = false;
+		const original = RoomBox.prototype.runFileProgram;
+		RoomBox.prototype.runFileProgram = function (this: RoomBox, programCall) {
+			writeStarted ||= programCall.whole === true;
+			return original.call(this, programCall);
+		};
 		const content = "N".repeat(64 * 1024 * 1024);
 		let held = false;
-		for (let tries = 0; tries < 5 && !held; tries += 1) {
-			const stop = new AbortController();
-			const writing = call("write", { path: "replace-me.txt", content, overwrite: true }, stop.signal);
-			let settled = false;
-			void writing.then(() => { settled = true; });
-			let pids: number[] = [];
-			while (!settled && pids.length === 0) {
-				await new Promise((resolve) => setImmediate(resolve));
-				pids = programPids();
+		try {
+			for (let tries = 0; tries < 5 && !held; tries += 1) {
+				const stop = new AbortController();
+				writeStarted = false;
+				const writing = call("write", { path: "replace-me.txt", content, overwrite: true }, stop.signal);
+				let settled = false;
+				void writing.then(() => { settled = true; });
+				let pids: number[] = [];
+				while (!settled && pids.length === 0) {
+					await new Promise((resolve) => setImmediate(resolve));
+					if (writeStarted) pids = programPids();
+				}
+				if (!settled) {
+					for (const pid of pids) signalGroup(pid, "SIGSTOP");
+					// Held only once the Mac shows the program stopped: on a busy Mac the one seen can end before the stop
+					// reaches it, and then this try holds nothing and the next goes again.
+					held = await stoppedBeforeItEnded(pids);
+				}
+				if (held) {
+					stop.abort();
+					await new Promise((resolve) => setTimeout(resolve, 300));
+					const alive = programPids().length > 0;
+					for (const pid of pids) signalGroup(pid, "SIGCONT");
+					assert(alive, "Stop ended a write already running");
+				}
+				const ended = await writing;
+				if (held) assert(!ended.failed && fs.statSync(target).size === content.length, `the write after Stop: ${ended.text}, the file holds ${fs.statSync(target).size} bytes`);
 			}
-			if (!settled) {
-				for (const pid of pids) signalGroup(pid, "SIGSTOP");
-				// Held only once the Mac shows the program stopped: on a busy Mac the one seen can end before the stop
-				// reaches it, and then this try holds nothing and the next goes again.
-				held = await stoppedBeforeItEnded(pids);
-			}
-			if (held) {
-				stop.abort();
-				await new Promise((resolve) => setTimeout(resolve, 300));
-				const alive = programPids().length > 0;
-				for (const pid of pids) signalGroup(pid, "SIGCONT");
-				assert(alive, "Stop ended a write already running");
-			}
-			const ended = await writing;
-			if (held) assert(!ended.failed && fs.statSync(target).size === content.length, `the write after Stop: ${ended.text}, the file holds ${fs.statSync(target).size} bytes`);
+		} finally {
+			RoomBox.prototype.runFileProgram = original;
 		}
 		assert(held, "no write was ever seen running");
 		fs.rmSync(target);
@@ -1345,6 +1355,8 @@ async function main(): Promise<void> {
 		};
 		const rulesOf = async (asksNothing?: () => boolean): Promise<string> => {
 			tools = stateTools(asksNothing);
+			// A new file each time: over one that is there, the write comes after a read of what goes, for Undo.
+			fs.rmSync(inRoom("rules.txt"), { force: true });
 			recorded.length = 0;
 			const wrote = await call("write", { path: "rules.txt", content: "rules\n", overwrite: true });
 			assert(!wrote.failed && recorded.length === 1, `the write: ${wrote.text}`);

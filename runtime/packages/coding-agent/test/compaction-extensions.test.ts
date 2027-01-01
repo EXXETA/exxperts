@@ -24,7 +24,7 @@ import { createSyntheticSourceInfo } from "../src/core/source-info.js";
 import { createCodingTools } from "../src/index.js";
 import { createTestResourceLoader } from "./utilities.js";
 
-const API_KEY = process.env.ANTHROPIC_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
+const API_KEY = process.env.ANTHROPIC_API_KEY;
 
 describe.skipIf(!API_KEY)("Compaction extensions", () => {
 	let session: AgentSession;

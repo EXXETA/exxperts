@@ -17,7 +17,7 @@ import { fetchWithBoundedRetryDelay, untilStopped } from "../utils/request-stop.
 import { endOpenCalls } from "../utils/streamed-arguments.js";
 import { convertResponsesMessages, convertResponsesTools, processResponsesStream } from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
-import { providerErrorFields } from "../utils/provider-error-fields.js";
+import { failedCallWords, providerErrorFields } from "../utils/provider-error-fields.js";
 
 const DEFAULT_AZURE_API_VERSION = "v1";
 const AZURE_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode", "azure-openai-responses"]);
@@ -124,7 +124,7 @@ export const streamAzureOpenAIResponses: StreamFunction<"azure-openai-responses"
 				delete (block as { index?: number }).index;
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+			output.errorMessage = failedCallWords(error);
 			Object.assign(output, providerErrorFields(error));
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
@@ -235,7 +235,7 @@ function createClient(model: Model<"azure-openai-responses">, apiKey: string, op
 		apiVersion,
 		dangerouslyAllowBrowser: true,
 		defaultHeaders: headers,
-		fetch: fetchWithBoundedRetryDelay(options?.maxRetryDelayMs),
+		fetch: fetchWithBoundedRetryDelay(options?.maxRetryDelayMs, options?.leaveRetriesOn),
 		baseURL: baseUrl,
 	});
 }

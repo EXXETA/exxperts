@@ -13,3 +13,6 @@ export const PLAIN_TEXT_PREVIEW_EXTENSIONS: ReadonlySet<string> = new Set([
 	".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".ps1", ".bat", ".css", ".scss",
 	".rb", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".r", ".lua", ".pl",
 ]);
+
+/** Whether a person may change a file of this name beside the chat: Markdown and plain text. */
+export const textCanBeEdited = (name: string): boolean => /\.(md|txt)$/i.test(name);

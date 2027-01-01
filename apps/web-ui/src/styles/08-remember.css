@@ -14,7 +14,7 @@
 	max-height: min(860px, calc(100vh - 48px));
 	overflow: auto;
 	border: 1px solid var(--exx-edge-dialog);
-	border-radius: 22px;
+	border-radius: 12px;
 	background: var(--panel);
 	box-shadow: none;
 	padding: 30px;
@@ -41,7 +41,7 @@
 	margin-top: 12px;
 }
 .checkpoint-field-label {
-	font-size: 11px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 	color: var(--muted);
 }
@@ -56,7 +56,7 @@
 }
 .checkpoint-density-option {
 	border: 1px solid var(--border);
-	border-radius: 14px;
+	border-radius: 12px;
 	background: transparent;
 	color: var(--fg);
 	padding: 14px 12px;
@@ -72,10 +72,10 @@
 	box-shadow: inset 0 0 0 1px var(--fg);
 }
 .checkpoint-density-option strong {
-	font-size: 14px;
+	font-size: var(--size-body);
 }
 .checkpoint-density-option span {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
 /* Three columns squeeze a phone's words: the options stack, each reading from the left. */
@@ -95,7 +95,7 @@
 }
 .checkpoint-field-row em {
 	font-style: normal;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
 .checkpoint-remember-field textarea {
@@ -103,7 +103,7 @@
 	resize: vertical;
 	min-height: 118px;
 	border: 1px solid var(--border);
-	border-radius: 14px;
+	border-radius: 12px;
 	background: var(--bg);
 	color: var(--fg);
 	font: inherit;
@@ -144,15 +144,15 @@
 }
 .checkpoint-proposal-error {
 	border: 1px solid color-mix(in srgb, var(--danger) 62%, var(--border));
-	border-radius: 14px;
+	border-radius: 12px;
 	background: color-mix(in srgb, var(--danger) 10%, transparent);
 	color: var(--danger);
 	padding: 12px 14px;
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .checkpoint-proposal-result {
 	border: 1px solid var(--border);
-	border-radius: 18px;
+	border-radius: 12px;
 	background: var(--panel);
 	padding: 16px;
 	display: grid;
@@ -167,7 +167,7 @@
 	box-sizing: border-box;
 }
 .checkpoint-proposal-summary h3 {
-	font-size: 22px;
+	font-size: var(--size-title);
 	margin: 4px 0 8px;
 }
 .checkpoint-proposal-summary p {
@@ -180,7 +180,7 @@
 	padding: 0;
 	line-height: 1.55;
 }
-.checkpoint-proposal-summary li + li {
+.checkpoint-proposal-summary li:where(:not(:first-child)) {
 	margin-top: 6px;
 }
 /* Summary and key points render through Markdown; keep bullet paragraphs tight. */
@@ -190,7 +190,7 @@
 /* How Remember read (or will read) the conversation: one quiet line. */
 .checkpoint-read-note {
 	margin: 0;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.5;
 	color: var(--muted);
 	text-align: center;
@@ -209,10 +209,10 @@
 	resize: vertical;
 	min-height: 260px;
 	border: 1px solid var(--border);
-	border-radius: 14px;
+	border-radius: 12px;
 	background: var(--bg);
 	color: var(--fg);
-	font: 12px/1.45 var(--exx-font-mono);
+	font: var(--size-meta)/1.45 var(--exx-font-mono);
 	padding: 14px;
 }
 .checkpoint-edit-field textarea:focus {
@@ -223,7 +223,7 @@
 	display: grid;
 	gap: 6px;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .checkpoint-structured-editor label span {
 	font-weight: 700;
@@ -234,7 +234,7 @@
 }
 .checkpoint-proposal-warnings {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	display: grid;
 	gap: 4px;
 }
@@ -290,12 +290,12 @@
 	margin: 0;
 	padding: 0;
 }
-.checkpoint-whole-entry section + section {
+.checkpoint-whole-entry section:where(:not(:first-of-type)) {
 	margin-top: 14px;
 }
 .checkpoint-whole-entry h4 {
 	margin: 0 0 6px;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 }
 /* Sits in the action row, left of the buttons (the proposal rows are
@@ -304,7 +304,7 @@
 	margin-right: auto;
 	align-self: center;
 	color: var(--danger);
-	font-size: 13px;
+	font-size: var(--size-small);
 	text-align: left;
 	max-width: 46ch;
 }

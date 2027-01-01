@@ -5,21 +5,24 @@
 // Each test builds a small staged app/ tree in a temp dir, runs the prune and
 // checks what is left.
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 
+import { pdfScannedAsJpeg2000, pdfThatNamesItsMap } from "../../web-server/scripts/pdf-stand-ins.ts";
 import { pruneNodeModules as pruneArchiveNodeModules } from "../../../scripts/bundle-release-prune.mjs";
-import { BUNDLE_ASSETS, bundleEntryAssets, EXTERNAL_PACKAGES, FILE_PACKAGES, LICENCES_FILE } from "../../../scripts/bundle-server.mjs";
-import { countFiles, DESKTOP_DROP_FILES, DESKTOP_MAX_FILES, DESKTOP_TARGET_DROP, pruneDesktopPayload } from "./prune-payload.mjs";
+import { BUNDLE_ASSETS, bundleEntryAssets, EXTERNAL_PACKAGES, FILE_PACKAGES, LICENCES_FILE, packageDirs } from "../../../scripts/bundle-server.mjs";
+import { countFiles, DESKTOP_DROP_FILES, DESKTOP_KEEP, DESKTOP_MAX_FILES, DESKTOP_TARGET_DROP, pruneDesktopPayload } from "./prune-payload.mjs";
 
 const { serverLaunchArgs } = createRequire(import.meta.url)("../../../bin/lib/server-entry.cjs");
 
 const MAC = "darwin-arm64";
 const WINDOWS = "win-x64";
+const LINUX = "linux-x64";
 
 const tempDirs = [];
 after(() => {
@@ -57,11 +60,16 @@ function stagedApp(overrides = {}) {
 	const shipped = Object.fromEntries(
 		[...EXTERNAL_PACKAGES.filter((entry) => entry.ships), ...FILE_PACKAGES].map(({ name }) => [`node_modules/${name}/package.json`, pkg(name)]),
 	);
+	// The files the trim asks for in a package it takes files out of.
+	const asked = Object.fromEntries(
+		DESKTOP_DROP_FILES.filter(({ folder }) => `${folder}/package.json` in shipped).flatMap(({ folder, keep }) => keep.filter((rel) => rel !== "package.json").map((rel) => [`${folder}/${rel}`, "x"])),
+	);
 	const dist = Object.fromEntries(
 		["server.mjs", LICENCES_FILE, ...BUNDLE_ASSETS.map((asset) => asset.file)].map((file) => [`apps/web-server/dist/${file}`, "x"]),
 	);
 	return makeTree({
 		...shipped,
+		...asked,
 		...dist,
 		"package.json": pkg("@exxeta/exxperts-app"),
 		"CHANGELOG.md": "# Changelog\n",
@@ -75,6 +83,7 @@ function stagedApp(overrides = {}) {
 		"apps/web-server/src/index.ts": "ts\n",
 		"apps/web-server/package.json": pkg("@exxeta/pi-web-server"),
 		"apps/web-ui/dist/index.html": "<html></html>\n",
+		"apps/web-ui/dist/licenses.txt": "licences\n",
 		"apps/web-ui/src/model-names.ts": "ts\n",
 		"pi-package/package.json": pkg("@exxeta/pi-exxeta"),
 		"pi-package/extensions/mcp/index.ts": "ts\n",
@@ -87,11 +96,13 @@ function stagedApp(overrides = {}) {
 		"bin/exxperts.cjs": "cli\n",
 		"bin/lib/web-launcher.cjs": "cli\n",
 		"bin/lib/server-entry.cjs": "entry\n",
+		"bin/lib/code-cache.cjs": "",
 		"bin/lib/state-profiles.cjs": "profiles\n",
 		"bin/lib/room-lock.cjs": "lock\n",
+		"bin/lib/sign-in-link.cjs": "links\n",
 		"bin/lib/product-state-paths.cjs": "paths\n",
 		"bin/lib/persistent-room-create.ts": "ts\n",
-		"scripts/doctor.mjs": "doctor\n",
+		"scripts/check-install.mjs": "check\n",
 		"scripts/searxng.mjs": "searxng\n",
 		"scripts/bundle-release.mjs": "release\n",
 		"node_modules/.bin/tsx": "bin\n",
@@ -114,16 +125,35 @@ test("keeps only the listed paths outside node_modules", () => {
 		"apps/web-server/dist/app-bridge.bundle.js",
 		"apps/web-server/dist/box-worker-windows.mjs",
 		"apps/web-server/dist/box-worker.mjs",
+		"apps/web-server/dist/calendar-program.mjs",
 		"apps/web-server/dist/file-worker.mjs",
+		"apps/web-server/dist/first-setup.sh",
+		"apps/web-server/dist/get-browser.mjs",
+		"apps/web-server/dist/google-program.mjs",
+		"apps/web-server/dist/guard-process.mjs",
+		"apps/web-server/dist/microsoft-program.mjs",
+		"apps/web-server/dist/linux-box-start.mjs",
+		"apps/web-server/dist/mail-program.mjs",
 		"apps/web-server/dist/photon_rs_bg.wasm",
+		"apps/web-server/dist/room-agent.py",
 		"apps/web-server/dist/server.mjs",
 		`apps/web-server/dist/${LICENCES_FILE}`,
 		"apps/web-server/dist/shelf-parse-worker.mjs",
+		"apps/web-server/dist/sheet-calculator.mjs",
+		"apps/web-server/dist/start.sh",
+		"apps/web-server/dist/voice-unbzip.mjs",
+		"apps/web-server/dist/page-worker.mjs",
+		"apps/web-server/dist/voice-worker.mjs",
 		"apps/web-ui/dist/index.html",
+		"apps/web-ui/dist/licenses.txt",
+		"bin/lib/code-cache.cjs",
 		"bin/lib/product-state-paths.cjs",
 		"bin/lib/room-lock.cjs",
 		"bin/lib/server-entry.cjs",
+		"bin/lib/sign-in-link.cjs",
 		"bin/lib/state-profiles.cjs",
+		"docs/assets/logo.png",
+		"docs/quickstart.md",
 		"package.json",
 		"runtime/LICENSE",
 		"runtime/NOTICE.md",
@@ -131,7 +161,7 @@ test("keeps only the listed paths outside node_modules", () => {
 		"runtime/packages/coding-agent/dist/modes/interactive/assets/logo.txt",
 		"runtime/packages/coding-agent/dist/modes/interactive/theme/dark.json",
 		"runtime/packages/coding-agent/package.json",
-		"scripts/doctor.mjs",
+		"scripts/check-install.mjs",
 		"scripts/searxng.mjs",
 	].sort());
 });
@@ -278,6 +308,15 @@ test("a darwin-arm64 trim keeps the room box's library and its packages", () => 
 	assert.deepEqual(mac.lines.filter((line) => line.includes("left out")).map((line) => line.split(": ")[1].split(" (")[0]), ["@microsoft/mxc-sdk"]);
 });
 
+test("a linux-x64 trim keeps the helper every command in the box starts through, which the Mac's leaves out, and fails without it", () => {
+	const vendor = `${BOX}/vendor`;
+	const tree = { [`${vendor}/seccomp/x64/apply-seccomp`]: "x", [`${vendor}/seccomp/arm64/apply-seccomp`]: "x", [`${vendor}/java-proxy-agent/agent.jar`]: "x", [`${vendor}/srt-win/x64/srt-win.exe`]: "x" };
+	const kept = (files) => files.filter((file) => file.startsWith(`${vendor}/`));
+	assert.deepEqual(kept(trimmed(LINUX, tree).files), [`${vendor}/seccomp/x64/apply-seccomp`]);
+	assert.deepEqual(kept(trimmed(MAC, tree).files), [`${vendor}/java-proxy-agent/agent.jar`]);
+	assert.throws(() => trimmed(LINUX, { ...tree, [`${vendor}/seccomp/x64/apply-seccomp`]: null }), /vendor\/seccomp\/x64 is missing/);
+});
+
 test("a win-x64 trim keeps a listed package that a kept package also needs", () => {
 	const windows = trimmed(WINDOWS, { "node_modules/jsdom/package.json": pkg("jsdom", { dependencies: { "node-forge": "1.0.0" } }) });
 	assert.ok(windows.files.includes("node_modules/node-forge/lib/forge.js"), "node-forge was removed although jsdom needs it");
@@ -401,7 +440,10 @@ test("a win-x64 trim fails when the sandbox kit's library or a koffi run-time fi
 const REPO = path.resolve(import.meta.dirname, "..", "..", "..");
 const KIT_PACKAGES = ["@microsoft/mxc-sdk", "@koromix", "node-pty", "node-addon-api", "semver"];
 
-async function launchPayload() {
+let payload;
+const launchPayload = () => (payload ??= buildPayload());
+
+async function buildPayload() {
 	if (process.env.DESKTOP_PAYLOAD) {
 		const server = path.resolve(process.env.DESKTOP_PAYLOAD);
 		const app = path.join(makeTree({}), "app");
@@ -427,8 +469,8 @@ async function launchPayload() {
 function serverWorker(app) {
 	const source = fs.readFileSync(path.join(REPO, "apps", "web-server", "src", "room-box", "windows", "start-check.ts"), "utf8");
 	assert.match(source, /file: path\.join\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), "box-worker-windows\.mjs"\)/, "defaultWorker no longer looks beside the server's own file");
-	const [entry, ...rest] = serverLaunchArgs(app);
-	assert.ok(rest.length === 0 && entry === path.join(app, "apps", "web-server", "dist", "server.mjs") && fs.existsSync(entry), `the desktop doesn't start the bundled server: ${entry}`);
+	const entry = serverLaunchArgs(app).at(-1);
+	assert.ok(entry === path.join(app, "apps", "web-server", "dist", "server.mjs") && fs.existsSync(entry), `the desktop doesn't start the bundled server: ${entry}`);
 	return path.join(path.dirname(entry), "box-worker-windows.mjs");
 }
 
@@ -487,6 +529,83 @@ test("the launch test: the Windows box worker, forked from a pruned win-x64 payl
 	console.log(`launch test: ${files} files in app/, the worker answered ${JSON.stringify(reply.value)}`);
 });
 
+// Without settings a program answers that they are missing, which it can only
+// do once every package it needs has loaded.
+test("the launch test: the mail, calendar and Google programs start from the same payload, with nothing but their own file", { timeout: 180_000 }, async () => {
+	const { app, node } = await launchPayload();
+	const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("NODE_") && name !== "EXXPERTS_APP_SETTINGS"));
+	for (const file of ["mail-program.mjs", "calendar-program.mjs", "google-program.mjs", "microsoft-program.mjs"]) {
+		const run = spawnSync(node, [path.join(app, "apps", "web-server", "dist", file), "--check"], { cwd: path.dirname(app), env, encoding: "utf8", timeout: 60_000 });
+		assert.equal(run.status, 0, `${file}: ${run.stderr}`);
+		assert.equal(JSON.parse(run.stdout).why, "settings", `${file}: ${run.stdout}`);
+	}
+});
+
+// The packages the trim takes files out of, as this checkout installed them: read, calculated and drawn with from the
+// trimmed payload, so a new version that needs a file left out fails here.
+test("the launch test: a PDF, a workbook, a search pattern and the browser package work with the files the payload keeps", { timeout: 180_000 }, async () => {
+	const app = stagedApp();
+	const start = ["pdfjs-dist", "@napi-rs/canvas", "jszip", "xlsx", "@betteroffice/xlsx", "recheck", "playwright"].map((name) => ({ name, from: REPO }));
+	for (const dir of packageDirs(REPO, start, { exclude: ["recheck-jar"] }).dirs) {
+		const to = path.join(app, path.relative(REPO, dir));
+		fs.rmSync(to, { recursive: true, force: true });
+		fs.cpSync(dir, to, { recursive: true, dereference: true });
+	}
+	const dist = path.join(app, "apps", "web-server", "dist");
+	for (const file of ["shelf-parse-worker.mjs", "sheet-calculator.mjs"]) fs.copyFileSync(path.join(REPO, "apps", "web-server", "src", file), path.join(dist, file));
+	pruneArchiveNodeModules(path.join(app, "node_modules"));
+	pruneDesktopPayload(app, { target: MAC, log: () => {} });
+	const has = (rel) => fs.existsSync(path.join(app, "node_modules", ...rel.split("/")));
+	for (const gone of ["pdfjs-dist/build", "pdfjs-dist/web", "pdfjs-dist/legacy/build/pdf.min.mjs", "xlsx/dist/xlsx.full.min.js", "@betteroffice/xlsx/dist/generated/xlsx_wasm_bg.wasm", "playwright/lib", "playwright-core/lib/vite", "recheck/lib/browser.js"]) assert.ok(!has(gone), `${gone} was kept`);
+
+	const stream = "BT /F1 24 Tf 20 40 Td (Harbour plan) Tj ET";
+	const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>", `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+	const pdf = path.join(path.dirname(app), `${path.basename(app)}.pdf`);
+	tempDirs.push(pdf);
+	fs.writeFileSync(pdf, `%PDF-1.4\n${objects.map((object, at) => `${at + 1} 0 obj\n${object}\nendobj\n`).join("")}trailer << /Root 1 0 R /Size 6 >>\n%%EOF`);
+	const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("NODE_")));
+	const read = (request) =>
+		new Promise((resolve, reject) => {
+			const child = fork(path.join(dist, "shelf-parse-worker.mjs"), [JSON.stringify({ absolutePath: pdf, maxPages: 5, maxChars: 1_000, ...request })], { env, execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"] });
+			let stderr = "";
+			child.stderr.on("data", (chunk) => (stderr += chunk));
+			child.on("message", resolve);
+			child.on("exit", () => reject(new Error(`the reader ended without an answer:\n${stderr}`)));
+		});
+	const text = await read({ kind: "pdf" });
+	assert.match(text.text ?? text.error, /Harbour plan/);
+	const drawn = await read({ kind: "pdf-raster", raster: { firstPage: 1, pageCount: 1, targetWidth: 400, maxPixels: 1_000_000 } });
+	assert.ok(drawn.raster?.pages[0].imageBase64.length > 1_000, drawn.error);
+
+	fs.writeFileSync(pdf, pdfScannedAsJpeg2000());
+	const scan = await read({ kind: "pdf-raster", raster: { firstPage: 1, pageCount: 1, targetWidth: 400, maxPixels: 1_000_000 } });
+	const canvas = createCanvas(400, 200), context = canvas.getContext("2d");
+	context.drawImage(await loadImage(Buffer.from(scan.raster?.pages[0].imageBase64 ?? "", "base64")), 0, 0, 400, 200);
+	assert.ok(context.getImageData(100, 100, 1, 1).data[0] < 100, "a page scanned as JPEG 2000 is drawn, not left white");
+	fs.writeFileSync(pdf, pdfThatNamesItsMap());
+	const mapped = await read({ kind: "pdf" });
+	assert.match(mapped.text ?? mapped.error, /中文/);
+
+	const script = `
+		import JSZip from "jszip";
+		import * as XLSX from "xlsx";
+		import { createRequire } from "node:module";
+		const { calculated } = await import(${JSON.stringify(new URL(`file://${path.join(dist, "sheet-calculator.mjs").replaceAll("\\", "/").replace(/^(?=[A-Za-z]:)/, "/")}`).href)});
+		const book = XLSX.utils.book_new(), sheet = XLSX.utils.aoa_to_sheet([[2], [3]]);
+		sheet.A3 = { t: "n", f: "SUM(A1:A2)" };
+		sheet["!ref"] = "A1:A3";
+		XLSX.utils.book_append_sheet(book, sheet, "One");
+		const made = await calculated(XLSX.write(book, { type: "buffer", bookType: "xlsx" }));
+		const { chromium } = await import("playwright");
+		const { checkSync } = createRequire(${JSON.stringify(path.join(dist, "server.mjs"))})("recheck");
+		console.log(JSON.stringify({ sum: XLSX.read(made.bytes).Sheets.One.A3.v, browser: typeof chromium.launch, pattern: checkSync("^mail", "i").status }));
+		process.exit();
+	`;
+	const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dist, env, encoding: "utf8", timeout: 60_000 });
+	assert.equal(run.status, 0, run.stderr);
+	assert.deepEqual(JSON.parse(run.stdout), { sum: 5, browser: "function", pattern: "safe" });
+});
+
 // The trim keeps the files of this one version (DESKTOP_DROP_FILES), so a
 // new version is a reviewed change: both package files pin it exactly, and
 // the lock holds it.
@@ -499,5 +618,34 @@ test("the sandbox kit is pinned at 1.0.1 in both package files and in the lock",
 
 test("a trim needs a desktop target", () => {
 	assert.throws(() => pruneDesktopPayload(stagedApp(), { log: () => {} }), /unknown desktop target "undefined"/);
-	assert.throws(() => pruneDesktopPayload(stagedApp(), { target: "linux-x64", log: () => {} }), /unknown desktop target "linux-x64"/);
+	assert.throws(() => pruneDesktopPayload(stagedApp(), { target: "linux-arm64", log: () => {} }), /unknown desktop target "linux-arm64"/);
+});
+
+// The places in the install root the server names, with the ones it looks for and does without.
+const DONE_WITHOUT = new Map([
+	[".git", "tells a checkout from an installed copy"],
+	[".exxeta/skills", "skills of a checkout"],
+	["pi-package", "only the folder above its skills"],
+	["pi-package/skills", "built-in skills, of which there are none"],
+]);
+
+test("every file and folder the server looks for in the install root is in the desktop payload and in the release archive", () => {
+	const sources = ["apps/web-server/src", "pi-package"].flatMap((dir) => listFiles(path.join(REPO, dir)).filter((rel) => /\.(ts|mjs)$/.test(rel) && !rel.includes("node_modules/")).map((rel) => path.join(REPO, dir, rel)));
+	const places = new Map();
+	for (const file of sources) {
+		const text = fs.readFileSync(file, "utf8");
+		for (const [, base, names] of text.matchAll(/path\.(?:join|resolve)\(\s*(REPO_ROOT|PACKAGE_ROOT|PKG|repoRoot|packageRoot)((?:\s*,\s*"[^"\n]+")+)/g)) {
+			const place = [...(base === "PKG" ? ["pi-package"] : []), ...[...names.matchAll(/"([^"]+)"/g)].map((match) => match[1])].join("/");
+			places.set(place, path.relative(REPO, file));
+		}
+	}
+	for (const known of ["docs", "CHANGELOG.md", "bin/lib/room-lock.cjs", "apps/web-ui/dist"]) assert.ok(places.has(known), `the check sees where the server names ${known}`);
+	const { files } = JSON.parse(fs.readFileSync(path.join(REPO, "package.json"), "utf8"));
+	// npm packs package.json whatever the list says.
+	const packed = ["package.json", ...files.map((entry) => entry.replace(/\/\*\.md$/, ""))];
+	const within = (place, kept) => kept.some((entry) => place === entry || place.startsWith(`${entry}/`));
+	const left = [...places].filter(([place]) => !DONE_WITHOUT.has(place));
+	const name = ([place, file]) => `${place} (${file})`;
+	assert.deepEqual(left.filter(([place]) => !within(place, DESKTOP_KEEP.map((entry) => entry.path))).map(name), [], "not in DESKTOP_KEEP (prune-payload.mjs)");
+	assert.deepEqual(left.filter(([place]) => !within(place, packed)).map(name), [], "not in the files of the root package.json");
 });

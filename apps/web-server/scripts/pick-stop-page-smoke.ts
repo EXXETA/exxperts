@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
 import { assert, SizeLimitRooms, type SizeLimitRoom, useScratchHome, waitUntil } from "./size-limit-setup.js";
+import { modelButtonShown } from "./smoke-open-app.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -27,7 +28,7 @@ const NOT_SHORTENED = "The chat stays on Room Model: it couldn't be shortened fo
 
 /** Opens the model panel and picks the model whose row matches `name`. */
 async function pick(page: import("playwright").Page, name: RegExp): Promise<void> {
-	await page.locator(".model-pick-trigger").first().click({ timeout: 20_000 });
+	await (await modelButtonShown(page)).click();
 	const panel = page.locator(".model-pick-panel");
 	for (let i = 0; i < 20 && !(await panel.locator(".model-pick-row").count()); i += 1) await panel.locator(".model-pick-effort-model").click({ timeout: 1000 }).catch(() => {});
 	await panel.locator(".model-pick-row").filter({ hasText: name }).click();
@@ -94,7 +95,9 @@ try {
 				rooms.gateway.holdLearns = true;
 				await pick(page, /pick.128k/i);
 				await waitUntil(() => rooms.gateway.heldLearns.length > 0, "the pick's learn calls the model");
+				// While Stop shows, the box has no button for the model: with words in it Send takes Stop's place and the button is back. Those gone again, Stop is what the box offers.
 				await pick(page, /room.model/i);
+				await page.locator(".composer textarea").first().fill("");
 				const stop = page.locator("button.stop-btn");
 				await stop.waitFor({ timeout: 10_000 });
 				assert(await stop.isEnabled(), "Stop can still be pressed for the first pick");
@@ -131,12 +134,7 @@ try {
 						if (seen.at(-1) !== line) seen.push(line);
 					}).observe(document.body, { subtree: true, childList: true, characterData: true });
 				});
-				// The summary waits until the page has drawn the shortening: answered at once, its start and its end can
-				// reach a busy page before one render, which then never shows the shortening at all.
-				rooms.gateway.holdSummaries = true;
 				await pick(page, /pick.128k/i);
-				await page.getByText("Shortening the conversation so far").first().waitFor({ timeout: 30_000 });
-				rooms.gateway.letSummariesGo();
 				await page.getByText("Continued on Pick 128k").first().waitFor({ timeout: 30_000 });
 				const seen = (await page.evaluate(() => (window as any).pickLines)) as string[];
 				const shortened = seen.indexOf("shortening");
@@ -144,7 +142,6 @@ try {
 				await context.close();
 				console.log(`  ok  ${name}`);
 			} catch (error) {
-				rooms.gateway.letSummariesGo();
 				console.log(`  FAIL  ${name}: ${error instanceof Error ? error.message : String(error)}`);
 				failures.push(name);
 			}
@@ -153,14 +150,18 @@ try {
 			const name = "a pick refused twice in the same words says them once";
 			try {
 				const room = await longRoom("Pick Refused Twice");
-				const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+				const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
 				const page = await context.newPage();
+				// A summary that fails no longer refuses a pick: the server's refusal is given by hand.
+				let refused = 0;
+				await page.route("**/switch-model", async (route) => {
+					refused += 1;
+					await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: `${NOT_SHORTENED} Try again in a few minutes.`, code: "switch_not_ready" }) });
+				});
 				await page.goto(`${rooms.signInUrl}#/room/${room.id}`);
-				// The learn's calls are refused (answerLearns off), so each pick asks for one summary, refused too.
-				rooms.gateway.refuseSummaries = 2;
 				for (let n = 1; n <= 2; n += 1) {
 					await pick(page, /pick.128k/i);
-					await waitUntil(() => rooms.gateway.refuseSummaries === 2 - n, `pick ${n}'s summary is refused`);
+					await waitUntil(() => refused === n, `pick ${n} is refused`);
 					await page.getByText(NOT_SHORTENED, { exact: false }).first().waitFor({ timeout: 20_000 });
 					await page.locator("button.send-btn:not(.stop-btn)").waitFor({ timeout: 20_000 });
 				}
@@ -169,7 +170,6 @@ try {
 				await context.close();
 				console.log(`  ok  ${name}`);
 			} catch (error) {
-				rooms.gateway.refuseSummaries = 0;
 				console.log(`  FAIL  ${name}: ${error instanceof Error ? error.message : String(error)}`);
 				failures.push(name);
 			}

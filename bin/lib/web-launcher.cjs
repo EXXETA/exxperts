@@ -4,6 +4,8 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { ensureProductAppUserDirs } = require("./product-state-paths.cjs");
+const { startedAfterCrash } = require("./service.cjs");
+const signInLink = require("./sign-in-link.cjs");
 const stateProfiles = require("./state-profiles.cjs");
 const { serverLaunchArgs } = require("./server-entry.cjs");
 const { containerStartLines, looksLikeContainer, openContainerListeners } = require("./container-forward.cjs");
@@ -17,8 +19,9 @@ Opens exxperts in your browser. Everything else is in the app.
   --no-open                Don't open the browser.
   --container              Inside a Linux container: also listen on the container's own address.
   --version                Print the version.
-  exxperts doctor          Check this install and say how to fix what's wrong.
-  exxperts setup chromium  Download the headless browser for pages that need one (about 150 MB, once).`;
+  exxperts setup chromium  Download a browser for your rooms, for a computer without Chrome or Edge (about 200 MB).
+  exxperts service install Keep it running on a Linux computer that stays on (exxperts service for more).
+  exxperts pair            Pair your phone or another computer from the terminal.`;
 const NOT_LINUX = "--container is for running exxperts inside a Linux container. On this computer, start it with: exxperts";
 const REMOVED = "The terminal app and its commands were removed in exxperts 0.15. Run `exxperts` to open the app; everything else is in the app.";
 
@@ -46,12 +49,12 @@ function parseArgs(argv) {
 }
 
 // A start that fails says why: the launcher's own reason, then the failing
-// lines of the health check's start checks (scripts/doctor.mjs
+// lines of the install check's start checks (scripts/check-install.mjs
 // --start-checks), which name the fix for a broken install. Only the first
 // line of a system error is shown, so a person never gets a stack.
 function cannotStart(root, reason) {
   console.error(reason);
-  const checks = spawnSync(process.execPath, [path.join(root, "scripts", "doctor.mjs"), "--start-checks"], {
+  const checks = spawnSync(process.execPath, [path.join(root, "scripts", "check-install.mjs"), "--start-checks"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 60_000,
@@ -156,6 +159,30 @@ What you can do:
   - Or start on a different port: ${command} --port ${Number(port) + 1}${reuse}`;
 }
 
+/**
+ * One runs on this data folder already: a browser goes there, and nothing is started. The link is a new one, because the
+ * terminal that printed the first may be gone while its server still runs, and then only its process is left to end.
+ */
+async function useTheOneThatRuns({ port, pid }, token, { open, command }) {
+  const page = await signInLink.pageAddress(port);
+  const end = pid === null ? "" : ` If neither is there any more: ${process.platform === "win32" ? `taskkill /PID ${pid} /T /F` : `kill ${pid}`}`;
+  console.error(`
+exxperts is already running on this computer, with the same rooms, at ${page}
+A second one would write over its notes and tasks, so \`${command}\` didn't start one.
+`);
+  // A service's words are kept in the system's log, where a sign-in link has no business. It tries again later.
+  if (process.env.EXXPERTS_SERVICE === "1") process.exit(1);
+  console.error(`Open this link once to sign a browser in:
+${page}/auth/session?token=${encodeURIComponent(token)}
+
+To stop it, quit the app or press Ctrl+C in its terminal window.${end}
+`);
+  if (open) openBrowser(`${page}${signInLink.signInPath(token)}`);
+}
+
+/** How long a server may answer without showing that it knows the token, while the one started here still runs. */
+const UNPROVEN_FOR_MS = 15_000;
+
 function waitFor(url) {
   return new Promise((resolve) => {
     const req = http.get(url, (res) => {
@@ -250,8 +277,12 @@ function main(argv = process.argv.slice(2), command = path.basename(process.argv
   } catch (err) {
     console.error(`\nCould not move the exxperts data: ${err.message}\nContinuing with the current location.\n`);
   }
+  let firstHome;
   try {
-    stateProfiles.adoptStateHome(loginHome);
+    const { home } = stateProfiles.adoptStateHome(loginHome);
+    firstHome = home;
+    const unsure = stateProfiles.profileProblem(home);
+    if (unsure) throw new Error(unsure.message);
   } catch (err) {
     cannotStart(root, err.message);
   }
@@ -263,6 +294,8 @@ function main(argv = process.argv.slice(2), command = path.basename(process.argv
   loadDotenv(root);
 
   (async () => {
+    const token = readAuthToken(firstHome), other = await signInLink.runningOn(path.dirname(stateProfiles.activeTokenPath(firstHome)), token);
+    if (other !== null) return useTheOneThatRuns(other, token, { open: opts.open, command });
     const portState = await probePort(opts.port);
     if (portState === "responding" || portState === "unresponsive") {
       cannotStart(root, portHeldMessage(command, opts.port, portState));
@@ -306,6 +339,8 @@ function main(argv = process.argv.slice(2), command = path.basename(process.argv
     for (;;) {
       if (stopping) process.exit(0);
       const legEnv = { ...baseEnv, ...extraEnv };
+      // Nobody closed anything when systemd starts the service again after a crash: the temporary chats stay, as in the desktop app.
+      if (firstLeg && process.env.EXXPERTS_SERVICE === "1" && startedAfterCrash()) legEnv.EXXPERTS_SAME_SITTING = "1";
       // A leg that exited for a home move left an intent behind: execute it
       // now, while nothing has the trees open.
       try {
@@ -318,6 +353,9 @@ function main(argv = process.argv.slice(2), command = path.basename(process.argv
       // at all (the login home) after a move back. Adopted into this leg's own
       // env copy, so no leg can inherit the one before it.
       const { home } = stateProfiles.adoptStateHome(loginHome, legEnv);
+      // The folder a move led to can have had a profile open that isn't there: no other one starts in its place, as above.
+      const unsure = stateProfiles.profileProblem(home);
+      if (unsure) cannotStart(root, unsure.message);
       const activeProfile = stateProfiles.readActiveProfile(home);
       // The server's stderr is held while it starts: a server that dies
       // before it answers would print Node's raw stack there. Once it
@@ -352,10 +390,23 @@ function main(argv = process.argv.slice(2), command = path.basename(process.argv
       const running = () => server.exitCode === null && server.signalCode === null;
 
       let ready = false;
+      // Something answers, and it is the server this launcher started: another
+      // program that took the port first can't show that it knows the token.
+      // A server that runs on without that is one with a token of its own; its
+      // page opens without a sign-in link.
+      let proven = false;
+      let answeredAt = 0;
+      const answers = async () => {
+        if (!(await waitFor(`http://127.0.0.1:${opts.port}/healthz`))) return false;
+        answeredAt ||= Date.now();
+        const token = readAuthToken(home);
+        proven = token !== null && (await signInLink.provesItself(opts.port, token));
+        return proven || Date.now() - answeredAt > UNPROVEN_FOR_MS;
+      };
       // If the server child already died (e.g. port in use), it printed why —
       // don't claim the app is running just because something answers on the port.
       for (let i = 0; i < 40 && !ready && running(); i++) {
-        ready = await waitFor(`${url}/healthz`);
+        ready = await answers();
         if (!ready) await new Promise((r) => setTimeout(r, 250));
       }
       if (!ready && running()) {
@@ -364,7 +415,7 @@ function main(argv = process.argv.slice(2), command = path.basename(process.argv
         // outlast the poll window, especially on Windows.
         console.error(`\nThe web server is not answering on ${url} yet. The first start after an install or update can be slow; still waiting. Press Ctrl+C to stop.`);
         while (!ready && running()) {
-          ready = await waitFor(`${url}/healthz`);
+          ready = await answers();
           if (!ready) await new Promise((r) => setTimeout(r, 1000));
         }
       }
@@ -389,14 +440,18 @@ function main(argv = process.argv.slice(2), command = path.basename(process.argv
         // browser only opens on the first leg: after a switch the
         // already-open page signs itself into the new profile, and a second
         // tab would just be litter.
-        const token = readAuthToken(home);
-        const signInUrl = token ? `${url}/auth/session?token=${encodeURIComponent(token)}` : url;
+        const token = proven ? readAuthToken(home) : null;
+        const page = forwarding ? url : await signInLink.pageAddress(opts.port);
+        const signInUrl = token ? `${page}/auth/session?token=${encodeURIComponent(token)}` : page;
         if (forwarding) console.error(containerStartLines(url, opts.port, forwarding.addresses, token ? signInUrl : null, looksLikeContainer()));
         else {
-          console.error(`\nexxperts running at ${url}\nPress Ctrl+C to stop.\n`);
-          if (token) console.error(`Open this link once to sign a browser in:\n${signInUrl}\n`);
+          // A service's words are kept in the system's log, where a sign-in link has no business.
+          const service = process.env.EXXPERTS_SERVICE === "1";
+          console.error(service ? `exxperts running at ${page}. To sign a browser in: exxperts service link` : `\nexxperts running at ${page}\nPress Ctrl+C to stop.\n`);
+          if (token && !service) console.error(`Open this link once to sign a browser in:\n${signInUrl}\n`);
         }
-        if (opts.open && firstLeg) openBrowser(signInUrl);
+        // Every account of this computer can read what a program is started with, so the browser gets a link that works once.
+        if (opts.open && firstLeg) openBrowser(token ? `${page}${signInLink.signInPath(token)}` : page);
       }
       const startedLeg = ready;
       firstLeg = false;

@@ -1,0 +1,4 @@
+/* The Memory tab's line where the last of the chat couldn't be noted, or after a press on Take notes now (memory-learn-line.tsx), in the panel's foot under the list. */
+.memory-learn-line { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.memory-learn-line > span { flex: 1; min-width: 0; }
+.memory-learn-line > button { flex: none; margin-right: calc(-1 * var(--exx-btn-inset-sm)); }

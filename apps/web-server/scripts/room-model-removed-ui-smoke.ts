@@ -95,11 +95,11 @@ async function roomOn(page: Page, displayName: string, lock: { provider: string;
 }
 
 async function say(page: Page, text: string, model: string): Promise<void> {
-	const before = await page.getByText(`Answer from ${model}.`).count();
-	await page.locator('button[title="Send"]').first().waitFor({ timeout: 20_000 });
+	const before = await page.locator(".messages").getByText(`Answer from ${model}.`).count();
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 20_000 });
 	await page.locator("textarea").first().fill(text);
 	await sendFromBox(page);
-	await waitUntil(async () => (await page.getByText(`Answer from ${model}.`).count()) > before, `"${text}" is answered by ${model}`);
+	await waitUntil(async () => (await page.locator(".messages").getByText(`Answer from ${model}.`).count()) > before, `"${text}" is answered by ${model}`);
 }
 
 /** The turn has settled and the conversation holds the answer, so a reload shows it. */
@@ -107,10 +107,11 @@ async function settled(id: string): Promise<void> {
 	await waitUntil(async () => (await api("GET", `/api/persistent-agents/${id}/status`)).activeThread?.inFlight !== true, "the room has no turn in flight");
 }
 
-const notice = (page: Page) => page.locator(".room-model-notice");
+const notice = (page: Page) => page.locator(".workbench:not(.room-frame) .room-model-notice");
 
 async function chooseFromNotice(page: Page, option: RegExp): Promise<void> {
-	await notice(page).getByRole("button", { name: "Choose another model" }).click();
+	await notice(page).getByRole("button", { name: /^Use / }).waitFor({ timeout: 10_000 });
+	await page.locator(".composer-under-controls").getByRole("button").first().click();
 	const panel = page.getByRole("dialog", { name: "Model and effort" });
 	await panel.waitFor({ timeout: 10_000 });
 	await panel.getByRole("option", { name: option }).first().click();
@@ -148,7 +149,7 @@ try {
 		assert((await notice(page).innerText()).includes("Testhaus"), `the notice names the gateway signed out, got ${JSON.stringify(await notice(page).innerText())}`);
 		await chooseFromNotice(page, /Other Model/);
 		await page.reload();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 20_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 20_000 });
 		await notSent.waitFor({ timeout: 20_000 });
 		assert((await notice(page).count()) === 0 && (await page.getByText(/did not accept the saved key|has no key saved/).count()) === 0, `after another gateway's model is chosen, nothing says it refused its key, got ${JSON.stringify(await notice(page).allInnerTexts())}`);
 		await say(page, "On the other one.", "other-model");
@@ -166,7 +167,7 @@ try {
 		await settled(keyRoom);
 		await waitUntil(async () => (await notice(page).count()) === 0, "the notice is gone once an answer came through");
 		await page.reload();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 20_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 20_000 });
 		await page.locator("[data-queued-id][data-not-sent]").filter({ hasText: "Once" }).waitFor({ timeout: 20_000 });
 		assert((await notice(page).count()) === 0, `a reload doesn't bring it back, got ${JSON.stringify(await notice(page).allInnerTexts())}`);
 		console.log("  ok  the notice of a refused key goes once an answer came through");
@@ -191,7 +192,7 @@ try {
 			}
 			await notice(page).waitFor({ timeout: 20_000 });
 			const words = await notice(page).innerText();
-			assert(words.includes("is no longer offered. Choose another model to continue."), `${name}: the room says its model is no longer offered and how to go on, got ${JSON.stringify(words)}`);
+			assert(words.includes("is no longer offered."), `${name}: the room says its model is no longer offered, got ${JSON.stringify(words)}`);
 			const control = await page.locator(".composer-under-controls").first().innerText();
 			assert(control.includes(words.split(" is no longer offered")[0]), `${name}: the model control names the model as the notice does, got ${JSON.stringify([words, control])}`);
 			assert((await page.getByText(/failed to create session|model not found/).count()) === 0, `${name}: no raw error shows`);
@@ -223,6 +224,23 @@ try {
 			console.log("  ok  a models' file that can't be read is not a removed model");
 		}
 		assert(providerOf(other) !== providerOf(testhaus), "the two gateways are told apart");
+		// --- No AI is left: the room says that and leads to connecting one. The same one again, and it goes on.
+		{
+			const id = await roomOn(page, "Nothing left", { provider: providerOf(other), model: "other-model" });
+			await settled(id);
+			for (const gateway of (await api("GET", "/api/persistent-agent-ai-profiles/gateways")).gateways) await api("DELETE", `/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}`);
+			await page.reload();
+			await notice(page).filter({ hasText: "No AI is connected, so this room can't answer." }).waitFor({ timeout: 20_000 });
+			assert((await notice(page).getByRole("button", { name: "Choose another model" }).count()) === 0, "with nothing to choose from, no choice is offered");
+			await notice(page).getByRole("button", { name: "Connect AI" }).click();
+			await page.getByRole("dialog").getByRole("button", { name: "Connect AI" }).first().waitFor({ timeout: 10_000 });
+			await api("POST", "/api/persistent-agent-ai-profiles/gateways", gatewayBody("Otherhaus", [["other-model", "Other Model"]]));
+			await page.reload();
+			await page.keyboard.press("Escape");
+			await say(page, "And on again.", "other-model");
+			assert((await notice(page).count()) === 0, "the notice is gone");
+			console.log("  ok  with no AI left the room leads to connecting one, and the same one again brings it back");
+		}
 	} finally {
 		await browser.close();
 	}

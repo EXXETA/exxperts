@@ -1,0 +1,132 @@
+/* A model list with many AIs (long-model-list.tsx), under the message box and in Settings alike: the search over it,
+   the accounts with their models set in under them, and the account beside a name that stands alone. */
+
+/* The way: the name's quiet second half. */
+.model-pick-row-way,
+.model-pick-effort-model-way {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin-left: 8px;
+	overflow: hidden;
+	color: var(--row-muted);
+	font-size: var(--size-meta);
+	font-weight: 400;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* The dial's row: the account at its end, before the arrow. */
+.model-pick-effort-model-way { margin-left: 0; color: var(--exx-text-muted); font-size: var(--size-small); }
+.room-model-option .model-pick-row-way { margin-left: 0; }
+:is(.model-pick-row-name, .room-model-option-name):has(+ .model-pick-row-way) { flex-shrink: 0; max-width: 70%; }
+
+/* Room for a name and its way in one line. */
+.room-model-menu:is(.is-long, :has(.model-pick-row-way)) { width: 384px; }
+.models-run-in-title:has(> .model-pick-row-way) { display: flex; flex-wrap: nowrap; min-width: 0; }
+.model-pick-row > .models-run-in-title:has(> .model-pick-row-way) { column-gap: 0; }
+/* A shared server says where each runs too, which is too much for one line: what doesn't fit goes under the name. */
+.models-run-in-title:has(> .model-pick-row-way):has(> .models-run-in) { flex-wrap: wrap; }
+.models-run-in-title:has(> .models-run-in) > :is(.model-pick-row-name, .room-model-option-name):has(+ .model-pick-row-way) { max-width: 100%; }
+/* The list is as tall as what it holds, and keeps the tallest it was while a search or a folded account makes it
+   shorter (long-model-list.tsx): the field stays under the hand. */
+.model-pick-panel:has(> .is-long),
+.room-model-menu.is-long { box-sizing: border-box; min-height: min(var(--list-was, 0px), var(--list-most)); max-height: var(--list-most); }
+.model-pick-panel:not(.model-pick-sheet):has(> .is-long) { --list-most: min(420px, 70vh); }
+.model-pick-sheet:has(> .is-long) { --list-most: 75vh; }
+.model-pick-panel > .model-pick-list.is-long { flex: 1 1 auto; overscroll-behavior: contain; }
+.room-model-menu.is-long {
+	display: flex;
+	flex-direction: column;
+	--list-most: min(420px, 60vh, var(--room-model-menu-room, 420px));
+	overflow: hidden;
+}
+.room-model-menu.is-long > .room-model-menu-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+.model-list-search { flex: none; padding: 4px 4px 6px; }
+.room-model-menu .model-list-search { padding: 4px 10px 6px; }
+.model-list-search input {
+	box-sizing: border-box;
+	width: 100%;
+	height: 34px;
+	padding: 0 8px 0 32px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--exx-search-mark) 10px center / 14px 14px no-repeat transparent;
+	color: var(--fg);
+	font: inherit;
+	font-size: var(--size-small);
+	-webkit-appearance: none;
+	appearance: none;
+}
+.model-list-search input::placeholder { color: var(--muted); opacity: 1; }
+.model-list-search input:focus-visible { border-color: color-mix(in srgb, var(--fg) 35%, transparent); outline: none; }
+.model-list-search input::-webkit-search-cancel-button {
+	-webkit-appearance: none;
+	appearance: none;
+	width: 20px;
+	height: 20px;
+	margin: 0;
+	background: var(--exx-search-clear) center / 12px 12px no-repeat;
+	cursor: pointer;
+}
+
+/* An account's name with its mark, its models set in under it. */
+.model-list-account,
+.model-list-fold {
+	--row-muted: color-mix(in srgb, var(--muted) 85%, var(--fg));
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 34px;
+	margin: 0;
+	padding: 0 10px;
+	color: var(--fg);
+	font-size: var(--size-small);
+	font-weight: 500;
+}
+.model-list-fold,
+.model-list-older {
+	border: none;
+	border-radius: 8px;
+	background: none;
+	font-family: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+:is(.model-list-account, .model-list-fold) > .name-tile { flex: none; width: 18px; height: 18px; background: none; font-size: 10px; }
+:is(.model-list-account, .model-list-fold) > .name-tile svg { width: 16px; height: 16px; }
+.model-list-fold-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-list-fold .disclosure-chevron { flex: none; margin: 0 0 0 auto; }
+.model-pick-group.is-account > .model-pick-row,
+.room-model-menu .room-model-menu-list > .room-model-menu-group.is-account > .room-model-option { padding-left: 38px; }
+/* The versions before: there, and out of the way. */
+.model-list-older {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 32px;
+	padding: 0 10px;
+	color: var(--muted);
+	font-size: var(--size-small);
+}
+.is-account > .model-list-older { padding-left: 38px; }
+:is(.model-list-fold, .model-list-older):focus-visible { background: color-mix(in srgb, var(--fg) 7%, transparent); outline: none; }
+@media (hover: hover) { :is(.model-list-fold, .model-list-older):hover { background: color-mix(in srgb, var(--fg) 7%, transparent); } }
+.model-pick-group + .model-pick-group,
+.room-model-menu .room-model-menu-list > .room-model-menu-group + .room-model-menu-group { margin-top: 2px; }
+
+@media (max-width: 760px) {
+	.model-list-search,
+	.room-model-menu .model-list-search { padding: 4px 14px 8px; }
+	/* 16 px, or a phone zooms into the field. */
+	.model-list-search input { height: 44px; font-size: 16px; }
+	:is(.model-list-account, .model-list-fold, .model-list-older),
+	.room-model-menu .model-list-fold { min-height: 46px; padding: 0 18px; font-size: var(--size-body); }
+	.room-model-menu:is(.is-long, :has(.model-pick-row-way)) { width: auto; }
+	.room-model-menu.is-long { --list-most: 70vh; }
+	.model-pick-sheet .model-pick-group.is-account > :is(.model-pick-row, .model-list-older),
+	.room-model-menu .room-model-menu-list > .room-model-menu-group.is-account > :is(.room-model-option, .model-list-older) { padding-left: 46px; }
+}

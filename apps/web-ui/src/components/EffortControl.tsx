@@ -22,33 +22,17 @@ export function effortDisplayName(label: string): string {
 	return (Object.hasOwn(EFFORT_DISPLAY_NAMES, lower) ? EFFORT_DISPLAY_NAMES[lower] : undefined) ?? lower.split(/[\s_-]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
-/**
- * The panel's speedometer made small: the arc filled up to the rung in use and the needle on it. Only drawn for two
- * rungs or more.
- */
-export function SpeedometerIcon({ index, count, size = 20 }: { index: number; count: number; size?: number }) {
-	const at = count <= 1 ? 0.5 : Math.min(count - 1, Math.max(0, index)) / (count - 1);
-	const end = (115 * Math.PI) / 180;
-	const x = 7.6 * Math.sin(end);
-	const y = 11 - 7.6 * Math.cos(end);
-	const arc = `M${(10 - x).toFixed(2)} ${y.toFixed(2)}A7.6 7.6 0 1 1 ${(10 + x).toFixed(2)} ${y.toFixed(2)}`;
-	return (
-		<svg className="ui-icon speedometer-icon" width={size} height={size} viewBox="0 0 20 20" fill="none" strokeLinecap="round" aria-hidden="true" focusable="false" style={{ "--effort-at": at } as CSSProperties}>
-			<path className="speedometer-track" d={arc} />
-			<path className="speedometer-fill" d={arc} pathLength={100} />
-			<g transform="translate(10 11)"><path className="speedometer-needle" d="M-1.5 0L-.35 -5.2Q0 -5.6 .35 -5.2L1.5 0A1.5 1.5 0 0 1 -1.5 0Z" /></g>
-		</svg>
-	);
-}
-
 // The dial's drawing box: the CSS sizes the box and the pointer maths scales from it.
 // `endSlack` is how far past an end of the arc a press still picks that end.
 const DIAL = { width: 264, height: 168, cx: 132, cy: 122, r: 100, span: 90, endSlack: 14 };
 // Each level has its own place on the dial, whatever else the model offers, so Medium never moves when the model changes.
-const LEVEL_PLACE: Record<string, number> = { Off: 0, Minimal: 0.1, Low: 0.2, Medium: 0.4, High: 0.6, "Extra high": 0.8, Max: 1 };
+const LEVEL_PLACE: Record<string, number> = { off: 0, none: 0, minimal: 0.1, low: 0.2, medium: 0.4, high: 0.6, xhigh: 0.8, max: 1 };
 /** Where the rungs of a ladder stand, 0 to 1; evenly spread when a provider names a level we don't know. */
 function placesOf(ladder: readonly EffortRung[]): number[] {
-	const known = ladder.map((rung) => LEVEL_PLACE[effortDisplayName(rung.label)]);
+	const known = ladder.map((rung) => {
+		const level = rung.label.trim().toLowerCase();
+		return Object.hasOwn(LEVEL_PLACE, level) ? LEVEL_PLACE[level] : undefined;
+	});
 	return known.every((place, i) => place !== undefined && (i === 0 || place > known[i - 1]!)) ? known as number[] : ladder.map((_, i) => i / Math.max(1, ladder.length - 1));
 }
 // The ring: sixty fine ticks, a tick apart; a level or an end of the arc is at the tick less than half of one away.

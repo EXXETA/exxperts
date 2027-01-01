@@ -1,67 +1,203 @@
 # Release pipeline
 
-How prebuilt per-OS release archives are cut. The pipeline lives in `.github/workflows/release.yml` and runs on the GitHub repository (GitHub Actions); GitLab CI does not run it.
+> For whoever cuts a release. The workflow is
+> [`.github/workflows/release.yml`](../.github/workflows/release.yml), on GitHub Actions.
 
-## Cutting a release
+## Cut a release
 
-1. Make sure `package.json` has the version you want to ship (the workflow refuses tags that do not match it).
-2. Push a tag to the GitHub repo: `v<version>` for a real release (for example `v0.6.8`), or `v<version>-<suffix>` for a prerelease (for example `v0.6.8-rc.1`). Any tag containing `-` is published as a GitHub prerelease.
+1. Set the version in the root `package.json` and in `CHANGELOG.md`, where it takes the place of `## Unreleased`.
+   After an update, exxperts shows the first sentence of each line of the release, up to the first
+   `###` heading in it. So a large release begins with about ten lines that matter to everybody,
+   and what a person has to know after the update. All the others stand under
+   `### All changes in <version>`.
+2. Try the workflow without publishing: start **Release** by hand on GitHub. It does
+   everything but publishing, on a tag too. In a private copy of the repository this shows
+   nobody the code. The Windows app isn't signed there, so do it here once more after that.
+3. Once **CI** is green on main, start **All checks** by hand there, for every system and without
+   words, and push a tag on that commit: `v<version>` for a release,
+   `v<version>-<suffix>` for a prerelease, such as `v0.17.0-rc.1`. A tag on a commit that isn't on
+   main stops the workflow, and so does any tag in a private repository.
+4. The workflow makes a **draft**, which nobody is offered, once **All checks** is green on that
+   very commit. If it isn't yet, `all-checks-green` fails: wait for it, then choose "Re-run failed
+   jobs". Add [the signed Mac app](#the-mac-app) to the draft.
+5. Do [the checks by hand](#checks-by-hand), and [try the update](#try-the-update) with the files
+   of the draft.
+6. [Publish it](#publish-and-take-back).
 
-The workflow then:
+**A prerelease reaches people.** The install lines take the newest release that has an archive
+for the computer, prereleases included. The download links in the README and the desktop
+app's update check take the newest one that isn't a prerelease.
 
-- checks the vendored Node pin for missed security releases (a release must not ship a Node with known holes),
-- asserts the tag matches the `package.json` version (prerelease suffixes allowed),
-- builds three archives via `scripts/bundle-release.mjs`, one per target on its native runner: `linux-x64` (tar.gz), `darwin-arm64` (tar.gz), `win-x64` (zip),
-- builds the desktop apps from those CI-built archives as payloads (never a locally-built tree): the Windows zip and NSIS installer on a Windows runner, signed there, and the macOS dmg/zip on a macOS runner as a build check only, with the packaged macOS app passing its real end-to-end smoke before anything publishes,
-- smoke-tests each archive on a bare runner with no provisioned toolchain (`scripts/smoke-release-archive.mjs`), and verifies each archive against its `.sha256` file,
-- assembles `SHA256SUMS.txt`, re-verifies every downloaded archive against it (so artifact-storage corruption between the smoke jobs and publish cannot ship a broken archive or installer), and creates the GitHub Release with the archives and checksums attached. Checksums are computed in CI from the tagged commit. The two Windows app artifacts are additionally uploaded under versionless alias names (for example `exxperts-setup-win-x64.exe`) so `releases/latest/download` links in the README always point at the newest release that isn't a prerelease; the aliases get their own `SHA256SUMS.txt` lines alongside the versioned names. The macOS dmg/zip, their two aliases and their `SHA256SUMS.txt` lines don't come from CI: they come from the signed, notarized local build and are uploaded right after publish,
-- generates four CycloneDX SBOMs from the lockfiles (`sbom-app.cdx.json`, `sbom-runtime.cdx.json`, `sbom-desktop.cdx.json`, `sbom-document-tools.cdx.json`) and attaches them to the release right after publish. The weekly OSV scan and on-demand SBOM artifacts live in `sbom.yml`; release attachment lives here because a release created by the workflow token does not trigger other workflows.
+To run a tag again, delete its draft first.
 
-Re-running the publish for a tag that already has a release requires deleting that release first: `gh release create` fails if the release already exists.
+## What the workflow does
 
-## How the installers consume releases
+| Step | What it does |
+| --- | --- |
+| `node-currency` | Fails if the pinned Node.js misses a security release |
+| `tag-version-guard` | Fails if the tag doesn't fit `package.json`, isn't on main or was pushed to a private repository |
+| `dependency-scan` | Fails if a lockfile names a package with a known vulnerability (OSV) |
+| `build` | One [archive](packaging-local.md#the-archive) for each system, on that system |
+| `bare-machine-smoke` | Runs each archive on a computer without Node.js, after comparing its checksum |
+| `desktop-app-windows` | The Windows app from the archive, signed: installer and `.zip`. Unsigned in a private copy |
+| `desktop-app-mac` | The Mac app from the archive, unsigned. Only to see that it builds and starts |
+| `desktop-app-linux` | The Linux app from the archive, unsigned: `.deb` and AppImage. Both are started once. When it fails, the release is made without it |
+| `all-checks-green` | Fails unless **All checks** is green on the tag's commit. A person who has read what is red and lets it go sets the repository's variable `CHECKS_READ_BY_HAND` to that commit |
+| `publish` | Compares all checksums again and makes the GitHub release, as a draft |
+| `sbom` | Adds four lists of what is inside (CycloneDX) |
 
-The one-line installers (`install.sh` / `install.ps1`) are archive-first: they look up the newest release on GitHub whose assets include the platform's archive, download it, check it against `SHA256SUMS.txt` (a corruption check, not a signature), and install it. While the archive channel is in beta, that lookup deliberately includes prereleases: a `v*-rc.*` prerelease with archives IS what the installers pick up, so cutting one ships it to everyone who runs the one-liner. Archive installs land in `~/.local/share/exxperts` with a `~/.local/bin/exxperts` launcher (macOS/Linux) or `%LOCALAPPDATA%\Programs\exxperts` with a `%LOCALAPPDATA%\Programs\exxperts\bin` entry prepended to the user `Path` (Windows). Re-running the installer updates in place, preserving the install's `app/.env`; user state in `~/.exxperts` is never written by the installer. When no archive is available for the platform or the download fails, the same command falls back to the legacy clone-and-build flow.
+On the release are:
 
-The env-var contract for forcing either path:
+- the three archives and the two Windows files, with `SHA256SUMS.txt`;
+- the Windows files again without the version in their name, `exxperts-setup-win-x64.exe` and
+  `exxperts-desktop-win-x64.zip`, so a link to the newest one stays the same;
+- the Linux app, `.deb` and `.AppImage`, each also without the version in its name;
+- `latest.yml` with a `.blockmap`, and `latest-linux.yml`, which the desktop app reads to update
+  itself. `latest-linux.yml` names only the AppImage: the `.deb` isn't signed and never installs
+  its own update;
+- four CycloneDX SBOMs: `sbom-app.cdx.json`, `sbom-runtime.cdx.json`, `sbom-desktop.cdx.json`, `sbom-document-tools.cdx.json`.
 
-- `EXXPERTS_INSTALL_METHOD=archive` forces the archive path: a hard failure instead of a fallback (CI uses this).
-- `EXXPERTS_INSTALL_METHOD=source` forces the legacy clone-and-build flow.
-- `EXXPERTS_DIR` (the clone location) also selects the source flow; the archive path is only chosen by default when it is unset.
-- `EXXPERTS_ARCHIVE_URL` and `EXXPERTS_SUMS_URL` override the GitHub release lookup with a direct URL or a local file path (CI points them at archives built in the job). `EXXPERTS_SUMS_URL` only takes effect together with `EXXPERTS_ARCHIVE_URL`; on its own it is ignored.
-- Setting both `EXXPERTS_DIR` and `EXXPERTS_INSTALL_METHOD=archive` is a contradiction and a hard error.
+The source maps of the servers stay with the workflow run for 90 days.
 
-Per-push CI coverage of this path lives in `.github/workflows/ci.yml`: the `install-script-archive-linux` and `install-script-archive-windows` jobs install from a locally built archive and assert version, untouched `~/.exxperts`, and `app/.env` survival across a re-run.
+Signing the Windows app uses Azure Trusted Signing and the environment `production-signing`. No
+key is in the repository.
 
-## Dry runs without publishing
+## The Mac app
 
-Trigger the "Release" workflow manually (workflow_dispatch) to run the whole pipeline, including builds and bare-machine smokes, without creating a release. The publish job only runs on tag push events, never on manual runs (even a manual run aimed at a tag ref stays a dry run); the tag-version guard passes as a no-op on manual runs.
+The Mac app that people get is signed and notarised on a Mac, not by the workflow:
 
-## Native per-platform binaries (check this every release)
+```bash
+cd apps/desktop
+npm run package -- --sign-mac
+```
 
-Some dependencies ship a different prebuilt binary per platform, selected by npm through the `optionalDependencies` + `os`/`cpu` mechanism: installing resolves only the host's package and silently skips the rest. That is why each archive **must** be built on a native runner for its target — a cross-built archive would carry the builder's binary, not the target's — and why a missing binary degrades quietly instead of failing the build.
+It needs the certificate in the keychain and `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` and the key
+file in the environment (`APPLE_API_KEY`). The script stops if a signature or the notarisation
+isn't valid.
 
-The dependencies in this class today:
+Add these to the release, all from the same build:
 
-| Dependency | Used for | If its binary is missing |
+- the `.dmg` and the `.zip`, and a copy of each without the version in its name
+  (`exxperts-desktop-mac-arm64.dmg`, `.zip`);
+- `latest-mac.yml` and the `.blockmap` of the `.zip`;
+- a line in `SHA256SUMS.txt` for each of the four files.
+
+A script puts them together and compares the whole release with what the installed apps read:
+
+```bash
+gh release download v<version> --repo EXXETA/exxperts --dir release
+node scripts/release-files.mjs add-mac apps/desktop/dist-app release
+node scripts/release-files.mjs check release
+gh release upload v<version> --repo EXXETA/exxperts --clobber release/*mac-arm64* release/latest-mac.yml release/SHA256SUMS.txt
+```
+
+Never add the one from the workflow. It isn't signed.
+
+## When the Linux app fails
+
+Look before the tag: start the workflow by hand on the commit you want to tag. It does everything
+but `publish`. If `desktop-app-linux` is red there, mend it first, as the README and the guide lead to
+the Linux app's files.
+
+If it is red only at the tag, the release is made all the same: the draft lies there without Linux, and
+its notes leave it out. Press "Re-run failed jobs" once. If that doesn't help, delete the draft and the
+tag, mend it and tag again. Only when the release can't wait, publish it as it is. Check it with
+`node scripts/release-files.mjs check release --without-linux`. Then the links and buttons for Linux
+lead nowhere until the next version.
+
+## Checks by hand
+
+Open a room on each system, add a PNG and a scanned PDF, and let the room read both. If it says
+"image rendering is unavailable on this system", the program that draws pages is missing or
+broken.
+
+Write down which systems were tried on a real computer and which weren't.
+
+Three packages bring a program for each system. npm installs only the one of the computer it
+runs on, and says nothing if it is missing:
+
+| Package | For | Without it |
 | --- | --- | --- |
-| `esbuild` (through `tsx`) | running the server from its TypeScript source, in a clone | the server cannot start from a clone; an installed tree runs the bundled server with plain node and still starts |
-| `@mariozechner/clipboard` | clipboard access | clipboard actions degrade |
-| `@napi-rs/canvas` | rendering images and PDF pages for visual reading | every vision read refuses with "image rendering is unavailable on this system" |
+| `@napi-rs/canvas` | Pictures of PDF pages, reading images | The room can't read either. The archive's smoke looks for it |
+| `@mariozechner/clipboard` | The clipboard | Copying does less |
+| `esbuild` | Running from source | A clone doesn't start. An archive isn't affected |
 
-`@napi-rs/canvas` is declared in the **root** `optionalDependencies`, and the root package is what a consumer install resolves — a global tarball install does not install `apps/web-server`'s own dependencies (there is no nested `node_modules` under `apps/` in a packaged tree, so the copy in `apps/web-server/package.json` documents the real importer for the dev tree but ships nothing). Removing the root declaration would therefore leave packaged builds without it. `pdfjs-dist` also declares it optionally, so today it would still arrive transitively — do not rely on that: it makes the version incidental rather than pinned.
+`@napi-rs/canvas` has to stay in `optionalDependencies` of the root `package.json`. The installed
+package doesn't read the one in `apps/web-server`.
 
-Per release, confirm for **each** published target that the vision paths actually run, not merely that the archive was produced:
+## The install lines
 
-1. Unpack the target's archive and check that both `app/node_modules/@napi-rs/canvas` and the platform package `app/node_modules/@napi-rs/canvas-<platform>` exist (for example `canvas-darwin-arm64`, `canvas-win32-x64-msvc`, `canvas-linux-x64-gnu`).
-2. On the target OS, open a room, add a PNG and a scanned PDF, and read each one. A silent refusal naming "image rendering is unavailable" means the platform package is missing — the archive is broken for vision even though every other smoke passed.
+`install.sh` and `install.ps1` look for the newest release with an archive for this computer,
+compare it with `SHA256SUMS.txt`, unpack it, start it once in an empty folder and then put it in place.
 
-Record which targets were verified on real hardware and which were not. A target nobody could check is an unverified target, and saying so is the point of writing it down.
+| System | Where it goes | Command |
+| --- | --- | --- |
+| Mac, Linux | `~/.local/share/exxperts` | `~/.local/bin/exxperts` |
+| Windows | `%LOCALAPPDATA%\Programs\exxperts` | in `bin` there, added to `Path` |
 
-## The vendored Node pin
+The same line updates it. `app/.env` is kept, and the data folder isn't touched. Without an
+archive for the computer, or if the download fails, the line makes a clone and builds it.
 
-The archives bundle their own Node runtime. Its version is pinned in `scripts/release-node-version.json` (single source of truth; `node scripts/bundle-release.mjs --print-node-version` prints it), together with the sha256 of each per-target nodejs.org archive. The pin file is the trust anchor: `bundle-release.mjs` verifies every downloaded Node archive against the pinned hash and hard-fails on mismatch, instead of trusting whatever checksum file nodejs.org serves at build time.
+| Variable | What it does |
+| --- | --- |
+| `EXXPERTS_INSTALL_METHOD` | `archive`: fail instead of building. `source`: always build |
+| `EXXPERTS_DIR` | Where the clone goes. Setting it means `source`, and with `archive` it is an error |
+| `EXXPERTS_REPO` | Another address to clone from |
+| `EXXPERTS_ARCHIVE_URL` | An archive to install, as an address or a file |
+| `EXXPERTS_SUMS_URL` | Its `SHA256SUMS.txt`. Only counts with the line above |
+| `EXXPERTS_NO_MODIFY_PATH` | `1`: leave the shell's settings alone (Mac and Linux) |
 
-`scripts/check-node-currency.mjs` compares the pin against the official nodejs.org release index. It fails when a newer release in the same major line is marked as a security release, warns on ordinary newer patches, and fails on a pin that does not exist in the index. The "Node currency" workflow (`.github/workflows/node-currency.yml`) runs it weekly and on changes to the pin or the check itself, and the release workflow runs it before every build.
+**All checks** ([`full.yml`](../.github/workflows/full.yml)), started by hand before a release,
+installs from a fresh archive on Linux and Windows, and once more over it.
 
-To bump the pin: edit the version in `scripts/release-node-version.json` and update the three hashes (`win-x64` for `node-v<version>-win-x64.zip`, `darwin-arm64` for `node-v<version>-darwin-arm64.tar.gz`, `linux-x64` for `node-v<version>-linux-x64.tar.xz`) from `https://nodejs.org/dist/v<version>/SHASUMS256.txt`. That checksum file is itself PGP-signed as `SHASUMS256.txt.asc`, so the pinned values can be independently verified against the signed file before the change is approved. Then let CI go green and cut a new release so users actually receive the patched runtime.
+## Try the update
+
+Installed apps ask GitHub for the newest release at the start and every six hours. There is no
+update for a few people first: once a release is published, everybody is offered it. So the
+update is tried with the files of the draft, on a Mac and on Windows:
+
+```bash
+node apps/desktop/scripts/serve-update-feed.mjs --dir <folder with the draft's files>
+```
+
+Then start the newest public version with `EXXPERTS_DESKTOP_UPDATE_FEED=http://127.0.0.1:8060/`
+and choose **Check for Updates…**, then **Install and restart**. Keep one system's files in each
+folder: the script takes the version from the first channel file it finds.
+
+## Publish and take back
+
+```bash
+gh release edit v<version> --repo EXXETA/exxperts --draft=false --latest
+```
+
+If something is badly wrong afterwards, make it a draft again. Then nobody else is offered it, and
+the install lines go back to the version before:
+
+```bash
+gh release edit v<version> --repo EXXETA/exxperts --draft=true
+```
+
+Marking it as a prerelease isn't enough, because the install lines take those too. An app never
+goes back to an older version by itself. Who has updated already gets the mend with the next
+higher version, so publish that one soon, and never the same version twice.
+
+## The pinned Node.js
+
+Archives and the desktop app bring their own Node.js. Version and checksums are in
+[`scripts/release-node-version.json`](../scripts/release-node-version.json).
+
+```bash
+node scripts/bundle-release.mjs --print-node-version
+node scripts/check-node-currency.mjs     # asks nodejs.org
+```
+
+The second runs each week and before each release. It fails if a newer version of the same line
+is a security release or the pinned one doesn't exist, and warns about other newer ones.
+
+To change it:
+
+1. Set the version.
+2. Take the three checksums from `https://nodejs.org/dist/v<version>/SHASUMS256.txt`: the
+   `win-x64.zip`, the `darwin-arm64.tar.gz` and the `linux-x64.tar.xz`. The file is signed as
+   `SHASUMS256.txt.asc`.
+3. Cut a release. People only get the new Node.js that way.

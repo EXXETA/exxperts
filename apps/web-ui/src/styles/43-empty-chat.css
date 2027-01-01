@@ -1,0 +1,31 @@
+/* A ROOM BEFORE ITS FIRST MESSAGE (empty-chat.tsx): a question, what the room remembers, and a list of things to press. */
+:is(.empty-chat, .room-opening) { display: flex; flex-direction: column; align-items: center; gap: 28px; width: min(var(--chat-rail-width), 100%); margin: auto; padding: 24px 0 16px; }
+.empty-chat-head { display: grid; justify-items: center; text-align: center; }
+.empty-chat-head h2 { margin: 0; font: var(--type-title); overflow-wrap: anywhere; text-wrap: balance; }
+.empty-chat-head > .room-mark { margin-bottom: 16px; }
+.empty-chat-head p { max-width: 640px; min-height: 18px; margin: 8px 0 0; color: var(--exx-text-muted); font: var(--type-small); text-wrap: pretty; }
+.empty-chat-starters { width: 100%; margin: 0; padding: 0; list-style: none; transition: opacity var(--move-large); }
+/* While its notes are read the places to press are kept but not shown: empty boxes say nothing. */
+.empty-chat.is-reading .empty-chat-starters { opacity: 0; pointer-events: none; }
+/* Only for a wait one notices: an opening or a read that is over at once shows none of it. */
+.room-opening { animation: empty-chat-wait var(--move-large) var(--opening-wait, 0ms) backwards; }
+.empty-chat-wait { animation: empty-chat-wait var(--move-large) 300ms backwards; }
+@keyframes empty-chat-wait { from { opacity: 0; } }
+
+/* As the tasks to start from on Scheduled: a mark, what it is, and at the end the rest in a few words. */
+.empty-chat-starters button { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 0 12px; box-sizing: border-box; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--exx-text); text-align: left; cursor: pointer; }
+.empty-chat-starters button:active { background: var(--exx-row-press); }
+@media (hover: hover) { .empty-chat-starters button:hover { background: var(--exx-row-hover); } }
+.empty-chat-icon { display: grid; place-items: center; color: var(--exx-text-muted); }
+.empty-chat-starters strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font: var(--type-row); overflow-wrap: anywhere; }
+.empty-chat-starters small { color: var(--exx-text-muted); font: var(--type-meta); }
+@container chat (max-width: 560px) { .empty-chat-starters button { min-height: 48px; } .empty-chat-starters small { grid-column: 2; font: var(--type-small); } .empty-chat-icon { grid-row: 1 / span 2; } }
+@media (max-width: 760px) {
+	:is(.empty-chat, .room-opening) { gap: 20px; padding: 12px 0; }
+	.empty-chat-starters button { min-height: 52px; }
+	.empty-chat-starters small { grid-column: 2; font: var(--type-small); }
+	.empty-chat-icon { grid-row: 1 / span 2; }
+}
+/* A low window keeps the heading and the first things to press in view. */
+@media (max-height: 760px) { :is(.empty-chat, .room-opening) { gap: 16px; padding: 4px 0; } :is(.empty-chat, .room-opening) .room-mark { --room-mark: 44px !important; } }
+@media (prefers-reduced-motion: reduce) { .empty-chat-starters { transition: none; } }

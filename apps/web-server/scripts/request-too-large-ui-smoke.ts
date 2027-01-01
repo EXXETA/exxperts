@@ -30,13 +30,13 @@ const newest = (page: Page) => page.locator(".failure-line:not(.is-folded)");
 async function enter(page: Page, name: string): Promise<void> {
 	await page.evaluate(() => { window.location.hash = "#/rooms"; });
 	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
-	await page.locator('button[title="Send"]').first().waitFor();
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor();
 }
 
 async function say(page: Page, text: string): Promise<void> {
 	await page.locator("textarea").first().fill(text);
 	// The room takes a message once it is connected.
-	await page.locator('button[title="Send"]:enabled').first().waitFor();
+	await page.locator(':is(button[title="Send"], .voice-talk-btn):enabled').first().waitFor();
 	await page.locator("textarea").first().press("Enter");
 }
 
@@ -71,8 +71,8 @@ try {
 		const before = gateway.requests.length;
 		for (let i = 1; i <= 6; i++) {
 			await say(page, `read big-0${i}.png`);
-			await page.getByText(`Answered: read big-0${i}.png`).waitFor();
-			await page.locator('button[title="Send"]').first().waitFor();
+			await page.getByRole("main").getByText(`Answered: read big-0${i}.png`).waitFor();
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor();
 		}
 		assert(gateway.requests.slice(before).some((request) => request.refused), "a request was refused for its size");
 		assert((await linesDrawn()) === 0, `no failure line shows while the room goes on by itself, got ${await linesDrawn()}`);
@@ -86,11 +86,11 @@ try {
 		await say(page, "read small-01..25");
 		await sized(page, "refused");
 		assert((await linesDrawn()) === 1, `it is drawn once, got ${await linesDrawn()}`);
-		await page.locator('button[title="Send"]').first().waitFor();
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor();
 		await page.reload();
 		await sized(page, "after a reload");
 		await say(page, "hello");
-		await page.getByText("Answered: hello").waitFor();
+		await page.getByRole("main").getByText("Answered: hello").waitFor();
 		pass("a refusal that can't be made smaller is one line with no buttons, after a reload too, and the next message is answered");
 	}
 

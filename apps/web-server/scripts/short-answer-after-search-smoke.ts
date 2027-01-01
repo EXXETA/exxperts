@@ -68,7 +68,7 @@ try {
 		const openRoom = async (page: Page) => {
 			const before = await lockTakenAt();
 			await page.goto(`${baseUrl}/#/room/${agentId}`);
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 			await waitUntil(async () => (await lockTakenAt()) > before, "the window's connection is ready");
 		};
 		const a = await ctx.newPage();
@@ -88,7 +88,7 @@ try {
 		const short = "9% per week.";
 		const asks = await ask("What is the penalty?", [short, short]);
 		assert(asks === 2, `a short answer after a search is asked for once (the search, then the answer), got ${asks} requests`);
-		assert((gateway.said.at(-1) ?? "").includes("Nothing in this room's memory matches"), "the search ran, and what it found reached the model");
+		assert((gateway.said.at(-1) ?? "").includes("This room has nothing to search yet"), "the search ran, and what it found reached the model");
 		await waitUntil(async () => (await a.getByText(short).count()) > 0, "the answer shows");
 		assert(await a.getByText(short).count() === 1, `the answer shows once, got ${await a.getByText(short).count()}`);
 		const again = await ask("And who agreed it?", ["", "Corvin Rail did."]);

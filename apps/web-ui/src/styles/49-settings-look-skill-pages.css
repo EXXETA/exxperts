@@ -1,10 +1,9 @@
-/* The settings windows' new look: a skill's page, the review before adding,
-   Write it yourself, the upload dialog, From a repository address and Browse
-   featured. Built while its switch is off (settings-look.ts): every rule
-   starts with .settings-dialog.settings-look-next, the class the shell sets
-   only when the switch is on, or with the upload dialog's veil carrying the
-   same class (it is drawn on <body>, outside the window). Skill updates'
-   group on a skill's page (.skill-update-group) is left as it is. */
+/* The settings windows' look: a skill's page, the review before adding, Write
+   it yourself, the upload dialog, From a repository address and Browse
+   featured. Every rule starts with .settings-dialog.settings-look-next, or
+   with the upload dialog's veil carrying the same class (it is drawn on
+   <body>, outside the window). Skill updates' group on a skill's page
+   (.skill-update-group) is left as it is. */
 
 /* --- A skill's page and each way to add one: the header is the look's own for
    a page inside a page (44-settings-look.css), and the page spaces its parts. */
@@ -37,12 +36,12 @@
 .settings-dialog.settings-look-next .skill-import-help {
 	margin: -3px 0 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .skill-detail .pane-lead .skill-detail-more {
 	margin-top: 2px;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	font-weight: 500;
 	color: var(--fg);
@@ -89,7 +88,7 @@
 }
 .settings-dialog.settings-look-next :is(.skill-detail > .settings-group:not(.skill-update-group), .skill-review-facts) .settings-row:has(> .skill-fact-value, > .skill-fact-line) > .settings-row-label {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	font-weight: 400;
 }
@@ -100,7 +99,7 @@
 	max-width: none;
 	overflow: hidden;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	text-align: left;
 }
@@ -143,15 +142,6 @@
 .settings-dialog.settings-look-next :is(.skill-detail-files, .skill-review-section) .skill-file-kind {
 	position: relative;
 }
-.settings-dialog.settings-look-next :is(.skill-detail-files, .skill-review-section) .skill-file-kind + .skill-file-kind::before {
-	content: "";
-	position: absolute;
-	top: 0;
-	right: 8px;
-	left: 8px;
-	height: 1px;
-	background: var(--exx-hairline);
-}
 .settings-dialog.settings-look-next :is(.skill-detail-files, .skill-review-section) .rs-text-btn.skill-file-kind-head {
 	display: flex;
 	align-items: center;
@@ -162,7 +152,7 @@
 	padding: 0 8px;
 	border-radius: 8px;
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 	text-decoration: none;
@@ -209,7 +199,7 @@
 .settings-dialog.settings-look-next :is(.skill-detail-files, .skill-review-section) .skill-file-kind-count {
 	flex: none;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	font-weight: 400;
 	font-variant-numeric: tabular-nums;
@@ -221,14 +211,14 @@
 	margin-top: -10px;
 	padding-bottom: 8px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next :is(.skill-detail-files, .skill-review-section) .skill-file-kind > .skill-file-kind-files {
 	gap: 4px;
 	padding-bottom: 14px;
-	font-size: 12px;
-	line-height: 18px;
+	font-size: var(--size-meta);
+	line-height: 16px;
 }
 .settings-dialog.settings-look-next :is(.skill-detail-files, .skill-review-section) .skill-file-kind-head[aria-expanded="true"] + .skill-file-kind-files {
 	margin-top: -6px;
@@ -243,11 +233,11 @@
    all instructions" under it, its words on the content's left edge. */
 .settings-dialog.settings-look-next :is(.skill-detail > .settings-group:not(.skill-update-group), .skill-review-section) > .skill-doc {
 	box-sizing: border-box;
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 22px;
 }
 .settings-dialog.settings-look-next :is(.skill-detail > .settings-group:not(.skill-update-group), .skill-review-section) > .skill-doc :is(p, li, td, th) {
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 22px;
 }
 /* A column keeps a readable width beside a long unbroken word in the next one; the table scrolls instead. */
@@ -293,7 +283,7 @@
 	border-radius: 12px;
 	background: color-mix(in srgb, var(--fg) 5%, var(--exx-surface-page));
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next :is(.skill-detail, .skill-review) > .skill-review-banner::before {
@@ -316,8 +306,8 @@
 	list-style: none;
 	color: var(--muted);
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
-	line-height: 18px;
+	font-size: var(--size-meta);
+	line-height: 16px;
 }
 
 /* --- The review: identity, the question 16 under its description, then the scripts
@@ -369,7 +359,7 @@
 .settings-dialog.settings-look-next .skill-review-lead {
 	overflow-wrap: anywhere;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	font-weight: 400;
 }
@@ -403,17 +393,19 @@
 }
 .settings-dialog.settings-look-next :is(.skill-field-help, .skill-write-id-hint) {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .skill-write-id-hint code {
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
+	font-size: var(--size-meta);
+	/* The code font's own line would make this one taller than the line it takes the place of. */
+	line-height: 0;
 }
 .settings-dialog.settings-look-next .skill-field-foot > .skill-review-desc-counter {
 	flex: none;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 16px;
 	font-variant-numeric: tabular-nums;
 }
@@ -438,7 +430,7 @@
 	justify-content: flex-end;
 	gap: 8px;
 	box-sizing: border-box;
-	height: 64px;
+	height: 48px;
 	margin: 0;
 	padding: 0 var(--settings-pad);
 	background: var(--exx-surface-page);
@@ -519,17 +511,12 @@
 	gap: 8px;
 	margin-top: 24px;
 }
-.settings-dialog.settings-look-next .skill-import-from-repo > :is(.skill-import-loading, .skill-message, .cli-note) {
+.settings-dialog.settings-look-next .skill-import-from-repo > :is(.skill-message, .cli-note) {
 	margin-top: 12px;
 }
 /* A sign-in's failure says the other way on a line of its own. */
 .settings-dialog.settings-look-next .skill-import-from-repo > .skill-message-failed {
 	white-space: pre-line;
-}
-.settings-dialog.settings-look-next .skill-import-loading {
-	color: var(--muted);
-	font-size: 13px;
-	line-height: 18px;
 }
 .settings-dialog.settings-look-next .skill-import-from-repo > .skill-import-found {
 	display: block;
@@ -560,7 +547,7 @@
 	column-gap: 12px;
 	box-sizing: border-box;
 	width: 100%;
-	min-height: 64px;
+	min-height: 48px;
 	margin: 0;
 	padding: 12px 8px;
 	border: 0;
@@ -571,15 +558,6 @@
 	text-align: left;
 	cursor: default;
 	transition: background-color 100ms ease;
-}
-.settings-dialog.settings-look-next .skill-import-rows > .skill-import-option + .skill-import-option::before {
-	content: "";
-	position: absolute;
-	top: 0;
-	right: 8px;
-	left: 8px;
-	height: 1px;
-	background: var(--exx-hairline);
 }
 .settings-dialog.settings-look-next .skill-import-rows > button.skill-import-option {
 	cursor: pointer;
@@ -607,7 +585,7 @@
 	align-items: center;
 	min-width: 0;
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 	white-space: nowrap;
@@ -622,9 +600,12 @@
 	margin-left: 8px;
 }
 .settings-dialog.settings-look-next .skill-import-rows .skill-import-option-desc {
+	margin: 0;
+	padding: 0;
+	text-align: start;
 	overflow: hidden;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -720,7 +701,7 @@
 	min-width: 0;
 	overflow: hidden;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -749,7 +730,7 @@
 		grid-row: 1;
 		align-self: baseline;
 		margin-left: -4px;
-		font-size: 12px;
+		font-size: var(--size-meta);
 		line-height: 16px;
 	}
 	.settings-dialog.settings-look-next .skill-browse-row > .skill-browse-add {
@@ -768,12 +749,12 @@
 }
 .settings-dialog.settings-look-next .skill-browse-add > .settings-row-value {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next :is(.skill-browse-loading, .skill-browse-retry > .skill-browse-loading) {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .skill-browse-retry {
@@ -802,7 +783,7 @@
 	max-width: none;
 	padding: 24px;
 	border: 1px solid var(--exx-border-card);
-	border-radius: 16px;
+	border-radius: 12px;
 	background: var(--exx-surface-card);
 	box-shadow: var(--exx-shadow-window);
 }
@@ -816,7 +797,7 @@
 	margin: 0;
 	color: var(--fg);
 	font-family: var(--exx-font-sans);
-	font-size: 18px;
+	font-size: var(--size-window);
 	line-height: 24px;
 	font-weight: 700;
 	letter-spacing: normal;
@@ -845,13 +826,13 @@
 }
 @media (hover: hover) {
 	.skill-upload-overlay.settings-look-next .skill-upload-drop:hover {
-		border-color: var(--exx-action-primary-bg);
+		border-color: var(--exx-link);
 		background: var(--exx-row-hover);
 	}
 }
 .skill-upload-overlay.settings-look-next .skill-upload-drop.dragging,
 .skill-upload-overlay.settings-look-next .skill-upload-drop:active {
-	border-color: var(--exx-action-primary-bg);
+	border-color: var(--exx-link);
 	background: var(--exx-row-hover);
 }
 .skill-upload-overlay.settings-look-next .skill-upload-drop:active {
@@ -871,27 +852,20 @@
    over the hover and pressed fills. */
 @media (hover: hover) {
 	.skill-upload-overlay.settings-look-next .skill-upload-drop:hover .skill-upload-drop-glyph {
-		color: var(--exx-action-primary-bg);
+		color: var(--exx-link);
 	}
 }
 .skill-upload-overlay.settings-look-next :is(.skill-upload-drop.dragging, .skill-upload-drop:active) .skill-upload-drop-glyph {
-	color: var(--exx-action-primary-bg);
+	color: var(--exx-link);
 }
 .skill-upload-overlay.settings-look-next .skill-upload-drop-label {
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 	font-weight: 500;
 }
 .skill-upload-overlay.settings-look-next .skill-upload-reqs {
 	display: block;
 	margin-top: 12px;
-}
-.skill-upload-overlay.settings-look-next .skill-upload-reqs-title {
-	display: block;
-	color: var(--fg-soft);
-	font-size: 12px;
-	line-height: 16px;
-	font-weight: 500;
 }
 .skill-upload-overlay.settings-look-next .skill-upload-reqs ul {
 	display: block;
@@ -899,11 +873,11 @@
 	padding: 0;
 	list-style: none;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 /* 4 between the two, so a wrapped line stays with its own requirement. */
-.skill-upload-overlay.settings-look-next .skill-upload-reqs li + li {
+.skill-upload-overlay.settings-look-next .skill-upload-reqs li:where(:not(:first-child)) {
 	margin-top: 4px;
 }
 .skill-upload-overlay.settings-look-next .skill-upload-reqs code {
@@ -1007,22 +981,22 @@
 
 :root:root:root .settings-dialog.settings-look-next {
 	/* A skill's page: one kind of card, one kind of row, and the same distance above each. */
-	& :is(.skill-detail, .skill-review) .skill-doc { padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	& :is(.skill-detail, .skill-review) .skill-doc { padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); }
 	& .skill-detail > .skill-update-group { margin-top: 24px; }
 	& .skill-update-group > .group-head-line { margin: 0 0 12px; }
 	& .skill-update-group > .group-head:has(+ .group-head-line) { margin-bottom: 4px; }
 	& .skill-update-group .settings-row:has(> .skill-fact-value) { display: grid; grid-template-columns: 160px minmax(0, 1fr); align-items: start; gap: 0 12px; min-height: 44px; padding: 13px 0; }
-	& .skill-update-group .settings-row:has(> .skill-fact-value) > .settings-row-label { color: var(--exx-text-muted); font-size: 13px; line-height: 18px; font-weight: 400; }
-	& .skill-update-group .settings-row > .skill-fact-value { max-width: none; color: var(--exx-text); font-size: 13px; line-height: 18px; text-align: start; overflow-wrap: anywhere; }
+	& .skill-update-group .settings-row:has(> .skill-fact-value) > .settings-row-label { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; font-weight: 400; }
+	& .skill-update-group .settings-row > .skill-fact-value { max-width: none; color: var(--exx-text); font-size: var(--size-small); line-height: 18px; text-align: start; overflow-wrap: anywhere; }
 
 	/* Adding from a repository: what it found is a card like the rest, and what went wrong stands clear of the field. */
-	& .skill-import-rows { border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	& .skill-import-rows { border: 1px solid var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); }
 	& .settings-dialog-pane .skill-import-from-repo > .checkpoint-proposal-error.skill-message-failed { margin-top: 16px; }
 	/* While a skill is looked at before it's added, its name is the page's only one. */
 	& .skills-page:has(.skill-review) > .pane-top { display: none; }
 	& .skills-page:has(.skill-review) > .pane-top + .ai-setup-section { margin-top: 0; }
 	& .settings-dialog-pane .skill-review > .skill-message.skill-message:not(.configure-profile-overlay *) { margin-top: 16px; }
-	& .skill-review-replace { margin: 20px 0 4px; color: var(--exx-text); font-size: 14.5px; font-weight: 600; line-height: 20px; }
-	& :is(.skill-detail, .skill-review) > .skill-review-banner { padding: 16px 20px 16px 40px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); &::before { top: 21px; left: 20px; } }
-	& .skill-file-kinds { padding: 0 12px; border-color: var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	& .skill-review-replace { margin: 20px 0 4px; color: var(--exx-text); font-size: var(--size-body); font-weight: 500; line-height: 20px; }
+	& :is(.skill-detail, .skill-review) > .skill-review-banner { padding: 16px 20px 16px 40px; border: 1px solid var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); &::before { top: 21px; left: 20px; } }
+	& .skill-file-kinds { padding: 0 12px; border-color: var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); }
 }

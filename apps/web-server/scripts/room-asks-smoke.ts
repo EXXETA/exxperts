@@ -74,6 +74,7 @@ const bashSettings = await import("../src/persistent-room-bash-settings.js");
 const { persistentRoomProtection } = await import("../src/persistent-room-protection.js");
 const asks = await import("../src/room-box/folder-question.js");
 const cards = await import("../src/room-box/card-text.js");
+const { writeOwnFolder } = await import("../src/own-folder-names.js");
 const { SUGGESTION_JUDGE_MS } = await import("../src/room-box/folder-suggestion.js");
 const { addAlsoAllowedFolder, readAlsoAllowed, saveAlsoAllowedFolders } = await import("../src/room-box/also-allowed.js");
 const { closedForReading } = await import("../src/room-box/box-closed.js");
@@ -159,7 +160,7 @@ const askState = (id: string, folder: string | null, conversation = "conversatio
 type Frame = { type: string; id?: string; kind?: string; [key: string]: unknown };
 type Picked = Awaited<ReturnType<Parameters<typeof asks.chooseFolderForRoom>[0]["pickFolder"]>>;
 const PRESSES = cards.FOLDER_PANEL_PRESSES;
-function askBench(input: { roomId?: string; room?: Partial<import("../src/room-box/folder-question.js").RoomAskView>; picks?: Array<Picked | Promise<Picked> | (() => Picked)>; authority?: "computer" | "phone"; look?: (folder: string) => Promise<import("../src/room-box/folder-question.js").FirstLook>; turnOn?: () => void; show?: boolean; onWait?: () => void; homeNow?: () => string } = {}) {
+function askBench(input: { roomId?: string; linux?: Parameters<typeof asks.createRoomAsks>[0]["linux"]; room?: Partial<import("../src/room-box/folder-question.js").RoomAskView>; picks?: Array<Picked | Promise<Picked> | (() => Picked)>; authority?: "computer" | "phone"; look?: (folder: string) => Promise<import("../src/room-box/folder-question.js").FirstLook>; turnOn?: () => void; show?: boolean; onWait?: () => void; homeNow?: () => string } = {}) {
 	const frames: Frame[] = [];
 	// The bridge's clock: each answer comes a floor later than the last, unless a row sends it sooner.
 	const clock = { now: 0 };
@@ -207,17 +208,20 @@ function askBench(input: { roomId?: string; room?: Partial<import("../src/room-b
 		notNow,
 		answer: () => answer,
 		look: input.look,
+		linux: input.linux,
 	});
-	const [folderTool, commandsTool] = made.tools;
+	const [folderTool, commandsTool, computerTool] = made.tools;
 	let calls = 0;
 	let lastDetails: Record<string, unknown> = {};
-	const run = (tool: typeof folderTool, args: Record<string, unknown>) => {
+	const run = (tool: typeof folderTool, args: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (update: any) => void) => {
 		const id = `call-${++calls}`;
 		if (typeof args.reason === "string") reasons.set(id, args.reason);
 		if (typeof args.folder === "string") suggested.set(id, args.folder);
-		return tool.execute(id, args as any, undefined, undefined, undefined as any).then((result: any) => {
+		return tool.execute(id, args as any, signal, onUpdate, undefined as any).then((result: any) => {
 			lastDetails = result.details ?? {};
-			return String(result.content?.[0]?.text ?? "");
+			const text = String(result.content?.[0]?.text ?? ""), empty = `\n\n${asks.ASK_CAME_OUT_EMPTY}`;
+			assert(text.endsWith(empty) || text === asks.FOLDER_REASON_MISSING, `the room isn't told why its call reads empty: ${text}`);
+			return text.replace(empty, "");
 		});
 	};
 	const requests = () => frames.filter((frame) => frame.type === "ui_request");
@@ -236,11 +240,12 @@ function askBench(input: { roomId?: string; room?: Partial<import("../src/room-b
 			answer = new asks.AnswerFolders();
 		},
 		personSpoke: made.personSpoke,
-		askFolder: (access: "read" | "change", reason = "To read the quarter's numbers.", folder?: string) => run(folderTool, { access, reason, ...(folder === undefined ? {} : { folder }) }),
+		askFolder: (access: "read" | "change" | "work", reason = "To read the quarter's numbers.", folder?: string) => run(folderTool, { access, reason, ...(folder === undefined ? {} : { folder }) }),
 		starts,
 		waits,
 		cardsAtWait,
 		askCommands: (reason = "To make a chart from the spreadsheet.") => run(commandsTool, { reason }),
+		askComputer: (signal?: AbortSignal, onUpdate?: (update: any) => void) => run(computerTool!, { reason: "I need a program that makes films smaller." }, signal, onUpdate),
 		clock,
 		/** Answers the newest card the page has; a folder panel's presses are `PRESSES`. `after`: how long after the card's last frame, by the bridge's clock. */
 		answer(value: unknown, authority: "computer" | "phone" = "computer", after = cards.ANSWER_FLOOR_MS) {
@@ -488,6 +493,61 @@ await row("a refused command points to the commands ask only where the room may 
 	assert(asks.commandOffLine("switched-off") === asks.COMMAND_SWITCHED_OFF_NOTHING_RAN, `switched off: ${asks.commandOffLine("switched-off")}`);
 	// Unavailable (the folder gone, or Bounded mid-conversation): the room has no ask_for_commands to call.
 	assert(asks.commandOffLine("unavailable") === asks.COMMANDS_UNAVAILABLE, `unavailable: ${asks.commandOffLine("unavailable")}`);
+});
+
+await row("a computer of the room's own: only the computer's yes gives it, a yes that couldn't be saved keeps the card, and where it can't be had or is there already nothing is asked", async () => {
+	type Stands = ReturnType<NonNullable<Parameters<typeof asks.createRoomAsks>[0]["linux"]>["stands"]>;
+	const offered: Stands = { is: "offered", downloadBytes: 102e6 };
+	const benchAt = (first: Stands, give: () => void = () => {}, commands: "on" | "may-ask" = "on") => {
+		const at = { now: first, given: 0 };
+		return { at, bench: askBench({ room: { folder: newFolder("computer-room"), commands }, linux: { stands: () => at.now, give: () => { give(); at.given += 1; at.now = { is: "used" }; } } }) };
+	};
+	const phone = benchAt(offered);
+	const asked = phone.bench.askComputer();
+	await settle();
+	const card = phone.bench.requests().at(-1);
+	assert(card?.kind === "computer" && card.title === cards.COMPUTER_ASK_TITLE && card.downloadBytes === 102e6 && card.reason === "I need a program that makes films smaller.", `the card: ${JSON.stringify(card)}`);
+	phone.bench.answer(true, "phone");
+	assert(phone.at.given === 0, "a phone's yes gave it");
+	phone.bench.answer(true, "computer", 10);
+	assert(phone.at.given === 0, "a yes that came with the card gave it");
+	phone.bench.answer(true);
+	assert((await asked) === asks.COMPUTER_GIVEN && Number(phone.at.given) === 1 && phone.bench.details().askOutcome === "yes", "the computer's yes");
+	assert((await phone.bench.askComputer()) === asks.COMPUTER_ALREADY, "it has one: it isn't asked again");
+
+	let full = true;
+	const unsaved = benchAt(offered, () => { if (full) throw new Error("no space"); });
+	const kept = unsaved.bench.askComputer();
+	await settle();
+	unsaved.bench.answer(true);
+	assert(unsaved.bench.frames.at(-1)?.failure === cards.CHANGE_SAVE_FAILED && unsaved.at.given === 0, `a yes that couldn't be saved: ${JSON.stringify(unsaved.bench.frames.at(-1))}`);
+	full = false;
+	unsaved.bench.answer(false);
+	assert((await kept) === asks.COMPUTER_NOT_NOW && unsaved.at.given === 0, "Not now after it");
+
+	for (const [first, says] of [[undefined, asks.COMPUTER_UNAVAILABLE], [{ is: "cannot", why: "its folder holds a project." }, "its folder holds a project."]] as const) {
+		const { bench, at } = benchAt(first);
+		assert((await bench.askComputer()).includes(says) && bench.requests().length === 0 && at.given === 0, `it can't have one: ${says}`);
+	}
+	const off = benchAt(offered, undefined, "may-ask");
+	assert((await off.bench.askComputer()) === asks.COMMAND_OFF_NOTHING_RAN && off.bench.requests().length === 0, "commands off come first");
+	const away = benchAt(offered);
+	away.bench.bridge.detach("nobody");
+	assert((await away.bench.askComputer()) === asks.NOBODY_FOR_COMPUTER && away.at.given === 0, "nobody there");
+
+	// Taken back in the Workspace while it was still being made: the person's no.
+	const back = benchAt({ is: "setting-up" });
+	const waits: unknown[] = [];
+	const waiting = back.bench.askComputer(undefined, (update) => waits.push(update.details.computerWait));
+	await settle();
+	back.at.now = offered;
+	assert((await waiting) === asks.COMPUTER_NOT_NOW && back.bench.requests().length === 0 && JSON.stringify(waits) === '["setting-up"]', `taken back: ${JSON.stringify(waits)}`);
+	const stop = new AbortController();
+	const stopped = benchAt({ is: "getting", have: 1e6, downloadBytes: 102e6 });
+	const cut = stopped.bench.askComputer(stop.signal);
+	stop.abort();
+	await cut;
+	assert(stopped.bench.details().askComputerLate === "on-its-way", "a Stop says it goes on");
 });
 
 await row("nobody there: the ask answers at once with no card", async () => {
@@ -867,6 +927,26 @@ await row("a site card its caller closes closes alone, as not answered: another 
 	assert(await bench.bridge.askSite({ host: "late.example", port: 80, lasting: true }, (choice) => choice, gone.signal).then(() => false, () => true) && bench.frames.length === before, "a card whose caller had already gone was shown");
 });
 
+await row("Auto chosen under an open question answers it as Allow this time, once, and leaves a question alone that Auto doesn't cover", async () => {
+	const bench = askBench();
+	const given: string[] = [];
+	let free = false;
+	const page = bench.bridge.askSite({ host: "page.example", port: 443, lasting: true, address: "https://page.example/a", freeNow: () => free }, (choice) => { given.push(choice); return choice; });
+	const pays = bench.bridge.askConnector({ title: "Press “Pay” on page.example? This is a payment.", connector: "page.example", sent: "", lasting: false }, (choice) => choice);
+	await new Promise((resolve) => setTimeout(resolve, 900));
+	assert(given.length === 0 && bench.bridge.hasOpenQuestions(), "a question was answered with the room still asking");
+	free = true;
+	// The question's own look doesn't keep a program open, so this does.
+	await new Promise((resolve) => setTimeout(resolve, 900));
+	assert((await page).choice === "once" && given.join() === "once", `Auto's answer: ${given}`);
+	const closing = bench.frames.find((frame) => frame.type === "ui_request_closed");
+	assert(closing?.reason === "answered" && closing.taken === "once", `the card's end: ${JSON.stringify(closing)}`);
+	assert(bench.bridge.hasOpenQuestions(), "a payment was answered by Auto");
+	bench.clock.now += 10_000;
+	bench.bridge.resolveResponse(bench.requests()[1].id!, "decline", "computer");
+	assert(await pays === "decline", "the payment's own answer");
+});
+
 await row("ids are random, so an answer reaches only its own question, and one to an ended card gives nothing", async () => {
 	const a = askBench();
 	const b = askBench();
@@ -1055,16 +1135,19 @@ await row("a commands yes whose save fails after its first write puts back what 
 	const stored = () => JSON.stringify(policy.readPersistentRoomDefaultCapabilityPolicy(room.id));
 	const before = stored();
 	const settings = bashSettings.persistentRoomBashSettingsPath(room.id);
-	// A folder where Run without asking's file is first written: the last write fails, after the room's own policy was written.
-	const blocker = `${settings}.${process.pid}.tmp`;
-	fs.mkdirSync(blocker, { recursive: true });
+	// Run without asking's file can't take its place: the last write fails, after the room's own policy was written.
+	const rename = fs.renameSync;
+	(fs as any).renameSync = (from: string, to: string) => {
+		if (to === settings) throw new Error("no place");
+		rename(from, to);
+	};
 	let threw = false;
 	try {
 		withProtection(() => asks.setRoomCommands(room.id, "a-conversation", true));
 	} catch {
 		threw = true;
 	}
-	fs.rmSync(blocker, { recursive: true });
+	(fs as any).renameSync = rename;
 	assert(threw, "the failed save didn't reach the caller");
 	assert(stored() === before && commandsOf(room.id) === "off", `a failed save left commands changed: ${commandsOf(room.id)}`);
 	assert(!fs.existsSync(settings), "a failed save left Run without asking stored");
@@ -1168,6 +1251,34 @@ await row("a closing frame lost with the connection comes back on attach, before
 	bench.frames.length = 0;
 	bench.bridge.attach("computer");
 	assert(bench.frames.length === 0, `the last answer's closing frames after the next began: ${JSON.stringify(bench.frames)}`);
+});
+
+await row("a folder the room only reads is given for changing by one press with no window, and not once it was taken from the room, before the press or during the look", async () => {
+	for (const taken of ["never", "before the press", "during the look"] as const) {
+		const look = heldLook(), listed = newFolder(`listed-${taken.replace(/ /g, "-")}`);
+		const bench = askBench({ room: { folder: newFolder(`listed-room-${taken.replace(/ /g, "-")}`) }, look: look.look });
+		addAlsoAllowedFolder(bench.roomId, listed, "read");
+		const asked = bench.askFolder("change", "For the new list", listed);
+		await settle();
+		const card = bench.requests().at(-1)!;
+		assert(card.title === cards.FOLDER_CHANGE_TITLE && (card.suggested as { reads?: boolean }).reads === true, `${taken}: ${JSON.stringify(card)}`);
+		if (taken === "before the press") asks.removeAskedFolder(bench.roomId, listed);
+		const from = bench.frames.length;
+		bench.answer(PRESSES.room);
+		if (taken !== "before the press") {
+			await waitUntil(() => look.started() === 1, `${taken}: the look starts`);
+			if (taken === "during the look") asks.removeAskedFolder(bench.roomId, listed);
+			look.release("listed");
+		}
+		const reply = await bench.replyFrom(from), list = JSON.stringify(readAlsoAllowed(bench.roomId).folders);
+		if (taken === "never") assert(reply.type === "ui_request_closed" && list === JSON.stringify([{ path: listed, access: "write" }]), `${taken}: ${list}`);
+		else {
+			assert(reply.line === cards.FOLDER_PICK_REFUSED_IN_PANEL && list === "[]" && bench.answerFolders().over([]).length === 0, `${taken}: ${list} ${JSON.stringify(reply)}`);
+			bench.answer(false);
+		}
+		assert(bench.starts.length === 0, `${taken}: a window opened`);
+		await asked;
+	}
 });
 
 await row("a folder is given only after the look, while the card is open and the folder unchanged; Not now, Stop or a message during the look gives nothing", async () => {
@@ -1318,7 +1429,7 @@ await row("a pick already allowed says so; a room with no folder of its own gets
 	assert(readAnswer.startsWith("This room can already read files in") && readKept?.access === "read", `a room that can't change files was told it can change a listed folder: ${readAnswer} ${JSON.stringify(readKept)}`);
 });
 
-await row("a folder on the list that can only read, asked for with access change on the folder card: Allow for this room… turns its entry to Can read and change, and Only allow reading takes it back; Not now leaves it", async () => {
+await row("a folder on the list that can only read, asked for with access change on the folder card: Allow for this room… turns its entry to Can read and change; Not now leaves it", async () => {
 	const finance = newFolder("Finance Q9");
 	const pick = { ok: true, supported: true, cancelled: false, path: finance } as const;
 	const bench = askBench({ room: { folder: newFolder("change-room") }, picks: [pick, pick] });
@@ -1331,8 +1442,7 @@ await row("a folder on the list that can only read, asked for with access change
 	bench.answer(PRESSES.room);
 	assert((await asked).startsWith(`The person chose ${finance}. This room can now read and change files there`) && access() === "write", `after Allow for this room…: ${access()}`);
 	assert(readAlsoAllowed(bench.roomId).folders.length === 1, `one entry: ${JSON.stringify(readAlsoAllowed(bench.roomId).folders)}`);
-	assert(asks.undoAllowChanges(bench.roomId, finance) && access() === "read", `after Only allow reading: ${access()}`);
-	assert(!asks.undoAllowChanges(bench.roomId, finance), "back to reading on a folder that can only read");
+	saveAlsoAllowedFolders(bench.roomId, [{ path: finance, access: "read" }]);
 	const notNow = bench.askFolder("change");
 	await settle();
 	bench.answer(false);
@@ -1957,6 +2067,143 @@ await row("before any press, a suggestion's card touches no folder on the room's
 	await card.asked;
 });
 
+await row("asked to work in a folder: the room has it for the rest of the answer, works there once that is over, and only where it still may", async () => {
+	const { worksThereNow } = await import("../src/room-works-there.js");
+	const worksIn = (id: string) => policy.readPersistentRoomDefaultCapabilityPolicy(id)!.roots[0]!.realpath;
+	const work = async (name: string, press: string, input: { canChangeFiles?: boolean; commands?: "on"; commandsFree?: boolean } = {}) => {
+		const planted = plantRoom(false), wanted = newFolder(name);
+		saveDefault(planted.id, planted.folder, undefined);
+		if (input.canChangeFiles === false) policy.writePersistentRoomDefaultCapabilityPolicy(policy.createPersistentRoomDefaultCapabilityPolicy({ agentId: planted.id, repoRoot: process.cwd(), root: planted.folder, source: "manual", toolSelection: { kind: "custom", allowedToolNames: ["read", "ls", "find", "grep"] } }));
+		const before = worksIn(planted.id);
+		const bench = askBench({ roomId: planted.id, room: { folder: before, ...input }, picks: [pickOf(wanted)] });
+		const asked = bench.askFolder("work", "To work in it", wanted);
+		await waitUntil(() => bench.requests().length > 0, "the card");
+		const card = cardOf(bench);
+		assert(card.title === cards.workAskTitle(true) && (card.suggested as Shown).path.endsWith(name), `the card: ${JSON.stringify(card)}`);
+		bench.answer(press);
+		const said = await asked;
+		assert(worksIn(planted.id) === before, "the room's folder changed while it answered");
+		return { bench, id: planted.id, wanted, before, card, said };
+	};
+	const yes = await work("Work Yes", PRESSES.room, { commands: "on", commandsFree: true });
+	assert(json2(yes.card.work) === json2({ changes: true, commands: "free" }) && yes.bench.starts.length === 1, `the card says what the room does there, and the window opens: ${json2(yes.card.work)}`);
+	assert(yes.said.startsWith(`The person said yes: this room works in ${yes.wanted}. Until this answer ends, use that full path`) && json2(yes.bench.answerFolders().over([])) === json2([{ path: yes.wanted, access: "write" }]) && !listed(yes.bench).some((each) => each.path === yes.wanted), `${yes.said} ${json2(listed(yes.bench))}`);
+	assert((await worksThereNow(yes.id))?.folder === "Work Yes" && worksIn(yes.id) === yes.wanted && json2(listed(yes.bench)) === json2([yes.before, yes.wanted].map((each) => ({ path: each, access: "read", left: true }))), `after the answer: ${worksIn(yes.id)} ${json2(listed(yes.bench))}`);
+	assert(await worksThereNow(yes.id) === null, "it is done once");
+
+	const once = await work("Work Once", PRESSES.thisTime);
+	assert(once.said.startsWith(`The person chose ${once.wanted} for this answer only.`) && listed(once.bench).length === 0 && await worksThereNow(once.id) === null && worksIn(once.id) === once.before, `only this time: ${once.said}`);
+
+	// What is off stays off: a room that only reads goes on so there.
+	const reads = await work("Work Reads", PRESSES.room, { canChangeFiles: false });
+	assert(json2(reads.card.work) === json2({ changes: false, commands: "off" }) && json2(reads.bench.answerFolders().over([])) === json2([{ path: reads.wanted, access: "read" }]), `a room that only reads: ${json2(reads.card.work)}`);
+	await worksThereNow(reads.id);
+	assert(worksIn(reads.id) === reads.wanted && !policy.persistentRoomCapabilityPolicyView(policy.readPersistentRoomDefaultCapabilityPolicy(reads.id)!).writeEnabled, "a room that only reads can change files after it");
+
+	// A link in its place by then: the room stays where it is.
+	const swapped = await work("Work Swapped", PRESSES.room);
+	fs.renameSync(swapped.wanted, `${swapped.wanted} away`);
+	fs.symlinkSync(newFolder("Work Elsewhere"), swapped.wanted);
+	assert(json2(await worksThereNow(swapped.id)) === json2({ folder: "Work Swapped", stays: true }) && worksIn(swapped.id) === swapped.before, "a link became the room's folder");
+
+	// Picked in the window, the folder it works in says so too, and not that it lies in itself.
+	const same = await work("Work Same", PRESSES.room);
+	await worksThereNow(same.id);
+	const again = askBench({ roomId: same.id, room: { folder: same.wanted }, picks: [pickOf(same.wanted)] });
+	const saidAgain = again.askFolder("work", "To work in it");
+	await waitUntil(() => again.requests().length > 0, "the card that names no folder");
+	again.answer(PRESSES.room);
+	assert((await saidAgain).startsWith(`This room already works in ${same.wanted}, so nothing had to change`) && json2((again.details() as any)[cards.ASK_FOLDER]) === json2({ path: same.wanted, name: "Work Same", access: "write", lasts: "work" }), `the folder it works in: ${await saidAgain}`);
+
+	// On the list already: more is asked than to have it there. The one it works in: nothing is.
+	const bench = askBench({ roomId: yes.id, room: { folder: yes.wanted } });
+	const asked = bench.askFolder("work", "To work in it", yes.before);
+	await waitUntil(() => bench.requests().length > 0, "the card for a folder on the list");
+	bench.answer(false);
+	await asked;
+	// In a folder it may already change: to work there is still a yes of its own.
+	const within = newFolder("Work Within"), inner = path.join(within, "2026");
+	fs.mkdirSync(inner);
+	addAlsoAllowedFolder(yes.id, within, "write");
+	const deep = askBench({ roomId: yes.id, room: { folder: yes.wanted }, picks: [pickOf(inner)] });
+	const deepAsk = deep.askFolder("work", "To work in it", inner);
+	await waitUntil(() => deep.requests().length > 0, "the card for a folder in one on the list");
+	deep.answer(PRESSES.choose);
+	await waitUntil(() => (cardOf(deep).suggested as Shown | undefined)?.name === "2026" || deep.frames.some((frame) => frame.type === "ui_request_update" && (frame.suggested as Shown | undefined)?.name === "2026"), "the pick is shown");
+	deep.answer(PRESSES.room);
+	assert((await deepAsk).startsWith("The person said yes") && (await worksThereNow(yes.id))?.folder === "2026" && worksIn(yes.id) === inner, `in a folder on the list: ${worksIn(yes.id)}`);
+	assert((await bench.askFolder("work", "To work in it", yes.wanted)).startsWith("This room already works in ") && bench.requests().length === 1, "the folder it works in is asked for again");
+});
+
+await row("asked for another room's kept files, no card offers a window that can't give them; the room's own open as ever", async () => {
+	const planted = plantRoom(false), rooms = path.join(home, ".exxperts rooms"), theirs = path.join(rooms, "Costs"), own = path.join(rooms, "Asks");
+	for (const each of [theirs, own]) fs.mkdirSync(each, { recursive: true });
+	fs.writeFileSync(path.join(theirs, "Packing.docx"), "x");
+	writeOwnFolder(policy.persistentAgentRootPath(planted.id), { path: own });
+	const bench = askBench({ roomId: planted.id, room: { folder: newFolder("asks-elsewhere") }, picks: [] });
+	for (const wanted of ["~/.exxperts rooms/Costs/Packing.docx", theirs, rooms]) for (const access of ["read", "change", "work"] as const) assert(await bench.askFolder(access, "The packing list", wanted) === asks.ANOTHER_ROOMS_FILES && bench.requests().length === 0, `${access} ${wanted}: a card is shown`);
+	const asked = bench.askFolder("read", "My earlier files", own);
+	await waitUntil(() => bench.requests().length > 0, "the room's own still asks");
+	bench.answer(false);
+	await asked;
+});
+
+await row("Work here on a folder the person picked for this room in the window before needs no second window, and only there", async () => {
+	const { worksThereNow } = await import("../src/room-works-there.js");
+	const { forgetPicked, fromWindow, pickedBefore, windowGaveFolder } = await import("../src/room-box/picked-folders.js");
+	const planted = plantRoom(false), a = newFolder("Picked A"), b = newFolder("Picked B");
+	saveDefault(planted.id, planted.folder, undefined);
+	const worksIn = () => policy.readPersistentRoomDefaultCapabilityPolicy(planted.id)!.roots[0]!.realpath;
+	/** Work here on `wanted`, the window giving `wanted` where it opens: how often it opened. */
+	const windows = async (wanted: string, room: Partial<import("../src/room-box/folder-question.js").RoomAskView> = {}, id = planted.id): Promise<number> => {
+		const bench = askBench({ roomId: id, room: { folder: policy.readPersistentRoomDefaultCapabilityPolicy(id)!.roots[0]!.realpath, ...room }, picks: [pickOf(wanted)] });
+		const asked = bench.askFolder("work", "To work in it", wanted);
+		await waitUntil(() => bench.requests().length > 0, "the card");
+		assert((cardOf(bench).suggested as Shown).path.endsWith(path.basename(wanted)), "the card shows the folder's path");
+		bench.answer(PRESSES.room);
+		const said = await asked;
+		assert(said.startsWith(`The person said yes: this room works in ${wanted}.`), said);
+		await worksThereNow(id);
+		assert(policy.readPersistentRoomDefaultCapabilityPolicy(id)!.roots[0]!.realpath === wanted, "it works there");
+		return bench.starts.length;
+	};
+	assert(json2([await windows(a), await windows(b), await windows(a), await windows(b)]) === json2([1, 1, 0, 0]), "back and forth between two picked folders");
+	assert(json2(listed({ roomId: planted.id } as Bench)) === json2([planted.folder, a, b].map((each) => ({ path: fs.realpathSync(each), access: "read", left: true }))), "each folder it worked in once, to be read");
+	// Its commands aren't held in it, or the room is another one: the window.
+	assert(json2([await windows(a, { boxed: false }), await windows(b)]) === json2([1, 0]), "a room without protection skips the window");
+	const other = plantRoom(false);
+	saveDefault(other.id, other.folder, undefined);
+	assert(await windows(a, {}, other.id) === 1, "another room's pick counted");
+	// Another folder under its name.
+	fs.renameSync(a, `${a} away`);
+	fs.mkdirSync(a);
+	assert(json2([await windows(a), await windows(b), await windows(a)]) === json2([1, 0, 0]), "a new folder of that name passed for the picked one");
+	// Taken away by the person, also with Remove in the chat.
+	forgetPicked(planted.id, b);
+	assert(json2([await windows(b), await windows(a)]) === json2([1, 0]), "a folder taken away stays picked");
+	addAlsoAllowedFolder(planted.id, b, "write");
+	asks.removeAskedFolder(planted.id, b);
+	assert(await windows(b) === 1, "Remove leaves it picked");
+	// Picked to be read: no more than that by one press.
+	const reads = newFolder("Picked To Read");
+	await asks.chooseFolderForRoom({ roomId: planted.id, room: { folder: worksIn(), canChangeFiles: true, commands: "may-ask", boxed: true }, access: "read", pickFolder: async () => pickOf(reads), signal: new AbortController().signal });
+	assert(await windows(reads) === 1, "a pick to read let the room change files by one press");
+	// Only this time isn't a pick for the room.
+	const once = newFolder("Picked Once"), bench = askBench({ roomId: planted.id, room: { folder: worksIn() }, picks: [pickOf(once)] });
+	const asked = bench.askFolder("work", "To work in it");
+	await waitUntil(() => bench.requests().length > 0, "the card");
+	await press(bench, PRESSES.choose);
+	bench.answer(PRESSES.thisTime);
+	await asked;
+	const seen = fs.lstatSync(once, { bigint: true });
+	assert(!pickedBefore(planted.id, { real: once, dev: String(seen.dev), ino: String(seen.ino) }, "read"), "only this time counted as a pick for the room");
+	// The page's own window: the folder it gave counts once, and no other a page names.
+	windowGaveFolder(a);
+	assert(!fromWindow(b) && !fromWindow(a), "a folder no window gave");
+	windowGaveFolder(a);
+	assert(fromWindow(a) && !fromWindow(a), "the window's own folder");
+});
+
 await row("the folder window opens at the folder's real path, never at the room's spelling: Allow for this room on a one-click suggestion, and Choose folder where the folder shows only at the press", async () => {
 	const real = newFolder("Spelled Apart");
 	const guess = roomSpelling("~/documents/spelled apart/", "~/Documents/Spelled Apart/");
@@ -2166,12 +2413,12 @@ await row("ask_for_folder refuses an empty reason with a line the room can act o
 	assert((await asked) === asks.FOLDER_NOT_NOW, "a reason asks");
 });
 
-await row("ask_for_folder's instructions: the reason names the file or folder by name and holds no path, a file's path counts, and the room names a folder it knows in its own message", () => {
+await row("ask_for_folder's instructions: the reason names the file or folder by name and holds no path, a file's path counts, and no folder of that name is made instead", () => {
 	const [folderTool] = asks.createRoomAsks({ roomId: "instructions", reasonOf: () => "", questions: {} as never, room: () => ({ folder: null, canChangeFiles: true, commands: "may-ask", boxed: true }), pickFolder: async () => ({ ok: true, supported: true, cancelled: true, path: null }), turnOnCommands: () => {}, notNow: new asks.NotNowCount(), answer: () => new asks.AnswerFolders() }).tools;
 	const fields = (folderTool.parameters as any).properties;
-	assert(String(fields.reason.description).includes('Name the file or folder by its name, as "the folder that holds fetch_transcript.py"') && String(fields.reason.description).includes("No paths."), `the reason: ${fields.reason.description}`);
-	assert(String(fields.folder.description).includes("or of the one file the job needs"), `the folder: ${fields.folder.description}`);
-	assert(folderTool.description.includes("Say in it what you're looking for, by name.") && folderTool.description.includes("When you know the folder, also name it in your own message."), `the tool: ${folderTool.description}`);
+	assert(String(fields.reason.description).includes("What you look for, by name, and why") && String(fields.reason.description).includes("No paths."), `the reason: ${fields.reason.description}`);
+	assert(String(fields.folder.description).includes("or the one file's, when you know it"), `the folder: ${fields.folder.description}`);
+	assert(folderTool.description.includes("They see your reason and the path, and allow it or pick another.") && folderTool.description.includes("instead of guessing paths, making a folder of that name"), `the tool: ${folderTool.description}`);
 });
 
 await row("a one-click yes is given only after the look, while the card is open: Not now or Stop during the look gives nothing", async () => {
@@ -2390,7 +2637,7 @@ try {
 			assert(results[0]?.includes(asks.COMMAND_OFF_NOTHING_RAN) && !ran(folder, "before.txt"), `a command ran before the yes: ${results[0]}`);
 			const card = window.cards().find((frame) => frame.kind === "commands");
 			assert(card?.anyway === true && card.line === "no-box" && card.reason === reason, `the card: ${JSON.stringify(card)}`);
-			assert(results[1] === asks.COMMANDS_TURNED_ON && results[2]?.includes("ran") && ran(folder, "after.txt"), `after the yes: ${JSON.stringify(results.slice(1))}`);
+			assert(results[1] === `${asks.COMMANDS_TURNED_ON}\n\n${asks.ASK_CAME_OUT_EMPTY}` && results[2]?.includes("ran") && ran(folder, "after.txt"), `after the yes: ${JSON.stringify(results.slice(1))}`);
 			// With no protection Run without asking doesn't come with the yes: the command asked first.
 			assert(window.cards().some((frame) => frame.kind === "run"), "the command ran without asking");
 			const kept = fs.readdirSync(path.join(agentsRoot, room), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).filter((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), "utf8").includes("sales-ledger-q3"));
@@ -2455,7 +2702,7 @@ try {
 		const results = await window.turn([[bash("touch switched.txt")], [askCommands("To make the chart.")]]);
 		assert(!ran(folder, "switched.txt") && window.cards().length === 0, `a command ran or a card showed: ${JSON.stringify(results)}`);
 		assert(!offered.includes("bash") && !offered.includes("ask_for_commands"), `offered: ${offered}`);
-		assert(sentBodies.at(-1)?.includes("because the person switched them off in Room settings"), "the room wasn't told commands are off in Room settings");
+		assert(sentBodies.at(-1)?.includes("because the person switched them off."), "the room wasn't told who switched commands off");
 		window.close();
 		// A room never turned on, made before the update, asks by card.
 		const before = await makeRoom("Older Review");
@@ -2479,7 +2726,7 @@ try {
 		const declined = await openWindow(room);
 		const [refused, notNow] = await declined.turn([[write("declined.md")], [askFolder("change")]], { folder: false });
 		assert(refused?.includes("is in a folder this room can only read") && refused.includes("ask_for_folder with access change") && declined.cards().length === 1 && declined.cards()[0].kind === "folder", `the refused write: ${refused} ${JSON.stringify(declined.cards())}`);
-		assert(notNow === asks.FOLDER_NOT_NOW && !fs.existsSync(path.join(finance, "declined.md")) && readAlsoAllowed(room).folders.find((entry) => entry.path === finance)?.access === "read", `Not now: ${notNow}`);
+		assert(notNow === `${asks.FOLDER_NOT_NOW}\n\n${asks.ASK_CAME_OUT_EMPTY}` && !fs.existsSync(path.join(finance, "declined.md")) && readAlsoAllowed(room).folders.find((entry) => entry.path === finance)?.access === "read", `Not now: ${notNow}`);
 		declined.close();
 		const allowed = await openWindow(room);
 		const [, chosen, landed] = await allowed.turn([[write("chart.md")], [askFolder("change")], [write("chart.md")]], { folder: PRESSES.room });
@@ -2547,6 +2794,7 @@ try {
 		assert(toolResults[1]?.includes("is in a folder this room can only read") && toolResults[1].includes("ask again from the computer") && !toolResults[1].includes("ask_for_folder"), `the write: ${toolResults[1]}`);
 	});
 
+	const givenTo = (room: string) => readAlsoAllowed(room).folders.filter((each) => !each.left);
 	await macRow("live: Turn off after a yes switches commands off; Remove takes a folder off the list and Undo puts back only what that window removed; ", async () => {
 		await startServer();
 		const room = await makeRoom("Ways On Review");
@@ -2559,20 +2807,20 @@ try {
 		window.send({ type: "room_folder_remove", path: listed });
 		await waitUntil(() => window.frames().filter((frame) => frame.type === "room_folder_removed").length === 2, "both Removes answered");
 		const removed = window.frames().filter((frame) => frame.type === "room_folder_removed");
-		assert(removed[0].removed === false && removed[1].removed === true && readAlsoAllowed(room).folders.length === 0, `Remove: ${JSON.stringify(removed)}`);
+		assert(removed[0].removed === false && removed[1].removed === true && givenTo(room).length === 0, `Remove: ${JSON.stringify(removed)}`);
 		// Undo puts back only what this window removed, with the access it had; a path it never removed adds nothing.
 		window.send({ type: "room_folder_restore", path: path.join(folder, "never-listed") });
 		window.send({ type: "room_folder_restore", path: listed });
 		await waitUntil(() => window.frames().filter((frame) => frame.type === "room_folder_restored").length === 2, "both Undos answered");
 		const restored = window.frames().filter((frame) => frame.type === "room_folder_restored");
-		assert(restored[0].restored === false && restored[1].restored === true && JSON.stringify(readAlsoAllowed(room).folders) === JSON.stringify([{ path: listed, access: "read" }]), `Undo: ${JSON.stringify(restored)} ${JSON.stringify(readAlsoAllowed(room).folders)}`);
+		assert(restored[0].restored === false && restored[1].restored === true && JSON.stringify(givenTo(room)) === JSON.stringify([{ path: listed, access: "read" }]), `Undo: ${JSON.stringify(restored)} ${JSON.stringify(readAlsoAllowed(room).folders)}`);
 		const elsewhere = await openWindow(room);
 		elsewhere.send({ type: "room_folder_restore", path: listed });
 		window.send({ type: "room_folder_remove", path: listed });
 		await waitUntil(() => window.frames().filter((frame) => frame.type === "room_folder_removed").length === 3, "the second Remove answered");
 		elsewhere.send({ type: "room_folder_restore", path: listed });
 		await waitUntil(() => elsewhere.frames().filter((frame) => frame.type === "room_folder_restored").length === 2, "the other window's Undos answered");
-		assert(elsewhere.frames().filter((frame) => frame.type === "room_folder_restored").every((frame) => frame.restored === false) && readAlsoAllowed(room).folders.length === 0, "another window put back a folder it never removed");
+		assert(elsewhere.frames().filter((frame) => frame.type === "room_folder_restored").every((frame) => frame.restored === false) && givenTo(room).length === 0, "another window put back a folder it never removed");
 		elsewhere.close();
 		window.send({ type: "room_commands_off" });
 		await waitUntil(() => window.frames().some((frame) => frame.type === "room_commands_turned_off"), "Turn off answered");
@@ -2601,7 +2849,7 @@ try {
 		assert(results[1]?.includes("q3 total 42") && results[2]?.includes("q3 total 42"), `this answer's read and command: ${JSON.stringify(results.slice(1))}`);
 		const next = await window.turn([[readFile(q3)], [bash(`cat ${shellQuoted(q3)}`)]]);
 		assert(outsideOf(next[0]) && !next[1]?.includes("q3 total 42"), `the next answer: ${JSON.stringify(next)}`);
-		assert(readAlsoAllowed(room).folders.length === 0, `the list: ${JSON.stringify(readAlsoAllowed(room).folders)}`);
+		assert(givenTo(room).length === 0, `the list: ${JSON.stringify(readAlsoAllowed(room).folders)}`);
 		window.close();
 	});
 

@@ -19,7 +19,7 @@
 // whose window closes while it waits on a rebind is still answered and saved.
 // `--real-limits`: no preload, and a call that reports progress for 70 s,
 // past the library's old limit of 60 s.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -27,12 +27,13 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
-import { askForget, authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { askForget, authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { CONNECTOR_CALL_END_RESULTS, connectorCallEndLine, type ConnectorCallEnd } from "../src/connector-call-ends.js";
 import { SMOKE_CALL_LIMITS } from "./smoke-connector-call-limits-preload.mjs";
-import { clickSidebarGear, openRoomSettings } from "./smoke-open-app.js";
+import { openRoomSettings, openSettingsFromSidebar } from "./smoke-open-app.js";
 
 if (os.platform() === "win32") {
 	console.log("SKIPPED: not yet on a real Windows PC: the stand-in's program start there is not checked yet");
@@ -262,12 +263,7 @@ try {
 	if (!REAL_LIMITS) env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import=${new URL(`file://${preload}`).href}`.trim();
 	env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import=${SESSION_ENDS_HOOK}`.trim();
 	env.SMOKE_SESSION_ENDS_LOG = sessionEndsLog;
-	serverProcess = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: { ...env, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv,
-	});
+	serverProcess = startSmokeServer({ env: { ...env, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv });
 	serverProcess.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	serverProcess.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(serverProcess, `http://127.0.0.1:${port}`, 60_000);
@@ -483,43 +479,26 @@ try {
 		other.prompt("Run removed-other.");
 		await other.ended();
 		await waitForTurnSettled(json, room, "the other conversation's turn landed");
-		// Two more windows hold Settings' Connectors and the room's Connectors pane open while Toy space adds a tool.
+		// A second window holds Settings' Connectors open while Toy space adds a tool.
 		const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
 		const browser: Browser | null = executable && fs.existsSync(executable) ? await chromium.launch() : null;
-		if (!browser) console.log("  the two-window row skipped (Chromium not installed)");
+		if (!browser) console.log("  the second window's row skipped (Chromium not installed)");
 		// What's new, shown once, would cover the windows.
 		if (browser) assert((await json("/api/whats-new/seen", { method: "POST", body: "{}" })).status === 200, "what's new was marked seen");
-		// Settings lists a connector's tools on its own page. A room's Connectors names their count in the settings' old look only, so its window shows that one.
-		const toyCountIn = async (page: Page) => {
-			const own = page.locator(".connector-page .connector-tool");
-			const listed = await own.count();
-			return listed > 0 ? listed : Number(/Toy space[\s\S]*?(\d+) tools/.exec(await page.locator(".settings-overlay, .rs-shell").first().innerText())?.[1] ?? Number.NaN);
-		};
-		const windowAt = async (open: (page: Page) => Promise<void>, oldLook = false) => {
-			const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } });
-			if (oldLook) await page.addInitScript(() => localStorage.setItem("exxperts.settingsLook", "classic"));
-			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
-			await open(page);
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
-			if (await page.locator(".settings-overlay").count()) await page.locator(".connector-item", { hasText: "Toy space" }).locator(".connector-item-hit").click();
-			await waitUntil(async () => Number.isFinite(await toyCountIn(page)), "the window shows Toy space's tool count", 15_000);
-			return page;
-		};
-		const views = browser
-			? {
-					settings: await windowAt(async (page) => {
-						await clickSidebarGear(page);
-						await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
-						await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
-					}),
-					pane: await windowAt(async (page) => {
-						await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }));
-						await page.waitForSelector(".rs-shell", { timeout: 10_000 });
-					}, true),
-				}
-			: null;
-		const countsBefore = views ? { settings: await toyCountIn(views.settings), pane: await toyCountIn(views.pane) } : null;
+		// Settings lists a connector's tools on its own page.
+		const toyCountIn = (page: Page) => page.locator(".connector-page .connector-tool").count();
+		let settings: Page | null = null;
+		if (browser) {
+			settings = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+			await settings.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await settings.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
+			await openSettingsFromSidebar(settings);
+			await settings.waitForSelector(".settings-overlay", { timeout: 10_000 });
+			await settings.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
+			await settings.locator(".connector-item", { hasText: "Toy space" }).locator(".connector-item-hit").click();
+			await waitUntil(async () => await toyCountIn(settings!) > 0, "the window shows Toy space's tools", 15_000);
+		}
+		const countBefore = settings ? await toyCountIn(settings) : 0;
 		const asked = await openConversation("conv-removed-asked");
 		script = [[toy("add_tool")], [toy("added")]];
 		asked.prompt("Add a tool, then use it.");
@@ -527,16 +506,13 @@ try {
 		await waitUntil(() => questionOf() !== undefined, "the added tool is asked about as any other", 15_000);
 		const question = questionOf()!;
 		assert(String(question.title ?? "").includes("Added Tool") && question.connector === "Toy space", `the question names the added tool by its title, got ${JSON.stringify(question)}`);
-		if (browser && views && countsBefore) {
-			// Each window back in front shows the new count, with neither closed and reopened.
-			for (const [view, page] of Object.entries(views)) {
-				await page.bringToFront();
-				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-				const before = countsBefore[view as keyof typeof countsBefore];
-				await waitUntil(async () => (await toyCountIn(page)) === before + 1, `${view}: back in front, it shows Toy space's new tool (was ${before}, shows ${await toyCountIn(page)})`, 12_000);
-			}
+		if (browser && settings) {
+			// Back in front it shows the new count, without being closed and reopened.
+			await settings.bringToFront();
+			await settings.evaluate(() => window.dispatchEvent(new Event("focus")));
+			await waitUntil(async () => (await toyCountIn(settings!)) === countBefore + 1, `back in front, Settings shows Toy space's new tool (was ${countBefore}, shows ${await toyCountIn(settings)})`, 12_000);
 			await browser.close();
-			console.log("  Settings' Connectors and the room's Connectors pane each showed the added tool once back in front");
+			console.log("  Settings' Connectors showed the added tool once back in front");
 		}
 		const running = await startCalls("conv-removed-running", [toy("work", { label: "removed-running", ms: 40_000, progressEvery: 300 })], ["removed-running"], true);
 		await waitUntil(() => runningPrograms("toy").length === 3, `three conversations each run a copy, got ${JSON.stringify(runningPrograms("toy"))}`, 20_000);
@@ -688,7 +664,9 @@ try {
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 				const linearOn = inPane(page, "linear", true);
 				const asanaOn = inPane(page, "asana", true);
+				// The list may stand there already, as the read ahead of the dialog found it, with Asana still on.
 				await linearOn.waitFor({ timeout: 20_000 });
+				await asanaOn.waitFor({ state: "detached", timeout: 20_000 }).catch(() => {});
 				assert((await asanaOn.count()) === 0, "the read on coming back shows Asana off");
 				releaseRead();
 				await waitUntil(() => readAnswered, "the pane's held first read was answered", 10_000);
@@ -716,18 +694,17 @@ try {
 			try {
 				const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-				// Settings mounts every pane as it opens, so the pane's first read starts with the dialog.
+				// Every read fails until the pane says so: one ahead of the dialog, and the pane's own first one.
 				await page.route("**/api/persistent-agents/*/mcp-connectors", async (route) => {
-					if (route.request().method() === "GET" && failRead) {
-						failRead = false;
-						await route.abort();
-					} else await route.continue();
+					if (route.request().method() === "GET" && failRead) await route.abort();
+					else await route.continue();
 				});
 				await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }));
 				await page.waitForSelector(".rs-shell", { timeout: 10_000 });
 				await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 				const failure = page.locator(".connector-load-error");
 				await failure.waitFor({ timeout: 10_000 });
+				failRead = false;
 				// Back in front: the read on return comes once the gap between two reads is up (READ_AGAIN_GAP_MS, ConnectorsPage.tsx).
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 				await page.locator('.room-skills-rows .room-skills-row[data-connector="linear"]').waitFor({ timeout: 20_000 });
@@ -899,8 +876,7 @@ try {
 			const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
-			await clickSidebarGear(page);
-			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+			await openSettingsFromSidebar(page);
 			await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 			const stickyRow = page.locator(".connector-list .connector-item").filter({ has: page.locator(".connector-item-name-text", { hasText: /^sticky$/i }) });
@@ -948,8 +924,7 @@ try {
 			const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
-			await clickSidebarGear(page);
-			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+			await openSettingsFromSidebar(page);
 			await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 			const held: Array<() => Promise<void>> = [];
 			await page.route("**/api/mcp/status*", async (route) => {
@@ -974,7 +949,7 @@ try {
 	}
 
 	// --- 22. Settings' Connectors' first read fails, and coming back in front reads again: while that read is under way the
-	// page says it is loading, never that there are no connectors; its answer shows them.
+	// page says it is loading, or shows the list as last read, never that there are no connectors; its answer shows them.
 	{
 		const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
 		const browser: Browser | null = executable && fs.existsSync(executable) ? await chromium.launch() : null;
@@ -988,8 +963,7 @@ try {
 				const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 				await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
-				await clickSidebarGear(page);
-				await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+				await openSettingsFromSidebar(page);
 				await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 				await page.route("**/api/mcp/status*", async (route) => {
 					reads += 1;
@@ -1010,8 +984,9 @@ try {
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 				await waitUntil(() => reads === 2, "coming back in front asked for the list again", 15_000);
 				await page.locator(".settings-overlay .connector-load-error").waitFor({ state: "detached", timeout: 10_000 });
-				// The loading line shows after a short wait (loads-late, 01-base.css), so a quick read never flashes it; the read is held, so it comes.
-				await waitUntil(async () => (await page.locator(".settings-overlay").innerText()).includes("Loading connectors"), "while the read on coming back is under way the page says it is loading", 5_000);
+				// The loading line shows after a short wait (loads-late, 01-base.css), so a quick read never flashes it; the read is held, so it comes,
+				// unless the list was read before Settings opened (connectors-list-kept.ts), which then stands there.
+				await waitUntil(async () => (await page.locator(".settings-overlay").innerText()).includes("Loading connectors") || (await page.locator(".connector-list .connector-item").count()) > 0, "while the read on coming back is under way the page says it is loading, or shows the list as last read", 5_000);
 				assert(!(await page.locator(".settings-overlay").innerText()).includes("No connectors yet."), "while the read on coming back is under way the page doesn't say there are no connectors");
 				releaseRead();
 				await page.locator(".connector-list .connector-item").first().waitFor({ timeout: 15_000 });
@@ -1019,7 +994,7 @@ try {
 				releaseRead();
 				await browser.close();
 			}
-			console.log("ok 22 after a failed first read, the read on coming back shows loading, then the connectors");
+			console.log("ok 22 after a failed first read, the read on coming back shows loading or the last list, then the connectors");
 		}
 	}
 

@@ -2,8 +2,8 @@
 // workspace answer carries the folder's full path. On this computer every
 // route that sends the workspace view carries it; through a remote device and
 // on a shared server none does, checked in the JSON of each route, and the
-// page there shows the folder's name only. The per-room exposure list never
-// carries a path either way. A next message the room cannot apply its new
+// page there has no window for the folder and shows no path anywhere. The
+// per-room exposure list never carries a path either way. A next message the room cannot apply its new
 // settings for keeps the raw error, which can name a path, in its frame's
 // details only on this computer.
 // Offline: no model is called. Throwaway HOMEs; the shared server is this
@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
-import { markWhatsNewSeen, openRoomSettings } from "./smoke-open-app.js";
+import { markWhatsNewSeen, openRoomPanel, openSettingsHere, roomShown } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
 import { waitEvery } from "./smoke-wait.js";
@@ -36,7 +36,6 @@ const tsxLoader = pathToFileURL(createRequire(path.join(webServerDir, "package.j
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-workspace-path-reach-"));
 
 const ROOM_NAME = "Quarterly Desk";
-const OLD_LINE = "The full path stays on this computer and is not shown here.";
 
 interface Place {
 	home: string;
@@ -151,25 +150,28 @@ function assertSettingsFrameWithoutPath(frame: any, place: Place, where: string)
 	assert(!JSON.stringify(frame).includes("boot-prompt"), `${where}: the frame names no room file, got ${JSON.stringify(frame)}`);
 }
 
-async function openWorkspacePane(page: Page) {
-	const card = page.locator(".persistent-agent-card").filter({ hasText: ROOM_NAME });
-	await openRoomSettings(card);
-	await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
-	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-	const pane = page.locator(".room-settings-section:not([hidden]) .room-workspace-section");
-	await pane.locator(".workspace-folder-name").waitFor({ timeout: 10_000 });
-	return pane;
+async function enterRoom(page: Page): Promise<void> {
+	await page.locator(".persistent-agent-card").filter({ hasText: ROOM_NAME }).getByRole("link").click();
+	await roomShown(page);
 }
 
-// The page there shows the folder's name, and no path and no line about one.
-async function assertNameOnlyPage(page: Page, place: Place, where: string): Promise<void> {
-	const pane = await openWorkspacePane(page);
-	const name = await pane.locator(".workspace-folder-name").textContent();
-	assert(name === "Quarterly reports", `${where}: the folder row names the folder, got ${name}`);
-	const text = await pane.innerText();
-	assert(!text.includes(place.folder) && !text.includes("Client work"), `${where}: the page shows no path, got: ${text}`);
-	assert(!text.includes(OLD_LINE), `${where}: the line about the hidden path is gone, got: ${text}`);
-	assert(!(await pane.locator("[title]").evaluateAll((els) => els.map((el) => el.getAttribute("title") ?? ""))).some((title) => title.includes("Client work")), `${where}: no name carries the path for the pointer`);
+/** Whether the page holds the folder's path anywhere: in its words, in a name for the pointer or in one a screen reader hears. */
+const holdsPath = async (page: Page): Promise<boolean> => (await page.locator("body").evaluate((body) => body.outerHTML)).includes("Client work");
+
+// The page there has no window for the folder, no way to it from the room's settings, and no path in the room, its tabs or its settings.
+async function assertNoFolderWindow(page: Page, place: Place, where: string, tabs: readonly ("Files" | "Browser")[]): Promise<void> {
+	await enterRoom(page);
+	for (const tab of tabs) {
+		await openRoomPanel(page, tab);
+		await page.waitForLoadState("networkidle");
+		assert(!(await holdsPath(page)), `${where}: ${tab} holds the folder's path`);
+		assert(await page.getByRole("button", { name: "What it may do", exact: true }).count() === 0, `${where}: ${tab} offers the window that shows the folder`);
+	}
+	await openSettingsHere(page);
+	const settings = page.locator(".settings-dialog").first();
+	await settings.locator(".room-settings-section:not([hidden]) .settings-row").first().waitFor({ timeout: 10_000 });
+	await page.waitForLoadState("networkidle");
+	assert(!(await holdsPath(page)) && !(await settings.innerText()).includes(place.folder), `${where}: the room's settings hold the folder's path`);
 }
 
 const servers: ChildProcessWithoutNullStreams[] = [];
@@ -272,20 +274,32 @@ try {
 		console.log("  skip the page rows (Chromium not installed)");
 	} else {
 		browser = await chromium.launch();
+		// On this computer the window names the folder and holds its path, for the pointer and a screen reader, so the pages below prove something.
+		const deskContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+		const deskPage = await deskContext.newPage();
+		await markWhatsNewSeen(desk.baseUrl);
+		await deskPage.goto(`${desk.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+		await enterRoom(deskPage);
+		const folderRow = deskPage.locator(".works-in button").first();
+		await folderRow.getByText("Quarterly reports", { exact: true }).waitFor({ timeout: 20_000 });
+		assert(await folderRow.getAttribute("title") === desk.folder, `on this computer the folder's name holds its path, got ${await folderRow.evaluate((each) => each.outerHTML)}`);
+		await deskContext.close();
 		const remoteContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 		await remoteContext.addCookies([{ name: "exxperts_remote_device", value: deviceKey, url: `http://[::1]:${desk.port}` }]);
 		const remotePage = await remoteContext.newPage();
 		await markWhatsNewSeen(desk.baseUrl);
 		await remotePage.goto(`http://[::1]:${desk.port}/#/rooms`);
-		await assertNameOnlyPage(remotePage, desk, "through a remote device");
+		await assertNoFolderWindow(remotePage, desk, "through a remote device", ["Files", "Browser"]);
 		await remoteContext.close();
 		const sharedContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 		const sharedPage = await sharedContext.newPage();
 		await markWhatsNewSeen(shared.baseUrl);
 		await sharedPage.goto(`${shared.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await assertNameOnlyPage(sharedPage, shared, "on a shared server");
+		// A shared server's rooms have no Workspace.
+		await assertNoFolderWindow(sharedPage, shared, "on a shared server", ["Files"]);
+		assert(await sharedPage.locator(".att-head").getByRole("tab", { name: "Browser", exact: true }).count() === 0, "a shared server's room has a Workspace");
 		await sharedContext.close();
-		pass("the page through a remote device and on a shared server shows the folder's name only");
+		pass("on this computer the window names the folder with its path; through a remote device and on a shared server there is no such window, and the page holds no path");
 	}
 	console.log("room workspace path reach smoke: ok");
 } catch (error) {

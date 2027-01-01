@@ -1,5 +1,14 @@
+import { worksThereNow } from "./room-works-there.js";
+import { tellRoomRenamed } from "./room-live-sessions.js";
 import fs from "node:fs";
+import { addCallUsage, type CallUsage, callUsageOf, rowUsageOf } from "./call-usage.js";
+import type { RunAiFailure } from "./run-after-limit.js";
 import path from "node:path";
+import { endBrokenOffAnswers } from "./answer-broke-off.js";
+import { stopRepeatingAnswers } from "./repeating-answer.js";
+import { REMINDER_IS_DUE, saysLine } from "./due-reminder-line.js";
+import { holdStepsToSpendingLimit } from "./spending-limit-steps.js";
+import { SPENDING_LIMIT_CODE } from "./spending-limit-words.js";
 import { fileURLToPath } from "node:url";
 import {
 	AuthStorage,
@@ -10,7 +19,7 @@ import {
 	SessionManager,
 	type AgentSession,
 	type CreateAgentSessionOptions,
-	type ExtensionUIContext,
+	type ToolDefinition,
 } from "@exxeta/exxperts-runtime";
 import { type BackgroundRunModelLock, type BackgroundRunTarget } from "./background-runs.js";
 import {
@@ -30,6 +39,9 @@ import {
 } from "./persistent-agents.js";
 import { rememberSentenceModelName } from "./checkpoint-compression.js";
 import { modelNotOnAccount, modelNotOnAccountSentence } from "./model-not-on-account.js";
+import { type FailureCodes, failureCodesOf } from "./model-call-causes.js";
+import { afterSleep } from "./go-on-after-sleep.js";
+import { AiDidNotAnswerError, aiFailureOf, isAiFailure, noteUnattendedKey, withEarlyEnd } from "./unattended-failure.js";
 import { buildPersistentRoomRestoredLiveThreadContext } from "./persistent-room-resume-context.js";
 import { createTurnStepLog, landedTextAfter } from "./persistent-room-turn-steps.js";
 import { readPersistentRoomInstructionsNow } from "./persistent-room-instructions.js";
@@ -39,6 +51,7 @@ import { READ_SKILL_TOOL_NAME } from "./persistent-room-skill-tool.js";
 import {
 	getPersistentRoomToolPolicy,
 	PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME,
+	PERSISTENT_ROOM_ASK_FOR_COMPUTER_TOOL_NAME,
 	PERSISTENT_ROOM_FORGET_TOOL_NAME,
 	PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME,
 	PERSISTENT_ROOM_BASH_TOOL_NAME,
@@ -60,14 +73,33 @@ import artifactsExt from "../../../pi-package/extensions/artifacts/index.js";
 import { createRoomScopedMcpExtension } from "../../../pi-package/extensions/mcp/index.js";
 import { endCutSession, endRoomSession, endUnderWay, followAsks, followRuns } from "./room-session-end.js";
 import { createStopLimit, TurnEndForced } from "./turn-forced-end.js";
-import webSearchExt from "../../../pi-package/extensions/web-search/index.js";
-import { createNativeProviderSearchExtension, resolveNativeProviderSearchDecision, shouldRegisterClientWebSearch } from "../../../pi-package/extensions/web-search/native-provider-search.js";
+import { createWebSearchExtension } from "../../../pi-package/extensions/web-search/index.js";
+import { aiSearchesItself, createNativeProviderSearchExtension, resolveNativeProviderSearchDecision } from "../../../pi-package/extensions/web-search/native-provider-search.js";
 import fetchUrlExt from "../../../pi-package/extensions/fetch_url/index.js";
+import { roomBrowserOn } from "./room-browser/browser-store.js";
+import type { ChatBefore } from "./carried-words.js";
+import { type RoomCarries, roomCarries } from "./room-carries.js";
+import { roomCompanySearch } from "./company-search.js";
+import { madeByTask } from "./folder-waits/folder-waits.js";
+import { type Arrived, createNewFilesTools, NEW_FILES_TOOL_NAME } from "./folder-waits/new-files-tool.js";
+import { createSearchAsksExtension, noSearchedWords, type SearchedWords } from "./search-asks.js";
+import { searchAsksIn } from "./search-asks-setting.js";
+import { createRoomBrowserTool } from "./room-browser/browser-tool.js";
+import { roomBrowserRunsHere } from "./room-browser/engine.js";
+import { openRoomBrowser } from "./room-browser/room-browser.js";
 import { createRoomWebReaderExtension } from "./room-web-reader.js";
+import { notDoneTold } from "./not-done-told.js";
+import { createWordsOnlyExtension } from "./words-only.js";
+import { toldWrong } from "./sums-answered.js";
+import { createJobRightsExtension, createOneToolExtension } from "./room-jobs/job-rights.js";
+import type { AlsoAllowedSite } from "./room-box/also-allowed.js";
+import type { GivenPages } from "./room-jobs/job-words.js";
+import { ROOM_OFFER_TOOL } from "./room-jobs/room-offer.js";
+import type { JobMeter } from "./room-jobs/job-limit.js";
 import { roomReachesFreely, unprotectedRoomOnAuto } from "./persistent-room-bash-settings.js";
 import { protectionJudgesFolder } from "./persistent-room-protection.js";
 import { conversationFolder } from "./room-box/windows/windows-engine.js";
-import { FREE_READER_LINE } from "./room-box/card-text.js";
+import { FREE_READER_LINE, UNASKED_READER_LINE } from "./room-box/card-text.js";
 import toolResultAgingExt from "../../../pi-package/extensions/tool-result-aging/index.js";
 import declinedTurnsExt from "./declined-turns.js";
 import { keepAppTurnFailure } from "./failed-prompt-step-back.js";
@@ -75,25 +107,33 @@ import { SERVER_STOPPED_REASON, STOP_SCHEDULED_RUN_SENTENCE, answerAlreadyEnded,
 import { callCacheRetention } from "./memory-call-cache.js";
 import { roomLoaderSettings } from "./room-loader-settings.js";
 import { oneChatOn } from "./one-chat-switch.js";
-import { roomSessionSettings } from "./room-session-settings.js";
+import { roomSessionSettings, withKeptTail } from "./room-session-settings.js";
 import { withRoomSaveLock } from "./memory-commit.js";
 import { closeOwedLocked, finishCutCloseLocked, startTextNow } from "./room-segment-close.js";
-import { roomShorteningExtension, shorteningDueForSession } from "./room-shortening.js";
+import { roomShorteningExtension, shorteningDueForSession, worthShortening } from "./room-shortening.js";
 import { chatAtPause } from "./memory-pause.js";
+import { memoryLearns } from "./memory-switch.js";
+import { withCallOver } from "./spoken-message.js";
 import { letTurnIn, markScheduledPrompt, markTurnSentWhileOff, noteTurnAtSend, turnAtSend, type TurnAtSend } from "./memory-off-marks.js";
-import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { isSharedServer, promptOptions, serverHooks } from "./server-hooks.js";
+import type { ConnectorApply, ConnectorCard } from "./web-ui-context.js";
 import { createPersistentAgentInstance } from "./persistent-agent-store.js";
 import { answerAskerOf } from "./room-answer-asker.js";
-import { appendFewerNotesLine, connectorLinesFor } from "./room-change-line.js";
+import { appendFewerNotesLine, appendOlderPartLine, connectorLinesFor } from "./room-change-line.js";
 import { refreshPersistentAgentThreadForMemorySwitch } from "./persistent-agent-conversation-model.js";
 import { answerlessCallMovedNothing, appendUsage, modelCallMetadata, resolveUsageAuthType, type UsageCall } from "./usage-log.js";
-import { settleConversationEffortChoice } from "./persistent-room-effort-settings.js";
+import { effectiveConversationEffortChoice, settleConversationEffortChoice } from "./persistent-room-effort-settings.js";
 import { settleRoom } from "./room-settle.js";
 import { RoomBox } from "./room-box/box-session.js";
-import { roomBoxComputer, roomBoxSettled } from "./room-box/box-available.js";
+import { roomBoxHoldsFiles, roomBoxSettled } from "./room-box/box-available.js";
 import { fileToolsWait } from "./room-box/windows/folder-wait.js";
 import { messageWithoutMark, nothingNewIn, pathAsksOnlyNew, stepBackBeforeRun, TELL_EVERY_TIME_REQUEST, TELL_ONLY_NEW_REQUEST } from "./scheduled-run-nothing-new.js";
-import { openScheduledRunQuestions, type ScheduledRunAsks, type ScheduledRunQuestions } from "./scheduled-run-questions.js";
+import { earlierReportsExtension, type EarlierReport, type ReportBrief } from "./scheduled-report-brief.js";
+import { closedPagesLog, type ClosedPages } from "./scheduled-closed-pages.js";
+import { heldSteps } from "./room-jobs/held-step.js";
+import { notesIn, weekdaysSection, writtenIn } from "./named-days.js";
+import { HELD_FOR_THE_PERSON, HELD_SAY_SO, RUN_AWAY } from "./scheduled-run-question-declined.js";
+import { openScheduledRunQuestions, scheduledQuestionsWait, type ScheduledRunAsks, type ScheduledRunQuestions } from "./scheduled-run-questions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -116,14 +156,28 @@ export interface PersistentRoomBackgroundExecutionInput {
 	allowLegacyTranscriptRecap?: boolean;
 	/** Ends the turn as a server stop does; its reason, an Error with a code, is the run's line and code. */
 	signal?: AbortSignal;
-	/** Takes what a cut run spent, when it is cut or when the process exits under it, so possibly twice. */
-	onCut?: (spent: PersistentRoomBackgroundSpend) => void;
 	/** How the run's questions wait for an answer (scheduled-run-questions.ts); without it, nobody can answer them. */
 	questions?: ScheduledRunAsks;
 	/** An answer with nothing new leaves nothing in the chat (scheduled-run-nothing-new.ts). */
 	tellOnlyNew?: boolean;
+	/** What a task that comes back is told beside its words: its earlier reports, and how to write for someone who read them. */
+	brief?: ReportBrief;
+	/** A reminder that is due: the line the app says itself, or null where the AI has to say it. */
+	reminder?: { line: string | null };
 	/** The room learns nothing from this run, whatever its own Memory says. */
 	memoryOff?: boolean;
+	/** The task this is a run of, for the chat to name above its answer. */
+	task?: ScheduledPromptTask;
+	/** An AI wrote the task's words: they are not the person's where it is judged what may go to a new site (carried-words.ts). */
+	byAi?: boolean;
+	/** The files the task started for, which only its run is given (folder-waits/new-files-tool.ts). */
+	arrived?: Arrived | null;
+}
+
+/** A task's run as the chat names it: its name, and when it was due; no time for one the person started. */
+export interface ScheduledPromptTask {
+	name: string;
+	dueAt?: string;
 }
 
 /** What a run spent: its model and the tokens of all its messages. */
@@ -135,21 +189,20 @@ export interface PersistentRoomBackgroundExecutionResult {
 	targetKind: "resume-thread" | "fresh-thread";
 	model: BackgroundRunModelLock;
 	assistantText: string;
-	usage?: {
-		input?: number;
-		output?: number;
-		cacheRead?: number;
-		cacheWrite?: number;
-		totalTokens?: number;
-		cost?: number;
-		calls?: UsageCall[];
-	};
+	/** What the usage log doesn't hold yet. This file's own runs write each call as it ends, so they leave none. */
+	usage?: CallUsage & { calls?: UsageCall[] };
 	items: {
 		userItemId: string;
 		assistantItemId: string;
 	};
 	/** Titles of the dialogs the run's questions declined for want of an answer, deduplicated, in the order they came up. */
 	declinedQuestions?: string[];
+	/** It left a step for the person's yes. */
+	keptSteps?: true;
+	/** The person's mail or calendar, where the last call to it found nobody there. */
+	away?: Array<keyof typeof RUN_AWAY>;
+	/** The pages nobody was there to allow. */
+	closedPages?: ClosedPages;
 	/** The run had nothing new to tell: assistantText is what it checked, and the chat holds nothing of it. */
 	nothingNew?: true;
 	/** The run's conversation was made for it alone and holds nothing now: the caller deletes it once the answer is kept with the run. */
@@ -157,7 +210,7 @@ export interface PersistentRoomBackgroundExecutionResult {
 	thread: PersistentAgentThreadRecord;
 }
 
-interface PreparedPersistentRoomBackgroundExecution {
+export interface PreparedPersistentRoomBackgroundExecution {
 	roomId: string;
 	threadId: string;
 	targetKind: "resume-thread" | "fresh-thread";
@@ -227,7 +280,7 @@ function cloneModelLock(model: BackgroundRunModelLock | PersistentAgentModelLock
 	return { provider: model.provider, model: model.model, ...(model.label ? { label: model.label } : {}) };
 }
 
-function resolveRuntimeModel(registry: ModelRegistry, modelLock: PersistentAgentModelLock): RuntimeModel {
+export function resolveRuntimeModel(registry: ModelRegistry, modelLock: PersistentAgentModelLock): RuntimeModel {
 	const model = registry.find(modelLock.provider, modelLock.model);
 	if (!model) throw new Error(`scheduled persistent-room model not found: ${modelLock.provider}/${modelLock.model}`);
 	if (!registry.hasConfiguredAuth(model)) throw new Error(`scheduled persistent-room model provider not connected: ${modelLock.provider}`);
@@ -238,7 +291,7 @@ function runtimeModelLock(modelLock: PersistentAgentModelLock, model: RuntimeMod
 	return { provider: modelLock.provider, model: modelLock.model, ...(model.name ? { label: model.name } : modelLock.label ? { label: modelLock.label } : {}) };
 }
 
-function textFromMessageParts(content: unknown): string {
+export function textFromMessageParts(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	return content
 		.filter((part: any) => part?.type === "text" && typeof part.text === "string")
@@ -249,62 +302,14 @@ function textFromMessageParts(content: unknown): string {
 
 /** A scheduled answer's spend so far with one more assistant message's added: multi-message turns account fully. */
 export function addMessageUsage(sum: PersistentRoomBackgroundExecutionResult["usage"], message: any): PersistentRoomBackgroundExecutionResult["usage"] {
-	const messageUsage = usageFromMessage(message);
-	if (!messageUsage) return sum;
-	return sum
-		? {
-			input: (sum.input ?? 0) + (messageUsage.input ?? 0),
-			output: (sum.output ?? 0) + (messageUsage.output ?? 0),
-			cacheRead: (sum.cacheRead ?? 0) + (messageUsage.cacheRead ?? 0),
-			cacheWrite: (sum.cacheWrite ?? 0) + (messageUsage.cacheWrite ?? 0),
-			totalTokens: (sum.totalTokens ?? 0) + (messageUsage.totalTokens ?? 0),
-			cost: (sum.cost ?? 0) + (messageUsage.cost ?? 0),
-			calls: [...(sum.calls ?? []), ...(messageUsage.calls ?? [])],
-		}
-		: messageUsage;
-}
-
-function usageFromMessage(message: any): PersistentRoomBackgroundExecutionResult["usage"] | undefined {
-	const usage = message.usage;
-	if (!usage) return undefined;
-	const input = usage.input ?? 0;
-	const output = usage.output ?? 0;
-	const cacheRead = usage.cacheRead ?? 0;
-	return {
-		input,
-		output,
-		cacheRead,
-		cacheWrite: usage.cacheWrite ?? 0,
-		totalTokens: usage.totalTokens ?? 0,
-		cost: usage.cost?.total ?? 0,
-		calls: answerlessCallMovedNothing(message) ? [] : [{ input, output, cacheRead }],
-	};
+	const used = callUsageOf(message.usage);
+	if (!used) return sum;
+	const { input = 0, output = 0, cacheRead = 0 } = used;
+	return { ...addCallUsage(sum, used), calls: [...(sum?.calls ?? []), ...(answerlessCallMovedNothing(message) ? [] : [{ input, output, cacheRead }])] };
 }
 
 export { SCHEDULED_QUESTION_DECLINED } from "./scheduled-run-questions.js";
-
-/** A UI for a session nobody watches: every question it asks is refused with `rejectMessage`. */
-export function createHeadlessUiContext(rejectMessage: string): ExtensionUIContext {
-	const reject = async () => {
-		throw new Error(rejectMessage);
-	};
-	return {
-		select: reject,
-		confirm: reject,
-		input: reject,
-		// The connector gate's question (mcp/room-scope.ts): a tool the room allowed never asks, so it runs before this.
-		askConnector: reject,
-		notify() {},
-		setStatus() {},
-		// The connector adapter colours its status line right after it connects; without this, that connect reads as failed.
-		theme: { fg: (_color: string, text: string) => text },
-		setWorkingMessage() {},
-		setWorkingIndicator() {},
-		setHiddenThinkingLabel() {},
-		setWidget() {},
-		onTerminalInput() { return () => {}; },
-	} as unknown as ExtensionUIContext;
-}
+import { roleNamesNow } from "./your-name.js";
 
 function upsertItem(items: unknown[], item: Record<string, unknown>): unknown[] {
 	const id = String(item.id ?? "");
@@ -338,12 +343,22 @@ export class ScheduledModelNotOnAccountError extends Error {
 	}
 }
 
-function appendFailureItem(items: unknown[], executionId: string, message: string): unknown[] {
+/** Whether a call reached the person's mail or calendar, by connector: the last one counts, so a server that came back is no news. */
+function noteAway(away: Map<string, keyof typeof RUN_AWAY>, details: unknown): void {
+	const { connectorId, failure, everyday } = (details ?? {}) as { connectorId?: unknown; failure?: unknown; everyday?: { app?: unknown } };
+	if (typeof connectorId !== "string" || (everyday?.app !== "mail" && everyday?.app !== "calendar")) return;
+	if (failure === "account-away") away.set(connectorId, everyday.app);
+	else away.delete(connectorId);
+}
+
+function appendFailureItem(items: unknown[], executionId: string, message: string, ai?: RunAiFailure): unknown[] {
 	return upsertItem(items, {
 		kind: "system",
 		id: scheduledPromptBackgroundFailureItemId(executionId),
 		text: message,
 		level: "error",
+		// Whose AI and why, so the page offers the way on under it, for this task.
+		...(ai ? { failure: ai.cause, provider: ai.provider, parts: { cause: ai.said }, task: executionId, ...(ai.quotaWay ? { quotaWay: ai.quotaWay } : {}) } : {}),
 	});
 }
 
@@ -358,11 +373,11 @@ function promptWithRestoredLegacyContext(prompt: string, thread: PersistentAgent
 	return [restored.block, "", prompt].join("\n");
 }
 
-function backgroundBashUnavailablePromptPrefix(bashEnabled: boolean): string | undefined {
-	return bashEnabled ? "A scheduled run can't run commands. Do the task with the file tools, or say what it needed." : undefined;
+function wordsBeforeTheTask(bashEnabled: boolean, reminder: boolean): string | undefined {
+	return reminder ? REMINDER_IS_DUE : bashEnabled ? "A scheduled run can't run commands. Do the task with the file tools, or say what it needed." : undefined;
 }
 
-function backgroundWorkspaceCapability(effectiveWorkspacePolicy: ReturnType<typeof resolvePersistentRoomEffectiveWorkspacePolicy>) {
+export function backgroundWorkspaceCapability(effectiveWorkspacePolicy: ReturnType<typeof resolvePersistentRoomEffectiveWorkspacePolicy>) {
 	const capability = effectiveWorkspacePolicy.capability;
 	if (!capability || capability.availableToolNames.length === 0) return undefined;
 	return { ...capability, bashEnabled: false, commandsChangeFiles: false };
@@ -378,7 +393,7 @@ export function preparePersistentRoomBackgroundExecution(input: PersistentRoomBa
 		const effectiveWorkspacePolicy = resolvePersistentRoomEffectiveWorkspacePolicy(roomId, threadId);
 		const runtimeCwd = persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(effectiveWorkspacePolicy, fallbackCwd);
 		const workspaceCapability = backgroundWorkspaceCapability(effectiveWorkspacePolicy);
-		const promptPrefix = backgroundBashUnavailablePromptPrefix(effectiveWorkspacePolicy.bashEnabled);
+		const promptPrefix = wordsBeforeTheTask(effectiveWorkspacePolicy.bashEnabled, input.reminder !== undefined);
 		const write = writePersistentAgentThread(roomId, threadId, {
 			state: "standby",
 			origin: "home",
@@ -420,7 +435,7 @@ export function preparePersistentRoomBackgroundExecution(input: PersistentRoomBa
 	const effectiveWorkspacePolicy = resolvePersistentRoomEffectiveWorkspacePolicy(roomId, threadId);
 	const runtimeCwd = persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(effectiveWorkspacePolicy, fallbackCwd);
 	const workspaceCapability = backgroundWorkspaceCapability(effectiveWorkspacePolicy);
-	const promptPrefix = backgroundBashUnavailablePromptPrefix(effectiveWorkspacePolicy.bashEnabled);
+	const promptPrefix = wordsBeforeTheTask(effectiveWorkspacePolicy.bashEnabled, input.reminder !== undefined);
 	if (thread.runtime.kind === "pi-session-jsonl") {
 		return {
 			roomId,
@@ -482,15 +497,16 @@ export function clearPersistentRoomSettings(): void {
 	delete process.env.EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT;
 }
 
-export function createPersistentRoomPermissionsExtension(roomId: string, workspaceToolNames: string[], workspaceToolsEnabled: boolean, workspaceAccessMode: "bounded" | "localFiles") {
+export function createPersistentRoomPermissionsExtension(roomId: string, workspaceToolNames: string[], workspaceToolsEnabled: boolean, workspaceAccessMode: "bounded" | "localFiles", /** A long job that has commands, in a box of its own. */ jobCommands = false) {
 	return async (pi: any) => {
 		if (workspaceToolsEnabled) {
 			process.env.EXXETA_PERSISTENT_ROOM_SESSION = "1";
 			process.env.EXXETA_PERSISTENT_ROOM_AGENT = roomId;
 			process.env.EXXETA_PERSISTENT_ROOM_WORKSPACE_ACCESS_MODE = workspaceAccessMode;
 			process.env.EXXETA_PERSISTENT_ROOM_WORKSPACE_TOOLS = workspaceToolNames.join(",");
-			delete process.env.EXXETA_PERSISTENT_ROOM_BASH_ENABLED;
-			process.env.EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT = "background";
+			if (jobCommands) process.env.EXXETA_PERSISTENT_ROOM_BASH_ENABLED = "1";
+			else delete process.env.EXXETA_PERSISTENT_ROOM_BASH_ENABLED;
+			process.env.EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT = jobCommands ? "job" : "background";
 		} else {
 			clearPersistentRoomSettings();
 		}
@@ -514,10 +530,10 @@ export function persistentRoomBackgroundSessionToolNames(allowedToolNames: reado
 /**
  * A scheduled answer's tools out of a live session's: a scheduled run's own,
  * the file tools and research, never a command, a question for a person at the
- * computer, or a tool a scheduled run never has (the shelf, memory, skills), or the person's forget.
+ * computer, or a tool a scheduled run never has (the shelf, memory, skills), or what only the person asks for: a forget, a new room.
  */
 export function scheduledAnswerToolNames(activeToolNames: readonly string[]): string[] {
-	const notScheduled = new Set<string>([PERSISTENT_ROOM_BASH_TOOL_NAME, PERSISTENT_ROOM_OUTSIDE_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME, READ_SKILL_TOOL_NAME, PERSISTENT_ROOM_FORGET_TOOL_NAME]);
+	const notScheduled = new Set<string>([PERSISTENT_ROOM_BASH_TOOL_NAME, PERSISTENT_ROOM_OUTSIDE_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_COMPUTER_TOOL_NAME, READ_SKILL_TOOL_NAME, PERSISTENT_ROOM_FORGET_TOOL_NAME, ROOM_OFFER_TOOL]);
 	return persistentRoomBackgroundSessionToolNames(activeToolNames).filter((toolName) => !notScheduled.has(toolName));
 }
 
@@ -529,31 +545,67 @@ export function scheduledAnswerToolNames(activeToolNames: readonly string[]): st
  * whole. The run's copy is saved to the thread, so a live turn after it reads
  * the latest state from the session as it does after its own turns.
  */
-function createRoomStateExtension(roomId: string, thread: PersistentAgentThreadRecord, workspacePolicy: Parameters<typeof buildPersistentRoomCurrentWorkspaceSection>[0], free: boolean, startTextAfterShortening?: { text?: string }) {
+function createRoomStateExtension(roomId: string, thread: PersistentAgentThreadRecord, workspacePolicy: Parameters<typeof buildPersistentRoomCurrentWorkspaceSection>[0], readerLine: string, startTextAfterShortening?: { text?: string }, run: "scheduled" | "job" | "job-with-sheets" | "job-with-commands" = "scheduled") {
 	const bootedFingerprint = thread.runtime.kind === "pi-session-jsonl" ? thread.runtime.instructionsFingerprint : undefined;
 	return (pi: any) => {
-		pi.on("before_agent_start", async (event: { systemPrompt: string }, ctx: { sessionManager: SessionManager }) => {
+		pi.on("before_agent_start", async (event: { prompt: string; systemPrompt: string }, ctx: { sessionManager: SessionManager }) => {
 			let workspace: string | null = null;
 			try {
-				workspace = `${buildPersistentRoomCurrentWorkspaceSection(workspacePolicy, { scheduled: true })}${free ? FREE_READER_LINE : ""}`;
+				workspace = `${buildPersistentRoomCurrentWorkspaceSection(workspacePolicy, { scheduled: true, jobCommands: run === "job-with-commands" })}${readerLine}`;
 			} catch (error) {
 				console.warn(`scheduled run: current workspace section build failed: ${(error as Error)?.message ?? error}`);
 			}
 			const message = nextRoomStateMessage({
-				run: "scheduled",
+				run,
 				identity: buildPersistentAgentCurrentIdentitySection(roomId),
 				rules: kernelRulesNowInForceSection(event.systemPrompt),
 				instructions: readPersistentRoomInstructionsNow(roomId, event.systemPrompt, bootedFingerprint !== undefined ? { bootedFingerprint } : {}),
 				workspace,
+				weekdays: weekdaysSection([notesIn(event.systemPrompt), writtenIn(ctx.sessionManager.buildSessionContext().messages, ["user"]), event.prompt].join("\n\n"), new Date()),
+				typed: event.prompt,
 			}, ctx.sessionManager);
 			// The start text as memory stands now: after a shortening before the prompt, or once the notes were saved since the conversation's start text was written (startTextWithNotesNow).
-			const systemPrompt = startTextAfterShortening?.text;
-			return message || systemPrompt ? { ...(message ? { message } : {}), ...(systemPrompt ? { systemPrompt } : {}) } : undefined;
+			const systemPrompt = roleNamesNow(startTextAfterShortening?.text ?? event.systemPrompt, roomId);
+			return { ...(message ? { message } : {}), ...(systemPrompt !== event.systemPrompt ? { systemPrompt } : {}) };
 		});
 	};
 }
 
-async function createPersistentRoomBackgroundSession(input: {
+/** A long job's own session (room-jobs/jobs.ts): beside the chat, so it keeps to itself what one chat has one of. */
+export interface BackgroundJobSession {
+	/** Whether its tools have a command among them, in a box of its own (room-jobs/job-box.ts). */
+	commands: boolean;
+	/** It makes spreadsheets with a tool of its own, with commands or without. */
+	sheets: boolean;
+	/** The job's tools, beside those a scheduled run has. */
+	tools: ToolDefinition<any, any>[];
+	/** The one tool it may use now, null for none at all, or nothing while it may use all it has. */
+	onlyTool(): string | null | undefined;
+	/** Whether its AI's company may search for it no more. */
+	closesSearch(): boolean;
+	/** What it uses, held to its limit (room-jobs/job-limit.ts). */
+	spent: Pick<JobMeter, "spend" | "refuses" | "reached" | "mayShorten">;
+	/** Whether the room's folder, file tools or Auto differ from what this session was made with. */
+	rightsChanged(): boolean;
+	/** The pages the person gave the chat that started it. */
+	given(): GivenPages | undefined;
+	/** Sites the person said no to in this job: their other pages don't ask again. */
+	refused(): readonly AlsoAllowedSite[];
+	/** What the job reads in place of a question about one page, while it should ask for all of them first. */
+	askFirst(): string | undefined;
+	/** Whether the person let it open every public page it finds, and the question that asks them. */
+	opensPages(): boolean;
+	mayOpen(): Promise<boolean>;
+	/** The words it may and may not search for, and each search that went out (search-asks.ts). */
+	searchedWords(): SearchedWords;
+	searched(query: string, engine: string): void;
+	/** What the chat that started it had read, for what may go to a new site. */
+	before(): ChatBefore | undefined;
+	/** The tool it asks for them with. `free`: pages open without a question. */
+	askToOpen(free: () => boolean, carries: RoomCarries["address"]): ToolDefinition<any, any>;
+}
+
+export async function createPersistentRoomBackgroundSession(input: {
 	roomId: string;
 	threadId: string;
 	model: RuntimeModel;
@@ -563,12 +615,23 @@ async function createPersistentRoomBackgroundSession(input: {
 	modelRegistry: ModelRegistry;
 	questions: ScheduledRunQuestions;
 	box: RoomBox | null;
+	/** Told of each page nobody was there to allow. */
+	notOpened?: (site: AlsoAllowedSite) => void;
+	/** What the run's task reported before. */
+	earlierReports?: readonly EarlierReport[];
+	arrived?: Arrived | null;
+	job?: BackgroundJobSession;
 }) {
 	const effectiveWorkspacePolicy = resolvePersistentRoomEffectiveWorkspacePolicy(input.roomId, input.threadId);
 	const workspaceToolNames = effectiveWorkspacePolicy.allowedToolNames;
 	const workspaceToolsEnabled = effectiveWorkspacePolicy.workspaceToolsEnabled;
-	const toolPolicy = getPersistentRoomToolPolicy(input.roomId, { workspaceToolsEnabled, workspaceToolNames, workspaceAccessMode: effectiveWorkspacePolicy.workspaceAccessMode, bashEnabled: false, bashRuntimeAllowed: false });
-	const backgroundToolNames = persistentRoomBackgroundSessionToolNames(toolPolicy.allowedToolNames);
+	// A room has one browser, and the chat beside a job may be using it.
+	const browserOffered = !input.job && roomBrowserOn(input.roomId) && await roomBrowserRunsHere();
+	const toolPolicy = getPersistentRoomToolPolicy(input.roomId, { workspaceToolsEnabled, workspaceToolNames, workspaceAccessMode: effectiveWorkspacePolicy.workspaceAccessMode, bashEnabled: input.job?.commands === true, bashRuntimeAllowed: input.job?.commands === true, browser: browserOffered });
+	const folder = protectionJudgesFolder() ? conversationFolder(input.roomId, input.threadId) : undefined;
+	const carries = roomCarries(input.roomId, () => unprotectedRoomOnAuto(input.roomId, input.threadId, undefined, folder), input.job?.before, input.job ? undefined : input.threadId);
+	const jobTools = input.job ? [...input.job.tools, input.job.askToOpen(() => pagesOpenFreely() || input.job!.opensPages(), carries.address)] : input.arrived ? createNewFilesTools(input.roomId, input.threadId, input.arrived) : [];
+	const backgroundToolNames = [...persistentRoomBackgroundSessionToolNames(toolPolicy.allowedToolNames), ...jobTools.map((tool) => tool.name)];
 	const customTools = workspaceToolsEnabled && effectiveWorkspacePolicy.policy
 		// The same file tools and the same fence as a live turn. Nobody is there
 		// to ask, so a path outside it is refused and the answer says so.
@@ -579,30 +642,39 @@ async function createPersistentRoomBackgroundSession(input: {
 	if (customToolNames.size !== workspaceToolNames.length || !workspaceToolNames.every((toolName) => customToolNames.has(toolName))) {
 		throw new Error("persistent-room workspace tool policy mismatch");
 	}
-	const folder = protectionJudgesFolder() ? conversationFolder(input.roomId, input.threadId) : undefined;
 	// Auto in a protected room is read once for the run, as its box would hold it; without protection, at each page too, so Ask applies to the next.
-	const reachesFreely = roomReachesFreely(input.roomId, input.threadId, undefined, folder);
+	const reachesFreely = roomReachesFreely(input.roomId, undefined, folder);
 	const pagesOpenFreely = () => reachesFreely || unprotectedRoomOnAuto(input.roomId, input.threadId, undefined, folder);
-	const free = pagesOpenFreely();
+	const wordsOfRun = noSearchedWords();
+	// A long job says as it starts that it asks (room-jobs/job-pages-words.ts), so the room's own setting doesn't reach it.
+	const searchesAsk = () => input.job !== undefined || searchAsksIn(input.roomId);
+	const closesCompanySearch = (branch: Parameters<typeof carries.closesCompanySearch>[0]) => input.job?.closesSearch() === true || (searchesAsk() && carries.closesCompanySearch(branch));
+	const readerLine = reachesFreely ? FREE_READER_LINE : pagesOpenFreely() ? UNASKED_READER_LINE : "";
 	// One read for the whole run, which is also the whole binding: a background
 	// run is a single turn and finishes under the rule it started with.
 	const nativeSearchDecision = resolveNativeProviderSearchDecision(input.model.provider);
-	const oneChat = oneChatOn(input.roomId);
+	// The company's search with the words alone: for an AI that has no other, and where the one inside its answer stands down.
+	const companySearch = roomCompanySearch({ roomId: input.roomId, model: input.model, registry: input.modelRegistry, kind: input.job ? "task" : "scheduled", ...(input.job ? { meter: input.job.spent } : {}) });
+	const oneChat = !input.job && oneChatOn(input.roomId);
 	const extensionFactories = [
+		// First, so that nothing after it asks the person about a step that isn't taken.
+		...(input.job ? [createOneToolExtension(input.job.onlyTool) as any] : []),
+		createWordsOnlyExtension() as any,
 		contentPolicyExt as any,
-		createPersistentRoomPermissionsExtension(input.roomId, workspaceToolNames, workspaceToolsEnabled, effectiveWorkspacePolicy.workspaceAccessMode) as any,
+		createPersistentRoomPermissionsExtension(input.roomId, workspaceToolNames, workspaceToolsEnabled, effectiveWorkspacePolicy.workspaceAccessMode, input.job?.commands) as any,
 		artifactsExt as any,
 		// Per-room MCP: scheduled and detached background runs inherit the
 		// room's connector grants through the same shared wrapper as live turns.
 		createRoomScopedMcpExtension(input.roomId) as any,
-		// Same rule as a live turn, and the same reason: the provider's own
-		// search is called web_search too, so only one of the two is offered. A
-		// background run is a single bind, so reading the setting here is reading
-		// it for the whole run.
-		...(shouldRegisterClientWebSearch(nativeSearchDecision) ? [webSearchExt as any] : []),
-		createNativeProviderSearchExtension(nativeSearchDecision) as any,
-		// The person's own addresses, search results and the room's sites open, the rest ask the run's questions; in a room on Auto, every address the tool itself allows.
-		createRoomWebReaderExtension({ roomId: input.roomId, questions: input.questions.bridge, free: pagesOpenFreely }) as any,
+		// Same rule as a live turn: the provider's own search until something
+		// private was read, then the room's own. A background run is a single
+		// bind, so reading the setting here is reading it for the whole run.
+		createWebSearchExtension(companySearch) as any,
+		createNativeProviderSearchExtension(nativeSearchDecision, input.model, closesCompanySearch) as any,
+		// The person's own addresses, search results and the room's sites open, the rest ask the run's questions; in a room on Auto only an address that carries what the person never gave it.
+		createRoomWebReaderExtension({ roomId: input.roomId, questions: input.questions.bridge, free: () => pagesOpenFreely() || input.job?.opensPages() === true, carries: carries.address, ...(input.notOpened ? { notOpened: input.notOpened } : {}), ...(input.job ? { given: input.job.given, refused: input.job.refused, askFirst: input.job.askFirst, mayOpen: input.job.mayOpen } : {}) }) as any,
+		// A search asks before it takes a private word along. In a scheduled run nobody is there to say yes, so it isn't made.
+		createSearchAsksExtension({ questions: input.questions.bridge, asks: searchesAsk, company: companySearch?.sentTo, companyClosed: (branch) => aiSearchesItself(input.model) && closesCompanySearch(branch), carries: carries.search, words: input.job?.searchedWords ?? (() => wordsOfRun), ...(input.job ? { searched: input.job.searched } : {}) }) as any,
 		fetchUrlExt as any,
 		// A run replays the room's history as a live turn does, and its old tool
 		// results are swapped as they age. It sends other tools than the chat, so
@@ -610,10 +682,15 @@ async function createPersistentRoomBackgroundSession(input: {
 		// for a cold cache (chat-cache.ts).
 		toolResultAgingExt as any,
 		declinedTurnsExt as any,
-		// A one-chat room's cut where it is learned, and never an empty summary sent (room-shortening.ts).
-		...(oneChat ? [roomShorteningExtension(input.roomId, input.threadId) as any] : []),
-		createRoomStateExtension(input.roomId, input.prepared.thread, { ...effectiveWorkspacePolicy, capability: backgroundWorkspaceCapability(effectiveWorkspacePolicy) }, free, input.prepared.startTextAfterShortening),
+		// A one-chat room's cut where it is learned, else a summary by whoever can write it, and never an empty one sent (room-shortening.ts).
+		roomShorteningExtension(input.roomId, oneChat ? input.threadId : null, { early: (reason) => reason === "manual", ...(input.job ? { meter: input.job.spent } : {}) }) as any,
+		createRoomStateExtension(input.roomId, input.prepared.thread, { ...effectiveWorkspacePolicy, capability: backgroundWorkspaceCapability(effectiveWorkspacePolicy) }, readerLine, input.prepared.startTextAfterShortening, input.job ? (input.job.commands ? "job-with-commands" : input.job.sheets ? "job-with-sheets" : "job") : "scheduled"),
+		...(input.earlierReports?.length ? [earlierReportsExtension(input.earlierReports) as any] : []),
+		// Last, so it also sees what changed while an earlier one waited for the person.
+		...(input.job ? [createJobRightsExtension(input.job.rightsChanged) as any] : []),
 	];
+	// The same browser a live answer uses, sign-ins included: it reads, and what would be sent asks the run's questions.
+	const browserTools = browserOffered ? [createRoomBrowserTool({ roomId: input.roomId, conversationId: input.threadId, questions: input.questions.bridge, free: pagesOpenFreely, carries })] : [];
 	const loader = new DefaultResourceLoader({
 		cwd: input.cwd,
 		agentDir: input.agentDir,
@@ -632,7 +709,7 @@ async function createPersistentRoomBackgroundSession(input: {
 	// level of its own (a fresh one, its first message) takes as its own here.
 	// The session clamps it to the model; with no level anywhere it resolves its
 	// own, and the conversation keeps that one.
-	const thinkingLevel = settleConversationEffortChoice(input.roomId, input.threadId);
+	const thinkingLevel = input.job ? effectiveConversationEffortChoice(input.roomId, input.threadId) : settleConversationEffortChoice(input.roomId, input.threadId);
 	// A one-chat room's run reads the room's kept tail, as its chat does; every other room's builds its own settings, as today.
 	const roomSettings = oneChat ? roomSessionSettings(input.cwd, getAgentDir()) : null;
 	const created = await createAgentSession({
@@ -646,12 +723,13 @@ async function createPersistentRoomBackgroundSession(input: {
 		cacheRetention: callCacheRetention("scheduled", input.model),
 		// Whose calls these are: the person the run's scheduled row names.
 		metadata: modelCallMetadata(input.roomId, "scheduled"),
+		shortenWhenFull: () => worthShortening(created.session as any, oneChat),
 		...(input.prepared.rawSystemPrompt ? { rawSystemPrompt: input.prepared.rawSystemPrompt } : {}),
 		tools: backgroundToolNames,
-		...(customTools.length > 0 ? { customTools } : {}),
+		...(customTools.length + browserTools.length + jobTools.length > 0 ? { customTools: [...customTools, ...browserTools, ...jobTools] } : {}),
 	});
 	roomSettings?.attach(created.session as any);
-	if (!thinkingLevel) settleConversationEffortChoice(input.roomId, input.threadId, created.session.thinkingLevel);
+	if (!thinkingLevel && !input.job) settleConversationEffortChoice(input.roomId, input.threadId, created.session.thinkingLevel);
 	await created.session.bindExtensions({ uiContext: input.questions.ui });
 	return created.session;
 }
@@ -663,11 +741,15 @@ async function createPersistentRoomBackgroundSession(input: {
  * a live message's rebind does. It reads memory as it stands when the run starts, as any message does; the close after the run writes its own, and the
  * next live message binds on that one.
  */
-async function shortenRunBeforePrompt(session: AgentSession, prepared: PreparedPersistentRoomBackgroundExecution): Promise<void> {
+async function shortenRunBeforePrompt(session: AgentSession, prepared: PreparedPersistentRoomBackgroundExecution, promptItemId: string): Promise<void> {
 	try {
 		const file = session.sessionManager.getSessionFile();
-		if (!file || !shorteningDueForSession(session as any, file, { atPause: chatAtPause(prepared.roomId, prepared.threadId) }).due) return;
-		await session.compact();
+		if (!file) return;
+		const memory = memoryLearns(prepared.roomId);
+		const check = shorteningDueForSession(session as any, file, { atPause: chatAtPause(prepared.roomId, prepared.threadId), memory });
+		if (!check.due) return;
+		await withKeptTail(session, check.keepRecentTokens, () => session.compact());
+		if (!check.cutLearned && !memory.on) appendOlderPartLine(prepared.roomId, prepared.threadId, promptItemId);
 		if (prepared.startTextAfterShortening) prepared.startTextAfterShortening.text = startTextNow(prepared.roomId, prepared.threadId, prepared.thread.model).systemPrompt;
 	} catch (error) {
 		console.warn(`[scheduled] a one-chat room's shortening before the run failed; the prompt goes unshortened (${prepared.roomId}): ${error instanceof Error ? error.message : String(error)}`);
@@ -708,6 +790,9 @@ async function closeRunSegment(roomId: string, threadId: string): Promise<void> 
 		console.warn(`[scheduled] a one-chat room's segment could not close after the run (${roomId}): ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
+
+/** Steps that change nothing, so a task that took only these may run again from the start. */
+const ONLY_READ: ReadonlySet<string> = new Set(["web_search", "fetch_url", "memory_recall", "read", "ls", "find", "grep", "read_file", "search_file", NEW_FILES_TOOL_NAME]);
 
 /**
  * Runs a scheduled prompt in a room no page has open. On a shared server its caller holds the room's
@@ -761,15 +846,19 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 	let offForGood = false;
 	let leafBeforeRun: string | null = null;
 	let assistantText = "";
+	let toldNotDone = false;
 	let lastMessage = "";
 	let nothingNew: string | undefined;
 	// The text before a failed attempt the runtime asks again: the retry's text takes the place of the attempt's.
 	let retryFrom: string | undefined;
 	let providerRefusal = "";
-	let usage: PersistentRoomBackgroundExecutionResult["usage"];
+	let refusalCodes: FailureCodes = {};
+	const askedAt = Date.now();
 	let terminalReason: "completed" | "failed" = "failed";
 	const autoDeclinedQuestions = createPersistentRoomAutoDeclinedQuestionLog();
+	const closedPages = closedPagesLog();
 	const steps = createTurnStepLog();
+	const away = new Map<string, keyof typeof RUN_AWAY>();
 	// Each step is upserted by its own id, so a run landed twice keeps one copy, before the answer.
 	const withSteps = (items: unknown[]): unknown[] => steps.items(`scheduled-step-${executionId}`).reduce<unknown[]>((acc, step) => upsertItem(acc, { ...step }), items);
 	const declinedQuestionItemIdPrefix = scheduledPromptBackgroundDeclinedQuestionItemIdPrefix(executionId);
@@ -784,10 +873,17 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 			return items;
 		}
 	};
-	const questions = openScheduledRunQuestions({ roomId: prepared.roomId, runId: executionId, asks: input.questions, onAutoDecline: (question) => autoDeclinedQuestions.note(question) });
-	// On a person's Mac the run's file tools read and write in a box of its own, asking through the run's questions, ended with the run. Never on Windows, whose box serves commands alone.
+	const bridge = openScheduledRunQuestions({ roomId: prepared.roomId, runId: executionId, asks: input.questions, onAutoDecline: (question) => autoDeclinedQuestions.note(question) });
+	// What a connector may not do without the person is kept for their yes instead of being lost. Not on a shared server, which has no jobs.
+	const held = input.task && !isSharedServer() ? heldSteps({ roomId: prepared.roomId, conversationId: prepared.threadId, runId: executionId, taskName: input.task.name, model: { provider: resolvedModel.provider, model: resolvedModel.id } }) : undefined;
+	const questions: ScheduledRunQuestions = held ? { ...bridge, ui: Object.create(bridge.ui, { askConnector: { value: async (card: ConnectorCard, apply: ConnectorApply) => {
+		// What may have been done already isn't kept for a later yes, which would come with no word of that.
+		if (!card.mayBeDone && !scheduledQuestionsWait() && held.keep(card)) throw new Error(`${HELD_FOR_THE_PERSON} ${HELD_SAY_SO}`);
+		return bridge.ui.askConnector(card, apply);
+	} } }) } : bridge;
+	// On a person's Mac or Linux computer the run's file tools read and write in a box of its own, asking through the run's questions, ended with the run. Never on Windows, whose box serves commands alone.
 	await roomBoxSettled();
-	const box = roomBoxComputer() === "mac" ? new RoomBox({
+	const box = roomBoxHoldsFiles() ? new RoomBox({
 		roomId: prepared.roomId,
 		conversationId: () => prepared.threadId,
 		questions: questions.bridge,
@@ -804,7 +900,31 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		modelRegistry,
 		questions,
 		box,
+		notOpened: closedPages.note,
+		earlierReports: input.brief?.earlier,
+		arrived: input.arrived,
 	});
+	endBrokenOffAnswers(session);
+	stopRepeatingAnswers(session);
+	// Each call is written as it ends, so every room's limit sees a long run while it works, and a call is counted on its own day.
+	const recordCall = (message: any) => {
+		const used = answerlessCallMovedNothing(message) ? undefined : callUsageOf(message.usage);
+		if (used) appendUsage({
+			ts: Date.now(),
+			agent: prepared.roomId,
+			persona: "business",
+			model: prepared.modelLock.model,
+			provider: prepared.modelLock.provider,
+			authType: resolveUsageAuthType(prepared.modelLock.provider, true),
+			kind: "scheduled",
+			...rowUsageOf(used),
+			...(message.stopReason === "stop" || message.stopReason === "length" ? {} : { step: true as const }),
+			runId: executionId,
+		}, (message) => console.error(message));
+	};
+	holdStepsToSpendingLimit(session, prepared.roomId);
+	const line = input.reminder?.line ?? null;
+	if (line !== null) saysLine(session, line);
 	const turnId = input.turnId ?? `scheduled_${executionId}`.slice(0, 120);
 	const connectionId = input.connectionId ?? `scheduler:${executionId}`.slice(0, 120);
 	let activeTurnId: string | undefined;
@@ -813,6 +933,9 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 	let releaseStopWork: (() => void) | undefined;
 	// A resumed conversation ends on the last turn's answer, which must not count as this turn's.
 	let answeredThisTurn = false;
+	// A computer that slept through the answer wakes without its connection: the run goes on once the network is back.
+	const sleep = afterSleep();
+	let cutBySleep = false;
 	const stopLimit = createStopLimit();
 	// Set when a stop the turn ignored ended it by force: its session went at once (endCutSession).
 	let cut = false;
@@ -838,24 +961,22 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 			({ text: assistantText, retryFrom } = landedTextAfter({ text: assistantText, retryFrom }, messageWithoutMark(textFromMessageParts(writing.content)), false));
 		}
 		endCutSession(session as any, {
-			// What it spent after its run's row was written gets a row of its own.
-			answered: (message: any) => {
-				const late = answerlessCallMovedNothing(message) ? undefined : addMessageUsage(undefined, message);
-				if (late) appendUsage({ ts: Date.now(), agent: prepared.roomId, persona: "business", model: prepared.modelLock.model, provider: prepared.modelLock.provider, authType: resolveUsageAuthType(prepared.modelLock.provider, true), kind: "scheduled", input: late.input ?? 0, output: late.output ?? 0, cacheRead: late.cacheRead ?? 0, cacheWrite: late.cacheWrite ?? 0, cost: late.cost ?? 0, ...(late.calls ? { calls: late.calls } : {}) }, (message) => console.warn(message));
-			},
+			answered: recordCall,
 			ended: () => void box?.endTurn().catch(() => {}),
 		});
 	};
-	const reportCut = () => input.onCut?.({ model: cloneModelLock(prepared.modelLock), usage });
-	// A tool the cut cannot reach can hold the turn past the stop's ceiling, and the catch below then never runs.
-	process.once("exit", reportCut);
+	const stoppedAtLimit = () => refusalCodes.errorType === SPENDING_LIMIT_CODE;
+	// Whether the last the AI sent was a failure: what it had said on the way there is no report.
+	let brokeOff = false;
+	let didMore = false;
+	let lastAnswer: { stopReason?: string } = {};
 	try {
 		thread = writePersistentAgentThread(prepared.roomId, prepared.threadId, {
 			state: thread.state === "active" ? "active" : "standby",
 			origin: thread.origin,
 			model: prepared.modelLock,
 			// The room's connectors this run can't use, as whoever set up the schedule may not: a line each, after the prompt.
-			items: [{ kind: "user", id: userItemId, text: prompt, ts: Date.now() }, ...(isSharedServer() ? connectorLinesFor(prepared.roomId, answerAskerOf(prepared.roomId), true, userItemId) : [])].reduce(upsertItem, thread.items ?? []),
+			items: [{ kind: "user", id: userItemId, text: prompt, ts: Date.now(), ...(input.task ? { task: input.task } : {}) }, ...(isSharedServer() ? connectorLinesFor(prepared.roomId, answerAskerOf(prepared.roomId), true, userItemId) : [])].reduce(upsertItem, thread.items ?? []),
 		}).thread;
 		userItemPersisted = true;
 		const startedTurn = beginPersistentAgentTurn(prepared.roomId, prepared.threadId, { turnId, connectionId });
@@ -878,42 +999,74 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 			if (event?.type === "agent_start" && endedBy) void Promise.resolve(session.abort()).catch(() => {});
 			steps.frame(event);
 			if (event?.type === "message_end") steps.note(event.message);
+			if (event?.type === "message_end" && event.message?.role === "toolResult") {
+				noteAway(away, event.message.details);
+				if (!ONLY_READ.has(event.message.toolName)) didMore = true;
+				// What a task writes into a folder that is watched starts no other one.
+				const { toolName, isError, details } = event.message;
+				if ((toolName === "write" || toolName === "edit") && !isError && typeof details?.path === "string") void madeByTask(path.resolve(prepared.runtimeCwd, details.path)).catch(() => {});
+			}
 			if (event?.type !== "message_end" || event?.message?.role !== "assistant") return;
 			answeredThisTurn = true;
-			if (event.message.stopReason === "error") providerRefusal = String(event.message.errorMessage ?? "");
+			cutBySleep = event.message.stopReason === "error" && !session.retriesAfter(event.message) && sleep.cut(String(event.message.errorMessage ?? ""), failureCodesOf(event.message), modelLock.provider);
+			lastAnswer = event.message;
+			brokeOff = event.message.stopReason === "error";
+			if (brokeOff) {
+				providerRefusal = String(event.message.errorMessage ?? "");
+				refusalCodes = failureCodesOf(event.message);
+			}
+			if (event.message.stopReason !== "aborted" && line === null) noteUnattendedKey(event.message.stopReason === "error" ? { words: providerRefusal, codes: refusalCodes } : null, modelLock.provider, askedAt);
 			const text = textFromMessageParts(event.message.content);
 			// Only words that ended well can say there is nothing new: what a failure cut off is told, whatever it says.
 			if (event.message.stopReason === "error") lastMessage = "";
 			else if (text) lastMessage = text;
-			({ text: assistantText, retryFrom } = landedTextAfter({ text: assistantText, retryFrom }, messageWithoutMark(text), event.message.stopReason === "error" && session.retriesAfter(event.message)));
-			usage = addMessageUsage(usage, event.message);
+			const saidBefore = retryFrom ?? assistantText;
+			({ text: assistantText, retryFrom } = landedTextAfter({ text: assistantText, retryFrom }, messageWithoutMark(text), event.message.stopReason === "error" && (cutBySleep || session.retriesAfter(event.message))));
+			// Nobody is there to see that no mail went out: a run that says so with no step behind it is told once, and what it says then stands in place of that.
+			if (line === null && !toldNotDone && !endedBy && event.message.stopReason === "stop" && !event.message.content?.some?.((part: any) => part?.type === "toolCall")) {
+				const told = notDoneTold(session.sessionManager.getBranch(), text, prompt) ?? toldWrong(text, prompt, true);
+				if (told) {
+					toldNotDone = true;
+					retryFrom = saidBefore;
+					void session.sendCustomMessage(told, { deliverAs: "followUp" });
+				}
+			}
+			if (line === null) recordCall(event.message);
 		});
 		// The conversation's last session may still be ending (its window just closed), and its end closes what the model's
 		// provider keeps under the conversation's id, which this run's session shares: the run asks the model after it.
 		const earlierEnd = endUnderWay(session.sessionId);
 		if (earlierEnd) await earlierEnd;
 		// A task told every time hears it only where an only-new run's request is still in the conversation.
-		const request = input.tellOnlyNew ? TELL_ONLY_NEW_REQUEST : pathAsksOnlyNew(session.sessionManager.getBranch()) ? TELL_EVERY_TIME_REQUEST : undefined;
-		const promptText = [...(prepared.promptPrefix ? [prepared.promptPrefix, ""] : []), prompt, ...(request ? ["", request] : [])].join("\n");
+		const request = line !== null ? undefined : input.tellOnlyNew ? TELL_ONLY_NEW_REQUEST : pathAsksOnlyNew(session.sessionManager.getBranch()) ? TELL_EVERY_TIME_REQUEST : undefined;
+		const promptText = [...(prepared.promptPrefix ? [prepared.promptPrefix, ""] : []), prompt, ...(request ? ["", request] : []), ...(input.brief ? ["", input.brief.request] : [])].join("\n");
 		// A one-chat room's run past the net shortens first, in its own session; its segment closes once the answer is written.
-		if (!endedBy && oneChatOn(prepared.roomId)) await shortenRunBeforePrompt(session, prepared);
+		if (!endedBy && oneChatOn(prepared.roomId)) await shortenRunBeforePrompt(session, prepared, userItemId);
 		if (!endedBy) startTextWithNotesNow(prepared);
 		leafBeforeRun = session.sessionManager.getLeafId();
 		// The run's prompt and steps are the app's, never learned as hers (memory-off-marks.ts).
-		if (!endedBy) markScheduledPrompt(session.sessionManager);
+		if (!endedBy) markScheduledPrompt(session.sessionManager, input.byAi === true);
 		// Sent with Memory off: what the run adds is kept out of learning (memory-off-marks.ts). A run that may have nothing
 		// new is kept out too until that is known, so a learn let go while it ends reads none of it.
 		const sent = turnAtSend(prepared.roomId, session.sessionManager.getLeafId(), input.memoryOff);
 		offForGood = sent.memoryOff;
 		sentForMarks = { ...sent, memoryOff: sent.memoryOff || (Boolean(input.tellOnlyNew) && !endedBy) };
 		if (!endedBy) await noteTurnAtSend(prepared.roomId, session.sessionManager.getSessionFile(), sentForMarks, session.sessionManager.getBranch());
-		if (!endedBy) await stopLimit.race(session.prompt(promptText, serverHooks().promptOptions?.()));
+		if (!endedBy) await stopLimit.race(session.prompt(withCallOver(promptText, session.agent.state.messages), promptOptions()));
+		while (cutBySleep && !endedBy) {
+			cutBySleep = false;
+			if (!await stopLimit.race(sleep.goOn(session, () => endedBy !== undefined))) break;
+		}
 		if (endedBy) throw endedBy;
-		if (!assistantText.trim() && modelNotOnAccount(providerRefusal)) throw new ScheduledModelNotOnAccountError(modelLock);
-		if (!assistantText.trim()) throw new Error("scheduled persistent-room execution produced no assistant text");
+		if ((!assistantText.trim() || brokeOff) && modelNotOnAccount(providerRefusal)) throw new ScheduledModelNotOnAccountError(modelLock);
+		if (!assistantText.trim() || brokeOff || stoppedAtLimit()) {
+			const { line, ai } = aiFailureOf(providerRefusal, refusalCodes, modelLock);
+			throw new AiDidNotAnswerError({ line, ai: { ...ai, ...(didMore ? { underWay: true as const } : {}) } });
+		}
+		assistantText = withEarlyEnd(assistantText, lastAnswer);
 		terminalReason = "completed";
-		// A question nobody answered is something to tell.
-		if (input.tellOnlyNew && autoDeclinedQuestions.titles().length === 0) nothingNew = nothingNewIn(lastMessage);
+		// A question nobody answered and a page nobody allowed are something to tell.
+		if (input.tellOnlyNew && autoDeclinedQuestions.titles().length === 0 && !closedPages.found() && !held?.kept()) nothingNew = nothingNewIn(lastMessage);
 		// The answer is in the conversation before the turn ends: a line written once the room is idle comes below it.
 		// Best effort: the paid answer is written again below, once the turn ended, so a failed write here loses nothing.
 		try {
@@ -931,33 +1084,37 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		}
 	} catch (error) {
 		if (error instanceof TurnEndForced) cutTurn();
+		// Refused before the call, as with no key saved, it says why too.
+		const words = error instanceof Error ? error.message : String(error);
+		const told = error instanceof ScheduledModelNotOnAccountError || error instanceof AiDidNotAnswerError ? error : !endedBy && isAiFailure(words) ? new AiDidNotAnswerError(aiFailureOf(words, {}, modelLock)) : undefined;
 		if (userItemPersisted) {
 			try {
 				const current = getPersistentAgentThread(prepared.roomId, prepared.threadId) ?? thread;
-				// A run the stop or the signal ended keeps what it had said, above that line.
-				const keptPartial = endedBy !== undefined && assistantText.trim() !== "";
+				// A run the stop, the signal, the monthly limit or a failure ended keeps what it had said, above that line.
+				const keptPartial = (endedBy !== undefined || brokeOff || stoppedAtLimit()) && assistantText.trim() !== "";
 				const withAnswer = (items: unknown[]): unknown[] => keptPartial ? upsertItem(items, { kind: "assistant", id: assistantItemId, text: assistantText.trim(), streaming: false, ts: Date.now() }) : items;
 				thread = writePersistentAgentThread(prepared.roomId, prepared.threadId, {
 					state: current.state === "active" ? "active" : "standby",
 					origin: current.origin,
 					model: current.model,
-					items: appendFailureItem(noteItemsOrJustTheItems(withAnswer(withSteps(current.items ?? []))), executionId, endedBy ? endedBy.message : error instanceof ScheduledModelNotOnAccountError ? error.message : "Scheduled background task failed before an assistant response was saved."),
+					items: appendFailureItem(noteItemsOrJustTheItems(withAnswer(withSteps(current.items ?? []))), executionId, endedBy ? endedBy.message : told?.message ?? "This task stopped before it had an answer. You can run it again on Scheduled.", told instanceof AiDidNotAnswerError && !isSharedServer() ? told.ai : undefined),
 				}).thread;
 			} catch {
 				// Preserve the original execution error. Worker finalization records status.
 			}
 		}
-		if (endedBy) reportCut();
-		throw endedBy ?? error;
+		throw endedBy ?? told ?? error;
 	} finally {
-		process.off("exit", reportCut);
 		questions.close();
+		openRoomBrowser(input.roomId)?.rests();
 		releaseStopWork?.();
 		input.signal?.removeEventListener("abort", endBySignal);
 		// Before the turn ends: a room opened the moment it does must not hand this prompt back.
 		try { keepAppTurnFailure(session as any); } catch {}
 		if (activeTurnId) {
 			try { finishPersistentAgentTurn(prepared.roomId, prepared.threadId, { turnId: activeTurnId, terminalReason }); } catch {}
+			// Another folder was chosen during the run.
+			try { if (worksThereNow(prepared.roomId)) tellRoomRenamed(prepared.roomId); } catch {}
 			// A failed run's line is written above; a completed one's answer is written below, and the hook follows it there.
 			if (terminalReason !== "completed") serverHooks().answerLanded?.(prepared.roomId);
 		}
@@ -986,7 +1143,6 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		threadId: prepared.threadId,
 		targetKind: prepared.targetKind,
 		model: cloneModelLock(prepared.modelLock),
-		...(usage ? { usage } : {}),
 		items: { userItemId, assistantItemId },
 	};
 	if (nothingNew !== undefined) {
@@ -1025,6 +1181,9 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		...ended,
 		assistantText: assistantText.trim(),
 		...(autoDeclinedQuestions.titles().length > 0 ? { declinedQuestions: autoDeclinedQuestions.titles() } : {}),
+		...(held?.kept() ? { keptSteps: true as const } : {}),
+		...(away.size > 0 ? { away: [...new Set(away.values())] } : {}),
+		...(closedPages.found() ? { closedPages: closedPages.found() } : {}),
 		thread,
 	};
 }

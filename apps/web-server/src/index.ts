@@ -11,55 +11,117 @@
  */
 
 import "dotenv/config";
+import "./windows-renames.js";
+import "./company-network-start.js";
 import "./server-load-order.js";
 import { REPO_ROOT } from "./server-install-root.js";
 import { app, PORT } from "./server-app.js";
+import { noteRunningHere } from "./running-here.js";
+import "./stray-failures.js";
+import "./full-disk-answers.js";
 import { remoteMode } from "./request-checks.js";
 import "./remote-routes.js";
+import "./memory-by-hand.js";
 import "./room-routes.js";
+import "./saved-prompts-routes.js";
 import "./room-schedule-routes.js";
+import "./computer-fonts-routes.js";
+import "./keep-awake-routes.js";
 import "./room-runtime-routes.js";
 import "./room-thread-routes.js";
+import "./room-beside-routes.js";
+import "./side-chat-routes.js";
 import "./room-settings-routes.js";
+import "./memory-import-routes.js";
+import "./memory-learn-status.js";
+import "./notes-by-routes.js";
+import "./search-asks-routes.js";
+import "./pictures/picture-yes-routes.js";
+import "./sensitive-notes-routes.js";
+import "./room-browser/browser-routes.js";
+import "./room-jobs/job-routes.js";
+import { startPhoneNotices } from "./phone/phone-notices.js";
+import "./phone/phone-routes.js";
+import { startRoomJobs } from "./room-jobs/jobs.js";
+import { startPageWatches } from "./room-browser/page-watches.js";
+import { closeRoomBrowsers } from "./room-browser/room-browser.js";
 import "./room-fold-routes.js";
 import "./room-remember-routes.js";
+import { cancelProviderLogin } from "./provider-auth.js";
 import "./provider-auth-routes.js";
 import "./model-routes.js";
 import { saveGatewayEverywhere } from "./gateways.js";
+import "./room-colours-setting.js";
+import "./language-setting.js";
+import "./new-rooms-routes.js";
 import "./settings-routes.js";
+import "./voice-routes.js";
+import "./account-name.js";
 import "./state-home-routes.js";
 import "./gateway-routes.js";
 import "./skill-routes.js";
+import "./skill-edit-routes.js";
 import "./mcp-routes.js";
+import "./connector-file-routes.js";
+import "./plugins/plugin-routes.js";
+import "./everyday-apps/everyday-routes.js";
+import "./everyday-apps/mail-wait-routes.js";
+import { startMailWaits } from "./everyday-apps/mail-waits.js";
+import "./folder-waits/folder-wait-routes.js";
+import { startFolderWaits } from "./folder-waits/folder-waits.js";
+import { startClearingPastDays } from "./past-days.js";
 import "./memory-routes.js";
+import "./spending-limit-routes.js";
+import "./plan-use-routes.js";
+import "./copy-routes.js";
+import "./scheduled-report-offers-routes.js";
+import "./call-title.js";
+import "./call-ended.js";
+import "./call-notes/routes.js";
+import "./room-look-routes.js";
 import "./room-socket.js";
 import "./artifact-routes.js";
 import "./room-files-routes.js";
+import "./room-computer-routes.js";
 import "./static-files.js";
-import { AuthStorage } from "@exxeta/exxperts-runtime";
+import "./compressed-answers.js";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { AuthStorage, getAgentDir } from "@exxeta/exxperts-runtime";
 import { migrateBuiltInAiProfiles } from "./built-in-ai-profile-migration.js";
+import { allRoomsFollowAtStart } from "./all-rooms-notes.js";
 import { PERSISTENT_AGENTS_ROOT, sweepPersistentAgentPurgeTombstones, listPersistentAgents, countPersistentAgentTurnsInFlight } from "./persistent-agents.js";
-import { readPersistentRoomDefaultCapabilityPolicy } from "./persistent-room-workspace-policy.js";
+import { persistentRoomCommandsOnInOlderApp } from "./persistent-room-workspace-policy.js";
+import { worksThereAfterStop } from "./room-works-there.js";
+import { dropDeletedFolders, endNewNames, putLeftFoldersAway } from "./room-own-folder.js";
+import { endTemporaryRoomsLeft } from "./temporary-chats.js";
 import { loadPersistentRoomProtection } from "./persistent-room-protection.js";
-import { actedWindowsBoxState, noteWindowsBoxState, roomBoxSettled, windowsBoxChecks } from "./room-box/box-available.js";
+import { actedWindowsBoxState, noteWindowsBoxState, roomBoxSettled, windowsBoxChecks, windowsCheckBegins } from "./room-box/box-available.js";
 import { windowsStartAnswer } from "./room-box/windows/start-check.js";
 import { listPersistentAgentIds } from "./persistent-agent-status.js";
+import { putBackLostState } from "./room-lost-state.js";
 import { runStartupResumes } from "./memory-resume.js";
 import { runMemoryUpdatePass } from "./memory-update-pass.js";
 import { startQuietLearning } from "./memory-learn.js";
+import { putNotesRightEverywhere } from "./notes-put-right.js";
 import { claimPersistentRoomBashAutoApproveDefaults } from "./persistent-room-bash-settings.js";
 import { migrateRoomModels } from "./room-models-migration.js";
 import { healShelfMaintenanceAtBoot } from "./persistent-room-shelf.js";
 import { migrateTaskArtifactsToShelves } from "./persistent-room-shelf-migration.js";
 import { sweepOrphanedTaskLedgerRecords } from "./persistent-room-task-ledger.js";
-import { runningSpecialistCountInAllRooms, abortSpecialistTasksInAllRooms } from "./persistent-room-specialist-registry.js";
-import { readOpenAiCompatibleGateways, findOpenAiCompatibleGateway } from "./openai-compatible-gateways.js";
+import { writeOpenAiCompatibleGateway, readOpenAiCompatibleGateways, findOpenAiCompatibleGateway } from "./openai-compatible-gateways.js";
 import { readGatewayProviderBaseUrl } from "./openai-compatible-gateway-catalog.js";
 import { normalizeGatewayBaseUrl, discoverGatewayModels } from "./openai-compatible-gateway-detect.js";
 import { type GatewayDeclarationsRefreshLoopHandle, resolveGatewayDeclarationsRefreshOptionsFromEnv, startGatewayDeclarationsRefreshLoop } from "./openai-compatible-gateway-refresh.js";
+import { startServiceModelLooks } from "./service-models.js";
 import { startSkillAutoUpdates } from "./skill-updates.js";
 import { readWebSearchSettings } from "./web-search-settings.js";
 import { startPersistentRoomSchedulePreflightLoop, resolvePersistentRoomSchedulePreflightLoopOptionsFromEnv } from "./persistent-room-schedule-preflight-loop.js";
+import { lookForDueTasksNow } from "./schedule-soon.js";
+import { startNoticingSleep } from "./asleep.js";
+import { startKeepAwake } from "./keep-awake.js";
+import { roomsAtWork } from "./rooms-at-work.js";
+import { startTellingDesktop } from "./tell-desktop.js";
 import { startScheduledPromptBackgroundExecutionLoop, resolveScheduledPromptBackgroundExecutionLoopOptionsFromEnv } from "./scheduled-prompt-background-execution-loop.js";
 import { artifactRoot } from "../../../pi-package/extensions/artifacts/index.js";
 import { ensureRoomScopedMcpGrantsMigration } from "../../../pi-package/extensions/mcp/room-scope.js";
@@ -71,6 +133,8 @@ import { updateSearxngOnBoot } from "./searxng-setup.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
 import { installServerStop } from "./server-stop.js";
 import { adoptStoredValues } from "./stored-values.js";
+import { lockSavedSignIns } from "./saved-sign-ins/start.js";
+import { locksSavedSignIns, savedSignInsOpened } from "./saved-sign-ins/start-early.js";
 
 // A gateway key the server's start provides reaches every key reader from memory, before any boot step reads one.
 const startGateway = serverHooks().startGateway?.();
@@ -78,6 +142,7 @@ if (startGateway) AuthStorage.setProcessKey(startGateway.providerId, startGatewa
 // Stored keys and connector values open and seal with the start's key, before any boot step reads one.
 const storedValues = serverHooks().storedValues?.();
 if (storedValues) adoptStoredValues(storedValues, AuthStorage.setStoredTextCodec);
+await savedSignInsOpened;
 
 ensureProductAppUserDirs();
 
@@ -137,6 +202,27 @@ try {
 } catch (e) {
 	app.log.warn({ err: (e as Error).message }, "purge tombstone boot sweep failed");
 }
+// A room's own folder that such a stop left between two names, before another room can take the one it had.
+try {
+	endNewNames();
+	worksThereAfterStop();
+} catch (e) {
+	app.log.warn({ err: (e as Error).message }, "rooms' folders: a new name that was cut short waits");
+}
+// The files of a deleted room's own folder that such a stop left, or that another program had open.
+void putLeftFoldersAway().then(dropDeletedFolders).catch((e) => app.log.warn({ err: (e as Error).message }, "deleted rooms' folders boot sweep failed"));
+
+// Temporary chats end with the app (lastly, below): what one that was cut short left goes here, before anything reads it, and one forgotten a day after its last message.
+if (!isSharedServer()) {
+	try {
+		// Started again by the desktop app after a crash, nobody has closed anything: what the person had open stays.
+		const ended = await endTemporaryRoomsLeft(process.env.EXXPERTS_SAME_SITTING === "1" ? "unused" : "all");
+		if (ended > 0) app.log.info(`temporary chats: deleted ${ended} left by the last run`);
+	} catch (e) {
+		app.log.warn({ err: (e as Error).message }, "temporary chats boot sweep failed");
+	}
+	setInterval(() => void endTemporaryRoomsLeft("unused").catch(() => undefined), 60 * 60_000).unref();
+}
 
 // Each room's protection is read once, here: from now on only the app's own
 // control changes it. A room whose file can't be read is protected. A shared
@@ -151,12 +237,22 @@ try {
 // rooms wait for the answer (roomBoxSettled), up to its 20 s. Never on a Mac or
 // a shared server.
 if (windowsBoxChecks()) {
+	windowsCheckBegins();
 	void windowsStartAnswer().then((answer) => {
 		noteWindowsBoxState(answer.state);
 		// Acting as Windows, the state is the acted one and the reason says there is no box.
 		const state = actedWindowsBoxState() ?? answer.state;
 		app.log[state === "on" ? "info" : "warn"]({ state, ...(answer.state === "on" ? {} : { reason: answer.reason }) }, "the Windows box's check at start");
 	});
+}
+
+// A room whose state file was damaged gets its open chat back, before anything reads the room or writes that file anew.
+for (const id of listPersistentAgentIds()) {
+	try {
+		if (putBackLostState(id)) app.log.warn({ room: id }, "the room's state was damaged or gone; its open chat is open again");
+	} catch (e) {
+		app.log.warn({ room: id, err: (e as Error).message }, "the room's state can't be read and could not be put back");
+	}
 }
 
 // Boot settle: a save a crash left half done is finished, or dropped when it
@@ -167,6 +263,8 @@ try {
 } catch (e) {
 	app.log.warn({ err: (e as Error).message }, "boot settle of pending saves failed");
 }
+// After it: a note taken back just before a stop leaves the text all rooms read too.
+allRoomsFollowAtStart();
 
 // Boot heal FIRST: replay any rename journal a crash left mid-rewrite and
 // finish any staged delete whose undo window outlived its process. It must run
@@ -244,31 +342,79 @@ let schedulerExecutionLoopHandle: ReturnType<typeof startScheduledPromptBackgrou
 
 let gatewayDeclarationsRefreshHandle: GatewayDeclarationsRefreshLoopHandle | null = null;
 
+let serviceModelLooksHandle: ReturnType<typeof startServiceModelLooks> | null = null;
+
+let pageWatchesHandle: ReturnType<typeof startPageWatches> | null = null;
+
+let mailWaitsHandle: ReturnType<typeof startMailWaits> | null = null;
+
+let folderWaitsHandle: ReturnType<typeof startFolderWaits> | null = null;
+
+let roomJobsHandle: ReturnType<typeof startRoomJobs> | null = null;
+
+let pastDaysHandle: ReturnType<typeof startClearingPastDays> | null = null;
+
+let noticingSleepHandle: ReturnType<typeof startNoticingSleep> | null = null;
+
+let keepAwakeHandle: ReturnType<typeof startKeepAwake> | null = null;
+
+let tellingDesktopHandle: ReturnType<typeof startTellingDesktop> | null = null;
+
+let phoneNoticesHandle: ReturnType<typeof startPhoneNotices> | null = null;
+
 let skillAutoUpdatesHandle: ReturnType<typeof startSkillAutoUpdates> | null = null;
 
 // The loops that start work, stopped at the server's close and at the start of a server stop.
 const stopBackgroundLoops = (): void => {
+	// Claude's sign-in is a program of its own: waiting for its page, it would outlive the app.
+	cancelProviderLogin();
 	schedulerExecutionLoopHandle?.stop();
 	schedulerExecutionLoopHandle = null;
 	schedulerPreflightLoopHandle?.stop();
 	schedulerPreflightLoopHandle = null;
 	gatewayDeclarationsRefreshHandle?.stop();
 	gatewayDeclarationsRefreshHandle = null;
+	serviceModelLooksHandle?.stop();
+	serviceModelLooksHandle = null;
+	pageWatchesHandle?.stop();
+	pageWatchesHandle = null;
+	mailWaitsHandle?.stop();
+	mailWaitsHandle = null;
+	folderWaitsHandle?.stop();
+	folderWaitsHandle = null;
+	roomJobsHandle?.stop();
+	roomJobsHandle = null;
+	pastDaysHandle?.stop();
+	pastDaysHandle = null;
+	noticingSleepHandle?.stop();
+	noticingSleepHandle = null;
+	keepAwakeHandle?.stop();
+	keepAwakeHandle = null;
+	tellingDesktopHandle?.stop();
+	tellingDesktopHandle = null;
+	phoneNoticesHandle?.stop();
+	phoneNoticesHandle = null;
 	skillAutoUpdatesHandle?.stop();
 	skillAutoUpdatesHandle = null;
 };
 
-app.addHook("onClose", async () => stopBackgroundLoops());
+app.addHook("onClose", async () => {
+	stopBackgroundLoops();
+	// With their sign-ins kept, and no Chromium left running behind the app.
+	await closeRoomBrowsers();
+});
 
 // Rooms that had bash before the approval card ran commands without asking;
-// the one-time grant preserves that. A failed sweep only means rooms ask.
+// the one-time grant preserves that. Only a room an older app saved can be one:
+// one this version wrote, as in a data folder brought from elsewhere, asks
+// until its person chooses Auto. A failed sweep only means rooms ask.
 // It is given in each room's protection, so on Windows it waits for the check;
 // its rooms are picked now, before a request can turn a room's commands on.
 const bashApprovalSweepFailed = (error: unknown) => app.log.warn({ err: error }, "bash auto-approve upgrade sweep failed; affected rooms will ask per command");
 let bashApprovalGrant: ReturnType<typeof claimPersistentRoomBashAutoApproveDefaults> = null;
 try {
 	bashApprovalGrant = claimPersistentRoomBashAutoApproveDefaults(
-		listPersistentAgents("every room").map((agent) => ({ id: agent.id, bashEnabled: readPersistentRoomDefaultCapabilityPolicy(agent.id)?.bashEnabled === true })),
+		listPersistentAgents("every room").map((agent) => ({ id: agent.id, bashEnabled: persistentRoomCommandsOnInOlderApp(agent.id) })),
 	);
 } catch (error) {
 	bashApprovalSweepFailed(error);
@@ -285,6 +431,13 @@ void roomBoxSettled().then(() => {
 	}
 });
 
+// Tokens of the Claude sign-in this app made before are no longer used, so they don't stay on the disk either. Looked for only where there is a file: opening the store would make one.
+try {
+	if (existsSync(path.join(getAgentDir(), "auth.json")) && AuthStorage.create().forgetRetiredSignIn()) app.log.info("an earlier Claude sign-in was removed; a Claude plan now connects through Claude Code");
+} catch (error) {
+	app.log.warn({ kind: (error as NodeJS.ErrnoException).code ?? "not-readable" }, "an earlier Claude sign-in could not be removed from auth.json; it is not used");
+}
+
 const schedulerPreflightLoopOptions = resolvePersistentRoomSchedulePreflightLoopOptionsFromEnv(process.env, app.log);
 
 const schedulerExecutionLoopOptions = resolveScheduledPromptBackgroundExecutionLoopOptionsFromEnv(process.env, app.log);
@@ -294,6 +447,7 @@ const gatewayDeclarationsRefreshOptions = resolveGatewayDeclarationsRefreshOptio
 app.listen({ port: PORT, host: "127.0.0.1" })
 	.then(async () => {
 		console.log(`exxperts web server on http://localhost:${PORT} (ws: /ws, ui: /, local-only)`);
+		noteRunningHere();
 		// After the loopback listener is up, honor a persisted remote-enable.
 		// applyBootState never throws and never touches the primary listener:
 		// a bad state file or a missing tailnet address degrades to remote-off
@@ -307,6 +461,7 @@ app.listen({ port: PORT, host: "127.0.0.1" })
 		void runMemoryUpdatePass()
 			.catch((error) => app.log.warn({ err: error }, "the rooms' update did not finish"))
 			.then(() => runStartupResumes())
+			.then(() => putNotesRightEverywhere())
 			.catch((error) => app.log.warn({ err: error }, "cut memory runs did not continue"));
 		// A room left quiet for a few hours learns what is left (memory-learn.ts); off where Memory is off.
 		startQuietLearning();
@@ -315,18 +470,31 @@ app.listen({ port: PORT, host: "127.0.0.1" })
 			const saved = readWebSearchSettings().saved;
 			await updateSearxngOnBoot(REPO_ROOT, saved.provider === "searxng" ? saved.baseUrl ?? null : null);
 		})().catch((error) => app.log.warn({ err: error }, "local search engine update skipped"));
+		// First, so that what looks for due work knows how long nothing could run.
+		noticingSleepHandle = startNoticingSleep();
+		keepAwakeHandle = startKeepAwake(roomsAtWork);
+		tellingDesktopHandle = startTellingDesktop();
 		if (schedulerPreflightLoopOptions.enabled !== false) {
 			schedulerPreflightLoopHandle = startPersistentRoomSchedulePreflightLoop({
 				...schedulerPreflightLoopOptions,
 				logger: app.log,
 			});
 		}
+		if (!isSharedServer()) pageWatchesHandle = startPageWatches();
+		if (!isSharedServer()) mailWaitsHandle = startMailWaits();
+		if (!isSharedServer()) folderWaitsHandle = startFolderWaits();
+		// Long jobs a close or a cut left unfinished go on (room-jobs/jobs.ts).
+		roomJobsHandle = startRoomJobs();
+		pastDaysHandle = startClearingPastDays();
+		phoneNoticesHandle = startPhoneNotices();
 		if (schedulerExecutionLoopOptions.enabled !== false) {
 			schedulerExecutionLoopHandle = startScheduledPromptBackgroundExecutionLoop({
 				...schedulerExecutionLoopOptions,
 				logger: app.log,
 			});
 		}
+		// A task whose time passed while exxperts was closed begins as the app opens, not a minute into it.
+		setTimeout(lookForDueTasksNow, 3_000).unref();
 		// Saved gateways re-read what they declare (prices, flags, windows) a
 		// few seconds from now and once a day after that, through the panel's
 		// own resolve, probe and save seams, so the snapshots stop going stale
@@ -341,8 +509,12 @@ app.listen({ port: PORT, host: "127.0.0.1" })
 			// The panel's save minus the key: catalog entry first, store second,
 			// same order and same failure story as a person pressing Save.
 			save: (gateway) => saveGatewayEverywhere(gateway, "", false),
+			// A shared server's admin decides which models may cost money: none joins by itself there.
+			rememberOffered: isSharedServer() ? undefined : (gateway) => void writeOpenAiCompatibleGateway(gateway),
 			logger: app.log,
 		}, gatewayDeclarationsRefreshOptions);
+		// Which AIs a saved key can use now, asked of its service (service-models.ts).
+		if (gatewayDeclarationsRefreshOptions.enabled !== false) serviceModelLooksHandle = startServiceModelLooks();
 		// Skills' repositories are asked for new versions a few minutes from now and
 		// once a day, and only a skill whose Update automatically is on takes one by
 		// itself (never on a shared server).
@@ -355,11 +527,12 @@ app.listen({ port: PORT, host: "127.0.0.1" })
 			sharedServer: isSharedServer(),
 			waitSeconds: serverHooks().stopWaitSeconds,
 			turnsRunning: countPersistentAgentTurnsInFlight,
-			specialistTasksRunning: runningSpecialistCountInAllRooms,
-			abortSpecialistTasks: abortSpecialistTasksInAllRooms,
 			schedulerTickRunning: () => schedulerLoopsForStop.some((loop) => loop.isRunning()),
 			stopLoops: stopBackgroundLoops,
+			lastly: isSharedServer() ? undefined : () => endTemporaryRoomsLeft("all"),
 		});
+		// What still lies readable on the disk from before is locked now, beside the first page.
+		if (locksSavedSignIns) void lockSavedSignIns((message) => app.log.warn(message));
 	})
 	.catch((err: NodeJS.ErrnoException) => {
 		if (err?.code === "EADDRINUSE") {

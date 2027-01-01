@@ -549,9 +549,11 @@ describe("a stop", () => {
 	it("during the shortening after a refusal ends it, and the model is not asked again", async () => {
 		const { session, events } = await open(tooLongBefore().slice(0, 2));
 		replies = [TOO_LONG, untilAborted];
-		await session.prompt("Second question.");
+		// The prompt lasts until the shortening has ended, so the stop comes while it runs.
+		const prompted = session.prompt("Second question.");
 		await until(() => requests.length === 2);
 		await session.abort();
+		await prompted;
 		await quiet(session);
 		expect(requests).toHaveLength(2);
 		expect(events.some((event) => event.type === "compaction_end" && event.willRetry)).toBe(false);

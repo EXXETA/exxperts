@@ -2,10 +2,10 @@
 // link on every start and opens the browser once; `--help` prints the options
 // the command takes, word for word; every word of the removed terminal app,
 // and any word it does not know, prints the one removal line and exits 1; the
-// pieces (--version, web, --port, --no-open, setup chromium, doctor) work;
+// pieces (--version, web, --port, --no-open, setup chromium) work;
 // --container opens nothing, and off Linux refuses with one line. A
 // start that fails says why: the launcher's own reason, then the failing start
-// checks of scripts/doctor.mjs, never a stack. Throwaway HOMEs; the browser is
+// checks of scripts/check-install.mjs, never a stack. Throwaway HOMEs; the browser is
 // a fake `open`/`xdg-open` on PATH that writes down the address it was given.
 // No failure message shows a sign-in token.
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -27,8 +27,9 @@ Opens exxperts in your browser. Everything else is in the app.
   --no-open                Don't open the browser.
   --container              Inside a Linux container: also listen on the container's own address.
   --version                Print the version.
-  exxperts doctor          Check this install and say how to fix what's wrong.
-  exxperts setup chromium  Download the headless browser for pages that need one (about 150 MB, once).
+  exxperts setup chromium  Download a browser for your rooms, for a computer without Chrome or Edge (about 200 MB).
+  exxperts service install Keep it running on a Linux computer that stays on (exxperts service for more).
+  exxperts pair            Pair your phone or another computer from the terminal.
 `;
 const REMOVED = "The terminal app and its commands were removed in exxperts 0.15. Run `exxperts` to open the app; everything else is in the app.\n";
 const VERSION = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).version as string;
@@ -78,15 +79,9 @@ try {
 	assert(chromiumStray.status === 1 && chromiumStray.stderr.includes("unexpected argument") && !chromiumStray.stdout.includes("Downloading"), `exxperts setup chromium bogus: got ${JSON.stringify(chromiumStray)}`);
 	const noPortValue = run(exxperts, ["--port"]);
 	assert(noPortValue.status === 2 && noPortValue.stderr === "--port requires a value\n", `exxperts --port: got ${JSON.stringify(noPortValue)}`);
-	// `exxperts doctor` runs the full health check with its arguments and exits
-	// with its code: 0 on this built clone (a writable npm prefix keeps the
-	// prefix check steady, as in doctor-smoke), 2 for a bad --profile.
-	const npmPrefix = path.join(tempRoot, "npm-prefix");
-	fs.mkdirSync(npmPrefix);
-	const doctor = run(exxperts, ["doctor"], homeEnv(home, { npm_config_prefix: npmPrefix }));
-	assert(doctor.status === 0 && doctor.stdout.startsWith("exxperts health check") && doctor.stdout.includes("install type: clone") && doctor.stdout.includes("All required checks passed"), `exxperts doctor: expected the health check and exit 0, got ${doctor.status} ${JSON.stringify(doctor)}`);
-	const doctorBadProfile = run(exxperts, ["doctor", "--profile", "bogus"]);
-	assert(doctorBadProfile.status === 2 && doctorBadProfile.stderr.startsWith("Usage: node scripts/doctor.mjs") && doctorBadProfile.stdout === "", `exxperts doctor --profile bogus: expected the health check's usage and exit 2, got ${JSON.stringify(doctorBadProfile)}`);
+	// The word older guides name: one line that says what to do instead, no checks.
+	const doctor = run(exxperts, ["doctor"]);
+	assert(doctor.status === 1 && doctor.stdout === "" && doctor.stderr === "exxperts doctor is gone. Run `exxperts`: if it can't start, it says what is wrong and how to fix it.\n", `exxperts doctor: expected the one line and exit 1, got ${JSON.stringify(doctor)}`);
 
 	// --- Bare `exxperts` starts the app, prints the sign-in link and opens the
 	// browser at it once; after a profile switch the new leg prints its own link
@@ -130,7 +125,10 @@ try {
 		assert(health.ok, `the app must answer on its port, got ${health.status}`);
 		const [firstLink] = linksIn(bare.output(), port);
 		assert(bare.output().includes(startLines(port, firstLink!)), `the start lines must be printed word for word, got:\n${withoutSignInTokens(bare.output())}`);
-		assert(openedLinks().length === 1 && openedLinks()[0] === firstLink, `the browser must open once, at the printed sign-in link, got ${withoutSignInTokens(JSON.stringify(openedLinks()))}`);
+		// What a program is started with stands where every account of the computer can read it: a link that goes once, not the token.
+		assert(openedLinks().length === 1 && new RegExp(`^http://localhost:${port}/auth/session\\?open=[\\w.]+$`).test(openedLinks()[0]!), `the browser must open once, at a link without the token, got ${withoutSignInTokens(JSON.stringify(openedLinks()))}`);
+		const goes = async () => (await fetch(openedLinks()[0]!, { redirect: "manual" })).status;
+		assert(await goes() === 302 && await goes() === 403, "the opened link must sign one browser in");
 
 		// A profile switch restarts the server on a new leg with the new
 		// profile's token; the switch reply names the link that leg honors.
@@ -212,7 +210,7 @@ try {
 		fs.mkdirSync(path.join(clone, ".git"), { recursive: true });
 		fs.mkdirSync(path.join(clone, "scripts"));
 		fs.cpSync(path.join(repoRoot, "bin"), path.join(clone, "bin"), { recursive: true });
-		fs.copyFileSync(path.join(repoRoot, "scripts", "doctor.mjs"), path.join(clone, "scripts", "doctor.mjs"));
+		fs.copyFileSync(path.join(repoRoot, "scripts", "check-install.mjs"), path.join(clone, "scripts", "check-install.mjs"));
 		fs.copyFileSync(path.join(repoRoot, "package.json"), path.join(clone, "package.json"));
 		const cloneHome = path.join(tempRoot, "clone-home");
 		fs.mkdirSync(cloneHome);

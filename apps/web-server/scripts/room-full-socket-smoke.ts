@@ -9,7 +9,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
 import { smokeServerArgs } from "./smoke-server-start.js";
 
@@ -81,7 +81,6 @@ async function openRoom(roomId: string, threadId: string, timeoutMs = 8000, item
 
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
-const sharedServerEntry = pathToFileURL(path.join(scriptDir, "kill-at-write-shared-server.ts")).href;
 
 /** The real server on a new port; shared, with the entry that registers the hooks, none filled, before the server's own. */
 async function startServer(shared: boolean): Promise<ChildProcessWithoutNullStreams> {
@@ -96,9 +95,7 @@ async function startServer(shared: boolean): Promise<ChildProcessWithoutNullStre
 		EXXPERTS_CODING_AGENT_DIR: tempAgentRuntimeRoot,
 		EXXETA_PERSISTENT_AGENTS_ROOT: tempAgentsRoot,
 	} as NodeJS.ProcessEnv;
-	delete env.EXXPERTS_SERVER_BUNDLE;
-	const args = smokeServerArgs(repoRoot, env);
-	if (shared) args.splice(args.length - 1, 0, "--import", sharedServerEntry);
+	const args = smokeServerArgs(repoRoot, env, { shared });
 	const started = spawn(process.execPath, args, { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env }) as ChildProcessWithoutNullStreams;
 	started.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	started.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));

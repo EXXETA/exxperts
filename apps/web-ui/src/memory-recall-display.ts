@@ -9,10 +9,12 @@
  */
 
 /** The step's label: true for every source the search reads (notes, archive, remembered conversations). */
-export const MEMORY_RECALL_STEP = { running: "Searching memory", done: "Searched memory", failed: "Couldn't search memory" };
+export const MEMORY_RECALL_STEP = { running: "Looking in memory", done: "Looked in memory", failed: "Couldn't look in memory" };
 
 const ENVELOPE_HEAD = /^\[MEMORY RECALL:[^\]\n]*\]\n(?:Rows from this room's own memory follow[^\n]*\n)?/m;
-const ENVELOPE_TAIL = /\n?\[\/MEMORY RECALL\]\s*$/;
+const ENVELOPE_TAIL = /\n?\[\/MEMORY RECALL\]\s*(?:They did have you forget something, [^\n]*)?$/;
+/** Under a search that found nothing: how the model goes on, for the model alone. */
+const FOUND_NOTHING_TAIL = / What isn't here may still have been said[\s\S]*$/;
 const ISO_DAY = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
 // A row's source line: an optional label and day before the origin, which says
 // where the row comes from (persistent-room-memory-recall-tool.ts, renderRow).
@@ -32,7 +34,7 @@ function readableSourceLine(line: string): string {
 }
 
 export function memoryRecallDisplayText(text: string): string {
-	if (!ENVELOPE_HEAD.test(text) || !ENVELOPE_TAIL.test(text)) return text;
+	if (!ENVELOPE_HEAD.test(text) || !ENVELOPE_TAIL.test(text)) return text.replace(FOUND_NOTHING_TAIL, "");
 	const body = text.replace(ENVELOPE_HEAD, "").replace(ENVELOPE_TAIL, "");
 	return body.split("\n\n").map((block) => {
 		const newline = block.indexOf("\n");

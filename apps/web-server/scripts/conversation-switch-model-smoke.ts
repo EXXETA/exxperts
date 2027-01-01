@@ -52,6 +52,9 @@ import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, s
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
+
 const waitUntil = waitEvery(100);
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -187,7 +190,7 @@ try {
 				models: [
 					{ id: "gpt-fake", name: "GPT Fake", input: ["text", "image"], contextWindow: 128000, maxTokens: 16000 },
 					{ id: "gemma-3-12b", name: "gemma-3-12b", input: ["text", "image"], contextWindow: 20000, maxTokens: 4000 },
-					{ id: "brittle-fake", name: "Brittle Fake", input: ["text", "image"], contextWindow: 4000, maxTokens: 1000 },
+					{ id: "brittle-fake", name: "Brittle Fake", input: ["text", "image"], contextWindow: 2600, maxTokens: 700 },
 				],
 			},
 		},
@@ -494,7 +497,7 @@ try {
 	const settingsPath = path.join(agentDir, "settings.json");
 	const brittleProbe = await api(`/api/persistent-agents/${agentId}/threads/${emptyId}/switch-model`, { method: "POST", body: JSON.stringify(BRITTLE) });
 	assert(brittleProbe.status === 409 && brittleProbe.body?.code === "switch_too_long", `the small model is first refused by the fit, got ${brittleProbe.status} ${JSON.stringify(brittleProbe.body)}`);
-	assert(brittleProbe.body.fit.estimated.systemPrompt > 2_400, `the room's boot prompt is larger than the small model's boot budget, got ${brittleProbe.body.fit.estimated.systemPrompt}`);
+	assert(brittleProbe.body.fit.estimated.systemPrompt > 1_500, `the room's boot prompt is larger than the small model's boot budget, got ${brittleProbe.body.fit.estimated.systemPrompt}`);
 	fs.writeFileSync(settingsPath, JSON.stringify({ compaction: { reserveTokens: brittleProbe.body.fit.window - brittleProbe.body.fit.needed - 1_000 } }, null, 2), { mode: 0o600 });
 	try {
 		const beforeFailedRebind = modelsFileText();

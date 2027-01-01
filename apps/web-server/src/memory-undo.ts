@@ -25,7 +25,7 @@
 import fs from "node:fs";
 
 import { hasActiveAbsorbRun } from "./absorb-run.js";
-import { eraseHeldChangesLocked } from "./memory-apply.js";
+import { eraseHeldChangesLocked, readHeldChanges } from "./memory-apply.js";
 import { keepAnswersSoFarOutOfLearningLocked } from "./memory-learn.js";
 import { openConversation, updateRoomChangeLine } from "./room-change-line.js";
 import { readRoomChange } from "./thread-items-by-id.js";
@@ -33,7 +33,7 @@ import { changedAgainSentence, forgottenNoteSentence, type MemoryUndoLaterChange
 import { laterRowOf, laterRowTouching, noteNow, notesWithIdsFrom, pagesOf, readChangeSaves, recentContextWithPages, savesOfMoveNewestFirst, sameNote, undoneRowKey, undoneRowsOf, withNotePutBack, writtenOrder, type ChangeSave, type NoteChangeRow, type NoteSide, type PageSide } from "./memory-changes.js";
 import { parseRecentContextBlocks } from "./absorb-consolidation.js";
 import { entryBaseId, findEntryVersion, parseMemoryDocument, renderMemoryContext, type MemoryDocument } from "./memory-entries.js";
-import { assertMemoryWriteAllowed, loadMemoryDocument, memoryFileKeepingCounter, readForgottenNotes, restoreMemoryFile, writeMemoryDocument, type MemoryArchiveAppend, type MemoryEditEventRecord, type MemoryUndoFields, type UndoneSaveKind } from "./memory-entries-store.js";
+import { assertMemoryWriteAllowed, loadMemoryDocument, memoryFileKeepingCounter, readArchiveToRewrite, readForgottenNotes, restoreMemoryFile, sha256, writeMemoryDocument, type MemoryArchiveAppend, type MemoryEditEventRecord, type MemoryUndoFields, type UndoneSaveKind } from "./memory-entries-store.js";
 import { createPersistentAgentInstance, l1bStateMetrics, type PersistentAgentInstance } from "./persistent-agents.js";
 import { overMemoryBudget, readPersistentRoomMaintenanceSettings } from "./persistent-room-maintenance-settings.js";
 import { hasActiveReviewRun } from "./review-run.js";
@@ -144,7 +144,8 @@ function leftOf(row: NoteChangeRow, later: ReturnType<typeof laterRowOf>, curren
 
 /**
  * The file a whole save replaced, when that save is still the newest change: no save of any kind after it, and the
- * file on disk is the one it wrote, measured as its record measured it. Null otherwise, or when the copy is gone. A save
+ * file on disk is the one it wrote, measured as its record measured it. Null otherwise, or when the copy is gone or no
+ * longer what the save wrote: the notes then go back one by one. A save from before `copySha256` can't tell. A save
  * of the same millisecond counts as after it unless it was written before, as in laterRowTouching: a delete for good
  * leaves the file as it was, so only this keeps the deleted words from going back with it.
  */
@@ -155,7 +156,9 @@ function fileBeforeIfNewest(instance: PersistentAgentInstance, saves: readonly C
 	const copy = save.record?.paths?.archivedL1bRelPath;
 	if (typeof copy !== "string" || !copy) return null;
 	try {
-		return fs.readFileSync(instance.resolveRootRelativePath(copy, "archived memory path"), "utf-8");
+		const text = fs.readFileSync(instance.resolveRootRelativePath(copy, "archived memory path"), "utf-8");
+		const was = save.record?.copySha256;
+		return typeof was !== "string" || sha256(text) === was ? text : null;
 	} catch {
 		return null;
 	}
@@ -190,6 +193,8 @@ export interface MemoryUndoRequest {
 	requestId?: unknown;
 	/** The caller learns that chat again at once (memory-learn.ts learnAgainAfterEdit): one row taken back leaves it learnable. */
 	relearn?: true;
+	/** The person said later that it was told in confidence: what the chat holds unread is learned as always, and the chat's line doesn't repeat the words. */
+	inConfidence?: true;
 }
 
 function trimmedOrNull(value: unknown): string | null {
@@ -225,6 +230,7 @@ export function undoMemorySave(agentIdRaw: string, saveIdRaw: unknown, now = new
 	}
 	answer ??= undoMemorySaveNow(agentIdRaw, saveIdRaw, now, request);
 	if (answer.undone.kind === "chat-learn" && answer.undone.note === undefined) afterLearnUndone(answer.agentId, answer.undone.saveId);
+	else if (!request.relearn) learnLineFollowsRows(answer.agentId, answer.undone.saveId);
 	return answer;
 }
 
@@ -271,6 +277,30 @@ function afterLearnUndone(agentId: string, saveId: string): void {
 }
 
 /**
+ * Locked. One note taken back, or brought back by Redo: the chat's line of the learn it came from says "undone" once every
+ * note of that learn is, and stops saying so when one is back. It went on saying "1 new note" of a note she had undone.
+ * While a change of that learn waits for her pick, the line stays as it is.
+ */
+function learnLineFollowsRows(agentId: string, saveId: string): void {
+	const saves = readChangeSaves(createPersistentAgentInstance(agentId));
+	let save = saves.find((candidate) => candidate.saveId === saveId);
+	// Redo takes back an Undo, which names the save it took back; and so on down to the learn.
+	for (let step = 0; save && save.kind !== "chat-learn" && step < 20; step += 1) save = saves.find((candidate) => candidate.saveId === save!.record?.undoneSaveId);
+	const lineId = save?.kind === "chat-learn" && typeof save.record?.lineId === "string" ? save.record.lineId : "";
+	if (!save || !lineId) return;
+	const line = openConversation(agentId)?.items.find((item) => (item as { id?: unknown } | null)?.id === lineId);
+	const change = readRoomChange((line as { roomChange?: unknown } | undefined)?.roomChange);
+	if (change?.kind !== "learned" || change.upgrade || change.summaries || change.rewritten) return;
+	const rows = (save.changes ?? []).filter((row) => row.what === "note");
+	const undone = undoneRowsOf(saves.filter((candidate) => candidate.kind === "memory-edit").map((candidate) => candidate.record));
+	const all = rows.length > 0 && rows.every((row) => undone.rows.has(undoneRowKey(save!.saveId, row.id)));
+	if (all === (change.undone === true)) return;
+	if (all && readHeldChanges(agentId).some((held) => held.runId === save!.record?.runId)) return;
+	const { undone: _was, ...rest } = change;
+	updateRoomChangeLine(agentId, lineId, all ? { ...rest, undone: true } : rest);
+}
+
+/**
  * Locked, right before a whole learn goes back, or one row of it that takes a note out: the chat its conversation holds
  * that no learn has read yet stays out of learning (memory-learn.ts), so the notes she took back are never learned again
  * from what was said before.
@@ -292,7 +322,11 @@ function undoMemorySaveNow(agentIdRaw: string, saveIdRaw: unknown, now: Date, re
 	const save = saves.find((candidate) => candidate.saveId === saveId);
 	if (!save) throw productError(MEMORY_UNDO_UNKNOWN_SENTENCE, "memory_undo_unknown", 404);
 	const kind = undoneKindOf(save);
-	if (!note && kind !== "memorize" && kind !== "review" && kind !== "chat-learn") throw productError(MEMORY_UNDO_KIND_SENTENCE, "memory_undo_kind");
+	// Notes brought in from another assistant came in one save, and go back in one.
+	const imported = save.record?.entryOperation === "import";
+	// So did what the app put right in the notes a room wrote.
+	const putRight = save.record?.entryOperation === "put_right" || save.record?.entryOperation === "nothing_said" || save.record?.entryOperation === "words_back";
+	if (!note && !imported && !putRight && kind !== "memorize" && kind !== "review" && kind !== "chat-learn") throw productError(MEMORY_UNDO_KIND_SENTENCE, "memory_undo_kind");
 	// A migration's and a Remember's rows have no Undo in History (memory-api.ts, historyChangesOf), and none here.
 	if (note && (kind === "migrate" || kind === "remember")) throw productError(MEMORY_UNDO_ROW_SENTENCE, "memory_undo_row");
 
@@ -325,6 +359,9 @@ function undoMemorySaveNow(agentIdRaw: string, saveIdRaw: unknown, now: Date, re
 	// memory nobody has any more.
 	assertMemoryWriteAllowed(agentId);
 	if (hasActiveAbsorbRun(agentId) || hasActiveReviewRun(agentId)) throw productError(MEMORY_UNDO_RUN_ACTIVE_SENTENCE, "memory_undo_run_active", 409);
+
+	// An archive that can't be read just now refuses here: taken for empty, a note would be back and its archived copy stay.
+	readArchiveToRewrite(agentId);
 
 	if (!save.changes) {
 		// A Memorize or Review saved before the change log has no rows, but while it is still the newest change its
@@ -369,7 +406,7 @@ function undoMemorySaveNow(agentIdRaw: string, saveIdRaw: unknown, now: Date, re
 			for (const id of row.archived ?? []) if (inArchive.has(id) && !archiveRemoveIds.includes(id)) archiveRemoveIds.push(id);
 			// One row's added (or brought back) note goes to the archive, as a delete does; a whole save's leaves with
 			// the save, since the conversation it came from waits again.
-			if (note && !row.before && put.takenOut) archiveAppend.push({ entry: put.takenOut.entry, why: "user", topic: put.takenOut.topic, section: put.takenOut.section });
+			if (note && !row.before && put.takenOut) archiveAppend.push({ entry: put.takenOut.entry, why: "user", undone: true, topic: put.takenOut.topic, section: put.takenOut.section });
 			undid.push({ saveId, note: row.id });
 		} else if (!sameNote(current, row.before)) {
 			left.push(leftOf(row, later, current));
@@ -410,8 +447,8 @@ function undoMemorySaveNow(agentIdRaw: string, saveIdRaw: unknown, now: Date, re
 		throw left.length ? productError(MEMORY_UNDO_ALL_CHANGED_SENTENCE, "memory_undo_changed_since", 409) : productError(MEMORY_UNDO_NOTHING_LEFT_SENTENCE, "memory_undo_done", 409);
 	}
 
-	if (wholeLearn || (kind === "chat-learn" && archiveAppend.length > 0 && request.relearn !== true)) beforeLearnTakenBack(agentId, save);
-	if (firstOfMove && !note) doc = laidOutAsBefore(instance, save, doc);
+	if (wholeLearn || (kind === "chat-learn" && archiveAppend.length > 0 && request.relearn !== true && request.inConfidence !== true)) beforeLearnTakenBack(agentId, save);
+	if ((firstOfMove || imported) && !note) doc = laidOutAsBefore(instance, save, doc);
 	const written = writeMemoryDocument(agentId, doc, {
 		why: "undo",
 		snapshotLabel: "undo",
@@ -425,6 +462,8 @@ function undoMemorySaveNow(agentIdRaw: string, saveIdRaw: unknown, now: Date, re
 			undoneKind: kind,
 			undoneAt: save.at,
 			...(note ? { undoneNote: note } : {}),
+			...(request.relearn ? { relearn: true as const } : {}),
+			...(request.inConfidence ? { inConfidence: true as const } : {}),
 			undid,
 			...(left.length ? { left: left.map(({ note: id, laterAt, laterDeletedForGood }) => ({ note: id, laterAt, ...(laterDeletedForGood ? { laterDeletedForGood } : {}) })) } : {}),
 			...(limitLoweredTo !== undefined ? { limitLoweredTo } : {}),

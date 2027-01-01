@@ -242,6 +242,7 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 	assert(request.environment.SystemRoot === String.raw`C:\Windows`, "(c): SystemRoot is not read whatever its case");
 	assert(request.environment.TEMP === `${ROOM_C}\\temp` && request.environment.TMP === `${ROOM_C}\\temp`, "(c): TEMP and TMP are not the turn's temp");
 	assert(request.environment.APPDATA === `${ROOM_C}\\.npm-cache\\AppData\\Roaming` && request.environment.LOCALAPPDATA === `${ROOM_C}\\.npm-cache\\AppData\\Local`, "(c): APPDATA and LOCALAPPDATA are not in the caches");
+	assert(request.environment.PSModuleAnalysisCachePath === `${ROOM_C}\\.npm-cache\\ModuleAnalysisCache`, "(c): a long command leaves PowerShell's own file in the room's folder");
 	console.log("ok: round 4's policy (c), field for field, plus the one listable folder above the kit's Node, and red when any one field changes");
 }
 
@@ -567,6 +568,7 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 	for (const line of [
 		"try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding } catch { }",
 		"try { $PSDefaultParameterValues['*:Encoding'] = 'utf8' } catch { }",
+		"try { if ($PWD.ProviderPath -ne [Environment]::CurrentDirectory) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) -ErrorAction Stop } } catch { }",
 		`try { if ($env:${TEMP_VARIABLE}) { $env:TEMP = $env:${TEMP_VARIABLE}; $env:TMP = $env:${TEMP_VARIABLE} } } catch { }`,
 		PROXY_LINE,
 	]) {
@@ -604,6 +606,10 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 {
 	const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "box-caches-")));
 	try {
+		const keyFile = path.join(scratch, ".exxperts.box", "key"), made = openBoxRoot(path.dirname(keyFile)).key;
+		assert(openBoxRoot(path.dirname(keyFile)).key.equals(made), "the second start has another key");
+		// As a power cut right after the first start can leave it: there, and empty.
+		fs.truncateSync(keyFile, 0);
 		const root = openBoxRoot(path.join(scratch, ".exxperts.box"));
 		const roomData = path.join(scratch, "room-data");
 		const first = makeTurnPlaces(root, roomData);
@@ -779,10 +785,16 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 	// A command without protection is started by the plain PowerShell start alone, never by the request or the box's own line.
 	const commands = path.join(src, "room-command-tool.ts");
 	assert(callers.includes(commands) && /import \{ PLAIN_COMMAND_WRAPPER, PLAIN_POWERSHELL_ARGS, plainPowerShellEnvironment \} from "\.\/room-box\/windows\/command-line\.js";/.test(fs.readFileSync(commands, "utf8")), "the command tool no longer takes the plain start alone");
-	const others = callers.filter((caller) => caller !== protection && caller !== suggestion && caller !== skills && caller !== commands);
+	// What keeps the computer awake writes its own PowerShell line in the form the box writes one, and takes nothing else.
+	const awake = path.join(src, "keep-awake.ts");
+	assert(callers.includes(awake) && /import \{ encodedCommand \} from "\.\/room-box\/windows\/command-line\.js";/.test(fs.readFileSync(awake, "utf8")), "what keeps the computer awake no longer takes the form of a line alone");
+	const others = callers.filter((caller) => ![protection, suggestion, skills, commands, awake].includes(caller));
 	assert(others.length === 0, `the Windows request has a caller: ${others.join(", ")}`);
 	const EXPECTED = [
 		"index.ts: ./room-box/windows/start-check.js",
+		// Keeping the computer awake runs one line of Windows' own PowerShell, from the place the box finds it at.
+		"keep-awake.ts: ./room-box/windows/command-line.js",
+		"keep-awake.ts: ./room-box/windows/windows-places.js",
 		"local-folder-picker.ts: ./room-box/windows/windows-places.js",
 		"mcp-admin.ts: ./room-box/windows/windows-search-path.js",
 		"persistent-room-background-execution.ts: ./room-box/windows/folder-wait.js",
@@ -796,6 +808,10 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 		"room-command-tool.ts: ./room-box/windows/command-line.js",
 		"room-command-tool.ts: ./room-box/windows/model-lines.js",
 		"room-command-tool.ts: ./room-box/windows/windows-places.js",
+		// A job's commands run in the folder the box gives its conversation.
+		"room-jobs/job-box.ts: ../room-box/windows/windows-engine.js",
+		// A job reads its rights again while it works, for the same folder its turn is given (persistent-room-background-execution.ts).
+		"room-jobs/job-rights.ts: ../room-box/windows/windows-engine.js",
 		"room-python/room-python.ts: ../room-box/windows/installed-python.js",
 		"room-socket.ts: ./room-box/windows/folder-wait.js",
 		"room-socket.ts: ./room-box/windows/model-lines.js",
@@ -889,7 +905,7 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 	const shutAround = (rules: WindowsRoomRules, appData: readonly string[]) => shutAppData(rules, (each) => commandRequest(each, call()), appData);
 	const data = String.raw`C:\Users\Ana Lopez\.exxperts`;
 	const store = `${data}\\app\\python`;
-	const appPrograms = [`${store}\\builds\\python-3.14.10`, `${store}\\stand-ins\\preparing`];
+	const appPrograms = [`${store}\\builds\\python-3.14.11`, `${store}\\stand-ins\\preparing`];
 	const request = built(shutAround({ ...v4Rules(ROOM_C), appPrograms }, [data, String.raw`C:\Users\Ana Lopez\.exxperts.box`]), "the store in the app's data");
 	const grants = [...request.filesystem.readwritePaths, ...request.filesystem.readonlyPaths];
 	assert(appPrograms.every((place) => has(request.filesystem.readonlyPaths, place)), `the store isn't read: ${show(request.filesystem.readonlyPaths)}`);
@@ -900,7 +916,7 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 	assert(isDeepStrictEqual(built(shutAround({ ...v4Rules(ROOM_C), appPrograms: [] }, [data]), "no store").filesystem, built(commandRequest(v4Rules(ROOM_C), call()), "as built").filesystem), "an empty store list changed the request");
 	// The app's data in ProgramData, which every command reads: shut by name, the store unopened.
 	const shared = String.raw`C:\ProgramData\exxperts`;
-	const sharedPrograms = [`${shared}\\python\\builds\\python-3.14.10`];
+	const sharedPrograms = [`${shared}\\python\\builds\\python-3.14.11`];
 	const reached = built(shutAround({ ...v4Rules(ROOM_C), appPrograms: sharedPrograms }, [shared]), "the store in ProgramData");
 	assert(has(reached.filesystem.deniedPaths, shared), `the app's data in ProgramData isn't shut: ${show(reached.filesystem)}`);
 	assert(![...reached.filesystem.readwritePaths, ...reached.filesystem.readonlyPaths].some((grant) => inside(grant, shared)), `granted in the shut app's data: ${show(reached.filesystem)}`);

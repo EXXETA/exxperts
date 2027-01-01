@@ -264,7 +264,10 @@ async function readAnswer(tool: { execute: (...args: any[]) => Promise<any> }, f
 
 function wrongAnswers(answers: Record<string, string>): string[] {
 	const tooLarge = `file_too_large: ${SHELF_UNREADABLE_LINE.too_large}`;
-	const wrong = Object.entries(answers).filter(([read, answer]) => answer !== (read.endsWith("fine.xlsx") ? "read" : tooLarge)).map(([read, answer]) => `${read} answered "${answer}"`);
+	// The swelling workbook reaches one of two limits first: its memory, or on a busy computer its 30 seconds. Either one
+	// gives it up, and the room says so. The server's own memory and answers are measured beside it.
+	const outOfTime = (read: string, answer: string) => read.endsWith("swelling in the engine") && answer.startsWith("parse_timeout: ");
+	const wrong = Object.entries(answers).filter(([read, answer]) => answer !== (read.endsWith("fine.xlsx") ? "read" : tooLarge) && !outOfTime(read, answer)).map(([read, answer]) => `${read} answered "${answer}"`);
 	if (Object.keys(answers).length < 12) wrong.push(`only ${Object.keys(answers).length} reads answered: ${JSON.stringify(answers)}`);
 	return wrong;
 }
@@ -403,7 +406,7 @@ async function main(): Promise<void> {
 	});
 
 	await row("1c in a real box on a Mac, a command can't read or run a script in the chat files, and runs the same script in the room's folder", async () => {
-		if (process.platform !== "darwin") return "the Mac's box only";
+		if (process.platform !== "darwin") return "macOS only, the Mac's box";
 		const { RoomBox } = await import("../src/room-box/box-session.js");
 		fs.mkdirSync(chatFiles, { recursive: true, mode: 0o700 });
 		const inChat = path.join(chatFiles, "boxed.sh");
@@ -503,6 +506,8 @@ async function main(): Promise<void> {
 		const nested = `${"<p:grpSp>".repeat(depth)}${shape("deep text")}${"</p:grpSp>".repeat(depth)}`;
 		const deep = await added("deep.pptx", await pptxOf([slideXml(shape("Deep deck", "title"), nested)]));
 		assert(deep.unreadable === undefined && deep.parseNote === "1 slide", `deep.pptx: ${JSON.stringify(deep)}`);
+		const scan = await added("scan.pdf", Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\ntrailer<</Root 1 0 R>>\n"));
+		assert(scan.parseNote === "scanned pages", `over the message box a scan says ${JSON.stringify(scan.parseNote)}`);
 		const fine = await added("fine.docx", await docxOf("<w:p><w:r><w:t>within the caps</w:t></w:r></w:p>"));
 		assert(fine.unreadable === undefined && (await listedAs("fine.docx")).unreadable === undefined, `fine.docx: ${JSON.stringify(fine)}`);
 	});
@@ -564,7 +569,7 @@ async function main(): Promise<void> {
 	});
 
 	await row("5 a stored copy and a copy saved to a folder carry the Mac's downloaded mark", async () => {
-		if (process.platform !== "darwin") return "the Mac's mark only; the Windows stream is not run here";
+		if (process.platform !== "darwin") return "macOS only, the Mac's mark; the Windows stream is not run here";
 		for (const name of ["run.sh", "bundle.zip", "setup.exe"]) {
 			const mark = quarantineOf(path.join(chatFiles, name));
 			assert(mark?.startsWith("0081;"), `the stored ${name} carries no downloaded mark: ${mark}`);

@@ -29,6 +29,7 @@ import { pairDevice, remoteRequest, type RemoteAnswer } from "./smoke-pairing.js
 //    memory page open;
 // 3. every route of the remote policy that names a room in its path, spelled exactly or padded, as a missing room,
 //    headers included;
+// 3b. a line given to all rooms from a note of the hidden room reaches the phone without the room's id or name;
 // 4. the computer opens its own hidden room's file with a padded name, as before;
 // 5. a consult over HTTP naming the hidden room as the asking room, exactly or padded, answers as a missing one and
 //    writes nothing into it; an exposed asking room gets its answer;
@@ -38,6 +39,9 @@ import { pairDevice, remoteRequest, type RemoteAnswer } from "./smoke-pairing.js
 //    hidden room stay in the scratch home.
 //
 // Run: npx tsx apps/web-server/scripts/remote-rooms-hard-line-smoke.ts
+
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -233,8 +237,6 @@ try {
 	}
 	const openNotes = await remoteRequest(port, `/api/persistent-agents/${open}/memory/entries`, { headers: asDevice });
 	assert(openNotes.status === 200, `an exposed room's notes open on the phone, got ${openNotes.status}`);
-	const openMemory = await remoteRequest(port, `/api/memory/rooms/${open}`, { headers: asDevice });
-	assert(openMemory.status === 200 && JSON.parse(openMemory.body).id === open, `an exposed room's memory page opens on the phone, got ${openMemory.status}`);
 
 	// 3. Every route that names a room in its path, in the remote policy:
 	//    spelled exactly or padded, the hidden room answers as a missing room
@@ -242,7 +244,7 @@ try {
 	//    checks it before it looks for the room must not tell the two apart).
 	//    Control: an exposed room is not turned away as a missing one on any
 	//    read.
-	const roomRoutes = remoteRoutePolicyKeys().filter((key) => /^\S+ \/api\/(persistent-agents\/:(id|targetId)|memory\/rooms\/:id)(\/|$)/.test(key));
+	const roomRoutes = remoteRoutePolicyKeys().filter((key) => /^\S+ \/api\/persistent-agents\/:(id|targetId)(\/|$)/.test(key));
 	assert(roomRoutes.length > 50, `the policy's room routes were found, got ${roomRoutes.length}`);
 	for (const key of roomRoutes) {
 		const [method, pattern] = key.split(" ");
@@ -259,6 +261,13 @@ try {
 		}
 	}
 	assert((await adminJson(`/api/persistent-agents/${secret}/status`)).status === 200, "the hidden room is still there after the phone's tries");
+
+	// 3b. What was given to all rooms from a note of the hidden room: the phone reads the line, as in Settings, and not whose it is.
+	assert((await adminJson("/api/settings/instructions", { method: "PUT", body: { text: "- Speaks Portuguese", given: { room: secret, note: "m1", words: "Speaks Portuguese" } } })).status === 200, "a line for all rooms from the hidden room");
+	const given = await remoteRequest(port, "/api/settings/instructions/notes", { headers: asDevice });
+	assert(given.status === 200 && JSON.stringify(JSON.parse(given.body)) === JSON.stringify({ lines: [{ words: "Speaks Portuguese" }] }), `the phone learns which room a line for all rooms is from: ${given.body.slice(0, 200)}`);
+	const atHome = await adminJson("/api/settings/instructions/notes");
+	assert(JSON.stringify(atHome.body).includes(secret), `the computer is told the room, got ${JSON.stringify(atHome.body).slice(0, 200)}`);
 
 	// 4. The computer's own page is unchanged: it opens the hidden room, padded too.
 	const atComputer = await authedFetch(`${baseUrl}${download(` ${secret} `)}`);

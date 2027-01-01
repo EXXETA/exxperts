@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { changeMcpServerAddress, McpRequestError, resetMcpToolChoices, setMcpServerToolChoice, type McpConnectorStatus } from "../mcp-api";
 import { CONNECTOR_ICONS } from "../connector-icons";
+import { SETTINGS_ICONS } from "./settings-icons";
 import {
 	addedInFile,
 	catalogEntryOf,
@@ -29,13 +30,23 @@ import { CONNECTOR_FORM_LINES, CONNECTOR_REQUEST_LINES, sameConnectorSite } from
 import { CONNECTOR_TOOL_CHOICES, type ConnectorToolChoice } from "../../../web-server/src/room-approval-titles";
 import { appRouteHash } from "../app-route";
 import { AiProfileRowMenu } from "./ai-profile-switcher";
+import { keepRoomConnectors } from "../connectors-list-kept";
+import { updatePersistentRoomMcpConnector } from "../persistent-room-management-api";
+import { ChooseRooms } from "./choose-rooms";
 import { confirmDialog } from "./confirm-dialog";
-import { GroupHeader, PaneBack, PaneHeader } from "./pane-header";
+import { GroupHeader, PaneBack, PaneFoot, PaneHeader } from "./pane-header";
 import { useEscapeKey } from "./use-escape-key";
-import { ChevronDownIcon } from "./icons";
-import { useSettingsLookNext } from "../settings-look";
+import { BookIcon, CalendarIcon, CheckIcon, ChevronDownIcon, MailIcon } from "./icons";
+import { EverydayAccountFacts } from "../everyday-apps/account-facts";
+import { runsAnothersProgram } from "../everyday-apps/connect-store";
+import { toolLine } from "../everyday-apps/words";
+import { WhatRoomsDid } from "../everyday-apps/rooms-did";
+import { withParts } from "../words-with-parts";
+import { said } from "../words";
 
 const WORDS = CONNECTOR_WORDS;
+/** So long the page says that the check was only now: a green word that was there before the press says nothing of it. */
+const CHECKED_NOW_MS = 60_000;
 
 /** An answer that says the page's list is out of date: 404, the connector no longer exists; 409 on a change, it can't be changed here. */
 export const refusedAs = (e: unknown, ...statuses: number[]) => e instanceof McpRequestError && statuses.includes(e.status);
@@ -87,17 +98,30 @@ export function SlotButton({ label, busy, onClick, disabled = false, small = fal
 	);
 }
 
+/** What a mail or calendar account, or a guide to read, shows when its service has no mark of its own here. */
+const KIND_MARKS: Readonly<Record<string, typeof MailIcon>> = { mail: MailIcon, calendar: CalendarIcon, context7: BookIcon, deepwiki: BookIcon };
+
+/** The mark a connector shows: its service's, by its name's start for a second account of one service. */
+export function markOf(server: Pick<McpConnectorStatus, "name" | "target" | "everyday">): string {
+	if (!server.everyday) return catalogEntryOf(server)?.id ?? server.name;
+	const { app } = server.everyday;
+	if (app === "slack") return "slack";
+	if (app === "drive") return "google-drive";
+	if (app === "notion" || app === "linear" || app === "google" || app === "microsoft") return app;
+	return Object.keys(CONNECTOR_ICONS).find((id) => server.name === id || server.name.startsWith(`${id}-`)) ?? app;
+}
+
 /** letters: how many initials stand in for a service with no mark of its own, the first letters of the name's first words. */
-export function ConnectorAvatar({ id, name, size = 34, letters = 1 }: { id: string; name: string; size?: number; letters?: 1 | 2 }) {
+export function ConnectorAvatar({ id, name, size = 34, plug = false }: { id: string; name: string; size?: number; /** One with no mark of its own shows a plug, not its first letter. */ plug?: boolean }) {
 	const icon = CONNECTOR_ICONS[id];
 	const glyph = Math.round(size * 0.6);
+	const Kind = KIND_MARKS[id];
+	if (Kind) return <span className="connector-avatar" style={{ width: size, height: size }}><Kind size={glyph} /></span>;
 	return (
 		<span className="connector-avatar" style={{ width: size, height: size }}>
 			{icon ? (
 				<svg viewBox="0 0 24 24" width={glyph} height={glyph} aria-hidden="true"><path d={icon} fill="currentColor" /></svg>
-			) : (
-				letters === 1 ? name.slice(0, 1).toUpperCase() : name.split(/\s+/).filter(Boolean).slice(0, letters).map((word) => word.slice(0, 1)).join("").toUpperCase()
-			)}
+			) : plug ? SETTINGS_ICONS.connectors : name.slice(0, 1).toUpperCase()}
 		</span>
 	);
 }
@@ -105,7 +129,7 @@ export function ConnectorAvatar({ id, name, size = 34, letters = 1 }: { id: stri
 /** The tag beside a connector's name: where it came from, when that isn't the directory. */
 export function connectorTag(server: McpConnectorStatus): string | null {
 	const imported = importedFrom(server);
-	return imported ? WORDS.tagImported(imported) : isCustom(server) ? WORDS.tagCustom : null;
+	return imported ? WORDS.tagImported(imported) : isCustom(server) && !server.everyday ? WORDS.tagCustom : null;
 }
 
 /** A fix's button wherever a fix is offered: on the row and on the page. The ways that open something come from the view. small: the family's size for a row. onRow: in a row's one slot. */
@@ -192,13 +216,13 @@ export function menuKeys(e: React.KeyboardEvent, close: () => void) {
 }
 
 /** A tool's choice as a button that opens its menu: the three choices and Use default, the one in force checked. `pick` gets null for Use default. */
-function ToolChoiceMenu({ tool, busy, locked, onPick }: { tool: ToolLine; busy: boolean; locked: boolean; onPick: (choice: ConnectorToolChoice | null) => void }) {
+function ToolChoiceMenu({ tool: given, alwaysAsks, busy, locked, onPick }: { tool: ToolLine; /** It asks every time, so there is no Always allow to choose. */ alwaysAsks: boolean; busy: boolean; locked: boolean; onPick: (choice: ConnectorToolChoice | null) => void }) {
 	const [open, setOpen] = useState(false);
-	const next = useSettingsLookNext();
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
 	const checkedRef = useRef<HTMLButtonElement | null>(null);
-	const words = WORDS.tools.choices[tool.choice];
-	const checked: ConnectorToolChoice | "default" = tool.source === "chosen" ? tool.choice : "default";
+	const tool: ToolLine = alwaysAsks && given.choice === "allow" ? { ...given, choice: "ask" } : given;
+	const words = alwaysAsks && tool.choice === "ask" ? WORDS.tools.asksEveryTime : WORDS.tools.choices[tool.choice];
+	const checked: ConnectorToolChoice | "default" = tool.source !== "chosen" || (alwaysAsks && tool.choice === "ask") ? "default" : tool.choice;
 	// The menu stays hidden until it has measured where it fits, and a hidden item can't take the focus, so it moves on the next frame.
 	useEffect(() => {
 		if (!open) return;
@@ -211,10 +235,10 @@ function ToolChoiceMenu({ tool, busy, locked, onPick }: { tool: ToolLine; busy: 
 	};
 	useEscapeKey(() => close(), open);
 	const item = (value: ConnectorToolChoice | "default", label: string) => (
-		<button key={value} type="button" role="menuitemradio" aria-checked={checked === value} ref={checked === value ? checkedRef : undefined} className="ai-profile-menu-item connector-menu-item connector-choice-item" onClick={() => {
+		<button key={value} type="button" role="menuitemradio" aria-checked={checked === value} ref={checked === value ? checkedRef : undefined} onClick={() => {
 			close();
 			if (value !== checked) onPick(value === "default" ? null : value);
-		}}>{label}</button>
+		}}><span>{label}</span>{checked === value && <CheckIcon size={16} />}</button>
 	);
 	return (
 		<span className="ai-profile-menu-anchor">
@@ -223,16 +247,15 @@ function ToolChoiceMenu({ tool, busy, locked, onPick }: { tool: ToolLine; busy: 
 				<span className="connector-choice-face">
 					<span className="connector-slot-label">{words}</span>
 					{CONNECTOR_TOOL_CHOICES.map((choice) => <span key={choice} className="connector-choice-sizer" aria-hidden="true">{WORDS.tools.choices[choice]}</span>)}
-					{/* The settings look's select: its value on the left, this chevron at its right end. */}
-					{next && <span className="connector-choice-chevron" aria-hidden="true"><ChevronDownIcon size={12} /></span>}
+					{/* The select: its value on the left, this chevron at its right end. */}
+					<span className="connector-choice-chevron" aria-hidden="true"><ChevronDownIcon size={12} /></span>
 				</span>
 				{busy && <span className="spinner" aria-hidden="true" />}
 			</button>
 			{open && (
 				<span onKeyDown={(e) => menuKeys(e, () => close())}>
 					<AiProfileRowMenu anchorRef={buttonRef} onDismiss={() => close()}>
-						{CONNECTOR_TOOL_CHOICES.map((choice) => item(choice, WORDS.tools.choices[choice]))}
-						{item("default", WORDS.tools.useDefault)}
+						{alwaysAsks ? [item("default", WORDS.tools.asksEveryTime), item("blocked", WORDS.tools.choices.blocked)] : [...CONNECTOR_TOOL_CHOICES.map((choice) => item(choice, WORDS.tools.choices[choice])), item("default", WORDS.tools.useDefault)]}
 					</AiProfileRowMenu>
 				</span>
 			)}
@@ -254,9 +277,8 @@ function savedChoice(server: McpConnectorStatus, tool: string): ConnectorToolCho
  * A tool whose save can't be told saved or not shows no choice, only Try
  * again, which reads the choices again; every other menu waits for it.
  */
-function ToolGroup({ title, tools, readOnly, saving, failed, unsure, onPick, onCheckAgain }: { title: string; tools: ToolLine[]; readOnly: boolean; saving: string | null; failed: string | null; unsure: string | null; onPick: (tool: string, choice: ConnectorToolChoice | null) => void; onCheckAgain: () => void }) {
-	// The settings look cuts a tool's line to one, so the whole line is its tip.
-	const next = useSettingsLookNext();
+function ToolGroup({ title, tools, alwaysAsks = [], readOnly, saving, failed, unsure, onPick, onCheckAgain }: { title: string; tools: ToolLine[]; /** Those that ask every time, whatever is chosen: only blocking them is left to choose. */ alwaysAsks?: readonly string[]; readOnly: boolean; saving: string | null; failed: string | null; unsure: string | null; onPick: (tool: string, choice: ConnectorToolChoice | null) => void; onCheckAgain: () => void }) {
+	// A tool's line is cut to one, so the whole line is its tip.
 	if (tools.length === 0) return null;
 	return (
 		<>
@@ -265,20 +287,20 @@ function ToolGroup({ title, tools, readOnly, saving, failed, unsure, onPick, onC
 				{tools.map((tool) => (
 					<div key={tool.name} className="settings-row connector-tool" data-tool={tool.name}>
 						<div className="settings-row-main">
-							<span className="settings-row-label">{tool.title}</span>
-							{tool.description && <span className="settings-row-sub" title={next ? tool.description : undefined}>{tool.description}</span>}
-							{failed === tool.name && <span className="connector-row-error" role="alert" title={next ? CONNECTOR_REQUEST_LINES.saveFailed : undefined}>{CONNECTOR_REQUEST_LINES.saveFailed}</span>}
-							{unsure === tool.name && <span className="connector-row-error" role="alert" title={next ? WORDS.tools.unsure : undefined}>{WORDS.tools.unsure}</span>}
+							<span className="settings-row-label">{said(tool.title)}</span>
+							{tool.description && <span className="settings-row-sub" title={tool.description}>{tool.description}</span>}
+							{failed === tool.name && <span className="connector-row-error" role="alert" title={said(CONNECTOR_REQUEST_LINES.saveFailed)}>{said(CONNECTOR_REQUEST_LINES.saveFailed)}</span>}
+							{unsure === tool.name && <span className="connector-row-error" role="alert" title={WORDS.tools.unsure}>{WORDS.tools.unsure}</span>}
 						</div>
 						{unsure === tool.name ? (
 							<span className="connector-choice">
-								<SlotButton label={WORDS.button.tryAgain} busy={saving === tool.name} disabled={saving !== null} small={next} onClick={onCheckAgain} />
+								<SlotButton label={WORDS.button.tryAgain} busy={saving === tool.name} disabled={saving !== null} small onClick={onCheckAgain} />
 							</span>
 						) : (
 							<span className="connector-choice">
 								{readOnly || tool.source === "excluded" || tool.source === "unknown"
 									? <span className="connector-choice-words" data-choice={tool.choice}>{WORDS.tools.choices[tool.choice]}</span>
-									: <ToolChoiceMenu tool={tool} busy={saving === tool.name} locked={saving !== null || unsure !== null} onPick={(choice) => onPick(tool.name, choice)} />}
+									: <ToolChoiceMenu tool={tool} alwaysAsks={alwaysAsks.includes(tool.name)} busy={saving === tool.name} locked={saving !== null || unsure !== null} onPick={(choice) => onPick(tool.name, choice)} />}
 							</span>
 						)}
 					</div>
@@ -293,7 +315,9 @@ function ToolGroup({ title, tools, readOnly, saving, failed, unsure, onPick, onC
  * state asks for, its tools in two groups, and Remove at the end. Opening it
  * starts nothing: a program is started only by Check connection.
  */
-export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit, onBack, onOpenRoom, notice }: {
+export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit, onBack, onOpenRoom, notice, beside }: {
+	/** Quiet words after its name, before what kind it is. */
+	beside?: string;
 	server: McpConnectorStatus;
 	/** A line about what was just done here, such as a saved address. */
 	notice: string | null;
@@ -306,7 +330,6 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 	onBack: () => void;
 	onOpenRoom?: (agentId: string) => void;
 }) {
-	const next = useSettingsLookNext();
 	const name = shownName(server);
 	const state = work.state(server);
 	const look = rowLook(state);
@@ -337,6 +360,7 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 		setUnsure(null);
 	}, [choicesKey]);
 	const groups = toolGroups({ ...server, choices });
+	for (const tool of groups ? [...groups.readOnly, ...groups.change] : []) tool.description = toolLine(server.everyday?.app, tool);
 	const pick = async (tool: string, choice: ConnectorToolChoice | null) => {
 		setSaving(tool);
 		setFailed(null);
@@ -404,8 +428,8 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 	useEffect(() => {
 		if (edit) return;
 		backRef.current?.focus({ preventScroll: true });
-		// In the settings look the way back sits on the title line that stays put, so showing it scrolls nothing: the pane goes to its top.
-		const pane = next ? backRef.current?.closest(".settings-dialog-pane") : null;
+		// The way back sits on the title line that stays put, so showing it scrolls nothing: the pane goes to its top.
+		const pane = backRef.current?.closest(".settings-dialog-pane");
 		if (pane) pane.scrollTop = 0;
 		else backRef.current?.scrollIntoView({ block: "start" });
 	}, []);
@@ -421,85 +445,64 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 	const signedInActions = (
 		<>
 			{/* Not while a check or sign-in is under way: its end would end the sign-in this one starts. */}
-			<SlotButton label={WORDS.button.reconnect} busy={busy === "reconnect"} disabled={busy === "disconnect" || underWay} small={next} onClick={() => work.press(server, "reconnect")} />
-			<SlotButton label={WORDS.button.disconnect} busy={busy === "disconnect"} disabled={busy === "reconnect"} small={next} onClick={() => work.disconnect(server)} />
+			<SlotButton label={WORDS.button.reconnect} busy={busy === "reconnect"} disabled={busy === "disconnect" || underWay} small onClick={() => work.press(server, "reconnect")} />
+			<SlotButton label={WORDS.button.disconnect} busy={busy === "disconnect"} disabled={busy === "reconnect"} small onClick={() => work.disconnect(server)} />
 		</>
 	);
 	const stateAction = readOnly ? null
-		: stateButton && !next ? <FixButton server={server} button={stateButton} work={work} onEdit={onEdit} />
 		: state.kind === "connected" && signedIn ? signedInActions
 		: null;
 	// What went wrong offers its fix, each button once on the page: the Web address row then leaves out its own
 	// Change address, and a line that says to remove it leaves Remove to the Remove row below.
 	const wrongFix = !readOnly && wentWrong?.button && wentWrong.button !== "remove" ? wentWrong.button : null;
 	const fixEdits = wrongFix === "changeAddress" || wrongFix === "changeKey";
-	// In the settings look the Status row's one step is the state's own, else the fix the words name, else Check connection;
+	// The Status row's one step is the state's own, else the fix the words name, else Check connection;
 	// with a named fix, Check connection follows the words as a link. A fix they don't name, one beside the state's own step
 	// and a first key stay on their own rows; none shows while its edit is open.
 	const wordsNameFix = fixEdits && !stateButton && Boolean(wentWrong?.line.way) && !(wrongFix === "changeKey" && server.key === "none");
-	const fixButton = fixEdits && (edit || (next && !wordsNameFix)) ? null : wrongFix;
-	const checkAfterWords = next && wordsNameFix;
-	const statusButton = readOnly ? null : stateButton ?? fixButton ?? (checkAfterWords ? null : "checkConnection");
+	const fixButton = fixEdits && (edit || !wordsNameFix) ? null : wrongFix;
+	const statusButton = readOnly ? null : stateButton ?? fixButton ?? (wordsNameFix ? null : "checkConnection");
 	const keyButton = key?.button === "changeKey" && fixButton !== "changeKey";
 	const stateValue = <span className={`connector-item-state${look.broken ? " is-broken" : ""}`}><span className={`connector-dot connector-dot-${state.kind === "connected" && signedIn ? "ok" : look.dot}`} aria-hidden="true" /><span className="connector-item-status">{stateWords}</span></span>;
-	// The settings look's Status row says a sign-in's state too and has its step: a Sign-in row stands beside it where
+	// The Status row says a sign-in's state too and has its step: a Sign-in row stands beside it where
 	// there is a sign-in to take away, and where one failed, whose sentence takes the status words' place.
-	const stateRow = !next || (signInState && (state.kind === "connected" || state.kind === "sign-in-failed"));
+	const stateRow = signInState && (state.kind === "connected" || state.kind === "sign-in-failed");
 
-	const avatar = <ConnectorAvatar id={catalogEntryOf(server)?.id ?? server.name} name={name} size={next ? 24 : 32} letters={next ? 2 : 1} />;
+	const avatar = <ConnectorAvatar id={markOf(server)} name={name} size={24} plug />;
 
 	return (
 		<div className="connector-page">
-			{!next && <button type="button" ref={backRef} className="skill-detail-back connector-page-back" onClick={onBack}>{WORDS.details.back}</button>}
 			<div className="connector-page-head">
-				{!next && avatar}
-				{/* The settings look leaves the service's description to the Directory, where a connector is chosen. */}
+				{/* The service's description stands in the Directory, where a connector is chosen. */}
 				<PaneHeader
 					title={name}
 					tip={name}
-					line={next ? undefined : catalogEntryOf(server)?.description}
 					back={<PaneBack ref={backRef} className="connector-page-back" aria-label={WORDS.details.backName} onClick={onBack} />}
 					tile={avatar}
-					beside={tag}
+					beside={[tag, beside].filter(Boolean).join(" · ") || undefined}
 				/>
-				{!next && tag && <span className="connector-dir-kind">{tag}</span>}
 			</div>
 			{notice && <p className="cli-note connector-notice" role="status">{notice}</p>}
 
 			<div className="settings-group">
 				<div className="settings-rows connector-facts">
 					{/* What went wrong says it in full in the words' place, so the page says it once. */}
-					{next && (
-						<Fact
-							label={WORDS.details.status}
-							className="connector-fact-status"
-							value={
-								<div className="connector-status">
-									<span className={`connector-dot connector-dot-${look.dot}`} aria-hidden="true" />
-									<div className="connector-status-text">
-										<p>
-											<span className="connector-status-words" role="status">{wentWrong ? lineText(wentWrong.line, readOnly) : look.status}</span>
-											{checkAfterWords && <>{" "}<span className="connector-status-check"><button type="button" className="rs-text-btn pane-lead-link pane-check-link" onClick={() => work.check(server)}>{WORDS.button.checkConnection}</button></span></>}
-										</p>
-										{stateNote && <p className="connector-status-note">{stateNote}</p>}
-										{technical && <TechnicalDetails text={technical} />}
-									</div>
+					<Fact
+						label={WORDS.details.status}
+						className="connector-fact-status"
+						value={<div className="connector-status">
+								<span className={`connector-dot connector-dot-${look.dot}`} aria-hidden="true" />
+								<div className="connector-status-text">
+									<p>
+										<span className="connector-status-words" role="status">{wentWrong ? lineText(wentWrong.line, readOnly) : state.kind === "connected" && server.lastCheck?.ok && Date.now() - server.lastCheck.at < CHECKED_NOW_MS ? `${look.status}, checked just now` : look.status}</span>
+										{wordsNameFix && <>{" "}<span className="connector-status-check"><button type="button" className="rs-text-btn pane-lead-link pane-check-link" onClick={() => work.check(server)}>{WORDS.button.checkConnection}</button></span></>}
+									</p>
+									{stateNote && <p className="connector-status-note">{stateNote}</p>}
+									{technical && <TechnicalDetails text={technical} />}
 								</div>
-							}
-							action={statusButton && <FixButton server={server} button={statusButton} work={work} onEdit={onEdit} small />}
-						/>
-					)}
-					{!next && (wentWrong || technical) && (
-						<Fact
-							label={WORDS.details.wentWrong}
-							className="connector-fact-wrong"
-							sub={<>
-								{wentWrong && <span className="connector-fact-line">{lineText(wentWrong.line, readOnly)}</span>}
-								{technical && <TechnicalDetails text={technical} />}
-							</>}
-							action={fixButton && <FixButton server={server} button={fixButton} work={work} onEdit={onEdit} />}
-						/>
-					)}
+							</div>}
+						action={statusButton && <FixButton server={server} button={statusButton} work={work} onEdit={onEdit} small />}
+					/>
 					{web && (
 						edit ? (
 							<div className="settings-row connector-fact connector-fact-edit">
@@ -526,8 +529,8 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 							<Fact
 								label={WORDS.details.address}
 								sub={imported ? WORDS.wentWrong.imported(imported).fact : undefined}
-								value={<span className="connector-address">{next ? addressBreaks(server.target) : server.target}</span>}
-								action={canChangeAddress && fixButton !== "changeAddress" && <SlotButton label={WORDS.button.changeAddress} busy={false} small={next} onClick={() => onEdit("address")} />}
+								value={<span className="connector-address">{addressBreaks(server.target)}</span>}
+								action={canChangeAddress && fixButton !== "changeAddress" && <SlotButton label={WORDS.button.changeAddress} busy={false} small onClick={() => onEdit("address")} />}
 							/>
 						)
 					)}
@@ -537,13 +540,14 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 							label={WORDS.details.key}
 							value={server.key === "none" ? WORDS.details.keyNone : WORDS.details.keySaved}
 							sub={key.line ?? undefined}
-							action={keyButton && <SlotButton label={WORDS.button.changeKey} busy={false} small={next} onClick={() => onEdit("key")} />}
+							action={keyButton && <SlotButton label={WORDS.button.changeKey} busy={false} small onClick={() => onEdit("key")} />}
 						/>
 					)}
-					{!web && (
+					{server.everyday && <EverydayAccountFacts name={server.name} app={server.everyday.app} readOnly={readOnly} checking={underWay || busy === "checkConnection"} onChanged={() => void work.choicesSaved(server)} />}
+					{!web && (!server.everyday || runsAnothersProgram(server)) && (
 						<Fact
 							label={WORDS.details.runs}
-							sub={<code className="connector-command">{next ? commandWords(server.target) : server.target}</code>}
+							sub={<code className="connector-command">{commandWords(server.target)}</code>}
 							value={readOnly ? WORDS.details.runsHereRemote : WORDS.details.runsHere}
 						/>
 					)}
@@ -569,14 +573,14 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 						<Fact
 							label={WORDS.details.signIn}
 							value={WORDS.details.notSignedIn}
-							action={<SlotButton label={WORDS.button.signIn} busy={busy === "connect"} disabled={underWay} small={next} onClick={() => work.press(server, "connect")} />}
+							action={<SlotButton label={WORDS.button.signIn} busy={busy === "connect"} disabled={underWay} small onClick={() => work.press(server, "connect")} />}
 						/>
 					)}
 					{server.usedIn && (
 						<Fact
 							label={WORDS.details.usedIn}
-							className={next ? "connector-fact-rooms" : undefined}
-							value={server.usedIn.length === 0 ? WORDS.roomsLink(0) : (
+							className="connector-fact-rooms"
+							value={server.usedIn.length === 0 ? WORDS.roomsWord(0) : (
 								<span className="connector-rooms">
 									{server.usedIn.map((room, index) => (
 										<span key={room.id}>
@@ -590,20 +594,20 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 									))}
 								</span>
 							)}
+							action={!readOnly && <ChooseRooms what={name} rooms={server.usedIn} onSwitch={async (room, on) => { keepRoomConnectors(room.id, await updatePersistentRoomMcpConnector(room.id, on ? "grant" : "revoke", server.name)); await work.choicesSaved(server); }} />}
 						/>
 					)}
 				</div>
 			</div>
 
+			{server.everyday && <WhatRoomsDid key={server.name} name={server.name} app={server.everyday.app} onOpenRoom={onOpenRoom} />}
+
 			<section className="settings-group connector-tools-group" aria-label={WORDS.tools.title}>
-				<GroupHeader
-					kicker={WORDS.tools.title}
-					actions={readOnly || next ? undefined : <SlotButton label={WORDS.button.checkConnection} busy={busy === "checkConnection"} disabled={underWay} onClick={() => work.check(server)} />}
-				/>
+				<GroupHeader kicker={WORDS.tools.title} />
 				{server.choicesUnreadable && (
 					<div className="connector-tools-unreadable">
 						<p className="cli-note" role="status">{WORDS.tools.unreadable[server.choicesUnreadable]}</p>
-						{server.choicesUnreadable === "cannot-read" && !readOnly && <button type="button" className={next ? "rs-btn rs-btn-sm" : "rs-btn"} disabled={resetting} aria-busy={resetting || undefined} onClick={() => void resetChoices(null)}>{WORDS.tools.reset}</button>}
+						{server.choicesUnreadable === "cannot-read" && !readOnly && <button type="button" className="rs-btn rs-btn-sm" disabled={resetting} aria-busy={resetting || undefined} onClick={() => void resetChoices(null)}>{WORDS.tools.reset}</button>}
 					</div>
 				)}
 				{resetFailure && !(resetFailure.inLine && resetFailure.inLine === failure) && <p className="connector-row-error" role="alert">{resetFailure.text}</p>}
@@ -614,9 +618,10 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 				) : (
 					<>
 						{/* Not while the choices can't be read: every tool asks then, a room on Auto with protection off too. */}
-						{!server.choicesUnreadable && <p className="cli-note connector-tools-line">{WORDS.tools.applies}</p>}
-						<ToolGroup title={WORDS.tools.readOnly} tools={groups.readOnly} readOnly={readOnly} saving={saving} failed={failed} unsure={unsure?.tool ?? null} onPick={(tool, choice) => void pick(tool, choice)} onCheckAgain={() => unsure && void checkAgain(unsure)} />
-						<ToolGroup title={WORDS.tools.change} tools={groups.change} readOnly={readOnly} saving={saving} failed={failed} unsure={unsure?.tool ?? null} onPick={(tool, choice) => void pick(tool, choice)} onCheckAgain={() => unsure && void checkAgain(unsure)} />
+						{server.tools?.cut && <p className="cli-note connector-tools-line">{WORDS.tools.cut}</p>}
+						<ToolGroup title={WORDS.tools.readOnly} tools={groups.readOnly} alwaysAsks={server.everyday?.alwaysAsks} readOnly={readOnly} saving={saving} failed={failed} unsure={unsure?.tool ?? null} onPick={(tool, choice) => void pick(tool, choice)} onCheckAgain={() => unsure && void checkAgain(unsure)} />
+						<ToolGroup title={WORDS.tools.change} tools={groups.change} alwaysAsks={server.everyday?.alwaysAsks} readOnly={readOnly} saving={saving} failed={failed} unsure={unsure?.tool ?? null} onPick={(tool, choice) => void pick(tool, choice)} onCheckAgain={() => unsure && void checkAgain(unsure)} />
+						{!server.choicesUnreadable && <PaneFoot>{server.everyday ? WORDS.tools.appliesEveryday : WORDS.tools.applies}</PaneFoot>}
 					</>
 				)}
 			</section>
@@ -631,20 +636,20 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 									<span className="settings-row-label">{WORDS.remove.title}</span>
 									<span className="settings-row-sub">{WORDS.remove.line}</span>
 								</div>
-								<button type="button" className={next ? "rs-btn rs-btn-danger rs-btn-danger-soft" : "rs-btn rs-btn-danger"} disabled={busy === "remove"} aria-busy={busy === "remove" || undefined} onClick={() => work.remove(server)}>{WORDS.button.remove}</button>
+								<button type="button" className="rs-btn rs-btn-danger rs-btn-danger-soft" disabled={busy === "remove"} aria-busy={busy === "remove" || undefined} onClick={() => work.remove(server)}>{WORDS.button.remove}</button>
 							</div>
 						</div>
 					) : imported ? (
 						<p className="connector-note">{WORDS.importedNote(imported)}</p>
 					) : null}
-					{fileNote && <p className="connector-note">{fileNote.before}<code>{fileNote.file}</code>{fileNote.after}</p>}
+					{fileNote && <p className="connector-note">{withParts(fileNote.line, { file: <code>{fileNote.file}</code> })}</p>}
 				</div>
 			)}
 			{failure && (
 				<div className="checkpoint-proposal-error connector-page-error" role="alert">
-					<span>{resetFailure?.inLine === failure ? resetFailure.text : failure.retry === "reset" ? CONNECTOR_REQUEST_LINES.removeChoicesUnreadableBesideReset : failure.text}</span>
-					{failure.retry === "remove" && <button type="button" className={next ? "rs-btn rs-btn-sm" : "rs-btn"} onClick={() => work.remove(server, true)}>{WORDS.button.tryAgain}</button>}
-					{failure.retry === "reset" && !readOnly && <button type="button" className={next ? "rs-btn rs-btn-sm" : "rs-btn"} disabled={resetting} aria-busy={resetting || undefined} onClick={() => void resetChoices(failure)}>{WORDS.tools.reset}</button>}
+					<span>{resetFailure?.inLine === failure ? resetFailure.text : failure.retry === "reset" ? said(CONNECTOR_REQUEST_LINES.removeChoicesUnreadableBesideReset) : failure.text}</span>
+					{failure.retry === "remove" && <button type="button" className="rs-btn rs-btn-sm" onClick={() => work.remove(server, true)}>{WORDS.button.tryAgain}</button>}
+					{failure.retry === "reset" && !readOnly && <button type="button" className="rs-btn rs-btn-sm" disabled={resetting} aria-busy={resetting || undefined} onClick={() => void resetChoices(failure)}>{WORDS.tools.reset}</button>}
 				</div>
 			)}
 		</div>
@@ -661,7 +666,6 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
  * so Remove sits under it and asks the page's own remove question.
  */
 function AddressEdit({ server, focus, addressFixed, onCancel, onSaved, onOutOfDate, onRemove }: { server: McpConnectorStatus; focus: ConnectorEdit; addressFixed: boolean; onCancel: () => void; onSaved: (sameSite: boolean, keyOnly: boolean) => Promise<void>; onOutOfDate: (message: string) => Promise<void>; onRemove?: () => void }) {
-	const next = useSettingsLookNext();
 	const [url, setUrl] = useState(server.target);
 	const [key, setKey] = useState("");
 	const [saving, setSaving] = useState(false);
@@ -723,19 +727,18 @@ function AddressEdit({ server, focus, addressFixed, onCancel, onSaved, onOutOfDa
 				? <span className="connector-address">{server.target}</span>
 				: <input ref={addressRef} type="text" className="connector-edit-input" aria-label={WORDS.details.address} value={url} onChange={(e) => setUrl(e.target.value)} />}
 			{/* The same site's line points down to the key field, so it goes above it; the others say what the move needs, under it. */}
-			{keyKept && hint && <p className="connector-edit-hint">{hint}</p>}
+			{keyKept && hint && <p className="connector-edit-hint">{said(hint)}</p>}
 			{asksKey && <input ref={keyRef} type="password" className="connector-edit-input" aria-label={WORDS.details.key} placeholder={WORDS.details.key} value={key} onChange={(e) => setKey(e.target.value)} />}
-			{!keyKept && hint && <p className="connector-edit-hint">{hint}</p>}
+			{!keyKept && hint && <p className="connector-edit-hint">{said(hint)}</p>}
 			{!moves && onRemove && <button type="button" className="rs-btn connector-way" onClick={onRemove}>{WORDS.button.remove}</button>}
 			{error && <p className="connector-row-error" role="alert">{error}</p>}
 			<div className="settings-form-foot connector-edit-foot">
-				{/* The settings look puts Save first, then a quiet Cancel. */}
-				{!next && <button type="button" className="rs-btn" disabled={saving} onClick={onCancel}>{WORDS.button.cancel}</button>}
+				{/* Save first, then a quiet Cancel. */}
 				<button type="button" className={`rs-btn rs-btn-primary connector-slot-btn${saving ? " is-busy" : ""}`} disabled={!canSave} aria-busy={saving || undefined} onClick={() => void save()}>
 					<span className="connector-slot-label">{WORDS.button.save}</span>
 					{saving && <span className="spinner" aria-hidden="true" />}
 				</button>
-				{next && <button type="button" className="rs-btn rs-btn-quiet" disabled={saving} onClick={onCancel}>{WORDS.button.cancel}</button>}
+				<button type="button" className="rs-btn rs-btn-quiet" disabled={saving} onClick={onCancel}>{WORDS.button.cancel}</button>
 			</div>
 		</div>
 	);

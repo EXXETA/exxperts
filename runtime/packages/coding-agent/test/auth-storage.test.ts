@@ -6,6 +6,7 @@ import { registerOAuthProvider } from "@exxeta/exxperts-ai/oauth";
 import lockfile from "proper-lockfile";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AuthStorage, AuthStorageNotSavedError } from "../src/core/auth-storage.js";
+import { ModelRegistry } from "../src/core/model-registry.js";
 import { clearConfigValueCache } from "../src/core/resolve-config-value.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
@@ -388,6 +389,7 @@ describe("AuthStorage", () => {
 			const providerId = registerRefreshingProvider();
 			authStorage = AuthStorage.create(authJsonPath);
 			leaveLock(authJsonPath, { pid: deadPid() });
+			leaveLock(`${authJsonPath}.renewal`, { pid: deadPid() });
 
 			const started = Date.now();
 			const key = await authStorage.getApiKey(providerId);
@@ -421,11 +423,11 @@ describe("AuthStorage", () => {
 			}
 		});
 
-		test("a holder in this very run keeps its lock: a sync read beside its own refresh", async () => {
+		test("a slow renewal keeps nobody from the file: keys are read beside it, and a sign-out made meanwhile stays", async () => {
 			const providerId = `test-own-lock-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 			let finish: () => void = () => {};
 			let refreshing: () => void = () => {};
-			const begun = new Promise<void>((resolve) => {
+			let begun = new Promise<void>((resolve) => {
 				refreshing = resolve;
 			});
 			registerOAuthProvider({
@@ -443,16 +445,27 @@ describe("AuthStorage", () => {
 				},
 				getApiKey: (credentials) => `Bearer ${credentials.access}`,
 			});
-			writeAuthJson({ [providerId]: { type: "oauth", refresh: "r", access: "old", expires: Date.now() - 10_000 } });
-			authStorage = AuthStorage.create(authJsonPath);
-			const refresh = authStorage.getApiKey(providerId);
-			await begun;
+			for (const signsOut of [false, true]) {
+				writeAuthJson({ [providerId]: { type: "oauth", refresh: "r", access: "old", expires: Date.now() - 10_000 }, openai: { type: "api_key", key: "sk-beside" } });
+				authStorage = AuthStorage.create(authJsonPath);
+				const refresh = authStorage.getApiKey(providerId);
+				await begun;
+				await vi.waitFor(() => expect(existsSync(lockOf(`${authJsonPath}.renewal`))).toBe(true));
 
-			const beside = AuthStorage.create(authJsonPath);
+				const beside = AuthStorage.create(authJsonPath);
+				expect(await beside.getApiKey("openai")).toBe("sk-beside");
+				beside.set("mistral", { type: "api_key", key: "sk-new" });
+				if (signsOut) beside.logout(providerId);
+				finish();
 
-			expect(beside.drainErrors().map((error) => (error as NodeJS.ErrnoException).code)).toEqual(["ELOCKED"]);
-			finish();
-			expect(await refresh).toBe("Bearer refreshed-access-token");
+				expect(await refresh).toBe(signsOut ? undefined : "Bearer refreshed-access-token");
+				const saved = JSON.parse(readFileSync(authJsonPath, "utf-8"));
+				expect([saved[providerId]?.access, saved.mistral.key]).toEqual([signsOut ? undefined : "refreshed-access-token", "sk-new"]);
+				expect(existsSync(lockOf(`${authJsonPath}.renewal`))).toBe(false);
+				begun = new Promise<void>((resolve) => {
+					refreshing = resolve;
+				});
+			}
 		});
 
 		test("another computer's lock waits for the stale rule, even with a pid that is dead here", () => {
@@ -719,6 +732,63 @@ describe("AuthStorage", () => {
 
 			expect(status).toEqual({ configured: true, source: "fallback", label: "custom provider config" });
 			expect(JSON.stringify(status)).not.toContain("secret-fallback-key");
+		});
+	});
+
+	describe("a Claude plan", () => {
+		const earlier = { type: "oauth", access: "sk-ant-oat01-earlier", refresh: "earlier-refresh", expires: Date.now() + 3_600_000 };
+
+		test("an earlier sign-in is never used, and its tokens leave the file", async () => {
+			writeAuthJson({ anthropic: earlier, openai: { type: "api_key", key: "kept" } });
+			authStorage = AuthStorage.create(authJsonPath);
+			expect(authStorage.signInRetired("anthropic")).toBe(true);
+			expect(await authStorage.getApiKey("anthropic")).toBeUndefined();
+
+			expect(authStorage.forgetRetiredSignIn()).toBe(true);
+			expect(readFileSync(authJsonPath, "utf-8")).not.toContain("earlier");
+			// The row still says what changed after a restart, until something is connected.
+			const later = AuthStorage.create(authJsonPath);
+			expect(later.signInRetired("anthropic")).toBe(true);
+			expect(later.forgetRetiredSignIn()).toBe(false);
+			expect(await later.getApiKey("openai")).toBe("kept");
+			later.set("anthropic", { type: "claude_code" });
+			expect(AuthStorage.create(authJsonPath).signInRetired("anthropic")).toBe(false);
+		});
+
+		test("a key in the environment never takes the place of an earlier sign-in", async () => {
+			const before = process.env.ANTHROPIC_API_KEY;
+			process.env.ANTHROPIC_API_KEY = "billed-key";
+			try {
+				writeAuthJson({ anthropic: earlier });
+				authStorage = AuthStorage.create(authJsonPath);
+				authStorage.forgetRetiredSignIn();
+				const registry = ModelRegistry.inMemory(authStorage);
+				const model = registry.find("anthropic", "claude-opus-5-5")!;
+				expect(authStorage.hasAuth("anthropic")).toBe(false);
+				expect(authStorage.getAuthStatus("anthropic")).toEqual({ configured: false });
+				expect(await authStorage.getApiKey("anthropic")).toBeUndefined();
+				expect(await registry.getApiKeyForProvider("anthropic")).toBeUndefined();
+				expect((await registry.getApiKeyAndHeaders(model)).ok).toBe(false);
+
+				authStorage.remove("anthropic");
+				expect(await authStorage.getApiKey("anthropic")).toBe("billed-key");
+			} finally {
+				if (before === undefined) delete process.env.ANTHROPIC_API_KEY;
+				else process.env.ANTHROPIC_API_KEY = before;
+			}
+		});
+
+		test("Claude Code stands where a key would, and not on a shared server", async () => {
+			authStorage = AuthStorage.inMemory({ anthropic: { type: "claude_code" } });
+			expect(await authStorage.getApiKey("anthropic")).toBe("claude-code");
+			authStorage = AuthStorage.inMemory({ anthropic: { type: "claude_code", billed: true } });
+			expect(await authStorage.getApiKey("anthropic")).toBe("claude-code-billed");
+			process.env.EXXPERTS_SHARED_SERVER = "1";
+			try {
+				expect(await authStorage.getApiKey("anthropic")).toBeUndefined();
+			} finally {
+				delete process.env.EXXPERTS_SHARED_SERVER;
+			}
 		});
 	});
 

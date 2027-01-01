@@ -57,9 +57,9 @@ export function filterSkillPicks(entries: readonly SkillPickEntry[], query: stri
 	return [...starts, ...holds];
 }
 
-/** The draft after a pick: its first word becomes "/name " and the rest stays, a line break after the word too; `caret` goes after the space. */
-export function draftAfterSkillPick(draft: string, name: string): { draft: string; caret: number } {
+/** The draft after a pick: what was typed up to the caret becomes "/name " and the rest stays, a word the "/" was put right in front of and a line break too; `caret` goes after the space. */
+export function draftAfterSkillPick(draft: string, typed: number, name: string): { draft: string; caret: number } {
 	const picked = `/${name} `;
-	const rest = draft.replace(/^\/\S*[ \t]*/, "");
+	const rest = draft.slice(typed).replace(/^[ \t]+/, "");
 	return { draft: `${picked}${rest}`, caret: picked.length };
 }

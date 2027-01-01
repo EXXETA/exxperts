@@ -9,17 +9,18 @@
 //   with only a file has one, as any message she typed;
 // - Clear screen empties the view, also after a reload, and Earlier messages brings it back in place; the room's menu
 //   offers Delete conversation beside it, and no other delete;
-// - a device that may only view can't go into the room, so it is offered none of it;
-// - the row under her newest message reads Copy, Edit, Delete, on a desktop and on a phone.
+// - a device that may only view can't go into the room and only reads it, so it is offered none of it;
+// - her newest message has Copy and Edit beside it on a desktop, and Reply and Delete in its menu; on a phone the menu has them all.
 // - a message taken into a running answer at a step, a card's or one with none, and the message whose answer took it:
 //   no bin, also once a later message is deleted and the chat is drawn in parts, and after a reload.
 // Offline: the stand-in answers on this computer. Throwaway HOME.
 import fs from "node:fs";
 import path from "node:path";
 import { chromium, type BrowserContextOptions, type Page } from "playwright";
+import { fromMore, inMore } from "./smoke-message-menu.js";
 import { desktop, phone } from "./settings-look-smoke-parts.js";
 import { assert, SizeLimitRoom, SizeLimitRooms, useScratchHome, waitUntil } from "./size-limit-setup.js";
-import { chooseInRoomMenu, roomMenuItems } from "./smoke-open-app.js";
+import { allRoomsLink, chooseInRoomMenu, roomMenuItems } from "./smoke-open-app.js";
 import { sendFromBox } from "./smoke-wait.js";
 
 {
@@ -51,7 +52,8 @@ const question = (page: Page) => page.getByRole("alertdialog");
 
 async function enter(page: Page, name = ROOM): Promise<void> {
 	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
-	await page.locator("textarea").first().waitFor();
+	// Not the frame a room shows first: what happens elsewhere reaches only an open room.
+	await page.locator(".workbench:not(.room-frame) textarea").first().waitFor();
 }
 async function open(options: BrowserContextOptions, viewOnly = false, name = ROOM): Promise<Page> {
 	const page = await (await browser.newContext(options)).newPage();
@@ -61,9 +63,9 @@ async function open(options: BrowserContextOptions, viewOnly = false, name = ROO
 		await enter(page, name);
 		return page;
 	}
-	// A device that may only view can't go into a room: its door opens the room's notes to read.
+	// A device that may only view can't go into a room: its door opens the room as a page to read.
 	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
-	await page.locator(".memory-panel").waitFor();
+	await page.locator(".look-room .messages").waitFor();
 	return page;
 }
 /** The room again from the start, as after closing the app's window. */
@@ -72,8 +74,7 @@ async function reopen(page: Page): Promise<void> {
 	await enter(page);
 }
 async function pressBin(page: Page, words: string): Promise<void> {
-	await mine(page, words).hover();
-	await mine(page, words).getByRole("button", { name: "Delete", exact: true }).click();
+	await fromMore(mine(page, words), "Delete…");
 	await question(page).waitFor();
 }
 
@@ -102,11 +103,12 @@ try {
 		const looking = (shown = await open(options));
 		await mine(looking, "PG1003").hover();
 		await mine(looking, "PG1003").getByRole("button", { name: "Edit", exact: true }).waitFor({ state: "attached" });
-		const labels = await mine(looking, "PG1003").locator(".message-actions button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? ""));
-		assert(labels.length === 3 && labels[0].startsWith("Copy") && labels[1] === "Edit" && labels[2] === "Delete", `on a ${width} the row under her newest message reads Copy, Edit, Delete, got ${JSON.stringify(labels)}`);
+		const labels = await mine(looking, "PG1003").locator(".message-actions button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? "")), menu = await inMore(mine(looking, "PG1003"));
+		assert(labels.length === 3 && labels[0].startsWith("Copy") && labels[1] === "Edit" && labels[2] === "More", `on a ${width} the marks beside her newest message are Copy, Edit, More, got ${JSON.stringify(labels)}`);
+		assert(JSON.stringify(menu) === JSON.stringify([...(width === "phone" ? ["Copy", "Edit"] : []), "Reply", "Delete…"]), `on a ${width} its menu has the rest, got ${JSON.stringify(menu)}`);
 		await looking.close();
 	}
-	pass("the row under her newest message reads Copy, Edit, Delete, on a desktop and on a phone");
+	pass("her newest message has Copy and Edit beside it on a desktop, and Reply and Delete in its menu; on a phone the menu has them all");
 
 	let page = (shown = await open(desktop()));
 	await mine(page, "PG1001").waitFor();
@@ -134,24 +136,28 @@ try {
 	await back.click();
 	await mine(page, "PG1002").waitFor();
 	await mine(page, "PG1003").waitFor();
-	pass("Clear screen empties only the view, and Earlier messages brings it back");
+	await waitUntil(() => page.locator(".messages").evaluate((chat) => chat.scrollHeight - chat.scrollTop - chat.clientHeight <= 2), "the chat stands at what was cleared last, not at its beginning");
+	pass("Clear screen empties only the view, and Earlier messages brings it back at its end");
 
 	// A room is open in one window at a time.
 	await page.close();
 	const looking = (shown = await open(phone(), true));
-	assert(new URL(looking.url()).hash === "#/rooms" && await looking.locator(".bubble-row").count() === 0, "the room's door opened its notes, not the room");
-	assert(await looking.getByRole("button", { name: "Delete", exact: true }).count() === 0 && await looking.getByRole("button", { name: "More for this room", exact: true }).count() === 0, "no bin, and no room menu");
+	assert(await looking.locator("textarea").count() === 0, "the room's door opened it to read, with no message box");
+	await looking.getByRole("button", { name: "Earlier messages", exact: true }).click();
+	await mine(looking, "PG1003").waitFor();
+	await mine(looking, "PG1003").hover();
+	assert(!(await inMore(mine(looking, "PG1003"))).includes("Delete…") && await looking.getByRole("button", { name: "More for this room", exact: true }).count() === 0, "no bin on what it reads, and no room menu");
 	await looking.close();
-	pass("a device that may only view can't go into the room, so it is offered none of it");
+	pass("a device that may only view can't go into the room and only reads it, so it is offered none of it");
 
 	page = shown = await open(desktop());
 	// The screen is still clear: Earlier messages shows the chat again, and with it Clear screen.
 	await page.getByRole("button", { name: "Earlier messages", exact: true }).click();
 	await mine(page, "PG1003").waitFor();
 	const offered = await roomMenuItems(page);
-	assert(offered.includes("Clear screen") && JSON.stringify(offered.filter((label) => /delete/i.test(label))) === JSON.stringify(["Delete conversation"]), `the room's menu offers Clear screen, and Delete conversation as its only delete, got ${JSON.stringify(offered)}`);
+	assert(offered.some((label) => label.startsWith("Clear screen")) && JSON.stringify(offered.filter((label) => /delete/i.test(label))) === JSON.stringify(["Delete conversation"]), `the room's settings offer Clear screen, and Delete conversation as its only delete, got ${JSON.stringify(offered)}`);
 	await page.close();
-	pass("the room's menu offers Clear screen and Delete conversation, and no way to delete messages by time");
+	pass("the room's settings offer Clear screen and Delete conversation, and no way to delete messages by time");
 
 	// A delete's stretch on the page, as the server's (forget-messages.ts, takenBy): from her message to her next one that
 	// stays. What only the page holds there (thinking) goes; another room's answer and a note line not read yet stay.
@@ -166,12 +172,13 @@ try {
 
 	const thought = (code: string) => `Weighing ${code} quietly`;
 	rooms.gateway.thinkWith = (asked) => thought(/PG8\d{3}/.exec(asked)?.[0] ?? "nothing");
-	/** Her messages, sent from this window's box, each answered after a thought. */
+	/** Her messages, sent from this window's box, each answered after a thought, which she opens while it goes on. */
 	const sayThinking = async (page: Page, room: SizeLimitRoom, codes: readonly string[]) => {
+		rooms.gateway.afterThinking = () => page.locator('.wk-thought .wk-head[aria-expanded="false"]').click();
 		for (const code of codes) {
 			await page.locator("textarea").first().fill(`Think about ${code}`);
 			await sendFromBox(page);
-			await page.getByText(`Answered: Think about ${code}`).waitFor();
+			await page.getByRole("main").getByText(`Answered: Think about ${code}`).waitFor();
 			await room.settled(`the answer to ${code}`);
 		}
 	};
@@ -254,7 +261,7 @@ try {
 		pass("a window cut off during a delete is back with no reload: nothing of the deleted answer's thinking is left");
 	}
 
-	rooms.gateway.thinkWith = undefined;
+	rooms.gateway.thinkWith = rooms.gateway.afterThinking = undefined;
 
 	// Another room's answer joins after her first message, and her next one carries it to the model; a scheduled run's
 	// message and its answer follow.
@@ -277,11 +284,11 @@ try {
 	assert((await rooms.json(`/api/persistent-agents/${kinds.id}/threads/${kinds.conversationId}`, "PUT", { ...kindsRecord, items: [...kindsRecord.items, { kind: "user", id: "sched_kinds_run", text: "Scheduled PG9005", ts: Date.now() }, { kind: "assistant", id: "sched_kinds_run-a1", text: "The run answers PG9006" }] })).status === 200, "a scheduled message and its answer join the chat");
 	page = shown = await open(desktop(), false, "Kinds Room");
 	await mine(page, "PG9005").waitFor();
-	const bins = async (words: string) => { await mine(page, words).hover(); return mine(page, words).getByRole("button", { name: "Delete", exact: true }).count(); };
+	const bins = async (words: string) => (await inMore(mine(page, words))).filter((label) => label === "Delete…").length;
 	assert(await bins("PG9001") === 1 && await bins("PG9004") === 1 && await bins("PG9007") === 1, "her typed messages have the bin, one with only a file too");
 	assert(await bins("PG9003") === 0, "the message that carried the other room's answer has none");
 	assert(await bins("PG9005") === 0, "the scheduled run's message has none");
-	assert(await page.getByRole("button", { name: "Delete", exact: true }).count() === 3, "no reply, card or answer has one");
+	for (const answer of await page.locator(".bubble-row.with-marks:not(.user)").all()) assert(!(await inMore(answer)).includes("Delete…"), "no answer has one");
 	await pressBin(page, "PG9007");
 	await question(page).getByRole("button", { name: "Delete", exact: true }).click();
 	await mine(page, "PG9007").waitFor({ state: "detached" });
@@ -323,19 +330,19 @@ try {
 	const earlierButton = page.getByRole("button", { name: "Earlier messages", exact: true });
 	if (await earlierButton.count()) await earlierButton.click();
 	await mine(page, "PG3001").waitFor();
-	await page.getByText("Ran whoami").first().waitFor();
+	await page.locator(".steps-beside").first().waitFor({ state: "attached" });
 	await pressBin(page, "PG3001");
 	await question(page).getByRole("button", { name: "Delete", exact: true }).click();
 	await mine(page, "PG3001").waitFor({ state: "detached" });
-	assert(await page.getByText("Ran whoami").count() > 0, "the open conversation's step stays on screen");
+	assert(await page.locator(".steps-beside").count() > 0, "the open conversation's step stays on screen");
 	// A new message saves what the page holds of the open conversation.
 	await page.locator(".composer-box textarea").fill("After PG3003");
 	await page.keyboard.press("Enter");
-	await page.getByText("Answered: After PG3003").waitFor();
+	await page.getByRole("main").getByText("Answered: After PG3003").waitFor();
 	await page.goto(`${rooms.signInUrl}#/rooms`);
 	await enter(page, "Clash Room");
 	await mine(page, "PG3002").waitFor();
-	await page.getByText("Ran whoami").first().waitFor();
+	await page.locator(".steps-beside").first().waitFor({ state: "attached" });
 	const kept = (await rooms.json(`/api/persistent-agents/${clash.id}/threads/${clash.open}`)).body.thread;
 	assert(JSON.stringify(kept.items).includes("whoami"), `the open conversation keeps its step, got ${JSON.stringify(kept.items.map((item: any) => item.id))}`);
 	await page.close();
@@ -391,7 +398,7 @@ try {
 	await page.goto(`${rooms.signInUrl}#/rooms`);
 	await enter(page, "Lost Room");
 	await mine(page, "PG5001").waitFor();
-	await page.getByText("Ran date").first().waitFor();
+	await page.locator(".steps-beside").first().waitFor({ state: "attached" });
 	// The server deletes, and its answer never reaches the page.
 	let firstSent = false;
 	let firstLost = false;
@@ -410,8 +417,8 @@ try {
 	await pressBin(page, "PG5001");
 	await question(page).getByRole("button", { name: "Delete", exact: true }).click();
 	await mine(page, "PG5001").waitFor({ state: "detached" });
-	assert(await page.getByText("Ran date").count() === 0, "its step leaves the screen too");
-	assert(await page.getByText("Answered: Earlier PG5001").count() === 0, "its answer leaves the screen too");
+	assert(await page.locator(".steps-beside").count() === 0, "its step leaves the screen too");
+	assert(await page.getByRole("main").getByText("Answered: Earlier PG5001").count() === 0, "its answer leaves the screen too");
 	await page.close();
 	pass("a message of an earlier conversation deleted again after a lost answer leaves with its answer and step");
 
@@ -604,19 +611,19 @@ try {
 			await pressBin(page, "PG8201");
 			await question(page).getByRole("button", { name: "Delete", exact: true }).click();
 			await mine(page, "PG8201").waitFor({ state: "detached" });
-			await page.getByText(COPY_LEFT).waitFor();
+			await page.getByRole("main").getByText(COPY_LEFT).waitFor();
 		} finally {
 			fs.chmodSync(traces, 0o700); // portability-ok: skipped on Windows and for root, above
 		}
 		// Told once, on this screen: the chat goes on and is opened again, and the line is not in it, as no copy is left.
 		await page.locator("textarea").first().fill("Next one PG8202");
 		await page.locator("button.send-btn").click();
-		await page.getByText("Answered: Next one PG8202").first().waitFor();
+		await page.getByRole("main").getByText("Answered: Next one PG8202").first().waitFor();
 		await page.locator("button.send-btn").waitFor();
 		await page.goto(`${rooms.signInUrl}#/rooms`);
 		await enter(page, "Copy Left Room");
 		await mine(page, "PG8202").waitFor();
-		assert(await page.getByText(COPY_LEFT).count() === 0, "the line about a copy left is not kept in the chat");
+		assert(await page.getByRole("main").getByText(COPY_LEFT).count() === 0, "the line about a copy left is not kept in the chat");
 		assert(await mine(page, "PG8201").count() === 0, "the deleted message stays gone");
 		await page.close();
 		pass("a message that goes while a copy is still in a file: one line says so, on that screen only");
@@ -640,10 +647,9 @@ try {
 			await route.continue();
 		});
 	});
-	await mine(page, "PG6001").hover();
-	await mine(page, "PG6001").getByRole("button", { name: "Delete", exact: true }).click();
+	await fromMore(mine(page, "PG6001"), "Delete…");
 	await previewHeld;
-	await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
+	await allRoomsLink(page).click();
 	await enter(page, "Other Room");
 	const answered = page.waitForEvent("requestfinished", (request) => request.url().endsWith("/forget-messages"));
 	releasePreview();
@@ -675,7 +681,7 @@ try {
 	for (const code of ["PG5001", "PG5002", "PG5003"]) {
 		await page.locator(".composer-box textarea").fill(`Next ${code}`);
 		await page.keyboard.press("Enter");
-		await page.getByText(`Answered: Next ${code}`).waitFor();
+		await page.getByRole("main").getByText(`Answered: Next ${code}`).waitFor();
 	}
 	await pressBin(page, "PG5002");
 	await question(page).getByRole("button", { name: "Delete", exact: true }).click();
@@ -693,7 +699,7 @@ try {
 	page = shown = await open(desktop(), false, "Reveal Room");
 	await page.locator(".composer-box textarea").fill("Keep PG7001");
 	await sendFromBox(page);
-	await page.getByText("Answered: Keep PG7001").waitFor();
+	await page.getByRole("main").getByText("Answered: Keep PG7001").waitFor();
 	// The page draws no further step of an answer until the steps held here are let go.
 	await page.evaluate(() => {
 		const held: FrameRequestCallback[] = [];
@@ -712,8 +718,8 @@ try {
 	await waitUntil(() => rooms.gateway.requests.length > askedBefore, "the answer to PG7002 is asked for");
 	await revealing.settled("the answer to PG7002");
 	const answerRow = page.locator(".bubble-row").filter({ hasText: "PG7003" });
-	await mine(page, "PG7002").hover();
-	await mine(page, "PG7002").getByRole("button", { name: "Delete", exact: true }).click({ timeout: 30_000 });
+	await waitUntil(async () => (await inMore(mine(page, "PG7002"))).includes("Delete…"), "PG7002 can be deleted");
+	await fromMore(mine(page, "PG7002"), "Delete…");
 	await question(page).getByRole("button", { name: "Delete", exact: true }).click();
 	await mine(page, "PG7002").waitFor({ state: "detached" });
 	rooms.gateway.answerWith = undefined;
@@ -721,9 +727,9 @@ try {
 	// A new message puts the rest of whatever is still revealed on screen before its own answer.
 	await page.locator(".composer-box textarea").fill("Next PG7004");
 	await sendFromBox(page);
-	await page.getByText("Answered: Next PG7004").waitFor();
+	await page.getByRole("main").getByText("Answered: Next PG7004").waitFor();
 	assert(await answerRow.count() === 0 && !(await page.locator("body").innerText()).includes("and the answer goes on"), "the deleted answer stays away once its reveal goes on");
-	assert(await mine(page, "PG7001").count() === 1 && await page.getByText("Answered: Keep PG7001").count() === 1, "the message beside it and its answer stay");
+	assert(await mine(page, "PG7001").count() === 1 && await page.getByRole("main").getByText("Answered: Keep PG7001").count() === 1, "the message beside it and its answer stay");
 	await page.close();
 	pass("an answer deleted while the page still reveals it stays away");
 

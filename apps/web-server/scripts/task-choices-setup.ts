@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseSessionEntries, type SessionEntry } from "@exxeta/exxperts-runtime";
+import { longAnswer } from "./smoke-long-answer.js";
 import { assert, SizeLimitRooms, type SizeLimitRoom, waitUntil, useScratchHome } from "./size-limit-setup.js";
 
 export const rooms = new SizeLimitRooms({ contextWindow: 128_000, settings: {} });
@@ -43,6 +44,17 @@ export async function quietRoom(name: string, says: string, before?: (roomId: st
 	fs.rmSync(path.join(rooms.roomDir(room.id), "runtime", "unseen-landed-answer.json"));
 	assert(!(await waits(room.id)), "no answer waits before the run");
 	return room;
+}
+
+/** A room whose chat already holds a long answer: a full context is shortened only where that takes off a tenth of it. */
+export async function longChatRoom(name: string, says: string): Promise<SizeLimitRoom> {
+	const { setOneChat } = await import("../src/one-chat-switch.js");
+	rooms.gateway.answerWith = longAnswer(90_000);
+	try {
+		return await quietRoom(name, says, (id) => setOneChat(id, true));
+	} finally {
+		rooms.gateway.answerWith = undefined;
+	}
 }
 
 /** A task due in a second, run to its end: what the run was answered with, and its record. `ends`: the statuses that end it. */

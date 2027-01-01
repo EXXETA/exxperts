@@ -3,7 +3,7 @@
 // before approval writes it. Every adjustment answers with the whole run, so
 // the screen re-renders from the server's numbers and never recomputes one.
 
-import { ApiRequestError, apiFetch, fetchJson } from "./api";
+import { ApiRequestError, apiFetch, fetchJson, serverSentence } from "./api";
 import type { AbsorbApprovalResponse, AbsorbAvailability, AbsorbDiscussionMessage, AbsorbDiscussionSignoffResponse, AbsorbDiscussionTurnResponse, AbsorbProposalSourceMetadata, AbsorbRun, AbsorbRunStart, FoldGuidance, PersistentAgentId } from "./types";
 
 function absorbBase(agentId: PersistentAgentId): string {
@@ -43,8 +43,7 @@ export async function startAbsorbRun(agentId: PersistentAgentId, assessmentMarkd
 	type ErrorBody = { error?: unknown; message?: unknown; code?: unknown; runId?: unknown; details?: { runId?: unknown } };
 	let body: ErrorBody | null = null;
 	try { body = await res.json() as ErrorBody; } catch {}
-	if (body?.error) message = String(body.error);
-	else if (body?.message) message = String(body.message);
+	message = serverSentence(body) ?? message;
 	if (res.status === 409 && body?.code === "absorb_run_active") {
 		const activeRunId = typeof body.details?.runId === "string" && body.details.runId ? body.details.runId : typeof body.runId === "string" && body.runId ? body.runId : null;
 		throw new AbsorbRunActiveError(message, activeRunId);

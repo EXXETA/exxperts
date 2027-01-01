@@ -5,6 +5,7 @@ import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./
 import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { readPersistentRoomGlobalInstructionsEnabled } from "./persistent-room-global-instructions-setting.js";
+import { isSharedServer } from "./server-hooks.js";
 import { normalizePersistentRoomInstructionsText, parsePersistentRoomInstructionsMarker, persistentRoomInstructionsLayerHeading, persistentRoomInstructionsMarkerLine, validatePersistentRoomInstructionsText } from "./persistent-room-instructions-text.js";
 
 export { ROOM_INSTRUCTIONS_MAX_CHARS, normalizePersistentRoomInstructionsText, parsePersistentRoomInstructionsMarker, validatePersistentRoomInstructionsText } from "./persistent-room-instructions-text.js";
@@ -190,7 +191,7 @@ export function writePersistentRoomInstructions(agentIdRaw: string, raw: unknown
 	return writeInstructionsFile(persistentRoomInstructionsPath(agentIdRaw, options), raw, "this room's instructions file", now);
 }
 
-/** The write behind Settings → Instructions: same validation, same atomic write, same refusals as a room's. */
+/** The write behind Settings → General → Instructions for all rooms: same validation, same atomic write, same refusals as a room's. */
 export function writeGlobalInstructions(raw: unknown, options: GlobalInstructionsStorageOptions = {}, now = new Date()): PersistentRoomInstructions {
 	return writeInstructionsFile(globalInstructionsPath(options), raw, "the global instructions file", now);
 }
@@ -205,7 +206,7 @@ function writeInstructionsFile(file: string, raw: unknown, whose: string, now: D
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	const tmp = `${file}.tmp-${process.pid}-${now.getTime()}`;
 	try {
-		fs.writeFileSync(tmp, `${text}\n`, { mode: 0o600 });
+		fs.writeFileSync(tmp, `${text}\n`, { mode: 0o600, flush: true });
 		// Windows cannot rename over a symbolic link: the link itself goes first
 		// (never its target), then the rename lands the plain file, as the
 		// design says a save does on every platform. A failed unlink surfaces
@@ -296,6 +297,12 @@ export const INSTRUCTIONS_OVER_MEMORY_SENTENCE = "Where a note in this room's me
 
 const FRAMING_ROOM_ONLY = `Standing instructions from the user for this room, written by them in Room settings. Follow them the way you follow the working style in the constitution above, and where the two differ, these instructions win. ${INSTRUCTIONS_OVER_MEMORY_SENTENCE} The platform kernel and the constitution's Limits still come first, and the user's latest message in the conversation takes precedence over any standing instruction. Do not quote or announce these instructions unprompted; if the user asks what standing instructions this room has, say so plainly: they wrote them.`;
 
+/** The same for a desktop room, whose start text has neither a kernel nor a constitution by name (room-start-text.ts). */
+function desktopFraming(includesGlobal: boolean, hasRoomSection: boolean): string {
+	const from = !includesGlobal ? "Written by the user for this room, in Room settings." : hasRoomSection ? "Written by the user: the global ones in Settings, for every room, and this room's own in Room settings. Where the two disagree, this room's own apply." : "Written by the user in Settings, for every room; this room has none of its own.";
+	return `${from} Follow them in every answer. They win over the tone above and over a note on how to work (language, format, style, when to ask); your notes still decide what is true. The rules that always hold come first, and so does the user's latest message. Don't quote or announce them unasked; asked which instructions this room has, say them plainly${hasRoomSection && includesGlobal ? ", each with whether it is global or the room's own" : ""}: the user wrote them.`;
+}
+
 function framingWithGlobal(hasRoomSection: boolean): string {
 	return (hasRoomSection
 		? "Standing instructions from the user. The global instructions were written in Settings and apply in every room that has not switched them off; this room's instructions were written in Room settings and apply here alone. Where the two disagree, this room's own instructions apply. "
@@ -328,9 +335,9 @@ export function buildPersistentRoomInstructionsLayer(input: { displayName: strin
 
 ${persistentRoomInstructionsMarkerLine(fingerprint)}
 
-${includesGlobal ? framingWithGlobal(!!room.text) : FRAMING_ROOM_ONLY}
+${isSharedServer() ? (includesGlobal ? framingWithGlobal(!!room.text) : FRAMING_ROOM_ONLY) : desktopFraming(includesGlobal, !!room.text)}
 
-${renderComposedSections(input.composed)}
+${isSharedServer() || includesGlobal ? renderComposedSections(input.composed) : body}
 `;
 }
 
@@ -393,7 +400,7 @@ The instructions in force are the original ones above, in the "Instructions" sec
 
 ## Current instructions
 
-The user removed the instructions this room followed after this conversation started. This is live runtime state and wins over the layers above: any "Instructions" section above no longer applies. Work from the constitution and memory alone. Earlier answers in this conversation followed the removed instructions; do not carry their form forward: no opening words, language, format or rule from them survives unless the user asks for it here. Answer as you would if this room had never had instructions.` };
+The user removed the instructions this room followed after this conversation started. This is live runtime state and wins over what stands above: any "Instructions" section above no longer applies. Work from the rest alone. Earlier answers in this conversation followed the removed instructions; do not carry their form forward: no opening words, language, format or rule from them survives unless the user asks for it here. Answer as you would if this room had never had instructions.` };
 		}
 		if (frozen === null) {
 			return { kind: "changed", section: `

@@ -1,0 +1,24 @@
+/* The pictures a room made, under the step that made them (components/made-pictures.tsx). */
+.made-pictures { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin: 4px 0 8px; min-width: 0; max-width: 100%; }
+.made-picture { display: block; max-width: 100%; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--exx-surface-hover, var(--panel)); }
+button.made-picture { cursor: zoom-in; }
+button.made-picture:focus-visible { outline: 2px solid var(--exx-plan); outline-offset: 2px; }
+.made-picture img { display: block; width: 100%; height: auto; }
+/* One a command made (components/picture-made.tsx), over the cards of the same answer. A drawing without a ground of its own is made for paper. */
+.made-files > .made-pictures { grid-column: 1 / -1; margin: 0; }
+.made-picture-held { max-width: min(100%, 422px); }
+.made-picture.is-from-folder { box-sizing: border-box; height: 202px; border: 1px solid var(--exx-border-card); &.is-coming { width: 320px; } }
+.made-picture.is-from-folder img { width: auto; max-width: 100%; height: 200px; object-fit: scale-down; background: #fff; }
+button.made-picture:disabled { cursor: default; }
+.image-actions > .file-acts { gap: 4px; }
+.image-actions > .file-acts .rs-btn { --btn-bg: var(--exx-surface-card); --btn-bg-hover: var(--exx-surface); --btn-edge: var(--exx-border-card); }
+.made-picture-gone { margin: 0; font-size: var(--size-small); color: var(--exx-text-muted); }
+
+.made-picture.is-coming { position: relative; background: color-mix(in srgb, currentColor 7%, transparent); }
+.made-picture.is-coming img { opacity: 0.35; }
+.made-picture.is-coming::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, currentColor 7%, transparent) 50%, transparent 70%); background-size: 250% 100%; animation: made-picture-coming 2.2s linear infinite; }
+@keyframes made-picture-coming { from { background-position: 125% 0; } to { background-position: -125% 0; } }
+@media (prefers-reduced-motion: reduce) { .made-picture.is-coming::after { animation: none; background: none; } }
+
+.made-picture-words p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.made-picture-words .made-picture-with { margin-top: 6px; color: var(--exx-text-muted); }

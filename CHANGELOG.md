@@ -2,6 +2,63 @@
 
 User-visible changes per release. Historical private/internal development notes are not part of this public-facing changelog.
 
+## 0.18.0 (2027-01-01)
+
+- Browser: Every room has a real browser of its own. It fills in forms and uses websites while you watch, and
+  you can take over at any moment. It asks before it sends, books or pays. On some websites that can fail, so
+  stay with it when money is involved. You type passwords there yourself, and the AI never gets them.
+- Browser: Do a task yourself once and the room keeps the steps. A room can also watch a page and tell you
+  when it changes.
+- Everyday apps: Rooms work with your mail and calendar, and with Gmail, Google Calendar, Drive, Docs and
+  Sheets. Sending or changing something there needs your OK every time, with the whole mail or event shown.
+- Jobs: A room works on something long while you go on chatting. It shows its steps, and goes on after
+  exxperts was closed.
+- Voice: Talk with a room, hands-free, or let the microphone write for you. Speech becomes text on your
+  computer. Add a recording in the desktop app, and a room writes notes from it.
+- Pictures: A room makes a picture, or changes one of yours, where an AI you connected can. It asks before
+  each one, since each costs money.
+- From my screen: In the desktop app, point at something on your screen, also in another program, and ask a
+  room about it right there.
+- Chat: Reply to one message, ask something on the side, or open a room in a window of its own. A temporary
+  chat notes nothing and is deleted when you end it. You can save prompts and pick them with "/".
+- Search: Ctrl+K, or Cmd+K on a Mac, searches rooms, notes and messages from anywhere.
+- Answers: exxperts checks an answer's sums and weekdays, and whether the mail, file or reminder it speaks of
+  was really made. What it finds wrong is put right, or a line above the answer says so.
+- Linux: There is a desktop app for Linux. Commands are protected there where bubblewrap can start.
+- Improved, folders: You see and change a room's folders under its message box, and a room without one keeps
+  its files in a Room folder. On a Mac, a room can have a small Linux computer of its own.
+- Improved, scheduled tasks: Say "every weekday at 7:30", "on the first Sunday of the month" or "remind me
+  tomorrow", and the room sets it up. A task can also start when a file or a mail arrives.
+- Improved, memory: The Memory page is easier to read, and you write in a note right where it stands. Asked to
+  forget something, a room now shows the notes it means and asks first. You can bring in what ChatGPT,
+  Claude or Grok knows about you.
+- Improved, files: An answer from a file opens it at the passage it came from. You edit Markdown and plain text
+  beside the chat. What a room changed can be undone, and what it deleted put back for 30 days.
+- Improved, phone: Your phone can tell you when a room needs you, and what you write without a connection goes
+  out later. A phone you use stays paired.
+- Improved, web: Rooms read PDFs and long pages behind a link, and ask before private words from your files,
+  mail or notes go into a web search.
+- Improved, AI models: You can start free through OpenRouter, with weaker AI and a daily limit. A monthly
+  limit stops paid use at an amount you set.
+- Improved, look: The whole app is drawn anew, in light and dark. Every room has a door in its own colour, which
+  stands ajar when there is a new answer. Settings has eight pages instead of fourteen.
+- Security: Your keys and sign-ins are locked on the disk, with a key from your computer's own key store.
+  Other programs on your computer can't use exxperts through your browser's sign-in any more.
+- Fixed: Several cases where a message was lost or sent twice, such as when a window closed, the connection
+  dropped or the disk was full, and where a power cut left a room empty. Many smaller faults are mended too.
+- After this update: With a Claude plan you sign in once more, as it now goes through Claude Code, Anthropic's
+  own program. Settings, AI models leads you through it. Claude, ChatGPT and Copilot plans are experimental.
+- After this update: With a Claude or OpenAI API key, rooms now search with that company's own search, for
+  about 1 cent a search. To keep DuckDuckGo, choose it in Settings, AI models, Web search.
+- After this update: Ask is now called Asks, and Auto in a room without protection is Full access, in red.
+  Yours keep what you had chosen.
+- After this update: exxperts opens on All rooms, and Home is gone. Ask all rooms is in the search.
+- After this update: On a computer without Chrome or Edge, press Download in a room's Browser once.
+- After this update: The Health Check and "exxperts doctor" are gone. Building from source needs Node.js 20.19
+  or newer.
+- Not tried for real yet: Paying and booking on real websites, everyday apps with real accounts, and the app
+  on a real phone. The guide's page What works where lists the rest.
+
 ## 0.17.1 (2026-12-23)
 
 - Models: Claude Opus 5.6 and Claude Sonnet 5.6 can be chosen, with a Claude key and with a Claude
@@ -42,23 +99,24 @@ User-visible changes per release. Historical private/internal development notes 
   you pick.
 - Sending: When your words say what to send and where, the assistant can now send it without asking you
   again; your instructions for a room or in Settings and a scheduled task's count as your words, also
-  while you're away. A tool set to Ask first still asks.
-- Files: Click a file in the chat and it opens beside it as it looks (suggested in pull request #87).
+  while you're away. A mail, an event and a message in Slack always wait
+  for your yes, and so does a tool set to Ask first.
+- Files: Click a file in the chat and it opens beside it as it looks.
   Word (.docx) and PDF show page by page, Excel (.xlsx) sheet by sheet and PowerPoint (.pptx) slide by
   slide, and the room now reads .pptx files too. At the computer, Files also lists the room's folder,
-  whose files open the same way or in their own program.
+  whose files open the same way or in their own program (suggested in pull request #87).
 - Scheduled tasks: Scheduled, in the sidebar, shows your week with every task, and one window makes or
   changes a task. Switch on Only tell me when there's something new, and a run with nothing new leaves
   nothing in the chat; each task also has its own Learning switch.
-- Commands: In the desktop app on a Mac with Apple silicon or 64-bit Windows, rooms with commands now have
+- Commands: In the desktop app on a Mac with Apple silicon, 64-bit Windows or Linux, rooms with commands now have
   Python, which the app downloads in the background without asking the first time such a room answers. It
   comes with libraries for spreadsheets, Word, PowerPoint, PDF and charts. On a Mac and on Windows,
   protected commands now reach Python's package site without asking.
 - Models: GPT-6.3 Astra is new in the model list, with ChatGPT, an OpenAI key or GitHub Copilot. A Claude
   chat you come back to within the hour often costs less with an Anthropic API key, in rooms with Learning
   on. A message Claude declines is left out of what it reads next, so the rest of the chat can go on.
-- Fixed: The app's engine, now Electron 45, its built-in Node and several libraries are updated for
-  published security fixes. Usage now counts a Claude Haiku 5.5 request on Anthropic's own API whose
+- Fixed: The app is safer against known attacks. Its engine, now Electron 45, its built-in Node and several
+  libraries have their published security fixes. Usage now counts a Claude Haiku 5.5 request on Anthropic's own API whose
   prompt is over 100,000 tokens at the higher price it has. A skill can now be up to 200 MB, where 8 MB
   was the limit, and the file you upload it in up to 50 MB.
 

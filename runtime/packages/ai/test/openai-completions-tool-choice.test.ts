@@ -864,8 +864,8 @@ describe("openai-completions tool_choice", () => {
 			{ apiKey: "test" },
 		).result();
 
-		expect(response.usage.input).toBe(50);
-		expect(response.usage.cacheRead).toBe(20);
+		expect(response.usage.input).toBe(20);
+		expect(response.usage.cacheRead).toBe(50);
 		expect(response.usage.cacheWrite).toBe(30);
 		expect(response.usage.totalTokens).toBe(105);
 	});
@@ -909,8 +909,8 @@ describe("openai-completions tool_choice", () => {
 			{ apiKey: "test" },
 		).result();
 
-		expect(response.usage.input).toBe(50);
-		expect(response.usage.cacheRead).toBe(20);
+		expect(response.usage.input).toBe(20);
+		expect(response.usage.cacheRead).toBe(50);
 		expect(response.usage.cacheWrite).toBe(30);
 		expect(response.usage.totalTokens).toBe(105);
 	});

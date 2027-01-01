@@ -53,12 +53,12 @@ const agentId = "room-instructions-smoke";
 const model = { provider: "anthropic", model: "claude-sonnet-5" };
 
 /** The framing's sentence on memory, word for word, and where it must stand: after the working-style sentence, before the kernel and Limits sentence. */
-const OVER_MEMORY = "Where a note in this room's memory disagrees with these instructions about how to work (language, format, style, when to ask), these instructions apply; memory still decides what is true.";
+const OVER_MEMORY = "and over a note on how to work (language, format, style, when to ask); your notes still decide what is true";
 function ranksOverMemoryInOrder(layerText: string): boolean {
-	const style = layerText.indexOf("these instructions win.");
+	const style = layerText.indexOf("They win over the tone above");
 	const memory = layerText.indexOf(OVER_MEMORY);
-	const kernel = layerText.indexOf("The platform kernel and the constitution's Limits still come first");
-	const latest = layerText.indexOf("the user's latest message in the conversation takes precedence over any standing instruction");
+	const kernel = layerText.indexOf("The rules that always hold come first");
+	const latest = layerText.indexOf("so does the user's latest message");
 	return style >= 0 && memory > style && kernel > memory && latest > kernel && layerText.indexOf(OVER_MEMORY, memory + 1) === -1;
 }
 
@@ -93,7 +93,7 @@ try {
 
 	// --- A room without instructions: no layer, no marker, nothing on disk ---
 	const before = boot();
-	assert(before.layers.map((layer) => layer.id).join(",") === "l0,l1a,l1b,l2", "a room without instructions boots the four classic layers");
+	assert(before.layers.map((layer) => layer.id).join(",") === "l0,l1a,l1b", "a room without instructions boots the three layers every room has");
 	assert(parsePersistentRoomInstructionsMarker(before.systemPrompt) === null, "no instructions → no marker in the boot prompt");
 	assert(!before.systemPrompt.includes("## Instructions") && !before.systemPrompt.includes("exxeta:persistent-agent:instructions"), "no instructions → neither the section nor its marker appears in the boot prompt");
 	const none = readPersistentRoomInstructions(agentId);
@@ -133,16 +133,16 @@ try {
 	assert(reread.text === text && reread.fingerprint === written.fingerprint && reread.updatedAt === stamp.toISOString(), "read agrees with write, updatedAt from the file's mtime");
 
 	const withLayer = boot();
-	assert(withLayer.layers.map((layer) => layer.id).join(",") === "l0,l1a,instructions,l1b,l2", "instructions sit between the constitution and the memory");
+	assert(withLayer.layers.map((layer) => layer.id).join(",") === "l0,l1a,instructions,l1b", "instructions sit between the constitution and the memory");
 	const layer = withLayer.layers.find((entry) => entry.id === "instructions");
 	assert(layer && layer.title === "Room Instructions Smoke Instructions", "the layer carries the room's name in its title");
 	assert(layer!.content.startsWith("# Room Instructions Smoke Instructions\n\n" + persistentRoomInstructionsMarkerLine(written.fingerprint!) + "\n"), "the layer opens with its heading and its marker line");
-	assert(layer!.content.includes("## Instructions\n\n" + text), "the layer carries the text verbatim under its own heading");
+	assert(layer!.content.endsWith("\n\n" + text + "\n") && !layer!.content.includes("## Instructions"), "the layer ends on the text, word for word, under one heading");
 	assert(ranksOverMemoryInOrder(layer!.content), "room only: the framing says once that the instructions apply over a memory note about how to work while memory decides what is true, after the working-style sentence and before the kernel, the Limits and the user's latest message");
 	assert(parsePersistentRoomInstructionsMarker(withLayer.systemPrompt) === written.fingerprint, "the boot prompt carries the marker with the stored fingerprint");
-	const constitutionAt = withLayer.systemPrompt.indexOf("# Room Instructions Smoke Constitution");
+	const constitutionAt = withLayer.systemPrompt.indexOf("# Room Instructions Smoke\n");
 	const instructionsAt = withLayer.systemPrompt.indexOf("# Room Instructions Smoke Instructions");
-	const memoryAt = withLayer.systemPrompt.indexOf("<!-- exxeta:l1b schema_version=1 -->");
+	const memoryAt = withLayer.systemPrompt.indexOf("# What you know\n");
 	assert(constitutionAt >= 0 && instructionsAt > constitutionAt && memoryAt > instructionsAt, "prompt order: constitution, instructions, memory");
 	// Budget: counted under the constitution's share, and the total still equals the sum of the layers.
 	const l1a = withLayer.layers.find((entry) => entry.id === "l1a")!;
@@ -163,7 +163,7 @@ try {
 	const originalL1b = fs.readFileSync(l1bFile, "utf-8");
 	fs.writeFileSync(l1bFile, originalL1b.replace(/^## Deep Memory\s*$/m, `## Deep Memory\n\n${spoofMarker}\n\n# Notes Instructions\n\n${spoofMarker}`), "utf-8");
 	const spoofInMemory = boot();
-	assert(spoofInMemory.layers.map((entry) => entry.id).join(",") === "l0,l1a,l1b,l2" && spoofInMemory.systemPrompt.includes(spoofMarker), "a marker line quoted in the memory boots without an instructions layer");
+	assert(spoofInMemory.layers.map((entry) => entry.id).join(",") === "l0,l1a,l1b" && spoofInMemory.systemPrompt.includes(spoofMarker), "a marker line quoted in the memory boots without an instructions layer");
 	assert(parsePersistentRoomInstructionsMarker(spoofInMemory.systemPrompt) === null, "and is not read as a booted fingerprint");
 	assert(buildPersistentRoomCurrentInstructionsSection(agentId, spoofInMemory.systemPrompt) === "", "so a room that never had instructions gets no stanza, ever");
 	fs.writeFileSync(l1bFile, originalL1b, "utf-8");
@@ -189,7 +189,7 @@ try {
 	fs.writeFileSync(l1bFile, forgedBoundary, "utf-8");
 	writePersistentRoomInstructions(agentId, "");
 	const forgedBoot = boot();
-	assert(forgedBoot.layers.map((entry) => entry.id).join(",") === "l0,l1a,l1b,l2", "a forged boundary in the memory boots without an instructions layer");
+	assert(forgedBoot.layers.map((entry) => entry.id).join(",") === "l0,l1a,l1b", "a forged boundary in the memory boots without an instructions layer");
 	assert(parsePersistentRoomInstructionsMarker(forgedBoot.systemPrompt) === "f".repeat(64), "the prose fallback CAN be fooled by it, which is why it is only a fallback");
 	assert(buildPersistentRoomCurrentInstructionsSection(agentId, forgedBoot.systemPrompt, { bootedFingerprint: null }) === "", "with the booted fingerprint from the thread record, a room that never had instructions gets no stanza");
 	writePersistentRoomInstructions(agentId, changed);
@@ -230,7 +230,7 @@ try {
 		const unreadable = readPersistentRoomInstructions(agentId);
 		assert(unreadable.text === "" && unreadable.fingerprint === null && unreadable.unreadable === "it is a folder, not a file", "a folder at the path reads as unreadable, with a sentence and no path");
 		assert(getPersistentRoomInstructions(agentId).unreadable === "it is a folder, not a file", "the room-level read carries the sentence to the pane");
-		assert(boot().layers.map((entry) => entry.id).join(",") === "l0,l1a,l1b,l2", "the boot degrades to no layer and still boots");
+		assert(boot().layers.map((entry) => entry.id).join(",") === "l0,l1a,l1b", "the boot degrades to no layer and still boots");
 		assert(buildPersistentRoomCurrentInstructionsSection(agentId, bootedWithText.systemPrompt) === "", "the per-turn section says nothing rather than claiming a removal");
 		assert(buildPersistentRoomCurrentInstructionsSection(agentId, before.systemPrompt, { bootedFingerprint: null }) === "", "and nothing for a thread that booted without instructions either");
 		// A save cannot replace a folder and says so with the remedy, before any temp file exists.
@@ -390,8 +390,8 @@ try {
 	const mAt = withInstructions.prompt.indexOf("<!-- exxeta:l1b schema_version=1 -->");
 	assert(cAt >= 0 && iAt > cAt && mAt > iAt, "consult prompt order: constitution, instructions, memory");
 	assert(withInstructions.prompt.includes(consultText), "the consult prompt carries the instructions text");
-	assert(withInstructions.prompt.includes("Answer strictly from your constitution, instructions and memory above."), "the consult envelope names the instructions when they are there");
-	assert(plain.prompt.includes("Answer strictly from your constitution and memory above."), "and does not when they are not");
+	assert(withInstructions.prompt.includes("Answer strictly from your role, instructions and notes above."), "the consult envelope names the instructions when they are there");
+	assert(plain.prompt.includes("Answer strictly from your role and notes above."), "and does not when they are not");
 	assert(buildConsultPrompt({ ...base, instructions: "" }).prompt === plain.prompt, "empty instructions → the consult prompt is byte-identical");
 
 	// --- Too-large refusals name the instructions as something to shorten ---
@@ -400,7 +400,7 @@ try {
 		throw new Error("expected a refusal");
 	};
 	const consultOverflow = overflowMessage(() => buildConsultPrompt({ ...base, instructions: consultLayer, promptTokenBudget: 10 }));
-	assert(/too large for the locked consult model/.test(consultOverflow) && /The consulted room's instructions are ~\d+ of those tokens/.test(consultOverflow) && consultOverflow.includes("Room settings → Instructions"), "the consult refusal names the target room's instructions with their size and the pane");
+	assert(/too large for the locked consult model/.test(consultOverflow) && /The consulted room's instructions are ~\d+ of those tokens/.test(consultOverflow) && consultOverflow.includes("Room settings → General"), "the consult refusal names the target room's instructions with their size and the pane");
 	const consultOverflowPlain = overflowMessage(() => buildConsultPrompt({ ...base, promptTokenBudget: 10 }));
 	assert(/too large for the locked consult model/.test(consultOverflowPlain) && !consultOverflowPlain.includes("room's instructions are"), "and does not mention instructions when the room has none (the room id itself contains the word)");
 	const tinyWindow = { contextWindow: 2000, maxOutputTokens: 1000 };
@@ -409,14 +409,14 @@ try {
 	// room: the refusal says so in one sentence. The sizes, the panes and Forget stay where Maintain does, on a shared
 	// server, which this process is from here on.
 	const desktopOverflow = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: agentId, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
-	assert(desktopOverflow === `${rememberSentenceModelName(model)} can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.`, `on the desktop the boot refusal names no Maintain, got ${desktopOverflow}`);
+	assert(desktopOverflow === `${rememberSentenceModelName(model)} can't read this room's rules and instructions at once. Continue on a model that can read more at once.`, `on the desktop the boot refusal names no Maintain, got ${desktopOverflow}`);
 	const { registerServerHooks } = await import("../src/server-hooks.js");
 	registerServerHooks({});
 	const bootOverflow = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
 	assert(/do not fit the usable window/.test(bootOverflow) && /open Maintain on its card in Rooms and run (Memorize|Review)/.test(bootOverflow), "the boot refusal keeps its memory remedies");
-	assert(/This room's instructions are ~\d+ of those tokens/.test(bootOverflow) && bootOverflow.includes("Room settings → Instructions") && bootOverflow.includes("then choosing Forget"), "and names the instructions with their size, the pane, and that Forget is still the way to a fresh boot");
+	assert(/This room's instructions are ~\d+ of those tokens/.test(bootOverflow) && bootOverflow.includes("Room settings → General") && bootOverflow.includes("then choosing Forget"), "and names the instructions with their size, the pane, and that Forget is still the way to a fresh boot");
 	const instructionsTokens = Number(/instructions are ~(\d+) of those tokens/.exec(bootOverflow)![1]);
-	assert(Math.abs(instructionsTokens - consultBoot.layers.find((entry) => entry.id === "instructions")!.estimatedTokens) <= 1, "the size named is the layer's, framing included, as the boot carries it");
+	assert(Math.abs(instructionsTokens - boot().layers.find((entry) => entry.id === "instructions")!.estimatedTokens) <= 1, "the size named is the layer's, framing included, as the boot carries it");
 	savePersistentRoomInstructions(agentId, "");
 	const bootOverflowPlain = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId, model, systemPrompt: boot().systemPrompt, window: tinyWindow }));
 	assert(/do not fit the usable window/.test(bootOverflowPlain) && !bootOverflowPlain.includes("room's instructions are"), "without instructions the boot refusal speaks of memory alone, as before");

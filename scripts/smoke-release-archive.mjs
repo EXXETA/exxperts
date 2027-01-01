@@ -12,9 +12,9 @@
 // Steps (each prints pass/fail; exit 0 only if all pass):
 //   1. `exxperts --version` prints "exxperts <version>" (version read from
 //      the archive's app/package.json).
-//   2. app/scripts/doctor.mjs, run by the vendored node as the desktop app's
-//      Health Check runs it, exits 0 and reports the archive install type:
-//      doctor's exit-code contract (optional layers and network probes warn,
+//   2. app/scripts/check-install.mjs, run by the vendored node as the desktop
+//      app runs it, exits 0 and reports the archive install type: its
+//      exit-code contract (optional layers and network probes warn,
 //      never fail) must hold on a bare machine, and the archive detection
 //      must fire.
 //   3. Each document package is one file with its licences, and the vendored
@@ -104,6 +104,12 @@ if (!fs.existsSync(shim) || !fs.existsSync(appPkgPath)) {
 	process.exit(1);
 }
 const version = JSON.parse(fs.readFileSync(appPkgPath, "utf8")).version;
+// The licences of what is built into the server and the page travel with every copy; NOTICE says where they are.
+for (const file of ["NOTICE", "apps/web-server/dist/server.mjs.licenses.txt", "apps/web-ui/dist/licenses.txt"]) {
+	if (fs.existsSync(path.join(top, "app", ...file.split("/")))) continue;
+	console.error(`[smoke-release] the archive lacks app/${file}`);
+	process.exit(1);
+}
 
 // ---------------------------------------------------------------------------
 // Sanitized environment: built from scratch, never filtered from
@@ -267,23 +273,23 @@ function runShim(args, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Step 2: doctor. Health diagnosis must work on a bare machine straight out
+// Step 2: the install check. It must work on a bare machine straight out
 // of the archive: exit 0 (missing optional layers are warnings by contract)
 // and the auto-detected install type must be the archive one.
 // ---------------------------------------------------------------------------
 
 {
 	const vendorNode = path.join(top, "vendor", "node", ...(isWin ? ["node.exe"] : ["bin", "node"]));
-	const res = spawnSync(vendorNode, [path.join(top, "app", "scripts", "doctor.mjs")], { env: sanitizedEnv, cwd: top, encoding: "utf8", timeout: 120_000 });
+	const res = spawnSync(vendorNode, [path.join(top, "app", "scripts", "check-install.mjs")], { env: sanitizedEnv, cwd: top, encoding: "utf8", timeout: 120_000 });
 	const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
 	const reportsArchive = output.includes("install type: archive");
 	step(
-		"doctor under sanitized env",
+		"install check under sanitized env",
 		res.status === 0 && reportsArchive,
 		res.status === 0 ? (reportsArchive ? "reports archive install type" : "did not report the archive install type") : `exit ${res.status}`,
 	);
 	if (failed) {
-		console.error("\n[smoke-release] doctor output (tail):");
+		console.error("\n[smoke-release] install check output (tail):");
 		console.error(output.split("\n").slice(-40).join("\n"));
 		process.exit(1);
 	}

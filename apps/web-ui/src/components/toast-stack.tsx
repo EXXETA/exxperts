@@ -1,3 +1,5 @@
+import { CloseIcon } from "./icons";
+
 /**
  * The room's one toast home (taste pass): every transient notice — a task
  * finishing, a delete's Undo window, a save confirmation — appears in a single
@@ -26,6 +28,8 @@ export interface ToastView {
 	sub?: string;
 	/** At most one action. Undo, Open — a verb the user can act on right now. */
 	action?: { label: string; onClick: () => void };
+	/** A toast that stays until it is acted on has a way out of its own. */
+	onDismiss?: () => void;
 }
 
 interface Props {
@@ -47,6 +51,7 @@ export function ToastStack({ toasts }: Props) {
 							{toast.action.label}
 						</button>
 					)}
+					{toast.onDismiss && <button type="button" className="rs-btn rs-btn-quiet rs-btn-icon rs-btn-sm room-toast-action" onClick={toast.onDismiss} aria-label="Dismiss" title="Dismiss"><CloseIcon size={14} /></button>}
 				</div>
 			))}
 		</div>

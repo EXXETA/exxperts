@@ -1,0 +1,1358 @@
+{
+	"AI": {
+		"de": "KI",
+		"fr": "IA",
+		"es": "IA",
+		"it": "IA"
+	},
+	"About {amount}": {
+		"de": "Etwa {amount}",
+		"fr": "Environ {amount}",
+		"es": "Unos {amount}",
+		"it": "Circa {amount}"
+	},
+	"About {comes}": {
+		"de": "Etwa {comes}",
+		"fr": "Environ {comes}",
+		"es": "Unos {comes}",
+		"it": "Circa {comes}"
+	},
+	"Activity": {
+		"de": "Aktivität",
+		"fr": "Activité",
+		"es": "Actividad",
+		"it": "Attività"
+	},
+	"All": {
+		"de": "Alle",
+		"fr": "Tout",
+		"es": "Todo",
+		"it": "Tutte"
+	},
+	"All models": {
+		"de": "Alle Modelle",
+		"fr": "Tous les modèles",
+		"es": "Todos los modelos",
+		"it": "Tutti i modelli"
+	},
+	"All numbers": {
+		"de": "Alle Zahlen",
+		"fr": "Tous les chiffres",
+		"es": "Todas las cifras",
+		"it": "Tutti i numeri"
+	},
+	"All time": {
+		"de": "Gesamte Zeit",
+		"fr": "Depuis le début",
+		"es": "Desde el principio",
+		"it": "Da sempre"
+	},
+	"Answers": {
+		"de": "Antworten",
+		"fr": "Réponses",
+		"es": "Respuestas",
+		"it": "Risposte"
+	},
+	"Archived or deleted": {
+		"de": "Archiviert oder gelöscht",
+		"fr": "Archivés ou supprimés",
+		"es": "Archivadas o eliminadas",
+		"it": "Archiviate o eliminate"
+	},
+	"As your provider bills it.": {
+		"de": "So, wie dein Anbieter es berechnet.",
+		"fr": "Tel que votre fournisseur le facture.",
+		"es": "Según lo que cobra tu proveedor.",
+		"it": "Come lo fattura il tuo fornitore."
+	},
+	"Ask your rooms": {
+		"de": "Deine Räume fragen",
+		"fr": "Interroger vos salons",
+		"es": "Pregunta a tus salas",
+		"it": "Chiedi alle tue stanze"
+	},
+	"At least {amount}": {
+		"de": "Mindestens {amount}",
+		"fr": "Au moins {amount}",
+		"es": "Al menos {amount}",
+		"it": "Almeno {amount}"
+	},
+	"At least {comes}": {
+		"de": "Mindestens {comes}",
+		"fr": "Au moins {comes}",
+		"es": "Al menos {comes}",
+		"it": "Almeno {comes}"
+	},
+	"At this pace about {comes} by the end of {month}.": {
+		"de": "In diesem Tempo sind es bis Ende {month} etwa {comes}.",
+		"fr": "À ce rythme, environ {comes} d’ici fin {month}.",
+		"es": "A este ritmo, unos {comes} al final de {month}.",
+		"it": "A questo ritmo circa {comes} entro la fine di {month}."
+	},
+	"At this pace at least {comes} by the end of {month}.": {
+		"de": "In diesem Tempo sind es bis Ende {month} mindestens {comes}.",
+		"fr": "À ce rythme, au moins {comes} d’ici fin {month}.",
+		"es": "A este ritmo, al menos {comes} al final de {month}.",
+		"it": "A questo ritmo almeno {comes} entro la fine di {month}."
+	},
+	"At this pace it runs out {aboutWhen}. It starts again {again}.": {
+		"de": "Bei diesem Tempo ist alles {aboutWhen} aufgebraucht. Es beginnt {again} neu.",
+		"fr": "À ce rythme, elle sera atteinte {aboutWhen}. Elle repart à zéro {again}.",
+		"es": "A este ritmo se acaba {aboutWhen}. Empieza de nuevo {again}.",
+		"it": "A questo ritmo si esaurisce {aboutWhen}. Riparte {again}."
+	},
+	"At this pace it stays {comes} by the end of {month}.": {
+		"de": "In diesem Tempo bleibt es bis Ende {month} {comes}.",
+		"fr": "À ce rythme, d’ici fin {month} : {comes}.",
+		"es": "A este ritmo se queda en {comes} al final de {month}.",
+		"it": "A questo ritmo resta {comes} entro la fine di {month}."
+	},
+	"At this pace up to {comes} by the end of {month}.": {
+		"de": "In diesem Tempo sind es bis Ende {month} bis zu {comes}.",
+		"fr": "À ce rythme, jusqu’à {comes} d’ici fin {month}.",
+		"es": "A este ritmo, hasta {comes} al final de {month}.",
+		"it": "A questo ritmo fino a {comes} entro la fine di {month}."
+	},
+	"Back to Settings": {
+		"de": "Zurück zu den Einstellungen",
+		"fr": "Retour aux Réglages",
+		"es": "Volver a Ajustes",
+		"it": "Torna a Impostazioni"
+	},
+	"CSV": {
+		"de": "CSV",
+		"fr": "CSV",
+		"es": "CSV",
+		"it": "CSV"
+	},
+	"Change the limit for {whose}": {
+		"de": "Grenze ändern für {whose}",
+		"fr": "Modifier le plafond : {whose}",
+		"es": "Cambiar el límite para {whose}",
+		"it": "Modifica il limite per {whose}"
+	},
+	"Chat": {
+		"de": "Chat",
+		"fr": "Chat",
+		"es": "Chat",
+		"it": "Chat"
+	},
+	"ChatGPT doesn't tell apps how much of your plan is left.": {
+		"de": "ChatGPT sagt Apps nicht, wie viel von deinem Abo noch übrig ist.",
+		"fr": "ChatGPT ne dit pas aux apps ce qu’il reste de votre abonnement.",
+		"es": "ChatGPT no dice a las apps cuánto queda de tu suscripción.",
+		"it": "ChatGPT non dice alle app quanto resta del tuo abbonamento."
+	},
+	"Chats": {
+		"de": "Chats",
+		"fr": "Chats",
+		"es": "Chats",
+		"it": "Chat"
+	},
+	"Choose the month": {
+		"de": "Monat wählen",
+		"fr": "Choisir le mois",
+		"es": "Elegir el mes",
+		"it": "Scegli il mese"
+	},
+	"Claude key": {
+		"de": "Claude-Schlüssel",
+		"fr": "Clé Claude",
+		"es": "Clave de Claude",
+		"it": "Chiave Claude"
+	},
+	"Claude model": {
+		"de": "Claude-Modell",
+		"fr": "modèle Claude",
+		"es": "modelo de Claude",
+		"it": "Modello Claude"
+	},
+	"Clear this filter": {
+		"de": "Diesen Filter aufheben",
+		"fr": "Effacer ce filtre",
+		"es": "Quitar este filtro",
+		"it": "Togli questo filtro"
+	},
+	"Consult": {
+		"de": "Rückfrage",
+		"fr": "Consultation",
+		"es": "Consulta",
+		"it": "Consulto"
+	},
+	"Cost": {
+		"de": "Kosten",
+		"fr": "Coût",
+		"es": "Coste",
+		"it": "Costo"
+	},
+	"Download as a spreadsheet": {
+		"de": "Als Tabelle herunterladen",
+		"fr": "Télécharger au format tableur",
+		"es": "Descargar como hoja de cálculo",
+		"it": "Scarica come foglio di calcolo"
+	},
+	"Download your organisation's usage by day and model as a CSV file": {
+		"de": "Den Verbrauch deiner Organisation nach Tag und Modell als CSV-Datei herunterladen",
+		"fr": "Télécharger la consommation de votre organisation par jour et par modèle en fichier CSV",
+		"es": "Descargar el consumo de tu organización por día y modelo como archivo CSV",
+		"it": "Scarica i consumi della tua organizzazione per giorno e modello come file CSV"
+	},
+	"Earlier rooms ({earlierRooms})": {
+		"de": "Frühere Räume ({earlierRooms})",
+		"fr": "Anciens salons ({earlierRooms})",
+		"es": "Salas anteriores ({earlierRooms})",
+		"it": "Stanze precedenti ({earlierRooms})"
+	},
+	"Earlier use": {
+		"de": "Früherer Verbrauch",
+		"fr": "Consommation antérieure",
+		"es": "Uso anterior",
+		"it": "Uso precedente"
+	},
+	"Everyone's usage together, by day and by model, up to yesterday.": {
+		"de": "Der Verbrauch von allen zusammen, nach Tag und nach Modell, bis gestern.",
+		"fr": "La consommation de tout le monde réunie, par jour et par modèle, jusqu’à hier.",
+		"es": "El consumo de todos juntos, por día y por modelo, hasta ayer.",
+		"it": "I consumi di tutti insieme, per giorno e per modello, fino a ieri."
+	},
+	"GitHub hasn't said how much of your plan is used.": {
+		"de": "GitHub hat nicht gesagt, wie viel von deinem Abo verbraucht ist.",
+		"fr": "GitHub n’a pas dit quelle part de votre abonnement est utilisée.",
+		"es": "GitHub no ha dicho cuánto se ha usado de tu suscripción.",
+		"it": "GitHub non ha detto quanto è stato usato del tuo abbonamento."
+	},
+	"Go to your rooms": {
+		"de": "Zu deinen Räumen",
+		"fr": "Aller à vos salons",
+		"es": "Ir a tus salas",
+		"it": "Vai alle tue stanze"
+	},
+	"How much of your plan is used shows after Claude's next answer.": {
+		"de": "Wie viel von deinem Abo verbraucht ist, siehst du nach der nächsten Antwort von Claude.",
+		"fr": "La part utilisée de votre abonnement s’affichera après la prochaine réponse de Claude.",
+		"es": "Cuánto se ha usado de tu suscripción aparece después de la próxima respuesta de Claude.",
+		"it": "Quanto è stato usato del tuo abbonamento appare dopo la prossima risposta di Claude."
+	},
+	"In the terminal": {
+		"de": "Im Terminal",
+		"fr": "Dans le terminal",
+		"es": "En el terminal",
+		"it": "Nel terminale"
+	},
+	"In your subscription": {
+		"de": "In deinem Abo",
+		"fr": "Dans votre abonnement",
+		"es": "En tu suscripción",
+		"it": "Nel tuo abbonamento"
+	},
+	"Included": {
+		"de": "Inbegriffen",
+		"fr": "Inclus",
+		"es": "Incluido",
+		"it": "Incluso"
+	},
+	"Included in your plan.": {
+		"de": "In deinem Abo inbegriffen.",
+		"fr": "Inclus dans votre abonnement.",
+		"es": "Incluido en tu suscripción.",
+		"it": "Incluso nel tuo abbonamento."
+	},
+	"It lasts at this pace: about {round}% when it starts again {again}.": {
+		"de": "Bei diesem Tempo reicht es: etwa {round} %, wenn es {again} neu beginnt.",
+		"fr": "À ce rythme, cela suffit : environ {round} % utilisés quand elle repartira à zéro {again}.",
+		"es": "A este ritmo alcanza: alrededor del {round} % cuando empiece de nuevo {again}.",
+		"it": "A questo ritmo basta: circa il {round}% usato quando riparte {again}."
+	},
+	"It starts again {again}.": {
+		"de": "Es beginnt {again} neu.",
+		"fr": "Elle repart à zéro {again}.",
+		"es": "Empieza de nuevo {again}.",
+		"it": "Riparte {again}."
+	},
+	"It starts again {whenWords}.": {
+		"de": "Sie beginnt {whenWords} neu.",
+		"fr": "Elle repart à zéro {whenWords}.",
+		"es": "Empieza de nuevo {whenWords}.",
+		"it": "Riparte {whenWords}."
+	},
+	"It waits only once other paid use reaches the limit.": {
+		"de": "Gewartet wird damit erst, wenn anderer bezahlter Verbrauch die Ausgabengrenze erreicht.",
+		"fr": "Son utilisation n’attend que lorsque les autres usages payants atteignent le plafond.",
+		"es": "Solo espera cuando otro uso de pago alcanza el límite.",
+		"it": "Aspetta solo quando gli altri consumi a pagamento raggiungono il limite."
+	},
+	"Jobs": {
+		"de": "Aufträge",
+		"fr": "Missions",
+		"es": "Trabajos",
+		"it": "Lavori"
+	},
+	"Kind": {
+		"de": "Art",
+		"fr": "Type",
+		"es": "Tipo",
+		"it": "Tipo"
+	},
+	"Kinds of work": {
+		"de": "Arten von Arbeit",
+		"fr": "Types de travail",
+		"es": "Tipos de trabajo",
+		"it": "Tipi di lavoro"
+	},
+	"Last 24 hours": {
+		"de": "Letzte 24 Stunden",
+		"fr": "Dernières 24 heures",
+		"es": "Últimas 24 horas",
+		"it": "Ultime 24 ore"
+	},
+	"Last 30 days": {
+		"de": "Letzte 30 Tage",
+		"fr": "30 derniers jours",
+		"es": "Últimos 30 días",
+		"it": "Ultimi 30 giorni"
+	},
+	"Last 7 days": {
+		"de": "Letzte 7 Tage",
+		"fr": "7 derniers jours",
+		"es": "Últimos 7 días",
+		"it": "Ultimi 7 giorni"
+	},
+	"Last 8 weeks": {
+		"de": "Letzte 8 Wochen",
+		"fr": "8 dernières semaines",
+		"es": "Últimas 8 semanas",
+		"it": "Ultime 8 settimane"
+	},
+	"Learning and memory": {
+		"de": "Lernen und Gedächtnis",
+		"fr": "Apprentissage et mémoire",
+		"es": "Aprendizaje y memoria",
+		"it": "Apprendimento e memoria"
+	},
+	"Limit near": {
+		"de": "Grenze nah",
+		"fr": "Limite proche",
+		"es": "Cerca del límite",
+		"it": "Limite vicino"
+	},
+	"Limit one room": {
+		"de": "Einen Raum begrenzen",
+		"fr": "Plafonner un salon",
+		"es": "Limitar una sala",
+		"it": "Limita una stanza"
+	},
+	"Limit reached": {
+		"de": "Grenze erreicht",
+		"fr": "Limite atteinte",
+		"es": "Límite alcanzado",
+		"it": "Limite raggiunto"
+	},
+	"Limit {limitMoney}": {
+		"de": "Grenze {limitMoney}",
+		"fr": "Plafond {limitMoney}",
+		"es": "Límite: {limitMoney}",
+		"it": "Limite {limitMoney}"
+	},
+	"Long jobs": {
+		"de": "Lange Aufträge",
+		"fr": "Longues missions",
+		"es": "Trabajos largos",
+		"it": "Lavori lunghi"
+	},
+	"Model": {
+		"de": "Modell",
+		"fr": "Modèle",
+		"es": "Modelo",
+		"it": "Modello"
+	},
+	"Models": {
+		"de": "Modelle",
+		"fr": "Modèles",
+		"es": "Modelos",
+		"it": "Modelli"
+	},
+	"Monthly limit": {
+		"de": "Monatliche Grenze",
+		"fr": "Plafond mensuel",
+		"es": "Límite mensual",
+		"it": "Limite mensile"
+	},
+	"Monthly limit for {whose}, in dollars": {
+		"de": "Monatliche Ausgabengrenze für {whose}, in Dollar",
+		"fr": "Plafond mensuel pour {whose}, en dollars",
+		"es": "Límite mensual para {whose}, en dólares",
+		"it": "Limite mensile per {whose}, in dollari"
+	},
+	"Mostly on {days}, and between {from} and {to}": {
+		"de": "Meist {days} und zwischen {from} und {to}",
+		"fr": "Surtout {days}, et entre {from} et {to}",
+		"es": "Sobre todo los {days}, y entre las {from} y las {to}",
+		"it": "Soprattutto di {days}, e tra le {from} e le {to}"
+	},
+	"Newest {shown} of {data}": {
+		"de": "Die neuesten {shown} von {data}",
+		"fr": "Les {shown} plus récents sur {data}",
+		"es": "Los {shown} más recientes de {data}",
+		"it": "I più recenti: {shown} di {data}"
+	},
+	"No activity in this range.": {
+		"de": "In diesem Zeitraum ist nichts passiert.",
+		"fr": "Aucune activité sur cette période.",
+		"es": "No hay actividad en este periodo.",
+		"it": "Nessuna attività in questo periodo."
+	},
+	"No turns for this room.": {
+		"de": "Keine Anfragen für diesen Raum.",
+		"fr": "Aucun échange pour ce salon.",
+		"es": "No hay turnos de esta sala.",
+		"it": "Nessun turno per questa stanza."
+	},
+	"No turns recorded yet.": {
+		"de": "Noch keine Anfragen erfasst.",
+		"fr": "Aucun échange enregistré pour l’instant.",
+		"es": "Todavía no hay turnos registrados.",
+		"it": "Ancora nessun turno registrato."
+	},
+	"No turns yet.": {
+		"de": "Noch keine Anfragen.",
+		"fr": "Aucun échange pour l’instant.",
+		"es": "Todavía no hay turnos.",
+		"it": "Ancora nessun turno."
+	},
+	"No usage in your organisation yet.": {
+		"de": "In deiner Organisation gibt es noch keinen Verbrauch.",
+		"fr": "Pas encore de consommation dans votre organisation.",
+		"es": "Todavía no hay consumo en tu organización.",
+		"it": "Ancora nessun consumo nella tua organizzazione."
+	},
+	"No usage yet. Send a message in one of your rooms.": {
+		"de": "Noch kein Verbrauch. Sende in einem deiner Räume eine Nachricht.",
+		"fr": "Pas encore de consommation. Envoyez un message dans l’un de vos salons.",
+		"es": "Todavía no hay consumo. Envía un mensaje en una de tus salas.",
+		"it": "Ancora nessun consumo. Invia un messaggio in una delle tue stanze."
+	},
+	"Nothing used in {name} yet.": {
+		"de": "In {name} noch nichts verbraucht.",
+		"fr": "Rien n’a encore été utilisé : {name}.",
+		"es": "Aún no se ha usado nada en {name}.",
+		"it": "Ancora nessun consumo in {name}."
+	},
+	"Nothing was billed.": {
+		"de": "Es wurde nichts berechnet.",
+		"fr": "Rien n’a été facturé.",
+		"es": "No se ha cobrado nada.",
+		"it": "Non è stato addebitato nulla."
+	},
+	"Once it is reached, what is paid per use waits until next month. Monthly plans don't count.": {
+		"de": "Ist sie erreicht, wartet alles, was pro Nutzung bezahlt wird, bis zum nächsten Monat. Monatsabos zählen nicht mit.",
+		"fr": "Une fois le plafond atteint, ce qui se paie à l’usage attend le mois suivant. Les abonnements mensuels ne comptent pas.",
+		"es": "Cuando se alcanza, lo que se paga por uso espera hasta el mes que viene. Las suscripciones mensuales no cuentan.",
+		"it": "Una volta raggiunto, ciò che si paga a consumo aspetta il mese prossimo. Gli abbonamenti mensili non contano."
+	},
+	"One entry per model. Select a model to scope this part.": {
+		"de": "Ein Eintrag pro Modell. Wähl ein Modell, um hier nur dieses zu sehen.",
+		"fr": "Une ligne par modèle. Choisissez-en un pour limiter cette partie à ce modèle.",
+		"es": "Una entrada por modelo. Elige un modelo para limitar esta parte.",
+		"it": "Una voce per modello. Scegli un modello per vedere qui solo quello."
+	},
+	"One entry per model. Select a model to scope your own usage.": {
+		"de": "Ein Eintrag pro Modell. Wähl ein Modell, um nur deinen Verbrauch damit zu sehen.",
+		"fr": "Une ligne par modèle. Choisissez-en un pour y limiter votre propre consommation.",
+		"es": "Una entrada por modelo. Elige un modelo para limitar tu propio consumo.",
+		"it": "Una voce per modello. Seleziona un modello per vedere solo i tuoi consumi con quello."
+	},
+	"One room asking another": {
+		"de": "Ein Raum fragt einen anderen",
+		"fr": "Un salon qui en interroge un autre",
+		"es": "Una sala que pregunta a otra",
+		"it": "Una stanza che chiede a un’altra"
+	},
+	"Partly as billed, the rest from list prices.": {
+		"de": "Teils wie berechnet, der Rest nach Listenpreisen.",
+		"fr": "En partie tel que facturé, le reste d’après les prix publics.",
+		"es": "En parte según lo cobrado, el resto según los precios de lista.",
+		"it": "In parte come fatturato, il resto secondo i prezzi di listino."
+	},
+	"Price not known": {
+		"de": "Preis nicht bekannt",
+		"fr": "Prix inconnu",
+		"es": "Precio desconocido",
+		"it": "Prezzo non noto"
+	},
+	"Raise the limit": {
+		"de": "Grenze erhöhen",
+		"fr": "Relever le plafond",
+		"es": "Subir el límite",
+		"it": "Alza il limite"
+	},
+	"Recent turns": {
+		"de": "Letzte Anfragen",
+		"fr": "Échanges récents",
+		"es": "Turnos recientes",
+		"it": "Turni recenti"
+	},
+	"Remove limit": {
+		"de": "Grenze entfernen",
+		"fr": "Retirer le plafond",
+		"es": "Quitar límite",
+		"it": "Rimuovi limite"
+	},
+	"Rhythm": {
+		"de": "Rhythmus",
+		"fr": "Rythme",
+		"es": "Ritmo",
+		"it": "Ritmo"
+	},
+	"Room": {
+		"de": "Raum",
+		"fr": "Salon",
+		"es": "Sala",
+		"it": "Stanza"
+	},
+	"Room no longer available": {
+		"de": "Raum nicht mehr verfügbar",
+		"fr": "Salon qui n’est plus disponible",
+		"es": "La sala ya no está disponible",
+		"it": "Stanza non più disponibile"
+	},
+	"Rooms": {
+		"de": "Räume",
+		"fr": "Salons",
+		"es": "Salas",
+		"it": "Stanze"
+	},
+	"Scheduled": {
+		"de": "Geplant",
+		"fr": "Planifié",
+		"es": "Programado",
+		"it": "Pianificate"
+	},
+	"See it at ChatGPT": {
+		"de": "Bei ChatGPT ansehen",
+		"fr": "Voir chez ChatGPT",
+		"es": "Verlo en ChatGPT",
+		"it": "Guardalo su ChatGPT"
+	},
+	"See usage": {
+		"de": "Zum Verbrauch",
+		"fr": "Voir la consommation",
+		"es": "Ver consumo",
+		"it": "Vedi i consumi"
+	},
+	"Set a limit": {
+		"de": "Grenze festlegen",
+		"fr": "Fixer un plafond",
+		"es": "Poner un límite",
+		"it": "Imposta un limite"
+	},
+	"Set a limit for {whose}": {
+		"de": "Grenze festlegen für {whose}",
+		"fr": "Fixer un plafond : {whose}",
+		"es": "Poner un límite para {whose}",
+		"it": "Imposta un limite per {whose}"
+	},
+	"Share of tokens. Select a room to scope your own usage.": {
+		"de": "Anteil an den Tokens. Wähl einen Raum, um nur deinen Verbrauch dort zu sehen.",
+		"fr": "Part des tokens. Choisissez un salon pour y limiter votre propre consommation.",
+		"es": "Porcentaje de tokens. Elige una sala para limitar tu propio consumo.",
+		"it": "Quota di token. Seleziona una stanza per vedere solo i tuoi consumi lì."
+	},
+	"Show all {list}": {
+		"de": "Alle {list} zeigen",
+		"fr": "Tout afficher ({list})",
+		"es": "Mostrar todo ({list})",
+		"it": "Mostra tutti ({list})"
+	},
+	"Show all {n} models": {
+		"de": "Alle {n} Modelle zeigen",
+		"fr": "Afficher les {n} modèles",
+		"es": "Mostrar los {n} modelos",
+		"it": "Mostra tutti i {n} modelli"
+	},
+	"Show all {n} rooms": {
+		"de": "Alle {n} Räume zeigen",
+		"fr": "Afficher les {n} salons",
+		"es": "Mostrar las {n} salas",
+		"it": "Mostra tutte le {n} stanze"
+	},
+	"Show by": {
+		"de": "Anzeigen nach",
+		"fr": "Afficher par",
+		"es": "Mostrar por",
+		"it": "Mostra per"
+	},
+	"Show top models only": {
+		"de": "Nur die ersten Modelle zeigen",
+		"fr": "N’afficher que les premiers modèles",
+		"es": "Mostrar solo los primeros modelos",
+		"it": "Mostra solo i primi modelli"
+	},
+	"Show top rooms only": {
+		"de": "Nur die ersten Räume zeigen",
+		"fr": "N’afficher que les premiers salons",
+		"es": "Mostrar solo las primeras salas",
+		"it": "Mostra solo le prime stanze"
+	},
+	"Show {period}": {
+		"de": "{period} zeigen",
+		"fr": "Afficher : {period}",
+		"es": "Mostrar {period}",
+		"it": "Mostra {period}"
+	},
+	"Some of this month's use doesn't say how it was paid, so it isn't counted.": {
+		"de": "Bei einem Teil des Verbrauchs in diesem Monat steht nicht, wie er bezahlt wurde. Er ist deshalb nicht mitgezählt.",
+		"fr": "Une partie de la consommation de ce mois n’indique pas comment elle a été payée : elle n’est donc pas comptée.",
+		"es": "Parte del consumo de este mes no indica cómo se pagó, así que no se cuenta.",
+		"it": "Per una parte dei consumi di questo mese non è indicato come sono stati pagati, quindi non è contata."
+	},
+	"The limit could not be saved. Try again.": {
+		"de": "Die Ausgabengrenze konnte nicht gespeichert werden. Versuch es nochmal.",
+		"fr": "Le plafond n’a pas pu être enregistré. Réessayez.",
+		"es": "No se ha podido guardar el límite. Inténtalo de nuevo.",
+		"it": "Non è stato possibile salvare il limite. Riprova."
+	},
+	"The limit of {count} rooms is reached. What costs money there waits until {day}, or until you raise it.": {
+		"de": "Die Ausgabengrenze von {count} Räumen ist erreicht. Was dort Geld kostet, wartet bis {day} oder bis du sie erhöhst.",
+		"fr": "Le plafond de {count} salons est atteint. Ce qui coûte de l’argent dans ces salons attend jusqu’au {day}, ou jusqu’à ce que vous le releviez.",
+		"es": "Se ha alcanzado el límite de {count} salas. Lo que cuesta dinero allí espera hasta el {day}, o hasta que lo subas.",
+		"it": "Il limite di {count} stanze è raggiunto. Lì, ciò che costa denaro aspetta fino al {day}, o finché non alzi il limite."
+	},
+	"The limit of {name} is reached. What costs money there waits until {day}, or until you raise it.": {
+		"de": "Die Ausgabengrenze von {name} ist erreicht. Was dort Geld kostet, wartet bis {day} oder bis du sie erhöhst.",
+		"fr": "Le plafond de {name} est atteint. Ce qui coûte de l’argent dans ce salon attend jusqu’au {day}, ou jusqu’à ce que vous le releviez.",
+		"es": "Se ha alcanzado el límite de {name}. Lo que cuesta dinero allí espera hasta el {day}, o hasta que lo subas.",
+		"it": "Il limite di {name} è raggiunto. Lì, ciò che costa denaro aspetta fino al {day}, o finché non alzi il limite."
+	},
+	"The monthly limit starts again {when}.": {
+		"de": "Die monatliche Grenze beginnt {when} neu.",
+		"fr": "La limite mensuelle repart à zéro {when}.",
+		"es": "El límite mensual empieza de nuevo {when}.",
+		"it": "Il limite mensile riparte {when}."
+	},
+	"The weekly limit starts again {when}.": {
+		"de": "Die wöchentliche Grenze beginnt {when} neu.",
+		"fr": "La limite hebdomadaire repart à zéro {when}.",
+		"es": "El límite semanal empieza de nuevo {when}.",
+		"it": "Il limite settimanale riparte {when}."
+	},
+	"The {hoursOf}-hour limit starts again {when}.": {
+		"de": "Die {hoursOf}-Stunden-Grenze beginnt {when} neu.",
+		"fr": "La limite de {hoursOf} heures repart à zéro {when}.",
+		"es": "El límite de {hoursOf} horas empieza de nuevo {when}.",
+		"it": "Il limite di {hoursOf} ore riparte {when}."
+	},
+	"These answers don't say how they were paid.": {
+		"de": "Bei diesen Antworten steht nicht, wie sie bezahlt wurden.",
+		"fr": "Ces réponses n’indiquent pas comment elles ont été payées.",
+		"es": "Estas respuestas no dicen cómo se pagaron.",
+		"it": "Per queste risposte non è indicato come sono state pagate."
+	},
+	"They wait only once other paid use reaches the limit.": {
+		"de": "Gewartet wird damit erst, wenn anderer bezahlter Verbrauch die Ausgabengrenze erreicht.",
+		"fr": "Leur utilisation n’attend que lorsque les autres usages payants atteignent le plafond.",
+		"es": "Solo esperan cuando otro uso de pago alcanza el límite.",
+		"it": "Aspettano solo quando gli altri consumi a pagamento raggiungono il limite."
+	},
+	"This version doesn't know the price of {shown} yet, so it's counted like the dearest {guessed}.": {
+		"de": "Diese Version kennt den Preis von {shown} noch nicht. Gezählt wird deshalb wie beim teuersten Modell dieser Art: {guessed}.",
+		"fr": "Cette version ne connaît pas encore le prix de {shown}, il est donc compté comme le plus cher de cette famille : {guessed}.",
+		"es": "Esta versión aún no conoce el precio de {shown}, así que se cuenta como el {guessed} más caro.",
+		"it": "Questa versione non conosce ancora il prezzo di {shown}, quindi viene contato come il più caro tra i modelli {guessed}."
+	},
+	"This version doesn't know the prices of {shown} yet, so each is counted like the dearest of its family.": {
+		"de": "Diese Version kennt die Preise von {shown} noch nicht. Jedes Modell wird deshalb wie das teuerste seiner Familie gezählt.",
+		"fr": "Cette version ne connaît pas encore les prix de {shown}, chacun est donc compté comme le plus cher de sa famille.",
+		"es": "Esta versión aún no conoce los precios de {shown}, así que cada uno se cuenta como el más caro de su familia.",
+		"it": "Questa versione non conosce ancora i prezzi di {shown}, quindi ognuno viene contato come il più caro della sua famiglia."
+	},
+	"Time range": {
+		"de": "Zeitraum",
+		"fr": "Période",
+		"es": "Periodo",
+		"it": "Periodo"
+	},
+	"Tokens": {
+		"de": "Tokens",
+		"fr": "Tokens",
+		"es": "Tokens",
+		"it": "Token"
+	},
+	"Tokens in": {
+		"de": "Tokens gesendet",
+		"fr": "Tokens en entrée",
+		"es": "Tokens de entrada",
+		"it": "Token in entrata"
+	},
+	"Tokens out": {
+		"de": "Tokens erhalten",
+		"fr": "Tokens en sortie",
+		"es": "Tokens de salida",
+		"it": "Token in uscita"
+	},
+	"Tokens per day": {
+		"de": "Tokens pro Tag",
+		"fr": "Tokens par jour",
+		"es": "Tokens por día",
+		"it": "Token al giorno"
+	},
+	"Tokens per day.": {
+		"de": "Tokens pro Tag.",
+		"fr": "Tokens par jour.",
+		"es": "Tokens por día.",
+		"it": "Token al giorno."
+	},
+	"Tokens per hour": {
+		"de": "Tokens pro Stunde",
+		"fr": "Tokens par heure",
+		"es": "Tokens por hora",
+		"it": "Token all’ora"
+	},
+	"Tokens per hour.": {
+		"de": "Tokens pro Stunde.",
+		"fr": "Tokens par heure.",
+		"es": "Tokens por hora.",
+		"it": "Token all’ora."
+	},
+	"Too early to say what it comes to by the end of {month}.": {
+		"de": "Noch zu früh, um zu sagen, wie viel es bis Ende {month} wird.",
+		"fr": "Trop tôt pour dire combien cela fera d’ici fin {month}.",
+		"es": "Es pronto para decir cuánto será al final de {month}.",
+		"it": "È troppo presto per dire a quanto si arriva entro la fine di {month}."
+	},
+	"Turns": {
+		"de": "Anfragen",
+		"fr": "Échanges",
+		"es": "Turnos",
+		"it": "Turni"
+	},
+	"Turns by weekday and hour, local time.": {
+		"de": "Anfragen nach Wochentag und Stunde, Ortszeit.",
+		"fr": "Échanges par jour de la semaine et par heure, heure locale.",
+		"es": "Turnos por día de la semana y hora, hora local.",
+		"it": "Turni per giorno della settimana e ora, ora locale."
+	},
+	"Type an amount above zero, such as 20.": {
+		"de": "Gib einen Betrag über null ein, zum Beispiel 20.",
+		"fr": "Saisissez un montant supérieur à zéro, par exemple 20.",
+		"es": "Escribe un importe mayor que cero, por ejemplo 20.",
+		"it": "Scrivi un importo maggiore di zero, per esempio 20."
+	},
+	"Under $0.01": {
+		"de": "Unter $0.01",
+		"fr": "Moins de 0,01 $",
+		"es": "Menos de $0.01",
+		"it": "Meno di $0.01"
+	},
+	"Under $1": {
+		"de": "Unter $1",
+		"fr": "Moins de 1 $",
+		"es": "Menos de 1 $",
+		"it": "Meno di $1"
+	},
+	"Up to {amount}": {
+		"de": "Bis zu {amount}",
+		"fr": "Jusqu’à {amount}",
+		"es": "Hasta {amount}",
+		"it": "Fino a {amount}"
+	},
+	"Up to {comes}": {
+		"de": "Bis zu {comes}",
+		"fr": "Jusqu’à {comes}",
+		"es": "Hasta {comes}",
+		"it": "Fino a {comes}"
+	},
+	"Upkeep": {
+		"de": "Pflege",
+		"fr": "Entretien",
+		"es": "Mantenimiento",
+		"it": "Manutenzione"
+	},
+	"Usage can't be shown right now.": {
+		"de": "Der Verbrauch kann gerade nicht angezeigt werden.",
+		"fr": "La consommation ne peut pas s’afficher pour l’instant.",
+		"es": "El consumo no se puede mostrar ahora mismo.",
+		"it": "I consumi non si possono mostrare in questo momento."
+	},
+	"What some models cost isn't known, so it isn't in this.": {
+		"de": "Was manche Modelle kosten, ist nicht bekannt, deshalb ist es hier nicht dabei.",
+		"fr": "On ne sait pas ce que coûtent certains modèles, ce n’est donc pas compté ici.",
+		"es": "No se sabe cuánto cuestan algunos modelos, así que eso no se incluye aquí.",
+		"it": "Di alcuni modelli non si sa quanto costano, quindi qui non sono compresi."
+	},
+	"What used your AI most": {
+		"de": "Was deine KI am meisten genutzt hat",
+		"fr": "Ce qui a le plus utilisé votre IA",
+		"es": "Lo que más usó tu IA",
+		"it": "Cosa ha usato di più la tua IA"
+	},
+	"What you spent this month can't be read, so nothing that costs money runs while a limit is set.": {
+		"de": "Was du diesen Monat ausgegeben hast, kann nicht gelesen werden. Deshalb läuft nichts, was Geld kostet, solange eine Ausgabengrenze gilt.",
+		"fr": "Vos dépenses de ce mois ne peuvent pas être lues, donc rien de payant ne s’exécute tant qu’un plafond est fixé.",
+		"es": "No se puede leer lo que has gastado este mes, así que no se ejecuta nada que cueste dinero mientras haya un límite.",
+		"it": "Quanto hai speso questo mese non si può leggere, quindi finché c’è un limite non parte nulla che costi denaro."
+	},
+	"What you've used in your rooms.": {
+		"de": "Was du in deinen Räumen verbraucht hast.",
+		"fr": "Ce que vous avez utilisé dans vos salons.",
+		"es": "Lo que has usado en tus salas.",
+		"it": "Quanto hai usato nelle tue stanze."
+	},
+	"What you've used in your rooms: turns and tokens": {
+		"de": "Was du in deinen Räumen verbraucht hast: Anfragen und Tokens",
+		"fr": "Ce que vous avez utilisé dans vos salons : échanges et tokens",
+		"es": "Lo que has usado en tus salas: turnos y tokens",
+		"it": "Quanto hai usato nelle tue stanze: turni e token"
+	},
+	"When": {
+		"de": "Wann",
+		"fr": "Quand",
+		"es": "Cuándo",
+		"it": "Quando"
+	},
+	"Where the money went": {
+		"de": "Wohin das Geld ging",
+		"fr": "Où est allé l’argent",
+		"es": "En qué se fue el dinero",
+		"it": "Dove sono andati i soldi"
+	},
+	"Worked out from list prices.": {
+		"de": "Nach Listenpreisen ausgerechnet.",
+		"fr": "Calculé d’après les prix publics.",
+		"es": "Calculado según los precios de lista.",
+		"it": "Calcolato secondo i prezzi di listino."
+	},
+	"You ask the most on {day}s at {hour}, local time.": {
+		"de": "Am meisten fragst du am {day} um {hour}, Ortszeit.",
+		"fr": "C’est le {day} à {hour}, heure locale, que vous posez le plus de questions.",
+		"es": "Cuándo preguntas más: {day}, a las {hour}, hora local.",
+		"it": "Il momento in cui chiedi di più: {day} alle {hour}, ora locale."
+	},
+	"You can change the limit on your computer.": {
+		"de": "Du kannst die Ausgabengrenze an deinem Computer ändern.",
+		"fr": "Vous pouvez modifier le plafond sur votre ordinateur.",
+		"es": "Puedes cambiar el límite en tu ordenador.",
+		"it": "Puoi cambiare il limite dal tuo computer."
+	},
+	"Your AIs": {
+		"de": "Deine KIs",
+		"fr": "Vos IA",
+		"es": "Tus IA",
+		"it": "Le tue IA"
+	},
+	"Your gateway": {
+		"de": "Dein Gateway",
+		"fr": "Votre passerelle",
+		"es": "Tu pasarela",
+		"it": "Il tuo gateway"
+	},
+	"Your limit is reached. What costs money waits until {day}, or until you raise it.": {
+		"de": "Deine Ausgabengrenze ist erreicht. Was Geld kostet, wartet bis {day} oder bis du sie erhöhst.",
+		"fr": "Votre plafond est atteint. Ce qui coûte de l’argent attend jusqu’au {day}, ou jusqu’à ce que vous le releviez.",
+		"es": "Se ha alcanzado tu límite. Lo que cuesta dinero espera hasta el {day}, o hasta que lo subas.",
+		"it": "Il tuo limite è raggiunto. Ciò che costa denaro aspetta fino al {day}, o finché non alzi il limite."
+	},
+	"Your limit, {money}": {
+		"de": "Deine Grenze, {money}",
+		"fr": "Votre plafond, {money}",
+		"es": "Tu límite, {money}",
+		"it": "Il tuo limite, {money}"
+	},
+	"Your limits can't be read, so nothing that costs money runs. Setting or removing one starts all over: any limit you had for a room is gone then.": {
+		"de": "Deine Ausgabengrenzen können nicht gelesen werden, deshalb läuft nichts, was Geld kostet. Wenn du eine festlegst oder entfernst, fängt alles von vorn an: Jede Grenze, die du für einen Raum hattest, ist dann weg.",
+		"fr": "Vos plafonds ne peuvent pas être lus, donc rien de payant ne s’exécute. En fixer ou en retirer un remet tout à zéro : les plafonds que vous aviez pour des salons disparaissent alors.",
+		"es": "Tus límites no se pueden leer, así que no se ejecuta nada que cueste dinero. Si pones o quitas uno, todo empieza de cero: los límites que tuvieras para alguna sala desaparecen.",
+		"it": "I tuoi limiti non si possono leggere, quindi non parte nulla che costi denaro. Se ne imposti o rimuovi uno, si ricomincia da capo: i limiti che avevi per una stanza vanno persi."
+	},
+	"Your organisation": {
+		"de": "Deine Organisation",
+		"fr": "Votre organisation",
+		"es": "Tu organización",
+		"it": "La tua organizzazione"
+	},
+	"Your organisation's admin sees totals for everyone together, by day and by model.": {
+		"de": "Der Admin deiner Organisation sieht Summen für alle zusammen, nach Tag und nach Modell.",
+		"fr": "L’admin de votre organisation voit les totaux de tout le monde réunis, par jour et par modèle.",
+		"es": "El administrador de tu organización ve los totales de todos juntos, por día y por modelo.",
+		"it": "L’amministratore della tua organizzazione vede i totali di tutti insieme, per giorno e per modello."
+	},
+	"Your plan has no limit.": {
+		"de": "Dein Abo hat keine Grenze.",
+		"fr": "Votre abonnement n’a pas de limite.",
+		"es": "Tu suscripción no tiene límite.",
+		"it": "Il tuo abbonamento non ha limiti."
+	},
+	"Your rhythm": {
+		"de": "Dein Rhythmus",
+		"fr": "Votre rythme",
+		"es": "Tu ritmo",
+		"it": "Il tuo ritmo"
+	},
+	"all rooms": {
+		"de": "alle Räume",
+		"fr": "tous les salons",
+		"es": "todas las salas",
+		"it": "tutte le stanze"
+	},
+	"cli": {
+		"de": "CLI",
+		"fr": "ligne de commande",
+		"es": "línea de comandos",
+		"it": "cli"
+	},
+	"consult": {
+		"de": "Rückfrage",
+		"fr": "consultation",
+		"es": "consulta",
+		"it": "consulti"
+	},
+	"exxperts can't see what {shown} cost, so a limit can't count them.": {
+		"de": "exxperts sieht die Kosten von {shown} nicht, deshalb kann eine Ausgabengrenze sie nicht mitzählen.",
+		"fr": "exxperts ne peut pas voir ce que coûtent {shown}, donc un plafond ne peut pas en tenir compte.",
+		"es": "exxperts no puede ver cuánto cuestan {shown}, así que un límite no puede contarlos.",
+		"it": "exxperts non può vedere quanto costano {shown}, quindi un limite non può tenerne conto."
+	},
+	"exxperts can't see what {shown} cost, so they aren't counted here.": {
+		"de": "exxperts sieht die Kosten von {shown} nicht, deshalb zählen sie hier nicht mit.",
+		"fr": "exxperts ne peut pas voir ce que coûtent {shown}, ce n’est donc pas compté ici.",
+		"es": "exxperts no puede ver cuánto cuestan {shown}, así que aquí no se cuentan.",
+		"it": "exxperts non può vedere quanto costano {shown}, quindi qui non vengono conteggiati."
+	},
+	"exxperts can't see what {shown} costs, so a limit can't count it.": {
+		"de": "exxperts sieht die Kosten von {shown} nicht, deshalb kann eine Ausgabengrenze sie nicht mitzählen.",
+		"fr": "exxperts ne peut pas voir ce que coûte {shown}, donc un plafond ne peut pas en tenir compte.",
+		"es": "exxperts no puede ver cuánto cuesta {shown}, así que un límite no puede contarlo.",
+		"it": "exxperts non può vedere quanto costa {shown}, quindi un limite non può tenerne conto."
+	},
+	"exxperts can't see what {shown} costs, so it isn't counted here.": {
+		"de": "exxperts sieht die Kosten von {shown} nicht, deshalb zählen sie hier nicht mit.",
+		"fr": "exxperts ne peut pas voir ce que coûte {shown}, ce n’est donc pas compté ici.",
+		"es": "exxperts no puede ver cuánto cuesta {shown}, así que aquí no se cuenta.",
+		"it": "exxperts non può vedere quanto costa {shown}, quindi qui non viene conteggiato."
+	},
+	"incl. {parts}": {
+		"de": "inkl. {parts}",
+		"fr": "dont {parts}",
+		"es": "incl. {parts}",
+		"it": "incl. {parts}"
+	},
+	"memory chat": {
+		"de": "Chat zum Gedächtnis",
+		"fr": "chat avec la mémoire",
+		"es": "chat de memoria",
+		"it": "chat sulla memoria"
+	},
+	"monthly limit": {
+		"de": "monatliche Grenze",
+		"fr": "limite mensuelle",
+		"es": "límite mensual",
+		"it": "limite mensile"
+	},
+	"on {weekday}": {
+		"de": "am {weekday}",
+		"fr": "{weekday}",
+		"es": "el {weekday}",
+		"it": "{weekday}"
+	},
+	"peak {most}/day": {
+		"de": "Spitze {most}/Tag",
+		"fr": "maximum {most}/jour",
+		"es": "máximo {most}/día",
+		"it": "massimo {most}/giorno"
+	},
+	"peak {most}/hour": {
+		"de": "Spitze {most}/Stunde",
+		"fr": "maximum {most}/heure",
+		"es": "máximo {most}/hora",
+		"it": "massimo {most}/ora"
+	},
+	"scheduled": {
+		"de": "geplant",
+		"fr": "planifié",
+		"es": "programado",
+		"it": "attività pianificate"
+	},
+	"starts again {when}": {
+		"de": "beginnt {when} neu",
+		"fr": "repart à zéro {when}",
+		"es": "empieza de nuevo {when}",
+		"it": "riparte {when}"
+	},
+	"this afternoon": {
+		"de": "heute Nachmittag",
+		"fr": "cet après-midi",
+		"es": "esta tarde",
+		"it": "questo pomeriggio"
+	},
+	"this morning": {
+		"de": "heute Morgen",
+		"fr": "ce matin",
+		"es": "esta mañana",
+		"it": "questa mattina"
+	},
+	"tonight": {
+		"de": "heute Abend",
+		"fr": "ce soir",
+		"es": "esta noche",
+		"it": "stasera"
+	},
+	"upkeep": {
+		"de": "Pflege",
+		"fr": "entretien",
+		"es": "mantenimiento",
+		"it": "manutenzione"
+	},
+	"weekly limit": {
+		"de": "wöchentliche Grenze",
+		"fr": "limite hebdomadaire",
+		"es": "límite semanal",
+		"it": "limite settimanale"
+	},
+	"{counted}, by day": {
+		"de": "{counted}, nach Tagen",
+		"fr": "{counted}, par jour",
+		"es": "{counted}, por día",
+		"it": "{counted}, per giorno"
+	},
+	"{counted}, by month": {
+		"de": "{counted}, nach Monaten",
+		"fr": "{counted}, par mois",
+		"es": "{counted}, por mes",
+		"it": "{counted}, per mese"
+	},
+	"{counted}, the most on : {most}": {
+		"de": "{counted}, die meisten: {most}",
+		"fr": "{counted}, le maximum : {most}",
+		"es": "{counted}, el máximo: {most}",
+		"it": "{counted}, il massimo: {most}"
+	},
+	"{counted}, the most on {busiest}: {most}": {
+		"de": "{counted}, die meisten: {busiest}, {most}",
+		"fr": "{counted}, le maximum le {busiest} : {most}",
+		"es": "{counted}, el máximo el {busiest}: {most}",
+		"it": "{counted}, il massimo ({busiest}): {most}"
+	},
+	"{counted}, the most today: {most}": {
+		"de": "{counted}, die meisten heute: {most}",
+		"fr": "{counted}, le maximum aujourd’hui : {most}",
+		"es": "{counted}, el máximo hoy: {most}",
+		"it": "{counted}, il massimo oggi: {most}"
+	},
+	"{day} afternoon": {
+		"de": "{day} Nachmittag",
+		"fr": "{day} après-midi",
+		"es": "{day} por la tarde",
+		"it": "{day} pomeriggio"
+	},
+	"{day} evening": {
+		"de": "{day} Abend",
+		"fr": "{day} soir",
+		"es": "{day} por la noche",
+		"it": "{day} sera"
+	},
+	"{day} morning": {
+		"de": "{day} Vormittag",
+		"fr": "{day} matin",
+		"es": "{day} por la mañana",
+		"it": "{day} mattina"
+	},
+	"{day} night": {
+		"de": "{day} Nacht",
+		"fr": "{day} dans la nuit",
+		"es": "{day} por la noche",
+		"it": "{day} notte"
+	},
+	"{day}, {from} to {to}": {
+		"de": "{day}, {from} bis {to}",
+		"fr": "{day}, de {from} à {to}",
+		"es": "{day}, de {from} a {to}",
+		"it": "{day}, dalle {from} alle {to}"
+	},
+	"{hoursOf}-hour limit": {
+		"de": "{hoursOf}-Stunden-Grenze",
+		"fr": "limite de {hoursOf} heures",
+		"es": "límite de {hoursOf} horas",
+		"it": "limite di {hoursOf} ore"
+	},
+	"{input}% of input read from cache": {
+		"de": "{input} % des Gesendeten kamen aus dem Zwischenspeicher",
+		"fr": "{input} % de l’entrée lus depuis le cache",
+		"es": "{input} % de la entrada leído de la caché",
+		"it": "{input}% dell’entrata letto dalla cache"
+	},
+	"{kind} over {n} run|{kind} over {n} runs": {
+		"de": "{kind}: {n} Lauf|{kind}: {n} Läufe",
+		"fr": "{kind} : {n} exécution|{kind} : {n} exécutions",
+		"es": "{kind} en {n} ejecución|{kind} en {n} ejecuciones",
+		"it": "{kind} in {n} esecuzione|{kind} in {n} esecuzioni"
+	},
+	"{line} Read {whenWords}.": {
+		"de": "{line} Gelesen {whenWords}.",
+		"fr": "{line} Relevé {whenWords}.",
+		"es": "{line} Leído {whenWords}.",
+		"it": "{line} Letto {whenWords}."
+	},
+	"{name} didn't say how much was used, so what it cost isn't known.": {
+		"de": "{name} hat nicht gesagt, wie viel verbraucht wurde, deshalb sind die Kosten nicht bekannt.",
+		"fr": "{name} n’a pas dit combien a été utilisé, on ne sait donc pas ce que cela a coûté.",
+		"es": "{name} no ha dicho cuánto se ha usado, así que no se sabe cuánto ha costado.",
+		"it": "{name} non ha detto quanto è stato usato, quindi non si sa quanto è costato."
+	},
+	"{name} doesn't tell exxperts its price. If you pay for it, its own bill says how much.": {
+		"de": "{name} nennt exxperts den Preis nicht. Wenn du dafür bezahlst, steht auf der Rechnung von dort, wie viel.",
+		"fr": "{name} n’indique pas son prix à exxperts. Si vous le payez, sa propre facture vous dit combien.",
+		"es": "{name} no dice su precio a exxperts. Si lo pagas, su propia factura dice cuánto.",
+		"it": "{name} non dice a exxperts il suo prezzo. Se lo paghi, l’importo è nella sua fattura."
+	},
+	"{name} key": {
+		"de": "Schlüssel von {name}",
+		"fr": "Clé {name}",
+		"es": "{name} (clave)",
+		"it": "Chiave {name}"
+	},
+	"{name} plan": {
+		"de": "Abo von {name}",
+		"fr": "Abonnement {name}",
+		"es": "{name} (suscripción)",
+		"it": "Abbonamento {name}"
+	},
+	"{name} said so {whenWords} and doesn't tell apps when it starts again.": {
+		"de": "{name} hat das {whenWords} gemeldet und sagt Apps nicht, wann es wieder losgeht.",
+		"fr": "{name} l’a signalé {whenWords} et ne dit pas aux apps quand la limite repart à zéro.",
+		"es": "{name} lo indicó {whenWords} y no dice a las apps cuándo empieza de nuevo.",
+		"it": "{name} l’ha comunicato {whenWords} e non dice alle app quando riparte."
+	},
+	"{name} said so {whenWords}.": {
+		"de": "{name} hat das {whenWords} gemeldet.",
+		"fr": "{name} l’a signalé {whenWords}.",
+		"es": "{name} lo indicó {whenWords}.",
+		"it": "{name} l’ha comunicato {whenWords}."
+	},
+	"{name}'s limit is reached": {
+		"de": "Die Grenze von {name} ist erreicht",
+		"fr": "La limite de {name} est atteinte",
+		"es": "Se ha alcanzado el límite de {name}",
+		"it": "Limite di {name} raggiunto"
+	},
+	"{name}: used of the limit": {
+		"de": "{name}: von der Ausgabengrenze verbraucht",
+		"fr": "{name} : part utilisée du plafond",
+		"es": "{name}: parte usada del límite",
+		"it": "{name}: quota usata del limite"
+	},
+	"{name}: {answers} in {month}": {
+		"de": "{name}: {answers} im {month}",
+		"fr": "{name} : {answers} en {month}",
+		"es": "{name}: {answers} en {month}",
+		"it": "{name}: {answers} in {month}"
+	},
+	"{name}: {answers} since you started": {
+		"de": "{name}: {answers}, seit du angefangen hast",
+		"fr": "{name} : {answers} depuis vos débuts",
+		"es": "{name}: {answers} desde que empezaste",
+		"it": "{name}: {answers} da quando hai iniziato"
+	},
+	"{name}: {percent} used these {hoursOf} hours": {
+		"de": "{name}: {percent} in diesen {hoursOf} Stunden verbraucht",
+		"fr": "{name} : {percent} utilisés sur ces {hoursOf} heures",
+		"es": "{name}: {percent} usado en estas {hoursOf} horas",
+		"it": "{name}: {percent} usato in queste {hoursOf} ore"
+	},
+	"{name}: {percent} used this month": {
+		"de": "{name}: {percent} diesen Monat verbraucht",
+		"fr": "{name} : {percent} utilisés ce mois-ci",
+		"es": "{name}: {percent} usado este mes",
+		"it": "{name}: {percent} usato questo mese"
+	},
+	"{name}: {percent} used this week": {
+		"de": "{name}: {percent} diese Woche verbraucht",
+		"fr": "{name} : {percent} utilisés cette semaine",
+		"es": "{name}: {percent} usado esta semana",
+		"it": "{name}: {percent} usato questa settimana"
+	},
+	"{name}: {spent} in {month}": {
+		"de": "{name}: {spent} im {month}",
+		"fr": "{name} : {spent} en {month}",
+		"es": "{name}: {spent} en {month}",
+		"it": "{name}: {spent} in {month}"
+	},
+	"{name}: {spent} since you started": {
+		"de": "{name}: {spent}, seit du angefangen hast",
+		"fr": "{name} : {spent} depuis vos débuts",
+		"es": "{name}: {spent} desde que empezaste",
+		"it": "{name}: {spent} da quando hai iniziato"
+	},
+	"{name}: {spent} so far in {month}": {
+		"de": "{name}: bisher {spent} im {month}",
+		"fr": "{name} : {spent} jusqu’ici en {month}",
+		"es": "{name}: {spent} hasta ahora en {month}",
+		"it": "{name}: {spent} finora in {month}"
+	},
+	"{n} active day (+{turnsDelta} vs prior)|{n} active days (+{turnsDelta} vs prior)": {
+		"de": "{n} aktiver Tag (+{turnsDelta} gegenüber vorher)|{n} aktive Tage (+{turnsDelta} gegenüber vorher)",
+		"fr": "{n} jour actif (+{turnsDelta} par rapport à la période précédente)|{n} jours actifs (+{turnsDelta} par rapport à la période précédente)",
+		"es": "{n} día activo (+{turnsDelta} respecto al periodo anterior)|{n} días activos (+{turnsDelta} respecto al periodo anterior)",
+		"it": "{n} giorno attivo (+{turnsDelta} rispetto al periodo precedente)|{n} giorni attivi (+{turnsDelta} rispetto al periodo precedente)"
+	},
+	"{n} active day ({turnsDelta} vs prior)|{n} active days ({turnsDelta} vs prior)": {
+		"de": "{n} aktiver Tag ({turnsDelta} gegenüber vorher)|{n} aktive Tage ({turnsDelta} gegenüber vorher)",
+		"fr": "{n} jour actif ({turnsDelta} par rapport à la période précédente)|{n} jours actifs ({turnsDelta} par rapport à la période précédente)",
+		"es": "{n} día activo ({turnsDelta} respecto al periodo anterior)|{n} días activos ({turnsDelta} respecto al periodo anterior)",
+		"it": "{n} giorno attivo ({turnsDelta} rispetto al periodo precedente)|{n} giorni attivi ({turnsDelta} rispetto al periodo precedente)"
+	},
+	"{n} active day|{n} active days": {
+		"de": "{n} aktiver Tag|{n} aktive Tage",
+		"fr": "{n} jour actif|{n} jours actifs",
+		"es": "{n} día activo|{n} días activos",
+		"it": "{n} giorno attivo|{n} giorni attivi"
+	},
+	"{n} answer|{n} answers": {
+		"de": "{n} Antwort|{n} Antworten",
+		"fr": "{n} réponse|{n} réponses",
+		"es": "{n} respuesta|{n} respuestas",
+		"it": "{n} risposta|{n} risposte"
+	},
+	"{n} turn|{n} turns": {
+		"de": "{n} Anfrage|{n} Anfragen",
+		"fr": "{n} échange|{n} échanges",
+		"es": "{n} turno|{n} turnos",
+		"it": "{n} turno|{n} turni"
+	},
+	"{n}d ago": {
+		"de": "vor {n} Tg.",
+		"fr": "il y a {n} j",
+		"es": "hace {n} d",
+		"it": "{n} g fa"
+	},
+	"{n}h ago": {
+		"de": "vor {n} Std.",
+		"fr": "il y a {n} h",
+		"es": "hace {n} h",
+		"it": "{n} h fa"
+	},
+	"{n}m ago": {
+		"de": "vor {n} Min.",
+		"fr": "il y a {n} min",
+		"es": "hace {n} min",
+		"it": "{n} min fa"
+	},
+	"{n}s ago": {
+		"de": "vor {n} s",
+		"fr": "il y a {n} s",
+		"es": "hace {n} s",
+		"it": "{n} s fa"
+	},
+	"{percent} of month": {
+		"de": "{percent} des Monats",
+		"fr": "{percent} du mois",
+		"es": "{percent} del mes",
+		"it": "{percent} del mese"
+	},
+	"{percent} of week": {
+		"de": "{percent} der Woche",
+		"fr": "{percent} de la semaine",
+		"es": "{percent} de la semana",
+		"it": "{percent} della settimana"
+	},
+	"{percent} of {hours} hours": {
+		"de": "{percent} von {hours} Stunden",
+		"fr": "{percent} des {hours} heures",
+		"es": "{percent} de {hours} horas",
+		"it": "{percent} di {hours} ore"
+	},
+	"{percent} used": {
+		"de": "{percent} verbraucht",
+		"fr": "{percent} utilisés",
+		"es": "{percent} usado",
+		"it": "{percent} usato"
+	},
+	"{read} reused": {
+		"de": "{read} wiederverwendet",
+		"fr": "{read} réutilisés",
+		"es": "{read} reutilizados",
+		"it": "{read} riutilizzati"
+	},
+	"{read} reused, {stored} stored": {
+		"de": "{read} wiederverwendet, {stored} abgelegt",
+		"fr": "{read} réutilisés, {stored} mis de côté",
+		"es": "{read} reutilizados, {stored} guardados",
+		"it": "{read} riutilizzati, {stored} messi da parte"
+	},
+	"{says}, all AIs": {
+		"de": "{says}, alle KIs",
+		"fr": "{says}, toutes les IA",
+		"es": "{says}, todas las IA",
+		"it": "{says}, tutte le IA"
+	},
+	"{so} so far": {
+		"de": "Bisher {so}",
+		"fr": "{so} jusqu’ici",
+		"es": "{so} hasta ahora",
+		"it": "{so} finora"
+	},
+	"{so} so far, about {then} by {to}": {
+		"de": "Bisher {so}, etwa {then} bis {to}",
+		"fr": "{so} jusqu’ici, environ {then} d’ici le {to}",
+		"es": "{so} hasta ahora, unos {then} para el {to}",
+		"it": "{so} finora, circa {then} entro il {to}"
+	},
+	"{so} so far, used up around {says}": {
+		"de": "Bisher {so}, voraussichtlich aufgebraucht: {says}",
+		"fr": "{so} jusqu’ici, épuisé vers : {says}",
+		"es": "{so} hasta ahora, se agota hacia {says}",
+		"it": "{so} finora, si esaurisce intorno a: {says}"
+	},
+	"{so} so far, {then} by {to}": {
+		"de": "Bisher {so}, {then} bis {to}",
+		"fr": "{so} jusqu’ici, {then} d’ici le {to}",
+		"es": "{so} hasta ahora, {then} para el {to}",
+		"it": "{so} finora, {then} entro il {to}"
+	},
+	"{spent} of {limit}": {
+		"de": "{spent} von {limit}",
+		"fr": "{spent} sur {limit}",
+		"es": "{spent} de {limit}",
+		"it": "{spent} di {limit}"
+	},
+	"{stored} stored for reuse": {
+		"de": "{stored} zur Wiederverwendung abgelegt",
+		"fr": "{stored} mis de côté pour être réutilisés",
+		"es": "{stored} guardados para reutilizar",
+		"it": "{stored} messi da parte per il riuso"
+	},
+	"{strong} tokens": {
+		"de": "{strong} Tokens",
+		"fr": "{strong} tokens",
+		"es": "{strong} tokens",
+		"it": "{strong} token"
+	},
+	"{strong} turn|{strong} turns": {
+		"de": "{strong} Anfrage|{strong} Anfragen",
+		"fr": "{strong} échange|{strong} échanges",
+		"es": "{strong} turno|{strong} turnos",
+		"it": "{strong} turno|{strong} turni"
+	},
+	"{tokens} tokens": {
+		"de": "{tokens} Tokens",
+		"fr": "{tokens} tokens",
+		"es": "{tokens} tokens",
+		"it": "{tokens} token"
+	},
+	"{tokens} tokens, {turns}": {
+		"de": "{tokens} Tokens, {turns}",
+		"fr": "{tokens} tokens, {turns}",
+		"es": "{tokens} tokens, {turns}",
+		"it": "{tokens} token, {turns}"
+	},
+	"↑ In": {
+		"de": "↑ Gesendet",
+		"fr": "↑ Entrée",
+		"es": "↑ Entrada",
+		"it": "↑ Entrata"
+	},
+	"↓ Out": {
+		"de": "↓ Erhalten",
+		"fr": "↓ Sortie",
+		"es": "↓ Salida",
+		"it": "↓ Uscita"
+	}
+}

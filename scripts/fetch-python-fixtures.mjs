@@ -10,7 +10,7 @@
 // copy fails those rows with this command named.
 //
 // Run from the repo root, with the internet, once per pin:
-//   node scripts/fetch-python-fixtures.mjs [--target mac-arm64|win-x64]
+//   node scripts/fetch-python-fixtures.mjs [--target mac-arm64|win-x64|linux-x64]
 // The target is this computer's by default.
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -38,6 +38,7 @@ export const FETCH_COMMAND = "node scripts/fetch-python-fixtures.mjs";
 export function hostTarget() {
 	if (process.platform === "darwin" && process.arch === "arm64") return "mac-arm64";
 	if (process.platform === "win32" && process.arch === "x64") return "win-x64";
+	if (process.platform === "linux" && process.arch === "x64") return "linux-x64";
 	return null;
 }
 
@@ -72,7 +73,7 @@ function places(target) {
  * when one is missing or doesn't match.
  */
 export function pythonFixtures(target = hostTarget()) {
-	if (!target) throw new Error("the app's Python is offered on a Mac with Apple silicon and on 64-bit Windows only");
+	if (!target) throw new Error("the app's Python is offered on a Mac with Apple silicon and on 64-bit Windows and Linux (x64) only");
 	const at = places(target);
 	const problems = [];
 	if (!fs.existsSync(at.uvArchive) || sha256(at.uvArchive) !== PIN.uv.targets[target].sha256) problems.push("uv's archive");
@@ -189,7 +190,9 @@ async function main() {
 		fs.rmdirSync(path.join(where.uvTools, inner.name));
 	}
 	if (!fs.existsSync(where.uvBinary)) throw new Error(`${uv.asset} holds no ${uv.binary}`);
-	await fetchChecked(`${PIN.python.release}/${PIN.python.build}/${encodeURIComponent(python.archive)}`, where.pythonArchive, python.sha256);
+	// From GitHub where the first can't be reached, as uv does.
+	const pythonFrom = (site) => fetchChecked(`${site}/${PIN.python.build}/${encodeURIComponent(python.archive)}`, where.pythonArchive, python.sha256);
+	await pythonFrom(PIN.python.release).catch(() => pythonFrom("https://github.com/astral-sh/python-build-standalone/releases/download"));
 	const wheels = lockedWheels(target);
 	for (const wheel of wheels) await fetchChecked(wheel.url, path.join(where.wheels, wheel.file), wheel.sha256);
 	pythonFixtures(target);

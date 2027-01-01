@@ -1,52 +1,54 @@
 # Contributing to exxperts
 
-Thanks for your interest in improving exxperts. Issues and pull requests are welcome, and this page explains how to get a change from your machine into `main`.
+exxperts is developed here, in the open. Its maintainer is [@ferpastoralonso](https://github.com/ferpastoralonso), who decides what gets in. This page says what helps us, and how a change gets into `main`.
 
-## Found a bug or have an idea?
+## What we take
 
-Open a [GitHub issue](https://github.com/EXXETA/exxperts/issues). The most useful reports include your platform (macOS/Windows/Linux), Node and npm versions, the exact command or click path, and what you expected versus what happened. Screenshots help a lot. If `npm run doctor` (from the repo folder) prints anything red, include that too.
+The features come from the small team that builds exxperts. Small fixes are welcome directly. For anything that touches several areas, saved data or what a room may do, ask in an issue first.
 
-Small fix already in hand? Feel free to skip the issue and open the pull request directly. New features, integrations, and providers are different: open an issue first and wait for a maintainer to agree before writing code. Pull requests that add a third-party service (a search engine, an API, a hosted tool) without an agreed issue are closed without review.
+| You have | What to do |
+| --- | --- |
+| A bug | [Open an issue](https://github.com/EXXETA/exxperts/issues/new/choose) with the steps that show it |
+| A small fix for a bug | Open the pull request directly. This is what helps most |
+| A larger fix | Open an issue first, so we agree on the way |
+| An idea for a feature, a new service, AI provider or look | Open an issue. Write code only once one of us has said yes there. Without that, the pull request may be closed without a review |
+| A wrong word in the app or the guide | Open the pull request directly |
+| A security hole | Never an issue. [Report it privately](SECURITY.md#reporting-a-vulnerability) |
 
-## Setting up for development
+Nobody can promise a review or a merge. If we close your pull request, we say why.
 
-Prerequisites are the same as the [README install section](README.md#install): Node.js 20.6+ and npm. On Windows, apply the Git settings from the [quickstart Windows notes](docs/quickstart.md#windows-notes) first and clone into a folder your user owns.
+## Start
+
+You need Node.js 24 to develop. [Fork the repository](https://github.com/EXXETA/exxperts/fork) and clone your fork:
 
 ```bash
-git clone https://github.com/EXXETA/exxperts.git
+git clone https://github.com/<your account>/exxperts.git
 cd exxperts
-npm install
-npm run build
-./scripts/exxperts-web     # dev web app (server + UI)
+npm ci
+npm run dev
 ```
 
-The repository layout and day-to-day developer commands are documented in [`docs/developer.md`](docs/developer.md). For an orientation on the product itself (rooms, memory lifecycle, tool policy), read [`docs/how-exxperts-works.md`](docs/how-exxperts-works.md).
+On Windows, clone with `git clone -c core.longpaths=true -c core.autocrlf=false` instead.
 
-## Before you open a pull request
+It opens in your browser, with rooms of its own. Your real ones stay untouched. Quit your own exxperts first, since both need the same port. `Ctrl+C` stops it. The [developer guide](docs/developer.md) has the rest, and [How exxperts works](docs/how-exxperts-works.md) explains the parts.
 
-1. **Build cleanly:** `npm run build` from the repo root.
-2. **Run the smoke suite:** `npm run smokes`. It must pass completely. It runs several smokes at once (`--jobs 1` runs them one at a time), and CI runs the same suite, one at a time.
-3. **Keep the change focused.** One fix or one feature per PR reviews quickly; mixed PRs stall.
-4. **Match the surrounding code.** Follow the style, naming, and comment density of the files you touch. No reformatting-only changes, please.
-5. **Comments say why.** A comment explains why the code is the way it is, or documents an API or how to run a script. Leave out names, dates, our own release numbers and issue or pull request numbers: git and the pull request keep those.
-6. If your change affects behavior a user can see, update the relevant page under `docs/` in the same PR.
+## Change something
 
-Platform note: exxperts supports macOS, Windows, and Linux. If your change touches process handling, file paths, or anything shell-adjacent, be suspicious of platform differences. CI will check all three, but a moment of thought saves a red build.
+1. Read [AGENTS.md](AGENTS.md), one page. Its rules are for people and for AI assistants.
+2. Make a branch and do one thing in it.
+3. Run `npm run build`, `npm run check`, the checks near your change, and `npm test`. [Which checks are near](docs/testing.md#which-checks-are-near).
+4. If a person can see the change, change its page in `docs/` too, and add a line in [CHANGELOG.md](CHANGELOG.md): under the next version or, if the top one is out already, under a new `## Unreleased` above it.
+5. Open the pull request and fill in the form. For a bug, say how to see it before and after. For the screen, add pictures of both, in light and dark.
 
-## What happens to your PR
+If an AI wrote the code, that's fine. You read it, you tried it, and you answer for it. Commits are in your name, without a line about the tool.
 
-Merging to `main` is gated automatically:
+## What happens then
 
-- **CI must be green on three platforms** (ubuntu, macos, windows): build plus the full smoke suite.
-- **A code owner must approve.** The maintainers (see [`.github/CODEOWNERS`](.github/CODEOWNERS)) review every PR; other reviews are welcome but do not replace an owner's approval.
-- **History is append-only.** No force pushes; keep your PR branch and we squash or merge as fits.
+- GitHub builds it and runs the small set of checks on Linux, macOS and Windows. For a first contribution one of us starts that by hand.
+- The maintainer reads and approves it. Changes to what a room may do, to sending, keys or saved notes are read twice.
+- It is squashed into one commit on `main` with you as its author, and normally goes out with the next release.
+- We move large files one area at a time, each in a pull request of its own. If your open pull request touches them, we merge yours first or carry it over.
 
-The maintainers develop on an internal repository and publish to this one. When your PR is accepted, the change is cherry-picked into the internal mainline with you as the commit author and arrives back here with the next sync. Because of that flow, the PR itself shows as closed rather than merged; the closing comment links your landed commit. Your authorship is preserved either way, and the changelog credits you.
+## Licence
 
-## License
-
-exxperts is released under the [Apache License 2.0](LICENSE). Contributions are accepted under the same license: by submitting a contribution you license it under Apache 2.0, inbound equals outbound, as described in section 5 of the license. Commits must also carry a DCO `Signed-off-by` line; add it with `git commit -s`. Commits are authored and signed off by people; please do not add AI co-author trailers.
-
-## Questions
-
-Not sure whether something is a bug, or whether a feature fits the product? Open an issue and ask. Short questions get short answers quickly.
+exxperts has the [Apache License 2.0](LICENSE). What you contribute is under the same licence, as its section 5 says.

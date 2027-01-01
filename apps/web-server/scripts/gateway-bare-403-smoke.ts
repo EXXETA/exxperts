@@ -50,9 +50,9 @@ try {
 	}
 
 	const chat = lines.failureLineText(lines.turnFailureLine("Acme Model", "gateway-refused", "acme-gw"), "lost");
-	check(chat === `Acme Model ${CAUSE}. Nothing was lost. Replace the gateway's key in Settings, AI models, or choose another model in Room settings, Model.`, `the chat's line names where the key is replaced, got "${chat}"`);
+	check(chat === `Acme Model ${CAUSE}. Nothing was lost. Replace the gateway's key in Settings, AI models, or choose another model.`, `the chat's line names where the key is replaced, got "${chat}"`);
 	const shared = lines.failureLineText(lines.turnFailureLine("Acme Model", "gateway-refused", "acme-gw", undefined, true), "lost");
-	check(shared === `Acme Model ${CAUSE}. Nothing was lost. Tell your admin, or choose another model in Room settings, Model.`, `on a shared server the chat's line sends the person to the admin, got "${shared}"`);
+	check(shared === `Acme Model ${CAUSE}. Nothing was lost. Tell your admin, or choose another model.`, `on a shared server the chat's line sends the person to the admin, got "${shared}"`);
 
 	// The memory probes read it with the provider too.
 	let probed: unknown;

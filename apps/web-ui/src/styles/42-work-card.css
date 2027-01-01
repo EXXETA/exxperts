@@ -1,66 +1,115 @@
 /* While a room works (work-card.tsx, ThinkingRow.tsx): one quiet card per
-   stretch of work, in the app's own font, colours and corners. Only the one
-   live thing moves: a stepped sweep over its words; it pauses off screen, and
-   reduced motion leaves every change a short fade. */
-.wk-ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.wk-card {
-	border: 1px solid var(--exx-border-soft);
-	border-radius: var(--exx-radius-card);
-	background: var(--exx-surface);
-	width: 100%;
-	animation: wk-rise 200ms cubic-bezier(.2, 0, 0, 1);
-}
-.wk-head {
-	display: flex;
-	align-items: center;
-	gap: 9px;
-	width: 100%;
-	padding: 8px 12px;
+   stretch of work, in the app's own font, colours and corners. Its head is the
+   step under way, and only its words move: a soft light passes over them; it
+   pauses off screen, and reduced motion leaves every change a short fade.
+   Once done it is one of the quiet lines a room leaves beside its words: a
+   step, a thought, a scheduled run (.task-asked) and a note (.learned-line)
+   all start where the answer's words do, in the same small grey words, which
+   brighten under the pointer, and say the rest once they are pressed.
+   .quiet-line is the row of each: as tall, as far from its neighbours and as
+   far from the next message whatever it says, two of them close together. */
+.quiet-line { margin-bottom: -8px; }
+/* In the opened steps, and over what opens under it, no gap stands between it and the bubble: there it would lie half under it. */
+.wk-between .quiet-line, .said-early[open] > .quiet-line { margin-bottom: 0; }
+:is(.quiet-line, .quiet-line + .sr-only) + .quiet-line { margin-top: -12px; }
+:is(.call-entry-head, .learned-line-head, .task-asked > button) {
+	max-width: 100%;
+	margin: 0;
+	padding: 5px 0;
 	border: 0;
-	border-radius: var(--exx-radius-card);
+	border-radius: 8px;
 	background: none;
 	color: var(--exx-text-muted);
 	font: inherit;
-	font-size: 13.5px;
+	font-size: var(--size-small);
+	line-height: 22px;
+	text-align: left;
+	overflow-wrap: anywhere;
+}
+:is(.call-entry-head, .task-asked > button), button.learned-line-head { position: relative; cursor: pointer; transition: color var(--move-small) var(--move-ease); }
+:is(.call-entry-head, .task-asked > button):hover, button.learned-line-head:hover { color: var(--exx-text); }
+:is(.call-entry-head, .task-asked > button):focus-visible, button.learned-line-head:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+/* Open, a line stays as bright as what it opened to. */
+:is(.wk-head, .call-entry-head, .learned-line-head, .task-asked > button)[aria-expanded="true"] { color: var(--exx-text-soft); }
+.wk-ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+/* The card's own width decides how its words wrap, as a chat beside the side panel is as narrow as a phone. */
+.bubble-row:has(> .wk-card) { container: wk-stretch / inline-size; }
+/* The work has no frame of its own, from Send to long after: the answer is what is read, and a box around the steps drew more
+   of the eye than it. It reaches out to the left by a head's padding, so its icon stands on the edge the answer's words
+   start on while a press still has a ground around it. */
+.wk-card {
+	border: 1px solid transparent;
+	border-radius: 12px;
+	width: calc(100% + 15px);
+	margin-left: -15px;
+}
+.wk-card:is(.is-line, [data-bare]) .wk-stack, .wk-thought .wk-stack { border-color: transparent; background: none; }
+/* Done, it is a quiet line, close over the answer it led to, whose words start where the answer's do. */
+.wk-card[data-live="0"]:not(.wk-job) > .wk-head, .wk-thought[data-live="0"] .wk-head { gap: 4px; padding-block: 5px; font-size: var(--size-small); }
+/* A long job's report is a thing to open, so it is a card. That one was started is a step like any other. */
+.wk-job { width: 100%; margin-left: 0; border-color: var(--exx-border-card); background: var(--exx-surface-card); }
+.wk-job .wk-head { align-items: center; cursor: default; }
+.wk-job.is-told { width: calc(100% + 15px); margin: 0 0 0 -15px; border-color: transparent; background: none; }
+.wk-job.is-told > .wk-head { padding-block: 5px; font-size: var(--size-small); }
+.wk-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	width: 100%;
+	padding: 10px 14px;
+	border: 0;
+	border-radius: 12px;
+	background: none;
+	color: var(--exx-text-muted);
+	font: inherit;
+	font-size: var(--size-body);
+	line-height: 22px;
 	text-align: left;
 	cursor: pointer;
 }
-button.wk-head:hover:not(:disabled) { color: var(--exx-text-soft); }
+button.wk-head { transition: color var(--move-small) var(--move-ease), background-color var(--move-small) var(--move-ease); }
+button.wk-head:hover:not(:disabled) { color: var(--exx-text); }
+.wk-card[data-live="1"] > .wk-head { color: var(--exx-text-soft); }
 .wk-head:disabled, div.wk-head { cursor: default; }
-.wk-lead { display: inline-flex; align-items: center; min-width: 14px; }
+/* Everything beside the words is as tall as one line of them, so a head of two lines keeps its icon and its time by the first. */
+.wk-lead { display: inline-flex; flex: none; align-items: center; height: 22px; }
+/* The room's door before what it does now, as wide on every line. It is taller than the words, so the line has the room for it from the start. */
+.wk-door { position: relative; justify-content: center; width: 28px; }
+.wk-door > .room-mark { position: relative; flex: none; }
+.wk-head:has(> .wk-door) { padding-block: 13px; font-size: var(--size-body); }
 .wk-stack {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 20px;
-	height: 20px;
-	margin-right: -6px;
-	border: 1.5px solid var(--exx-surface);
+	box-sizing: border-box;
+	width: 24px;
+	height: 24px;
+	margin-right: -4px;
+	border: 1px solid var(--exx-border-card);
 	border-radius: 50%;
 	background: var(--exx-surface-raised);
 	color: var(--exx-text-soft);
 }
-.wk-stack:last-child { margin-right: 4px; }
-.wk-stack .wk-ic { width: 12px; height: 12px; }
-.wk-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* An inline-block clips its own words, so it carries the ellipsis a line too long for its label needs. */
-.wk-lbl { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: top; animation: wk-label-in 180ms cubic-bezier(.2, 0, 0, 1) both; }
-/* On a phone a folded card's sentence takes a second line before it is cut: a short one stays one line, so its card keeps its height. */
-@media (max-width: 760px) {
-	.wk-card[data-live="0"] .wk-label { white-space: normal; }
-	.wk-card[data-live="0"] .wk-lbl { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.wk-stack:last-child { margin-right: 0; }
+.wk-stack .wk-ic { width: 14px; height: 14px; }
+/* The time stands right after the words, as one short line. */
+.wk-label { flex: 0 1 auto; min-width: 0; }
+.wk-job .wk-label { flex: 1; }
+/* The words take a second line before they are cut; a longer one, such as a command, ends in "…" and opens. */
+.wk-lbl { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; }
+.wk-lbl.is-new { animation: wk-label-in var(--move-large) var(--move-ease) both; }
+/* As wide as its words, so the light crosses them and not the empty room beside them. */
+.wk-lbl.wk-sweep { width: fit-content; }
+@container wk-stretch (max-width: 520px) {
+	.wk-lbl { -webkit-line-clamp: 3; line-clamp: 3; }
 }
-.wk-time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-/* A row's parts sit on the words' x height. The smaller timer takes the words' line box, so both baselines sit at the same height;
-   in the page's font that leaves the timer's x height a quarter pixel under the words' and the icons' middles a quarter pixel over it. */
-.wk-time, .wk-meta { line-height: calc(13.5px * var(--exx-line-height)); translate: 0 -0.25px; }
-.wk-lead, .wk-head > .wk-ic, .wk-row-ic, .wk-mk, .wk-hmk { translate: 0 0.25px; }
-/* A head's mark; empty, it keeps the place so the head's time lines up with the cards beside it. */
-.wk-hmk { display: inline-flex; flex: none; justify-content: center; width: 13px; }
-.wk-noarrow { flex: none; width: 14px; }
-.wk-caret { width: 14px; height: 14px; color: var(--exx-text-disabled); transform: rotate(90deg); transition: transform 200ms; }
-.wk-card[data-open="0"] .wk-caret, .wk-thought:not([data-open="1"]) .wk-caret, .wk-open[aria-expanded="false"] .wk-caret { transform: rotate(0deg); }
-.wk-open .wk-caret { margin-left: 4px; vertical-align: middle; }
+/* Done, the line runs on like a sentence, so on two lines its time stands after the last word. */
+.wk-card[data-live="0"]:not(.wk-job) > .wk-head { display: block; white-space: nowrap; }
+.wk-card[data-live="0"]:not(.wk-job) > .wk-head > .wk-label, .wk-card[data-live="0"]:not(.wk-job) > .wk-head .wk-lbl { display: inline; white-space: normal; }
+.wk-card[data-live="0"]:not(.wk-job) > .wk-head > .wk-time { margin-left: 8px; }
+.wk-time { flex: none; color: var(--muted); font-size: var(--size-small); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* A word's middle is its x height's, a half pixel under its line's in the page's font: what stands beside words goes down to it. */
+.wk-lead, .wk-head > .wk-ic, .wk-ask > .wk-row-ic, .wk-mk { translate: 0 0.5px; }
 .wk-dot {
 	display: inline-block;
 	width: 8px;
@@ -70,55 +119,59 @@ button.wk-head:hover:not(:disabled) { color: var(--exx-text-soft); }
 	animation: wk-breathe 1.6s ease-in-out infinite;
 }
 /* A question stays calm: the dot says it needs the person. */
-.wk-card.waiting .wk-head { color: var(--exx-text); }
+.wk-card.waiting > .wk-head { color: var(--exx-text); }
 .wk-card:is(.waiting, .asks) .wk-dot { background: var(--exx-input-needed); animation: none; }
-.wk-body { display: grid; grid-template-rows: 1fr; transition: opacity var(--move-small) var(--move-ease); }
-.wk-card[data-open="0"] .wk-body { grid-template-rows: 0fr; opacity: 0; }
-.wk-in { overflow: hidden; min-height: 0; }
-.wk-rows { border-top: 1px solid var(--exx-divider); padding: 4px 0; }
+/* Asked above the message box: here it is a quiet line, as the question is said there. */
+.wk-card[data-asked] > .wk-head { color: var(--exx-text-muted); font-weight: 400; }
+.wk-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--move-large) var(--move-ease), opacity var(--move-large) var(--move-ease); }
+.wk-card[data-open="0"] > .wk-body { grid-template-rows: 0fr; opacity: 0; }
+/* Clipped, not hidden: bringing a row into view as the card opens would scroll a hidden box inside itself, for good. A clipped box grows with a wide table unless it is told not to. */
+.wk-in { overflow: clip; min-width: 0; min-height: 0; }
+.wk-rows { position: relative; padding: 0 0 8px; }
+.wk-rows:empty { display: none; }
 .wk-card[data-open="0"] .wk-rows { visibility: hidden; }
 /* A card of one step opens to that step's output alone, under the head's words. */
-.wk-solo { padding: 8px 0 2px; }
-.wk-solo .wk-out { margin-left: 45px; }
-.wk-solo .wk-line { padding-left: 45px; }
-/* On a phone the output takes the card's width: under the sentence, a command's lines would break early. */
-@media (max-width: 760px) {
-	.wk-solo .wk-out { margin-left: 12px; }
-	.wk-solo .wk-line { padding-left: 12px; }
-}
 .wk-row {
+	position: relative;
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: 10px;
-	padding: 6px 12px;
-	color: var(--exx-text-soft);
-	font-size: 13.5px;
-	animation: wk-rise 200ms cubic-bezier(.2, 0, 0, 1);
+	padding: 3px 14px;
+	color: var(--exx-text-muted);
+	font-size: var(--size-small);
+	line-height: 22px;
+	animation: wk-step-in var(--move-large) var(--move-ease);
 }
-.wk-row-ic { display: inline-flex; flex: none; color: var(--exx-text-muted); }
-/* A row whose words take several lines keeps its icon and mark by the first line: each is as tall as one line of words, its icon in the middle. */
-.wk-row:not(.wk-ask) { align-items: flex-start; }
-.wk-row:not(.wk-ask) > .wk-row-ic, .wk-row:not(.wk-ask) > .wk-mk { height: calc(13.5px * var(--exx-line-height)); align-items: center; }
-.wk-tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wk-tx b { font-weight: 400; color: var(--exx-text); }
-/* A sentence that says why, such as an old hand-off card's, takes the lines it needs rather than being cut. */
-.wk-tx.wk-wrap { white-space: normal; }
-/* On a phone an opened card's rows take the lines they need, as its folded head does, so a row keeps its action and what it acts on. */
-@media (max-width: 760px) {
-	.wk-row .wk-tx { white-space: normal; overflow-wrap: anywhere; }
-}
+/* With older rows folding away above, a new one only fades in: the rows the person reads move once, not down and up. */
+.wk-rows[data-more] > .wk-row { animation-name: wk-fade; }
+.wk-row-ic { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 18px; margin-block: 2px; color: var(--exx-text-muted); }
+/* A row takes the lines its words need: a clip would hide what it acts on, and took the first letter of a wrapped address. */
+.wk-tx { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* Opened, the work is one list: a small sign for its kind at the line's left edge, then its words, and what a step opens to under those. */
+.wk-row > .wk-row-ic { width: 16px; margin-right: -2px; }
+.wk-rows:not(.wk-solo) > :is(.wk-out, .wk-line, .wk-between) { margin-left: 38px; }
+.wk-rows:not(.wk-solo) > .wk-line { padding-left: 0; }
+/* What the room said between two steps is one of the list's lines, never as loud as its answer. */
+.wk-between { padding: 3px 14px 3px 0; }
+.wk-between .bubble-row { width: 100%; margin: 0; }
+.wk-between .bubble, .wk-between .md { padding: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 22px; }
+.wk-between .md > :first-child { margin-top: 0; }
+.wk-between .md > :last-child { margin-bottom: 0; }
+.wk-tx b { font-weight: 400; color: inherit; }
+.wk-ask > .wk-tx b { color: var(--exx-text); }
 /* A command named by itself, in the opened row's command style (.wk-command). The words' space before it is narrower than
    the code's own, so a little margin keeps the verb from reading as pinched against the command. */
-.wk-code { margin-left: 0.15em; font-family: var(--exx-font-mono); font-size: 12px; color: var(--exx-text); }
+.wk-code { margin-left: 0.15em; overflow-wrap: anywhere; font-family: var(--exx-font-mono); font-size: var(--size-meta); color: var(--exx-text); }
 button.wk-tx { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 button.wk-tx:hover { color: var(--exx-text); }
-.wk-row[data-s="running"] .wk-tx, .wk-row[data-s="writing"] .wk-tx, .wk-row[data-s="waiting"] .wk-tx { color: var(--exx-text-muted); }
-.wk-row[data-s="denied"] .wk-tx, .wk-row[data-s="denied"] .wk-tx b, .wk-row[data-s="denied"] .wk-code, .wk-row[data-s="stopped"] .wk-tx, .wk-row[data-s="stopped"] .wk-tx b, .wk-row[data-s="stopped"] .wk-code { color: var(--exx-text-muted); }
-.wk-row[data-s="failed"] .wk-row-ic { color: var(--exx-danger); }
-.wk-meta { color: var(--muted); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.wk-mk { display: inline-flex; flex: none; justify-content: center; width: 14px; }
-.wk-ok { width: 13px; height: 13px; color: var(--exx-success); animation: wk-fade 150ms both; }
-.wk-bad { width: 13px; height: 13px; color: var(--exx-danger); }
+/* The whole row is the button's, so a finger or a pointer needn't find the words. */
+.wk-row > .wk-open::after { content: ""; position: absolute; inset: 0; }
+.wk-open > .wk-meta { margin-left: 8px; }
+/* The words wrap; the time never stands on a line without the last of them. */
+.wk-row .wk-open { white-space: nowrap; }
+.wk-row .wk-open > span:not(.wk-meta) { white-space: normal; }
+.wk-meta { color: var(--muted); font-size: var(--size-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wk-mk { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 22px; }
 .wk-spin {
 	display: inline-block;
 	width: 11px;
@@ -128,25 +181,30 @@ button.wk-tx:hover { color: var(--exx-text); }
 	border-radius: 50%;
 	animation: spin .7s linear infinite;
 }
-.wk-line { padding: 0 12px 6px 37px; color: var(--exx-text-muted); font-size: 13px; }
-.wk-more { display: block; padding: 4px 12px 4px 37px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.wk-line { padding: 0 14px 6px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.wk-more { position: relative; display: flex; align-items: center; padding: 3px 14px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--size-small); line-height: 22px; cursor: pointer; }
 .wk-more:hover { color: var(--exx-text-soft); }
 .wk-out {
 	max-height: calc(16 * 1.5em);
-	margin: 0 12px 6px 37px;
-	padding: 8px 10px;
+	margin: 4px 14px 10px;
+	padding: 10px 14px;
 	overflow: auto;
-	border: 1px solid var(--exx-divider);
-	border-radius: var(--exx-radius-control);
-	background: var(--exx-surface-inset);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--exx-text) 5%, transparent);
 	color: var(--exx-text-soft);
-	font-size: 12px;
-	animation: wk-fade 200ms both;
+	font-size: var(--size-meta);
+	animation: wk-fade var(--move-large) var(--move-ease) both;
 }
-.wk-out pre, .wk-command { margin: 0; font-family: var(--exx-font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wk-out pre, .wk-command { margin: 0; font-family: var(--exx-font-mono); font-size: var(--size-meta); white-space: pre-wrap; overflow-wrap: anywhere; }
 .wk-command { color: var(--exx-text); }
 .wk-command + * { margin-top: 6px; }
-.wk-out-thought { padding-top: 10px; padding-bottom: 10px; font-family: inherit; font-size: 13.5px; color: var(--exx-text-muted); }
+/* What a search found, under each file's name. */
+.wk-found { display: grid; gap: 8px; font-size: var(--size-small); line-height: 20px; }
+.wk-found b { font-weight: 500; color: var(--exx-text); }
+.wk-found p { margin: 0; overflow-wrap: anywhere; }
+.wk-said { white-space: pre-wrap; }
+.wk-found-more { color: var(--exx-text-muted); }
+.wk-out-thought { padding-top: 10px; padding-bottom: 10px; font-family: inherit; font-size: var(--size-small); color: var(--exx-text-muted); }
 /* A thought scrolled in its box fades out at the edge it continues past, so a line is never shown sliced; the padding keeps the first and last lines clear of it. */
 .wk-full, .wk-out-thought { mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); }
 /* A question is a grid: its icon, then its title, what goes under the title (the command's box, the facts, a text box) and,
@@ -159,51 +217,50 @@ button.wk-tx:hover { color: var(--exx-text); }
 	align-items: start;
 	margin: 6px 8px;
 	padding: 10px 12px;
-	border-radius: 10px;
+	border-radius: 8px;
 	background: color-mix(in srgb, var(--exx-text) 5%, transparent);
 	animation: wk-fade 200ms both;
 }
 .wk-ask > .wk-row-ic { grid-area: 1 / 1; }
 .wk-ask > .wk-tx, .wk-ask-body, .wk-ask-btns { grid-column: 2; }
-.wk-ask > .wk-tx { white-space: normal; }
-.wk-ask > .wk-tx.wk-one { white-space: nowrap; }
+.wk-ask > .wk-tx.wk-one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* What goes under the title sits close to it, as one block; the row's gap stays above the answers. */
 .wk-ask-body { display: grid; gap: 2px; min-width: 0; margin-top: -6px; }
-.wk-ask .wk-code { overflow-wrap: anywhere; }
 /* A question's whole command keeps its own spaces and tabs: the person allows what they read. */
 .wk-ask > .wk-tx:not(.wk-one) .wk-code { white-space: pre-wrap; }
 /* In a card's head the command keeps the head's quiet colour, as the head's other words do. */
 .wk-head .wk-code { color: inherit; }
 /* Six whole lines at the line height the box inherits: counted in ems, a six-line script overflowed by a sliver and showed a scrollbar. */
-.wk-ask-sub { color: var(--exx-text-muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6lh; overflow: auto; }
-.wk-ask-meta { color: var(--exx-text-muted); font-size: 12px; }
+.wk-ask-sub { color: var(--exx-text-muted); font-size: var(--size-small); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6lh; overflow: auto; }
+/* The notes a room asks to delete: the person reads them before they allow it, so more of them stand open than of another question. */
+.wk-ask-notes { display: grid; gap: 3px; max-height: 50vh; overflow: auto; margin: 2px 0; padding-inline-start: 18px; list-style: disc; color: var(--exx-text); font-size: var(--size-small); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wk-ask-notes del { color: var(--exx-text-muted); text-decoration: line-through; }
+.wk-ask-meta { color: var(--exx-text-muted); font-size: var(--size-meta); }
 /* How long a quiet row's question has waited: a line of its own under the question, so the question keeps its width. */
-.wk-ask-more { justify-self: start; padding: 2px 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.wk-ask-more { justify-self: start; padding: 2px 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: var(--size-meta); text-decoration: underline; cursor: pointer; }
 .wk-ask-more:hover { color: var(--exx-text); }
-.wk-ask-facts { color: var(--exx-text-muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.wk-ask-input { margin-top: 6px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: 13px; resize: vertical; }
+.wk-ask-facts { color: var(--exx-text-muted); font-size: var(--size-meta); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wk-ask-input { margin-top: 6px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: var(--size-small); resize: vertical; }
 .wk-ask-input:focus { outline: none; border-color: color-mix(in srgb, var(--exx-text) 45%, transparent); box-shadow: none; }
 .wk-ask-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-self: end; }
 /* A question in another person's answer: the same card, quiet, with whom it waits for where its answers would be. */
-.wk-ask-wait { grid-column: 2; justify-self: end; color: var(--exx-text-muted); font-size: 12.5px; }
+.wk-ask-wait { grid-column: 2; justify-self: end; color: var(--exx-text-muted); font-size: var(--size-meta); }
 /* An answer's key sits after its word, the gap the words of a row keep. */
-.wk-btn kbd { margin-inline-start: 7px; padding: 1px 5px; border: 1px solid currentColor; border-radius: 5px; background: transparent; color: inherit; font-family: inherit; font-size: 11px; line-height: 1.2; opacity: 0.7; animation: wk-fade 150ms both; }
+.wk-btn kbd { margin-inline-start: 7px; padding: 1px 5px; border: 1px solid currentColor; border-radius: 5px; background: transparent; color: inherit; font-family: inherit; font-size: var(--size-meta); line-height: 1.2; opacity: .9; animation: wk-fade 150ms both; }
 
 /* Thinking with no steps beside it: one line, opening to the whole thought. */
-.wk-thought { display: grid; gap: 2px; animation: wk-rise 200ms cubic-bezier(.2, 0, 0, 1); }
+.wk-thought { display: grid; gap: 2px; }
 .wk-thought .wk-time:empty { display: none; }
-.wk-thought .wk-lead { min-width: 0; }
-.wk-thought .wk-head { width: auto; justify-self: start; padding: 2px 0; }
-.wk-full { max-height: calc(12 * 1.55em); overflow: auto; padding: 10px 0 10px 23px; color: var(--exx-text-muted); font-size: 14px; animation: wk-fade 200ms both; }
+/* Its words stand where a card's stand. */
+.wk-thought { width: calc(100% + 15px); margin-left: -15px; border: 1px solid transparent; }
+.wk-thought[data-live="1"] { animation: none; }
+.wk-thought .wk-head { width: auto; justify-self: start; }
+.wk-thought[data-live="1"] .wk-head { color: var(--exx-text-soft); font-weight: 500; }
+.wk-full { max-height: calc(12 * 1.55em); overflow: auto; padding: 0 14px 10px; color: var(--exx-text-muted); font-size: var(--size-body); animation: wk-fade 200ms both; }
 .wk-full .md, .wk-out-thought .md { color: inherit; }
 .thought-break { border: 0; border-top: 1px solid var(--border-soft); margin: 0.9em 0; }
 
-/* A long turn, folded above its answer: its cards open under its own. */
-.wk-turnwork { width: 100%; }
-.wk-turnwork > div { display: flex; flex-direction: column; align-items: center; gap: 18px; }
-.wk-turnwork[data-open="0"] { display: none; }
-
-/* The sweep over the one live label: a light band, 2.4 s a pass in 30 steps. */
+/* The sweep over the one live label: a light band, 2.4 s a pass in 30 steps (sweep-steps.ts takes them). */
 .wk-sweep {
 	background: linear-gradient(90deg, var(--exx-text-muted) 0%, var(--exx-text-muted) 40%, var(--exx-text) 50%, var(--exx-text-muted) 60%, var(--exx-text-muted) 100%);
 	background-size: 250% 100%;
@@ -217,27 +274,27 @@ button.wk-tx:hover { color: var(--exx-text); }
 
 @keyframes wk-sweep { from { background-position: 100% 0; } to { background-position: 0% 0; } }
 @keyframes wk-breathe { 0%, 100% { opacity: 0.45; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
-@keyframes wk-rise { from { opacity: 0; transform: translateY(4px); } }
+/* A new step opens its own room as it comes in, so the card grows and does not jump. */
+@keyframes wk-step-in { from { opacity: 0; max-height: 0; padding-block: 0; overflow: hidden; } to { max-height: 32px; overflow: hidden; } }
 @keyframes wk-fade { from { opacity: 0; } }
 @keyframes wk-label-in { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } }
 
 @media (prefers-reduced-motion: reduce) {
-	.wk-sweep { animation: none; background: none; color: var(--exx-text-muted) !important; }
+	.wk-sweep { animation: none; background: none; color: inherit !important; }
 	.wk-sweep b, .wk-sweep .wk-code { color: var(--exx-text); }
 	.wk-dot { animation: none; }
-	.wk-card, .wk-row, .wk-thought, .wk-lbl, .wk-out, .wk-ask, .wk-full, .wk-ok, .wk-btn kbd { animation-duration: 120ms; animation-name: wk-fade; }
-	.wk-body, .wk-caret { transition-duration: 120ms; }
+	.wk-row, .wk-lbl.is-new, .wk-out, .wk-ask, .wk-full, .wk-btn kbd { animation-duration: 120ms; animation-name: wk-fade; }
+	.wk-body { transition: opacity 120ms; }
 }
 .wk-out .raw-result, .wk-out .md-result { margin: 0; padding: 0; border: 0; background: none; max-height: none; }
 /* The person started typing after this step asked: their message says no to it. */
-.wk-ask-denies { margin-top: 4px; color: var(--muted); font-size: 12.5px; animation: wk-fade 200ms both; }
+.wk-ask-denies { margin-top: 4px; color: var(--muted); font-size: var(--size-meta); animation: wk-fade 200ms both; }
 
 /* The lines under a yes stand outside the card, so they stay in sight when it folds. */
 .bubble-row:has(> .box-room-after-lines) { flex-wrap: wrap; }
-.box-room-after-lines { display: grid; gap: 2px; margin-top: 4px; flex-basis: 100%; }
-.box-room-after { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 0 12px; overflow-wrap: anywhere; }
-/* With a touch-sized button a line seldom has room beside it, so each button stands under its own line, and the lines keep apart so it reads as that line's. */
-@media (hover: none), (max-width: 720px) {
-	.box-room-after-lines { gap: 12px; }
-	.box-room-after { flex-direction: column; align-items: flex-start; }
+.box-room-after-lines { display: grid; gap: 8px; width: 100%; }
+/* A finger has the room of a button on each line, which looks as small as it did. */
+@media (hover: none) {
+	button.wk-head { position: relative; }
+	:is(button.wk-head, .call-entry-head, button.learned-line-head, .task-asked > button, .changes-line-open)::after { content: ""; position: absolute; inset: -10px 0; }
 }

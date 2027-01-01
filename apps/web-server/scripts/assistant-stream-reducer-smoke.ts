@@ -18,7 +18,7 @@
 // answers — each once, none extra, no fragment bubbles.
 //
 // Part 3, the reveal pace: seeded arrival patterns (a fast, a normal, a
-// ChatGPT-like, a slow model, one piece after a tool, a web-search table)
+// fast one in bursts, a slow model, one piece after a tool, a web-search table)
 // streamed frame by frame, asserting what a reader sees: never more than
 // about a line in a tenth of a second, never far behind the model, the last
 // words shortly after it, whole words only and never a lone line marker; and
@@ -1165,7 +1165,7 @@ const runOf = (size: number, seed: number, profile: Parameters<typeof streamedPi
 const PATTERNS = {
 	"fast, 8,000": () => runOf(8000, 12, { cps: 600, gapLow: 30, gapHigh: 120, stallP: 0.03, stallLow: 300, stallHigh: 600 }),
 	"normal, 4,000": () => runOf(4000, 14, { cps: 240, gapLow: 20, gapHigh: 90, stallP: 0.02, stallLow: 200, stallHigh: 400 }),
-	"ChatGPT-like, 2,500": () => runOf(2500, 15, { cps: 280, gapLow: 100, gapHigh: 400, stallP: 0.03, stallLow: 300, stallHigh: 600 }),
+	"fast in bursts, 2,500": () => runOf(2500, 15, { cps: 280, gapLow: 100, gapHigh: 400, stallP: 0.03, stallLow: 300, stallHigh: 600 }),
 	"slow, 1,200": () => runOf(1200, 16, { cps: 80, gapLow: 30, gapHigh: 80, stallP: 0.03, stallLow: 400, stallHigh: 900 }),
 	"one piece after a tool, 3,000": () => runOf(3000, 17, "one piece"),
 	"web-search table, 2,800 in 2.2 s": () => runOf(2800, 18, { cps: 1270, gapLow: 5, gapHigh: 15, drift: 0.05 }),
@@ -1503,6 +1503,23 @@ function largestFrameStep(text: string): number {
 	check("pace: an escaped backtick on an earlier line leaves the link in code paced", earlierLine <= bound, { most: earlierLine, address: address.length });
 	const longCode = largestFrameStep(`A long code span: \`start\n${"some code that goes on and on\n".repeat(160)}[name](${address})\` here.`);
 	check("pace: a link at the end of inline code over 4,000 characters is paced", longCode <= bound, { most: longCode, address: address.length });
+}
+
+{
+	// Hundreds of empty lines or bare markers hold no place to stop at: what comes after them must still show.
+	for (const [name, gap] of [["empty lines", "\n".repeat(3000)], ["quote marks", `\n${"> ".repeat(900)}`], ["blanks that begin a line", `\n${" ".repeat(3000)}`]] as const) {
+		for (const head of ["", "Here is the list."]) {
+			const text = `${head}${gap}The words after it.`;
+			const host = new Host(REVEAL_PACING);
+			host.messageStart();
+			for (let at = 0; at < text.length; at += 400) { host.delta(text.slice(at, at + 400)); host.tick(FRAME); }
+			for (let i = 0; i < 400; i++) host.tick(FRAME);
+			check(`pace: ${name} ${head ? "in the middle of" : "before"} an answer don't hold back the rest`, host.items[0]?.text.includes("The words after"), (host.items[0]?.text ?? "").trim().slice(-60));
+			host.messageEnd(text);
+			host.settle();
+			expectTexts(`pace: ${name} ${head ? "in the middle of" : "before"} an answer end whole`, host, [text]);
+		}
+	}
 }
 
 if (failures > 0) {

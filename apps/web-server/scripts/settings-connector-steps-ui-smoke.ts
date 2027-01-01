@@ -25,7 +25,9 @@ import { chromium, type Page } from "playwright";
 import { answered, assert, closeWindow, desktop, goToPage, lookPages, same } from "./settings-look-smoke-parts.js";
 import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
+import { FOR_ALL_ROOMS, onInRoomLine } from "../../web-ui/src/in-room-adding.js";
 import { waitEvery } from "./smoke-wait.js";
+import { openAddConnector } from "./smoke-open-app.js";
 
 if (!fs.existsSync(chromium.executablePath())) {
 	console.log("settings connector steps ui smoke skipped (Chromium not installed)");
@@ -119,14 +121,14 @@ async function backToList(page: Page): Promise<void> {
 }
 // The new look's room page says where each connector's asking is set.
 const ROOM_TOOL_LINE = "In Settings you choose what each may do without asking";
-/** What a room's Connectors says of what asks first and of where its connectors are, and its ways to Settings. */
+/** What a room's Connectors says of what asks first and of where its connectors are, and its ways to add one. */
 async function readRoom(page: Page) {
 	const words = await pane(page).locator(".room-connectors-section").innerText();
 	return {
 		setPerTool: words.includes(ROOM_TOOL_LINE),
 		onlyReadingRunsFreely: words.includes("Reading runs freely. Anything else asks you first."),
 		addresses: words.includes("127.0.0.1"),
-		waysToSettings: await pane(page).getByRole("button", { name: new RegExp(`Open connectors|${WORDS.room.manage}`) }).count(),
+		waysToAdd: await pane(page).getByRole("button", { name: WORDS.moreApps, exact: true }).count(),
 	};
 }
 /** The page's requests to `url` with `method`, held until the returned function is called. */
@@ -189,8 +191,7 @@ async function checkAddressKeys(page: Page): Promise<void> {
 }
 
 async function checkAdd(page: Page): Promise<void> {
-	await button(page, WORDS.addConnector).click();
-	await page.getByRole("menuitem", { name: WORDS.addWays.web }).click();
+	await openAddConnector(page, WORDS.addWays.web);
 	const name = pane(page).getByRole("textbox", { name: WORDS.form.name, exact: true });
 	await name.fill(WIKI.name);
 	await pane(page).getByRole("textbox", { name: WORDS.form.address, exact: true }).fill(at("/press"));
@@ -269,12 +270,28 @@ async function checkSwitchedOff(page: Page): Promise<void> {
 
 async function checkOpenConnectors(page: Page): Promise<void> {
 	// The new look names no address beside a connector that works, at the computer as on a shared server.
-	same(await readRoom(page), { setPerTool: true, onlyReadingRunsFreely: false, addresses: false, waysToSettings: 2 }, "a room's Connectors at the computer");
-	await pane(page).locator(".room-skills-row", { hasText: GONE.name }).getByRole("button", { name: "Open connectors" }).click();
-	await waitUntil(() => pane(page).locator(".connector-list").isVisible(), "Open connectors opens Settings' list");
-	same((await page.locator(".settings-dialog-nav-item.active").first().innerText()).trim(), "Connectors", "Open connectors opens Settings there");
+	same(await readRoom(page), { setPerTool: true, onlyReadingRunsFreely: false, addresses: false, waysToAdd: 1 }, "a room's Connectors at the computer");
+	const roomStays = async (what: string) => same([await page.locator(".settings-overlay").count(), await page.locator(".rs-shell").count()], [0, 1], what);
+	// A connector's page and the page that adds one open in the room's own window, and lead back to its list.
+	await button(page, BOARD.name).click();
+	await pane(page).locator(".connector-page").waitFor();
+	same((await pane(page).locator(".connector-page .pane-head-beside").innerText()).includes(FOR_ALL_ROOMS), true, "a connector's page opened from a room says it is for all rooms");
+	await roomStays("a connector's page opens in Room settings");
+	await button(page, WORDS.details.backName).click();
+	await switchOf(page, BOARD.name).waitFor();
+	await openAddConnector(page, WORDS.addWays.web);
+	const fields = pane(page).locator(".connector-form input");
+	await fields.nth(0).fill("Team shelf");
+	await fields.nth(1).fill("http://127.0.0.1:9/shelf");
+	await button(page, WORDS.form.add).click();
+	await pane(page).locator(".added-in-room").waitFor();
+	same((await pane(page).locator(".added-in-room").innerText()).trim(), onInRoomLine("Team shelf", ROOM), "one line says it is on in this room");
+	same(await pane(page).locator(".connector-item").count(), 1, "its own row says how its first check goes, and no other connector stands there");
+	await roomStays("adding one stays in Room settings");
+	await button(page, WORDS.details.backName).click();
+	await waitUntil(() => switchOf(page, "Team shelf").isChecked(), "back in the room's list, it is on");
 	await closeWindow(page);
-	console.log("  ok  Open connectors opens Settings on Connectors");
+	console.log("  ok  a connector is added and looked at in Room settings, on in this room at once, and nobody is sent to Settings");
 }
 
 async function checkRemote(page: Page): Promise<void> {
@@ -290,7 +307,7 @@ async function checkRemote(page: Page): Promise<void> {
 	await alert.waitFor();
 	same(await alert.innerText(), REMOTE_REFUSAL, "a change pressed over remote access is refused in words");
 	await waitUntil(() => switchOf(page, WIKI.name).isEnabled(), "the refused switch is free again");
-	same([await switchOf(page, WIKI.name).isChecked(), await button(page, "Open connectors").count()], [false, 0], "over remote access: the switch back where it was, and no Open connectors");
+	same([await switchOf(page, WIKI.name).isChecked(), await button(page, WORDS.addConnector).count()], [false, 0], "over remote access: the switch back where it was, and no way to add one");
 	console.log("  ok  over remote access the room's line promises no choice in Settings, and a change is refused in words");
 }
 
@@ -302,7 +319,7 @@ async function checkArchived(page: Page): Promise<void> {
 	await packed.openWindow(page, "room");
 	await goToPage(page, "Connectors");
 	await answered(page, "the room's Connectors before it is archived");
-	same([await switches.count(), await archived.count()], [3, 0], "the room's switches before it is archived");
+	same([await switches.count(), await archived.count()], [4, 0], "the room's switches before it is archived");
 	await closeWindow(page);
 	const release = await hold(page, `**/api/persistent-agents/${packedRoomId}/mcp-connectors`, "GET");
 	await packed.openWindow(page, "room");
@@ -321,13 +338,13 @@ async function checkSharedServer(page: Page): Promise<void> {
 	const listReads: string[] = [];
 	page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/mcp/status") listReads.push(request.method()); });
 	await openConnectors(page, "room", "shared");
-	same(await pane(page).getByRole("switch").count(), 3, "a shared server's room lists its connectors, each with its switch");
-	same([await readRoom(page), listReads], [{ setPerTool: false, onlyReadingRunsFreely: true, addresses: false, waysToSettings: 0 }, []], "a shared server's room: its own line on what asks first, no way to Settings, no address shown or read");
+	same(await pane(page).getByRole("switch").count(), 4, "a shared server's room lists its connectors, each with its switch");
+	same([await readRoom(page), listReads], [{ setPerTool: false, onlyReadingRunsFreely: true, addresses: false, waysToAdd: 0 }, []], "a shared server's room: its own line on what asks first, no way to Settings, no address shown or read");
 	// With none added, who adds them.
-	for (const one of [WIKI, BOARD, GONE]) await api("DELETE", `/api/mcp/servers/${one.id}`);
+	for (const one of [WIKI, BOARD, GONE, { id: "team-shelf" }]) await api("DELETE", `/api/mcp/servers/${one.id}`);
 	await closeWindow(page);
 	await openConnectors(page, "room");
-	same(await pane(page).locator(".room-connectors-section .settings-nothing p").innerText(), `A connector lets a room work in your other apps, like Jira or Notion. ${SHARED_SERVER_ADMIN_LINE}`, "a shared server's room with no connector added");
+	same(await pane(page).locator(".room-connectors-section p.cli-note").innerText(), `${WORDS.noneYet} ${SHARED_SERVER_ADMIN_LINE}`, "a shared server's room with no connector added");
 	console.log("  ok  a shared server's room says what asks first there, and has no way to Settings");
 }
 
@@ -346,7 +363,7 @@ try {
 	await api("POST", "/api/auth/api-key", { provider: "synthetic", key: "synthetic-test-key" });
 	const browser = await chromium.launch();
 	try {
-		const page = await openPage(browser, desktop(), "on");
+		const page = await openPage(browser, desktop());
 		page.setDefaultTimeout(15_000);
 		await page.route("**/api/remote/client-context", (route) => looking === "at the computer" ? route.fallback() : route.fulfill({ json: looking === "shared" ? { remote: false, sharedServer: true } : { remote: true, capability: "full" } }));
 		await page.route("**/api/persistent-agents/*/mcp-connectors", (route) => looking === "remote" && route.request().method() === "PUT" ? route.fulfill({ status: 403, json: { error: REMOTE_REFUSAL, code: "remote_local_only" } }) : route.fallback());

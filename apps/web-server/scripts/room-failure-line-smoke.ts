@@ -54,7 +54,7 @@ import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
-import { MESSAGE_NOT_SENT_BELOW, MESSAGE_WENT_BACK } from "../../web-ui/src/turn-failure-line.js";
+import { MESSAGE_NOT_SENT, MESSAGE_WENT_BACK } from "../../web-ui/src/turn-failure-line.js";
 import { chromium, type Locator } from "playwright";
 import { failureLines, linesSince, markLines } from "./smoke-failure-lines.js";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
@@ -98,7 +98,7 @@ const KEY_PROVIDER = "anthropic-api-key";
 const ON_KEY = { provider: KEY_PROVIDER, model: "claude-haiku-5-5" };
 const MODEL_NAME = "Claude Haiku 5.5";
 const CREDIT_WORDS = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
-const OVERFLOW_LINE = "The model could not respond: the conversation plus this room's memory are more than it can read at once. Run Review from Maintain to shrink memory, or continue on a model that can read more at once in Room settings, Model.";
+const OVERFLOW_LINE = "The model could not respond: the conversation plus this room's memory are more than it can read at once. Run Review from Maintain to shrink memory, or continue on a model that can read more at once.";
 const OLD_OVERFLOW_LINE = OVERFLOW_LINE.replace(" at once.", ' at once · 400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}.');
 // A model whose window a pasted message alone can outgrow.
 const SMALL_PROVIDER = "small-provider";
@@ -129,6 +129,7 @@ function scripted(lastUserText: string): { status: number; body: unknown; retryA
 	if (/busy for a while/i.test(lastUserText) && seen <= 3) return { status: 529, body: { type: "error", error: { type: "overloaded_error", message: "Overloaded" }, request_id: "req_smoke_busy_while" } };
 	if (/always busy/i.test(lastUserText)) return { status: 529, body: { type: "error", error: { type: "overloaded_error", message: "Overloaded" }, request_id: "req_smoke_busy" } };
 	if (/busy for an hour/i.test(lastUserText)) return { status: 429, retryAfter: "3600", body: { type: "error", error: { type: "rate_limit_error", message: "Too many requests." }, request_id: "req_smoke_hour" } };
+	if (/account at its limit/i.test(lastUserText)) return { status: 429, body: { type: "error", error: { type: "rate_limit_error", message: "This request would exceed your account's rate limit. Please try again later." }, request_id: "req_smoke_account" } };
 	if (/server error once/i.test(lastUserText) && seen === 1) return { status: 500, body: { type: "error", error: { type: "api_error", message: "Internal server error" }, request_id: "req_smoke_server" } };
 	if (/until healed/i.test(lastUserText) && !healed) return { status: 500, body: { type: "error", error: { type: "api_error", message: "Internal server error" }, request_id: "req_smoke_until_healed" } };
 	if (/dropped once/i.test(lastUserText) && seen === 1) return "drop";
@@ -246,7 +247,7 @@ try {
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
-	// The key's models approved and the room on one of them, as Add provider and Room settings do.
+	// The key's models approved and the room on one of them, as Connect AI and Room settings do.
 	const approved = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/custom`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ providerId: KEY_PROVIDER, label: "Claude API key", roomModels: [ON_KEY.model], learnModel: ON_KEY.model }) });
 	assert(approved.ok, `the key's models are approved, got ${approved.status} ${await approved.text()}`);
 	const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_KEY }) });
@@ -309,7 +310,7 @@ try {
 			const before = readies;
 			await openAllRooms(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > before, `${room} is ready`);
 		};
 
@@ -317,8 +318,8 @@ try {
 		const errorTexts = () => failureLines(page);
 		const newest = () => page.locator(".failure-line:not(.is-folded)");
 		const buttonsOf = async (line: Locator) => (await line.locator(".failure-actions .rs-btn").allInnerTexts()).map((text) => text.trim()).join("|");
-		// A failed message on this computer is held for its sender: its line says it is below, not sent, between the cause and the way on.
-		const heldLine = (cause: string, wayOn: string) => `${cause} ${MESSAGE_NOT_SENT_BELOW} ${wayOn}`;
+		// A failed message on this computer is held for its sender: its line under it says it was not sent, between the cause and the way on.
+		const heldLine = (cause: string, wayOn = "") => `${cause} ${MESSAGE_NOT_SENT} ${wayOn}`.trim();
 		// The messages below that show as not sent, by their words (or the start of them); each with its own Try again.
 		const notSentRows = () => page.locator("[data-queued-id][data-not-sent]");
 		const notSentCount = (start: string) => notSentRows().evaluateAll((rows, words) => rows.filter((row) => (row.querySelector(".bubble.user.queued")?.textContent ?? "").trim().startsWith(words)).length, start);
@@ -376,7 +377,7 @@ try {
 		console.log("  ok  a raw red line an older build saved reads its plain cause, and a saved overflow line without the provider's words");
 
 		const composer = page.locator("textarea").first();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		// The server ends the turn before it hands a failed message back to the box, and in a one-chat room the step back
 		// takes longer: no row here leaves a message above, so the turn has settled once no line still says it is there.
 		const settled = async () => {
@@ -385,7 +386,7 @@ try {
 		};
 		// Send keeps its title while the room cannot take a message yet (its link not live, a turn or a model change still pending),
 		// and Enter then does nothing: the message goes once Send is enabled, and counts as sent once the page put it on the socket.
-		const sendButton = page.locator('button[title="Send"]').first();
+		const sendButton = page.locator(':is(button[title="Send"], .voice-talk-btn)').first();
 		const send = async (text: string) => {
 			await composer.fill(text);
 			await waitUntil(() => sendButton.isEnabled(), `Send is enabled for ${JSON.stringify(text.slice(0, 60))}`, 15000);
@@ -400,7 +401,7 @@ try {
 			const held = await notSentRows().count();
 			await openAllRooms(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(async () => (await errorTexts()).length === shown, `the room shows its ${shown} lines again, got ${JSON.stringify(await errorTexts())}`, 10000);
 			await waitUntil(async () => (await notSentRows().count()) === held, `the room shows its ${held} not-sent messages again, got ${await notSentRows().count()}`, 10000);
 		};
@@ -408,30 +409,26 @@ try {
 		// A spent credit balance on a Claude API key.
 		await markLines(page);
 		await send("A question with no credit left.");
-		const quotaLine = heldLine(`${MODEL_NAME} has reached its usage limit or run out of credit.`, "Check the balance at console.anthropic.com, or choose another model.");
+		const quotaLine = heldLine(`${MODEL_NAME} has no credit left.`);
 		await waitUntil(async () => (await linesSince(page)).length > 0, "the credit failure shows a line");
 		await settled();
-		await waitUntil(async () => (await errorTexts()).at(-1) === quotaLine, `a spent credit balance shows the usage-limit line with the balance line, and the button for another model in place of where it is, got ${JSON.stringify((await errorTexts()).at(-1))}`, 10000);
+		await waitUntil(async () => (await errorTexts()).at(-1) === quotaLine, `a spent credit balance says so, got ${JSON.stringify((await errorTexts()).at(-1))}`, 10000);
 		await noRawWords("a spent credit balance");
 		assert(warnings.some((text) => text.includes("credit balance is too low")), `the provider's words go to the console, got ${JSON.stringify(warnings)}`);
-		console.log("  ok  a spent credit balance shows the usage-limit line and the balance line; the provider's words go to the console");
+		console.log("  ok  a spent credit balance says so; the provider's words go to the console");
 
 		// The row: the cause, then the rest.
 		assert((await newest().count()) === 1, `one newest line, got ${await newest().count()}`);
-		assert((await newest().locator(".failure-cause").innerText()).trim() === `${MODEL_NAME} has reached its usage limit or run out of credit.`, `the cause comes first, got ${JSON.stringify(await newest().locator(".failure-cause").innerText())}`);
-		assert((await newest().locator(".failure-next").innerText()).trim() === `${MESSAGE_NOT_SENT_BELOW} Check the balance at console.anthropic.com, or choose another model.`, `then where the message is and the way on, got ${JSON.stringify(await newest().locator(".failure-next").innerText())}`);
-		// One button: Try again cannot help with credit; the words name the balance, and the button the other way on.
-		assert((await buttonsOf(newest())) === "Choose another model", `credit offers only Choose another model, got ${JSON.stringify(await buttonsOf(newest()))}`);
+		assert((await newest().locator(".failure-cause").innerText()).trim() === `${MODEL_NAME} has no credit left.`, `the cause comes first, got ${JSON.stringify(await newest().locator(".failure-cause").innerText())}`);
+		assert((await newest().locator(".failure-next").innerText()).trim() === MESSAGE_NOT_SENT, `then where the message is, got ${JSON.stringify(await newest().locator(".failure-next").innerText())}`);
+		// Try again cannot help with credit: another model the person has, or the page where credit is added.
+		assert((await buttonsOf(newest())) === "Use Acme Reader (Acme gateway) for now|Add credit", `credit offers another connected model and Add credit, got ${JSON.stringify(await buttonsOf(newest()))}`);
 		// Details: a button, closed, that opens the provider's own words under its name.
 		const creditDetails = await openDetails(newest());
 		assert(creditDetails?.closed.expanded === "false" && creditDetails.closed.label === "Show details" && creditDetails.open.expanded === "true" && creditDetails.open.label === "Hide details" && creditDetails.controls, `Show details is a button that says what it does and that it opened, got ${JSON.stringify(creditDetails)}`);
 		assert(creditDetails.from === "From Anthropic", `the words are headed with the provider's name, got ${JSON.stringify(creditDetails.from)}`);
 		assert(creditDetails.words === CREDIT_WORDS, `Details holds the provider's sentence, without its JSON, got ${JSON.stringify(creditDetails.words)}`);
-		await newest().getByRole("button", { name: "Choose another model" }).click();
-		await page.getByRole("dialog", { name: "Model and effort" }).waitFor({ timeout: 10000 });
-		await page.keyboard.press("Escape");
-		await page.getByRole("dialog", { name: "Model and effort" }).waitFor({ state: "detached", timeout: 10000 });
-		console.log("  ok  the line is a row: the cause, then the rest, one button for the way on, and the provider's words under Show details");
+		console.log("  ok  the line is a row: the cause, then the rest, the ways on, and the provider's words under Show details");
 
 		// Any other 400.
 		await composer.fill("");
@@ -447,7 +444,7 @@ try {
 		console.log("  ok  any other failure shows the plain line, with no JSON and no sign-in advice; the message below, not sent, has its own Try again");
 
 		// Two failures in a row, with nothing said between them: the newest line says it for both.
-		const creditLine = page.locator(".failure-line", { hasText: `${MODEL_NAME} has reached its usage limit or run out of credit.` });
+		const creditLine = page.locator(".failure-line", { hasText: `${MODEL_NAME} has no credit left.` });
 		assert((await creditLine.count()) === 0 && (await newest().count()) === 1, `the credit line gives way to the next failure's, got ${await creditLine.count()} and ${await newest().count()}`);
 		console.log("  ok  two failures in a row show the newest line alone");
 
@@ -482,7 +479,7 @@ try {
 		await settled();
 		assert((await errorTexts()).at(-1) === heldLine(`${MODEL_NAME} could not be reached on this computer.`, "Check that the app running it is open, then try again."), `a connection that never reached the provider on this computer says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		await noRawWords("a dropped connection");
-		assert((await buttonsOf(newest())) === "" && (await tryAgainOn("Always dropped, sorry.").count()) === 1, `a connection that may come back offers Try again on the message, none on the line, got ${JSON.stringify(await buttonsOf(newest()))}`);
+		assert((await buttonsOf(newest())) === "Use Acme Reader (Acme gateway) for now" && (await tryAgainOn("Always dropped, sorry.").count()) === 1, `a connection that may come back offers Try again on the message, and another connected model on the line, got ${JSON.stringify(await buttonsOf(newest()))}`);
 		assert((await newest().locator(".failure-details-toggle").count()) === 0, `no connection was made, so no Details, got ${JSON.stringify(await newest().innerText())}`);
 		console.log("  ok  a connection that never reaches the provider on this computer says the model could not be reached there, with Try again on the message and no Details");
 
@@ -513,12 +510,12 @@ try {
 		await turnLog();
 		await send("A server error once, then an answer.");
 		await page.getByText(`${MODEL_NAME} hit an error at its provider. Trying again…`).waitFor({ timeout: 15000 });
-		await page.getByText("Answer from claude-haiku-5-5.").first().waitFor({ timeout: 20000 });
+		await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").first().waitFor({ timeout: 20000 });
 		await settled();
 		linesOnlyAtTheEnd(await turnLog(), "a server error once");
 		await send("Dropped once, then an answer.");
-		await page.getByText("Connection hiccup. Retrying…").waitFor({ timeout: 15000 });
-		await page.getByText("Answer from claude-haiku-5-5.").nth(1).waitFor({ timeout: 20000 });
+		await page.getByText("The connection dropped. Trying again…").waitFor({ timeout: 15000 });
+		await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").nth(1).waitFor({ timeout: 20000 });
 		await settled();
 		linesOnlyAtTheEnd(await turnLog(), "a dropped connection once");
 		assert((await newest().count()) === 0, "with answers after them, every line is folded");
@@ -537,15 +534,27 @@ try {
 		linesOnlyAtTheEnd(await turnLog(), "busy through every retry", `${MODEL_NAME} is still busy after several tries.`);
 		console.log("  ok  while retrying, the note says the model is busy; after the retries, the line says it is still busy");
 
-		// A provider that asks for an hour: the line promises no minute.
+		// A provider that asks for an hour: asked once, and the line says when it answers again.
 		await markLines(page);
 		await send("Busy for an hour, sorry.");
-		await page.getByText(`${MODEL_NAME} is busy. Trying again…`).waitFor({ timeout: 15000 });
-		await waitUntil(async () => (await linesSince(page)).length > 0, "a wait of an hour shows a line", 30000);
+		await waitUntil(async () => (await linesSince(page)).length > 0, "a wait of an hour shows a line", 15000);
 		await settled();
-		assert((await errorTexts()).at(-1) === heldLine(`${MODEL_NAME} is still busy after several tries.`, "Try again later."), `a model busy for an hour says to try later, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		const hourLine = (await errorTexts()).at(-1) ?? "";
+		assert(hourLine.startsWith(`${MODEL_NAME} has reached your account's limit.`) && /It resets (?:at|tomorrow at) \d/.test(hourLine), `a model busy for an hour names the limit and when it ends, got ${JSON.stringify(hourLine)}`);
+		assert(sentTexts.filter((text) => /busy for an hour/i.test(text)).length === 1, "it is asked once");
 		await noRawWords("busy for an hour");
-		console.log("  ok  a provider that asks for a wait of an hour: the same line, promising no time");
+		console.log("  ok  a provider that asks for a wait of an hour: asked once, and the line says when it ends");
+
+		// An account at its own limit, with no time named: asked once, never called busy.
+		await markLines(page);
+		await send("Account at its limit, sorry.");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "an account's limit shows a line", 15000);
+		await settled();
+		const limitLine = (await errorTexts()).at(-1) ?? "";
+		assert(limitLine.startsWith(`${MODEL_NAME} has reached your account's limit.`) && limitLine.includes("Try again later") && !/credit|busy/i.test(limitLine), `an account's limit is named, with no word of credit, got ${JSON.stringify(limitLine)}`);
+		assert(sentTexts.filter((text) => /account at its limit/i.test(text)).length === 1, "it is asked once");
+		assert(!(await page.getByText("Add credit").count()), "no credit is offered for a limit that ends by itself");
+		console.log("  ok  an account at its own limit: asked once, and the line names the limit, not credit and not a busy model");
 
 		// A page that comes back while the runtime retries names the model from the retry itself.
 		await send("Busy for a while, then an answer.");
@@ -575,10 +584,10 @@ try {
 		healed = true;
 		await composer.fill("Words typed meanwhile.");
 		const sentBefore = sentTexts.length;
-		const answersBefore = await page.getByText("Answer from claude-haiku-5-5.").count();
+		const answersBefore = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 		await tryAgainOn("A server error until healed, please.").click();
 		await waitUntil(() => sentTexts.slice(sentBefore).includes("A server error until healed, please."), `Try again sends the message, got ${JSON.stringify(sentTexts.slice(sentBefore))}`, 15000);
-		await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBefore, "the message sent again is answered", 20000);
+		await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answersBefore, "the message sent again is answered", 20000);
 		await settled();
 		assert((await composer.inputValue()) === "Words typed meanwhile.", `the box keeps what was typed, got ${JSON.stringify(await composer.inputValue())}`);
 		assert((await notSentCount("A server error until healed, please.")) === 0, "the message sent again is no longer below, not sent");
@@ -592,7 +601,7 @@ try {
 
 		// The chat and the room's notes more than the model reads at once. On the desktop Review is gone, so the way on is a
 		// model that reads more: Choose another model alone.
-		const composerState = async () => JSON.stringify({ stop: await page.locator(".stop-btn").count(), send: await page.locator('button[title="Send"]').count(), box: (await composer.inputValue()).slice(0, 60) });
+		const composerState = async () => JSON.stringify({ stop: await page.locator(".stop-btn").count(), send: await page.locator(':is(button[title="Send"], .voice-talk-btn)').count(), box: (await composer.inputValue()).slice(0, 60) });
 		const stateAfterReload = await composerState();
 		await enterFromHome("Failure Room");
 		await composer.fill("");
@@ -653,7 +662,7 @@ try {
 		await send("A question this model reads less of.");
 		await waitUntil(async () => (await errorTexts()).length > 0, "the gateway room's overflow shows a line", 30000);
 		await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${gatewayRoomId}/status`)).json())?.activeThread?.inFlight === false, "the gateway room's turn settled", 30000);
-		const readsLess = /^(.+) can read only 8,192 tokens at once, less than the context window set in AI models \(32,768\)\. Your message wasn't sent: it's below\. Correct it in AI models, or choose another model\.$/;
+		const readsLess = /^(.+) can read only 8,192 tokens at once, less than the context window set in AI models \(32,768\)\. Your message wasn't sent\. Correct it in AI models, or choose another model\.$/;
 		await waitUntil(async () => readsLess.test((await errorTexts()).at(-1) ?? ""), "the gateway room's line", 10000).catch(() => {});
 		expect(readsLess.test((await errorTexts()).at(-1) ?? ""), `a gateway's model that reads less than its window in AI models says so, before memory, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		expect((await buttonsOf(newest())) === "Choose another model", `a model that reads less than its window offers Choose another model only, got ${JSON.stringify(await buttonsOf(newest()))}`);
@@ -705,10 +714,10 @@ try {
 		// A saved gateway's bare 404: the line says what the gateway's list found, on this computer and then on a shared server.
 		// The message below, not sent, has the Try again: on a shared server's page the line says it went back to its sender.
 		const NOT_FOUND_LINES = {
-			gone: [heldLine("Gone gateway no longer has Acme Reader.", "Choose one of its current models."), "Choose another model"],
-			address: [heldLine("Address gateway isn't answering at its saved address.", "Check the address."), "Open AI models"],
-			listed: [heldLine("Listed gateway lists Acme Reader but couldn't run it.", "Try again later, or tell whoever runs the gateway."), ""],
-			unread: [heldLine("Unread gateway could not find Acme Reader.", "Check the gateway."), "Open AI models"],
+			gone: [heldLine("Gone gateway no longer has Acme Reader."), "Use Acme Reader (Acme gateway) for now"],
+			address: [heldLine("Address gateway isn't answering at its saved address.", "Check the address."), "Use Acme Reader (Acme gateway) for now|Open AI models"],
+			listed: [heldLine("Listed gateway lists Acme Reader but couldn't run it.", "Try again later, or tell whoever runs the gateway."), "Use Acme Reader (Acme gateway) for now"],
+			unread: [heldLine("Unread gateway could not find Acme Reader.", "Check the gateway."), "Use Acme Reader (Acme gateway) for now|Open AI models"],
 		};
 		const NOT_FOUND_SHARED = {
 			gone: [`Gone gateway no longer has Acme Reader. ${MESSAGE_WENT_BACK} Choose one of its current models, or tell your admin.`, "Choose another model"],
@@ -737,19 +746,19 @@ try {
 				const readyBefore = notFoundReadies;
 				await openAllRooms(notFoundPage, baseUrl);
 				await notFoundPage.locator(".persistent-agent-card").filter({ hasText: `Not Found ${kind} Room` }).getByRole("link").click();
-				await notFoundPage.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+				await notFoundPage.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 				await waitUntil(() => notFoundReadies > readyBefore, `${where}, ${kind}: the room is ready`);
 				const box = notFoundPage.locator("textarea").first();
 				await box.fill(`A question the ${kind} gateway cannot find${shared ? ", again" : ""}.`);
 				// Enter does nothing while Send is grey, as on the main page.
-				await waitUntil(() => notFoundPage.locator('button[title="Send"]').first().isEnabled(), `${where}, ${kind}: Send is enabled`, 15000);
+				await waitUntil(() => notFoundPage.locator(':is(button[title="Send"], .voice-talk-btn)').first().isEnabled(), `${where}, ${kind}: Send is enabled`, 15000);
 				await box.press("Enter");
 				await waitUntil(async () => (await shownLines()).at(-1) === line, `${where}, ${kind}: the line`, 20000).catch(() => {});
 				const shown = (await shownLines()).at(-1);
 				const offered = (await notFoundPage.locator(".failure-line:not(.is-folded) .failure-actions .rs-btn").allInnerTexts()).map((text) => text.trim()).filter((text) => !/details/i.test(text)).join("|");
 				if (shown !== line) notFoundFailures.push(`${where}, ${kind}: the line, got ${JSON.stringify(shown)}`);
 				if (offered !== buttons) notFoundFailures.push(`${where}, ${kind}: the buttons, got ${JSON.stringify(offered)}`);
-				if (!shared && kind === "address" && offered === "Open AI models") {
+				if (!shared && kind === "address" && offered.endsWith("|Open AI models")) {
 					await notFoundPage.locator(".failure-line:not(.is-folded)").getByRole("button", { name: "Open AI models" }).click();
 					await notFoundPage.locator(".ai-setup-page").first().waitFor({ timeout: 10000 }).catch(() => notFoundFailures.push("Open AI models opens AI models"));
 					await notFoundPage.keyboard.press("Escape");

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Packages the desktop app.
 //
-//   node scripts/package.mjs [--target darwin-arm64|win-x64] [--archive <release archive>] [--skip-bundle] [--sign-mac] [--sign-windows]
+//   node scripts/package.mjs [--target darwin-arm64|win-x64|linux-x64] [--archive <release archive>] [--skip-bundle] [--sign-mac] [--sign-windows]
 //
 // darwin-arm64 (default on macOS): payload built here via the repo's
 // scripts/bundle-release.mjs unless --skip-bundle reuses a version-matching
@@ -33,6 +33,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { nameAgain } from "../../../scripts/release-files.mjs";
 import { countFiles, DESKTOP_TARGETS, pruneDesktopPayload } from "./prune-payload.mjs";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,7 +59,7 @@ const quoteForShell = (args) => {
 const HOST_TARGET = { darwin: "darwin-arm64", win32: "win-x64", linux: "linux-x64" }[process.platform];
 const target = argValue("--target") ?? HOST_TARGET;
 if (!DESKTOP_TARGETS.includes(target)) {
-  console.error(`[package] unsupported target "${target}" (darwin-arm64 or win-x64).`);
+  console.error(`[package] unsupported target "${target}" (${DESKTOP_TARGETS.join(", ")}).`);
   process.exit(2);
 }
 const signWindows = argv.includes("--sign-windows");
@@ -164,8 +165,8 @@ if (!fs.existsSync(vendoredNode)) {
 }
 
 // Step 2a: the archive also carries the CLI, which the desktop app never
-// runs; trim app/ to the bundled server, the shell's helpers and the Health
-// Check, for the target. The prune fails the build when the result misses
+// runs; trim app/ to the bundled server, the shell's helpers and the
+// install check, for the target. The prune fails the build when the result misses
 // anything they need.
 try {
   pruneDesktopPayload(path.join(serverDir, "app"), { target });
@@ -217,9 +218,12 @@ if (signWindows) {
 }
 
 // Step 3: icons, regenerated every run (an only-if-missing check let icon
-// changes silently not ship).
+// changes silently not ship). The browser tab's and the tray's pictures are
+// kept in the repository; a new design draws them with --pictures.
 console.log("[package] generating icons...");
 execFileSync("npx", quoteForShell(["tsx", path.join(desktopRoot, "scripts", "generate-icon.mts")]), { cwd: repoRoot, stdio: "inherit", shell });
+// The pictures of the Windows setup and the Mac's disk window, from that icon.
+execFileSync("npx", quoteForShell(["tsx", path.join(desktopRoot, "scripts", "generate-installer-art.mts")]), { cwd: repoRoot, stdio: "inherit", shell });
 
 // Step 4: the shell's package.json version follows the product version so
 // artifact names carry it; a change lands in git status and rides the next
@@ -251,21 +255,27 @@ run("node", [path.join(desktopRoot, "scripts", "build.mjs")]);
 // --publish never, always: the publish config in electron-builder.yml exists
 // ONLY so the update metadata (latest.yml / latest-mac.yml + app-update.yml
 // in resources) gets generated; no build path may ever upload anywhere.
-run("npx", ["electron-builder", target === "win-x64" ? "--win" : "--mac", "--config", builderConfig, "--publish", "never"]);
+const builderPlatform = { "win-x64": "--win", "linux-x64": "--linux", "darwin-arm64": "--mac" }[target];
+run("npx", ["electron-builder", builderPlatform, "--config", builderConfig, "--publish", "never"]);
 
 // The one-click updater is only as good as its metadata: a build without the
 // channel file would ship apps that can never see the next release, so its
 // absence fails the build here instead of surfacing as a field bug.
-const channelFile = path.join(desktopRoot, "dist-app", target === "win-x64" ? "latest.yml" : "latest-mac.yml");
+const channelFile = path.join(desktopRoot, "dist-app", { "win-x64": "latest.yml", "linux-x64": "latest-linux.yml", "darwin-arm64": "latest-mac.yml" }[target]);
 if (!fs.existsSync(channelFile)) {
   console.error(`[package] update metadata missing: ${channelFile} was not generated (check the publish config in electron-builder.yml).`);
+  process.exit(1);
+}
+// The .deb never installs its own update (src/updater.ts), so nothing may offer it one.
+if (target === "linux-x64" && /\.deb\b/.test(fs.readFileSync(channelFile, "utf8"))) {
+  console.error(`[package] ${channelFile} names the .deb, which must not update itself (deb.publish in electron-builder.yml).`);
   process.exit(1);
 }
 
 // Cross-built output cannot be launched here; assert the layout instead.
 if (target === "win-x64") {
   const unpacked = path.join(desktopRoot, "dist-app", "win-unpacked");
-  for (const rel of ["exxperts.exe", path.join("resources", "server", "vendor", "node", "node.exe"), path.join("resources", "server", "app", "apps", "web-server", "dist", "server.mjs"), path.join("resources", "server", "app", "bin", "lib", "state-profiles.cjs"), path.join("resources", "tools", "rg.exe"), path.join("resources", "tools", "uv.exe"), path.join("resources", "app.asar")]) {
+  for (const rel of ["exxperts.exe", path.join("resources", "server", "vendor", "node", "node.exe"), path.join("resources", "server", "app", "apps", "web-server", "dist", "server.mjs"), path.join("resources", "server", "app", "bin", "lib", "state-profiles.cjs"), path.join("resources", "tools", "rg.exe"), path.join("resources", "tools", "uv.exe"), path.join("resources", "tools", "licenses.txt"), "LICENSE.electron.txt", "LICENSES.chromium.html", path.join("resources", "app.asar")]) {
     const p = path.join(unpacked, rel);
     if (!fs.existsSync(p)) {
       console.error(`[package] win-unpacked is missing ${rel}`);
@@ -311,15 +321,31 @@ if (target === "win-x64") {
   }
 }
 
-if (target === "darwin-arm64") {
-  const tools = path.join(desktopRoot, "dist-app", "mac-arm64", "exxperts.app", "Contents", "Resources", "tools");
-  for (const name of ["rg", "uv"]) {
-    if (!fs.existsSync(path.join(tools, name))) {
-      console.error(`[package] exxperts.app is missing Contents/Resources/tools/${name}`);
+if (target === "linux-x64") {
+  const unpacked = path.join(desktopRoot, "dist-app", "linux-unpacked");
+  // The last is what starts every command in the box: without it rooms would lose their protection and say only that it is off.
+  for (const rel of ["exxperts", "resources/server/vendor/node/bin/node", "resources/server/app/apps/web-server/dist/server.mjs", "resources/tools/rg", "resources/tools/uv", "resources/server/app/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/apply-seccomp"]) {
+    try {
+      fs.accessSync(path.join(unpacked, rel), fs.constants.X_OK | fs.constants.R_OK);
+    } catch (err) {
+      if (rel.endsWith(".mjs") && fs.existsSync(path.join(unpacked, rel))) continue;
+      console.error(`[package] linux-unpacked: ${rel} is missing or can't be run (${err.code})`);
       process.exit(1);
     }
   }
-  console.log("[package] exxperts.app carries the bundled rg and uv");
+  console.log("[package] linux-unpacked layout verified (program, bundled server, vendored node, bundled rg and uv, the box's helper)");
+}
+
+if (target === "darwin-arm64") {
+  const resources = path.join(desktopRoot, "dist-app", "mac-arm64", "exxperts.app", "Contents", "Resources");
+  // Electron's and Chromium's licences lie beside the app where Electron is unpacked; the packager moves them in.
+  for (const name of ["tools/rg", "tools/uv", "tools/licenses.txt", "LICENSE.electron.txt", "LICENSES.chromium.html"]) {
+    if (!fs.existsSync(path.join(resources, ...name.split("/")))) {
+      console.error(`[package] exxperts.app is missing Contents/Resources/${name}`);
+      process.exit(1);
+    }
+  }
+  console.log("[package] exxperts.app carries the bundled rg and uv, and the licences");
 }
 
 // --sign-mac fail-closed verification: electron-builder already signed,
@@ -374,6 +400,8 @@ if (signMac) {
   verify("stapler staple on the dmg", "xcrun", ["stapler", "staple", dmgPath]);
   verify("stapler validate on the dmg", "xcrun", ["stapler", "validate", dmgPath]);
   verify("spctl --assess (Gatekeeper) on the dmg", "spctl", ["--assess", "--type", "open", "--context", "context:primary-signature", "--verbose=2", dmgPath]);
+  // The ticket stapled onto the dmg made it another file than the one latest-mac.yml was written for.
+  nameAgain(path.join(desktopRoot, "dist-app", "latest-mac.yml"), dmgPath);
   console.log("[package] signed, notarized and stapled: .app (inside dmg and zip) and dmg verified");
 }
 console.log("[package] done; artifacts in dist-app/");

@@ -159,7 +159,7 @@ export async function runUpdateAttempt(steps: AttemptSteps): Promise<AttemptOutc
   return { kind: "ready" };
 }
 
-// The record of the last failed attempt, for the Health Check. It stays on
+// The record of the last failed attempt, for the window that says what is wrong. It stays on
 // this computer. A cancel writes none.
 export type UpdateProblemRecord = UpdateProblem & { at: string; version: string };
 

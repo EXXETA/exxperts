@@ -6,24 +6,20 @@
 // This small window appears before the server is spawned and is swapped for
 // the real app window once the page has loaded.
 import { BrowserWindow } from "electron";
+import { startPage } from "./shell-page";
+import { canvasColour, loadShellPage, shellFonts, shellLogo, shellTheme, showWhenDrawn, tellPage } from "./shell-window";
 
 let bootWin: BrowserWindow | null = null;
 let shown = false;
 let finished = false;
+const STARTING = "Starting";
+let words = { status: STARTING, detail: "" };
+let patience: NodeJS.Timeout | null = null;
 
-const BOOT_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>exxperts</title>
-<style>
-  body { margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-         background: #0d0d0f; color: #e8e8ec; font: 14px/1.5 system-ui, sans-serif; user-select: none; }
-  .wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 0 40px; text-align: center; }
-  .spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid rgba(140, 165, 255, 0.25);
-             border-top-color: #8CA5FF; animation: spin 0.9s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  h1 { font-size: 15px; font-weight: 600; margin: 0; }
-  #status { margin: 0; color: #a8a8b3; }
-</style></head><body><div class="wrap"><div class="spinner"></div><h1>Starting exxperts</h1>
-<p id="status">The first launch after installing can take a minute while the local server warms up.</p>
-</div></body></html>`;
+// A start is mostly over in a few seconds, and then one word is enough. Only
+// a start that takes longer than this says why.
+const PATIENCE_MS = 8000;
+const FIRST_START = "The first start after installing can take a minute.";
 
 // onDismissed fires only when the USER closes the window while startup is
 // still in flight (closing the only visible surface of a not-yet-started app
@@ -31,32 +27,41 @@ const BOOT_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>exxpe
 // inactive shows it without taking the front from the app in use.
 export function showBootWindow(onDismissed: () => void, options: { inactive?: boolean } = {}): void {
   const win = new BrowserWindow({
-    width: 460,
-    height: 220,
+    width: 440,
+    height: 360,
     title: "exxperts",
     resizable: false,
     maximizable: false,
     fullscreenable: false,
-    backgroundColor: "#0d0d0f",
-    show: !options.inactive,
+    backgroundColor: canvasColour(),
+    show: false,
+    autoHideMenuBar: true,
+    // On macOS the window is all page, with the window buttons on it, as the
+    // app's own window is; the page is its drag region.
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : {}),
     webPreferences: { sandbox: true },
   });
-  if (options.inactive) win.showInactive();
   win.setMenuBarVisibility(false);
-  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(BOOT_HTML)}`);
+  showWhenDrawn(win, options.inactive);
+  loadShellPage(win, startPage(words.status, shellTheme(), shellFonts(), shellLogo()));
   win.on("closed", () => {
+    if (patience) clearTimeout(patience);
     bootWin = null;
     if (!finished) onDismissed();
   });
   bootWin = win;
+  setBootStatus();
   shown = true;
 }
 
-export function setBootStatus(text: string): void {
-  if (!bootWin || bootWin.isDestroyed()) return;
-  void bootWin.webContents
-    .executeJavaScript(`document.getElementById("status").textContent = ${JSON.stringify(text)}; true`)
-    .catch(() => undefined);
+// What the start is doing, in one short line, and under it, for a start that
+// takes long, a calmer second one. Only the starting itself is worth that
+// line: a question that waits for its answer is not a slow start.
+export function setBootStatus(status = STARTING, detail = ""): void {
+  words = { status, detail };
+  if (patience) clearTimeout(patience);
+  patience = bootWin && status === STARTING && !detail ? setTimeout(() => setBootStatus(STARTING, FIRST_START), PATIENCE_MS) : null;
+  if (bootWin) tellPage(bootWin, `window.render(${JSON.stringify(words)})`);
 }
 
 // Retire the window without triggering the dismissed-by-user path. Called

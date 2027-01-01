@@ -5,16 +5,21 @@
 // "went on in another window"; and in the page a message refused before the
 // room began the turn shows once below, not sent, its line saying so, and the
 // box keeps what was typed in it, if anything. ONLY=wire,
-// remember, page, box or settings runs one part. Offline: a synthetic model
+// remember, notes, page, box or settings runs one part. Offline: a synthetic model
 // that is never called. Throwaway HOME.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { openAppHome } from "./smoke-open-app.js";
+
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -84,10 +89,7 @@ async function withUnreadable<T>(file: string, run: () => Promise<T>): Promise<T
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -134,6 +136,31 @@ try {
 		console.log("  ok  Remember with an unreadable state file or conversation record says so, not moved");
 	}
 
+	// 2b. A room's notes file is there and can't be read: that room says so, and every other one still shows, with Home and Usage. All of them failed once.
+	if (!only || only === "notes") {
+		const broken = await createRoom("Unread Desk"), whole = await createRoom("Whole Desk");
+		const notes = path.join(agentsRoot, broken, "L1b", "current.md"), aside = `${notes}.aside`;
+		const shown = async () => new Map<string, any>((await api("/api/persistent-agents")).body.map((agent: { id: string }) => [agent.id, agent]));
+		assert((await shown()).get(broken)?.status === "ready", "the room is ready before");
+		// A folder under the file's name can't be read by anyone, the owner of the computer included.
+		fs.renameSync(notes, aside);
+		fs.mkdirSync(notes);
+		try {
+			const rooms = await shown();
+			assert(rooms.get(whole)?.status === "ready", `the other room still shows, got ${JSON.stringify([...rooms.keys()])}`);
+			assert(rooms.get(broken)?.status === "error" && rooms.get(broken).errors.join() === "L1b/current.md can't be read", `the room says what can't be read, got ${JSON.stringify(rooms.get(broken)?.errors)}`);
+			for (const route of ["/api/home", "/api/usage", "/api/scheduled-tasks", "/api/room-jobs", "/api/skills", "/api/ai/defaults", "/api/find?q=desk", `/api/persistent-agents/${broken}/status`]) {
+				const answered = await api(route);
+				assert(answered.status === 200, `${route} still answers, got ${answered.status} ${JSON.stringify(answered.body).slice(0, 200)}`);
+			}
+		} finally {
+			fs.rmdirSync(notes);
+			fs.renameSync(aside, notes);
+		}
+		assert((await shown()).get(broken)?.status === "ready", "the room is back once its notes can be read");
+		console.log("  ok  a room whose notes can't be read says so, and the other rooms, Home and Usage still show");
+	}
+
 	const chromiumPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
 	if (only && !["page", "box", "settings"].includes(only)) {
 		// The page's parts were not asked for.
@@ -167,12 +194,9 @@ try {
 				});
 				upstream.onMessage((message) => ws.send(message));
 			});
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: "Page Desk" }).getByRole("link").click();
-			await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn), .stop-btn').first().waitFor({ timeout: 15_000 });
 			await page.waitForLoadState("networkidle");
 			await page.waitForTimeout(800);
 			const conversationId = String((await api(`/api/persistent-agents/${encodeURIComponent(agentId)}/status`)).body?.activeThread?.threadId ?? "");

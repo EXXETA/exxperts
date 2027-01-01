@@ -36,35 +36,8 @@
 	position: absolute;
 	top: calc(100% + 6px);
 	right: 0;
-	min-width: 180px;
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	padding: 6px;
-	background: var(--panel);
-	border: 1px solid var(--border);
-	border-radius: var(--exx-radius-card);
-	box-shadow: var(--exx-shadow-popover);
 	z-index: 50;
 }
-.skill-add-menu .menu-item {
-	display: flex;
-	width: 100%;
-	text-align: left;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 6px;
-	color: var(--fg);
-	font-size: var(--exx-font-size-xs);
-	padding: 8px 10px;
-	cursor: pointer;
-}
-.skill-add-menu .menu-item:hover,
-.skill-add-menu .menu-item:focus-visible {
-	background: var(--panel-2);
-	outline: none;
-}
-
 /* Library list: a table whose every row is one button that opens the
    skill's page. */
 .skill-rows {
@@ -80,7 +53,6 @@
 	padding: 12px 0;
 	background: transparent;
 	border: none;
-	border-bottom: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
 	border-radius: 0;
 	color: inherit;
 	font: inherit;
@@ -100,7 +72,7 @@
 }
 .skill-table-chevron {
 	color: var(--muted);
-	font-size: 16px;
+	font-size: var(--size-body);
 	line-height: 1;
 	text-align: right;
 }
@@ -108,11 +80,11 @@
 /* Write form specifics (reuses .connector-form + .ai-setup-block). */
 .skill-write-id-hint {
 	color: var(--muted);
-	font-size: 11px;
+	font-size: var(--size-meta);
 }
 .skill-write-instructions {
 	font-family: var(--exx-font-mono);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 	resize: vertical;
 	min-height: 200px;
@@ -127,28 +99,13 @@
 	flex-direction: column;
 	gap: 16px;
 }
-.skill-review-head {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 16px;
-}
-.skill-review-title-block {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	min-width: 0;
-}
-.skill-review-title-block h2 {
-	margin: 0;
-}
 .skill-review-desc {
 	color: var(--muted);
 	margin: 0;
 }
 .skill-review-lead {
 	color: var(--fg);
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.55;
 	margin: 0;
 }
@@ -158,7 +115,7 @@
 	gap: 6px;
 }
 .skill-review-field-label {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
 .skill-review-desc-input {
@@ -177,7 +134,7 @@
 }
 .skill-review-desc-counter {
 	justify-self: end;
-	font-size: 11px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
 .skill-review-desc-counter.over {
@@ -186,7 +143,7 @@
 
 /* The hidden-characters banner. */
 .skill-review-banner {
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.55;
 	padding: 12px 14px;
 	border-radius: var(--exx-radius-card);
@@ -202,7 +159,7 @@
 	padding-left: 18px;
 	display: grid;
 	gap: 3px;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 }
 .skill-review-findings code {
 	font-family: var(--exx-font-mono);
@@ -211,7 +168,7 @@
 .skill-review-body-label {
 	margin-top: 12px;
 	color: var(--muted);
-	font-size: 11px;
+	font-size: var(--size-meta);
 }
 .skill-review-error {
 	margin: 0;
@@ -222,7 +179,6 @@
 	flex-wrap: wrap;
 }
 
-
 /* A library skill's page (skill-detail.tsx): a back link, the pane header
    with the description held to three lines, the facts as settings rows, the
    instructions, and Delete as the last row. The pane is the one scroll. */
@@ -230,24 +186,6 @@
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
-}
-.skill-detail-back {
-	align-self: flex-start;
-	margin: 0 0 10px;
-	padding: 0;
-	background: none;
-	border: none;
-	color: var(--muted);
-	font: inherit;
-	font-size: 13px;
-	cursor: pointer;
-}
-.skill-detail-back:hover {
-	color: var(--fg);
-}
-.skill-detail-back:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: 2px;
 }
 .skill-detail-desc {
 	display: block;
@@ -262,7 +200,7 @@
 	display: block;
 	margin-top: 4px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .skill-detail .skill-review-banner {
 	margin: 10px 0 0;
@@ -283,7 +221,7 @@
 .skill-outside-path {
 	overflow-wrap: anywhere;
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .skill-fact-value {
 	max-width: 65%;
@@ -326,7 +264,7 @@
 /* Under its head, a kind's line and files start where the head's text does (the mark and its gap: 16 px). */
 .skill-file-kind > .skill-file-kind-line {
 	margin: -8px 0 6px 16px;
-	font-size: 13px;
+	font-size: var(--size-small);
 	text-wrap: pretty;
 }
 .skill-file-kind > .skill-file-kind-files {
@@ -359,7 +297,7 @@
 .skills-page .skill-doc {
 	min-width: 0;
 	color: var(--fg);
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.6;
 	overflow-wrap: break-word;
 }
@@ -368,25 +306,25 @@
 }
 .skills-page .skill-doc :is(h1, h2, h3, h4, h5, h6) {
 	font-family: inherit;
-	font-weight: 600;
+	font-weight: 500;
 	letter-spacing: 0;
 	line-height: 1.35;
 	text-transform: none;
 }
 .skills-page .skill-doc h1 {
-	font-size: 17px;
+	font-size: var(--size-window);
 	margin: 4px 0 8px;
 }
 .skills-page .skill-doc h2 {
-	font-size: 15px;
+	font-size: var(--size-body);
 	margin: 20px 0 6px;
 }
 .skills-page .skill-doc :is(h3, h4, h5, h6) {
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	margin: 16px 0 4px;
 }
 .skills-page .skill-doc :is(p, li, td, th) {
-	font-size: 13.5px;
+	font-size: var(--size-small);
 }
 .skills-page .skill-doc pre {
 	margin: 8px 0;
@@ -401,15 +339,14 @@
 }
 .skills-page .skill-doc .code-block > pre {
 	margin: 0;
-	border-top: none;
-	border-top-left-radius: 0;
-	border-top-right-radius: 0;
+	border: 0;
+	border-radius: 0 0 8px 8px;
 }
 .skills-page .skill-doc pre,
 .skills-page .skill-doc pre code {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .skills-page .skill-doc .code-block {
 	margin: 8px 0;
@@ -457,11 +394,11 @@
 }
 .skill-browse-loading {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .skill-browse-error {
 	color: var(--exx-danger, #e85858);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .skill-browse-retry {
 	display: grid;
@@ -470,7 +407,7 @@
 }
 .skill-browse-source-warn {
 	color: var(--exx-warning, #c47f00);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 
 /* --- Upload modal (MR-P2): reuses the app overlay/dialog language ---------- */
@@ -489,7 +426,7 @@
 .skill-upload-modal {
 	background: var(--panel);
 	border: 1px solid var(--exx-edge-dialog);
-	border-radius: 14px;
+	border-radius: 12px;
 	max-width: 460px;
 	width: 100%;
 	padding: 20px 22px 22px;
@@ -528,20 +465,16 @@
 	outline: none;
 }
 .skill-upload-drop-glyph {
-	font-size: 22px;
+	font-size: var(--size-title);
 	line-height: 1;
 	opacity: 0.7;
 }
 .skill-upload-drop-label {
-	font-size: 13.5px;
+	font-size: var(--size-small);
 }
 .skill-upload-reqs {
 	display: grid;
 	gap: 6px;
-}
-.skill-upload-reqs-title {
-	color: var(--muted);
-	font-size: 11px;
 }
 .skill-upload-reqs ul {
 	margin: 0;
@@ -549,7 +482,7 @@
 	display: grid;
 	gap: 4px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 .skill-upload-reqs code {
@@ -585,17 +518,13 @@
 	outline-offset: 2px;
 	border-color: var(--exx-focus);
 }
-.skill-import-loading {
-	color: var(--muted);
-	font-size: 13px;
-}
 .skill-import-found {
 	display: grid;
 	gap: 8px;
 }
 .skill-import-found-count {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .skill-import-option {
 	display: flex;
@@ -627,12 +556,8 @@
 }
 .skill-import-option-desc {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.5;
-}
-.skill-import-queue {
-	color: var(--muted);
-	font-size: 12px;
 }
 
 /* Phone: Featured and the import list stay one column the width of the
@@ -677,25 +602,8 @@
 	gap: 2px;
 	min-width: 0;
 }
-.room-skills-name-row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
 .room-skills-name {
-	font-weight: 600;
-}
-.room-skills-desc {
-	font-size: 12px;
-	opacity: 0.75;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.room-skills-warn {
-	font-size: 12px;
-	color: var(--exx-warning, #c47f00);
+	font-weight: 500;
 }
 .room-skills-row-actions {
 	display: flex;
@@ -709,7 +617,7 @@
 	flex: 1;
 }
 .room-connectors-section .connector-avatar {
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 
 /* Room settings, Skills: every library skill is a settings row with its
@@ -799,9 +707,9 @@
 	padding: 0 6px;
 	border: 1px solid var(--border);
 	border-radius: 999px;
-	font-size: 11px;
+	font-size: var(--size-meta);
 	font-weight: 400;
-	line-height: 18px;
+	line-height: 16px;
 	color: var(--muted);
 	white-space: nowrap;
 	vertical-align: 1px;
@@ -834,7 +742,7 @@ h2 > .skill-tag {
 .skill-table-problem {
 	grid-column: 1 / -1;
 	grid-row: 2;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	text-align: left;
 }
 /* A text action inside a sentence: normal ink, underlined. */
@@ -864,7 +772,7 @@ h2 > .skill-tag {
 	gap: 6px;
 	min-width: 0;
 	font-family: var(--exx-font-mono, monospace);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.6;
 	color: var(--muted);
 }
@@ -883,50 +791,10 @@ h2 > .skill-tag {
 .room-skills-empty {
 	color: var(--muted);
 }
-.room-skills-live {
-	font-size: 10px;
-	font-weight: 700;
-	color: var(--success);
-	flex-shrink: 0;
-}
-.room-skills-picker {
-	display: grid;
-	gap: 8px;
-	border: 1px solid var(--border-soft);
-	border-radius: var(--exx-radius-card, 10px);
-	padding: 10px;
-	background: var(--panel-2, var(--bg-2));
-}
-.room-skills-picker-head {
-	display: flex;
-	gap: 8px;
-	align-items: center;
-}
-.room-skills-picker-search {
-	flex: 1;
-	border: 1px solid var(--border-soft);
-	border-radius: var(--exx-radius-control, 8px);
-	background: var(--bg-2);
-	color: var(--fg);
-	padding: 8px 10px;
-	font: inherit;
-}
-.room-skills-picker-search:focus {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: 2px;
-	border-color: var(--exx-focus);
-}
-.room-skills-picker-list {
-	max-height: 320px;
-	overflow: auto;
-	display: grid;
-	gap: 6px;
-}
 
 /* Round 2: overflow + growth guards on the delegation surfaces. */
 .task-file-chip .task-file-name { overflow-wrap: anywhere; }
-.consult-q, .approval-title { overflow-wrap: anywhere; }
-.approval-message { overflow-wrap: anywhere; }
+.consult-q { overflow-wrap: anywhere; }
 .task-notes .task-summary { max-height: 300px; overflow: auto; }
 .consult-answer { max-height: 340px; overflow: auto; }
 
@@ -934,33 +802,6 @@ h2 > .skill-tag {
    on a line of their own under the connector's: indented to its name (the 28px icon and the row's gap), and to the row's right edge. */
 .room-connectors-section .room-skills-row {
 	flex-wrap: wrap;
-}
-.room-connector-allowed {
-	display: grid;
-	gap: 4px;
-	flex-basis: 100%;
-	padding: 0 0 6px 40px;
-	font-size: 13px;
-}
-.room-connector-allowed-label {
-	color: var(--muted);
-}
-.room-connector-allowed ul {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	display: grid;
-	gap: 4px;
-}
-.room-connector-allowed li {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	min-width: 0;
-}
-.room-connector-allowed li > span {
-	overflow-wrap: anywhere;
 }
 
 /* The "/" list in a room's message box (skill-pick-list.tsx), on the "@" list's frame (16-composer.css): one line a skill, the description cut where the row ends.
@@ -977,7 +818,7 @@ h2 > .skill-tag {
 	min-width: 0;
 	overflow-wrap: anywhere;
 	font-weight: 700;
-	font-size: 14px;
+	font-size: var(--size-body);
 	color: var(--exx-text);
 }
 .skill-pick-description {
@@ -986,7 +827,7 @@ h2 > .skill-tag {
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--exx-text-muted);
 }
 .skill-pick-row .skill-tag {

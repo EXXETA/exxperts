@@ -3,9 +3,9 @@ import path from "node:path";
 import { clearRememberWork } from "./remember-parts-cache.js";
 import { stopLearnsOfDeletedLocked } from "./memory-learn.js";
 import type { StoredEraseScope } from "./room-word-places.js";
+import { keepForgottenPastTheChat } from "./forgotten-past-its-ask.js";
 import { invalidateRoomCorpus } from "./memory-search-sources.js";
 import { writeCommitIntent, clearCommitIntent, readCommitIntent, registerCommitSettler } from "./memory-commit.js";
-import { abortConversationSpecialistTasks } from "./persistent-room-specialist-registry.js";
 import { fingerprintL1bSource, type PersistentAgentModelLock, type PersistentAgentThreadRecord } from "./persistent-agent-types.js";
 import type { MementoEventRecord, PersistentAgentMementoBoundaryResponse, PersistentAgentMementoRuntimeBoundary } from "./persistent-agent-memory-types.js";
 import { agentRootRelativePath, assertPersistentAgentThreadNotInFlight, assertPersistentRoomNotHeldByAnotherProcess, createPersistentAgentInstance, getPersistentAgentRuntimeState, mementoEventRecordPath, normalizeRuntimeModel, type PersistentAgentInstance, readJson, safeRuntimeThreadId, shortRandomId, slugTimestamp, writeFileAtomic, writeMementoEventRecord } from "./persistent-agent-store.js";
@@ -82,6 +82,14 @@ export function writePersistentAgentMementoBoundary(agentIdRaw: string, conversa
 		...(adopted.length ? { adopted } : {}),
 		...(owed.left ? { replaced: owed.left } : {}),
 	};
+
+	// The forgets asked for in the chat go with it, and the archived notes they kept out of the room's search stay. A record
+	// that can't be read never keeps the person from deleting their conversation.
+	try {
+		keepForgottenPastTheChat(instance.agentId);
+	} catch (error) {
+		console.warn("[memory] what was forgotten in the deleted chat couldn't be kept", (error as NodeJS.ErrnoException).code ?? "");
+	}
 
 	// Forget is one step (memory-commit.ts): the intent, then the conversation
 	// closed as forgotten, which is the commit point. A crash before it leaves
@@ -366,8 +374,6 @@ function finishForgetCommit(instance: PersistentAgentInstance, intent: ForgetCom
 		newThreadId: freshThread.threadId,
 		newRuntime: freshThread.runtime,
 	};
-	// Forget is the trash icon: a task still running from the conversation stops, and its result goes.
-	abortConversationSpecialistTasks(agentId, closedThread.threadId);
 	const eventRecordPath = mementoEventRecordPath(instance, intent.mementoId);
 	const eventRelPath = agentRootRelativePath(instance, eventRecordPath);
 	// A record a kill cut short before this write was atomic reads as none, and is written whole.

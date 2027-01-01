@@ -32,13 +32,13 @@ const expiredSignIn = (home: string) => fs.writeFileSync(path.join(agentDirOf(ho
 const refreshesBegun = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf-8").trim().split("\n").length : 0);
 const lockOwner = (home: string) => {
 	try {
-		return JSON.parse(fs.readFileSync(path.join(agentDirOf(home), "auth.json.lock"), "utf-8")).pid as number;
+		return JSON.parse(fs.readFileSync(path.join(agentDirOf(home), "auth.json.renewal.lock"), "utf-8")).pid as number;
 	} catch {
 		return undefined;
 	}
 };
 
-/** A sign-in's refresh holds the lock across its slow call, a kill lands there, and the first turn refreshes at once. A shared server serves no sign-in, so this path is the desktop's. */
+/** A sign-in's refresh holds the renewal lock across its slow call, a kill lands there, and the first turn refreshes at once. A shared server serves no sign-in, so this path is the desktop's. */
 async function asyncLockRow(): Promise<string[]> {
 	const folder = templateCopy("async-lock");
 	const home = path.join(folder, "home");
@@ -70,9 +70,7 @@ async function asyncLockRow(): Promise<string[]> {
 
 /**
  * A process that read the sign-in before the lock was taken, as a running server
- * has, and asks for its key once `ask` exists; it prints the key it got. Its storage
- * must be open first: a process that starts under a live lock has its sync read
- * refused, and refusing is right.
+ * has, and asks for its key once `ask` exists; it prints the key it got.
  */
 function signInUser(home: string, seen: string, open: string, ask: string, work = `console.log(await auth.getApiKey("fake-gpt"));`) {
 	const code = `const fs = await import("node:fs");
@@ -88,12 +86,12 @@ function signInUser(home: string, seen: string, open: string, ask: string, work 
 }
 
 /**
- * A live server holds the lock across its refresh. A second server on the same
+ * A live server holds the renewal lock across its refresh. A second server on the same
  * data folder starts, a third process needs the same refresh, and a read comes
  * once the refresh has run past the sync path's stale time: none takes the lock,
- * the refresh runs once, and the waiting process gets its result.
+ * the read gets its keys, the refresh runs once, and the waiting process gets its result.
  */
-async function liveLockRow(): Promise<string[]> {
+async function liveLockRow(again = false): Promise<string[]> {
 	const folder = templateCopy("live-lock");
 	const home = path.join(folder, "home");
 	expiredSignIn(home);
@@ -111,7 +109,7 @@ async function liveLockRow(): Promise<string[]> {
 	const readerAsk = path.join(folder, "reader-ask");
 	try {
 		const waiting = signInUser(home, seen, userOpen, userAsk);
-		const reader = signInUser(home, seen, readerOpen, readerAsk, "auth.reload();");
+		const reader = signInUser(home, seen, readerOpen, readerAsk, "auth.reload(); console.log(auth.drainErrors().length);");
 		await waitUntil(() => fs.existsSync(userOpen) && fs.existsSync(readerOpen), "the other processes read the sign-in");
 		await waitReady(holder, run);
 		const turn = sendTurn(run, "This turn holds the lock.");
@@ -131,8 +129,11 @@ async function liveLockRow(): Promise<string[]> {
 		stillHeld("while a third process wanted the refresh");
 		await new Promise((resolve) => setTimeout(resolve, Math.max(0, PAST_SYNC_STALE_MS - (Date.now() - refreshBegan))));
 		fs.writeFileSync(readerAsk, "");
-		await reader;
+		const refused = await reader;
+		if (refused !== "0") problems.push(`a read of the keys beside the slow refresh was refused: ${refused || "no answer"}`);
 		const readBy = Date.now() - refreshBegan;
+		// On a busy machine the read can come too late: the row starts over, once.
+		if (readBy > READ_PROVES_UNTIL_MS && !again) return await liveLockRow(true);
 		if (readBy > READ_PROVES_UNTIL_MS) problems.push(`the read past the sync path's stale time ended ${readBy} ms after the refresh began, too late to prove anything`);
 		stillHeld("after a read with the refresh past the sync path's stale time");
 		if (refreshesBegun(seen) !== 1) problems.push(`${refreshesBegun(seen)} refreshes began while the lock was held`);
@@ -151,6 +152,6 @@ async function liveLockRow(): Promise<string[]> {
 
 await runRestartParts("restart lock rows", async (part, all) => {
 	// The live holder's row mostly waits out the sync path's stale time, so it runs beside the kills.
-	await Promise.all([lockParts(part, all, EDITIONS.find((edition) => !edition.sharedServer)!), part("lock live holder", liveLockRow)]);
+	await Promise.all([lockParts(part, all, EDITIONS.find((edition) => !edition.sharedServer)!), part("lock live holder", () => liveLockRow())]);
 	await part("lock async path", asyncLockRow);
 });

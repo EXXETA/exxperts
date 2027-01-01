@@ -20,6 +20,8 @@ import {
 	reviewTargetTokens,
 	type MemoryDocument,
 } from "./memory-entries.js";
+import type { CallUsage } from "./call-usage.js";
+import { withTidyRule } from "./memory-brought.js";
 import { loadMemoryDocument, memoryRoomBusy, readArchive } from "./memory-entries-store.js";
 import { askerLeftSignal, cancelFirstRead, clearKeptDiscussion, firstReadAsk, firstReadOnce, keepDiscussionTurns } from "./memorize-discussion-keep.js";
 import { createPersistentAgentInstance, fingerprintL1bSource, refuseOversizedMaintenancePrompt } from "./persistent-agents.js";
@@ -44,7 +46,7 @@ import {
 
 /** The one sentence a room hears when its notes are too large for the model reading them. */
 const REVIEW_OVERFLOW_GUIDANCE =
-	"This room's notes are the material being read and cannot be shortened behind the person's back: choose a Memory model that can read more at once in Room settings, Model, then read the notes again.";
+	"This room's notes are the material being read and cannot be shortened behind the person's back: choose a Memory model that can read more at once in Room settings, General, then read the notes again.";
 
 const NOTHING_WAS_WRITTEN = "no memory has been written";
 const ASSESSMENT_MAX_CHARS = 20_000;
@@ -61,7 +63,7 @@ export interface ReviewWorkerOptions {
 
 export interface ReviewGenerateResult {
 	text: string;
-	usage?: Record<string, number | undefined>;
+	usage?: CallUsage;
 }
 
 export interface ReviewAssessRouteDeps {
@@ -112,7 +114,7 @@ function readNotes(agentId: string, model: ReviewModelLock, deps: ReviewAssessRo
 		reviewTargetTokens: reviewTargetTokens(doc),
 	});
 	const index = archiveIndex(readArchive(agentId));
-	const contextRender = renderMemoryDocument(doc, "context", { entryIds: true, sections: MEMORY_SECTIONS, archiveIndex: index }).trim();
+	const contextRender = withTidyRule(renderMemoryDocument(doc, "context", { entryIds: true, sections: MEMORY_SECTIONS, archiveIndex: index }).trim(), doc.topics.flatMap((topic) => topic.entries));
 	// What the machine finds on its own, from the memory as loaded: the notes
 	// that say one thing and the topics that name one subject. Computed on every
 	// read, so a "Read again" and every discussion turn see the memory as it is.

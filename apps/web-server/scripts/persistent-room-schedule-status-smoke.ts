@@ -107,7 +107,7 @@ try {
 	assert(schedules.body?.summary?.nextRunAt === null, "empty summary nextRunAt should be null");
 	assert(!fs.existsSync(scheduleStorePath), "empty schedule read should not create schedule store file");
 
-	const now = new Date("2026-01-01T00:00:00.000Z");
+	const now = new Date("2099-01-01T00:00:00.000Z");
 	const lateEnabled = addPersistentRoomScheduleJob(agentId, {
 		name: "late enabled",
 		schedule: "every hour",
@@ -133,8 +133,8 @@ try {
 	writePersistentRoomScheduleStore({
 		...store,
 		jobs: store.jobs.map((job: any) => {
-			if (job.id === lateEnabled.id) return { ...job, lastRunAt: "2026-01-01T00:10:00.000Z", lastStatus: "success" };
-			if (job.id === earlyDisabled.id) return { ...job, lastRunAt: "2026-01-01T00:20:00.000Z", lastStatus: "error", lastError: "synthetic stored error" };
+			if (job.id === lateEnabled.id) return { ...job, lastRunAt: "2099-01-01T00:10:00.000Z", lastStatus: "success" };
+			if (job.id === earlyDisabled.id) return { ...job, lastRunAt: "2099-01-01T00:20:00.000Z", lastStatus: "error", lastError: "synthetic stored error" };
 			return job;
 		}),
 	});
@@ -145,8 +145,8 @@ try {
 	assert(schedules.body?.summary?.totalCount === 3, "summary should count all jobs");
 	assert(schedules.body?.summary?.enabledCount === 2, "summary should count only enabled jobs as enabled");
 	assert(schedules.body?.summary?.nextRunAt === earlyEnabled.nextRunAt, "summary should choose earliest enabled nextRunAt");
-	assert(schedules.body?.summary?.nextRunAt === "2026-01-01T00:30:00.000Z", "disabled earlier nextRunAt must not be selected");
-	assert(schedules.body?.summary?.lastRunAt === "2026-01-01T00:20:00.000Z", "summary should choose most recent stored lastRunAt");
+	assert(schedules.body?.summary?.nextRunAt === "2099-01-01T00:30:00.000Z", "disabled earlier nextRunAt must not be selected");
+	assert(schedules.body?.summary?.lastRunAt === "2099-01-01T00:20:00.000Z", "summary should choose most recent stored lastRunAt");
 	assert(schedules.body?.summary?.lastStatus === "error", "summary should pair lastStatus with most recent stored lastRunAt job");
 	assert(schedules.body?.summary?.lastError === "synthetic stored error", "summary should pair lastError with selected lastStatus job");
 

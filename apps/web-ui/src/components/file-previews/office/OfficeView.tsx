@@ -1,7 +1,8 @@
 // Adapted from T3 Code's OpenXmlOfficeViewer (MIT). See LICENSE.t3code.
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { whenLate } from "../../../seen-time";
 import { type FileHeaders, FileViewLine, useShownFile } from "../file-view";
-import { CANT_SHOW, ONLY_PART, TOO_BIG } from "../file-view-words";
+import { CANT_SHOW, NO_SLIDES, ONLY_PART, TOO_BIG, TOOK_TOO_LONG } from "../file-view-words";
 import { OFFICE_PREVIEW_MAX_BYTES, type OfficeKind, type OfficeWorkerResult } from "./officePreviewProtocol";
 import { FileSurfaceLoading, FileSurfaceNotice } from "./t3-shims";
 import "./office.css";
@@ -33,7 +34,7 @@ export default function OfficeView({ url, fileKey, kind, onLink, headers }: { ur
 	const onError = useCallback((cause: unknown) => {
 		// Only our own code: an engine's error can repeat the file's words.
 		console.warn("office preview failed", isPreviewError(cause) ? cause.code : "engine-failed");
-		setFailed(isTooBig(cause) ? TOO_BIG : CANT_SHOW);
+		setFailed(isTooBig(cause) ? TOO_BIG : isPreviewError(cause) && cause.code === "office-timeout" ? TOOK_TOO_LONG : isPreviewError(cause) && cause.code === "presentation-no-slides" ? NO_SLIDES : CANT_SHOW);
 	}, []);
 
 	useEffect(() => {
@@ -45,14 +46,14 @@ export default function OfficeView({ url, fileKey, kind, onLink, headers }: { ur
 		performance.mark(`office-bytes:${fileKey}`);
 		const worker = new EngineFrame("prepare");
 		let done = false;
-		const timer = setTimeout(() => {
+		const answered = whenLate(30_000, () => {
 			done = true;
 			worker.terminate();
-			setFailed(CANT_SHOW);
-		}, 30_000);
+			setFailed(TOOK_TOO_LONG);
+		});
 		worker.addEventListener("error", () => {
 			done = true;
-			clearTimeout(timer);
+			answered();
 			setFailed(CANT_SHOW);
 		});
 		worker.addEventListener("message", (message) => {
@@ -60,7 +61,7 @@ export default function OfficeView({ url, fileKey, kind, onLink, headers }: { ur
 			const event = message as MessageEvent<OfficeWorkerResult>;
 			if (done) return;
 			done = true;
-			clearTimeout(timer);
+			answered();
 			worker.terminate();
 			if (event.data.type === "error") {
 				console.warn("office preview refused", event.data.code);
@@ -76,7 +77,7 @@ export default function OfficeView({ url, fileKey, kind, onLink, headers }: { ur
 		worker.postMessage({ kind, bytes }, [bytes]);
 		return () => {
 			done = true;
-			clearTimeout(timer);
+			answered();
 			worker.terminate();
 		};
 	}, [shown, kind, fileKey]);

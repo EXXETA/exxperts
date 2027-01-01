@@ -1,7 +1,7 @@
 // The line under an answer that took notes out of memory at the person's ask (persistent-room-forget-tool.ts on the
-// server), one quiet line as every memory action is (memory-line.tsx): the action and the note's words, or how many.
-// Opened, it shows each note's full words and Undo.
-// On the desktop the step deleted them: the line shows what its result holds, with Undo, which puts them back as they
+// server), one quiet line as every memory action is (memory-line.tsx): what was done.
+// Opened, it shows each note's words, which Memory holds no more.
+// On the desktop the step deleted them: the line shows what its result holds, with Undo at its end, which puts them back as they
 // were (DeletedNotesRow). A step that moved them to the archive (a shared server, and older answers on the desktop)
 // shows them with Undo and Delete (ArchivedNotesRow); on a shared server as the row was before that line: the notes'
 // words, up to three and then "and N more", which opens the Memory tab's Changes at that save, with Undo and Delete shown.
@@ -15,9 +15,9 @@ import { forgottenRowKey, forgottenRowKeyOfSave } from "../../../web-server/src/
 import { apiErrorCode } from "../api";
 import { deleteArchivedMemoryEntry, fetchMemoryArchive, onMemoryChanged, restoreDeletedNotes, restoreMemoryEntry, type DeletedNote } from "../memory-entries-api";
 import { useRemoteClientContext } from "../remote-client-context";
-import { archivedDeleteBody, deleteKeepsEarlierVersions, FORGOTTEN_BACK_LINE, FORGOTTEN_DELETE_LABEL, FORGOTTEN_DELETED_LINE, FORGOTTEN_KEEP_LABEL, FORGOTTEN_ROW_LEAD, FORGOTTEN_ROW_SHOWN, forgetLineWords, forgottenDeletedSome, forgottenDeleteQuestion, forgottenRowMore, HISTORY_UNDO_LABEL, shortenedNowWords } from "../memory-surface-copy";
+import { archivedDeleteBody, DELETED_ROW_CHAT_STAYS, deleteKeepsEarlierVersions, FORGOTTEN_BACK_LINE, FORGOTTEN_DELETE_LABEL, FORGOTTEN_DELETED_LINE, FORGOTTEN_KEEP_LABEL, FORGOTTEN_ROW_LEAD, FORGOTTEN_ROW_SHOWN, FORGET_LINE, forgottenDeletedSome, forgottenDeleteQuestion, forgottenRowMore, HISTORY_UNDO_LABEL, shortenedNowWords } from "../memory-surface-copy";
 import { entryFirstLine } from "../memory-v2-copy";
-import { MemoryLine } from "./memory-line";
+import { LineUndo, MemoryLine } from "./memory-line";
 import { showMemoryLine } from "../memory-line-links";
 import { chatDeleteUndone, onRoomNotes, readRoomNotes } from "../room-notes-now";
 
@@ -52,16 +52,19 @@ export function ForgottenNotesRow({ callId, details, rows }: { callId: string; d
 }
 
 /** Names the line for History's row while it shows (memory-line-links.ts): a press there brings it into view, opened. */
-function useShownLine(key: string, showing: boolean, open: () => void) {
+function useShownLine(key: string, showing: boolean, open: () => void, undo?: () => Promise<void>) {
 	const at = useRef<HTMLDivElement>(null);
+	const undoNow = useRef(undo);
+	undoNow.current = undo;
+	const canUndo = undo !== undefined;
 	useEffect(() => {
 		if (!showing) return;
 		return showMemoryLine(key, () => {
 			open();
 			at.current?.scrollIntoView({ block: "center" });
-			at.current?.querySelector<HTMLButtonElement>("button.learned-line-head")?.focus();
-		});
-	}, [key, showing]);
+			(at.current?.querySelector<HTMLButtonElement>("button.learned-line-head") ?? at.current?.querySelector("button"))?.focus();
+		}, canUndo ? () => undoNow.current?.() ?? Promise.resolve() : undefined);
+	}, [key, showing, canUndo]);
 	return at;
 }
 
@@ -96,7 +99,6 @@ function DeletedNotesRow({ callId, notes, rows }: { callId: string; notes: reado
 		});
 	}, [rows.roomId, key]);
 	const back = pressedBack || chatDeleteUndone(rows.roomId, key) === true;
-	const at = useShownLine(key, true, () => setOpen(true));
 	async function undo(): Promise<void> {
 		setWorking(true);
 		setProblem(null);
@@ -109,15 +111,15 @@ function DeletedNotesRow({ callId, notes, rows }: { callId: string; notes: reado
 			setWorking(false);
 		}
 	}
+	const offersUndo = !back && rows.canChange;
+	const at = useShownLine(key, true, () => setOpen(true), offersUndo ? undo : undefined);
 	return (
-		<MemoryLine at={at} words={forgetLineWords(back ? "back" : "deleted", notes)} open={open} onToggle={() => setOpen(!open)} status after={problem && <p className="learned-line-problem" role="alert">{problem}</p>}
-			notes={<NotesList notes={back ? notes.map(({ text }) => ({ text })) : notes} />} wholeInHead={notes.length === 1 && notes[0]!.removed === undefined}>
-			{!back && rows.canChange && (
-				<div className="learned-notes-foot">
-					<button type="button" disabled={working} onClick={() => void undo()}>{HISTORY_UNDO_LABEL}</button>
-				</div>
-			)}
-		</MemoryLine>
+		<div className="learned-lines"><MemoryLine at={at} words={FORGET_LINE[back ? "back" : "deleted"]} open={open} onToggle={() => setOpen(!open)} status
+			after={problem && <p className="learned-line-problem" role="alert">{problem}</p>}
+			notes={<NotesList notes={back ? notes.map(({ text }) => ({ text })) : notes} />}
+			beside={offersUndo ? <LineUndo about={FORGET_LINE.deleted} busy={working} onUndo={() => void undo()} /> : null}>
+			{offersUndo && <p>{DELETED_ROW_CHAT_STAYS}</p>}
+		</MemoryLine></div>
 	);
 }
 
@@ -211,7 +213,7 @@ function ArchivedNotesRow({ callId, saveId, rows }: { callId: string; saveId: st
 
 	const waiting = still?.get(key) ?? [];
 	const at = useShownLine(key, waiting.length > 0, () => setOpen(true));
-	if (waiting.length === 0) return done ? (sharedServer ? <div className="system-line forgotten-row" role="status"><span className="system-line-text">{done}</span></div> : <MemoryLine words={done} status />) : null;
+	if (waiting.length === 0) return done ? (sharedServer ? <div className="system-line forgotten-row" role="status"><span className="system-line-text">{done}</span></div> : <div className="learned-lines"><MemoryLine words={done} status /></div>) : null;
 
 	// One request per note, in order, each naming this row's step; a note gone since is skipped by the server's own
 	// answer, and the row reads the archive again. A note refused as changed since the question says nothing was
@@ -275,15 +277,15 @@ function ArchivedNotesRow({ callId, saveId, rows }: { callId: string; saveId: st
 	}
 
 	return (
-		<MemoryLine at={at} words={forgetLineWords("taken-out", waiting)} open={open} onToggle={() => setOpen(!open)} status after={problem && <p className="learned-line-problem" role="alert">{problem}</p>}
-			notes={<NotesList notes={waiting} />} wholeInHead={waiting.length === 1}>
+		<div className="learned-lines"><MemoryLine at={at} words={FORGET_LINE["taken-out"]} open={open} onToggle={() => setOpen(!open)} status after={problem && <p className="learned-line-problem" role="alert">{problem}</p>}
+			notes={<NotesList notes={waiting} />}>
 			{rows.canChange && !asking && (
 				<div className="learned-notes-foot">
-					<button type="button" disabled={working} onClick={() => undo(forgetLineWords("back", waiting))}>{HISTORY_UNDO_LABEL}</button>
+					<button type="button" disabled={working} onClick={() => undo(FORGET_LINE.back)}>{HISTORY_UNDO_LABEL}</button>
 					<button type="button" disabled={working} onClick={ask}>{FORGOTTEN_DELETE_LABEL}</button>
 				</div>
 			)}
 			{deleteQuestion}
-		</MemoryLine>
+		</MemoryLine></div>
 	);
 }

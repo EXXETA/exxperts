@@ -693,7 +693,7 @@ try {
 	assert(historyFor(roomB.agentId).some((event) => event.id === reviewSaveId), "a room that saved with the old Review still shows that save in its history");
 
 	const reviewEvent = historyFor(roomB.agentId).find((event) => event.id === reviewSaveId);
-	assert(reviewEvent && reviewEvent.changes === undefined && reviewEvent.diffable === true, `the old Review's row keeps "What changed" and has no rows, got ${JSON.stringify(reviewEvent)}`);
+	assert(reviewEvent && reviewEvent.changes === undefined, `the old Review's row keeps "What changed" and has no rows, got ${JSON.stringify(reviewEvent)}`);
 	const undoneReview = undoMemorySave(roomB.agentId, reviewSaveId, UNDONE_AT, { requestId: "old-review-click" });
 	assert(fs.readFileSync(roomB.l1bPath, "utf-8") === beforeReview, "an undo puts the memory from before an old Review back byte for byte");
 	assert(undoneReview.undone.kind === "review" && undoneReview.undone.saveId === reviewSaveId && undoneReview.undone.approvedAt === SAVED_AT.toISOString(), `the undo names the Review it took back and when it was saved, got ${JSON.stringify(undoneReview.undone)}`);

@@ -1,0 +1,133 @@
+/* THE SETTINGS WINDOWS' MARKS: every thing in a list has a mark before its name, and a room is its door (room-door.tsx).
+   Also the pages the marks came with: a room's memory at a glance, lines to start from, the data folder's card, and the
+   page's name at the size every page has. Each rule starts with the window's class, as in 44-settings-look.css. */
+:root:root:root .settings-dialog.settings-look-next {
+	/* A name's square. It stands on both of a row's lines. */
+	& .name-tile {
+		display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 8px;
+		background: var(--room-wash); color: var(--room-ink); font: 700 var(--size-small)/1 var(--exx-font-sans); letter-spacing: .01em;
+		&.is-plain { background: color-mix(in srgb, var(--exx-text) 7%, transparent); color: var(--exx-text); }
+	}
+	& .skill-table .skill-row { grid-template-columns: 28px minmax(0, 1fr) auto 16px; column-gap: 12px; }
+	& .skill-table .skill-row > .name-tile { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
+	& .skill-table .skill-row > :is(.skill-table-name, .skill-table-facts) { grid-column: 2; }
+	& .skill-table .skill-row > .skill-table-problem { grid-column: 2; }
+	& .skill-table .skill-row > .room-doors { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
+	& .skill-table .skill-row > .skill-table-chevron { grid-column: 4; }
+	& .skill-table .skill-row > .skill-table-update-slot.has-update { grid-column: 3 / -1; }
+	& .room-skill, & .room-name-row { gap: 12px; }
+	/* Beside words of three lines and more it stands at their top. */
+	& .settings-row[data-tall] > :is(.name-tile, .profile-folder-mark) { align-self: flex-start; margin-top: 2px; }
+	& .settings-row[data-tall]:has(> .name-tile) { align-items: flex-start; }
+
+	/* A provider's logo stands before its name and its line. */
+	& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) { grid-template-columns: 28px minmax(0, 1fr) auto minmax(var(--look-ai-control), auto); column-gap: 12px; }
+	& .ai-profile-switcher-section .ai-profile-row > .name-tile { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
+	& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) :is(.ai-profile-name, .ai-profile-line) { grid-column: 2; }
+	& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) .ai-profile-side > :is(.rs-btn, .ai-profile-ways) { grid-column: 3; }
+	& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) .ai-profile-side > .ai-profile-menu-anchor { grid-column: 4; }
+	/* A saved key that can't be opened takes a whole line to say, and has two ways on: they stand under it. */
+	& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile):has([data-status$="-closed"]) {
+		grid-template-columns: 28px minmax(0, 1fr) 0 minmax(var(--look-ai-control), auto);
+		height: auto;
+		padding-block: 4px 12px;
+		& .ai-profile-side > .ai-profile-ways { grid-area: 3 / 2 / auto / -1; justify-self: start; margin-block: 8px 0; }
+	}
+
+	& .name-tile[data-letters]::before { content: attr(data-letters); }
+	& .ai-profile-switcher-section .add-provider-block .settings-row:has(> .name-tile) { gap: 14px; }
+	& .ai-profile-switcher-section .add-provider-block > .settings-rows + .settings-help { margin-top: 12px; }
+	/* Its models, opened, stand under its name. */
+	& .ai-profile-switcher-section .ai-profile-row-group:has(> .ai-profile-row > .name-tile) > .ai-profile-models { padding-inline-start: 40px; }
+
+	/* A room's scheduled task. */
+	& .room-task { gap: 12px; }
+	& .room-task-next { display: inline-block; }
+	& .room-task .is-problem { color: var(--exx-danger); }
+
+	/* A list to choose from has the app's own thin arrow, not the browser's. */
+	& .settings-dialog-pane select:not([multiple]) {
+		appearance: none; padding-inline-end: 34px; background-repeat: no-repeat; background-position: right 12px center; background-size: 10px 6px;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+	}
+
+	/* The rooms a skill is used in. */
+	& .room-doors { display: inline-flex; align-items: center; gap: 4px; }
+	& .room-doors-more { margin-inline-start: 2px; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+	/* A fact that names rooms: its label stands on the line of the first door. */
+	& .skill-detail .settings-row:has(> .skill-fact-value > .room-names) { padding-block: 11px; & > .settings-row-label { line-height: 22px; } }
+	/* Choose rooms stands at the row's end, as a row's other buttons do. */
+	& .skill-fact-value:has(> .choose-rooms) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; & > :is(span, div, p):first-child { flex: 1 1 200px; min-width: 0; } }
+	& .settings-row:has(> .skill-fact-value > .choose-rooms) { align-items: center; }
+	& .room-names { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+	& .room-names-one { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+
+	/* The room this window is about: its door over its pages, and its name with its door at the top of General. */
+	& .settings-dialog-title-row:has(> .room-mark) { align-items: center; gap: 10px; }
+	& .room-name-row { flex-wrap: nowrap; min-height: 48px; }
+	& .room-name-row:has(.room-settings-rename-form) { flex-wrap: wrap; }
+	& .room-name-row > .settings-row-main { flex: 1 1 0; min-width: 0; }
+	& .room-name-row .room-name { display: block; overflow: hidden; color: var(--exx-text); font-size: var(--size-body); font-weight: 700; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+
+	& .memory-glance-size { flex: none; color: var(--exx-text-muted); font: var(--type-small); }
+
+	/* The data folder, a row like the profiles over it. */
+	& .profile-folder.settings-rows { display: block; min-height: 0; margin: 0; padding: 0; }
+	& .profile-folder.settings-rows .settings-row { gap: 14px; }
+	& .profile-folder.settings-rows .settings-row-label { color: var(--exx-text); }
+	& .profile-folder-mark { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--exx-text) 7%, transparent); color: var(--exx-text-muted); }
+	& .profile-folder.settings-rows .profile-folder-name { display: block; flex: none; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+	& .profile-folder.settings-rows .profile-folder-reason { padding: 0; white-space: normal; }
+
+	& .icon-up { display: inline-flex; transform: scaleY(-1); }
+}
+@media (min-width: 761px) {
+	:root:root:root .settings-dialog.settings-look-next {
+		/* A page's name stands out from its sections'. */
+		& .pane-head h2 { font-size: var(--size-title); font-weight: 700; line-height: 28px; letter-spacing: -.012em; }
+		/* A page inside a page: its arrow, its mark and its name on one line, centred. */
+		& .pane-head:has(> .pane-head-back) { align-items: center; }
+		& .pane-head-back ~ .pane-head-text { margin-top: 0; }
+		& .skill-detail > .pane-top + *, & .skill-detail > .settings-group:not(.settings-group ~ .settings-group) { margin-top: 20px; }
+	}
+}
+@media (max-width: 760px) {
+	:root:root:root .settings-dialog.settings-look-next {
+		& .settings-dialog-title-row > .room-mark { --room-mark: 32px !important; }
+		& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) { grid-template-columns: 28px minmax(0, 1fr) auto var(--exx-btn-h); grid-template-rows: minmax(20px, auto) minmax(18px, auto); column-gap: 12px; }
+		& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) :is(.ai-profile-name, .ai-profile-name-text) { min-width: 0; overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+		/* What is wrong with a provider takes a few words: its button then stands under them, not beside. */
+		& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile):has([data-status="refused"], [data-status="refused-no-workspace"], [data-status^="no-answer"], [data-status="setup-needed"], [data-status="signing-in"], [data-status$="-closed"]) {
+			grid-template-columns: 28px minmax(0, 1fr) 0 var(--exx-btn-h);
+			& .ai-profile-side > :is(.rs-btn, .ai-profile-ways) { grid-area: 3 / 2 / auto / -1; justify-self: start; margin-block: 8px 0; }
+			& .ai-profile-side > .ai-profile-menu-anchor { grid-row: 1 / span 3; }
+		}
+		& .ai-profile-switcher-section .ai-profile-row-group:has(> .ai-profile-row > .name-tile) > .ai-profile-models { padding-inline-start: 40px; }
+		/* Beside its mark a row is too narrow for its state and its count on one line: each has its own, with no dot between. */
+		& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) .ai-profile-sub { flex: 1 0 100%; }
+		& .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) .ai-profile-sub::after { content: none !important; }
+		& .pane-head > .name-tile { align-self: center; margin-inline-end: 12px; }
+	}
+}
+/* A page longer than the window fades out at its foot instead of being cut through its words; its last line stands clear of the fade.
+   A page with buttons pinned to its foot has them there, and a window or a menu opened from a page reaches past the page,
+   where a mask would hide it. */
+:root:root:root .settings-dialog.settings-look-next .settings-dialog-pane:not(:has(.skill-review-actions, .connector-tools-foot, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])) {
+	-webkit-mask-image: linear-gradient(to top, transparent, #000 32px); mask-image: linear-gradient(to top, transparent, #000 32px);
+}
+/* A question about a room starts with its door. */
+.confirm-dialog-backdrop.settings-look-next .confirm-mark { display: block; margin-bottom: 14px; line-height: 0; }
+
+/* With nothing to say under the web search rows, the empty group would still take a gap of its own. */
+.settings-dialog.settings-look-next .settings-web-search .settings-group:empty { display: none; }
+
+/* The person's own name, and its field. */
+.settings-dialog.settings-look-next .your-name-form {
+	flex-flow: row wrap; justify-content: flex-start; gap: 8px;
+	& > input { flex: 1 1 220px; min-width: 0; height: 36px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: var(--size-body); }
+	& > .your-name-error { flex: 1 0 100%; margin: 0; color: var(--exx-danger); font-size: var(--size-small); line-height: 18px; }
+}
+@media (max-width: 760px) {
+	/* 16px: at less, a phone zooms into the field. */
+	.settings-dialog.settings-look-next .your-name-form > input { flex-basis: 100%; height: 44px; font-size: 16px; }
+}

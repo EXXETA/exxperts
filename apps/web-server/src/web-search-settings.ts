@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { resolveWebSearchSettings, type WebSearchSettings } from "../../../pi-package/extensions/web-search/index.js";
 import { serverHooks } from "./server-hooks.js";
@@ -124,15 +125,13 @@ export function writeWebSearchSettings(patch: { provider?: unknown; baseUrl?: un
 
 	const filePath = productAppStatePath(FILE_NAME);
 	fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-	const tmpPath = `${filePath}.${process.pid}.tmp`;
 	const document = {
 		...(chosen ? { provider: chosen } : {}),
 		...(nextBaseUrl ? { baseUrl: nextBaseUrl } : {}),
 		...(nextProviderSearch !== undefined ? { providerSearch: nextProviderSearch } : {}),
 		...(nextWebPages !== undefined ? { webPages: nextWebPages } : {}),
 	};
-	fs.writeFileSync(tmpPath, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmpPath, filePath);
+	writeFileAtomic(filePath, `${JSON.stringify(document, null, 2)}\n`);
 
 	// No cache to clear: the tool reads this file on every search, and rooms
 	// re-read it per turn, so the next one already obeys the new answer.

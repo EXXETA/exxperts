@@ -76,7 +76,6 @@ const { appendArchive, loadMemoryDocument, readArchive, writeMemoryDocument } = 
 const { applyUserEdit } = await import("../src/memory-entries.js");
 const { addMemoryEntry } = await import("../src/memory-entries-api.js");
 const { registerServerHooks } = await import("../src/server-hooks.js");
-const { readMemoryEventDiff } = await import("../src/memory-api.js");
 const { undoMemorySave } = await import("../src/memory-undo.js");
 const { extractRecentContextForAbsorb, recentContextSessions } = await import("../src/absorb-consolidation.js");
 const { readPersistentRoomMaintenanceSettings, writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
@@ -1498,13 +1497,6 @@ try {
 	const rewordedRow = archivedM.find((row) => row.id === `${entryId(101)}-v1`);
 	assert(windowRow?.why === "superseded" && windowRow.reason === WINDOW_REASON, `the record's version row carries the same reason, word for word, got ${JSON.stringify(windowRow)}`);
 	assert(rewordedRow?.why === "superseded" && !("reason" in rewordedRow), `the reworded text's version row carries none, got ${JSON.stringify(rewordedRow)}`);
-	const diffM = readMemoryEventDiff(roomM.agentId, "learn", approvalM.absorbId);
-	assert(diffM?.notes === true, `History reads the save note by note, got ${JSON.stringify(diffM && { notes: diffM.notes })}`);
-	const rowsM = diffM.topics.flatMap((topic) => topic.changes);
-	const windowHistory = rowsM.find((row) => row.id === entryId(102));
-	const rewordedHistory = rowsM.find((row) => row.id === entryId(101));
-	assert(windowHistory?.change === "updated" && windowHistory.after === WINDOW_8 && windowHistory.reason === WINDOW_REASON, `History's updated row carries the reason from the version row this save archived, got ${JSON.stringify(windowHistory)}`);
-	assert(rewordedHistory?.change === "updated" && !("reason" in rewordedHistory), `History's reworded row carries none, got ${JSON.stringify(rewordedHistory)}`);
 	resetAbsorbRunsForTests();
 
 	// --- 36. The propose body's limitRaisedFrom: a whole number a room may hold, or nothing ---

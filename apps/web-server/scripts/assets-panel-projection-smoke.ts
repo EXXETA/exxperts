@@ -1,5 +1,8 @@
 import { assetDisplayTitle, assetTemplateShortName, projectAssetRows, rowShelfFileName, type AssetLedgerRowInput } from "../../web-ui/src/assets-panel.js";
-import { resolveIterateSourceFromLedger, type TaskLedgerRecord } from "../src/persistent-room-task-ledger.js";
+import { setComputerClock } from "../../web-ui/src/clock.js";
+
+// Times are read on 24 hours here, whatever language this computer speaks.
+setComputerClock("24");
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -43,7 +46,7 @@ try {
 			row({ taskId: "tsk-plain", outcome: "ok", ...base, viewedAt: "2026-07-18T14:00:00.000Z" }),
 			row({ taskId: "tsk-old", outcome: "ok", startedAt: "2026-07-15T10:00:00.000Z", endedAt: "2026-07-15T10:00:00.000Z", artifacts: [artifact("tasks/t/z.html")], viewedAt: "2026-07-15T11:00:00.000Z" }),
 		],
-		{ liveTask: null, threadTaskIds: new Set(["tsk-conv"]), now: NOW },
+		{ threadTaskIds: new Set(["tsk-conv"]), now: NOW },
 	);
 	const byId = new Map(projected.map((r) => [r.taskId, r]));
 	assert(byId.get("tsk-conv")?.subline === `in conversation · ${expectedShortTime("2026-07-18T13:41:00.000Z")}`, `in-conversation wins and carries the time, got ${byId.get("tsk-conv")?.subline}`);
@@ -61,20 +64,9 @@ try {
 	const idsInOrder = projected.map((r) => r.taskId);
 	assert(idsInOrder.indexOf("tsk-old") > idsInOrder.indexOf("tsk-plain"), "older rows must sort after newer rows");
 
-	// Live task leads and shadows its own ledger row; a foreign running row is a
-	// surviving background delegation (option 4) — shown running, never orphan.
-	const withLive = projectAssetRows(
-		[
-			row({ taskId: "tsk-live", outcome: "running", startedAt: "2026-07-18T14:59:00.000Z" }),
-			row({ taskId: "tsk-survivor", outcome: "running", startedAt: "2026-07-18T09:00:00.000Z" }),
-		],
-		{ liveTask: { taskId: "tsk-live", title: "Q3 deck", templateId: "deck" }, threadTaskIds: new Set(), now: NOW },
-	);
-	assert(withLive[0].taskId === "tsk-live" && withLive[0].running && withLive[0].subline === "working…", "live task must lead with working…");
-	assert(withLive.filter((r) => r.taskId === "tsk-live").length === 1, "live task must not duplicate its ledger row");
-	const survivor = withLive.find((r) => r.taskId === "tsk-survivor");
-	assert(survivor?.running === true && !survivor.orphan && survivor.subline === "working…", "a running ledger row that is not the live task still shows running (option 4: workers outlive connections)");
-	assert(survivor?.unread === false, "running rows never carry the unread dot");
+	// A row left running belongs to an app that died with its task: it reads as a past session's, never as at work.
+	const [survivor] = projectAssetRows([row({ taskId: "tsk-survivor", outcome: "running", startedAt: "2026-07-18T09:00:00.000Z" })], { threadTaskIds: new Set(), now: NOW });
+	assert(survivor?.orphan === true && survivor.subline.endsWith("past session") && survivor.unread === false, `a row left running reads as a past session's, got ${survivor?.subline}`);
 
 	// Display titles name the thing, not the instruction: prettified primary
 	// artifact filename; rows without files keep the task title.
@@ -83,8 +75,6 @@ try {
 	assert(assetDisplayTitle("Create a polished…", [artifact("tasks/t/v2.1-deck.final.html")]) === "v2.1 deck.final", "only the last extension drops");
 	assert(byId.get("tsk-plain")?.title === "x", "projected rows carry the prettified artifact name");
 	assert(byId.get("tsk-fail")?.title === "Task tsk-fail", "artifact-less rows keep the task title");
-	const runningTitle = projectAssetRows([], { liveTask: { taskId: "tsk-l", title: "Create a deck", templateId: "deck" }, threadTaskIds: new Set(), now: NOW });
-	assert(runningTitle[0].title === "Create a deck", "the live running row keeps the task title (no file yet)");
 
 	// Origin line: rows born in another
 	// conversation carry the viewer disclosure; the rail subline never does.
@@ -94,7 +84,7 @@ try {
 			row({ taskId: "tsk-earlier", outcome: "ok", conversationId: "conv-old", startedAt: "2026-07-12T10:00:00.000Z", endedAt: "2026-07-12T10:00:00.000Z", artifacts: [artifact("tasks/t/p.html")], viewedAt: "2026-07-12T11:00:00.000Z" }),
 			row({ taskId: "tsk-unknown", outcome: "ok", ...base }),
 		],
-		{ liveTask: null, threadTaskIds: new Set(), liveConversationId: "conv-live", now: NOW },
+		{ threadTaskIds: new Set(), liveConversationId: "conv-live", now: NOW },
 	);
 	const originById = new Map(originRows.map((r) => [r.taskId, r]));
 	assert(originById.get("tsk-here")?.originLine === "", "live-conversation rows carry no origin line");
@@ -103,7 +93,7 @@ try {
 	assert(originById.get("tsk-unknown")?.originLine === "", "rows without a recorded conversation make no origin claim");
 	const noLiveConv = projectAssetRows(
 		[row({ taskId: "tsk-earlier", outcome: "ok", conversationId: "conv-old", ...base })],
-		{ liveTask: null, threadTaskIds: new Set(), now: NOW },
+		{ threadTaskIds: new Set(), now: NOW },
 	);
 	assert(noLiveConv[0].originLine === "", "no live conversation known → no origin claim");
 
@@ -118,7 +108,7 @@ try {
 			row({ taskId: "tsk-acted", outcome: "ok", ...base, exports: [{ relativePath: "x", savedTo: "y", at: "z" }] }),
 			row({ taskId: "tsk-broken", outcome: "error", ...base, artifacts: [] }),
 		],
-		{ liveTask: null, threadTaskIds: new Set(), now: NOW },
+		{ threadTaskIds: new Set(), now: NOW },
 	);
 	const grammarById = new Map(grammarRows.map((r) => [r.taskId, r]));
 	assert(grammarById.get("tsk-fresh")?.unread === true, "a never-opened done row is unread");
@@ -129,39 +119,24 @@ try {
 	assert(grammarById.get("tsk-broken")?.failed === true && grammarById.get("tsk-broken")?.subline === "didn't finish", "error rows carry the failed flag beside the shipped subline");
 	assert(grammarById.get("tsk-fresh")?.failed === false, "ok rows never carry the failed flag");
 
-	// Iterate-source ledger fallback (server side): ok+artifacts only.
-	const ledger = (partial: Partial<TaskLedgerRecord> & { taskId: string; outcome: TaskLedgerRecord["outcome"] }): TaskLedgerRecord =>
-		({ schemaVersion: 1, roomId: "r", conversationId: "c", templateId: "deck", templateVersion: 1, title: "t", startedAt: "2026-07-18T10:00:00.000Z", ...partial }) as TaskLedgerRecord;
-	const records = [
-		ledger({ taskId: "tsk-ok", outcome: "ok", artifacts: [{ relativePath: "tasks/tsk-ok/deck.html", bytes: 5, extension: "html" }] }),
-		ledger({ taskId: "tsk-empty", outcome: "ok" }),
-		ledger({ taskId: "tsk-aborted", outcome: "aborted", artifacts: [{ relativePath: "tasks/tsk-aborted/x.html", bytes: 5, extension: "html" }] }),
-	];
-	const okSource = resolveIterateSourceFromLedger(records, "tsk-ok");
-	assert(okSource?.templateId === "deck" && okSource.artifacts[0] === "tasks/tsk-ok/deck.html", "ok row with artifacts resolves");
-	assert(resolveIterateSourceFromLedger(records, "tsk-empty") === null, "ok row without artifacts must not resolve");
-	assert(resolveIterateSourceFromLedger(records, "tsk-aborted") === null, "aborted rows must not resolve (never iterable, B5 doctrine)");
-	assert(resolveIterateSourceFromLedger(records, "tsk-missing") === null, "missing rows must not resolve");
-
 	// User-added shelf files (files UI slice): origin "user" projects a row with
 	// the added-by-you marker, interleaved by recency; origin "room" projects
-	// nothing (its task row already represents it); the live row still leads.
+	// nothing (its task row already represents it).
 	{
 		const userRows = projectAssetRows(
 			[
 				{ taskId: "tsk-mid", conversationId: "c1", templateId: "deck-html", title: "Deck", startedAt: "2026-07-16T10:00:00.000Z", endedAt: "2026-07-16T10:05:00.000Z", outcome: "ok", artifacts: [{ relativePath: "files/deck.html", bytes: 5, extension: ".html" }] },
 			],
-			{ liveTask: { taskId: "tsk-live", title: "Working", templateId: "deck-html" }, threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
+			{ threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
 			[
 				{ name: "contract-acme.pdf", bytes: 2048, mtimeMs: Date.parse("2026-07-17T09:00:00.000Z"), origin: "user", extension: ".pdf" },
 				{ name: "deck.html", bytes: 5, mtimeMs: Date.parse("2026-07-16T10:05:00.000Z"), origin: "room", madeAt: "2026-07-16T10:05:00.000Z", extension: ".html" },
 			],
 		);
-		assert(userRows[0]?.taskId === "tsk-live", "the live row still leads with user files present");
 		const userRow = userRows.find((row) => row.userFileName === "contract-acme.pdf");
 		assert(Boolean(userRow), "a user-origin shelf file must project a row");
 		assert(userRow?.taskId === "file:contract-acme.pdf", `user rows carry the synthetic file: id, got ${userRow?.taskId}`);
-		assert(userRow?.subline === `attached · ${expectedShortTime("2026-07-17T09:00:00.000Z")}`, `user rows read attached, got ${userRow?.subline}`);
+		assert(userRow?.subline === `added · ${expectedShortTime("2026-07-17T09:00:00.000Z")}`, `user rows read added, got ${userRow?.subline}`);
 		assert(userRow?.title === "contract acme", `user row titles prettify the stem, got ${userRow?.title}`);
 		assert(userRow?.artifacts[0]?.relativePath === "files/contract-acme.pdf", "user rows point at the shelf path");
 		assert(!userRows.some((row) => row.taskId === "file:deck.html"), "room-origin shelf files never project a second row");
@@ -171,7 +146,7 @@ try {
 
 	// On a shared server the room's AI writes and edits the room's files, and a
 	// file's time is its last change: a person's upload and a file the AI wrote
-	// (neither has a ledger record) both read "updated"; the desktop keeps "attached".
+	// (neither has a ledger record) both read "updated"; the desktop says "added".
 	{
 		const files = [
 			{ name: "report.md", bytes: 60, mtimeMs: Date.parse("2026-07-17T09:00:00.000Z"), origin: "user" as const, extension: ".md" },
@@ -184,10 +159,8 @@ try {
 			const sharedLine = shared.find((row) => row.userFileName === file.name)?.subline;
 			const desktopLine = desktop.find((row) => row.userFileName === file.name)?.subline;
 			assert(sharedLine === `updated · ${when}`, `on a shared server ${file.name} reads updated, got ${sharedLine}`);
-			assert(desktopLine === `attached · ${when}`, `on the desktop ${file.name} reads attached, got ${desktopLine}`);
+			assert(desktopLine === `added · ${when}`, `on the desktop ${file.name} reads added, got ${desktopLine}`);
 		}
-		const revising = projectAssetRows([], { liveTask: { taskId: "tsk-r", title: "Revise", templateId: "", reviseTargetNames: ["report.md"] }, threadTaskIds: new Set(), sharedServer: true, now: NOW }, files);
-		assert(revising.find((row) => row.userFileName === "report.md")?.subline === "updating…", "a file being changed reads updating… on a shared server too");
 	}
 
 	// Rows are files (revise-in-place): a revise run's row claims the shelf
@@ -201,7 +174,7 @@ try {
 				{ taskId: "tsk-legacy", conversationId: "c1", templateId: "deck-html", title: "Old", startedAt: "2026-07-10T10:00:00.000Z", endedAt: "2026-07-10T10:05:00.000Z", outcome: "ok", viewedAt: "2026-07-10T11:00:00.000Z", artifacts: [{ relativePath: "tasks/tsk-legacy/deck.html", bytes: 5, extension: ".html" }] },
 				{ taskId: "tsk-mixed", conversationId: "c1", templateId: "deck-html", title: "Mixed", startedAt: "2026-07-12T10:00:00.000Z", endedAt: "2026-07-12T10:05:00.000Z", outcome: "ok", viewedAt: "2026-07-12T11:00:00.000Z", artifacts: [{ relativePath: "files/deck.html", bytes: 5, extension: ".html" }, { relativePath: "files/extra.svg", bytes: 5, extension: ".svg" }] },
 			],
-			{ liveTask: null, threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
+			{ threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
 		);
 		const foldIds = foldRows.map((r) => r.taskId);
 		assert(foldIds.includes("tsk-v2"), "the newest run owning the file keeps the row");
@@ -219,14 +192,14 @@ try {
 				{ taskId: "tsk-r1", conversationId: "c1", templateId: "deck-html", title: "shorter", startedAt: "2026-07-16T10:00:00.000Z", endedAt: "2026-07-16T10:05:00.000Z", outcome: "ok", iterateParentTaskId: "tsk-v0", artifacts: [{ relativePath: "files/deck.html", bytes: 4, extension: ".html" }] },
 				{ taskId: "tsk-v0", conversationId: "c1", templateId: "deck-html", title: "Deck", startedAt: "2026-07-14T10:00:00.000Z", endedAt: "2026-07-14T10:05:00.000Z", outcome: "ok", viewedAt: "2026-07-14T11:00:00.000Z", artifacts: [{ relativePath: "files/deck.html", bytes: 5, extension: ".html" }] },
 			],
-			{ liveTask: null, threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
+			{ threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
 		);
 		const r2 = chainRows.find((r) => r.taskId === "tsk-r2");
 		assert(chainRows.filter((r) => ["tsk-r2", "tsk-r1", "tsk-v0"].includes(r.taskId)).length === 1, "a whole revise chain collapses to one row");
 		assert(r2?.originLine === `Created ${expectedShortTime("2026-07-14T10:05:00.000Z")} · revised 2 times, last ${expectedShortTime("2026-07-17T10:05:00.000Z")}`, `multi-revision story counts, got ${r2?.originLine}`);
 		const brokenRows = projectAssetRows(
 			[{ taskId: "tsk-lone", conversationId: "c1", templateId: "deck-html", title: "again", startedAt: "2026-07-17T10:00:00.000Z", endedAt: "2026-07-17T10:05:00.000Z", outcome: "ok", iterateParentTaskId: "tsk-gone", artifacts: [{ relativePath: "files/deck.html", bytes: 4, extension: ".html" }] }],
-			{ liveTask: null, threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
+			{ threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
 		);
 		assert(brokenRows[0]?.originLine === `Revised ${expectedShortTime("2026-07-17T10:05:00.000Z")}`, `a chain whose root is gone claims only the revision, got ${brokenRows[0]?.originLine}`);
 	}
@@ -241,7 +214,7 @@ try {
 			{ taskId: "tsk-legacy2", conversationId: "c1", templateId: "deck-html", title: "Legacy", startedAt: "2026-07-13T10:00:00.000Z", endedAt: "2026-07-13T10:05:00.000Z", outcome: "ok" as const, viewedAt: "x", artifacts: [{ relativePath: "tasks/tsk-legacy2/x.html", bytes: 5, extension: ".html" }] },
 		];
 		const truth = new Set(["alive.html"]);
-		const withTruth = projectAssetRows(truthRows, { liveTask: null, threadTaskIds: new Set(), liveConversationId: "c1", shelfTruth: truth, now: NOW });
+		const withTruth = projectAssetRows(truthRows, { threadTaskIds: new Set(), liveConversationId: "c1", shelfTruth: truth, now: NOW });
 		const truthIds = withTruth.map((r) => r.taskId);
 		assert(truthIds.includes("tsk-alive"), "a row whose file exists stays");
 		assert(!truthIds.includes("tsk-gone"), "a row whose only file was deleted disappears");
@@ -249,7 +222,7 @@ try {
 		// tsk-half keeps only the surviving artifact — but alive.html is claimed
 		// by the newer tsk-alive, so the fully-claimed remainder folds too.
 		assert(!truthIds.includes("tsk-half"), "a row reduced to files another row owns folds away");
-		const noTruth = projectAssetRows(truthRows, { liveTask: null, threadTaskIds: new Set(), liveConversationId: "c1", now: NOW });
+		const noTruth = projectAssetRows(truthRows, { threadTaskIds: new Set(), liveConversationId: "c1", now: NOW });
 		assert(noTruth.some((r) => r.taskId === "tsk-gone"), "without a loaded listing the projection makes no shelf claims");
 
 		// Room re-entry regression (critical fix): shelfTruthForRoom is how the
@@ -267,7 +240,7 @@ try {
 		// so re-entry keeps every file row while the refetch is in flight.
 		const resetClaim = shelfTruthForRoom("room-a", null, []);
 		assert(resetClaim === undefined, "after the room-change reset (knownFor null) the projection must make no shelf claims");
-		const reentryRows = projectAssetRows(truthRows, { liveTask: null, threadTaskIds: new Set(), liveConversationId: "c1", ...(resetClaim ? { shelfTruth: resetClaim } : {}), now: NOW });
+		const reentryRows = projectAssetRows(truthRows, { threadTaskIds: new Set(), liveConversationId: "c1", ...(resetClaim ? { shelfTruth: resetClaim } : {}), now: NOW });
 		assert(reentryRows.some((r) => r.taskId === "tsk-gone") && reentryRows.some((r) => r.taskId === "tsk-alive"), "re-entry before the listing loads must keep every file row");
 		assert(shelfTruthForRoom("room-b", "room-a", ["alive.html"]) === undefined, "another room's listing is never this room's truth");
 	}
@@ -280,7 +253,7 @@ try {
 				{ taskId: "tsk-many", conversationId: "c1", templateId: "deck-html", title: "Many", startedAt: "2026-07-15T10:00:00.000Z", endedAt: "2026-07-15T10:05:00.000Z", outcome: "ok" as const, viewedAt: "x", artifacts: [{ relativePath: "files/a.html", bytes: 5, extension: ".html" }, { relativePath: "files/b.svg", bytes: 5, extension: ".svg" }] },
 				{ taskId: "tsk-store", conversationId: "c1", templateId: "deck-html", title: "Store", startedAt: "2026-07-14T10:00:00.000Z", endedAt: "2026-07-14T10:05:00.000Z", outcome: "ok" as const, viewedAt: "x", artifacts: [{ relativePath: "tasks/tsk-store/x.html", bytes: 5, extension: ".html" }] },
 			],
-			{ liveTask: null, threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
+			{ threadTaskIds: new Set(), liveConversationId: "c1", now: NOW },
 			[{ name: "mine.pdf", bytes: 9, mtimeMs: Date.parse("2026-07-17T09:00:00.000Z"), origin: "user", extension: ".pdf" }],
 		);
 		const byTask = new Map(fileRows.map((r) => [r.taskId, r]));
@@ -288,59 +261,6 @@ try {
 		assert(rowShelfFileName(byTask.get("tsk-many")!) === null, "a multi-file run is not a file row");
 		assert(rowShelfFileName(byTask.get("tsk-store")!) === null, "a legacy store row is not a file row");
 		assert(rowShelfFileName(byTask.get("file:mine.pdf")!) === "mine.pdf", "user rows are always file rows");
-	}
-
-	// A revise run has no row of its own (taste pass): the TARGET file's row
-	// carries "updating…" while the run lives, so Ask-for-changes never looks
-	// like it produced a second file. New-file runs keep the working row.
-	{
-		const ledger: AssetLedgerRowInput[] = [
-			{ taskId: "tsk-made", conversationId: "c1", templateId: "deck-html", title: "Deck", startedAt: "2026-07-16T10:00:00.000Z", endedAt: "2026-07-16T10:05:00.000Z", outcome: "ok", viewedAt: "2026-07-16T11:00:00.000Z", artifacts: [{ relativePath: "files/deck.html", bytes: 5, extension: ".html" }] },
-			{ taskId: "tsk-other", conversationId: "c1", templateId: "diagram-svg", title: "Diagram", startedAt: "2026-07-15T10:00:00.000Z", endedAt: "2026-07-15T10:05:00.000Z", outcome: "ok", viewedAt: "2026-07-15T11:00:00.000Z", artifacts: [{ relativePath: "files/arch.svg", bytes: 5, extension: ".svg" }] },
-		];
-		const revising = projectAssetRows(ledger, {
-			liveTask: { taskId: "tsk-revise", title: "make it shorter", templateId: "deck-html", reviseTargetNames: ["deck.html"] },
-			threadTaskIds: new Set(),
-			liveConversationId: "c1",
-			now: NOW,
-		});
-		assert(!revising.some((row) => row.taskId === "tsk-revise"), "a revise run must NOT add a row of its own");
-		const target = revising.find((row) => row.taskId === "tsk-made");
-		assert(target?.running === true && target?.subline === "updating…", `the target row carries the working state, got ${target?.subline}`);
-		const untouched = revising.find((row) => row.taskId === "tsk-other");
-		assert(untouched?.running === false && untouched?.subline.startsWith("created"), "files the run does not target keep resting");
-		// Rows are files while updating: rename/delete must not be offered on a
-		// file being rewritten (rowShelfFileName gates those affordances).
-		assert(rowShelfFileName(target!) === null, "an updating row offers no file verbs");
-
-		// A new-file run keeps the working row it always had.
-		const newFile = projectAssetRows(ledger, {
-			liveTask: { taskId: "tsk-new", title: "a fresh chart", templateId: "chart-html" },
-			threadTaskIds: new Set(),
-			liveConversationId: "c1",
-			now: NOW,
-		});
-		assert(newFile[0]?.taskId === "tsk-new" && newFile[0]?.subline === "working…", "a new-file run still leads with its own working row");
-
-		// A target whose row is gone (deleted mid-run) must not make the run
-		// invisible — the working row stands in.
-		const orphanedTarget = projectAssetRows(ledger, {
-			liveTask: { taskId: "tsk-revise", title: "make it shorter", templateId: "deck-html", reviseTargetNames: ["vanished.html"] },
-			threadTaskIds: new Set(),
-			liveConversationId: "c1",
-			now: NOW,
-		});
-		assert(orphanedTarget[0]?.taskId === "tsk-revise" && orphanedTarget[0]?.subline === "working…", "a revise whose target row is gone falls back to the working row");
-
-		// A user-added file being revised shows it on its own row too.
-		const userTarget = projectAssetRows([], {
-			liveTask: { taskId: "tsk-revise-user", title: "tidy it", templateId: "document-html", reviseTargetNames: ["notes.md"] },
-			threadTaskIds: new Set(),
-			liveConversationId: "c1",
-			now: NOW,
-		}, [{ name: "notes.md", bytes: 10, mtimeMs: Date.parse("2026-07-17T09:00:00.000Z"), origin: "user", extension: ".md" }]);
-		assert(!userTarget.some((row) => row.taskId === "tsk-revise-user"), "a revise of a user file adds no row either");
-		assert(userTarget.find((row) => row.userFileName === "notes.md")?.subline === "updating…", "the user file's own row carries the working state");
 	}
 
 	console.log("assets panel projection smoke passed");

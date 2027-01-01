@@ -1,6 +1,5 @@
 // Settings, Skills: Check now and Update, in the page (the check the page makes by
-// itself as it opens has its own smoke, skills-quiet-check-ui, and is answered
-// here with nothing). On this computer: Check now only once a skill has a repository;
+// itself as it opens is answered here with nothing). On this computer: Check now only once a skill has a repository;
 // the line after a check (all up to date, updates available, a repository that
 // could not be asked); Update beside a row's open button; a skill's page with
 // what an update changes, the two stops (hidden characters wait at the page's
@@ -56,7 +55,7 @@ import {
 	UPDATE_SKILL_ANYWAY,
 } from "../../web-ui/src/skill-source-copy.js";
 import { authedFetch, freePort, smokeHomeEnv, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { openAppHome, openSettingsFromSidebar } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -136,8 +135,7 @@ async function openSkills(browser: Browser, probe?: Record<string, unknown>, opt
 }
 /** Opens Settings, Skills; answers the page's time before it opened: its minute's read comes a minute after that at the earliest. */
 async function showSkills(page: Page): Promise<number> {
-	await page.locator(".product-sidebar-footer button").first().click();
-	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+	await openSettingsFromSidebar(page);
 	await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 	const before = await page.evaluate(() => Date.now());
 	await page.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
@@ -203,6 +201,9 @@ try {
 
 	await startServer();
 	assert((await api("POST", "/api/skills", { id: "by-hand", displayName: "by-hand", description: "Written here", instructions: "Do it by hand." })).status === 201, "a skill written here");
+	// Without a room the welcome page stands over everything, Settings included.
+	const made = await api("POST", "/api/persistent-agents", { displayName: "Skill Room", userName: "Sam" });
+	assert(made.status < 300, `a room is made, got ${made.status} ${JSON.stringify(made.body)}`);
 	browser = await chromium.launch();
 
 	await row("1 no Check now while no skill has a repository", async () => {
@@ -262,7 +263,7 @@ try {
 		assert(JSON.stringify(lines) === JSON.stringify([skillUpdatesFoundLine(4), skillUpdatesFailedLine(sigma.update.failure, ["sigma"])]), `the lines after the check, got ${JSON.stringify(lines)}`);
 		for (const name of ["alpha", "beta", "gamma", "zeta"]) {
 			const line = page.locator(".skill-row-line").filter({ has: rowUpdate(page, name) });
-			assert((await line.count()) === 1 && (await line.locator(".skill-table-row").innerText()).startsWith(name), `Update sits beside ${name}'s row`);
+			assert((await line.count()) === 1 && (await line.locator(".skill-table-row .skill-table-name-text").innerText()) === name, `Update sits beside ${name}'s row`);
 		}
 		assert((await page.locator(".skill-row-update button").count()) === 4, "Update only on the four rows with an update");
 		// One action per row on the right edge: Update in the chevron's place, the chevron only without one.

@@ -1,307 +1,412 @@
 # How exxperts works
 
-> Read this after the [README](../README.md) to understand what the
-> product actually is and how its pieces fit. For contributor setup and
-> commands, see the [developer guide](developer.md).
+> The architecture, for whoever reads or changes the code. What the app does for
+> the person using it is in the [guide](README.md). Commands and how-tos are in the
+> [developer guide](developer.md).
 
-## The product in one paragraph
+exxperts is one person's app on one computer. A small web server keeps
+everything in files and talks to the AI providers, and a web page shows it. The
+desktop app is a window around the same two parts.
 
-exxperts is a local-first platform for **persistent AI colleagues**. Rooms
-are where you work with them, and they replace traditional chats: a room is
-a durable place where you set up the tools, folders, connections, and skills
-for your interactions, and the *exxpert* living in it is the colleague you
-talk to, with its own identity and durable memory you can see and edit.
-You work with it over weeks, not sessions. The core of the product is
-not chat; it is the **memory engine**: a room that learns by itself from
-the chat, shows each change it makes in the chat, with Undo, forgets on request,
-and keeps its notes in a file the agent boots from next time. Chat
-orbits the memory engine, not the other way around.
+Paths below start at the root of the repository. A module named without a folder
+is in [`apps/web-server/src/`](../apps/web-server/src). `<state>` is the data
+folder, `~/.exxperts` unless it was moved or another profile is loaded.
 
-The app runs on your machine, and for each answer your AI provider
-receives the chat, the room's memory and whatever the room reads or its
-tools bring back. The web
-server binds to localhost
-only (with an off-by-default remote mode for your own paired devices
-over your private tunnel, see `SECURITY.md`), state lives in exxperts' data
-folder (`~/.exxperts/`, unless you use another profile or moved it), and every change to memory
-shows in the room's History.
+## The parts
 
-## Lineage
+```text
+exxperts (terminal)  or  the desktop app
+   starts, watches and restarts
+        |
+   the server, on 127.0.0.1:8787
+        |-- HTTP and WebSocket --> the page, in a window, a browser or on a paired phone
+        |-- sessions in the same process --> the AI provider of each room
+        |-- children: commands in their box, the browser, voice, connectors
+        |
+   files in <state>
+```
 
-The engine inside exxperts is a hard fork of the open-source
-[Pi](https://github.com/earendil-works/pi) coding agent (v0.70.5, MIT).
-The fork lives in `runtime/` as `@exxeta/exxperts-*` workspace packages
-and provides sessions, model providers, tools, and extensions. The
-product layer (persistent rooms, the memory engine, the web app) is
-built on top in `apps/` and `pi-package/`.
-
-## Surfaces
-
-| Surface | Command | What it is |
+| Part | Where | What it is |
 | --- | --- | --- |
-| Desktop app | open the app | The product: persistent rooms with the full memory lifecycle, in its own window. |
-| Web app | `exxperts` | The same app in your browser, for Linux, Intel Macs, or a terminal install on Mac or Windows. |
+| Launcher | [`bin/`](../bin) | `exxperts`. Picks the profile, starts the server, starts it again after a profile switch or a move of the data |
+| Desktop app | [`apps/desktop/`](../apps/desktop) | Electron window and tray around the same server |
+| Server | [`apps/web-server/`](../apps/web-server) | Fastify, TypeScript. Rooms, memory, tools, jobs, tasks, phone access |
+| Page | [`apps/web-ui/`](../apps/web-ui) | React, built with Vite, served by the server |
+| Extensions | [`pi-package/`](../pi-package) | Web search, web reader, connectors, schedules and policies, loaded into sessions |
+| Runtime | [`runtime/`](../runtime) | Sessions, providers, the tool loop |
 
-## Anatomy of a room: the prompt layers
+The runtime is a hard fork of [Pi](https://github.com/earendil-works/pi) v0.70.5
+(MIT), kept as the workspace packages `@exxeta/exxperts-ai`, `-core`, `-tui` and
+`-runtime`. The server uses it as a library. Nothing calls out to a program named
+Pi.
 
-A room's system prompt is assembled from four code-owned layers plus the
-user's optional instructions (in `apps/web-server/src/persistent-agent-constitution.ts` and
-`persistent-agent-boot.ts`),
-ordered deliberately: primacy for identity, recency for runtime state.
+[`index.ts`](../apps/web-server/src/index.ts) is the start of the server. It
+imports the route modules in a fixed order, runs the updates of older data,
+listens, and then starts its loops: learning in quiet times, tasks, watched pages,
+mail that starts a room, jobs that were cut off, notices for the phone.
 
-| Layer | Content | Ownership | Updates |
-| --- | --- | --- | --- |
-| **L0**, platform kernel | Identity, privacy, style rules | Code | Auto-ships with every release |
-| **L1a**, constitution | Per-agent charter and mode preset, versioned | Scaffolded at creation | Brought up to a new template when the room opens; the old one is kept in `L1a-archive/`, and one not written from the template is left as it is |
-| **Instructions** | The user's standing guidance: the global instructions (`~/.exxperts/app/instructions.md`, on in each room unless switched off there), then this room's own (`instructions.md`) | **User-owned, edited directly** | Settings → Instructions and Room settings → General; absent until written |
-| **L1b**, durable memory | The agent's long-term memory file | **Visible and editable by the user** | Learned from the chat, each change shown with Undo; edited by the user on the Memory tab |
-| **L2**, runtime envelope | Session metadata, workspace grants | Code | Auto-ships; read last |
+## What happens in one answer
 
-Instructions are what a person would otherwise repeat at the start of
-every conversation: how to answer, what to prefer, what to avoid. They
-sit between the constitution and the memory and outrank the
-constitution's working-style preset; the kernel's rules and the user's
-latest message still come first. Against the room's memory the line is
-drawn by kind: where a note disagrees with the instructions about how to
-work (language, format, style, when to ask), the instructions apply, and
-memory still decides what is true. A room without instructions boots
-exactly as it did before the layer existed. An edit reaches every open
-web conversation of the room on its next message: the conversation's
-frozen boot prompt keeps the text it started with, its thread record
-remembers which text that was, and a per-turn section carries the
-current text whenever the file differs from that record. Room settings
-refuses a text over 8,000 characters, and the layer is counted under the
-constitution's share of the boot budget.
+1. The page sends the message over the WebSocket `/ws`
+   ([`room-socket.ts`](../apps/web-server/src/room-socket.ts)). Each open
+   connection has one session of the runtime.
+2. The server checks the room's model, its sign-in and the monthly limit. If one
+   doesn't hold, it says why. It never takes another model in its place.
+3. What changed since the last message goes along as one hidden message: the date,
+   the instructions, the folder, the skills, the files
+   ([`room-state-message.ts`](../apps/web-server/src/room-state-message.ts)).
+4. The runtime calls the provider and runs the tools the answer asks for. Each
+   call passes the room's policy first.
+5. The words stream to the page. The conversation is saved on the way, so another
+   screen, or the same one after a restart, finds it.
+6. When the person pauses, the room learns from what was said.
 
-The global instructions are the same kind of text, written once in
-Settings → Instructions and followed by every room before its own: the
-working style a person would otherwise repeat in every room. Each room
-has one switch for them, on by default, in its Room settings →
-General, under Instructions, where the global text is also shown read-only; a room
-switched off follows only its own text. Where the global instructions
-and a room's own disagree, the room's own apply, and the prompt says so
-in one sentence. Both texts are one layer in the prompt, each with its
-own 8,000-character cap, both counted under the constitution's share. A
-global edit, a room edit or a flip of the switch reaches every open
-web conversation the same way: on its next message, told what changed. Each
-data profile carries its own global text.
+## A room is a folder
 
-L1b is the layer that grows. L0, L1a, instructions, and L2 are kept
-deliberately lean so a fresh room starts with a small prompt and the
-memory budget belongs to actual memory.
+Each room lives in `<state>/app/personalized-agents/<id>/`
+([`persistent-agent-store.ts`](../apps/web-server/src/persistent-agent-store.ts)).
 
-## L1b: the memory file
-
-Each room owns one Markdown file (`L1b/current.md`), readable by you. Its
-**notes** are grouped by topic, beside the **open items**, the list the
-person asked for. Every note carries a hidden line with its id, the days
-it was saved and learned, where it came from (the chat, a file, a web
-page, an email, a tool, or the person), and whether it is pinned; the
-room reads the notes without that line.
-
-Notes that leave memory go to the archive beside the file
-(`L1b/archive/entries.md`), each with the reason it left; the room can
-read its archive on demand.
-
-## How memory changes
-
-Memory changes in four ways, and every change shows in the room's
-History. A note added, changed, moved, pinned or archived has its own
-Undo there; a note forgotten in the chat has its Undo on the chat's line,
-and a note deleted for good has none. The person-facing walkthrough is [`memory.md`](memory.md).
-
-### Learning from the chat
-
-The room learns by itself (`apps/web-server/src/memory-learn.ts`), behind
-its answers: as the person pauses, about five minutes after the last
-answer (`memory-pause.ts`); when a long chat reaches the point where what
-the model reads is shortened; after three quiet hours; and when the chat
-model asks for it because the person asked it to remember something. A
-learn reads the chat not yet learned, with secrets masked
-(`memory-learn-mask.ts`), in parts, each beside the notes closest to it.
-It runs on the conversation's own chat model, in an isolated worker with
-no tools, and the model returns a short list of operations against notes
-named by id: add, change, mark done, remove (`memory-learn-prompt.ts`).
-Code applies them with its own checks: a learn never writes a pinned
-note, changes a note the person wrote only on that person's own
-messages, refuses a note that still holds a secret, and moves the
-lowest-ranked notes to the archive when memory would go over its budget,
-never a pinned note, an open item or a note the person wrote or edited.
-Notes marked lasting (a rule, a preference, a contact) are among the
-last to leave. One save per learn, then one line in the chat saying what
-changed, which leads to that learn in History, with Undo for each note
-and for the whole learn. A journal of finished parts lets a learn cut
-short go on from the next part without paying for a part twice.
-
-### Forgetting in the chat
-
-When the person asks in the chat to forget something, the room deletes
-the notes that say it during its answer, with no question first
-(`persistent-room-forget-tool.ts`). Code, never the model, decides
-whether it may: only in an answer to a message the person typed, asking
-for it in that message, never in a scheduled run. The delete takes every
-wording the note ever had out of every place the room keeps for memory
-(`forget-note.ts`) and leaves one History row with who and when, never
-the words. The line under the answer keeps the words for its Undo. The
-chat itself keeps the person's messages. The answers and the room's
-reads from before the forget are never learned again, and the learn's
-call is told to keep nothing the ask named from the person's messages
-above it. The other way round holds too: deleting a
-message, or the whole conversation, never deletes a note.
-
-### By hand
-
-On the Memory tab the person adds, edits, pins, archives, brings back and
-deletes notes; each change is saved at once and shows in History.
-
-### The one-time update of an older room
-
-At the app's first start, a room made before learning existed has its
-earlier conversations become the earlier part of its one chat
-(`memory-update-pass.ts`), where they stay searchable. Behind the first
-answer to the person's message there, on the model that answered
-(`memory-summaries-to-notes.ts`), its saved summaries become notes, and
-its other notes are rewritten in the same short form, except those the
-person added, edited or pinned, and open items. What the
-notes leave out of a summary goes to the archive, and the chat line says
-so. What the room still read of the chat that was open, and the summary
-it had shortened the rest to, are learned too, unless the person moved
-the Learning switch first.
-
-### Safety rails
-
-- Learning calls are isolated and **tool-less**: they read text and
-  return a list of changes; only code writes memory.
-- Every save archives the prior L1b (copy-on-write) and records an event
-  with SHA-256 fingerprints, so history is reconstructable.
-- With the room's Learning switch off, nothing is learned.
-
-## Models and providers
-
-Each signed-in provider (Claude, ChatGPT Plus/Pro, an OpenAI-compatible
-gateway, or another provider added in AI models) brings its approved
-models. Every room has a model in **Room settings, General**: new
-conversations start on it. A conversation that is already open keeps the
-model shown under its message box: that model answers there and makes the
-room's notes, and a scheduled task that runs in that conversation uses it
-too. A room without its
-own model follows the **Default models** in AI models. A conversation keeps the model it started
-on until you switch it in the model panel under the message box. A model
-too small even for a new chat of the room can't be picked. The model is checked at call time, so a room cannot
-silently run on a model that is not approved. Setup is described in
-[`provider-setup.md`](provider-setup.md).
-
-## Tools and the workspace
-
-Rooms get tools through a per-room policy rather than a global grant:
-
-- **Workspace**: the room works in a folder you choose and the folders you
-  allow. Its Read, List, Find, Search, Write and Edit tools stay in those
-  folders, and can read the skills that are on in the room: the folder is
-  re-verified against its fingerprint on every use (a swapped or redirected
-  folder is refused), common secret and key files stay closed to them, and
-  Search runs on ripgrep with a guarded built-in fallback. In a room without
-  protection on Auto they reach any file you can reach without asking, key
-  files included; exxperts' own data stays closed to them, and they change
-  nothing in a folder set to **Can read**. With **Can change files** off, the
-  room can only read while its protection is on
-  ([`workspace-and-bash.md`](workspace-and-bash.md)).
-- **Commands**: on a Mac and on Windows 11, a room's commands run inside its
-  protection: they change files only in the room's folders, can't read your
-  other files or keys, and reach a website only after your yes, except
-  Python's package site, or, on Auto, public websites without it. A new room with a folder starts with commands
-  on, running without asking; the chip under the message box (inside it on a
-  phone) switches between Ask, Semi and Auto. Only you can turn a room's
-  protection off, at the computer. Where protection isn't available, commands
-  start off and ask before each one unless you choose otherwise.
-- **`fetch_url`**: HTTP fetching with SSRF defenses (private-range and
-  redirect protection). It asks before it opens an address you didn't give
-  the room, unless it is a search result, on a site you named or already
-  allowed in that answer, or on a site listed for the room, or the room is on
-  Auto, where it opens any public address.
-- **Web search**: built in. Rooms signed in with a Claude or ChatGPT plan
-  search through that provider unless you switch that off. Other rooms use the app's own search:
-  DuckDuckGo, or your own SearXNG if you choose it (DuckDuckGo stands in when SearXNG doesn't answer),
-  or none if you switch it off. A gateway model you marked for web search
-  can also search through its gateway. Local SearXNG is the reliable path for heavy use or networks where DuckDuckGo blocks automated queries ([`web-search.md`](web-search.md)).
-- **Files**: documents you add in the chat and outputs a room produced, shown
-  as cards beside the chat and opened in a sandboxed file viewer; files that earlier visual specialists
-  made stay there as ordinary files, marked as made by the room. PDFs
-  and Word documents are read through an isolated parser, with page
-  counts noted and offset/limit paging like any text file; a scanned
-  PDF with no text layer is called out honestly instead of returning
-  nothing. The room reads an `.xlsx` added to Files as a table
-  (the legacy `.xls` format stays refused).
-- **`read_skill`**: rooms read the skills enabled for them through this
-  tool; skills are the sanctioned way to give rooms new instructions
-  (extensions never load in rooms). The library lists skills from the
-  exxperts store and from the cross-tool `~/.agents/skills` directory
-  shared with other agent tools (read-only on our side); wherever a
-  skill lives, a room only uses it after you enable it there, and an
-  edited skill is used as it now is. A skill in `~/.agents/skills` whose
-  `SKILL.md` is a link is used only when the link leads to another file
-  named `SKILL.md` outside the rooms' folders and their **Also allowed**
-  folders; otherwise its page says to replace the link with a copy of that
-  file.
-  A skill that is on in a room can run its scripts there where the room's
-  commands are on, and typing `/` in the message box lists the skills on in
-  the room. The room's Skills page turns every switchable skill on or off at
-  once with **Enable all** and **Disable all**, acting on the whole list. A
-  skill added from a repository's branch or tag can be updated:
-  exxperts looks for a new version by itself as you open Settings → Skills
-  (at most once an hour) and once a day, and **Check now** looks at once;
-  **Update** or **Update all** installs it, scripts included. One added
-  before 0.16.1 must be added again first; one fixed to a commit doesn't
-  update. The files change at once, so an answer that is running can
-  already run the new scripts; rooms where it's on read the new
-  version from their next message. **Update automatically**, off until
-  you switch it on, does this by itself for a new version a check
-  first saw at least 12 hours before, but not for one with hidden
-  characters or a skill you changed on this computer.
-- **Consult**: a room can ask another room a question via @-mention in
-  chat; the consulted room answers read-only from its own memory and
-  the newest part of the chat it was asked in, which goes to the
-  consulted room's model, even at another provider.
-- **MCP**: external MCP connectors ([`mcp.md`](mcp.md)).
-- **Schedules**: recurring background prompts with preflight checks
-  and run history.
-
-Tool permissions are checked and explained per call, and the folder
-fence is enforced: a tool that is supposed to be blocked fails the
-session loudly instead of slipping through. On a Mac and on Windows 11,
-the operating system holds a room's commands to its folders, the
-sites you allowed and Python's package site; what that covers and what it doesn't is in
-[`workspace-and-bash.md`](workspace-and-bash.md).
-
-Where your file goes: when you attach a file to a room, it is stored
-on your machine under that room's own folder. The room can read it,
-and what it reads goes to the room's AI provider with the chat. Files you attach show up in the
-room's Files panel, where you can download, rename or delete them.
-
-## Security posture
-
-- The web server binds to `127.0.0.1` only (no LAN exposure; remote
-  mode, off by default, additionally serves your own paired devices
-  over your private tunnel),
-  validates Host/Origin headers against DNS rebinding, and requires a
-  client auth token on API and WebSocket requests (see `SECURITY.md`).
-- Durable memory has no hidden write path: a learn, a forget and a hand
-  edit each write through one save with a fingerprint check, and each
-  shows in History. Learning is off while the room's Learning switch is
-  off.
-- State directories are created with restrictive modes under
-  `~/.exxperts/`.
-- On a Mac and on Windows 11, a room's commands run inside its
-  protection, which only you can turn off, per room, at the computer; if
-  it fails, commands don't run
-  ([`workspace-and-bash.md`](workspace-and-bash.md)).
-
-## Where state lives
-
-| Path | Purpose |
+| In the folder | What it is |
 | --- | --- |
-| `~/.exxperts/app/personalized-agents/<id>/` | Each room: L1b memory, archives, event records, threads |
-| `~/.exxperts/app/persistent-room-schedules/`, `background-runs/` | Schedules and their run history |
-| `~/.exxperts/app/usage.jsonl` | Token/cost usage log |
-| `~/.exxperts/app/web-search.json`, `searxng/` | Web-search configuration |
-| `~/.exxperts/agent/` | Embedded runtime state: provider auth, model registry |
+| `agent.json` | Name, state, versions |
+| `L1a.md` | The room's constitution, older ones in `L1a-archive/` |
+| `instructions.md` | What the person wrote under Instructions |
+| `L1b/current.md` | The notes, one Markdown file |
+| `L1b/archive/` | Notes that left memory, and a copy from before each save |
+| `events/` | One record for each change of memory |
+| `files/` | Files added in the chat, and files the room made |
+| `browser/` | Sign-ins, activity and watched pages of the room's browser |
+| `jobs/` | One folder for each long job |
+| `runtime/` | Conversations, the model, switches, permissions, work under way |
+| `runtime/file-versions/` | Earlier versions of files the room changed, and files the person deleted from its folders ([`room-file-versions.ts`](../apps/web-server/src/room-file-versions.ts)) |
+
+A room works in the folder the person chose for it. Until they choose one, that is
+`.exxperts rooms/<name>` in the home folder, out of sight and beside the app's data, since
+that is closed to rooms
+([`room-own-folder.ts`](../apps/web-server/src/room-own-folder.ts)).
+
+[`copy-parts.ts`](../apps/web-server/src/copy-parts.ts) lists which of these files go
+along when rooms are copied to another computer. A new file in `runtime/` has to be
+named there, on one side or the other.
+
+## The prompt, in layers
+
+A conversation starts with a text put together from these layers, in this order
+([`persistent-agent-constitution.ts`](../apps/web-server/src/persistent-agent-constitution.ts),
+[`persistent-agent-boot.ts`](../apps/web-server/src/persistent-agent-boot.ts)):
+
+| Layer | Holds | Who writes it |
+| --- | --- | --- |
+| L0, kernel | Fixed rules: privacy, sending things outside, that what a tool returns is data | The code, new with each version |
+| L1a, constitution | The room's role and way of working | The code when the room is made, brought up to newer templates later |
+| Instructions | The global instructions, then the room's own | The person |
+| L1b, memory | The notes | The room by learning, and the person |
+| L2, envelope | Date, folder and rights, the skills that are on | The code |
+
+- The text is written to a file as the conversation starts and stays the same, so
+  the provider's cache of it stays valid. Later changes go through the hidden
+  message above.
+- The instructions come after the constitution and win over its working style. The
+  kernel and the person's newest message win over both. Each of the two texts may
+  have 8,000 characters
+  ([`persistent-room-instructions.ts`](../apps/web-server/src/persistent-room-instructions.ts)).
+- L1b is the file without its hidden lines. On a model too small for all of it, the
+  lowest-ranked notes are left out and the text says so
+  ([`notes-in-view.ts`](../apps/web-server/src/notes-in-view.ts)). A model that can't
+  hold even that is refused.
+- A last section tells the room which version of exxperts it runs in and where the
+  guide for that version is.
+
+## One long chat
+
+A room has one conversation that goes on. What is on screen and what the model
+reads are two things:
+
+- When the chat reaches a set share of the model's window, the older part is
+  summed up for the model
+  ([`room-shortening.ts`](../apps/web-server/src/room-shortening.ts)). The part that
+  left is kept as a segment, still on screen and still searchable
+  ([`room-segments.ts`](../apps/web-server/src/room-segments.ts)). From then on the hidden
+  message tells the room that the chat began earlier, that what it said there stands, and to
+  search for what it needs from there
+  ([`earlier-in-chat.ts`](../apps/web-server/src/earlier-in-chat.ts)).
+- What the room has learned is cut without a call. For the rest `summary-writers.ts` asks
+  for one summary: a small model of the chat's own provider if it takes the notes, then the
+  chat's model, then the one the person changes to. Each is asked at most once, and none
+  whose account is at its limit.
+- Where none of them can, the app keeps parts of the messages itself, so a full chat always
+  ends shorter. Only when no provider can be reached does it wait for the next message.
+- A room that learns shortens long before the window is full, at 120,000 tokens of chat at
+  most, by the app's estimate or by the provider's own count, whichever is higher. There it
+  learns what the next cut still lacks. Where the newest messages are always still to be
+  learned, it cuts what stands before them once that is half the chat. It never waits for what
+  no learn will take, such as what it had said before a note was taken out: that part is summed
+  up. Where no AI can write
+  the summary then, the chat stays whole until after the next pause. With Learning off
+  nothing is waited for: the older part is summed up at the same length, and the chat says so
+  once (`appendOlderPartLine` in [`room-change-line.ts`](../apps/web-server/src/room-change-line.ts)),
+  because recall leaves out what was said with Learning off.
+- Shortening waits for a pause where it can, since it makes the provider read the
+  chat anew ([`memory-pause.ts`](../apps/web-server/src/memory-pause.ts),
+  [`chat-cache.ts`](../apps/web-server/src/chat-cache.ts)).
+- The runtime keeps the session as a JSONL file in `runtime/pi-sessions/`. The
+  page's own record of the chat is in `runtime/threads/`.
+
+## Memory
+
+### Notes
+
+`L1b/current.md` holds notes under topics, and what is still to do. Under each note is a
+hidden line with its id, its days, where it came from and whether it is pinned.
+[`memory-entries.ts`](../apps/web-server/src/memory-entries.ts) reads and writes the
+file, [`note-provenance.ts`](../apps/web-server/src/note-provenance.ts) decides where a
+note came from. The room reads the rest on demand through `memory_recall`: archived
+notes, and earlier parts of the chat
+([`memory-search-index.ts`](../apps/web-server/src/memory-search-index.ts)).
+
+### Learning
+
+[`memory-learn.ts`](../apps/web-server/src/memory-learn.ts) reads the part of the chat
+that wasn't learned yet. It starts at one of these moments:
+
+- five minutes after the last answer, or thirty when only a few words are new and
+  the chat's own model takes the notes;
+- before the chat is shortened, also for a switch to a model that can't read all of it;
+- after three quiet hours, for what an earlier learn left;
+- when the person asks the room to remember something (`memory_learn_now`).
+
+| Step | Module |
+| --- | --- |
+| Hide secrets it recognises | [`memory-learn-mask.ts`](../apps/web-server/src/memory-learn-mask.ts) |
+| Choose the model | [`memory-learn-model.ts`](../apps/web-server/src/memory-learn-model.ts) |
+| Ask for a list of changes to notes, by id | [`memory-learn-prompt.ts`](../apps/web-server/src/memory-learn-prompt.ts) |
+| Call the model without any tool | [`persistent-agent-worker-runtime.ts`](../apps/web-server/src/persistent-agent-worker-runtime.ts) |
+| Check each change and save them all at once | [`memory-commit.ts`](../apps/web-server/src/memory-commit.ts) |
+
+The model is the chat's own until the person picks another to take the notes, for all
+rooms on one provider or for one room. In rooms on a Claude plan or an Anthropic key
+it is Claude Haiku 5.5 unless they say otherwise. A room's pick that can't run falls back
+to the one for all rooms, and that one to the chat's own model
+([`memory-learn-small-model.ts`](../apps/web-server/src/memory-learn-small-model.ts)).
+What was told in confidence is taken out before the model reads the chat
+([`told-in-confidence.ts`](../apps/web-server/src/told-in-confidence.ts)).
+
+A model only proposes. Code refuses a change that would write a pinned note, a
+note that still holds a secret, or a note the person wrote when the reason isn't
+the person's own message. When memory is over its size, the lowest-ranked notes go
+to the archive, never pinned notes, things still to do or notes the person wrote or edited.
+
+### Forgetting
+
+`memory_forget` works only in an answer to a message in which the person asks for
+it, never in a task
+([`persistent-room-forget-tool.ts`](../apps/web-server/src/persistent-room-forget-tool.ts)).
+It shows the person the notes and asks, every time, and without their yes nothing is
+deleted. Taking notes later never deletes one: a note it takes out goes to the archive.
+[`forget-note.ts`](../apps/web-server/src/forget-note.ts) then removes every wording
+the note ever had from every place memory is kept. The person's messages stay.
+
+### What holds in every case
+
+- One way to save: an intent, the files, one point at which the change counts. A
+  crash leaves the old state or the new one.
+- A copy of the notes from before, and a record with fingerprints, for each save.
+- With Learning off for a room nothing is learned
+  ([`memory-switch.ts`](../apps/web-server/src/memory-switch.ts)).
+
+Rooms made before learning existed are brought over once, at the start and after
+their next answer
+([`memory-update-pass.ts`](../apps/web-server/src/memory-update-pass.ts),
+[`memory-summaries-to-notes.ts`](../apps/web-server/src/memory-summaries-to-notes.ts)).
+
+## Models
+
+| What | Module |
+| --- | --- |
+| The models approved for each provider | [`persistent-agent-ai-profiles.ts`](../apps/web-server/src/persistent-agent-ai-profiles.ts), [`custom-ai-profiles.ts`](../apps/web-server/src/custom-ai-profiles.ts) |
+| The model of a room, or the default | [`room-models.ts`](../apps/web-server/src/room-models.ts) |
+| Gateways and models on the own computer | [`openai-compatible-gateways.ts`](../apps/web-server/src/openai-compatible-gateways.ts) |
+| A Claude plan, through Claude Code | [`claude-code-connect.ts`](../apps/web-server/src/claude-code-connect.ts) |
+| A Copilot plan, through GitHub's program, with the models the account has | [`copilot-connect.ts`](../apps/web-server/src/copilot-connect.ts), [`copilot-account-models.ts`](../apps/web-server/src/copilot-account-models.ts) |
+| A ChatGPT plan, through OpenAI's sign-in for apps | [`chatgpt-connect.ts`](../apps/web-server/src/chatgpt-connect.ts) |
+| The monthly limit, asked before each call | [`spending-limit.ts`](../apps/web-server/src/spending-limit.ts) |
+| What was used and what it cost | [`usage-log.ts`](../apps/web-server/src/usage-log.ts), [`usage-prices.ts`](../apps/web-server/src/usage-prices.ts) |
+
+The providers' own code is in [`runtime/packages/ai`](../runtime/packages/ai).
+Generation settings such as temperature are the provider's defaults. The thinking
+effort is the one thing a person sets.
+
+## Tools
+
+[`persistent-room-tool-policy.ts`](../apps/web-server/src/persistent-room-tool-policy.ts)
+is the list of what a room may use, put together anew for each session. A session that
+holds a tool the list blocks fails with an error. Extensions a person installed for
+other programs are never loaded into a room.
+
+| Tools | When a room has them | Module |
+| --- | --- | --- |
+| `web_search`, `fetch_url` | Always | [`pi-package/extensions/`](../pi-package/extensions) and [`room-web-reader.ts`](../apps/web-server/src/room-web-reader.ts) |
+| `read_file`, `search_file` | Always, for the room's `files/`; the search looks through the room's folder too | [`persistent-room-shelf-tools.ts`](../apps/web-server/src/persistent-room-shelf-tools.ts), [`word-places.ts`](../apps/web-server/src/word-places.ts) |
+| `memory_recall`, `memory_learn_now`, `memory_forget` | The last two where the room learns and forgets | [`persistent-room-memory-recall-tool.ts`](../apps/web-server/src/persistent-room-memory-recall-tool.ts) |
+| `read`, `ls`, `find`, `grep`, `write`, `edit` | With a folder | [`room-files.ts`](../apps/web-server/src/room-files.ts) |
+| `bash`, `run_outside_box` | With commands on | [`room-command-tool.ts`](../apps/web-server/src/room-command-tool.ts), [`room-box/`](../apps/web-server/src/room-box) |
+| `ask_for_folder`, `ask_for_commands`, `ask_for_computer` | While the person is there, at the computer. The last where the room could have a Linux computer and has none | [`room-box/folder-question.ts`](../apps/web-server/src/room-box/folder-question.ts) |
+| `ask_to_open` | Where one yes can hold for a whole answer | [`ask-for-pages.ts`](../apps/web-server/src/ask-for-pages.ts) |
+| `browser` | With the room's browser on | [`room-browser/`](../apps/web-server/src/room-browser) |
+| `start_job`, `check_jobs`, `suggest_task`, `change_task` | Rooms on the person's own computer | [`room-jobs/`](../apps/web-server/src/room-jobs) |
+| `new_files`, `keep_new_file` | Only the run of a task that a file started. The second where the room may write | [`new-files-tool.ts`](../apps/web-server/src/folder-waits/new-files-tool.ts) |
+| `make_image` | In a chat at the person's own computer; makes nothing without an account that can | [`pictures/`](../apps/web-server/src/pictures) |
+| `read_skill` | With a skill on | [`persistent-room-skill-tool.ts`](../apps/web-server/src/persistent-room-skill-tool.ts) |
+| `mcp` | Always, reaches only the connectors that are on in the room | [`pi-package/extensions/mcp/`](../pi-package/extensions/mcp) |
+
+Asking other rooms with @ isn't a tool the model calls. The server does it when the
+person writes the mention: one room ([`consult.ts`](../apps/web-server/src/consult.ts))
+or up to six side by side
+([`round-table-run.ts`](../apps/web-server/src/round-table-run.ts)). An asked room
+answers from its memory, without tools.
+
+## Protection for commands
+
+What a command may do is decided by the operating system, not by the model and not
+by reading the command. The policy is the same everywhere, the means differ:
+
+| System | Means | Module |
+| --- | --- | --- |
+| Mac | The system's sandbox, through `@anthropic-ai/sandbox-runtime` | [`box-session.ts`](../apps/web-server/src/room-box/box-session.ts), [`box-rules.ts`](../apps/web-server/src/room-box/box-rules.ts) |
+| Windows 11, x64 | The system's sandbox, through `@microsoft/mxc-sdk` | [`room-box/windows/`](../apps/web-server/src/room-box/windows) |
+| Linux, x64 and Arm64 | bubblewrap, if it is installed and may start | [`room-box/linux/`](../apps/web-server/src/room-box/linux) |
+
+- [`box-available.ts`](../apps/web-server/src/room-box/box-available.ts) finds out once
+  whether protection works here. A command whose protection fails doesn't run.
+- The person's choice for a room is in `runtime/protection.json`, read at the start
+  and after that changed only by the switch in the app
+  ([`persistent-room-protection.ts`](../apps/web-server/src/persistent-room-protection.ts)).
+- A site a command wants to reach is asked about at the moment it connects
+  ([`site-asks.ts`](../apps/web-server/src/room-box/site-asks.ts)). Allowed sites and
+  folders are in `runtime/also-allowed.json`.
+- Asks, Semi and Auto are ask, semi and auto in the code. Full access is auto with protection off. Auto opens public websites to the web
+  reader and the browser; semi is the same with a choice of its own to ask for websites.
+  Commands ask for each new site in every mode
+  ([`card-text.ts`](../apps/web-server/src/room-box/card-text.ts)).
+- Where public websites open without a question, code compares the words of an address, and of what the browser types, with
+  what the room has read ([`carried-words.ts`](../apps/web-server/src/carried-words.ts),
+  [`room-carries.ts`](../apps/web-server/src/room-carries.ts)). Words from files,
+  connectors, commands, signed-in pages or notes bring a question before they reach a
+  new site. No model takes part in that. It lowers the risk and doesn't end it.
+
+[`SECURITY.md`](../SECURITY.md) says what this promises,
+[Folders, commands and protection](workspace-and-bash.md) what the person sees.
+
+On a Mac the person can give a room a small Linux computer instead
+([`room-linux/`](../apps/web-server/src/room-linux), [guide](linux-computer.md)). Every
+file it downloads is named with its checksum in
+[`pins.json`](../apps/web-server/src/room-linux/pins.json).
+
+The app's own Python, used when a room makes files, is set up by
+[`room-python/`](../apps/web-server/src/room-python) in the desktop app.
+
+## The room's browser
+
+[`room-browser/`](../apps/web-server/src/room-browser) runs one Chromium for all rooms,
+with sign-ins and tabs apart for each room. It uses Chrome, Edge or Chromium if one is
+installed, or the one that **Download** in a room's **Browser** or `exxperts setup chromium` got.
+
+| Question | Module |
+| --- | --- |
+| Which addresses can it reach? Never this computer or the home network | [`guard-proxy.ts`](../apps/web-server/src/room-browser/guard-proxy.ts) |
+| Who holds its connections? A small process of its own, which asks the app for each address | [`guard-process.mjs`](../apps/web-server/src/room-browser/guard-process.mjs) |
+| May this page be opened? | [`opening-judge.ts`](../apps/web-server/src/room-browser/opening-judge.ts) |
+| Does this request change something? Then it is held until the person says yes | [`send-judge.ts`](../apps/web-server/src/room-browser/send-judge.ts) |
+| What does a button do that says nothing, or says it in another language? | [`unsaid-judge.ts`](../apps/web-server/src/room-browser/unsaid-judge.ts), [`button-words.ts`](../apps/web-server/src/room-browser/button-words.ts) |
+| What does the model read of a page? Text, without what was typed as a password | [`page-text.ts`](../apps/web-server/src/room-browser/page-text.ts) |
+| Where are the website sign-ins? In the room's folder, locked with a key from the computer's key store | [`sign-ins.ts`](../apps/web-server/src/room-browser/sign-ins.ts) |
+| Did a watched page change? No model reads it to find out | [`page-watches.ts`](../apps/web-server/src/room-browser/page-watches.ts) |
+
+## Long jobs and tasks
+
+**A job** works beside the chat in a session of its own
+([`room-jobs/jobs.ts`](../apps/web-server/src/room-jobs/jobs.ts)). Its steps, question
+and result are files in the room's `jobs/`, so it goes on after a restart. A step
+that sends something waits for a yes
+([`scheduled-run-questions.ts`](../apps/web-server/src/scheduled-run-questions.ts)).
+Its commands run in a box and a folder of the job's own, without internet, and only
+finished files are copied into the room's folder
+([`job-box.ts`](../apps/web-server/src/room-jobs/job-box.ts)).
+
+**A task** is an entry in `<state>/app/persistent-room-schedules/`. Three parts work
+one after another:
+
+1. [`persistent-room-schedule-due-scan.ts`](../apps/web-server/src/persistent-room-schedule-due-scan.ts)
+   finds what is due.
+2. [`persistent-room-schedule-preflight-loop.ts`](../apps/web-server/src/persistent-room-schedule-preflight-loop.ts)
+   writes a run into `<state>/app/background-runs/`.
+3. [`scheduled-prompt-background-execution.ts`](../apps/web-server/src/scheduled-prompt-background-execution.ts)
+   carries it out as an answer of the room, with nobody there: what would need a yes
+   is refused, except a connector's step such as a mail, which is kept for the person
+   ([`held-step.ts`](../apps/web-server/src/room-jobs/held-step.ts)).
+
+A task that starts when a file arrives is kept in the room's `runtime/folder-waits.json`
+([`folder-waits.ts`](../apps/web-server/src/folder-waits/folder-waits.ts)). The computer
+says when something changed in the folder, and one look a minute finds what it didn't say.
+Once the files are whole, the room gets copies of them and one task to run at once. The
+task's words never hold a file's name, because a run opens the sites its words name.
+
+Tasks run only while the server runs.
+[`asleep.ts`](../apps/web-server/src/asleep.ts) notices that the computer slept and
+runs once what was missed. A task that met the limit of an AI plan runs once more when
+the limit ends ([`tasks-after-limit.ts`](../apps/web-server/src/tasks-after-limit.ts)).
+[`keep-awake.ts`](../apps/web-server/src/keep-awake.ts) keeps it from going to sleep
+while a room works.
+
+## Mail, calendar and other services
+
+[`everyday-apps/`](../apps/web-server/src/everyday-apps) holds the app's own programs for
+mail and calendar. They speak MCP over standard input and output, so to a room they are
+connectors like any other. What reads runs, what sends or changes asks each time
+([`everyday-tools.ts`](../apps/web-server/src/everyday-apps/everyday-tools.ts)). Passwords go
+to the computer's key store
+([`key-store.mjs`](../apps/web-server/src/everyday-apps/key-store.mjs)).
+
+Other connectors are set up in `<state>/agent/mcp.json` ([Connectors](mcp.md)), their keys locked as the AIs' are ([`saved-sign-ins/`](../apps/web-server/src/saved-sign-ins/)). Each
+is off in a room until it is turned on there.
+
+## Voice
+
+[`voice.ts`](../apps/web-server/src/voice.ts) turns speech into text and text into speech
+on this computer. The models run in a process of their own
+([`voice-worker.mjs`](../apps/web-server/src/voice-worker.mjs)) and are downloaded at the
+first use, each checked against a checksum. A paired phone sends its sound to the
+computer and gets sound back.
+
+## Phone access
+
+Off, the server listens on `127.0.0.1` only. On, it also listens on the computer's own
+address in the person's Tailscale network
+([`remote-mode.ts`](../apps/web-server/src/remote-mode.ts)).
+
+- Each device has its own key from pairing
+  ([`remote-devices.ts`](../apps/web-server/src/remote-devices.ts)). The computer's own
+  token is never accepted there.
+- Every route has a class in
+  [`remote-route-policy.ts`](../apps/web-server/src/remote-route-policy.ts): `read`,
+  `write` or `local`. One without a class is refused to every device.
+- Notifications send a wake without content through the phone maker's push service
+  ([`phone/web-push.ts`](../apps/web-server/src/phone/web-push.ts)). The phone then reads
+  from the computer what happened.
+
+## Who may talk to the server
+
+[`request-checks.ts`](../apps/web-server/src/request-checks.ts) looks at every request
+before a route does: a local connection, a local `Host` and `Origin`, no headers of a
+proxy, and the token from `<state>/app/auth-token`. A browser never gets the token:
+`/auth/session` gives it a cookie, and the page a key of its own beside it
+([`browser-sign-in.ts`](../apps/web-server/src/browser-sign-in.ts)). The reasons are in [`SECURITY.md`](../SECURITY.md).
+
+[`server-hooks.ts`](../apps/web-server/src/server-hooks.ts) has places where other code can
+hook in. The app fills none of them, and `isSharedServer()` is false.
+
+## Where to look next
+
+- [Developer guide](developer.md): run it, test it, add a setting, a page, a route or a style.
+- [Operations](operations.md): every file in the data folder, environment variables, logs.
+- [Local packages](packaging-local.md) and [the release pipeline](release-pipeline.md).

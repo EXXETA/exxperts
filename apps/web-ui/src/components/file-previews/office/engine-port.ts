@@ -2,6 +2,7 @@
 // the files it would fetch (its WebAssembly, the fonts and their decoder) against ENGINE_ORIGIN, an address that does
 // not exist (vite.config.ts sets it). Those files arrive as bytes with the port the page talks on, and the worker's
 // `fetch` answers from them alone: any other address fails here, and the frame's policy refuses every connection anyway.
+import { askFontsOn } from "./computer-font";
 
 /** The made-up origin the engine bundles resolve their own files against; vite.config.ts uses the same. */
 export const ENGINE_ORIGIN = "https://office-engine.invalid";
@@ -31,6 +32,7 @@ export function enginePort(): Promise<MessagePort> {
 				if (!bytes) throw new TypeError(`The engine has no file at ${url.pathname}`);
 				return new Response(bytes, { headers: { "content-type": contentType(url.pathname) } });
 			};
+			askFontsOn(event.data.port);
 			resolve(event.data.port);
 		});
 	});

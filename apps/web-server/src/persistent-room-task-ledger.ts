@@ -1,22 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
-import { readReviseConflicts, type ReviseConflictNotice } from "./revise-conflict-notice.js";
+import type { ReviseConflictNotice } from "./revise-conflict-notice.js";
 
 /**
- * Durable per-task ledger for specialist tasks (assets contract §2, rung 1).
- *
- * The launch closure writes a record when a task is announced and finalizes it
- * on every terminal path, so the outcome of a task survives the WebSocket that
- * started it — the task_* frames themselves are fire-and-forget and a dead
- * socket silently drops them. One JSON file per task under the owning room's
- * runtime dir; the ledger dies with the room folder on room delete.
+ * The specialists' task ledger (assets contract §2, rung 1). Specialists are
+ * gone; the rows of the tasks that ran stay, so what those made still opens.
+ * Nothing starts a row any more: one JSON file per task under the owning
+ * room's runtime dir, and the ledger dies with the room folder on room delete.
  *
  * The ledger is a passive record: it is NEVER injected into any prompt or
  * boot context. The transfer gate stays the only door into the conversation.
  *
- * `running` rows whose process died before finalizing are marked `orphaned`
- * by the boot sweep. `exports` is appended by the export route (slice D).
+ * A row still `running` belongs to an app that died with the task; the boot
+ * sweep marks it `orphaned`. `exports` is appended by the export route.
  */
 
 export type TaskLedgerOutcome = "running" | "ok" | "error" | "aborted" | "orphaned";
@@ -99,8 +97,6 @@ export interface TaskLedgerStorageOptions {
 	persistentAgentsRoot?: string;
 }
 
-export const TASK_LEDGER_SUMMARY_MAX_CHARS = 4_000;
-
 function safeLedgerRoomId(raw: string): string {
 	const id = String(raw ?? "").trim();
 	if (!/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw new Error("invalid persistent-room agent id");
@@ -122,24 +118,11 @@ export function taskLedgerRecordPath(roomIdRaw: string, taskIdRaw: string, optio
 	return path.join(taskLedgerDirPath(roomIdRaw, options), `${safeLedgerTaskId(taskIdRaw)}.json`);
 }
 
-function clampSummary(value: unknown): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const summary = value.trim();
-	if (!summary) return undefined;
-	return summary.length > TASK_LEDGER_SUMMARY_MAX_CHARS ? `${summary.slice(0, TASK_LEDGER_SUMMARY_MAX_CHARS - 1)}…` : summary;
-}
-
 // Atomic write, background-runs pattern: temp file + rename so a crash can
 // leave a stale temp file but never a torn record.
 function writeTaskLedgerRecordFile(file: string, record: TaskLedgerRecord): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-	const tempFile = `${file}.tmp-${process.pid}`;
-	try {
-		fs.writeFileSync(tempFile, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-		fs.renameSync(tempFile, file);
-	} finally {
-		try { fs.rmSync(tempFile, { force: true }); } catch {}
-	}
+	writeFileAtomic(file, `${JSON.stringify(record, null, 2)}\n`);
 }
 
 function parseTaskLedgerRecord(file: string): TaskLedgerRecord | null {
@@ -161,82 +144,6 @@ export function taskLedgerRecordFrom(text: string): TaskLedgerRecord | null {
 	} catch {
 		return null;
 	}
-}
-
-export interface CreateTaskLedgerRecordInput {
-	taskId: string;
-	roomId: string;
-	conversationId: string;
-	templateId: string;
-	templateVersion: number;
-	title: string;
-	iterateParentTaskId?: string;
-}
-
-export function createTaskLedgerRecord(input: CreateTaskLedgerRecordInput, options: TaskLedgerStorageOptions = {}, now = new Date()): TaskLedgerRecord {
-	const record: TaskLedgerRecord = {
-		schemaVersion: 1,
-		taskId: safeLedgerTaskId(input.taskId),
-		roomId: safeLedgerRoomId(input.roomId),
-		conversationId: String(input.conversationId ?? "").trim(),
-		templateId: String(input.templateId ?? "").trim(),
-		templateVersion: typeof input.templateVersion === "number" && Number.isFinite(input.templateVersion) ? input.templateVersion : 0,
-		title: String(input.title ?? "").trim(),
-		startedAt: now.toISOString(),
-		outcome: "running",
-		...(input.iterateParentTaskId ? { iterateParentTaskId: safeLedgerTaskId(input.iterateParentTaskId) } : {}),
-	};
-	writeTaskLedgerRecordFile(taskLedgerRecordPath(record.roomId, record.taskId, options), record);
-	return record;
-}
-
-export interface FinalizeTaskLedgerRecordInput {
-	outcome: Exclude<TaskLedgerOutcome, "running">;
-	summary?: string;
-	artifacts?: TaskLedgerArtifact[];
-	usage?: TaskLedgerUsage;
-	/** True when the terminal frame was sent on a live socket — the client already knows. */
-	noticed?: boolean;
-	/** Refused overwrites, so an away user still gets the two-writers notice. */
-	reviseConflicts?: ReviseConflictNotice[];
-}
-
-/** Finalize a task's row. Returns null (no throw) when the row is missing or unreadable — the ledger must never break a task. */
-export function finalizeTaskLedgerRecord(roomIdRaw: string, taskIdRaw: string, input: FinalizeTaskLedgerRecordInput, options: TaskLedgerStorageOptions = {}, now = new Date()): TaskLedgerRecord | null {
-	const file = taskLedgerRecordPath(roomIdRaw, taskIdRaw, options);
-	const current = parseTaskLedgerRecord(file);
-	if (!current) return null;
-	const summary = clampSummary(input.summary);
-	const record: TaskLedgerRecord = {
-		...current,
-		outcome: input.outcome,
-		endedAt: now.toISOString(),
-		...(summary ? { summary } : {}),
-		...(input.artifacts && input.artifacts.length > 0
-			? { artifacts: input.artifacts.map((a) => ({ relativePath: String(a.relativePath), bytes: Number(a.bytes) || 0, extension: String(a.extension ?? "") })) }
-			: {}),
-		...(input.usage ? { usage: { ...input.usage } } : {}),
-		...(readReviseConflicts(input.reviseConflicts).length > 0 ? { reviseConflicts: readReviseConflicts(input.reviseConflicts) } : {}),
-		...(input.noticed ? { awayNoticedAt: now.toISOString() } : {}),
-	};
-	writeTaskLedgerRecordFile(file, record);
-	return record;
-}
-
-/**
- * Iterate-source fallback (rung 3): when a panel row is older than the
- * connection's reseeded iterate memory, derive the same server-owned facts
- * from the ledger — ok rows with artifacts only, so the D7 shape (template
- * and read scope come from the server's own record) is preserved exactly.
- */
-export function resolveIterateSourceFromLedger(records: TaskLedgerRecord[], taskIdRaw: string): { templateId: string; artifacts: string[] } | null {
-	const taskId = String(taskIdRaw ?? "").trim();
-	if (!taskId) return null;
-	const row = records.find((record) => record.taskId === taskId);
-	if (!row || row.outcome !== "ok") return null;
-	const artifacts = (row.artifacts ?? []).map((artifact) => artifact.relativePath);
-	if (artifacts.length === 0) return null;
-	return { templateId: row.templateId, artifacts };
 }
 
 /**
@@ -329,19 +236,6 @@ export function markTaskLedgerRecordsAwayNoticed(roomIdRaw: string, taskIds: str
 		}
 	}
 	return marked;
-}
-
-/**
- * Reseed selection for a fresh connection: the newest `cap` ok rows, returned
- * OLDEST-FIRST so inserting them in order into the completedWebTasks map keeps
- * the newest under the map's insertion-order eviction.
- */
-export function selectTaskLedgerReseedRows(records: TaskLedgerRecord[], cap: number): TaskLedgerRecord[] {
-	return records
-		.filter((record) => record.outcome === "ok")
-		.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))
-		.slice(0, Math.max(0, cap))
-		.reverse();
 }
 
 export interface TaskLedgerAwayNoticeSelection {

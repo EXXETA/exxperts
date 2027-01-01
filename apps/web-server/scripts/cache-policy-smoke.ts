@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
+import { claudeCodeStandIn } from "./claude-code-stand-in.js";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
@@ -50,7 +51,7 @@ process.env.USERPROFILE = tempHome;
 process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 
-const SIGN_IN = { type: "oauth", access: "sk-ant-oat01-synthetic-sign-in", refresh: "synthetic-refresh", expires: Date.now() + 365 * 24 * 3600 * 1000 };
+const SIGN_IN = { type: "claude_code" };
 const ON_SIGN_IN = { provider: "anthropic", model: "claude-haiku-5-5" };
 const CONSULT_QUESTION = "What renews in May?";
 
@@ -103,7 +104,7 @@ const serverOutput: string[] = [];
 try {
 	await new Promise<void>((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
 	const endpointUrl = `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}`;
-	fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: endpointUrl } } }, null, 2), { mode: 0o600 });
+	const claude = claudeCodeStandIn(path.join(tempRoot, "claude"), { endpoint: endpointUrl });
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ anthropic: SIGN_IN }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "anthropic" }, null, 2), { mode: 0o600 });
 
@@ -123,7 +124,7 @@ try {
 	}
 
 	server = startSmokeServer({
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PI_CACHE_RETENTION: "long" }) as NodeJS.ProcessEnv,
+		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_CLAUDE_CODE: claude.file, PI_CACHE_RETENTION: "long" }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -245,11 +246,14 @@ try {
 		Bedrock: catalogued("amazon-bedrock", "anthropic.claude-opus-5-5"),
 	};
 	const LONG_PAYS = new Set<string>(["Anthropic key", "Claude sign-in", "OpenAI key, GPT-5.5", "Bedrock"]);
-	const CONVERSATION_KINDS = new Set<string>(["chat", "specialist", "scheduled"]);
+	const CONVERSATION_KINDS = new Set<string>(["chat", "scheduled"]);
 	const ONE_SHOT_KINDS = new Set<string>(["consult", "memory-ask"]);
-	assert(CALL_KINDS.length === 15 && MEMORY_CALL_KINDS.length === 10, "fifteen kinds of call: chat, specialist, scheduled, consult, memory ask and the ten Memory model calls, a shortening's summary among them");
+	assert(CALL_KINDS.length === 15 && MEMORY_CALL_KINDS.length === 10, "fifteen kinds of call: chat, scheduled, consult, memory ask, a question on the side and the ten Memory model calls, a shortening's summary among them");
 	assert((MEMORY_CALL_KINDS as readonly string[]).includes("chat-learn") && callCacheRetention("chat-learn", ON["Anthropic key"]) === "none", "a learn is a Memory model call and asks for no cache");
 	const table = (expected: (kind: string, on: string) => string, label: string) => {
+		// Follow-ups on the side of a chat read what the first one sent, whatever is set; a pause of an hour is another question.
+		const others = expected;
+		expected = (kind, on) => (kind === "side-chat" ? "short" : others(kind, on));
 		for (const kind of CALL_KINDS) {
 			for (const [on, model] of Object.entries(ON)) {
 				const got = callCacheRetention(kind, model);
@@ -261,7 +265,7 @@ try {
 	delete process.env.PI_CACHE_RETENTION;
 	delete process.env.EXXPERTS_MEMORY_CACHE_RETENTION;
 	table((kind) => (CONVERSATION_KINDS.has(kind) ? "short" : "none"), "nothing set");
-	pass("with nothing set, chat, specialists and scheduled runs ask for the short cache on every provider, consult, memory ask and every Memory model call for none");
+	pass("with nothing set, chat and scheduled runs ask for the short cache on every provider, consult, memory ask and every Memory model call for none");
 
 	process.env.PI_CACHE_RETENTION = "long";
 	table((kind, on) => (CONVERSATION_KINDS.has(kind) ? (LONG_PAYS.has(on) ? "long" : "short") : "none"), "PI_CACHE_RETENTION=long");
@@ -356,15 +360,26 @@ try {
 	pass("old tool results may be swapped only where the chat's cache is cold");
 
 	// GPT-5.5 by key: cached reads a tenth of the price, writes free. A result of 10,000 is held whole while the chat's
-	// cache is warm; a call the provider answers without its cache bills it as input, which the usual chat sends as a note.
+	// cache is warm, with as much said after it; a call the provider answers without its cache bills it as input, which the usual chat sends as a note.
 	const gpt = model("openai", "gpt-5.5");
-	const gptCall = (minute: number, usage: object) => entry("assistant", minute, { provider: gpt.provider, model: gpt.id, usage });
+	const callOn = (on: { provider: string; id: string }, minute: number, usage: object) => entry("assistant", minute, { provider: on.provider, model: on.id, usage });
+	const gptCall = (minute: number, usage: object) => callOn(gpt, minute, usage);
 	const read = { type: "message", message: { role: "toolResult", toolCallId: "call_1", toolName: "read_file", content: [{ type: "text", text: "The contract renews in May. ".repeat(1_430) }], timestamp: 0 } };
-	const held = [entry("user", 0), gptCall(0, { input: 2_000 }), read, gptCall(0.5, { input: 10_000, cacheRead: 2_000 }), ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].flatMap((minute) => [entry("user", minute), gptCall(minute, { input: 10, cacheRead: 12_000 })]), entry("user", 12)];
+	const held = [entry("user", 0), gptCall(0, { input: 2_000 }), read, gptCall(0.5, { input: 10_000, cacheRead: 2_000 }), entry("user", 0.6, { content: [{ type: "text", text: "And here is what I wrote about it. ".repeat(1_200) }] }), ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11].flatMap((minute) => [entry("user", minute), gptCall(minute, { input: 10, cacheRead: 22_500 })]), entry("user", 12)];
 	const owed = (usage: object) => readChatCache([...held, gptCall(12, usage)], gpt).owed;
-	const missed = owed({ input: 12_010 }) - owed({ input: 10, cacheRead: 12_000 });
+	const missed = owed({ input: 22_510 }) - owed({ input: 10, cacheRead: 22_500 });
 	assert(missed >= (0.8 * 10_000 * (gpt.cost.input - gpt.cost.cacheRead)) / 1e6, `a held result the provider bills as input counts at the input price: $${missed.toFixed(4)} more than when read`);
 	pass("a held result that misses the cache counts at what it was billed");
+
+	// Claude Opus, a chat of 40,000 with an old result of 10,000 in it, read a minute apart: swapping it writes 30,000
+	// again, which reading it 70 times or so costs too. A request that begins another way writes all of it again anyway.
+	const talk = (count: number) => [entry("user", 0), callOn(claude, 0, { cacheWrite: 2_000 }), read, callOn(claude, 0.5, { cacheRead: 2_000, cacheWrite: 10_000 }), entry("user", 1, { content: [{ type: "text", text: "And here is what I wrote about it. ".repeat(3_200) }] }), callOn(claude, 1, { cacheRead: 12_000, cacheWrite: 28_000 }), ...Array.from({ length: count }, (_, n) => [entry("user", 2 + n), callOn(claude, 2 + n, { cacheRead: 40_000, cacheWrite: 10 })]).flat(), entry("user", 2 + count)];
+	const agedAt = (count: number, startChanged = false, swappedAt?: number) => resultsAgedAsOf(readChatCache(talk(count), claude, swappedAt), claude, (2 + count) * MINUTE, startChanged)! / MINUTE;
+	assert(agedAt(12) === 0 && agedAt(30) === 0, `an old result stays whole in a warm cache: swapped as of ${agedAt(12)} and ${agedAt(30)}`);
+	assert(agedAt(140) > 0, "until reading it has cost as much as swapping it would");
+	assert(agedAt(12, true) === 14, "a request that begins another way swaps it at once");
+	assert(agedAt(12, false, 10 * MINUTE) === 10, `and it stays swapped with the next message, not sent whole again: swapped as of ${agedAt(12, false, 10 * MINUTE)}`);
+	pass("old results leave a warm cache only when that costs nothing, or once holding them has cost as much");
 }
 
 console.log("cache policy smoke passed");

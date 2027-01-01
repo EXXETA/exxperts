@@ -104,7 +104,7 @@ try {
 		let forgotten = "";
 		const { roomId, conversationId } = await roomWithTurn("Gate Room", async (id) => {
 			await addNote(id, "NOTE-KEPT-2604 The gate opens at seven.");
-			forgotten = await addNote(id, "NOTE-GONE-8137 The gate code is 4471.");
+			forgotten = await addNote(id, "NOTE-GONE-8137 The rack code is 4471.");
 		});
 		assert(startTextOnDisk(roomId, conversationId).includes("NOTE-GONE-8137"), "the conversation began on the note");
 		const forget = await requestJson(`/api/persistent-agents/${roomId}/memory/entries/${forgotten}/forget`, { method: "POST", body: JSON.stringify({ alsoIds: [], requestId: "forget-gate-code" }) });

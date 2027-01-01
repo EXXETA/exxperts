@@ -41,14 +41,15 @@ async function row(name: string, run: () => Promise<void> | void): Promise<void>
 	}
 }
 
-const WINDOW = 32_768;
+/** Small, so that a few messages fill it. The start text takes most of it: where that has grown until the view passes the net, give it more. */
+const WINDOW = 34_000;
 const rooms = new SizeLimitRooms({ contextWindow: WINDOW, settings: {} });
 // The smoke writes through the app's own writers on the server's home: learned ids, and the pause clock.
 useScratchHome(rooms.home);
 const { addLearnedEntries, addSkippedEntries, readSkippedEntries, removeLearnedEntriesLocked } = await import("../src/room-learned-mark.js");
 const { closedSegmentFiles, readClosedSegment } = await import("../src/room-segments.js");
 const { roomNumbers, startTextTokens, chatInView, NET_CUTS_UNLEARNED } = await import("../src/room-shortening-numbers.js");
-const { cutIsLearned, nextCut, shorteningDue, shorteningDueForSession } = await import("../src/room-shortening.js");
+const { cutIsLearned, nextCut, nothingLeftToLearn, shorteningDue, shorteningDueForSession } = await import("../src/room-shortening.js");
 const { roomTailOf } = await import("../src/room-session-settings.js");
 const { leftOutOfLearning } = await import("../src/memory-learn.js");
 const { addMarks } = await import("../src/room-segment-marks.js");
@@ -72,6 +73,8 @@ const learnAll = (room: SizeLimitRoom) => {
 	for (const file of files) addLearnedEntries(file, entriesOf(file).filter(takesWords).map((entry) => entry.id));
 };
 const long = (n: number) => `message ${n}: ${"words that fill the window ".repeat(70)}`;
+/** A small part of a long one: a start text that grows leaves less between the mark and the net, and a cut appears only a whole message at a time. */
+const small = (n: number) => `message ${n}: ${"words that fill the window ".repeat(14)}`;
 /**
  * Messages until the view is halfway from the mark to the net and a cut exists: on this small window the kept tail is
  * as long as the mark, so a view just at the mark leaves nothing to cut, and how far past it a whole turn is left to cut
@@ -81,8 +84,8 @@ async function toTheMark(room: SizeLimitRoom): Promise<void> {
 	const past = () => numbersNow().mark + (numbersNow().net - numbersNow().mark) / 2;
 	// The numbers come from the room's own requests, so the first message goes before they are read.
 	for (let n = 1; n === 1 || viewOf(room) < past() || !nextCut(entriesOf(liveFile(room)), numbersNow().keptTail); n += 1) {
-		assert(n <= 40, "the view never reached the mark");
-		await room.say(long(n));
+		assert(n <= 80, "the view never reached the mark");
+		await room.say(small(n));
 	}
 	assert(viewOf(room) < numbersNow().net, `the view passed the net: ${viewOf(room)} of ${numbersNow().net}`);
 }
@@ -130,7 +133,7 @@ try {
 		fs.mkdirSync(path.join(rooms.home, ".exxperts", "app", "personalized-agents", agentId, "runtime"), { recursive: true });
 		const claude = { provider: "anthropic", id: "claude-opus-5-5", baseUrl: "https://api.anthropic.com", cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } };
 		const at = Date.now();
-		assert(asksForHour({ calls: [{ at, input: 0, cacheRead: 0, cacheWrite: 30_000, cacheWrite1h: 30_000 }], agedAt: at, hourKept: 30_000, hourKeptAt: at, owed: 0, fresh: 0, held: 0, swapWrite: 0, rewrite: 0, holdGrowth: 0, heldSpared: 0 }, claude, at + 20 * 60_000), "the chat's cache is warm for the hour");
+		assert(asksForHour({ calls: [{ at, input: 0, cacheRead: 0, cacheWrite: 30_000, cacheWrite1h: 30_000 }], agedAt: at, hourKept: 30_000, hourKeptAt: at, owed: 0, fresh: 0, held: 0, swapWrite: 0, rewrite: 0, holdGrowth: 0, heldRead: 0 }, claude, at + 20 * 60_000), "the chat's cache is warm for the hour");
 		pause.recordChatCall(agentId, "conv_hour", claude, new Date(at));
 		assert(!pause.chatAtPause(agentId, "conv_hour", at + 5 * 60_000 - 1) && !pause.takePauseLearn(agentId, "conv_hour", at + 5 * 60_000 - 1), "no pause before 5 minutes");
 		assert(pause.chatAtPause(agentId, "conv_hour", at + 5 * 60_000), "a pause at 5 minutes: the next message may shorten");
@@ -229,7 +232,10 @@ try {
 		addSkippedEntries(sessionFile, [answer.id]);
 		assert(!cutIsLearned(sessionFile, cut, branch), "an answer a learn gave up on is skipped: the cut is not learned");
 		const skipped = shorteningDue({ view: numbers.net, numbers, cutLearned: cutIsLearned(sessionFile, cut, branch), atPause: true, netCutsUnlearned: false });
-		assert(!skipped.due, "a skipped cut at the net, NET_CUTS_UNLEARNED false: not cut, it stays in view");
+		assert(!skipped.due, "a skipped cut at the net, NET_CUTS_UNLEARNED false, while something may still be learned: not cut, it stays in view");
+		assert(nothingLeftToLearn(sessionFile, cut, branch) && !nothingLeftToLearn(sessionFile, branch, branch), "no learn will take anything of the cut any more; her newest message is still to be learned");
+		const settled = (view: number, atPause: boolean) => shorteningDue({ view, numbers, cutLearned: false, nothingToLearn: true, atPause, netCutsUnlearned: false });
+		assert(settled(numbers.net, false).due && !settled(numbers.net - 1, true).due, "and such a cut is summarised at the net, never at a pause below it");
 		assert(shorteningDue({ view: numbers.net, numbers, cutLearned: cutIsLearned(sessionFile, cut, branch), atPause: false, netCutsUnlearned: true }).due, "a skipped cut at the net, NET_CUTS_UNLEARNED true: cut, by a summary");
 		removeLearnedEntriesLocked(sessionFile, [answer.id]);
 		addLearnedEntries(sessionFile, [answer.id]);
@@ -339,7 +345,7 @@ try {
 		rooms.gateway.answerLearns = true;
 		try {
 			for (let n = 1; n === 1 || viewOf(room) < numbersNow().mark + (numbersNow().net - numbersNow().mark) / 2 || !nextCut(entriesOf(liveFile(room)), numbersNow().keptTail); n += 1) {
-				assert(n <= 40, "the view never passed the mark");
+				assert(n <= 80, "the view never passed the mark");
 				await room.say(`FACT fact ${n} is kept. ${long(n)}`);
 			}
 			const { leftOutOfLearning, requestLearn } = await import("../src/memory-learn.js");
@@ -364,15 +370,20 @@ try {
 		}
 	});
 
-	await row("11 a learn that gives up on its part marks it skipped: at a pause past the mark the room's cut is not taken and nothing leaves the chat, a later learn never pays for it again, and when the chat is shortened a summary takes its words", async () => {
+	await row("11 a learn that gives up on its part marks it skipped: a pause below the net pays for no summary of it, a later learn never pays for it again, and at the net a summary takes its words", async () => {
 		const room = await rooms.room("Skipped Part");
 		const word = (n: number) => `skipword${n}x`;
+		const learnsBefore = rooms.gateway.learnCalls.length;
 		rooms.gateway.learnsFail = true;
 		try {
 			for (let n = 1; n === 1 || viewOf(room) < numbersNow().mark + (numbersNow().net - numbersNow().mark) / 2 || !nextCut(entriesOf(liveFile(room)), numbersNow().keptTail); n += 1) {
-				assert(n <= 40, "the view never passed the mark");
+				assert(n <= 80, "the view never passed the mark");
 				await room.say(`${word(n)} ${long(n)}`);
 			}
+			// Learning counts a message a little smaller than the view does, so on some start texts everything still lies in
+			// its kept tail here, and its learn at the mark begins one message later.
+			const learnBegan = () => rooms.gateway.learnCalls.length > learnsBefore;
+			await waitUntil(learnBegan, "a learn begins", 5_000).catch(() => room.say(`${word(41)} ${long(41)}`));
 			const { leftOutOfLearning, requestLearn } = await import("../src/memory-learn.js");
 			const { readLearnedEntries } = await import("../src/room-learned-mark.js");
 			const path = entriesOf(liveFile(room));
@@ -390,6 +401,9 @@ try {
 
 			// A later learn reads only what came after: the skipped part is never paid for again.
 			const calls = rooms.gateway.learnCalls.length;
+			const giveUpAt = rooms.gateway.requests.length;
+			const partsBefore = segmentsOf(room).length;
+			const summariesOfIt = () => rooms.gateway.requests.slice(giveUpAt).filter((request, at) => request.summary && rooms.gateway.sent[giveUpAt + at]!.messages.some((message) => message.text.includes(word(1)))).length;
 			const later = await room.say("a later message after the learn gave up");
 			assert(later.failures.length === 0, "the later message is answered");
 			const laterIds = entriesOf(liveFile(room)).slice(path.length).filter(takesWords).filter((entry) => entry.type === "message").map((entry) => entry.id);
@@ -400,27 +414,24 @@ try {
 			const paidAgain = rooms.gateway.learnCalls.slice(calls).filter((call) => call.body.includes(word(1)));
 			assert(rooms.gateway.learnCalls.length > calls && paidAgain.length === 0, `the later learn asks only for what came after, got ${rooms.gateway.learnCalls.length - calls} calls, ${paidAgain.length} with the skipped part`);
 
+			// In a window this small the messages above can have reached the net already, which has it summarised at once.
 			lastCallAgo(room, SIX_MINUTES);
-			const parts = segmentsOf(room).length;
-			const after = await room.say("the first message after the pause");
-			assert(segmentsOf(room).length === parts && !after.requests.some((request) => request.summary), "at the pause the skipped part is not cut: no part closed, no summary");
-			assert(after.requests.some((request, at) => !request.summary && rooms.gateway.sent[rooms.gateway.requests.indexOf(request)]?.messages.some((message) => message.text.includes(word(1)))), "the model still reads the skipped part");
+			if (summariesOfIt() === 0 && viewOf(room) < numbersNow().net) {
+				const after = await room.say("the first message after the pause");
+				assert(segmentsOf(room).length === partsBefore && !after.requests.some((request) => request.summary), "at the pause the skipped part is not cut: no part closed, no summary");
+				assert(after.requests.some((request) => !request.summary && rooms.gateway.sent[rooms.gateway.requests.indexOf(request)]?.messages.some((message) => message.text.includes(word(1)))), "the model still reads the skipped part");
+			}
 
-			// On until the chat is shortened: with NET_CUTS_UNLEARNED false the net leaves it, and the model's own limit
-			// (refused past its window, as a provider does) has it summarised. What the skipped part said goes into the summary.
+			// On until the chat is shortened: at the net, or at the model's own limit (refused past its window, as a
+			// provider does), it is summarised, since no learn will ever take that part. What the skipped part said goes into the summary.
 			rooms.gateway.windows[MODEL.model] = WINDOW;
-			const summariesBefore = rooms.gateway.requests.filter((request) => request.summary).length;
-			let summarised = false;
-			for (let n = 100; !summarised; n += 1) {
+			for (let n = 100; summariesOfIt() === 0; n += 1) {
 				assert(n <= 160, "the chat was never shortened");
-				const from = rooms.gateway.requests.length;
 				await room.say(long(n));
-				summarised = rooms.gateway.requests.slice(from).some((request, at) => request.summary && rooms.gateway.sent[from + at]!.messages.some((message) => message.text.includes(word(1))));
-				const cutWithout = segmentsOf(room).length > parts && !rooms.gateway.requests.slice(from).some((request) => request.summary);
-				assert(!cutWithout, "the skipped part left the chat with no summary");
+				assert(segmentsOf(room).length === partsBefore || summariesOfIt() > 0, "the skipped part left the chat with no summary");
 			}
 			// The room's own summaries are spent like a learn call: a usage row each, with the provider's numbers.
-			const summaries = rooms.gateway.requests.filter((request) => request.summary).length - summariesBefore;
+			const summaries = rooms.gateway.requests.slice(giveUpAt).filter((request) => request.summary).length;
 			const spent = await summaryUsageOf(room.id);
 			assert(spent.length === summaries && spent.every((usage) => usage.kind === "upkeep" && usage.input > 0 && usage.output > 0), `a usage row for each of the room's ${summaries} summary calls, got ${JSON.stringify(spent)}`);
 		} finally {
@@ -434,11 +445,13 @@ try {
 		rooms.gateway.holdLearns = true;
 		try {
 			// The learn at the mark goes out and is held; the chat goes on until the view is at the net.
-			for (let n = 1; n === 1 || viewOf(room) < numbersNow().net; n += 1) {
-				assert(n <= 60, "the view never reached the net");
+			// The view counts the room's state too, which nothing learns: in a window this small it can reach the net a message before
+			// what was said reaches the mark. A learn goes out just after its answer, so each answer past the net is given a moment.
+			const learnIsOut = () => waitUntil(() => rooms.gateway.heldLearns.length >= 1, "the learn at the mark is out", 3_000).then(() => true, () => false);
+			for (let n = 1; n === 1 || viewOf(room) < numbersNow().net || !(await learnIsOut()); n += 1) {
+				assert(n <= 60, "the view never reached the net, or the learn at the mark never went out");
 				await room.say(long(n));
 			}
-			assert(rooms.gateway.heldLearns.length >= 1, "the learn at the mark is still out");
 			// The check before a message, called by hand on the room's own file: a real message can't carry netCutsUnlearned.
 			const last = [...rooms.gateway.sent].reverse().find((_, at) => !rooms.gateway.requests[rooms.gateway.requests.length - 1 - at]!.summary)!;
 			const branch = entriesOf(liveFile(room));

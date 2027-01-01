@@ -6,6 +6,8 @@ import type {
   SlidePrimitive,
 } from "@betteroffice/pptx";
 import { resolveScriptFallbackFace } from "@betteroffice/fonts";
+import { aptosStandIn } from "./aptos-stand-in";
+import { computerFont, familyNames } from "./computer-font";
 import { loadFace, presentationFace } from "./fonts";
 import type { DeckText, FallbackScript, FontStyle } from "./slide-text";
 
@@ -13,6 +15,13 @@ import type { DeckText, FallbackScript, FontStyle } from "./slide-text";
 type Want =
   | { readonly family: string; readonly script?: undefined }
   | { readonly script: FallbackScript; readonly family?: undefined };
+
+/** What each system calls its fonts for a script the app ships no face for, in the order they are tried. */
+const systemScriptFamilies: Partial<Record<FallbackScript, readonly string[]>> = {
+  "cjk-jp": ["Hiragino Sans", "Yu Gothic", "Meiryo", "MS Gothic", "Noto Sans CJK JP", "IPAPGothic"],
+  "cjk-kr": ["Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR"],
+  "cjk-sc": ["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SimSun", "Noto Sans CJK SC", "WenQuanYi Zen Hei"],
+};
 
 /** A face registered with both the engine and the browser. */
 type Face = { readonly want: Want; readonly style: FontStyle; readonly css: string };
@@ -23,54 +32,112 @@ type Face = { readonly want: Want; readonly style: FontStyle; readonly css: stri
  * name that the laid-out frames are renamed to. Painting then matches shaping, and the deck's names (such as Inter or
  * Segoe UI) never replace a font the painter itself needs.
  */
-export function slideFonts(deck: PresentationHandle, fonts: FontFaceSet) {
+export function slideFonts(
+  deck: PresentationHandle,
+  fonts: { add(face: FontFace): unknown },
+  carried: (family: string, style: FontStyle) => Promise<ArrayBuffer | undefined>,
+) {
   const faces = new Map<number, Face>();
   const names = new Map<string, string>();
   const registered = new Set<string>();
   const loads = new Map<string, Promise<void>>();
   const settled = new Set<string>();
 
-  /** Loads a face's bytes and browser face; the returned function registers both, so callers choose the order. */
-  const prepare = async (want: Want, requested: FontStyle) => {
+  /**
+   * The real font, from the file itself or else from the computer. A family there without the requested style gives its
+   * regular face, which the browser slants or emboldens, before any stand-in's own bold. A cut nobody has, such as
+   * Aptos Display, is drawn in its family, and Aptos itself in a font with its widths.
+   */
+  const real = async (family: string, requested: FontStyle) => {
+    const styles = [requested, { bold: false, italic: false }].filter(
+      (style, index) => index === 0 || !sameStyle(style, requested),
+    );
+
+    for (const name of familyNames(family)) {
+      for (const style of styles) {
+        const bytes =
+          (await carried(name, style)) ?? (await computerFont(name, style.bold, style.italic));
+
+        if (bytes) return { bytes, style };
+      }
+    }
+
+    const aptos = await aptosStandIn(family, requested.bold, requested.italic);
+
+    return aptos && { bytes: aptos, style: requested };
+  };
+
+  /** The computer's own face for a script the app ships none for, or else the app's. */
+  const scriptFace = async (script: FallbackScript) => {
+    for (const family of systemScriptFamilies[script] ?? []) {
+      const bytes = await computerFont(family, false, false);
+
+      if (bytes) return { bytes, style: { bold: false, italic: false } };
+    }
+
+    return undefined;
+  };
+
+  /** The app's own stand-in. */
+  const standIn = async (want: Want, requested: FontStyle) => {
     const source = want.script
       ? resolveScriptFallbackFace(want.script, requested.bold, requested.italic)
       : presentationFace(want.family, requested.bold, requested.italic);
 
-    if (!source) return;
+    if (!source) return undefined;
+
+    const bytes = await loadFace(source).catch(() => undefined);
 
     // A family without the requested style gets the face it has, which the browser then slants or emboldens. The engine
     // draws a bold run with a family's regular face but never the reverse, so a heavier stand-in, such as Arial Black's
     // bold one, registers at the requested style.
-    const style = {
-      bold: requested.bold && source.weight === 700,
-      italic: requested.italic && source.style === "italic",
-    };
+    return (
+      bytes && {
+        bytes,
+        style: {
+          bold: requested.bold && source.weight === 700,
+          italic: requested.italic && source.style === "italic",
+        },
+      }
+    );
+  };
+
+  /** Loads a face's bytes and browser face; the returned function registers both, so callers choose the order. */
+  const prepare = async (want: Want, requested: FontStyle) => {
     // The worker holds this deck's faces alone, so the names only need to differ from each other.
     const css = names.get(wantKey(want)) ?? `slide-${names.size}`;
-    const key = faceKey(want, style);
 
     names.set(wantKey(want), css);
 
-    if (registered.has(key)) return;
+    const browserFace = async (
+      found: { readonly bytes: ArrayBuffer; readonly style: FontStyle } | undefined,
+    ) => {
+      const face =
+        found &&
+        (await new FontFace(css, found.bytes, {
+          weight: found.style.bold ? "700" : "400",
+          style: found.style.italic ? "italic" : "normal",
+        })
+          .load()
+          .catch(() => undefined));
 
-    const buffer = await loadFace(source).catch(() => undefined);
+      return found && face && { ...found, face };
+    };
 
-    if (!buffer) return;
+    // A real font the browser refuses, such as a damaged one, leaves its place to the stand-in.
+    const loaded =
+      (await browserFace(await (want.script ? scriptFace(want.script) : real(want.family, requested)))) ??
+      (await browserFace(await standIn(want, requested)));
 
-    const browser = await new FontFace(css, buffer, {
-      weight: style.bold ? "700" : "400",
-      style: style.italic ? "italic" : "normal",
-    })
-      .load()
-      .catch(() => undefined);
+    if (!loaded) return;
 
-    if (!browser) return;
+    const { bytes: buffer, style, face: browser } = loaded;
+    const key = faceKey(want, style);
 
     return () => {
       if (registered.has(key)) return;
 
       registered.add(key);
-      fonts.add(browser);
 
       const face = {
         family: want.script ? css : want.family,
@@ -78,11 +145,15 @@ export function slideFonts(deck: PresentationHandle, fonts: FontFaceSet) {
         bytes: new Uint8Array(buffer),
       };
 
-      faces.set(want.script ? deck.registerFallbackFont(face) : deck.registerFont(face), {
-        want,
-        style,
-        css,
-      });
+      // A font the browser takes and the engine does not is passed over, rather than keeping the deck from opening.
+      try {
+        faces.set(want.script ? deck.registerFallbackFont(face) : deck.registerFont(face), {
+          want,
+          style,
+          css,
+        });
+        fonts.add(browser);
+      } catch {}
     };
   };
 

@@ -16,6 +16,8 @@ export interface SegmentTurn {
 	answer: string;
 	/** The person's message was sent with Learning off, or forgotten: its entry is named in the marks. */
 	mark?: "learningOff" | "forgotten";
+	/** When it was said, as an ISO time; now without it. */
+	saidAt?: string;
 }
 
 export interface WrittenSegments {
@@ -94,8 +96,9 @@ export async function writeSegmentedConversation(input: {
 		const marks: { learningOff: string[]; forgotten: string[] } = { learningOff: [], forgotten: [] };
 		let stretchEndsAt = "";
 		for (const [at, turn] of fileTurns.entries()) {
-			const user = session.appendMessage({ role: "user", content: turn.user, timestamp: Date.now() } as any);
-			const answer = session.appendMessage(answerMessage(turn.answer) as any);
+			const saidAt = turn.saidAt ? { timestamp: Date.parse(turn.saidAt) } : {};
+			const user = session.appendMessage({ role: "user", content: turn.user, timestamp: Date.now(), ...saidAt } as any);
+			const answer = session.appendMessage({ ...answerMessage(turn.answer), ...saidAt } as any);
 			if (turn.mark) marks[turn.mark].push(user);
 			if (isLive || at < fileTurns.length - 1) stretchEndsAt = answer;
 		}

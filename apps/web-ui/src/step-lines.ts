@@ -4,14 +4,20 @@
  * and tells a refusal (the app's rules, the room's settings or the person kept
  * the step from running) from a failure (the step ran and did not work).
  */
+import { MAKE_IMAGE_TOOL_NAME, type NotMade } from "../../web-server/src/pictures/picture-words";
+import { MADE_HERE_INSTEAD, NOTHING_WRITTEN_YET, STILL_MADE_UP } from "../../web-server/src/files-asked";
+import { NOTHING_SEARCHED_BEFORE_USE, NOTHING_SEARCHED_YET, NOTHING_SET_UP, searchGaveWay } from "../../web-server/src/web-names";
 import { contentPolicyPlainLine } from "../../../pi-package/extensions/content-policy/words";
-import { STOPPED_BEFORE_ANSWER_SENTENCE } from "../../web-server/src/turn-ended-by";
+import { ASK_TO_OPEN_TOOL_NAME } from "../../web-server/src/persistent-room-tool-policy";
+import { STOPPED_BEFORE_ANSWER_SENTENCE, STOPPED_BEFORE_FINISHED_SENTENCE } from "../../web-server/src/turn-ended-by";
 import { BOX_FAULT_SENTENCE, NOBODY_TO_OPEN_PAGE, PAGE_DECLINED, RUN_OUTSIDE_BOX_TOOL_NAME } from "../../web-server/src/room-box/card-text";
 import { connectorApprovalTitle, connectorBlockedLine } from "../../web-server/src/room-approval-titles";
 import { connectorAwayNote, declinedQuestionNoteText } from "../../web-server/src/thread-items-by-id";
 import { connectorCallEnd, connectorCallEndLine } from "../../web-server/src/connector-call-ends";
-import { connectorCallFailure, connectorFailureLine, unknownToolLine } from "../../web-server/src/connector-call-failures";
+import { connectorCallFailure, connectorFailureLine, PERSON_WROTE_ERROR, unknownToolLine } from "../../web-server/src/connector-call-failures";
+import { HELD_FOR_THE_PERSON } from "../../web-server/src/scheduled-run-question-declined";
 import { onlyEditorsCan } from "./room-read-only";
+import { plural, said, t } from "./words";
 
 /** The step a refusal came from: its tool, what it was asked, and the details the tool sent back. */
 type Step = { name?: string; args?: any; details?: any };
@@ -19,6 +25,7 @@ type Step = { name?: string; args?: any; details?: any };
 // The connector gate's answers when a call did not run (mcp/room-scope.ts): the person's No, and a card nobody
 // could answer, which ends with what the model must do; a change there must change its match here.
 const CONNECTOR_DECLINED = /^(You declined this, so nothing changed in .+?\.)(?: |$)/;
+const NO_FROM_PERSON = "You declined this, so nothing changed in "; // not shown
 const CONNECTOR_UNANSWERED = / Nothing was sent to (.+?)\. Leave this undone and say so\.$/;
 
 /** `settingsReadOnly`: the person reading can only chat in this room, so can't change its settings (room-read-only.ts). */
@@ -40,10 +47,6 @@ export function readableToolName(name: string): string {
 	return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
-// The runtime's answer when the model asks for a tool the room does not have:
-// the step's label says it ("No such tool"), so it has no line of its own.
-const NO_SUCH_TOOL = /^Tool (\S+) not found$/;
-
 // The stop's answer to a turn's questions: STOP_QUESTIONS_SENTENCE in server-stop.ts.
 const STOPPED_BEFORE_ASKING = /^exxperts is stopping, so questions cannot be answered now\./;
 
@@ -51,12 +54,12 @@ const STOPPED_BEFORE_ASKING = /^exxperts is stopping, so questions cannot be ans
 const STOPPED_BEFORE_ANSWER = new RegExp(`^${STOPPED_BEFORE_ANSWER_SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 
 // Something off in this room, and the way to turn it on: its pane in Room settings, or, for someone who can only chat, who can.
-const offInRoom = (off: string, turnOn: string, pane: string): Line => (_match, _step, settingsReadOnly) => `${off} ${settingsReadOnly ? onlyEditorsCan(turnOn) : `You can ${turnOn} in Room settings, ${pane}.`}`;
+const offInRoom = (off: string, turnOn: string, pane: string): Line => (_match, _step, settingsReadOnly) => `${said(off)} ${settingsReadOnly ? onlyEditorsCan(said(turnOn)) : t("You can {turnOn} in Room settings, {pane}.", { turnOn: said(turnOn), pane: said(pane) })}`;
 
 const CONNECTOR_OFF = offInRoom("This connector is not on for this room.", "turn it on", "Connectors");
 
 /** The skills folder's line while the room's commands are off. */
-export const SKILLS_FOLDER_COMMANDS_OFF_LINE = "Opens to this room only while Commands is on (Room settings, Folder).";
+export const SKILLS_FOLDER_COMMANDS_OFF_LINE = "Opens to this room only while its commands are on (in Room settings).";
 
 // Each pattern is a sentence the tools write (persistent-room-workspace-tools.ts,
 // the runtime's file tools, mcp/room-scope.ts, persistent-room-skill-tool.ts,
@@ -83,6 +86,7 @@ const REFUSED_LINES: Array<[RegExp, Line]> = [
 	[/^No MCP connectors are enabled for this room\./, offInRoom("No connector is on for this room.", "turn one on", "Connectors")],
 	[/^Tool "[^"]*" (?:belongs to a connector that is not enabled for|is not available in) this room\./, CONNECTOR_OFF],
 	[/^Skill "[^"]*" is not enabled for this room\./, offInRoom("This skill is not on for this room.", "turn it on", "Skills")],
+	[/^Nobody is here to allow this address/, "You weren't there to allow this page, so it stayed closed."],
 	[/^The user declined this command\./, "You declined this command."],
 	[STOPPED_BEFORE_ASKING, "exxperts was stopping, so it could not ask you."],
 	[STOPPED_BEFORE_ANSWER, "You pressed Stop before answering."],
@@ -90,7 +94,7 @@ const REFUSED_LINES: Array<[RegExp, Line]> = [
 	// Switched off in Settings (in AI setup, in older conversations), or off on a shared server: the tool's own sentence already says who turns it back on, and where.
 	[/^(Web search is switched off in (?:Settings|AI setup under Web search)\. Turn it back on there to use it\.|Web search is off on this server\. Your admin can turn it on under Web search\.)/, (match) => match[1]],
 	// A room runs one specialist at a time (room-socket.ts), so the count is usually 1.
-	[/^The specialist limit \((\d+) at a time\) is reached\./, (match) => (match[1] === "1" ? "1 specialist is already working. Try again when it finishes." : `${match[1]} specialists are already working. Try again when one finishes.`)],
+	[/^The specialist limit \((\d+) at a time\) is reached\./, (match) => plural(Number(match[1]), "{n} specialist is already working. Try again when it finishes.|{n} specialists are already working. Try again when one finishes.")],
 ];
 
 // The runtime's check of what the assistant sent against the tool's description, before the tool starts (runtime/packages/ai/src/utils/validation.ts).
@@ -101,23 +105,64 @@ export function inputRefusedByRuntime(result: unknown): boolean {
 	return typeof result === "string" && RUNTIME_INPUT_REFUSAL.test(result);
 }
 
+// fetch_url's movedAwayLine.
+const SENT_ON = /^The page at \S+ sent the reader to another address, (\S+), which was not opened\./;
+const hostOf = (address: string): string => { try { return new URL(address).host; } catch { return address; } };
+
+/** A search answered with the address the person had written (room-web-reader.ts): nothing failed, and the room opens the page next. */
+export const searchSkipped = (step: { name: string; status?: string; result?: unknown }): boolean => step.name === "web_search" && typeof step.result === "string" && searchGaveWay(step.result);
+/** A search the app held back over a private word, as nobody was there to allow it (search-asks.ts). */
+export const searchHeldBack = (step: { name: string; result?: unknown }): boolean => step.name === "web_search" && typeof step.result === "string" && /^Not searched: it would tell .* nobody is here to allow that\./.test(step.result);
+/** One that gave way to the links of a page the room had read. */
+export const searchGaveWayToLinks = (step: { name: string; status?: string; result?: unknown }): boolean => searchSkipped(step) && [NOTHING_SEARCHED_YET, NOTHING_SEARCHED_BEFORE_USE].some((begins) => String(step.result).startsWith(begins));
+
+/** A task sent back to open the person's page first (room-web-reader.ts): nothing failed, and the room opens it next. */
+export const taskGaveWay = (step: { name: string; result?: unknown }): boolean => step.name === "suggest_task" && typeof step.result === "string" && step.result.startsWith(NOTHING_SET_UP);
+
+/** The app's own words to the AI for a change it sent back (scheduled-task-change-tool.ts): which one is meant, not to stop what is to move, none is on, or it is so already. */
+const SENT_BACK = /^(?:Which task\?|stop switches the reminder off, and |This room has no scheduled task |Done already: |The task says that already\.)/;
+/** A change of a scheduled task the app sent back to the AI: nothing changed, and the answer says or asks what matters. One that failed for any other reason keeps its line. */
+export const taskChangeGaveWay = (step: { name: string; status?: string; result?: unknown }): boolean => step.status === "error" && (step.name === "change_task" || step.name === "suggest_task") && typeof step.result === "string" && SENT_BACK.test(step.result);
+
+/** A write sent back to read the person's file first (room-web-reader.ts): nothing failed, and the room reads it next. */
+export const writeGaveWay = (step: { name: string; result?: unknown }): boolean => step.name === "write" && typeof step.result === "string" && (step.result.startsWith(NOTHING_WRITTEN_YET) || step.result.startsWith(STILL_MADE_UP));
+
+/** A long job that wasn't started, because the room can do it here at once (web-server room-jobs/job-tools.ts). */
+export const jobGaveWay = (step: { name: string; result?: unknown }): boolean => step.name === "start_job" && typeof step.result === "string" && step.result.startsWith(MADE_HERE_INSTEAD);
+
+/** Whether the page answered with an address on another site instead of itself: it was there, so nothing failed. */
+export const pageSentOn = (step: Step & { result?: unknown }): boolean => step.name === "fetch_url" && typeof step.result === "string" && SENT_ON.test(step.result);
+
+/** What a site's number says to a reader. */
+export function siteAnswered(answer: string): string {
+	if (!/^(?:The site answered )?[345]\d\d\b/.test(answer)) return answer.charAt(0).toUpperCase() + answer.slice(1);
+	const code = Number(/\b[345]\d\d\b/.exec(answer)?.[0]);
+	if (code === 401 || code === 403) return "The site doesn't let the room read this page.";
+	if (code === 404 || code === 410) return "The site has no page at this address.";
+	if (code === 429) return "The site was asked too often and wants a pause.";
+	if (code >= 500) return "The site had a problem of its own.";
+	return "The site didn't give the page.";
+}
+
 const FAILED_LINES: Array<[RegExp, Line]> = [
 	// Folder mode names what is missing as Full access does, from the step's own path.
-	[/^File not found in selected workspace\./, (_match, step) => (lastName(String(step.args?.path ?? "")) ? `There is no file called ${lastName(String(step.args.path))}.` : null)],
-	[/^Path not found in selected workspace\./, (_match, step) => (lastName(String(step.args?.path ?? "")) ? `There is no file or folder called ${lastName(String(step.args.path))}.` : null)],
-	[/^Grep pattern is not a valid JavaScript regular expression\./, "That search pattern could not be read."],
-	[/^Path not found: (.+)$/, (match) => `There is no file or folder called ${lastName(match[1])}.`],
-	[/^ENOENT: no such file or directory, \w+ '([^']*)'/, (match) => `There is no file called ${lastName(match[1])}.`],
-	[/^Could not find the exact text in (.+?)\. The old text must match exactly/, (match) => `The text to change was not found in ${match[1]}; nothing was changed.`],
-	[/^"([^"]*)" is a native Pi tool\./, (match) => `${match[1]} is one of the room's own tools, not a connector's.`],
+	[/^File not found in selected workspace\./, (_match, step) => { const name = lastName(String(step.args?.path ?? "")); return name ? t("There is no file called {name}.", { name }) : null; }],
+	[/^Path not found in selected workspace\./, (_match, step) => { const name = lastName(String(step.args?.path ?? "")); return name ? t("There is no file or folder called {name}.", { name }) : null; }],
+	[/^Grep pattern is not a valid JavaScript regular expression\./, "The search was written wrongly, so nothing was searched."],
+	[/^Path not found: (.+)$/, (match) => t("There is no file or folder called {name}.", { name: lastName(match[1]) })],
+	[/^ENOENT: no such file or directory, \w+ '([^']*)'/, (match) => t("There is no file called {name}.", { name: lastName(match[1]) })],
+	[/^Could not find the exact text in (.+?)\. The old text must match exactly/, (match) => t("The text to change was not found in {file}; nothing was changed.", { file: match[1] })],
+	[/^"([^"]*)" is a native Pi tool\./, (match) => t("{tool} is one of the room's own tools, not a connector's.", { tool: match[1] })],
 	[RUNTIME_INPUT_REFUSAL, "The assistant sent something this tool couldn't use, so nothing ran."],
 	[/^This room has no files\W+(?:so )?there is nothing to search\./, "This room has no files to search."],
 	// fetch_url: the model also gets what the site sent back; the card keeps what the site answered.
-	[/^Couldn't read page: the site answered ([^\n]*\.)(?:\n|$)/, (match) => `The site answered ${match[1]}`],
+	[SENT_ON, (match) => t("It sends on to {site}.", { site: hostOf(match[1]) })],
+	[/^Couldn't read page: the site checks for robots/, "The site checks for robots, which only you can pass."],
+	[/^Couldn't read page: the site answered ([^\n]*\.)(?:\n|$)/, (match) => siteAnswered(/^\d/.test(match[1]!) ? match[1]! : `The site answered ${match[1]}`)], // not shown
 	[/^Cannot read "[^"]*" \S+ content type "application\/pdf" is not textual/, "It is a PDF file."],
 	[/^Cannot read "[^"]*" \S+ content type "[^"]*" is not textual/, "It is a file, not a page of text."],
 	[/^Fetch failed: Request to \S+ failed: fetch failed/, "Nothing answered at that address."],
-	[/^"([^"]*)" is not a specialist template\./, (match) => `No specialist called "${match[1]}" in this room.`],
+	[/^"([^"]*)" is not a specialist template\./, (match) => t("No specialist called \"{name}\" in this room.", { name: match[1] })],
 ];
 
 /**
@@ -126,12 +171,23 @@ const FAILED_LINES: Array<[RegExp, Line]> = [
  * note's for a card nobody answered. Null for any other step, a card Stop answered among them.
  */
 export function connectorNotRunLine(step: Step & { result?: unknown }): string | null {
+	const line = notRunAsKept(step);
+	return line && said(line);
+}
+
+function notRunAsKept(step: Step & { result?: unknown }): string | null {
 	const result = step.result;
 	if ((step.name !== "mcp" && typeof step.details?.connectorId !== "string") || typeof result !== "string") return null;
 	// A tool the person blocked on its connector's page, by what its card would have asked to use.
 	if (step.details?.error === "connector_tool_blocked" && typeof step.details.use === "string" && step.details.use) return connectorBlockedLine(step.details.use);
 	const declined = CONNECTOR_DECLINED.exec(result);
-	if (declined) return declined[1];
+	// A message sent instead is a no, but not one they gave: they only asked something.
+	if (declined) {
+		const connector = declined[1].slice(NO_FROM_PERSON.length, -1);
+		return result.includes("They sent a message instead") ? t("You wrote something first, so nothing changed in {connector}.", { connector }) : t("You declined this, so nothing changed in {connector}.", { connector });
+	}
+	if (waitedForMessage(step)) return "You wrote something while the room worked, so it read that first. Nothing was sent or changed.";
+	if (keptForYes(step)) return "Nobody was there, so it was kept for your yes. Nothing was sent then.";
 	const connector = CONNECTOR_UNANSWERED.exec(result)?.[1];
 	if (!connector || stoppedBeforeAsking(result) || stoppedBeforeAnswer(result)) return null;
 	// What the card asked to use, as the gate keeps it with the refusal.
@@ -143,6 +199,17 @@ export function connectorNotRunLine(step: Step & { result?: unknown }): string |
 	return declinedQuestionNoteText(connectorApprovalTitle(readableToolName(server && tool.startsWith(prefix) ? tool.slice(prefix.length) : tool), connector));
 }
 
+/** Whether a scheduled task kept this for the person's yes, which then stands under the chat: nobody has to say what was meant again. */
+export const keptForYes = (step: { result?: unknown }): boolean => typeof step.result === "string" && step.result.startsWith(HELD_FOR_THE_PERSON);
+
+/** Whether a change in an everyday app was kept back because the person had written and the room hadn't read it yet. */
+export const waitedForMessage = (step: Step): boolean => step.details?.error === PERSON_WROTE_ERROR;
+
+/** Whether a connector call that did not run was the person's own No, rather than a card nobody answered. */
+export function connectorDeclinedByPerson(step: { result?: unknown }): boolean {
+	return typeof step.result === "string" && CONNECTOR_DECLINED.test(step.result);
+}
+
 /**
  * A connector call the answer's stop or a time limit ended: its line, by the
  * connector's name the room kept with it (mcp/room-scope.ts). The step's result
@@ -152,7 +219,7 @@ export function connectorNotRunLine(step: Step & { result?: unknown }): string |
 export function connectorCallEndedLine(step: Step): string | null {
 	const end = connectorCallEnd(step.details);
 	const connector = step.details?.connector;
-	return end && typeof connector === "string" && connector ? connectorCallEndLine(end, connector) : null;
+	return end && typeof connector === "string" && connector ? said(connectorCallEndLine(end, connector)) : null;
 }
 
 /** A connector call the person kept from running (their No to it using the room's model): not run, never failed. */
@@ -172,18 +239,27 @@ export function connectorFailedLine(step: Step, sharedServer = false, remote = f
 	const connector = step.details?.connector;
 	// A tool no connector of the room has: the name the assistant asked for, in place of the search hint meant for it.
 	const asked = step.details?.requestedTool;
-	if (failure === "no-such-tool" && !connector && typeof asked === "string" && asked) return { line: unknownToolLine(asked), refused: false };
+	if (failure === "no-such-tool" && !connector && typeof asked === "string" && asked) return { line: said(unknownToolLine(asked)), refused: false };
 	if (!failure || typeof connector !== "string" || !connector) return null;
-	const said = connectorFailureLine(failure, connector, sharedServer ? "shared" : remote ? "remote" : "computer");
-	if (!said) return null;
+	const failed = connectorFailureLine(failure, connector, sharedServer ? "shared" : remote ? "remote" : "computer");
+	if (!failed) return null;
 	const id = step.details?.connectorId;
-	return { line: said.line, refused: connectorCallRefused(step), ...(said.opensSettings && typeof id === "string" && id ? { opensConnector: id } : {}) };
+	return { line: said(failed.line), refused: connectorCallRefused(step) || failure === "only-reads" || failure === "only-reads-link", ...(failed.opensSettings && typeof id === "string" && id ? { opensConnector: id } : {}) };
 }
+
+/** Why no picture was made, where the reason says it all and nothing went wrong. */
+const PICTURE_NOT_TRIED: ReadonlySet<unknown> = new Set<NotMade>(["refused", "none", "limit", "many"]);
 
 /** What a failed step's card says: its plain line, whether the step was refused rather than failed, and a connector whose page its line opens. Null when the result has no known cause. `sharedServer`: the page is on a server many people share; `remote`: a device reaching the computer remotely; `settingsReadOnly`: the person reading can only chat in this room. */
 export function stepOutcome(result: string, step: Step = {}, sharedServer = false, remote = false, settingsReadOnly = false): { line: string; refused: boolean; opensConnector?: string } | null {
+	const outcome = outcomeAsKept(result, step, sharedServer, remote, settingsReadOnly);
+	return outcome && { ...outcome, line: said(outcome.line) };
+}
+
+function outcomeAsKept(result: string, step: Step, sharedServer: boolean, remote: boolean, settingsReadOnly: boolean): ReturnType<typeof stepOutcome> {
 	const policy = contentPolicyPlainLine(result);
 	if (policy) return { line: policy, refused: true };
+	if (step.name === MAKE_IMAGE_TOOL_NAME && typeof step.details?.line === "string") return { line: step.details.line, refused: PICTURE_NOT_TRIED.has(step.details.notMade) };
 	const connectorNotRun = connectorNotRunLine({ ...step, result });
 	if (connectorNotRun) return { line: connectorNotRun, refused: true };
 	if (boxFault({ ...step, result })) return { line: BOX_FAULT_SENTENCE, refused: false };
@@ -202,8 +278,8 @@ export function stepOutcome(result: string, step: Step = {}, sharedServer = fals
 		for (const [pattern, line] of lines) {
 			const match = pattern.exec(result);
 			if (!match) continue;
-			const said = typeof line === "string" ? line : line(match, step, settingsReadOnly);
-			return said ? { line: said, refused } : null;
+			const words = typeof line === "string" ? line : line(match, step, settingsReadOnly);
+			return words ? { line: words, refused } : null;
 		}
 	}
 	return null;
@@ -214,14 +290,24 @@ export function stepPlainLine(result: string, step: Step = {}, sharedServer = fa
 	return stepOutcome(result, step, sharedServer)?.line ?? null;
 }
 
-/** The tool a step asked for that the room does not have, by its internal name; null for any other result. */
-export function missingToolName(result: string | undefined): string | null {
-	return typeof result === "string" ? (NO_SUCH_TOOL.exec(result)?.[1] ?? null) : null;
-}
+/** How exxperts begins what it says of a browser step it held back before anyone was asked (browser-tool.ts). */
+export const HELD_EARLY = /^Not (?:pressed|typed|sent) yet: /;
 
-/** Why the web reader didn't open a page: the person said no on its card, or nobody was there to answer it. Null for any other step. */
-export function pageNotOpened(step: Step & { status?: string; result?: unknown }): "declined" | "nobody" | null {
-	if (step.name !== "fetch_url" || step.status !== "error" || typeof step.result !== "string") return null;
+/** Why the web reader didn't open a page, or the browser didn't do its step: the person said no on its card, or nobody was there to answer it, or what it wanted to fill in is the person's own, or exxperts held it back so the room puts something right first. Null for any other step. */
+export function pageNotOpened(step: Step & { status?: string; result?: unknown }): "declined" | "nobody" | "yours" | "early" | null {
+	// Asked for several pages at once: the step itself went through, and says what the answer was.
+	if (step.name === ASK_TO_OPEN_TOOL_NAME) return step.details?.notOpened === "declined" || step.details?.notOpened === "nobody" ? step.details.notOpened : null;
+	if (step.name === MAKE_IMAGE_TOOL_NAME) return step.details?.notMade === "declined" || step.details?.notMade === "nobody" ? step.details.notMade : null;
+	if ((step.name !== "fetch_url" && step.name !== "browser") || typeof step.result !== "string") return null;
+	// A step of the browser whose page was stopped from sending ends as done, with that note.
+	if (step.name === "browser" && typeof step.details?.early === "string") return "early";
+	if (step.name === "browser" && Array.isArray(step.details?.sent) && step.details.sent.some((each: { decision?: unknown }) => each?.decision === "yours")) return "yours";
+	if (step.name === "browser" && step.details?.refused === true) return Array.isArray(step.details.sent) && step.details.sent.some((each: { decision?: unknown }) => each?.decision === "nobody") ? "nobody" : "declined";
+	if (step.status !== "error") return null;
+	if (step.name === "browser" && HELD_EARLY.test(step.result)) return "early";
+	if (step.name === "browser" && /^The person (?:said no|declined)\b/.test(step.result)) return "declined";
+	if (step.name === "browser" && /^Nobody (?:is|was) here to allow/.test(step.result)) return "nobody";
+	if (step.name === "browser" && / is for (?:payment card details|a password or code), which you never type/.test(step.result)) return "yours";
 	if (step.result.startsWith(PAGE_DECLINED)) return "declined";
 	if (step.result.startsWith(NOBODY_TO_OPEN_PAGE)) return "nobody";
 	return null;
@@ -250,6 +336,11 @@ export function stoppedBeforeAsking(result: string | undefined): boolean {
 /** A step whose question the person's Stop answered: it did not happen. */
 export function stoppedBeforeAnswer(result: string | undefined): boolean {
 	return typeof result === "string" && result.startsWith(STOPPED_BEFORE_ANSWER_SENTENCE);
+}
+
+/** A browser step the Stop ended while it was under way or waited for its page. */
+export function stoppedBeforeFinished(result: string | undefined): boolean {
+	return typeof result === "string" && result.startsWith(STOPPED_BEFORE_FINISHED_SENTENCE);
 }
 
 /** A command ended by Stop: the shell tool ends its result with this line. */

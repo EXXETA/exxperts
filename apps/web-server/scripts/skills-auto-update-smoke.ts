@@ -486,7 +486,7 @@ try {
 
 	await row("11b on a Mac without Apple's command line tools neither the pass nor the page's own check opens an install window; a person's own check still does", async () => {
 		if (process.platform !== "darwin") {
-			console.log("  11b skipped: only a Mac has Apple's stand-in git");
+			console.log("  SKIPPED: 11b, only on macOS: only a Mac has Apple's stand-in git");
 			return;
 		}
 		const tools = repoWith("tools", ["upsilon"]);

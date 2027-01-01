@@ -90,7 +90,7 @@ try {
 	// 3. The list: these smokes run with the real flush, and every other one,
 	// this one too, gets the no-op.
 	{
-		assert(JSON.stringify(KEEP_REAL_FLUSH) === JSON.stringify(["folder-contract-smoke.ts", "folder-contract-faults-smoke.ts", "room-state-message-smoke.ts"]), `the list of smokes with the real flush changed: ${KEEP_REAL_FLUSH.join(", ")}`);
+		assert(JSON.stringify(KEEP_REAL_FLUSH) === JSON.stringify(["folder-contract-smoke.ts", "room-state-message-smoke.ts"]), `the list of smokes with the real flush changed: ${KEEP_REAL_FLUSH.join(", ")}`);
 		for (const name of KEEP_REAL_FLUSH as string[]) {
 			assert(fs.existsSync(path.join(scriptDir, name)), `${name} is on the list but is no smoke`);
 			assert(noFlushNodeOptions("--stack-trace-limit=0", name, os.tmpdir()) === "--stack-trace-limit=0", `${name} keeps its NODE_OPTIONS as they are`);

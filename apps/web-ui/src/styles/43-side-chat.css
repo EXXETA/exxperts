@@ -1,0 +1,19 @@
+/* Asking on the side of a chat (components/side-chat.tsx): the right side's place, with a chat's own messages and box in it. */
+.side-chat-thread { display: flex; flex: 1; flex-direction: column; gap: 24px; min-height: 0; padding: 8px 16px 20px; overflow-y: auto; overscroll-behavior: contain; }
+.side-chat-turn { display: flex; flex: none; flex-direction: column; gap: 14px; scroll-margin-top: 8px; }
+/* The newest question stands at the top and stays there while its answer comes: what is read never moves. */
+.side-chat-turn.is-newest:not(:first-child) { min-height: 100%; }
+.side-chat-turn > .reply-quote { align-self: flex-end; max-width: 85%; margin-bottom: -6px; }
+.side-chat :is(.bubble-row, .bubble-col) { max-width: 100%; }
+.side-chat-first { max-width: 32ch; margin: auto; color: var(--exx-text-muted); font: var(--type-body); text-align: center; text-wrap: pretty; }
+.side-chat-line { margin: 0; color: var(--exx-text-muted); font: var(--type-body); }
+.side-chat-line button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.side-chat-line button:hover { color: var(--exx-text); }
+.side-bring { align-self: flex-start; margin-top: -10px; }
+.side-chat > .composer.memory-ask-box { flex: none; width: auto; margin: 0; padding: 0 12px 16px; border: 0; background: none; }
+.side-chat .composer-box > .reply-quotes { order: -1; flex: 1 0 100%; }
+@media (max-width: 760px) {
+	/* The room's own box is out of sight under it; this one is not. */
+	.workbench.with-file-pane .side-chat > .composer { visibility: visible; padding-bottom: calc(16px + max(env(safe-area-inset-bottom, 0px), var(--phone-keyboard-lift, 0px))); }
+	.side-chat-line button { min-height: 44px; }
+}

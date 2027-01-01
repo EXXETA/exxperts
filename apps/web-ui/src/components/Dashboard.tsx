@@ -1,8 +1,14 @@
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { whenForgotten } from "./kept-state";
+import { useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "../api";
+import { clock, clockHour } from "../clock";
 import { knownRemoteClientContext, refreshRemoteClientContext, sharedServerRole, useRemoteClientContext } from "../remote-client-context";
-import { CloseIcon } from "./icons";
-import { UsagePage, UsageWaiting } from "./usage-page";
+import { Choices } from "./choices";
+import { ArchiveIcon, BrainIcon, ChevronDownIcon, CloseIcon, DownloadIcon } from "./icons";
+import { RoomDoor, roomColour } from "./room-door";
+import { WEEKDAYS } from "../usage-view";
+import { UsagePage } from "./usage-page";
+import { BarsChart, Rhythm, ToRooms, UsageEmpty, UsageMark, UsagePlaceholder, UsageWaiting } from "./usage-parts";
 import { canonicalModelName, formatModelWithProvider, modelDisplayName } from "../model-names";
 import {
 	COMPANY_USAGE_CSV_HOVER,
@@ -18,6 +24,8 @@ import {
 	allInput,
 	cacheWords,
 } from "../usage-words";
+import { plural, t } from "../words";
+import { withParts } from "../words-with-parts";
 
 interface UsageRow {
 	agent: string;
@@ -47,6 +55,7 @@ const KIND_LABELS: Record<string, string> = {
 	hivemind: "Ask your rooms",
 	cli: "CLI",
 	consult: "Consult",
+	task: "Jobs",
 };
 
 function fmtTok(n: number): string {
@@ -58,14 +67,14 @@ function fmtTok(n: number): string {
 
 function fmtAgo(ts: number): string {
 	const s = Math.round((Date.now() - ts) / 1000);
-	if (s < 60) return s + "s ago";
-	if (s < 3600) return Math.round(s / 60) + "m ago";
-	if (s < 86400) return Math.round(s / 3600) + "h ago";
-	return Math.round(s / 86400) + "d ago";
+	if (s < 60) return t("{n}s ago", { n: s });
+	if (s < 3600) return t("{n}m ago", { n: Math.round(s / 60) });
+	if (s < 86400) return t("{n}h ago", { n: Math.round(s / 3600) });
+	return t("{n}d ago", { n: Math.round(s / 86400) });
 }
 
 function turnsNote(turns: number): string {
-	return `${turns.toLocaleString()} turn${turns === 1 ? "" : "s"}`;
+	return plural(turns, "{n} turn|{n} turns");
 }
 
 type ModelFields = Pick<UsageRow, "model" | "modelLabel" | "modelName" | "provider">;
@@ -87,10 +96,14 @@ const CONTEXT_RETRY_MS = 5000;
 // read there, so nothing reads usage until the server has said which
 // kind it is. useRemoteClientContext says "this computer" before that and
 // after a failed read, so only an answer opens either page.
-export function Dashboard() {
+/** The server has said on this page whose usage this is: going back, the page needn't ask again before it shows any. */
+let answeredHere = false;
+whenForgotten(() => { answeredHere = false; });
+
+export function Dashboard({ onLeave }: { /** In Settings: a link to a room, or to all of them, was pressed. */ onLeave?: () => void }) {
 	const context = useRemoteClientContext();
 	const { sharedServer } = context;
-	const [contextKnown, setContextKnown] = useState(() => knownRemoteClientContext()?.sharedServer === true);
+	const [contextKnown, setContextKnown] = useState(() => answeredHere || knownRemoteClientContext()?.sharedServer === true);
 	useEffect(() => {
 		if (contextKnown) return;
 		let alive = true;
@@ -98,7 +111,7 @@ export function Dashboard() {
 		const ask = () => {
 			void refreshRemoteClientContext().then((result) => {
 				if (!alive) return;
-				if (result === "answered") setContextKnown(true);
+				if (result === "answered") setContextKnown(answeredHere = true);
 				else if (result === "no answer") retry = setTimeout(ask, CONTEXT_RETRY_MS);
 			});
 		};
@@ -107,21 +120,25 @@ export function Dashboard() {
 	}, [contextKnown]);
 	if (!contextKnown) return <UsageWaiting />;
 	if (sharedServer) return <SharedUsage admin={sharedServerRole(context) === "admin"} />;
-	return <UsagePage />;
+	return <UsagePage onLeave={onLeave} />;
 }
 
 // The words for each background kind inside a sentence; the kind ids are stored and never shown.
 const BACKGROUND_KIND_WORDS: Record<string, string> = {
-	upkeep: "upkeep",
-	consult: "consult",
-	scheduled: "scheduled",
+	upkeep: t("upkeep"),
+	consult: t("consult"),
+	scheduled: t("scheduled"),
 	hivemind: KIND_LABELS.hivemind,
-	cli: "cli",
+	cli: t("cli"),
 };
 
 interface BarListRow {
 	key: string;
 	name: string;
+	/** Beside the name: a room's door, or an icon for what is no room. */
+	mark?: ReactNode;
+	/** The room whose colour the bar takes. */
+	room?: string;
 	tag?: string;
 	/** What the bar's share counts. */
 	share: number;
@@ -155,7 +172,7 @@ function BarList({
 	onSelect: (key: string) => void;
 	expanded: boolean;
 	onToggleExpanded: () => void;
-	collapseNoun: string;
+	collapseNoun: "rooms" | "models";
 	fold?: BarListFold;
 }) {
 	const collapsible = rows.length > BAR_COLLAPSE_LIMIT + 1;
@@ -171,10 +188,12 @@ function BarList({
 			<div key={r.key} className={folded ? "bar-fold-row" : undefined}>
 				<button
 					type="button"
-					className={`bar-row${isSelected ? " selected" : ""}${selected !== "all" && !isSelected ? " dim" : ""}`}
+					className={`bar-row${r.mark ? " has-mark" : ""}${r.room ? " has-room-colour" : ""}${isSelected ? " selected" : ""}${selected !== "all" && !isSelected ? " dim" : ""}`}
+					style={r.room ? roomColour(r.room) : undefined}
 					aria-pressed={isSelected}
 					onClick={() => onSelect(r.key)}
 				>
+					{r.mark}
 					<div className="name">
 						{r.name}
 						{r.tag && <span className="bar-tag">{r.tag}</span>}
@@ -192,20 +211,22 @@ function BarList({
 			{visible.map((r) => renderRow(r))}
 			{collapsible && (
 				<button type="button" className="bar-row-more" onClick={onToggleExpanded}>
-					{expanded ? `Show top ${collapseNoun} only` : `Show all ${rows.length} ${collapseNoun}`}
+					{expanded ? (collapseNoun === "rooms" ? t("Show top rooms only") : t("Show top models only")) : collapseNoun === "rooms" ? t("Show all {n} rooms", { n: rows.length }) : t("Show all {n} models", { n: rows.length })}
+					<ChevronDownIcon size={16} />
 				</button>
 			)}
 			{fold && fold.rows.length > 0 && (
 				<>
 					<button
 						type="button"
-						className={`bar-row bar-row-fold${selected !== "all" && !foldSelected ? " dim" : ""}`}
+						className={`bar-row bar-row-fold has-mark${selected !== "all" && !foldSelected ? " dim" : ""}`}
 						aria-expanded={foldOpen}
 						onClick={fold.onToggle}
 					>
+						<UsageMark><ArchiveIcon /></UsageMark>
 						<div className="name">
-							<span className="fold-caret" aria-hidden="true">{foldOpen ? "▾" : "▸"}</span>
 							{fold.label}
+							<span className="fold-caret"><ChevronDownIcon size={16} /></span>
 						</div>
 						<div className="bar-track"><div className="bar-fill" style={{ width: `${pct(fold.share)}%` }} /></div>
 						<div className="pct">{pct(fold.share).toFixed(1)}%</div>
@@ -218,142 +239,35 @@ function BarList({
 	);
 }
 
-// A bar per period.
-function TokenChart({ buckets, unit }: { buckets: TokenBucket[]; unit: string }) {
-	const W = 640;
-	const H = 160;
-	const pad = { top: 12, bottom: 6, side: 6 };
-	const innerH = H - pad.top - pad.bottom;
-	const max = Math.max(1e-9, ...buckets.map((b) => b.tokens));
-	const step = (W - 2 * pad.side) / buckets.length;
-	const barW = Math.max(2, step * 0.62);
+/** A bar per period, with its first, middle and last day under it and the sums at its foot. */
+function TokenChart({ buckets: given, unit }: { buckets: TokenBucket[]; unit: string }) {
+	// An hour comes as "17".
+	const buckets = unit === "hour" && clock() === "12" ? given.map((bucket) => ({ ...bucket, label: clockHour(Number(bucket.label)) })) : given;
 	const total = buckets.reduce((s, b) => s + b.tokens, 0);
 	const totalTurns = buckets.reduce((s, b) => s + b.turns, 0);
-
 	if (total === 0) return <div className="chart-empty">No activity in this range.</div>;
-
+	const most = Math.max(...buckets.map((b) => b.tokens));
 	const mid = Math.floor((buckets.length - 1) / 2);
-	const axis = buckets.length <= 1 ? [buckets[0].label] : [buckets[0].label, buckets[mid].label, buckets[buckets.length - 1].label];
-
+	const axis = buckets.length <= 1 ? [buckets[0].label] : [...new Set([buckets[0].label, buckets[mid].label, buckets[buckets.length - 1].label])];
 	return (
 		<div className="chart-wrap">
-			<svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="chart-svg" role="img" aria-label="Tokens per period">
-				<line x1={pad.side} y1={pad.top + innerH} x2={W - pad.side} y2={pad.top + innerH} stroke="currentColor" />
-				{buckets.map((b, i) => {
-					if (b.tokens <= 0) return null;
-					const height = Math.max(2, (b.tokens / max) * innerH);
-					return (
-						<g key={i}>
-							<title>{`${b.label}: ${fmtTok(b.tokens)}, ${b.turns} turn${b.turns === 1 ? "" : "s"}`}</title>
-							<rect x={pad.side + i * step + (step - barW) / 2} y={pad.top + innerH - height} width={barW} height={height} fill="currentColor" />
-						</g>
-					);
-				})}
-			</svg>
+			<BarsChart bars={buckets.map((b, i) => ({ start: i, name: `${b.label}, ${turnsNote(b.turns)}`, count: b.tokens }))} label={unit === "hour" ? t("Tokens per hour") : t("Tokens per day")} words={(bar) => t("{tokens} tokens", { tokens: fmtTok(bar.count) })} mark={fmtTok} />
 			<div className="chart-axis">
 				{axis.map((l, i) => <span key={i}>{l}</span>)}
 			</div>
 			<div className="chart-legend">
 				<span><strong>{fmtTok(total)}</strong> tokens</span>
 				<span><strong>{totalTurns.toLocaleString()}</strong> turn{totalTurns === 1 ? "" : "s"}</span>
-				<span>peak <strong>{fmtTok(max)}</strong>/{unit}</span>
+				<span>{withParts(unit === "hour" ? t("peak {most}/hour") : t("peak {most}/day"), { most: <strong>{fmtTok(most)}</strong> })}</span>
 			</div>
 		</div>
 	);
 }
 
-function RhythmHeatmap({ weekHour, totalTurns }: { weekHour: number[][]; totalTurns: number }) {
-	const W = 640;
-	const H = 160;
-	const labelW = 30;
-	const pad = { top: 12, bottom: 14 };
-	const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-	const DAY_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-	const max = Math.max(1, ...weekHour.flat());
-	const cellW = (W - labelW - 6) / 24;
-	const cellH = (H - pad.top - pad.bottom) / 7;
-	const hourTotals = Array.from({ length: 24 }, (_, h) => weekHour.reduce((s, d) => s + d[h], 0));
-	const peakHour = hourTotals.indexOf(Math.max(...hourTotals));
-	// Hovered cell + tooltip anchor in .chart-wrap pixel coordinates. The svg
-	// scales with preserveAspectRatio="none", so the cell under the mouse is
-	// recovered by mapping the pointer back into viewBox space.
-	const [tip, setTip] = useState<{ day: number; hour: number; x: number; y: number } | null>(null);
-
-	if (totalTurns === 0) return <div className="chart-empty">No turns recorded yet.</div>;
-
-	const onMove = (e: ReactMouseEvent<SVGSVGElement>) => {
-		const rect = e.currentTarget.getBoundingClientRect();
-		const sx = ((e.clientX - rect.left) / rect.width) * W;
-		const sy = ((e.clientY - rect.top) / rect.height) * H;
-		const hour = Math.floor((sx - labelW) / cellW);
-		const day = Math.floor((sy - pad.top) / cellH);
-		if (hour < 0 || hour > 23 || day < 0 || day > 6) {
-			setTip(null);
-			return;
-		}
-		// Anchor above the cell's centre and clamp so the tooltip stays inside.
-		const x = Math.min(Math.max(((labelW + (hour + 0.5) * cellW) / W) * rect.width, 78), rect.width - 78);
-		const y = ((pad.top + day * cellH) / H) * rect.height;
-		setTip({ day, hour, x, y });
-	};
-
-	const hh = (h: number) => String(h % 24).padStart(2, "0") + ":00";
-	const tipValue = tip ? weekHour[tip.day][tip.hour] : 0;
-
-	return (
-		<div className="chart-wrap heat-hover-wrap">
-			<svg
-				viewBox={`0 0 ${W} ${H}`}
-				preserveAspectRatio="none"
-				className="chart-svg"
-				role="img"
-				aria-label="Turns by weekday and hour"
-				onMouseMove={onMove}
-				onMouseLeave={() => setTip(null)}
-			>
-				{DAYS.map((d, r) => (
-					<text key={d} x={2} y={pad.top + r * cellH + cellH / 2 + 3} className="heat-label">{d}</text>
-				))}
-				{/* Every slot gets a base cell so empty hours read as explicitly
-				   empty instead of blending into the page background; counts
-				   overlay it with an intensity ramp. */}
-				{weekHour.map((dayRow, r) =>
-					dayRow.map((v, c) => {
-						const x = labelW + c * cellW;
-						const y = pad.top + r * cellH;
-						const w = Math.max(1, cellW - 2);
-						const h = Math.max(1, cellH - 2);
-						// sqrt scale keeps low counts visible next to the peak
-						const opacity = v > 0 ? 0.25 + 0.75 * Math.sqrt(v / max) : 0;
-						const hovered = tip !== null && tip.day === r && tip.hour === c;
-						return (
-							<g key={`${r}-${c}`}>
-								<rect className="heat-cell-empty" x={x} y={y} width={w} height={h} rx={2} />
-								{v > 0 && <rect x={x} y={y} width={w} height={h} rx={2} fill="currentColor" opacity={opacity} />}
-								{hovered && <rect className="heat-cell-hover" x={x} y={y} width={w} height={h} rx={2} />}
-							</g>
-						);
-					}),
-				)}
-			</svg>
-			{tip && (
-				<div className="heat-tip" style={{ left: tip.x, top: tip.y }} role="status">
-					<div className="heat-tip-when">{DAY_FULL[tip.day]} {hh(tip.hour)} to {hh(tip.hour + 1)}</div>
-					<div className="heat-tip-value">{tipValue === 0 ? "no turns" : `${tipValue} turn${tipValue === 1 ? "" : "s"}`}</div>
-				</div>
-			)}
-			<div className="chart-axis heat-axis">
-				{["00", "06", "12", "18", "23"].map((l) => <span key={l}>{l}</span>)}
-			</div>
-			<div className="chart-legend">
-				<span><strong>{totalTurns.toLocaleString()}</strong> turns</span>
-				<span>peak hour <strong>{String(peakHour).padStart(2, "0")}:00</strong></span>
-				<span className="lg heat-ramp" aria-label="Cell shading intensity increases with the number of turns">
-					none <i className="empty" /><i style={{ opacity: 0.3 }} /><i style={{ opacity: 0.6 }} /><i style={{ opacity: 1 }} /> more
-				</span>
-			</div>
-		</div>
-	);
+/** The hour of the week with the most turns, in words. */
+function busiestHour(week: readonly number[][]): string {
+	const [day, hour, most] = week.flatMap((hours, at) => hours.map((count, when) => [at, when, count] as const)).reduce((a, b) => (b[2] > a[2] ? b : a), [0, 0, 0] as const);
+	return most > 0 ? t("You ask the most on {day}s at {hour}, local time.", { day: WEEKDAYS[day], hour: clockHour(hour) }) : "Turns by weekday and hour, local time.";
 }
 
 // --- On a shared server: turns and tokens, no money ---------------------------
@@ -476,7 +390,7 @@ function useUsageAnswer<T>(url: string): { answer: PartAnswer<T>; askAgain: () =
 /** In place of a part whose usage the server could not give, with the one way on. */
 function UsageUnreadable({ onTryAgain }: { onTryAgain: () => void }) {
 	return (
-		<div className="sub usage-unreadable">
+		<div className="usage-card sub usage-unreadable">
 			<span>{SHARED_USAGE_UNREADABLE}</span> <button type="button" className="rs-btn rs-btn-sm" onClick={onTryAgain}>Try again</button>
 		</div>
 	);
@@ -484,13 +398,13 @@ function UsageUnreadable({ onTryAgain }: { onTryAgain: () => void }) {
 
 function RangeToggle<R extends string>({ ranges, value, onChange }: { ranges: { id: R; label: string }[]; value: R; onChange: (range: R) => void }) {
 	return (
-		<div className="range-toggle" role="group" aria-label="Time range">
+		<Choices className="range-toggle" role="group" aria-label="Time range">
 			{ranges.map((r) => (
 				<button key={r.id} type="button" className={value === r.id ? "active" : ""} aria-pressed={value === r.id} onClick={() => onChange(r.id)}>
 					{r.label}
 				</button>
 			))}
-		</div>
+		</Choices>
 	);
 }
 
@@ -537,7 +451,7 @@ function TokenKpis({ totals, previous }: { totals: TokenTotals; previous?: { tur
 
 /** The activity chart in its tokens form; a shared server has no money to split by. */
 function tokensDetail(tokens: number, turns: number): string {
-	return `${fmtTok(tokens)} tokens, ${turnsNote(turns)}`;
+	return t("{tokens} tokens, {turns}", { tokens: fmtTok(tokens), turns: turnsNote(turns) });
 }
 
 /** "incl. upkeep over 6 runs" under a room with background kinds, without money. */
@@ -545,9 +459,9 @@ function backgroundKindsTurns(kinds: Record<string, { turns: number }>): string 
 	const parts: string[] = [];
 	for (const [kind, words] of Object.entries(BACKGROUND_KIND_WORDS)) {
 		const turns = kinds[kind]?.turns ?? 0;
-		if (turns > 0) parts.push(`${words} over ${turns} run${turns === 1 ? "" : "s"}`);
+		if (turns > 0) parts.push(plural(turns, "{kind} over {n} run|{kind} over {n} runs", { kind: words }));
 	}
-	return parts.length ? `incl. ${parts.join(", ")}` : undefined;
+	return parts.length ? t("incl. {parts}", { parts: parts.join(", ") }) : undefined;
 }
 
 /** The person's own usage, then, for the admin, the company's totals below it. */
@@ -572,15 +486,15 @@ function OwnUsage() {
 	const [modelsExpanded, setModelsExpanded] = useState(false);
 	const { answer, askAgain } = useUsageAnswer<OwnUsagePayload>(`/api/usage/mine?range=${range}&model=${encodeURIComponent(model)}&agent=${encodeURIComponent(agent)}`);
 
-	if (answer.kind === "waiting") return <div className="sub">Loading…</div>;
+	if (answer.kind === "waiting") return <UsagePlaceholder />;
 	if (answer.kind === "refused") return <div className="sub">{SHARED_USAGE_UNREADABLE}</div>;
 	if (answer.kind === "failed") return <UsageUnreadable onTryAgain={askAgain} />;
 	const data = answer.data;
-	if (data.recent.total === 0 && data.model === "all" && data.agent === "all") return <div className="sub">{SHARED_USAGE_EMPTY}</div>;
+	if (data.recent.total === 0 && data.model === "all" && data.agent === "all") return <div className="usage-card"><UsageEmpty line={SHARED_USAGE_EMPTY}><ToRooms /></UsageEmpty></div>;
 
-	const t = data.totals;
+	const totals = data.totals;
 	const unit = data.series.kind === "hourly" ? "hour" : "day";
-	const allTokens = allInput(t) + t.output;
+	const allTokens = allInput(totals) + totals.output;
 	// A room with no name is gone, or its record can't be read: it is never shown by its id.
 	const nameOf = (id: string): string => (id === "hivemind:memory" ? KIND_LABELS.hivemind : data.agentNames[id] ?? SHARED_USAGE_UNAVAILABLE_ROOM);
 	const isActiveRoom = (a: OwnUsagePayload["byAgent"][number]): boolean => !a.retired || a.agent === "hivemind:memory";
@@ -588,9 +502,13 @@ function OwnUsage() {
 	const earlierRooms = data.byAgent.filter((a) => !isActiveRoom(a));
 	const earlierTokens = earlierRooms.reduce((sum, a) => sum + a.tokens, 0);
 	const earlierTurns = earlierRooms.reduce((sum, a) => sum + a.turns, 0);
+	// A room that is gone has no door left, only a mark in its place.
+	const markOf = (id: string, size: number): ReactNode => id === "hivemind:memory" ? <UsageMark size={size}><BrainIcon /></UsageMark> : data.agentNames[id] ? <RoomDoor id={id} name={data.agentNames[id]} size={size} /> : <UsageMark size={size}><ArchiveIcon /></UsageMark>;
 	const roomRow = (a: OwnUsagePayload["byAgent"][number]): BarListRow => ({
 		key: a.agent,
 		name: nameOf(a.agent),
+		mark: markOf(a.agent, 28),
+		...(a.agent !== "hivemind:memory" && data.agentNames[a.agent] ? { room: a.agent } : {}),
 		tag: a.agent === "hivemind:memory" ? "memory chat" : a.retired && data.agentNames[a.agent] ? "archived" : undefined,
 		share: a.tokens,
 		detail: tokensDetail(a.tokens, a.turns),
@@ -602,72 +520,72 @@ function OwnUsage() {
 		<>
 			<section className="dash-section">
 				<div className="dash-section-head">
-					<div className="dash-section-label">Overview</div>
+					<h2>{rangeTitle(range)}</h2>
 					<div className="dash-toggles">
 						<ModelSelect models={data.models} value={model} onChange={setModel} />
 						<RangeToggle ranges={RANGES} value={range} onChange={setRange} />
 					</div>
 				</div>
-				<TokenKpis totals={t} previous={data.previous} />
-			</section>
-
-			<section className="dash-section">
-				<div className="dash-section-label">Activity</div>
+				<TokenKpis totals={totals} previous={data.previous} />
 				<div className="chart-grid">
 					<div className="chart-block">
 						<div className="chart-head">
-							<h2>{rangeTitle(range)}</h2>
+							<h2>Activity</h2>
 							<div className="sub">{unit === "hour" ? "Tokens per hour." : "Tokens per day."}</div>
 						</div>
 						<TokenChart buckets={data.series.buckets} unit={unit} />
 					</div>
 					<div className="chart-block">
 						<div className="chart-head">
-							<h2>Rhythm</h2>
-							<div className="sub">Turns by weekday and hour, local time.</div>
+							<h2>Models</h2>
+							<div className="sub bar-list-sub">{SHARED_USAGE_MODELS_HINT}</div>
 						</div>
-						<RhythmHeatmap weekHour={data.weekHour} totalTurns={t.turns} />
+						<div className="bar-list">
+							<BarList
+								rows={data.byModel.map((m) => ({ key: m.id, name: m.label, share: m.tokens, detail: tokensDetail(m.tokens, m.turns) }))}
+								shareBase={allTokens}
+								selected={model}
+								onSelect={(key) => setModel(model === key ? "all" : key)}
+								expanded={modelsExpanded}
+								onToggleExpanded={() => setModelsExpanded((v) => !v)}
+								collapseNoun="models"
+							/>
+						</div>
 					</div>
 				</div>
-			</section>
-
-			<section className="dash-section">
-				<div className="dash-section-label">Rooms</div>
-				<div className="chart-block">
-					<div className="sub bar-list-sub">{SHARED_USAGE_ROOMS_HINT}</div>
-					<BarList
-						rows={activeRooms.map(roomRow)}
-						shareBase={allTokens}
-						selected={agent}
-						onSelect={(key) => setAgent(agent === key ? "all" : key)}
-						expanded={agentsExpanded}
-						onToggleExpanded={() => setAgentsExpanded((v) => !v)}
-						collapseNoun="rooms"
-						fold={earlierRooms.length > 0 ? {
-							label: `Earlier rooms (${earlierRooms.length})`,
-							detail: tokensDetail(earlierTokens, earlierTurns),
-							share: earlierTokens,
-							rows: earlierRooms.map(roomRow),
-							open: earlierOpen,
-							onToggle: () => setEarlierOpen((v) => !v),
-						} : undefined}
-					/>
-				</div>
-			</section>
-
-			<section className="dash-section">
-				<div className="dash-section-label">Models</div>
-				<div className="chart-block">
-					<div className="sub bar-list-sub">{SHARED_USAGE_MODELS_HINT}</div>
-					<BarList
-						rows={data.byModel.map((m) => ({ key: m.id, name: m.label, share: m.tokens, detail: tokensDetail(m.tokens, m.turns) }))}
-						shareBase={allTokens}
-						selected={model}
-						onSelect={(key) => setModel(model === key ? "all" : key)}
-						expanded={modelsExpanded}
-						onToggleExpanded={() => setModelsExpanded((v) => !v)}
-						collapseNoun="models"
-					/>
+				<div className="chart-grid">
+					<div className="chart-block">
+						<div className="chart-head">
+							<h2>Rhythm</h2>
+							<div className="sub">{busiestHour(data.weekHour)}</div>
+						</div>
+						{totals.turns === 0 ? <div className="chart-empty">No turns recorded yet.</div> : <Rhythm week={data.weekHour} words={turnsNote} />}
+					</div>
+					<div className="chart-block">
+						<div className="chart-head">
+							<h2>Rooms</h2>
+							<div className="sub bar-list-sub">{SHARED_USAGE_ROOMS_HINT}</div>
+						</div>
+						<div className="bar-list">
+							<BarList
+								rows={activeRooms.map(roomRow)}
+								shareBase={allTokens}
+								selected={agent}
+								onSelect={(key) => setAgent(agent === key ? "all" : key)}
+								expanded={agentsExpanded}
+								onToggleExpanded={() => setAgentsExpanded((v) => !v)}
+								collapseNoun="rooms"
+								fold={earlierRooms.length > 0 ? {
+									label: `Earlier rooms (${earlierRooms.length})`,
+									detail: tokensDetail(earlierTokens, earlierTurns),
+									share: earlierTokens,
+									rows: earlierRooms.map(roomRow),
+									open: earlierOpen,
+									onToggle: () => setEarlierOpen((v) => !v),
+								} : undefined}
+							/>
+						</div>
+					</div>
 				</div>
 			</section>
 
@@ -683,11 +601,11 @@ function OwnUsage() {
 							onClick={(e) => { e.stopPropagation(); setAgent("all"); }}
 							onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); setAgent("all"); } }}
 						>
-							{nameOf(agent)} <CloseIcon size={12} />
+							{markOf(agent, 22)} {nameOf(agent)} <CloseIcon size={16} />
 						</span>
 					)}
 					<span className="recent-meta">{shown < data.recent.total ? `Newest ${shown} of ${data.recent.total.toLocaleString()}` : turnsNote(data.recent.total)}</span>
-					<span className="recent-toggle" aria-hidden="true">{recentOpen ? "–" : "+"}</span>
+					<span className="recent-toggle" aria-hidden="true"><ChevronDownIcon size={16} /></span>
 				</button>
 				{recentOpen && (
 					<div id="recent-turns-body" className="recent-body recent-tokens">
@@ -706,7 +624,7 @@ function OwnUsage() {
 								{data.recent.rows.map((r, i) => (
 									<tr key={i} role="row">
 										<td role="cell">{fmtAgo(r.ts)}</td>
-										<td role="cell" className="first">{nameOf(r.agent)}</td>
+										<td role="cell" className="first"><span className="recent-room">{markOf(r.agent, 22)}<span>{nameOf(r.agent)}</span></span></td>
 										<td role="cell" title={modelCellTitle(r)}>{modelCell(r)}</td>
 										<td role="cell"><span className="kind-chip">{KIND_LABELS[r.kind ?? "chat"] ?? r.kind}</span></td>
 										<td role="cell">{fmtTok(allInput(r))}{cacheWords(r, fmtTok) && <span className="recent-cache-note">({cacheWords(r, fmtTok)})</span>}</td>
@@ -752,39 +670,43 @@ function CompanyUsage() {
 						<ModelSelect models={data.models} value={model} onChange={setModel} />
 						<RangeToggle ranges={COMPANY_RANGES} value={range} onChange={setRange} />
 						<a className="rs-btn rs-btn-sm export-btn" href="/api/usage/export.csv" download title={COMPANY_USAGE_CSV_HOVER}>
-							<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 1.5v6m0 0L3.5 5M6 7.5 8.5 5M1.5 9.5v1h9v-1" /></svg>
+							<DownloadIcon size={16} />
 							CSV
 						</a>
 					</div>
 				)}
 			</div>
-			{answer.kind === "waiting" && <div className="sub">Loading…</div>}
+			{answer.kind === "waiting" && <UsagePlaceholder cards={["is-half", "is-half"]} />}
 			{answer.kind === "failed" && <UsageUnreadable onTryAgain={askAgain} />}
-			{noUsage && <div className="sub">{COMPANY_USAGE_EMPTY}</div>}
+			{noUsage && <div className="usage-card"><UsageEmpty line={COMPANY_USAGE_EMPTY} /></div>}
 			{data && !noUsage && (
 				<>
 					<TokenKpis totals={data.totals} />
-					<div className="chart-block">
-						<div className="chart-head">
-							<h2>{rangeTitle(range)}</h2>
-							<div className="sub">Tokens per day.</div>
+					<div className="chart-grid">
+						<div className="chart-block">
+							<div className="chart-head">
+								<h2>{rangeTitle(range)}</h2>
+								<div className="sub">Tokens per day.</div>
+							</div>
+							<TokenChart buckets={data.series.buckets} unit="day" />
 						</div>
-						<TokenChart buckets={data.series.buckets} unit="day" />
-					</div>
-					<div className="chart-block">
-						<div className="chart-head">
-							<h2>Models</h2>
-							<div className="sub">One entry per model. Select a model to scope this part.</div>
+						<div className="chart-block">
+							<div className="chart-head">
+								<h2>Models</h2>
+								<div className="sub">One entry per model. Select a model to scope this part.</div>
+							</div>
+							<div className="bar-list">
+								<BarList
+									rows={data.byModel.map((m) => ({ key: m.id, name: m.label, share: m.tokens, detail: tokensDetail(m.tokens, m.turns) }))}
+									shareBase={allTokens}
+									selected={model}
+									onSelect={(key) => setModel(model === key ? "all" : key)}
+									expanded={modelsExpanded}
+									onToggleExpanded={() => setModelsExpanded((v) => !v)}
+									collapseNoun="models"
+								/>
+							</div>
 						</div>
-						<BarList
-							rows={data.byModel.map((m) => ({ key: m.id, name: m.label, share: m.tokens, detail: tokensDetail(m.tokens, m.turns) }))}
-							shareBase={allTokens}
-							selected={model}
-							onSelect={(key) => setModel(model === key ? "all" : key)}
-							expanded={modelsExpanded}
-							onToggleExpanded={() => setModelsExpanded((v) => !v)}
-							collapseNoun="models"
-						/>
 					</div>
 				</>
 			)}

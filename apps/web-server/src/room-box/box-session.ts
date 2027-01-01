@@ -8,17 +8,27 @@ import { type BashOperations, createLocalBashOperations } from "@exxeta/exxperts
 
 import { persistentAgentRootPath, resolvePersistentRoomCapabilityPolicy } from "../persistent-room-workspace-policy.js";
 import { ROOM_FOLDER_REFUSED, roomFence, under } from "../room-files.js";
-import { addAlsoAllowedSite, AnswerSites, coversSite, PACKAGE_SITES, readAlsoAllowed, sameSite, saveAlsoAllowedFolders } from "./also-allowed.js";
+import { addAlsoAllowedSite, AnswerSites, coversSite, PACKAGE_SITES, readAlsoAllowed, sameSite, saveAlsoAllowedFolders, SYSTEM_PACKAGE_SITES } from "./also-allowed.js";
 import { realPathOf } from "./box-closed.js";
-import { ASK_AGAIN_FROM_COMPUTER, boxRefusedLine, FREE_PRIVATE_REFUSAL, LIBREOFFICE_REFUSED_LINE } from "./card-text.js";
+import { ASK_AGAIN_FROM_COMPUTER, boxRefusedLine, choseItsEnd, FREE_PRIVATE_REFUSAL, LIBREOFFICE_REFUSED_LINE, LINUX_COMPUTER_FAULT_SENTENCE } from "./card-text.js";
 import { runBoxProbe } from "./box-probe.js";
+import { endStrays } from "./box-strays.js";
 import { BoxFault, BoxProcess, type DialRefusal, FolderMoved, type SiteAnswer, type SiteAsk } from "./box-process.js";
 import { FILE_PROGRAM_ENV, type FileProgramCall, noteBoxedCommand, ProgramEnded, type ProgramRun } from "./box-files.js";
-import { boxEnvironment, type BoxPlaces, boxRules, MKTEMP_SHIM } from "./box-rules.js";
+import { boxEnvironment, type BoxPlaces, type BoxPolicy, boxRules, MKTEMP_SHIM } from "./box-rules.js";
+import { roomBoxComputer } from "./box-available.js";
+import { makeUpLooks, noteLook } from "./linux/linux-looked.js";
+import { LinuxBoxProcess } from "./linux/linux-process.js";
+import type { LinuxRules } from "./linux/linux-rules.js";
 import { makeRoomCaches } from "./room-caches.js";
+import { calledMissing, type ComputerWay, missingPrograms, missingProgramLine } from "./missing-program.js";
 import { addressRefusal, FREE_DENIED_RANGES, LOCAL_REFUSAL, siteRefusal } from "./site-asks.js";
+import { keptFolderOf } from "../own-folder-names.js";
 import { soundFolders, unsoundForEveryone } from "./folder-offer.js";
 import { QuestionDeclined, type SiteApply } from "../web-ui-context.js";
+import { linuxComputerFor } from "../room-linux/linux-store.js";
+import { type LinuxCommand, linuxFor, RoomLinux } from "../room-linux/room-linux.js";
+import { MachineFault } from "../room-linux/room-machine.js";
 import { type PythonForCommand, pythonEnvironment, SETUP_FOLDER } from "../room-python/room-python.js";
 import type { AnswerFolders } from "./folder-question.js";
 
@@ -50,10 +60,18 @@ export interface RoomBoxOptions {
 	answer?: () => AnswerFolders;
 	/** The sites the running answer was given, which its pages read too; without it, a run keeps its own. */
 	sites?: () => AnswerSites;
-	/** Whether the running answer reaches public websites without asking (`roomReachesFreely`): read when its box starts, and held for that box. */
+	/** Whether commands reach public websites without asking: read when a box starts, and held for that box. No room gives this now, whatever its pages may do: what a command sends is sealed, so nobody could see private words in it (room-carries.ts). */
 	free?: () => boolean;
+	/** Whether the room can ask for a small computer of its own now, where a program this one lacks can be installed; read after a command that missed one. */
+	computerWay?: () => ComputerWay | null;
 	/** The app's own Python for this command, read at each one (room-python/room-python.ts); none where this computer doesn't get it. */
 	python?: () => PythonForCommand | null;
+	/**
+	 * A long job's own box beside the chat's (room-jobs/job-box.ts): its pieces lie in `box`, so neither clears away what
+	 * the other uses. With `work`, commands change that folder and nothing else, read what the room reads, reach no site
+	 * whatever the room allows, and never run in the Linux computer the chat uses.
+	 */
+	own?: { box: string; work?: string };
 	warn: (detail: Record<string, unknown>, message: string) => void;
 }
 
@@ -62,8 +80,11 @@ const COMMANDS_ENDED = "the command that asked for this site has ended";
 // The library's class for an address on `deniedResolvedAddresses`, which only the box of a room on Auto is given.
 const LISTED_BY_FREE = "a listed address";
 const SITE_DECLINED = "the person declined this site";
+const NO_INTERNET = "commands of a long job have no internet";
 // What the box prints for a refusal, and what most programs print for one, read in lower case: Node and Go print it so. A refusal may print nothing at all.
 const NOT_PERMITTED = "operation not permitted";
+// Linux's box says it in more ways: what isn't the room's can't be written, or isn't there.
+const REFUSALS_ON_LINUX = [NOT_PERMITTED, "read-only file system", "permission denied"];
 // LibreOffice's program, whose start box-rules.ts refuses, as a path's last part or alone: not `soffice.py`, nor a folder of that name.
 const LIBREOFFICE = String.raw`(?<![\w.-])soffice(?![\w-]|\.\w|/)`;
 const NAMES_LIBREOFFICE = new RegExp(LIBREOFFICE, "i");
@@ -84,10 +105,10 @@ export const SITE_REQUESTS_PER_TURN = 8;
 /**
  * Commands' own time limits, kept by the box rather than by the shell or the
  * sandbox kit, so that they stop counting while a site card of the same run
- * waits for the person: a command that waits on a site question waits for them,
- * as Claude Code's does, and isn't hung. A site question doesn't say which
- * command asked, so every running command's limit pauses. Stop and the
- * answer's end still end a command whatever its limit.
+ * waits for the person: a command that waits on a site question waits for them
+ * and isn't hung. A site question doesn't say which command asked, so every
+ * running command's limit pauses. Stop and the answer's end still end a command
+ * whatever its limit.
  */
 export class CommandClocks {
 	private cards = 0;
@@ -136,8 +157,11 @@ export class CommandClocks {
 	}
 }
 
+/** The turn's own process that starts its commands' boxes: the library's on a Mac, ours on Linux. */
+type TurnProcess = BoxProcess | LinuxBoxProcess;
+
 type Run = {
-	process: BoxProcess;
+	process: TurnProcess;
 	places: BoxPlaces;
 	/** The box of a room on Auto: no site asks, and its library refuses a name that leads to the person's own network at the dial. */
 	free: boolean;
@@ -149,6 +173,8 @@ type Run = {
 	siteCards: Set<string>;
 	/** Why sites were refused, for the result of the command that asked. */
 	siteRefusals: Set<string>;
+	/** Lines about the room's Linux computer, and about programs this one lacks, said once this turn. */
+	told: Set<string>;
 	/** Sites the person said no to: refused without a card until the running commands have ended, or a command starts after none ran. */
 	declined: SiteAsk[];
 	/** Commands running now. */
@@ -171,16 +197,22 @@ type Run = {
 /** How a command ended: its exit code, stopped by the person, or failed without a code, as at its time limit. */
 export type CommandEnd = number | "stopped" | "failed";
 /** What a command's output holds: anything at all, LibreOffice's refused start, and the refusal's words for anything else. */
-export type CommandOutput = { printed: boolean; libreOffice: boolean; place: boolean };
+export type CommandOutput = { printed: boolean; libreOffice: boolean; place: boolean; /** Programs it calls missing. */ missing?: string[] };
 
 /** Reads a command's output as it comes, a line at a time across chunks. */
 export function readCommandOutput(): { read(chunk: Buffer): void; end(): CommandOutput } {
 	const seen: CommandOutput = { printed: false, libreOffice: false, place: false };
-	let line = "";
+	const refusals = roomBoxComputer() === "linux" ? REFUSALS_ON_LINUX : [NOT_PERMITTED];
+	let line = "", startsPrograms = false;
 	const judge = (text: string) => {
+		// Python names a missing program as it names a missing file: only its own way to start one tells them apart.
+		startsPrograms ||= text.includes("subprocess.py");
+		const missing = calledMissing(text) ?? (startsPrograms ? /No such file or directory: '([\w+-]+)'$/.exec(text)?.[1] : undefined);
+		if (missing !== undefined) (seen.missing ??= []).push(missing);
 		const rest = text.replace(LIBREOFFICE_REFUSED, " ");
 		seen.libreOffice ||= rest !== text;
-		seen.place ||= rest.toLowerCase().includes(NOT_PERMITTED);
+		const lower = rest.toLowerCase();
+		seen.place ||= refusals.some((words) => lower.includes(words));
 	};
 	return {
 		read(chunk) {
@@ -191,7 +223,7 @@ export function readCommandOutput(): { read(chunk: Buffer): void; end(): Command
 			if (line.length <= LINE_PIECE) return;
 			judge(line);
 			// Short of the words' own length, so a piece never loses them and never counts them twice.
-			line = line.slice(1 - NOT_PERMITTED.length);
+			line = line.slice(1 - Math.max(...refusals.map((words) => words.length)));
 		},
 		end() {
 			judge(line);
@@ -205,13 +237,14 @@ export function readCommandOutput(): { read(chunk: Buffer): void; end(): Command
  * What the model reads about a refusal once a command ended: LibreOffice's refused
  * start, a place the box may have refused, both, or nothing. A place is the
  * refusal's words, or a failure with nothing to say, which looks like one; a
- * failure that says why in its own words was not refused. LibreOffice's start is
+ * failure that says why in its own words was not refused, nor was one the
+ * command chose itself with `exit 7`. LibreOffice's start is
  * never told as a place.
  */
 export function refusedLines(command: string, output: CommandOutput, end: CommandEnd, asks: boolean): string[] {
 	const silentFailure = end !== "stopped" && end !== 0 && !output.printed;
 	const libreOffice = silentFailure ? end === START_REFUSED && NAMES_LIBREOFFICE.test(command) : output.libreOffice && end !== "stopped";
-	const place = output.place || (silentFailure && !libreOffice);
+	const place = output.place || (silentFailure && !libreOffice && !(typeof end === "number" && choseItsEnd(command, end)));
 	return [...(libreOffice ? [LIBREOFFICE_REFUSED_LINE] : []), ...(place ? [boxRefusedLine(asks)] : [])];
 }
 
@@ -222,6 +255,9 @@ class FolderRefused extends FolderMoved {
 		this.message = ROOM_FOLDER_REFUSED;
 	}
 }
+
+/** Where a turn's box on Linux keeps its commands' requests, named after its temp so what a cut server left is found by it. */
+const requestsFolder = (temp: string): string => path.join(path.dirname(temp), `requests-${path.basename(temp)}`);
 
 // What each command's shell leaves sleeping in its group: longer than any answer, and ended with the group.
 const KEEPER = "/bin/sleep 86400";
@@ -307,7 +343,7 @@ export class RoomBox {
 	constructor(private readonly options: RoomBoxOptions) {}
 
 	private boxFolder(): string {
-		return path.join(persistentAgentRootPath(this.options.roomId), "runtime", "box");
+		return this.options.own?.box ?? path.join(persistentAgentRootPath(this.options.roomId), "runtime", "box");
 	}
 
 	private preparePlaces(): BoxPlaces {
@@ -331,13 +367,14 @@ export class RoomBox {
 		if (this.turn !== turn) throw new BoxFault(TURN_ENDED);
 		const places = this.preparePlaces();
 		const run: Run = {
-			process: null as unknown as BoxProcess,
+			process: null as unknown as TurnProcess,
 			places,
 			free: this.options.free?.() === true,
 			sites: new AnswerSites(),
 			openCards: new Map(),
 			siteCards: new Set(),
 			siteRefusals: new Set(),
+			told: new Set(),
 			declined: [],
 			running: 0,
 			clocks: new CommandClocks(),
@@ -349,12 +386,13 @@ export class RoomBox {
 			ended: false,
 		};
 		try {
-			run.process = await BoxProcess.start(places.temp, run.free ? FREE_DENIED_RANGES : [], (ask) => this.answerSite(run, ask), (refusal) => this.dialRefused(run, refusal));
+			run.process = roomBoxComputer() === "linux" ? await this.startLinux(run) : await BoxProcess.start(places.temp, run.free ? FREE_DENIED_RANGES : [], (ask) => this.answerSite(run, ask), (refusal) => this.dialRefused(run, refusal));
 			if (this.turn !== turn) throw new Error(TURN_ENDED);
 			await runBoxProbe(run.process, places);
 			if (this.turn !== turn) throw new Error(TURN_ENDED);
 			// The probe's refused site is no command's to report.
 			run.siteRefusals.clear();
+			if (roomBoxComputer() === "linux") for (const line of makeUpLooks(this.boxFolder())) run.siteRefusals.add(line);
 			void this.sweepOldTemps(run);
 		} catch (error) {
 			this.options.warn({ err: (error as Error).message, roomId: this.options.roomId }, "the room's box did not start");
@@ -362,6 +400,13 @@ export class RoomBox {
 			throw new BoxFault((error as Error).message);
 		}
 		return run;
+	}
+
+	/** Linux's box for this turn: its requests lie beside its temp, where no command reaches. */
+	private startLinux(run: Run): Promise<LinuxBoxProcess> {
+		// A home for the programs that need one they can write: a link a command left at the name stays, and leads nowhere in the box.
+		fs.mkdirSync(path.join(run.places.caches, "home"), { recursive: true, mode: 0o700 });
+		return LinuxBoxProcess.start(requestsFolder(run.places.temp), run.free, (ask) => this.answerSite(run, ask), ({ host }, reason) => run.siteRefusals.add(`The room's protection refused ${host}: ${reason}.`));
 	}
 
 	/** This turn's run, started on its first command. A box that won't start throws BoxFault and the command never runs. */
@@ -395,6 +440,7 @@ export class RoomBox {
 	}
 
 	private async decideSite(run: Run, { host, port }: SiteAsk): Promise<SiteAnswer> {
+		if (this.options.own) return { allow: false, reason: NO_INTERNET };
 		const refusal = siteRefusal(host);
 		if (refusal) return { allow: false, reason: refusal };
 		if (run.ended) return { allow: false, reason: TURN_ENDED };
@@ -477,26 +523,35 @@ export class RoomBox {
 	 */
 	private chosenFolder(cwd: string): string {
 		const folder = realPathOf(cwd);
-		const { policy } = resolvePersistentRoomCapabilityPolicy(this.options.roomId, this.options.conversationId());
-		const fence = policy ? roomFence(policy, () => []) : null;
-		if (fence?.refused) throw new FolderRefused();
-		if (!fence?.room || !under(folder, fence.room.path)) throw new FolderMoved();
+		const room = this.roomFolder();
+		if (!under(folder, room)) throw new FolderMoved();
 		return folder;
 	}
 
-	/** The places the box reopens for reading and writing beyond the room, and the rules for one command. */
-	private commandRules(run: Run, cwd: string, programs: readonly string[]) {
+	private roomFolder(): string {
+		const { policy } = resolvePersistentRoomCapabilityPolicy(this.options.roomId, this.options.conversationId());
+		const fence = policy ? roomFence(policy, () => []) : null;
+		if (fence?.refused) throw new FolderRefused();
+		if (!fence?.room) throw new FolderMoved();
+		return fence.room.path;
+	}
+
+	/** What one command may reach: the room's folder, and the places opened beyond it. */
+	private reach(cwd: string): Pick<BoxPolicy, "folder" | "canChangeFiles" | "alsoAllowed" | "skillFolders" | "endsWithAnswer"> {
 		const { canChangeFiles, skillFolders } = this.options.rights();
-		const folder = this.chosenFolder(cwd);
+		const { own } = this.options;
+		const folder = own?.work ? this.roomFolder() : this.chosenFolder(cwd);
 		// Checked at each command too: the file can be edited by hand, the closed list can grow, and a folder can be swapped for a link.
 		// An entry no conversation can use leaves the room's list. One unsound only against this conversation's folder is skipped here alone: the room's other conversations have other folders.
 		const listed = readAlsoAllowed(this.options.roomId).folders;
-		const unsound = unsoundForEveryone(listed);
+		const itsOwn = keptFolderOf(this.options.roomId);
+		const unsound = unsoundForEveryone(listed, itsOwn);
 		const kept = unsound.length > 0 ? listed.filter((entry) => !unsound.includes(entry)) : listed;
 		if (unsound.length > 0) saveAlsoAllowedFolders(this.options.roomId, kept);
 		// What the answer was given is judged as the list is, and never saved: one swapped for a link drops out here.
-		const alsoAllowed = soundFolders(this.options.answer?.().over(kept) ?? kept, folder);
-		return boxRules({ folder, canChangeFiles, alsoAllowed, skillFolders, places: run.places, programs });
+		const alsoAllowed = soundFolders(this.options.answer?.().over(kept) ?? kept, folder, itsOwn);
+		if (own?.work) return { folder: realPathOf(own.work), canChangeFiles: true, alsoAllowed: [{ path: folder, access: "read" }, ...alsoAllowed.map(({ path }) => ({ path, access: "read" as const }))], skillFolders, endsWithAnswer: true };
+		return { folder, canChangeFiles, alsoAllowed, skillFolders };
 	}
 
 	/** The one layer every boxed command runs through. Plain operations never reach this class. */
@@ -507,13 +562,20 @@ export class RoomBox {
 			exec: async (command, cwd, options) => {
 				const run = await this.ensureRun();
 				const python = this.options.python?.() ?? null;
-				let rules: ReturnType<RoomBox["commandRules"]>;
+				let rules: ReturnType<typeof boxRules>;
+				let linux: LinuxCommand | null;
 				try {
-					rules = this.commandRules(run, cwd, python?.readable ?? []);
+					const reach = this.reach(cwd);
+					rules = boxRules({ ...reach, places: run.places, programs: python?.readable ?? [] });
+					linux = this.options.own ? null : linuxFor(this.options.roomId, reach, (line) => {
+						if (!run.told.has(line)) run.siteRefusals.add(line);
+						run.told.add(line);
+					});
 				} catch (error) {
 					if (error instanceof FolderMoved) throw error;
 					throw new BoxFault((error as Error).message);
 				}
+				if (linux) return this.runInLinux(run, linux, command, cwd, options);
 				const commandId = randomBytes(16).toString("hex");
 				const { wrapped } = await run.process.request<{ wrapped: string }>("wrap", { command, filesystem: rules.filesystem, profileRules: rules.profileRules }).catch((error: Error) => {
 					throw new BoxFault(error.message);
@@ -530,7 +592,17 @@ export class RoomBox {
 				};
 				const finish = (end: CommandEnd) => {
 					const asks = this.options.folderAsk?.offered() === true && this.options.questions.canAsk();
-					const notes = [...run.siteRefusals, ...refusedLines(command, output.end(), end, asks)];
+					const seen = output.end();
+					const missing = end === "stopped" ? [] : missingPrograms(command, seen.missing ?? [], env.PATH);
+					// A program that isn't there is why, so a silent failure isn't told as a refused place.
+					const notes = [...run.siteRefusals, ...refusedLines(command, missing.length > 0 ? { ...seen, printed: true } : seen, end, asks)];
+					if (missing.length > 0) {
+						const way = this.options.computerWay?.() ?? null;
+						const line = missingProgramLine(missing, way);
+						// With no way to it, the command's own words are enough where it had any.
+						if ((way !== null || !seen.printed) && !run.told.has(line)) notes.push(line);
+						run.told.add(line);
+					}
 					run.siteRefusals.clear();
 					if (notes.length > 0) options.onData(Buffer.from(`\n${notes.join("\n")}\n`));
 				};
@@ -540,10 +612,9 @@ export class RoomBox {
 				const noted = `${KEEPER} </dev/null >/dev/null 2>&1 & printf '%s %d %d\\n' '${commandId}' "$$" "$!" >> '${groups}' && ${wrapped}`;
 				// Stop ends what this command leaves running at once, whatever else the answer still waits on.
 				options.signal?.addEventListener("abort", () => stopGroups(run), { once: true });
+				const looked = noteLook(this.boxFolder(), (rules.filesystem as { linux?: LinuxRules }).linux?.names);
 				let end: CommandEnd = "failed";
-				// A no lasts while commands run: one that starts after every other had ended asks again.
-				if (run.running === 0) run.declined = [];
-				run.running += 1;
+				this.commandStarts(run);
 				// The command's own limit, kept here so a site card stops it counting; the shell gets none. The runtime reads the same error for it.
 				const limit = new AbortController();
 				const seconds = options.timeout;
@@ -560,12 +631,10 @@ export class RoomBox {
 					throw error;
 				} finally {
 					endLimit();
-					run.running -= 1;
-					if (run.running === 0) {
-						run.declined = [];
-						run.commandsGone.abort();
-						run.commandsGone = new AbortController();
-					}
+					this.commandEnds(run);
+					// A command that was ended never got to its own last step.
+					if (typeof end !== "number") await this.setAsideAfterEnd(run, rules, boxed);
+					looked();
 					// The library's refusals at the dial reach this command's result.
 					await run.process.request("settle", {}).catch(() => {});
 					finish(end);
@@ -573,6 +642,80 @@ export class RoomBox {
 				}
 			},
 		};
+	}
+
+	/** A no lasts while commands run: one that starts after every other had ended asks again. */
+	private commandStarts(run: Run): void {
+		if (run.running === 0) run.declined = [];
+		run.running += 1;
+	}
+
+	private commandEnds(run: Run): void {
+		run.running -= 1;
+		if (run.running > 0) return;
+		run.declined = [];
+		run.commandsGone.abort();
+		run.commandsGone = new AbortController();
+	}
+
+	/** Runs one command in the room's own Linux computer (../room-linux/room-linux.ts), with this turn's site questions and time limits. */
+	private async runInLinux(run: Run, linux: LinuxCommand, command: string, cwd: string, options: Parameters<BashOperations["exec"]>[2]): Promise<{ exitCode: number | null }> {
+		// It changes the real files, so the file tools stay in the box from here on, as after any boxed command.
+		noteBoxedCommand();
+		this.commandStarts(run);
+		const limit = new AbortController();
+		const seconds = options.timeout;
+		const endLimit = seconds !== undefined && seconds > 0 ? run.clocks.start(seconds * 1000, () => limit.abort()) : () => {};
+		const signal = options.signal ? AbortSignal.any([options.signal, limit.signal]) : limit.signal;
+		const sites = {
+			ask: async (ask: SiteAsk): Promise<SiteAnswer> => (coversSite(SYSTEM_PACKAGE_SITES, ask) ? { allow: true } : this.answerSite(run, ask)),
+			refused: ({ host }: SiteAsk, reason: string) => void run.siteRefusals.add(`The room's protection refused ${host}: ${reason}.`),
+			publicOnly: run.free,
+		};
+		try {
+			const { exitCode, said } = await linux.computer.run(linux, sites, { command, cwd: realPathOf(cwd), onData: options.onData, signal });
+			for (const line of said) run.siteRefusals.add(line);
+			if (options.signal?.aborted) throw new Error("aborted");
+			if (limit.signal.aborted) throw new Error(`timeout:${seconds}`);
+			if (exitCode === null) throw new Error("The room's Linux computer went off while this ran. Run it again.");
+			return { exitCode };
+		} catch (error) {
+			if (options.signal?.aborted) throw new Error("aborted");
+			if (limit.signal.aborted) throw new Error(`timeout:${seconds}`);
+			if (error instanceof MachineFault) {
+				this.options.warn({ err: error.message, roomId: this.options.roomId }, "the room's Linux computer did not start");
+				throw new BoxFault(error.message, LINUX_COMPUTER_FAULT_SENTENCE);
+			}
+			throw error;
+		} finally {
+			endLimit();
+			this.commandEnds(run);
+			const notes = [...run.siteRefusals];
+			run.siteRefusals.clear();
+			if (notes.length > 0) options.onData(Buffer.from(`\n${notes.join("\n")}\n`));
+		}
+	}
+
+	/** Whether the room's next command runs in a Linux computer of its own, which has its own Python. */
+	hasOwnComputer(cwd: string): boolean {
+		try {
+			return !this.options.own && linuxComputerFor(this.options.roomId) !== null && linuxFor(this.options.roomId, this.reach(cwd), () => {}) !== null;
+		} catch {
+			// The command itself says what is wrong with its folder.
+			return false;
+		}
+	}
+
+	/** On Linux the box's own first program renames what a command may not leave behind (linux/linux-box-start.mjs), once the command ends; one that was stopped takes that program with it, so an empty command does it. */
+	private async setAsideAfterEnd(run: Run, rules: ReturnType<typeof boxRules>, env: NodeJS.ProcessEnv): Promise<void> {
+		// A job's folder goes with the job, and only finished files are copied out of it.
+		if (roomBoxComputer() !== "linux" || this.options.own) return;
+		try {
+			const { wrapped } = await run.process.request<{ wrapped: string }>("wrap", { command: ":", ...rules });
+			await new Promise<void>((resolve) => execFile("/bin/bash", ["-c", wrapped], { env, timeout: 10_000 }, () => resolve()));
+		} catch (error) {
+			this.options.warn({ err: (error as Error).message }, "a stopped command's folder was not looked over");
+		}
 	}
 
 	/** A command that returned with nothing left running needs no keeper. */
@@ -708,7 +851,7 @@ export class RoomBox {
 	 * there, then removes the folder itself. Wrapped now, while the box answers, so
 	 * running it later needs nothing from the box, its network least of all.
 	 */
-	private async emptying(process: BoxProcess, places: BoxPlaces, temp: string): Promise<() => Promise<void>> {
+	private async emptying(process: TurnProcess, places: BoxPlaces, temp: string): Promise<() => Promise<void>> {
 		// Not a person's folder, so none of the closed names apply: a repository a command made here goes too.
 		const rules = boxRules({ folder: temp, canChangeFiles: false, alsoAllowed: [], skillFolders: [], places: { ...places, temp } });
 		const { wrapped } = await process.request<{ wrapped: string }>("wrap", { command: "/usr/bin/find . -mindepth 1 -delete", filesystem: rules.filesystem, profileRules: rules.profileRules });
@@ -728,7 +871,10 @@ export class RoomBox {
 		const old = (await fsp.readdir(box).catch(() => [])).filter((name) => name.startsWith("temp-") && name !== path.basename(run.places.temp));
 		for (const name of old) await this.emptying(run.process, run.places, path.join(box, name)).then((empty) => empty()).catch(() => {});
 		// Their notes of process groups go too: after a cut, a number may name someone else's program by now.
-		for (const name of old) await fsp.rm(path.join(box, `groups-${name}`), { force: true }).catch(() => {});
+		for (const name of old) {
+			await fsp.rm(path.join(box, `groups-${name}`), { force: true }).catch(() => {});
+			await fsp.rm(requestsFolder(path.join(box, name)), { recursive: true, force: true }).catch(() => {});
+		}
 	}
 
 	/** Ends the turn's box: its port closes, so a job left behind has no network and raises no site card. */
@@ -741,6 +887,7 @@ export class RoomBox {
 		if (!run) return this.ending;
 		run.ended = true;
 		run.sites.end();
+		if (!this.options.own) RoomLinux.at(this.options.roomId)?.endAnswer();
 		for (const pid of run.programs) killGroup(pid);
 		// Every command's group: a job left running would keep the folders this answer was given, and their changes.
 		stopGroups(run);
@@ -750,10 +897,12 @@ export class RoomBox {
 		this.ending = (async () => {
 			// The network closes before the emptying runs: a connection a job holds open ends with the turn, however long a large temp takes.
 			const empty = await this.emptying(run.process, run.places, run.places.temp).catch((error: Error) => {
-				this.options.warn({ err: error.message }, "the room's private temp was not emptied");
+				// A deleted job took its temp with it.
+				if (fs.existsSync(run.places.temp)) this.options.warn({ err: error.message }, "the room's private temp was not emptied");
 				return null;
 			});
 			await run.process.request("closeNetwork", {}).catch(() => {});
+			if (this.options.own?.work) await endStrays(run.places.temp);
 			await empty?.();
 		})();
 		return this.ending.finally(() => run.process.stop());

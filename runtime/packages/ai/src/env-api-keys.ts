@@ -90,15 +90,13 @@ function hasVertexAdcCredentials(): boolean {
 
 function getApiKeyEnvVars(provider: string): readonly string[] | undefined {
 	if (provider === "github-copilot") {
-		return ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
-	}
-
-	// ANTHROPIC_OAUTH_TOKEN takes precedence over ANTHROPIC_API_KEY
-	if (provider === "anthropic") {
-		return ["ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
+		// GH_TOKEN and GITHUB_TOKEN are the person's for git and gh: taking one as a
+		// Copilot sign-in would show them signed in to something they never chose.
+		return ["COPILOT_GITHUB_TOKEN"];
 	}
 
 	const envMap: Record<string, string> = {
+		anthropic: "ANTHROPIC_API_KEY",
 		openai: "OPENAI_API_KEY",
 		"azure-openai-responses": "AZURE_OPENAI_API_KEY",
 		deepseek: "DEEPSEEK_API_KEY",

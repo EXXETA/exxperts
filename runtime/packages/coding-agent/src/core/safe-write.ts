@@ -44,15 +44,21 @@ export function syncFolder(folder: string): void {
 	}
 }
 
-/** Renames over the target; on Windows a target held open gets a short, bounded wait before the failure stands. */
+/**
+ * Renames over the target; on Windows a target held open gets a short, bounded wait before the failure stands.
+ * Where the rename itself waits already (windows-renames.ts in the web server), it is asked twice, not eight times:
+ * the waits multiply, and nothing else in the server runs meanwhile. Once would be short for a new file or folder,
+ * which has no old one to set aside, and a virus scanner holds just such a new one.
+ */
 export function renameOver(from: string, to: string): void {
+	const most = "waits" in fs.renameSync ? 2 : WINDOWS_RENAME_TRIES;
 	for (let tries = 1; ; tries += 1) {
 		try {
 			fs.renameSync(from, to);
 			return;
 		} catch (error) {
 			const busy = process.platform === "win32" && WINDOWS_FILE_BUSY.has((error as NodeJS.ErrnoException).code ?? "");
-			if (!busy || tries >= WINDOWS_RENAME_TRIES) throw error;
+			if (!busy || tries >= most) throw error;
 			pause(tries * WINDOWS_RENAME_PAUSE_MS);
 		}
 	}
@@ -73,18 +79,30 @@ export interface WriteFileAtomicOptions {
 	mode?: number;
 	/** Names the temporary file with a leading dot, for a folder whose listing shows every other file. */
 	hiddenTemp?: boolean;
-	/** Refuses with EEXIST rather than replace a file already there, on a file system with hard links. */
+	/** Refuses with EEXIST rather than replace a file already there. */
 	exclusive?: boolean;
 }
 
-/** Lands a file only under a free name: a hard link, unlike a rename, never replaces what is there. A file system with no hard links gets the rename, which keeps the file whole and gives up only the refusal. */
+function copyToFreeName(from: string, to: string): void {
+	const fd = fs.openSync(to, "wx", fs.statSync(from).mode & 0o777);
+	let whole = false;
+	try {
+		fs.writeFileSync(fd, fs.readFileSync(from));
+		fs.fsyncSync(fd);
+		whole = true;
+	} finally {
+		fs.closeSync(fd);
+		if (!whole) fs.rmSync(to, { force: true });
+	}
+}
+
+/** Lands a file only under a free name: a hard link, unlike a rename, never replaces what is there. A file system with no hard links gets a copy, which refuses a name that is taken as well; cut off in the middle, it is taken away again. */
 function landOnFreeName(from: string, to: string): void {
 	try {
 		fs.linkSync(from, to);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
-		renameOver(from, to);
-		return;
+		copyToFreeName(from, to);
 	}
 	try {
 		fs.rmSync(from, { force: true });
@@ -113,7 +131,22 @@ export function writeFileAtomic(file: string, content: string | Uint8Array, opti
 	syncFolder(folder);
 }
 
-/** Appends to a file and flushes it, so what a caller was told is stored survives a power cut. A kill can still cut the bytes: a reader of the file skips a broken last line. */
+/**
+ * Appends to a file and flushes it, so what a caller was told is stored survives a power cut. A failure takes the part
+ * that a full disk still took away again: the next line would stand behind it, and both be lost. A kill can still cut
+ * the bytes: a reader of the file skips a broken last line.
+ */
 export function appendFileFlushed(file: string, content: string): void {
-	writeAndFlush(file, content, "a", 0o600);
+	const before = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+	try {
+		writeAndFlush(file, content, "a", 0o600);
+	} catch (error) {
+		try {
+			// By its name: Windows cuts no file that is open for appending only.
+			if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > before) fs.truncateSync(file, before);
+		} catch {
+			// The append's own error says more.
+		}
+		throw error;
+	}
 }

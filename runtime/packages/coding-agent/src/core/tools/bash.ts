@@ -83,6 +83,9 @@ export function createLocalBashOperations(options?: { shellPath?: string; shell?
 					stdio: ["ignore", "pipe", "pipe"],
 					windowsHide: options?.shell !== undefined,
 				});
+				// A start that fails can also break its pipes: the child's own error tells of it.
+				child.stdout?.on("error", () => {});
+				child.stderr?.on("error", () => {});
 				if (child.pid) trackDetachedChildPid(child.pid);
 				let timedOut = false;
 				let timeoutHandle: NodeJS.Timeout | undefined;

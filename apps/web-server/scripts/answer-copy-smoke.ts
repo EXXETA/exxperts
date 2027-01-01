@@ -17,6 +17,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
+import { fromMore } from "./smoke-message-menu.js";
 import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
@@ -61,10 +62,18 @@ const EXTRAS = [
 	"Extras last.",
 ].join("\n\n");
 const FIGURES_PROMPT = "Show every figure.";
-// An answer in two parts with a step between them: its Copy sits under the last part.
+// Answers with steps: the words before each step, then the last ones. Each part has a Copy of its own.
 const STEPS_PROMPT = "Look it up, then answer.";
 const STEPS_FIRST = "Looking it up first.";
 const STEPS_LAST = "Found it, here it is.";
+// The answer comes before the last step, and the words after it say nothing of it.
+const DENTIST = "Tuesday at 15:00 at the dentist's.";
+const WITH_STEPS = [
+	{ asked: STEPS_PROMPT, before: [STEPS_FIRST, "Now the notes."], last: STEPS_LAST },
+	{ asked: "When is my dentist? I like mornings.", before: [DENTIST], last: "Noted." },
+	{ asked: "And once more, my dentist? I like mornings.", before: [DENTIST], last: "I've noted that you like appointments in the morning." },
+	{ asked: "Look up my dentist. I like mornings.", before: ["I'll look.", DENTIST], last: "Noted." },
+];
 // The answer's own use of the words the tools show: these stay, on any copy.
 const OWN_WORDS = "Copy, Code, Picture, Chart, Table and Diagram are our own words.";
 const FIGURES = [
@@ -110,15 +119,18 @@ const provider = http.createServer((req, res) => {
 		const base = { id: "cmpl_answer_copy", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: body.model };
 		// What the person asked last decides the answer: the history repeats the earlier questions.
 		const asked = JSON.stringify([...(body.messages ?? [])].reverse().find((message: { role?: string; content?: unknown }) => message.role === "user" && !JSON.stringify(message.content ?? "").includes(ROOM_STATE_HEADING)) ?? "");
-		if (asked.includes(STEPS_PROMPT) && body.messages?.at(-1)?.role !== "tool") {
+		const work = WITH_STEPS.find((one) => asked.includes(one.asked));
+		const done = work ? (body.messages ?? []).slice((body.messages ?? []).findLastIndex((message: { content?: unknown }) => JSON.stringify(message.content ?? "").includes(work.asked))) : [];
+		const before = work?.before[done.filter((message: { role?: string }) => message.role === "tool").length];
+		if (before) {
 			const call = { index: 0, id: `call_read_${Date.now()}`, type: "function", function: { name: "read", arguments: JSON.stringify({ path: "notes.md" }) } };
-			sse(res, { ...base, choices: [{ index: 0, delta: { role: "assistant", content: STEPS_FIRST, tool_calls: [call] }, finish_reason: null }] });
+			sse(res, { ...base, choices: [{ index: 0, delta: { role: "assistant", content: before, tool_calls: [call] }, finish_reason: null }] });
 			sse(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } });
 			res.write("data: [DONE]\n\n");
 			res.end();
 			return;
 		}
-		const said = asked.includes(STEPS_PROMPT) ? STEPS_LAST : asked.includes(FIGURES_PROMPT) ? FIGURES : asked.includes(EXTRAS_PROMPT) ? EXTRAS : asked.includes(ANSWER_PROMPT) ? ANSWER : "Noted.";
+		const said = work ? work.last : asked.includes(FIGURES_PROMPT) ? FIGURES : asked.includes(EXTRAS_PROMPT) ? EXTRAS : asked.includes(ANSWER_PROMPT) ? ANSWER : "Noted.";
 		sse(res, { ...base, choices: [{ index: 0, delta: { role: "assistant", content: said }, finish_reason: null }] });
 		sse(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } });
 		res.write("data: [DONE]\n\n");
@@ -235,7 +247,7 @@ try {
 		};
 		await enterRoom(page, baseUrl);
 		const composer = page.locator("textarea").first();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		const ask = async (prompt: string, firstWords: string) => {
 			await composer.fill(prompt);
 			await page.locator("button.send-btn").click();
@@ -271,7 +283,7 @@ try {
 		}
 
 		await check("the answer's Copy shows only while the pointer is over its answer or the keyboard is in it", async () => {
-			const shown = () => answerButton.evaluate((button) => Number(getComputedStyle(button).opacity));
+			const shown = () => answerButton.evaluate((button) => Number(getComputedStyle(button.parentElement!).opacity));
 			const row = page.locator(".bubble-row").filter({ has: answerButton });
 			await page.mouse.move(2, 2);
 			await composer.focus();
@@ -288,18 +300,19 @@ try {
 			await waitUntil(async () => (await shown()) > 0, "the button shows while it has the keyboard");
 		});
 
-		await check("on a touch screen the answer's Copy stays shown at rest", async () => {
+		await check("on a touch screen a tap on the answer brings its Copy", async () => {
 			// One window holds a room at a time: this one steps out while the touch screen has it, and comes back.
 			await page.goto(`${baseUrl}/healthz`);
-			const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+			const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, permissions: ["clipboard-read", "clipboard-write"] });
 			try {
 				const phone = await touch.newPage();
 				await enterRoom(phone, baseUrl);
 				const button = phone.locator(".message-copy-assistant").first();
 				await button.waitFor();
 				assert(await phone.evaluate(() => matchMedia("(hover: none)").matches), "the touch page has no hover");
-				const opacity = await button.evaluate((element) => Number(getComputedStyle(element).opacity));
-				assert(opacity > 0, `the button shows at rest, its opacity is ${opacity}`);
+				assert(await button.evaluate((element) => element.parentElement!.clientWidth) <= 1, "nothing stands beside the answer");
+				await fromMore(phone.locator(".bubble-row.with-marks:not(.user)").first(), "Copy");
+				await phone.getByRole("menuitem", { name: "Copied", exact: true }).waitFor();
 			} finally {
 				await touch.close();
 			}
@@ -390,7 +403,6 @@ try {
 
 		await check("ticks, numbers and formulas stay readable; charts, diagrams and their controls stay behind", async () => {
 			await extras.locator("figure.mermaid-diagram svg").first().waitFor();
-			await extras.getByText("Extras last.").waitFor();
 			await selectContents(extras);
 			const selected = await copied(page, () => pressCopy(page));
 			const pressed = await copied(page, () => page.locator(".message-copy-assistant").nth(1).click());
@@ -408,8 +420,6 @@ try {
 		const figures = await ask(FIGURES_PROMPT, "Figures first.");
 		const parts = [".figure-table", ".figure-maths", ".code-block", ".answer-chart-card", "figure.mermaid-diagram"].map((selector) => figures.locator(selector));
 		await check("a copy across every figure holds none of their tools' words, and keeps the answer's own", async () => {
-			// The answer's words are drawn little by little: a copy before the last ones has only some of them.
-			await figures.getByText(OWN_WORDS).waitFor();
 			await figures.locator("figure.mermaid-diagram .mermaid-diagram-svg svg").waitFor();
 			await figures.locator(".answer-chart-svg").waitFor();
 			await figures.locator(".figure-maths .katex").waitFor();
@@ -446,20 +456,42 @@ try {
 			}
 		});
 
-		await check("an answer in parts shows its Copy while the pointer is over any part of it, not over the question", async () => {
+		await check("an answer after steps shows its Copy while the pointer is over the answer, not over the line of its steps nor over the question", async () => {
 			const last = await ask(STEPS_PROMPT, STEPS_LAST);
-			const first = page.locator(".assistant-markdown").filter({ hasText: STEPS_FIRST });
+			const turn = page.locator(".transcript-turn").filter({ has: last }), steps = turn.locator(".wk-turn .wk-head");
 			const button = page.locator(".bubble-row").filter({ has: last }).locator(".message-copy-assistant");
 			await button.waitFor();
-			assert((await page.locator(".bubble-row").filter({ has: first }).locator(".message-copy-assistant").count()) === 0, "the answer's first part has no Copy of its own");
-			const shown = () => button.evaluate((node) => Number(getComputedStyle(node).opacity));
+			await turn.locator(".answer").filter({ hasText: STEPS_FIRST }).waitFor();
+			assert((await turn.locator(".message-copy-assistant").count()) === 3, "each part of the answer has its Copy");
+			const said = turn.locator(".bubble-row").filter({ has: page.locator(".answer", { hasText: STEPS_FIRST }) });
+			await said.locator(".answer").hover();
+			const part = await copied(page, () => said.locator(".message-copy-assistant").click());
+			assert(part.plain === STEPS_FIRST, `Copy beside a part takes that part, got ${part.plain}`);
+			const all = await copied(page, () => fromMore(said, "Copy whole answer"));
+			assert(all.plain === [STEPS_FIRST, "Now the notes.", STEPS_LAST].join("\n\n"), `Copy whole answer takes every part, got ${all.plain}`);
+			const shown = () => button.evaluate((node) => Number(getComputedStyle(node.parentElement!).opacity));
 			await page.mouse.move(2, 2);
 			await composer.focus();
 			await waitUntil(async () => (await shown()) === 0, "the button is hidden at rest");
-			await first.hover();
-			await waitUntil(async () => (await shown()) > 0, "the pointer over the answer's first part shows its Copy");
+			await last.hover();
+			await waitUntil(async () => (await shown()) > 0, "the pointer over the answer shows its Copy");
+			await steps.hover();
+			await waitUntil(async () => (await shown()) === 0, "the pointer over the line of its steps leaves it hidden");
+			await last.hover();
+			await waitUntil(async () => (await shown()) > 0, "back over the answer it shows again");
 			await page.locator(".bubble-row.user").filter({ hasText: STEPS_PROMPT }).locator(".bubble").hover();
 			await waitUntil(async () => (await shown()) === 0, "the pointer over the question leaves it hidden");
+		});
+
+		await check("an answer given before a step stays in sight, whatever is said after it", async () => {
+			for (const { asked, before, last } of WITH_STEPS.slice(1)) {
+				await composer.fill(asked);
+				await page.locator("button.send-btn").click();
+				const turn = page.locator(".transcript-turn").filter({ hasText: asked });
+				await turn.getByText(last, { exact: true }).waitFor();
+				await turn.locator(".message-copy-assistant").last().waitFor();
+				for (const words of before) assert(await turn.getByText(words).isVisible(), `${asked}: "${words}" is in sight`);
+			}
 		});
 
 		await check("over plain http the page has no clipboard API, and the button still copies the markdown", async () => {

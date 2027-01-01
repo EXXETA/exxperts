@@ -101,7 +101,7 @@ function updatesSent(page: Page): string[] {
 /** One row, on a page of its own with Settings, Skills open. */
 async function row(browser: Browser, name: string, run: (page: Page) => Promise<void>, options: BrowserContextOptions = desktop()): Promise<void> {
 	try {
-		const page = await openPage(browser, options, "on");
+		const page = await openPage(browser, options);
 		page.setDefaultTimeout(15_000);
 		await openWindow(page, "settings");
 		await goToPage(page, "Skills");

@@ -25,7 +25,7 @@
 		gap: 8px;
 		padding: 7px 12px;
 	}
-	.help-flow li + li::before {
+	.help-flow li:where(:not(:first-child))::before {
 		content: "↓";
 		left: 50%;
 		top: -14px;
@@ -51,11 +51,7 @@
 		overscroll-behavior: none;
 	}
 	.messages,
-	.sidebar-body,
-	.sidebar-list,
 	.landing,
-	.creator-body,
-	.agent-details-body,
 	.room-settings-body,
 	.help-body,
 	.settings-dialog-nav,
@@ -95,18 +91,13 @@
 		padding-bottom: 6px;
 	}
 	.topbar-actions .rs-btn.rs-btn-sm { --btn-h: 44px; }
-	:is(.app, .landing-shell) > .sidebar {
+	:is(.app, .landing-shell) > .kept-place .sidebar {
 		padding-top: env(safe-area-inset-top, 0px);
 		padding-left: env(safe-area-inset-left, 0px);
 	}
 	.sidebar-header .sidebar-toggle,
 	.sidebar-toggle-floating {
 		top: calc(8px + env(safe-area-inset-top, 0px));
-	}
-	/* A touch screen has no hover to show the drawer's button, so on the
-	   phone it keeps a resting square; wider screens show only its glyph. */
-	.sidebar-toggle-floating {
-		background: color-mix(in srgb, var(--fg) 6%, transparent);
 	}
 	.settings-dialog-head {
 		padding-top: calc(16px + env(safe-area-inset-top, 0px));
@@ -115,18 +106,13 @@
 
 /* Composer on phones ----------------------------------------------
    One bottom row in the box: the context ring left, the paperclip,
-   the command mode, Remember and Send right. The model sits under the
+   Remember and Send right. The model sits under the
    room's name in the header, so nothing sits under the box above the
    keyboard. */
 @media (max-width: 760px) {
 	.composer-box { padding: 10px 10px 8px; }
 	.composer-box-bottom .composer-actions {
 		gap: 8px;
-	}
-	/* The command modes' selector sits mid-box here: it opens over the box,
-	   on the box's right edge, so its width never runs off the screen's left. */
-	.composer-box-bottom .bash-mode-chip-anchor {
-		position: static;
 	}
 }
 
@@ -201,30 +187,14 @@
 		outline: none;
 	}
 	/* In a browser, the sidebar's button and the way home sit on the middle line of the room's bar. */
-	html:not(.desktop-app):has(.topbar-actions) .sidebar-toggle-floating,
+	html:not(.desktop-app)[data-shows-bar] .sidebar-toggle-floating,
 	html:not(.desktop-app) .topbar-home-btn {
 		top: calc(16px + env(safe-area-inset-top, 0px));
 	}
 	/* A room's frame while it opens (RoomFrame, in-room-chat.tsx): the model line under the name (its control's 24 px)
 	   and the buttons' row keep their places, empty, so the name stays put when the room shows. */
-	.room-frame .room-frame-model-place {
-		height: 24px;
-	}
 	.room-frame .topbar-actions {
 		min-height: var(--exx-btn-h);
-	}
-	/* The mac app zoomed in to this width: the toggle and the arrows sit right
-	   of the window buttons (in window points), and the home button keeps
-	   beside them, so the arrows stay put on a screen without it. They are set
-	   in window points and this button is not, so it centres on the row by
-	   itself. */
-	html.desktop-app-mac .topbar-home-btn {
-		top: calc(var(--mac-row-centre) - 14px);
-		left: calc(var(--mac-row-buttons-end) + 8px);
-	}
-	/* The open drawer paints over the arrows' level, and a dialog closes it. */
-	html.desktop-app-mac:has(.sidebar-drawer-backdrop) .history-arrows {
-		z-index: 61;
 	}
 	/* The in-room topbar clears BOTH floating buttons now, not just the
 	   rail toggle's 52px. The second selector matches the collapsed-state
@@ -232,22 +202,6 @@
 	.app .topbar,
 	html.sidebar-collapsed:not(.desktop-app-mac) .app .topbar {
 		padding-left: 84px;
-	}
-	/* The Windows app: the sidebar button, then the arrows, then this button,
-	   as on the mac's row, and the bar clears all four. With the drawer open
-	   the arrows end its top line above it, as they end the sidebar's. Over
-	   Home's top bar, which shows no sidebar button, they keep their place
-	   after its spot, as the mac's do, and the bar starts under them
-	   (35-sidebar-remote.css). */
-	html.desktop-app:not(.desktop-app-mac) .topbar-home-btn {
-		left: 106px;
-	}
-	html.desktop-app:not(.desktop-app-mac) .app .topbar {
-		padding-left: 146px;
-	}
-	html:not(.desktop-app-mac):not(.sidebar-collapsed):has(.sidebar-drawer-backdrop) .history-arrows {
-		left: calc(min(82vw, 320px) - 10px - 2 * 28px - 2px);
-		z-index: 61;
 	}
 }
 
@@ -265,10 +219,9 @@
 		border-top: none;
 	}
 	.workbench.with-file-pane .artifact-viewer-actions .artifact-viewer-icon { display: none; }
-	/* The desktop apps (the mac's zoomed in to this width): the sidebar button
-	   and the arrows stay above the file, and its head starts past them. An
-	   open drawer keeps the arrows on its own level. */
-	html.desktop-app:has(.workbench.with-file-pane .artifact-viewer):not(:has(.sidebar-drawer-backdrop)) :is(.history-arrows, .sidebar-toggle-floating) {
+	/* The desktop apps: the sidebar button stays above the file, and its head
+	   starts past it. */
+	html.desktop-app[data-shows-file][data-shows-file][data-shows-file]:not([data-shows-drawer]) .sidebar-toggle-floating {
 		z-index: 56;
 	}
 	html.desktop-app-mac .workbench.with-file-pane .artifact-viewer-head {
@@ -281,7 +234,7 @@
 		min-height: 44px;
 		padding-top: 0;
 		padding-bottom: 0;
-		padding-left: 112px;
+		padding-left: 54px;
 	}
 	.att-grid,
 	.attachments-panel .att-grid {
@@ -327,6 +280,6 @@
 	}
 	.workbench.with-file-pane .composer-toasts {
 		visibility: visible;
-		bottom: calc(100% - 96px + env(safe-area-inset-bottom, 0px));
+		bottom: calc(100% - 96px + env(safe-area-inset-bottom, 0px) + max(0px, var(--room-note-foot, 0px) - 24px));
 	}
 }

@@ -5,17 +5,17 @@
 // a real room and a real websocket turn. The model is a synthetic gateway that
 // runs one bash command per turn and reads the tool's result back. Pinned:
 //
-// - the Folder pane shows the one plain line, under the Commands switch, and
+// - the window What the room may do shows the one plain line, under the commands' switch, and
 //   only while no shell is found;
 // - a command that finds no shell answers the chat and the model with that
 //   line; the runtime's settings.json advice reaches the server log only;
 // - Git installed while the app runs is found by the next command and the next
-//   look at the pane, with no restart;
-// - without the switch (macOS, Linux) the pane never shows the line;
+//   look at the window, with no restart;
+// - without the switch (macOS, Linux) the window never shows the line;
 // - a settings file's shell path that does not exist is not a missing shell:
 //   no line, with the switch or without;
 // - with Windows PowerShell there (a stand-in) and no Git, commands run in it:
-//   no line in the pane, its output in the chat and in what the model reads,
+//   no line in the window, its output in the chat and in what the model reads,
 //   the PowerShell texts, and on Auto without protection no question, with
 //   nobody connected too. With it taken away, the Git line again, or the
 //   launcher's own answer where only Windows' Linux launcher is there. Which
@@ -33,10 +33,10 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { COMMANDS } from "../src/room-box/card-text.js";
-import { openRoomSettings } from "./smoke-open-app.js";
+import { openAppHome, openMayDo, rightRow } from "./smoke-open-app.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -245,23 +245,18 @@ async function runTurn(server: SmokeServer, agentId: string, conversationId: str
 	throw new Error(`turn did not complete; frame types: ${frames.map((f) => f?.type).join(", ")}`);
 }
 
-type PaneLines = { count: number; underCommands: number; text: string };
+type GitLines = { count: number; underCommands: number; text: string };
 
-/** Opens Room settings on Folder and reads the line, and where it sits: under the Commands switch. Each open asks the server again. */
-async function readPane(page: any, server: SmokeServer, roomName: string): Promise<PaneLines> {
-	await page.goto(`${server.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
-	await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: roomName }));
-	await page.waitForSelector(".settings-dialog", { timeout: 10000 });
-	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-	const pane = page.locator(".room-settings-section:not([hidden]) .room-workspace-section");
-	const commands = pane.getByRole("switch", { name: COMMANDS, exact: true });
-	await commands.waitFor({ timeout: 10000 });
-	const line = pane.locator(".workspace-shell-missing");
+/** Opens the list What the room may do and reads the line, and where it sits: under running programs. Each open asks the server again. */
+async function readMayDo(page: any, server: SmokeServer, roomName: string): Promise<GitLines> {
+	await openAppHome(page, server.baseUrl);
+	await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("link").click();
+	const list = await openMayDo(page);
+	await rightRow(list, COMMANDS).waitFor({ timeout: 10000 });
+	// Any line that speaks of Git, wherever it stands: with a shell found there must be none, in any words.
+	const line = list.locator(".list-row-second").filter({ hasText: /\bGit\b/ });
 	const count = await line.count();
-	const underCommands = await pane.locator("label.settings-row").filter({ has: page.getByRole("switch", { name: COMMANDS, exact: true }) }).locator(".workspace-shell-missing").count();
+	const underCommands = await rightRow(list, COMMANDS).locator(".list-row-second").filter({ hasText: /\bGit\b/ }).count();
 	return { count, underCommands, text: count ? await line.first().innerText() : "" };
 }
 
@@ -276,7 +271,7 @@ try {
 
 	// 1. No shell: the server says so, in the one plain line.
 	const before = await requestJson(windowsServer, `/api/persistent-agents/${encodeURIComponent(agentId)}/workspace-default`);
-	assert(before.status === 200 && before.body?.shellMissingNote === SENTENCE, `without a shell the pane's read must carry the line, got ${JSON.stringify(before.body?.shellMissingNote)}`);
+	assert(before.status === 200 && before.body?.shellMissingNote === SENTENCE, `without a shell the folder's read must carry the line, got ${JSON.stringify(before.body?.shellMissingNote)}`);
 
 	// 2. A command finds no shell: the chat and the model get the line, the log the rest.
 	const failed = await runTurn(windowsServer, agentId, "conv-no-shell");
@@ -288,17 +283,18 @@ try {
 	assert(log.includes("shell commands: no shell found") && log.includes("No bash shell found"), "the runtime's own text must reach the server log");
 	console.log("ok: no shell, the chat and the model read one plain line, the raw text is logged");
 
-	// 3. The pane shows the line while no shell is found.
+	// 3. The window shows the line while no shell is found.
 	const browser = hasBrowser ? await chromium.launch() : null;
-	let openPage: any = null;
 	try {
 		if (browser) {
-			const page = openPage = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-			const missing = await readPane(page, windowsServer, "Windows Room");
-			assert(missing.count === 1 && missing.underCommands === 1 && missing.text === SENTENCE, `the pane must show the line once, under the Commands switch, got ${JSON.stringify(missing)}`);
-			console.log("ok: the pane shows the line while no shell is found");
+			const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+			const missing = await readMayDo(await context.newPage(), windowsServer, "Windows Room");
+			// Gone before the next command: a page still in the room saves its own conversation a moment later, and the room goes on in that one.
+			await context.close();
+			assert(missing.count === 1 && missing.underCommands === 1 && missing.text === SENTENCE, `the window must show the line once, under the commands' switch, got ${JSON.stringify(missing)}`);
+			console.log("ok: the window shows the line while no shell is found");
 		} else {
-			console.log("pane checks skipped (Chromium not installed)");
+			console.log("window checks skipped (Chromium not installed)");
 		}
 
 		// 4. Git is installed while the app runs: no restart.
@@ -309,8 +305,8 @@ try {
 		assert(!ran.isError && ran.text.includes(COMMAND_OUTPUT), `the next command must run once a shell is there, got ${JSON.stringify(ran.text)}`);
 		assert(ran.modelSaw.includes(COMMAND_OUTPUT), "the model must read the command's real output");
 		if (browser) {
-			const found = await readPane(openPage, windowsServer, "Windows Room");
-			assert(found.count === 0, `with a shell found the pane must not show the line, got ${JSON.stringify(found)}`);
+			const found = await readMayDo(await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage(), windowsServer, "Windows Room");
+			assert(found.count === 0, `with a shell found the window must not show the line, got ${JSON.stringify(found)}`);
 		}
 		console.log("ok: a shell installed meanwhile runs the next command and clears the line, no restart");
 
@@ -333,10 +329,10 @@ try {
 		assert(custom.status === 200 && custom.body?.shellMissingNote === null, `on ${process.platform} a shell path that does not exist must not show the line, got ${JSON.stringify(custom.body?.shellMissingNote)}`);
 		if (browser) {
 			const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-			const lines = await readPane(page, plainServer, "Plain Room");
-			assert(lines.count === 0, `on ${process.platform} the pane must not show the line, got ${JSON.stringify(lines)}`);
+			const lines = await readMayDo(page, plainServer, "Plain Room");
+			assert(lines.count === 0, `on ${process.platform} the window must not show the line, got ${JSON.stringify(lines)}`);
 		}
-		console.log(`ok: on ${process.platform} the pane shows no line, even with a shell path that does not exist`);
+		console.log(`ok: on ${process.platform} the window shows no line, even with a shell path that does not exist`);
 	} finally {
 		await browser?.close();
 	}
@@ -368,10 +364,10 @@ try {
 		const roomId = await createBashRoom(server, "PowerShell Room");
 		const roomPath = (rest: string) => `/api/persistent-agents/${encodeURIComponent(roomId)}${rest}`;
 		assert((await requestJson(server, roomPath("/skill-settings"), { method: "PUT", body: JSON.stringify({ action: "enable", name: "report" }) })).status === 200, "the skill is on");
-		const paneNow = async () => (await requestJson(server, roomPath("/workspace-default"))).body;
+		const folderNow = async () => (await requestJson(server, roomPath("/workspace-default"))).body;
 
-		const pane = await paneNow();
-		assert(pane?.shellMissingNote === null && pane?.protection?.state === "off", `with PowerShell there the pane has no Git line, and the room no protection, got ${JSON.stringify([pane?.shellMissingNote, pane?.protection])}`);
+		const now = await folderNow();
+		assert(now?.shellMissingNote === null && now?.protection?.state === "off", `with PowerShell there the window has no Git line, and the room no protection, got ${JSON.stringify([now?.shellMissingNote, now?.protection])}`);
 		const ran = await runTurn(server, roomId, "conv-powershell");
 		assert(!ran.isError && ran.text.trim() === COMMAND_OUTPUT && ran.modelSaw.trim() === COMMAND_OUTPUT && starts() === 1, `the command must run in PowerShell, and its output reach the chat and the model, got ${JSON.stringify(ran)} after ${starts()} starts`);
 		assert(ran.questions === 0, `on Auto without protection a command asks nothing, got ${ran.questions} questions`);
@@ -412,10 +408,10 @@ try {
 		// PowerShell taken away: as before this computer had it counted.
 		fs.rmSync(powerShell);
 		const launched = await runTurn(server, roomId, "conv-launcher");
-		assert((await paneNow())?.shellMissingNote === null && launched.isError && launched.text.includes("the-launchers-own-answer") && toolText.startsWith("Execute a bash command"), `with only the launcher there its own answer, got ${JSON.stringify(launched)}`);
+		assert((await folderNow())?.shellMissingNote === null && launched.isError && launched.text.includes("the-launchers-own-answer") && toolText.startsWith("Execute a bash command"), `with only the launcher there its own answer, got ${JSON.stringify(launched)}`);
 		fs.rmSync(whereAnswer);
 		const none = await runTurn(server, roomId, "conv-neither");
-		assert((await paneNow())?.shellMissingNote === SENTENCE && none.isError && none.text === SENTENCE && none.modelSaw === SENTENCE, `with neither shell the Git line, got ${JSON.stringify(none)}`);
+		assert((await folderNow())?.shellMissingNote === SENTENCE && none.isError && none.text === SENTENCE && none.modelSaw === SENTENCE, `with neither shell the Git line, got ${JSON.stringify(none)}`);
 		console.log("ok: with PowerShell taken away, the launcher's own answer, or the Git line where there is no bash at all");
 	}
 

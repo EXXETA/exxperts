@@ -1,9 +1,8 @@
-/* The settings windows' new look: a connector's own page and the two pages
+/* The settings windows' look: a connector's own page and the two pages
    that add one (by web address, a program on this computer) ----------------
-   Loaded after the look's other page files, and built while the switch is off
-   as they are: every rule starts with .settings-dialog.settings-look-next (or,
-   for the tools' menu drawn on <body>, with the body holding such a window),
-   so with the switch off nothing here applies. The list, a room's Connectors
+   Loaded after the look's other page files. Every rule starts with
+   .settings-dialog.settings-look-next (or, for the tools' menu drawn on
+   <body>, with the body holding such a window). The list, a room's Connectors
    and AI setup share many of these classes (the dot, the tile, the tag, the
    row's button, the fields), so each rule names one of these pages' own
    holders: a connector's page (.connector-page) or an add page
@@ -39,7 +38,7 @@
 	border-radius: 6px;
 	background: var(--look-connector-tile);
 	color: var(--fg-soft);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 16px;
 	font-weight: 700;
 }
@@ -117,7 +116,7 @@
 	border-radius: 12px;
 	background: var(--look-connector-tile);
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next :is(.connector-page > .connector-notice, .connector-page .connector-tools-unreadable, .connector-page > .connector-page-error)::before {
@@ -137,7 +136,7 @@
 	min-width: 0;
 	margin: 0;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next :is(.connector-page .connector-tools-unreadable, .connector-page > .connector-page-error) > .rs-btn {
@@ -165,8 +164,8 @@
 	margin: 0;
 	border-radius: 6px;
 	color: var(--fg-soft);
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 	font-weight: 500;
 	transition: color 100ms ease;
 }
@@ -200,8 +199,8 @@
 	padding-top: 5px;
 	color: var(--fg-soft);
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
-	line-height: 18px;
+	font-size: var(--size-meta);
+	line-height: 16px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-tech-body > .rs-btn:last-child {
 	margin-right: 0;
@@ -217,7 +216,7 @@
 }
 .settings-dialog.settings-look-next .connector-page .connector-facts > .connector-fact {
 	display: grid;
-	grid-template-columns: 160px minmax(0, 1fr);
+	grid-template-columns: 112px minmax(0, 1fr);
 	align-items: first baseline;
 	align-content: center;
 	gap: 0 12px;
@@ -230,7 +229,7 @@
 	grid-column: 1;
 	grid-row: 1;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 /* The Status row: its dot and words, a note and Technical details under them at
@@ -295,7 +294,7 @@
 	grid-row: 2;
 	margin-top: 2px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	-webkit-line-clamp: none;
 	line-clamp: none;
@@ -306,8 +305,8 @@
 .settings-dialog.settings-look-next .connector-page .connector-fact code.connector-command {
 	color: var(--fg);
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
-	line-height: 18px;
+	font-size: var(--size-meta);
+	line-height: 16px;
 }
 /* A word longer than the line still breaks inside, at the line's end. */
 .settings-dialog.settings-look-next .connector-page .connector-fact .connector-command-word {
@@ -328,7 +327,7 @@
 	min-width: 0;
 	max-width: none;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	text-align: left;
 }
@@ -359,6 +358,18 @@
 		margin-left: 0;
 	}
 }
+/* In a narrow window a step beside the status leaves it a few letters a line ("Connected, checked just now"): it stands under it, at the row's end. */
+@media (min-width: 761px) and (max-width: 900px) {
+	.settings-dialog.settings-look-next .connector-page .connector-fact.connector-fact-status > .connector-fact-value:has(> .rs-btn) {
+		flex-wrap: wrap;
+	}
+	.settings-dialog.settings-look-next .connector-page .connector-fact.connector-fact-status > .connector-fact-value:has(> .rs-btn) > .connector-status {
+		flex: 1 1 200px;
+	}
+	.settings-dialog.settings-look-next .connector-page .connector-fact.connector-fact-status > .connector-fact-value:has(> .rs-btn) > .rs-btn {
+		margin-left: auto;
+	}
+}
 .settings-dialog.settings-look-next .connector-page .connector-fact .connector-address {
 	min-width: 0;
 	overflow-wrap: anywhere;
@@ -366,7 +377,7 @@
 .settings-dialog.settings-look-next .connector-page .connector-fact .connector-item-state {
 	gap: 6px;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 /* The state's dot shows once, in the Status row: the Sign-in row's words stand
@@ -425,12 +436,12 @@
 .settings-dialog.settings-look-next .connector-page .connector-edit > .connector-address {
 	padding-top: 7px;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-edit > .connector-edit-hint {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-edit > :is(.connector-row-error, .connector-way) {
@@ -454,7 +465,7 @@
 	overflow-wrap: anywhere;
 	padding-left: 18px;
 	color: var(--fg-soft);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-row-error::before {
@@ -476,7 +487,7 @@
 .settings-dialog.settings-look-next .connector-page .connector-tools-group > :is(.connector-tools-line, .cli-note:not(.connector-tools-line)) {
 	margin: 4px 0 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-tools-group > :is(.connector-tools-unreadable, .connector-row-error) {
@@ -486,7 +497,7 @@
 	margin: 24px 0 8px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-tools + .connector-tools-kicker {
-	margin-top: 32px;
+	margin-top: 24px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-tools {
 	margin: 0;
@@ -508,7 +519,7 @@
 	padding: 0;
 }
 .settings-dialog.settings-look-next .connector-page .connector-tools > .connector-tool:has(.settings-row-sub) {
-	height: 64px;
+	height: 48px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-tool > .settings-row-main {
 	display: flex;
@@ -527,13 +538,13 @@
 }
 .settings-dialog.settings-look-next .connector-page .connector-tool .settings-row-label {
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 }
 .settings-dialog.settings-look-next .connector-page .connector-tool .settings-row-sub {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 /* A save that failed, or can't be told saved, says so in its line's place. */
@@ -555,7 +566,7 @@
 	width: 148px;
 	padding: 0 11px;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	text-align: left;
 }
@@ -570,6 +581,10 @@
 .settings-dialog.settings-look-next .connector-page .connector-choice .connector-choice-btn {
 	width: 148px;
 	min-width: 0;
+}
+/* "Demande à chaque fois" is longer than "Asks every time". */
+.settings-dialog.settings-look-next .connector-page .connector-choice .connector-choice-btn:where(:not(:lang(en))) {
+	width: 188px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-choice-btn > .connector-choice-face {
 	display: grid;
@@ -602,29 +617,6 @@
 	visibility: hidden;
 }
 
-/* The tools' menu: today's four items, 32 tall, the choice in force at 500
-   with a 14 px check at the right. */
-body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu .connector-choice-item {
-	padding-right: 34px;
-}
-body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu .connector-choice-item::before {
-	content: none;
-}
-body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu .connector-choice-item[aria-checked="true"] {
-	font-weight: 500;
-}
-body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu .connector-choice-item[aria-checked="true"]::after {
-	content: "";
-	position: absolute;
-	top: 50%;
-	right: 10px;
-	width: 14px;
-	height: 14px;
-	background-color: currentColor;
-	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") center / contain no-repeat;
-	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") center / contain no-repeat;
-	transform: translateY(-50%);
-}
 .settings-dialog.settings-look-next .connector-page .connector-remove-group .settings-row {
 	align-items: center;
 	gap: 12px;
@@ -640,7 +632,7 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 .settings-dialog.settings-look-next .connector-page .connector-remove-group > .connector-note {
 	margin: 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-page .connector-remove-group > .connector-note + .connector-note,
@@ -649,7 +641,7 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 }
 .settings-dialog.settings-look-next .connector-page .connector-note code {
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 /* A removal that failed: 12 under the card, the page's bottom padding under it. */
 .settings-dialog.settings-look-next .connector-page > .connector-page-error {
@@ -676,12 +668,12 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 }
 .settings-dialog.settings-look-next .connector-custom-form .connector-form-field > .connector-form-hint {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-custom-form .connector-form-field > .connector-command-input {
 	font-family: var(--exx-font-mono);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 /* The fold: a disclosure line, its 16 px chevron turning 90° in 150 ms,
    13/20 at 500; opened, its fields follow in the same column. */
@@ -691,8 +683,8 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 	padding: 0;
 	border-radius: 6px;
 	color: var(--fg-soft);
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 	font-weight: 500;
 	transition: color 100ms ease;
 }
@@ -726,12 +718,12 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 }
 .settings-dialog.settings-look-next .connector-custom-form :is(.connector-form, .connector-oauth-fields) > .cli-note {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-custom-form .cli-note code {
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 /* Pairs (headers, a program's settings): name and value 12 apart across the
    form's column (44), the remove button after them, 8 between pairs; Add
@@ -764,8 +756,8 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 	justify-self: start;
 	border-radius: 6px;
 	color: var(--fg-soft);
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 	font-weight: 500;
 	text-decoration: none;
 	transition: color 100ms ease;
@@ -792,7 +784,7 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 .settings-dialog.settings-look-next .connector-custom-form .connector-form > .connector-form-warning {
 	margin-top: 4px;
 	color: var(--fg-soft);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-custom-form .connector-form > .connector-form-warning + .connector-form-line {
@@ -811,7 +803,7 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 	border-radius: 12px;
 	background: var(--look-connector-tile);
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-custom-form .connector-form > .checkpoint-proposal-error::before {
@@ -938,5 +930,5 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 	/* A choice that can't change ends where the others end, and a key's line starts under its value. */
 	& .connector-page .connector-choice > .connector-choice-words { padding: 0; color: var(--exx-text-muted); text-align: end; }
 	& .connector-page .connector-fact > .settings-row-main > .settings-row-sub { grid-column: 2; }
-	& .connector-page .connector-tools-unreadable { align-items: flex-start; gap: 12px; padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); &::before { margin: 6px 0 0; } & > p { font-size: 13.5px; line-height: 20px; } }
+	& .connector-page .connector-tools-unreadable { align-items: flex-start; gap: 12px; padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); &::before { margin: 6px 0 0; } & > p { font-size: var(--size-small); line-height: 18px; } }
 }

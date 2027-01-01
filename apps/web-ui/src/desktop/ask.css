@@ -1,0 +1,75 @@
+/* THE SMALL WINDOW FOR A QUESTION (ask-page.tsx): a page of its own beside the app's, so that it is there at once. */
+@import "../styles/01-base.css";
+@import "../styles/43-room-look.css";
+@import "../styles/16-composer.css";
+@import "../styles/43-voice.css";
+@import "../styles/60-calm.css";
+
+html, body, #root { margin: 0; height: auto; min-height: 0; overflow: hidden; background: var(--exx-surface); }
+body { font: var(--type-body); color: var(--fg); user-select: none; cursor: default; }
+/* All that isn't pressed or written in moves the window. */
+.ask-page { padding: 12px 0 8px; -webkit-app-region: drag; }
+.ask-page :is(.ask-rooms, .ask-note button) { -webkit-app-region: no-drag; }
+
+/* The question: the door of the room that gets it, and its words. */
+.ask-line { display: flex; align-items: flex-start; gap: 12px; padding: 0 16px 10px; }
+.ask-line .room-mark { margin-top: 2px; }
+.ask-words { flex: 1; min-width: 0; margin: 0; padding: 5px 0; border: 0; outline: 0; resize: none; overflow-y: auto; background: none; color: inherit; font: 400 16px/22px var(--exx-font-sans); user-select: text; -webkit-app-region: no-drag; }
+.ask-words::placeholder { overflow: hidden; color: var(--muted); opacity: 1; white-space: nowrap; }
+.ask-line :is(.ask-point, .ask-dictate) { --btn-h: 28px; flex: none; margin-top: 2px; border-radius: 50%; color: var(--muted); -webkit-app-region: no-drag; }
+.ask-point + .ask-dictate { margin-left: -8px; }
+
+/* On its way to the chat: as the app says it while the room opens (41-room-model.css), so the one becomes the other. */
+.ask-opens { position: fixed; inset: 0 0 auto; display: grid; align-content: center; justify-items: center; gap: 18px; box-sizing: border-box; min-height: min(60vh, 480px); padding: 48px 24px; text-align: center; font-size: var(--size-body); line-height: 22px; color: var(--exx-text-muted); }
+.ask-opens p { margin: 0; }
+
+/* Under the pointer, about what was pointed at: one line, in the room's own colour. */
+.is-bar { padding: 9px 0; }
+.is-bar .ask-line { gap: 8px; padding: 0 10px; }
+.is-bar .ask-door { display: grid; flex: none; margin: 2px 0; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; -webkit-app-region: no-drag; }
+.is-bar .ask-door .room-mark { margin: 0; }
+.is-bar .ask-door:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+.ask-go { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--exx-on); box-shadow: inset 0 0 0 1px var(--exx-on-edge); color: var(--exx-on-ink); cursor: pointer; -webkit-app-region: no-drag; }
+.ask-go:hover:not(:disabled) { background: color-mix(in srgb, var(--exx-on) 88%, var(--exx-text)); }
+.ask-go:disabled { opacity: .45; cursor: default; }
+.ask-go:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+.is-bar .ask-rooms { margin-top: 9px; }
+.is-bar .ask-note { margin-top: 9px; padding-bottom: 0; }
+.ask-theirs { height: 40px; max-width: 120px; border-radius: 6px; object-fit: cover; }
+.ask-theirs + span { flex: 1; }
+.ask-heard { display: flex; padding: 6px 10px 0; -webkit-app-region: no-drag; }
+
+/* What was picked on the screen, as it goes to the room: over the question, on a ground of its own. */
+.ask-picked { margin: 0 12px 12px; padding: 8px 8px 12px 12px; border-radius: 12px; background: var(--exx-surface-inset); -webkit-app-region: no-drag; }
+.ask-picked-head { display: flex; align-items: center; gap: 8px; min-height: 26px; font: var(--type-small); color: var(--muted); }
+.ask-picked-from { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-picked :is(button) { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.ask-picked-as { display: flex; padding: 2px; border-radius: 8px; background: var(--exx-row-press); }
+.ask-picked-as button { height: 22px; padding: 0 10px; border-radius: 6px; }
+.ask-picked-as button[aria-pressed="true"] { background: var(--exx-surface); color: var(--fg); }
+.ask-picked-leave { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; }
+.ask-picked-leave:hover { background: var(--exx-row-press); color: var(--fg); }
+.ask-picked button:focus-visible { outline: 2px solid var(--exx-focus, currentColor); outline-offset: 1px; }
+.ask-picked .ask-picked-words { display: -webkit-box; width: 100%; padding: 4px 4px 0 0; overflow: hidden; color: var(--fg); font: 400 13.5px/20px var(--exx-font-sans); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 6; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.ask-picked .ask-picked-words:has(.ask-picked-columns) { display: block; max-height: 104px; -webkit-mask-image: linear-gradient(to top, transparent, #000 22px); mask-image: linear-gradient(to top, transparent, #000 22px); }
+.ask-picked-columns { display: grid; column-gap: 22px; width: max-content; max-width: 100%; }
+.ask-picked-line { display: contents; }
+.ask-picked-line > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-picked-line > .is-number { text-align: right; font-variant-numeric: tabular-nums; }
+.ask-picked .ask-picked-words.is-whole.is-whole { -webkit-mask-image: none; mask-image: none; }
+.ask-picked .ask-picked-words.is-whole.is-whole { display: block; max-height: 200px; overflow-y: auto; }
+.ask-picked-picture { display: block; max-width: calc(100% - 4px); max-height: 168px; margin-top: 4px; border-radius: 6px; object-fit: contain; object-position: left top; }
+.ask-picked-note { margin: 8px 0 0; font: var(--type-small); color: var(--muted); }
+
+.ask-rooms { margin: 0; padding: 6px 8px 0; border-top: 1px solid var(--exx-divider); max-height: 222px; overflow-y: auto; list-style: none; }
+.ask-room { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; border-radius: 8px; font: var(--type-row); }
+.ask-room.is-chosen { background: var(--exx-row-press); }
+.ask-room-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-room-says { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font: var(--type-meta); color: var(--muted); }
+.ask-room-says.is-waits { color: var(--exx-input-needed); }
+:root[data-theme="light"] .ask-room-says.is-waits { color: var(--warning-text); }
+
+.ask-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 8px 16px 6px; border-top: 1px solid var(--exx-divider); font: var(--type-small); color: var(--muted); }
+/* How to take a picture of it on a Mac: each key by itself, as all four are needed. */
+.ask-how { display: flex; align-items: center; gap: 4px; margin-top: 6px; color: var(--fg); white-space: pre; }
+.ask-how kbd { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border-radius: 6px; background: var(--exx-row-press); font: inherit; }

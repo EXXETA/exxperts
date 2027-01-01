@@ -26,7 +26,12 @@ const PORT = Number(process.env.PORT ?? 8787);
 // under the app state root; rotation = delete the file and restart. Test
 // callers may pin the token via EXXPERTS_AUTH_TOKEN instead of minting a
 // random one; the enforcement itself is identical and never disabled.
-const AUTH_COOKIE_NAME = "exxperts_auth";
+// A browser keeps one cookie of a name for all ports of this computer, so the
+// port is in the name: two copies of the app would sign each other out.
+const AUTH_COOKIE_NAME = `exxperts_auth_${PORT}`;
+
+/** The name before the port was in it, still read so that nobody has to sign in anew after an update (browser-sign-in.ts). */
+const OLDER_AUTH_COOKIE_NAME = "exxperts_auth";
 
 const AUTH_HEADER_NAME = "x-exxperts-auth";
 
@@ -55,7 +60,7 @@ function resolveAuthToken(): string {
 	} catch (error) {
 		// Fail closed with an actionable message: booting without a persisted
 		// token would strand every future launch behind an unknown secret.
-		console.error(`Cannot write the auth token at ${AUTH_TOKEN_FILE}: ${(error as Error).message}. Fix permissions on the .exxperts directory in your home folder and start Exxperts again.`);
+		console.error(`Cannot write the auth token at ${AUTH_TOKEN_FILE}: ${(error as Error).message}. Fix permissions on the .exxperts directory in your home folder and start exxperts again.`);
 		process.exit(1);
 	}
 	return minted;
@@ -66,16 +71,17 @@ function resolveAuthToken(): string {
 // warnings there; LOG_LEVEL overrides in either direction.
 const LOG_LEVEL = process.env.LOG_LEVEL ?? (process.env.NODE_ENV === "production" ? "warn" : "info");
 
-// The request log never shows a value that opens access from the address: the
-// sign-in token, a phone's pairing code, and the pairing request's id, whose
+// The request log never shows the words a person searches for ("q"), nor a
+// value that opens access from the address: the
+// sign-in token or a link's code, a phone's pairing code, and the pairing request's id, whose
 // first poll after the approval collects the new device's key
-// (remote-routes.ts). The query parser reads a parameter by its decoded name
+// (remote-routes.ts). Nor what a person searches for ("q"), nor the name of a recording they have notes made of ("recording"). The query parser reads a parameter by its decoded name
 // ("%74oken" is "token" too), starting after the first "?" or "#" and
 // splitting on "&". So after every "?", "#" or "&", a name that decodes to one
 // of these has its value, up to the next "&", logged as [redacted]: every
 // spelling the parser reads as that name, a repeated one included. Every other
 // parameter is logged as sent.
-const REDACTED_QUERY_NAMES: ReadonlySet<string> = new Set(["token", "code", "requestId"]);
+const REDACTED_QUERY_NAMES: ReadonlySet<string> = new Set(["token", "open", "signed-in", "code", "requestId", "q", "recording"]);
 
 function redactAddressSecrets(url: string): string {
 	let redacted = "";
@@ -116,6 +122,9 @@ class SecretRedactingLogController extends LogController {
 const app = Fastify({
 	// Room ids reach 120 characters; the default of 100 answered 414 for them.
 	maxParamLength: 256,
+	// An AI can give a step a field of these names, and it stands in the chat the page saves: refused, the room never opened again.
+	onProtoPoisoning: "remove",
+	onConstructorPoisoning: "remove",
 	// A request reaching a closing server goes through the stop's door (server-stop.ts), never the framework's bare 503.
 	return503OnClosing: false,
 	logController: new SecretRedactingLogController(),
@@ -139,6 +148,37 @@ const app = Fastify({
 	}),
 });
 
+declare module "fastify" {
+	interface FastifyContextConfig {
+		/** The most a file sent to this route may hold, in bytes: its body limit, unless the file is sent in an encoding that makes it longer. */
+		fileMost?: number;
+	}
+}
+
+/** What the person reads of a file over a route's limit. */
+export const fileTooBigLine = (most: number): string => `This file is too big. The most is ${most / (1024 * 1024)} MB.`;
+
+// A body over its route's limit is refused before the route sees it, and the framework's own answer reads "Payload Too
+// Large". Every other error keeps the framework's answer.
+// A refusal that closes the connection while the browser still sends is lost to a "failed to fetch", so what comes is
+// read to its end first, thrown away as it comes; far more than a file one sends by mistake is cut off as before.
+const READ_AWAY_BYTES = 300 * 1024 * 1024;
+const READ_AWAY_MS = 60_000;
+app.setErrorHandler<Error & { code?: string }>(async (error, req, reply) => {
+	if (error.code !== "FST_ERR_CTP_BODY_TOO_LARGE") throw error;
+	if (Number(req.headers["content-length"]) <= READ_AWAY_BYTES && !req.raw.readableEnded) {
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(resolve, READ_AWAY_MS);
+			req.raw.once("close", () => { clearTimeout(timer); resolve(); }).once("end", () => { clearTimeout(timer); resolve(); }).resume();
+		});
+	}
+	const { fileMost } = req.routeOptions.config;
+	return reply.code(413).send({ error: fileMost ? fileTooBigLine(fileMost) : "This is too much to send at once. Try it in smaller parts." });
+});
+
+// A live connection that breaks off while it is being refused has nobody else who hears its error, and one that
+// nobody hears ends the server with every answer under way.
+app.server.on("upgrade", (_request, socket) => { socket.on("error", (error) => app.log.debug(error, "a live connection broke off")); });
 await app.register(websocket);
 
-export { AUTH_COOKIE_NAME, AUTH_HEADER_NAME, AUTH_TOKEN, AUTH_TOKEN_FILE, PORT, WEB_UI_DIST, app };
+export { AUTH_COOKIE_NAME, AUTH_HEADER_NAME, AUTH_TOKEN, AUTH_TOKEN_FILE, OLDER_AUTH_COOKIE_NAME, PORT, WEB_UI_DIST, app };

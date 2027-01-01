@@ -19,6 +19,8 @@ export interface RemoteAccessStatus {
 	degradedReason: string | null;
 	stateFile: "absent" | "valid" | "malformed";
 	keepAwake: boolean;
+	/** The rooms hidden from phones could not be read at the start: all are hidden until one is chosen. */
+	roomListLost?: true;
 }
 
 export interface RemoteDeviceRow {
@@ -28,6 +30,12 @@ export interface RemoteDeviceRow {
 	createdAt: string;
 	lastSeenAt: string;
 	expiresAt: string;
+	/** When each app on its home screen was added. */
+	homeScreenApps: string[];
+	/** Signed out, though the disk didn't take that yet: a restart would bring it back. */
+	removed?: true;
+	/** It may only look, though the disk didn't take that yet: a restart would let it write again. */
+	unsaved?: true;
 }
 
 export interface RemotePairingCode {
@@ -86,6 +94,14 @@ export async function setRemoteDeviceCapability(id: string, capability: "full" |
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ id, capability }),
+	})).devices;
+}
+
+export async function renameRemoteDevice(id: string, name: string): Promise<RemoteDeviceRow[]> {
+	return (await fetchJson<{ devices: RemoteDeviceRow[] }>("/api/remote/devices/rename", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id, name }),
 	})).devices;
 }
 

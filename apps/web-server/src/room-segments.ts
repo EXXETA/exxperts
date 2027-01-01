@@ -146,7 +146,7 @@ export function closedSegmentFiles(roomDir: string, conversationId: string): Clo
 	}
 }
 
-/** closedSegmentFiles for a delete: none only where the folder isn't there; one that can't be listed throws, as it may hold the words. */
+/** closedSegmentFiles for a delete, or for the next part's number: none only where the folder isn't there; one that can't be listed throws, as it may hold the words. */
 export function closedSegmentFilesOrThrow(roomDir: string, conversationId: string): ClosedSegmentFile[] {
 	try {
 		return listedSegmentFiles(roomDir, conversationId);

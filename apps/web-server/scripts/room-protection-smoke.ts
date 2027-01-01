@@ -17,9 +17,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
-import { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, type AuthedFetchInit } from "./smoke-server-process.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { chooseRight, openAppHome, openMayDo, rightNow } from "./smoke-open-app.js";
 
 const ROWS = [
 	"no file, a malformed file, an unreadable one and an older app's data read On; a file read at start counts; a room made with the name of one deleted while off reads On; a protected room's commands and file tools ask the box",
@@ -27,8 +28,8 @@ const ROWS = [
 	"a turn in flight keeps its box: while the room answers, the route refuses on and off and writes nothing",
 	"Run without asking holds only in the state it was given in: an unprotected yes isn't honoured once protected and is gone after; a protected yes never holds while off and comes back",
 	"the chip's write carries the state it read: none, another state or another cause is refused with the app's sentence and stores nothing, in a room that is on and in one she turned off",
-	"the chip in the page sends the protection it last read, on and off, and reads again after a refusal",
-	"a yes on the commands card shows the chip at once, with no focus change or reload: Turn on anyway in a room she turned off, under the card's line for it, and Turn on commands in a protected room",
+	"What it may do sends the protection it last read, on and off, and reads again after a refusal",
+	"a yes on the commands card turns them on at once: Turn on anyway in a room she turned off, under the card's line for it, and Turn on commands in a protected room",
 	"a yes from before converts at the room's first known state: a Mac's, a Windows one where the box works, an older app's own to Auto where the room's commands are on and to Semi where they are off, one where it can't; not known converts nothing",
 	"causes: this computer, a network folder, a drive letter; the route refuses where a cause stands; the commands card's line names the room only where she or the folder is why",
 	"a protection.json changed on disk while the server runs changes nothing: reads, the route and the next message keep the held state",
@@ -436,55 +437,43 @@ try {
 	});
 
 	await pageRow(ROWS[5], async () => {
-		const { id } = await newRoom("Page Chip Room");
+		const { id } = await newRoom("Page Rights Room");
 		const browser = await chromium.launch();
 		try {
 			const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: "Page Chip Room" }).getByRole("link").click();
-			/** A mode's item in the selector, found by its name as the page shows it. */
-			const option = (mode: keyof typeof cards.MODE_NAMES) => page.locator(".bash-mode-option").filter({ has: page.locator(".bash-mode-option-name", { hasText: new RegExp(`^${cards.MODE_NAMES[mode]}$`) }) });
-			const pick = async (mode: keyof typeof cards.MODE_NAMES): Promise<any> => {
-				await page.locator(".bash-mode-chip").click();
-				const sent = page.waitForRequest((request) => request.method() === "PUT" && request.url().endsWith(roomPath(id, "/bash-settings")), { timeout: 15_000 });
-				await option(mode).click();
-				return JSON.parse((await sent).postData() ?? "{}");
-			};
-			await page.locator(".bash-mode-chip").waitFor({ timeout: 15_000 });
-			const asked = await pick("ask");
-			assert(same(asked, { autoApprove: false, protection: { state: "on" } }), `protected, the chip sent ${JSON.stringify(asked)}`);
-			await page.locator(".bash-mode-chip-label", { hasText: cards.MODE_NAMES.ask }).waitFor({ timeout: 10_000 });
-			assert(!(await runsWithoutAsking(id)), "the chip's Ask wasn't stored");
-			// Turned off while the menu is open: the chip's yes is refused, and the same click again is given in the state it read since.
-			const read = () => page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(roomPath(id, "/bash-settings")), { timeout: 15_000 });
-			const opened = read();
-			await page.locator(".bash-mode-chip").click();
-			await opened;
-			assert((await turnProtection(id, "off")).status === 200, "Turn off");
-			// Read on, the menu's yes is Semi; read off, it is Auto, which asks first: its write leaves only from the question's own button.
-			const choose = async (mode: "semi" | "auto", { confirm = false } = {}): Promise<{ sent: any; status: number }> => {
-				const answered = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith(roomPath(id, "/bash-settings")), { timeout: 15_000 });
-				await option(mode).click();
+			await openAppHome(page, baseUrl);
+			await page.locator(".persistent-agent-card").filter({ hasText: "Page Rights Room" }).getByRole("link").click();
+			const mayDo = await openMayDo(page);
+			const wrote = () => page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith(roomPath(id, "/bash-settings")), { timeout: 15_000 });
+			const pick = async (choice: string, { confirm = false } = {}): Promise<{ sent: any; status: number }> => {
+				const answered = wrote();
+				await chooseRight(mayDo, cards.COMMANDS, choice);
 				if (confirm) await page.getByRole("alertdialog", { name: cards.RUN_WITHOUT_ASKING_TITLE }).getByRole("button", { name: cards.RUN_WITHOUT_ASKING }).click();
 				const response = await answered;
 				return { sent: JSON.parse(response.request().postData() ?? "{}"), status: response.status() };
 			};
-			const readAgain = read();
-			// Awaited after the checks below; until then a failed read must not end the process.
-			readAgain.catch(() => {});
-			const refused = await choose("semi");
-			assert(refused.status === 409 && same(refused.sent, { autoApprove: true, protection: { state: "on" } }), `the menu read on, so the chip sent ${JSON.stringify(refused.sent)}: ${refused.status}`);
-			await page.locator(".bash-mode-menu-error", { hasText: cards.CHANGE_SAVE_FAILED }).waitFor({ timeout: 10_000 });
-			// The read's answer is in and read: the chip holds it within the next frames.
-			await (await readAgain).finished();
-			await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-			const yes = await choose("auto", { confirm: true });
-			assert(yes.status === 200 && same(yes.sent, { autoApprove: true, protection: { state: "off" } }), `off, the chip's second try sent ${JSON.stringify(yes.sent)}: ${yes.status}`);
-			await page.locator(".bash-mode-chip-label", { hasText: cards.MODE_NAMES.auto }).waitFor({ timeout: 10_000 });
-			assert(await runsWithoutAsking(id) && storedSettings(id).unprotectedYes === "person", `the chip's yes wasn't stored as hers: ${JSON.stringify(storedSettings(id))}`);
+			const asked = await pick(cards.ASKS);
+			assert(asked.status === 200 && asked.sent.autoApprove === false && same(asked.sent.protection, { state: "on" }), `protected, the row sent ${JSON.stringify(asked.sent)}: ${asked.status}`);
+			assert(!(await runsWithoutAsking(id)), "the row's Asks wasn't stored");
+			// Turned off while the list is open: the yes, given for a protected room, is refused, and the same press again asks first.
+			assert((await turnProtection(id, "off")).status === 200, "Turn off");
+			const refused = await pick(cards.MODE_NAMES.auto);
+			assert(refused.status === 409 && same(refused.sent.protection, { state: "on" }), `the list read on, so it sent ${JSON.stringify(refused.sent)}: ${refused.status}`);
+			await mayDo.getByText(cards.CHANGE_SAVE_FAILED).waitFor({ timeout: 10_000 });
+			const yes = await pick(cards.FULL_ACCESS, { confirm: true });
+			assert(yes.status === 200 && yes.sent.autoApprove === true && same(yes.sent.protection, { state: "off" }), `off, the second try sent ${JSON.stringify(yes.sent)}: ${yes.status}`);
+			assert(await runsWithoutAsking(id) && storedSettings(id).unprotectedYes === "person", `the yes wasn't stored as theirs: ${JSON.stringify(storedSettings(id))}`);
+			// Any other choice brings the protection back first, and Full access lifts it again only after its question.
+			const back = await pick(cards.MODE_NAMES.auto);
+			assert(back.status === 200 && same(back.sent.protection, { state: "on" }), `back to Auto sent ${JSON.stringify(back.sent)}: ${back.status}`);
+			await waitUntil(async () => await rightNow(mayDo, cards.COMMANDS) === cards.MODE_NAMES.auto && await rightNow(mayDo, cards.OTHER_FILES) === cards.NO, "back on Auto the room keeps to its folders");
+			await chooseRight(mayDo, cards.COMMANDS, cards.FULL_ACCESS);
+			const question = page.getByRole("alertdialog", { name: cards.RUN_WITHOUT_ASKING_TITLE });
+			await question.getByRole("button", { name: cards.CANCEL }).click();
+			await question.waitFor({ state: "detached" });
+			assert(await rightNow(mayDo, cards.COMMANDS) === cards.MODE_NAMES.auto && await rightNow(mayDo, cards.OTHER_FILES) === cards.NO, "Cancel leaves the room as it was");
+			await pick(cards.FULL_ACCESS, { confirm: true });
+			await waitUntil(async () => await rightNow(mayDo, cards.COMMANDS) === cards.FULL_ACCESS && await rightNow(mayDo, cards.OTHER_FILES) === cards.YES, "Full access is Auto with all files open");
 		} finally {
 			await browser.close();
 		}
@@ -517,22 +506,11 @@ try {
 		try {
 			for (const [name, id, yes, line] of [["Card Off Room", off, cards.TURN_ON_ANYWAY, cards.COMMANDS_ASK_LINES.unprotected], ["Card On Room", on, cards.TURN_ON_COMMANDS, cards.COMMANDS_ASK_LINES["in-box"]]] as const) {
 				const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-				// Every way the page reads the chip again on its own, counted: the row holds only if none of them fired.
-				await page.addInitScript(() => {
-					(window as any).__rereads = 0;
-					const count = () => { (window as any).__rereads += 1; };
-					window.addEventListener("focus", count);
-					document.addEventListener("visibilitychange", count);
-				});
-				await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-				await page.waitForLoadState("networkidle");
-				const dismiss = page.locator(".whats-new-close");
-				if (await dismiss.count()) await dismiss.click();
+				await openAppHome(page, baseUrl);
 				const folderRead = page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(roomPath(id, "/workspace-default")), { timeout: 15_000 });
 				await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 				const read = await folderRead;
 				assert((await read.json())?.policy?.bashEnabled === false, `${name}: commands are on before the card, so this row proves nothing`);
-				assert(await page.locator(".bash-mode-chip").count() === 0, `${name}: the chip shows while commands are off`);
 				const prompt = `Run the tests in ${name}.`;
 				PROMPTS.add(prompt);
 				legs = [[{ name: cards.ASK_FOR_COMMANDS_TOOL_NAME, args: { reason: "To run the tests." } }]];
@@ -543,12 +521,9 @@ try {
 				await card.waitFor({ timeout: 15_000 });
 				assert(await card.getByText(line).count() === 1 && await card.getByRole("button", { name: yes }).count() === 1, `${name}: the card reads ${await card.innerText()}`);
 				await card.locator('.rs-btn-primary[data-awake="1"]').waitFor({ timeout: 5_000 });
-				const rereads = await page.evaluate(() => (window as any).__rereads);
 				await card.getByRole("button", { name: yes }).click();
 				await page.locator(".box-room-after", { hasText: cards.COMMANDS_ON_LINE }).waitFor({ timeout: 15_000 });
-				const shown = await page.locator(".bash-mode-chip").waitFor({ timeout: 5_000 }).then(() => true, () => false);
-				assert(shown, `${name}: after ${yes} the card says commands are on, but the chip doesn't show`);
-				assert(await page.evaluate(() => (window as any).__rereads) === rereads, `${name}: the page was refocused or shown again, so this row proves nothing`);
+				assert((await json(roomPath(id, "/workspace-default"))).body?.policy?.bashEnabled === true, `${name}: after ${yes} the card says commands are on, but they are off`);
 				await waitForTurnSettled(json, id, `${name}'s turn has settled`);
 				await page.close();
 			}
@@ -579,13 +554,13 @@ try {
 		// An older app's own yes never asked about a site: where protection runs and the room's commands are on it is Auto.
 		const { id: olderOn } = await newRoom("Older Yes Room");
 		pre(olderOn, { autoApprove: true });
-		assert(readIn(olderOn, { state: "on" }) && bashSettings.readPersistentRoomBashSettingsIn(olderOn, { state: "on" }).free === true, "an older app's yes on a Mac isn't Auto");
+		assert(readIn(olderOn, { state: "on" }) && bashSettings.readPersistentRoomBashSettingsIn(olderOn, { state: "on" }).opensSites === true, "an older app's yes on a Mac isn't Auto");
 		const older = storedSettings(olderOn);
 		assert(older.perProtection === true && older.runWithoutAsking === "free" && !("unprotectedYes" in older) && older.autoApprove === false, `an older app's yes on a Mac: stored ${JSON.stringify(older)}`);
 		assert(!readIn(olderOn, cannot), "an older app's yes held without protection");
 		// A room with no commands on never ran without asking: its older yes is Semi.
 		pre("migrate-older-off", { autoApprove: true });
-		assert(readIn("migrate-older-off", { state: "on" }) && bashSettings.readPersistentRoomBashSettingsIn("migrate-older-off", { state: "on" }).free === undefined, "an older app's yes with commands off is Auto");
+		assert(readIn("migrate-older-off", { state: "on" }) && bashSettings.readPersistentRoomBashSettingsIn("migrate-older-off", { state: "on" }).opensSites === undefined, "an older app's yes with commands off is Auto");
 		assert(storedSettings("migrate-older-off").runWithoutAsking === "yes", `an older app's yes with commands off: stored ${JSON.stringify(storedSettings("migrate-older-off"))}`);
 		pre("migrate-cannot", earlier);
 		assert(readIn("migrate-cannot", cannot), "where the box can't work: the yes was lost");
@@ -817,10 +792,11 @@ try {
 		assert(!allowed.includes(NOBODY_TO_APPROVE_COMMAND) && asksOf(boxed.id) > asks, `protected, with nobody there, the command wasn't let through to the box: ${allowed}`);
 	});
 
-	const putMode = (roomId: string, mode: "ask" | "semi" | "auto") => json(roomPath(roomId, "/bash-settings"), { method: "PUT", body: JSON.stringify({ autoApprove: mode !== "ask", ...(mode === "auto" ? { free: true } : {}), protection: { state: "on" } }) });
+	const putMode = (roomId: string, mode: "ask" | "semi" | "auto") => json(roomPath(roomId, "/bash-settings"), { method: "PUT", body: JSON.stringify({ autoApprove: mode !== "ask", ...(mode === "semi" ? { sites: "ask" } : {}), protection: { state: "on" } }) });
 	const FREE_LINE = cards.FREE_READER_LINE.trim();
-	/** The lines of a room on Auto, or the asking ones, in what the model was told. */
-	const toldFree = (told: string) => told.includes(cards.boxSitesClause(true)) && told.includes(FREE_LINE) && !told.includes(cards.boxSitesClause(false));
+	const UNASKED_LINE = cards.UNASKED_READER_LINE.trim();
+	/** The lines of a room on Auto, whose pages open and whose commands still ask for a site, or the asking ones, in what the model was told. */
+	const toldFree = (told: string) => told.includes(cards.boxSitesClause(false)) && told.includes(FREE_LINE) && !told.includes(cards.boxSitesClause(true));
 	const toldAsking = (told: string) => told.includes(cards.boxSitesClause(false)) && !told.includes(FREE_LINE) && !told.includes(cards.boxSitesClause(true));
 	const background = await import("../src/persistent-room-background-execution.js");
 	let scheduledRuns = 0;
@@ -842,7 +818,7 @@ try {
 		const room = await newRoom("Mode Lines Room");
 		for (const mode of ["ask", "semi", "auto"] as const) {
 			const put = await putMode(room.id, mode);
-			assert(put.status === 200 && (put.body?.settings?.free === true) === (mode === "auto"), `${mode}: ${put.status} ${JSON.stringify(put.body)}`);
+			assert(put.status === 200 && (put.body?.settings?.opensSites === true) === (mode === "auto"), `${mode}: ${put.status} ${JSON.stringify(put.body)}`);
 			// A window of its own for each live turn, closed before the scheduled run, which takes the room as a person's window would.
 			const window = await openWindow(room.id);
 			const live = await window.turn([[bash("echo mode")]]);
@@ -861,13 +837,13 @@ try {
 		const window = await openWindow(room.id);
 		assert((await turnProtection(room.id, "off")).status === 200, "Turn off");
 		const settingsOff = (await json(roomPath(room.id, "/bash-settings"))).body?.settings;
-		assert(settingsOff?.autoApprove === false && settingsOff?.free === undefined, `off: ${JSON.stringify(settingsOff)}`);
+		assert(settingsOff?.autoApprove === false && settingsOff?.opensSites === undefined, `off: ${JSON.stringify(settingsOff)}`);
 		const off = await window.turn([[bash("echo off")]]);
 		window.close();
 		assert(off.cards === 1 && !off.told.includes(FREE_LINE) && !off.told.includes(cards.boxSitesClause(true)), `off: ${off.cards} cards, Auto lines ${off.told.includes(FREE_LINE)}`);
 		assert(!(await scheduledTold(room.id)).includes(FREE_LINE), "off: a scheduled run was told the reader's Auto line");
 		assert((await turnProtection(room.id, "on")).status === 200, "Turn on");
-		assert((await json(roomPath(room.id, "/bash-settings"))).body?.settings?.free === true, "on again: the room isn't on Auto");
+		assert((await json(roomPath(room.id, "/bash-settings"))).body?.settings?.opensSites === true, "on again: the room isn't on Auto");
 		const again = await openWindow(room.id);
 		const on = await again.turn([[bash("echo on")]]);
 		again.close();
@@ -877,7 +853,7 @@ try {
 		const fromPhone = await remoteRequest(port, roomPath(room.id, "/bash-settings"), { method: "PUT", headers: { Cookie: phone.cookie, Origin: `http://[::1]:${port}`, "content-type": "application/json" }, body: JSON.stringify({ autoApprove: false, protection: { state: "on" } }) });
 		assert(fromPhone.status === 403 && fs.readFileSync(runtimeOf(room.id, "bash-settings.json"), "utf8") === stored, `a phone's write: ${fromPhone.status} ${fromPhone.body}`);
 		const readFromPhone = await remoteRequest(port, roomPath(room.id, "/bash-settings"), { headers: { Cookie: phone.cookie, Origin: `http://[::1]:${port}` } });
-		assert(readFromPhone.status === 200 && JSON.parse(readFromPhone.body)?.settings?.free === true, `the phone's read, the allowed neighbour: ${readFromPhone.status} ${readFromPhone.body}`);
+		assert(readFromPhone.status === 200 && JSON.parse(readFromPhone.body)?.settings?.opensSites === true, `the phone's read, the allowed neighbour: ${readFromPhone.status} ${readFromPhone.body}`);
 	});
 
 	await row(ROWS[17], async () => {
@@ -894,10 +870,10 @@ try {
 				const window = await openWindow(room.id);
 				const live = await window.turn([[bash("echo mode")]]);
 				window.close();
-				assert(live.told.includes(FREE_LINE) === (mode === "auto") && !live.told.includes(cards.boxSitesClause(true)), `${mode}, live: the reader's line ${mode === "auto" ? "is missing" : "was sent"}, or a box line was`);
+				assert(live.told.includes(UNASKED_LINE) === (mode === "auto") && !live.told.includes(cards.boxSitesClause(true)), `${mode}, live: the reader's line ${mode === "auto" ? "is missing" : "was sent"}, or a box line was`);
 				assert(live.cards === (mode === "ask" ? 1 : 0), `${mode}: ${live.cards} cards`);
 				const scheduled = await scheduledRequest(room.id, [[page]]);
-				assert(scheduled.told.includes(FREE_LINE) === (mode === "auto"), `${mode}, scheduled: the reader's line ${mode === "auto" ? "is missing" : "was sent"}`);
+				assert(scheduled.told.includes(UNASKED_LINE) === (mode === "auto"), `${mode}, scheduled: the reader's line ${mode === "auto" ? "is missing" : "was sent"}`);
 				assert(!scheduled.tools.includes("bash") && scheduled.told.includes("A scheduled run can't run commands."), `${mode}, scheduled: commands were offered: ${JSON.stringify(scheduled.tools)}`);
 				const opened = scheduled.results[0] ?? "";
 				assert(mode === "auto" ? opened.includes("the scheduled page") : opened.includes(cards.NOBODY_TO_OPEN_PAGE) && !opened.includes("the scheduled page"), `${mode}, scheduled: the page answered ${JSON.stringify(scheduled.results)}`);
@@ -928,7 +904,8 @@ try {
 			assert((await chip(room.id, true)).status === 200, "Auto");
 			const window = await openWindow(room.id);
 			const siteCards = () => window.frames.filter((frame) => frame.type === "ui_request" && frame.kind === "site");
-			const turn = window.send([[page("first")], [page("second")], [bash("echo after")]], { answerCards: false });
+			// The first call that would need a yes goes back once, so that the model asks for all its pages in one question. Then this page asks.
+			const turn = window.send([[page("first")], [page("second")], [page("second")], [bash("echo after")]], { answerCards: false });
 			await waitUntil(() => pagesAsked === 1, "the first page opens");
 			assert(siteCards().length === 0, "on Auto, the first page asked");
 			assert((await chip(room.id, false)).status === 200, "Ask, while the room answers");

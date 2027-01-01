@@ -14,15 +14,15 @@
 // - the room's own questions, in the panel: a folder question whose presses are no answer,
 //   that shows a held folder by its name and path and drops it with the line when it no
 //   longer holds, and whose window's refusal stays on it, the same question asking to change
-//   files, the commands question; the folder and commands questions raise the desktop
-//   notification with their fixed title, as a site question does;
-// - a new room's Folder pane: the Commands switch shows on before the first folder where
-//   the room's protection runs, and an off before the save is kept;
+//   files, the commands question; every question raises the desktop
+//   notification under the same title, without what it asks;
+// - a new room's first folder, picked under the message box: the list "What it may do" then shows its
+//   programs on where the room's protection runs, and an off there is kept;
 // - Python's package site, reached without asking inside the protection: the commands card
-//   and the chip's Ask and Semi lines say so; the Folder pane's Commands line names no sites.
+//   and the chip's Ask and Semi lines say so.
 //
 // Run: npm run smokes -- room-box-page
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import dns from "node:dns/promises";
 import fs from "node:fs";
 import http from "node:http";
@@ -31,11 +31,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, putRunWithoutAsking } from "./smoke-server-process.js";
+import { fromMore } from "./smoke-message-menu.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, putRunWithoutAsking } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { pairDevice } from "./smoke-pairing.js";
 import { sendFromBox } from "./smoke-wait.js";
-import { openAllRooms, openRoomSettings } from "./smoke-open-app.js";
-import { boxRefusedLine, PAGE_CARD_LINE, PAGE_CARD_ONCE_LINE, PAGE_CARD_ROOM_LINE, pageCardQuestion, SITE_ALLOW_ROOM, ALLOW_FOR_ROOM_PICK, ALLOW_THIS_TIME_PICK, CHOOSE_ANOTHER_FOLDER, FOLDER_PANE_TITLE, FOLDER_PANEL_PRESSES, folderPickedThisTimeLine, COMMANDS_ASK_LINES, COMMANDS_ASK_REACH, COMMANDS_ASK_TITLE, COMMANDS_FOR, FOLDER_PICK_REFUSED_IN_PANEL, MODE_LINES_PROTECTED, folderAlreadyLine, folderAskLine, folderAskTitle, NO_FOLDER_WINDOW, NOT_NOW, ROOM_SAYS_LABEL, SENDING_COUNTS_AS_NOT_NOW, TURN_OFF, WAITING_FOR_OK, TURN_ON_ANYWAY, TURN_ON_COMMANDS, COMMANDS_OFF_LINE, COMMANDS_ON_LINE, folderRemovedLine, REMOVE, UNDO, CHOOSE_FOLDER, COMMANDS, moreQuestionsLine, OUTSIDE_CARD_LINE, OUTSIDE_REASON_LABEL, OUTSIDE_RUN_ONCE, roomNeedsAnswer, siteCardQuestion, SITE_ALLOW_ONCE, SITE_CARD_RISK_LINE } from "../src/room-box/card-text.js";
+import { chooseRight, openAppHome, openAllRooms, openMayDo, openRoomPanel, rightNow, rightRow } from "./smoke-open-app.js";
+import { OPEN_TO_ANSWER_LINE } from "../../web-ui/src/turn-running-words.js";
+import { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../src/room-approval-titles.js";
+import { ALLOW_FOR_ROOM_PICK, ALLOW_THIS_TIME_PICK, boxRefusedLine, CHOOSE_A_FOLDER, CHOOSE_ANOTHER_FOLDER, CHOOSE_FOLDER, COMMANDS, COMMANDS_ASK_LINES, COMMANDS_ASK_REACH, COMMANDS_ASK_TITLE, COMMANDS_OFF_LINE, COMMANDS_ON_LINE, COMPUTER_ASK_TITLE, FOLDER_PANE_TITLE, FOLDER_PANEL_PRESSES, FOLDER_PICK_REFUSED_IN_PANEL, folderAlreadyLine, folderAskLine, folderAskTitle, folderPickedThisTimeLine, folderRemovedLine, moreQuestionsLine, NO, NO_FOLDER_WINDOW, NOT_NOW, OUTSIDE_CARD_LINE, OUTSIDE_REASON_LABEL, OUTSIDE_RUN_ONCE, PAGE_CARD_LINE, PAGE_CARD_ONCE_LINE, PAGE_CARD_ROOM_LINE, pageCardQuestion, PROGRAMS_WHAT_LINE, REMOVE, ROOM_SAYS_LABEL, roomNeedsAnswer, SENDING_COUNTS_AS_NOT_NOW, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, SITE_CARD_RISK_LINE, siteCardQuestion, TURN_OFF, TURN_ON_ANYWAY, TURN_ON_COMMANDS, UNDO, WAITING_FOR_OK } from "../src/room-box/card-text.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -65,6 +69,8 @@ process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
+// Its rooms start without a folder and get their first one here. Started by hand, without the runner, they would have one of their own already.
+process.env.EXXPERTS_OWN_FOLDERS = "off";
 
 const KEY_PROVIDER = "anthropic-api-key";
 const ON_KEY = { provider: KEY_PROVIDER, model: "claude-sonnet-5-5" };
@@ -83,7 +89,7 @@ const answeredTool = (messages: any[]): boolean => messages.slice(-2).some((mess
 // "RUN bash: <command>" and "RUN outside: <command>" become a tool call; "slow" holds the answer open so a question can be handed to the page, and "held" until `held` is false.
 // Each request is kept with the person's message it carries: a page's send returns before its request arrives.
 type ModelRequest = { asked: string; tools: { name: string; description: string }[]; roomState: string };
-const endpointState = { open: 0, requests: [] as ModelRequest[], lastToolResult: "", held: false };
+const endpointState = { open: 0, requests: [] as ModelRequest[], lastToolResult: "", held: false, askedOutside: false };
 const endpoint = http.createServer((req, res) => {
 	let raw = "";
 	req.on("data", (chunk) => { raw += chunk; });
@@ -95,7 +101,11 @@ const endpoint = http.createServer((req, res) => {
 		const copies = messages.flatMap((message) => (typeof message.content === "string" ? [message.content] : (message.content ?? []).map((part: any) => String(part.text ?? "")))).filter((text: string) => text.includes("# Room state")).map((text: string) => text.slice(text.indexOf("# Room state")));
 		endpointState.requests.push({ asked, tools: (body.tools ?? []).map((tool: any) => ({ name: String(tool.name), description: String(tool.description ?? "") })), roomState: copies.at(-1) ?? "" });
 		for (const part of messages.at(-1)?.content ?? []) if (part?.type === "tool_result") endpointState.lastToolResult = JSON.stringify(part.content);
-		const call = answeredTool(messages) ? null : /RUN (bash|outside): (.+)$/m.exec(asked);
+		// A command goes outside only once it was tried inside, so the model tries it there first.
+		const wanted = /RUN (bash|outside): (.+)$/m.exec(asked);
+		const triedBash = answeredTool(messages), outsideNext = triedBash && wanted?.[1] === "outside" && !endpointState.askedOutside;
+		if (outsideNext) endpointState.askedOutside = true;
+		const call = wanted && (!triedBash || outsideNext) ? [wanted[0], outsideNext ? "outside" : "bash", wanted[2]] : null;
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
 		sse(res, "message_start", { type: "message_start", message: { id: `msg_box_${Date.now()}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
 		if (call) {
@@ -172,10 +182,7 @@ const expect = (condition: unknown, message: string) => {
 };
 
 async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_REMOTE_TEST_ADDRESS: "::1" }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -243,7 +250,7 @@ try {
 			await waitUntil(() => socket.readies > 0, "the room's connection is ready");
 			const composer = page.locator(".composer-box textarea");
 			const stopButton = page.locator(".composer-box .stop-btn");
-			const idle = async () => (await stopButton.count()) === 0 && (await composer.getAttribute("placeholder"))?.startsWith("Ask ") === true;
+			const idle = async () => (await stopButton.count()) === 0 && (await composer.getAttribute("placeholder"))?.startsWith("Ask") === true;
 			const ask = async (text: string) => {
 				await composer.fill(text);
 				await sendFromBox(page);
@@ -257,7 +264,7 @@ try {
 			return { context, page, composer, socket, ask, settled, stop, send: (frame: unknown) => pageSocket?.send(JSON.stringify(frame)) };
 		};
 
-		// The Folder pane of a new room: its Commands switch shows what saving does, and an off before the first save is kept.
+		// A new room's first folder: the list "What it may do" shows what saving it did to the room's programs, and an off there is kept.
 		{
 			const made = async (displayName: string): Promise<string> => {
 				const created = await authedFetch(`${baseUrl}/api/persistent-agents`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
@@ -266,51 +273,43 @@ try {
 				return String(body?.agent?.id ?? "");
 			};
 			const savedCommands = async (id: string): Promise<boolean | undefined> => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${id}/workspace-default`)).json())?.policy?.bashEnabled;
-			const firstFolder = async (displayName: string, turnOff: boolean): Promise<{ shown: boolean; reach: boolean; saved: boolean | undefined }> => {
+			const firstFolder = async (displayName: string, turnOff: boolean): Promise<{ shown: boolean; lines: string[]; saved: boolean | undefined }> => {
 				const id = await made(displayName);
 				const roomFolder = path.join(tempHome, displayName.replace(/\W+/g, "-"));
 				fs.mkdirSync(roomFolder, { recursive: true });
 				const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC });
 				try {
 					const page = await context.newPage();
-					await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-					await page.waitForLoadState("networkidle");
-					const dismiss = page.locator(".whats-new-close");
-					if (await dismiss.count()) await dismiss.click();
+					await openAppHome(page, baseUrl);
 					const card = page.locator(".persistent-agent-card").filter({ hasText: displayName });
 					await card.waitFor({ timeout: 10_000 });
-					// The pane reads the room's folder, and with it whether its commands start on, as soon as Room settings opens.
-					const read = page.waitForResponse((response) => response.url().includes(`/api/persistent-agents/${id}/workspace-default`) && response.request().method() === "GET");
-					await openRoomSettings(card);
-					await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-					await read;
-					const pane = page.locator(".room-settings-section:not([hidden])");
+					await card.getByRole("link").click();
+					await openRoomPanel(page, "Browser");
 					// The computer's folder window, stood in for: the pick saves at once, with the room's start-on default.
 					await page.route("**/api/system/choose-folder", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: false, path: roomFolder }) }));
-					await pane.locator(".folder-pane-location").getByRole("button", { name: CHOOSE_FOLDER }).click();
+					await page.locator(".works-in button").first().click();
+					await page.locator(".works-in").getByRole("menuitem", { name: CHOOSE_A_FOLDER }).click();
 					await waitUntil(async () => (await savedCommands(id)) !== undefined, `${displayName}: the folder is saved`);
-					const commands = pane.getByRole("switch", { name: COMMANDS, exact: true });
-					await commands.waitFor({ timeout: 10_000 });
-					const shown = await commands.isChecked();
-					const reach = await pane.getByText(COMMANDS_FOR, { exact: true }).count() === 1;
+					await page.locator(".works-in button").first().getByText(path.basename(roomFolder), { exact: true }).waitFor({ timeout: 10_000 });
+					const mayDo = await openMayDo(page);
+					const shown = await rightNow(mayDo, COMMANDS) !== NO;
+					const lines = await rightRow(mayDo, COMMANDS).locator(".list-row-second").allTextContents();
 					if (turnOff && shown) {
-						await commands.click();
+						await chooseRight(mayDo, COMMANDS, NO);
 						await waitUntil(async () => (await savedCommands(id)) === false, `${displayName}: Commands turned off`);
 					}
-					return { shown, reach, saved: await savedCommands(id) };
+					return { shown, lines, saved: await savedCommands(id) };
 				} finally {
 					await context.close();
 				}
 			};
 			// Only where the room's protection runs (a Mac today) do a new room's commands start on.
 			const untouched = await firstFolder("Start On Room", false);
-			expect(untouched.shown === onMac && untouched.saved === onMac, `pane: a new room's first folder, picked in the pane, has Commands ${onMac ? "on" : "off"} (${JSON.stringify(untouched)})`);
-			// Inside the protection the Commands line says what they are for, in these words.
-			expect(untouched.reach === onMac && COMMANDS_FOR === "Lets the room run programs, for example to convert a file", `pane: the protected room's Commands line ${onMac ? "shows" : "doesn't show"} (${JSON.stringify(untouched)})`);
-			// The chip's Ask and Semi lines, which room-protection-marks-ui-smoke.ts finds in the selector.
-			expect(MODE_LINES_PROTECTED.ask === "Asks before each command and each new website, except Python's package site." && MODE_LINES_PROTECTED.semi === "Runs commands without asking. Asks before a new website, except Python's package site.", `chip: the Ask and Semi lines name Python's package site (${JSON.stringify(MODE_LINES_PROTECTED)})`);
+			expect(untouched.shown === onMac && untouched.saved === onMac, `first folder: picked under the message box, it gives a new room its programs ${onMac ? "on" : "off"} (${JSON.stringify(untouched)})`);
+			// What they reach without protection is said with the choice and over the list; the row says what they are for.
+			expect(untouched.lines.join() === PROGRAMS_WHAT_LINE, `first folder: the row says what commands are for (${JSON.stringify(untouched)})`);
 			const turnedOff = await firstFolder("Turned Off Room", true);
-			expect(turnedOff.saved === false, `pane: Commands turned off after the first folder stay off (${JSON.stringify(turnedOff)})`);
+			expect(turnedOff.saved === false, `first folder: programs turned off after it stay off (${JSON.stringify(turnedOff)})`);
 		}
 
 		// The line under a room's yes after Turn off: it still says so after a reload. Only where the box runs are the asks and their ways back offered.
@@ -344,21 +343,15 @@ try {
 				const after = page.locator(".box-room-after");
 				await after.filter({ hasText: COMMANDS_ON_LINE }).waitFor({ timeout: 10_000 });
 				const alreadyLine = after.filter({ hasText: folderAlreadyLine("read", "Reports") });
-				expect(await alreadyLine.count() === 1 && await alreadyLine.getByRole("button").count() === 0, `already: a pick of a folder the room could already read says so under the card, with nothing to take back (${(await after.allInnerTexts()).join(" | ")})`);
+				expect(await alreadyLine.count() === 1 && await alreadyLine.locator(".line-undo").count() === 0, `already: a pick of a folder the room could already read says so under the card, with nothing to take back (${(await after.allInnerTexts()).join(" | ")})`);
 				const thisTimeLine = after.filter({ hasText: folderPickedThisTimeLine("read", "Invoices", false) });
-				expect(await thisTimeLine.count() === 1 && await thisTimeLine.getByRole("button").count() === 0 && folderPickedThisTimeLine("read", "Invoices", false) === "This room could read files in Invoices while it answered this message.", `this time: a pick for an answer that has ended says so in the past under the card, with no Remove (${(await after.allInnerTexts()).join(" | ")})`);
-				const card = await page.locator(".bubble-row:has(> .box-room-after-lines) > .wk-card").boundingBox();
-				const lines = await page.locator(".box-room-after-lines").boundingBox();
-				expect(!!card && !!lines && lines.y >= card.y + card.height - 1 && Math.abs(lines.x - card.x) <= 1, `taken back: the lines stand under the card, not beside it (card ${JSON.stringify(card)}, lines ${JSON.stringify(lines)})`);
+				expect(await thisTimeLine.count() === 1 && await thisTimeLine.locator(".line-undo").count() === 0 && folderPickedThisTimeLine("read", "Invoices", false) === "This room could read files in Invoices while it answered this message.", `this time: a pick for an answer that has ended says so in the past under the card, with no Remove (${(await after.allInnerTexts()).join(" | ")})`);
+				const middles = await after.evaluateAll((rows) => rows.map((row) => { const words = row.querySelector(".memory-line-words")!.getBoundingClientRect(), chat = row.closest(".messages")!.getBoundingClientRect(); return Math.abs(words.left + words.width / 2 - chat.left - chat.width / 2); }));
+				expect(middles.length > 0 && middles.every((off) => off <= 12), `taken back: the lines stand in the middle of the chat (${middles.join(", ")} px off)`);
 				const saved = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes(`/api/persistent-agents/${id}/threads/taken-back`) && (response.request().postData() ?? "").includes('"takenBack":true'), { timeout: 15_000 }).catch(() => null);
-				const chip = page.locator(".bash-mode-chip");
-				await chip.waitFor({ timeout: 10_000 });
 				await after.getByRole("button", { name: TURN_OFF }).click();
 				await after.filter({ hasText: COMMANDS_OFF_LINE }).waitFor({ timeout: 10_000 });
-				// The window keeps its focus: only Turn off itself can take the chip away.
-				const chipGone = await chip.waitFor({ state: "detached", timeout: 5_000 }).then(() => true, () => false);
-				expect(chipGone, "taken back: after Turn off the message box no longer shows the commands chip");
-				const commandsOn =(await (await authedFetch(`${baseUrl}/api/persistent-agents/${id}/workspace-default`)).json())?.policy?.bashEnabled;
+				const commandsOn = (await (await authedFetch(`${baseUrl}/api/persistent-agents/${id}/workspace-default`)).json())?.policy?.bashEnabled;
 				expect(commandsOn === false, `taken back: Turn off turns the room's commands off (${commandsOn})`);
 				await saved;
 				await openAllRooms(page, baseUrl);
@@ -394,20 +387,17 @@ try {
 			const undoContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC });
 			try {
 				const page = await undoContext.newPage();
-				await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-				await page.waitForLoadState("networkidle");
-				const dismiss = page.locator(".whats-new-close");
-				if (await dismiss.count()) await dismiss.click();
+				await openAppHome(page, baseUrl);
 				await page.locator(".persistent-agent-card").filter({ hasText: "Undo Room" }).getByRole("link").click();
 				await page.getByText("The report has the figures and the chart.").first().waitFor({ timeout: 15_000 });
 				const removedLine = page.locator(".box-room-after").filter({ hasText: folderRemovedLine("Finance") });
 				await page.locator(".box-room-after").getByRole("button", { name: REMOVE }).click();
 				await removedLine.waitFor({ timeout: 10_000 });
 				const undoBefore = await removedLine.getByRole("button", { name: UNDO }).count();
-				await page.locator(".wk-turn .wk-head").click();
+				await fromMore(page.locator(".bubble-row.with-marks:not(.user)").last(), "What it did");
 				await removedLine.waitFor({ timeout: 10_000 });
 				const undoOpened = await removedLine.getByRole("button", { name: UNDO }).count();
-				await page.locator(".wk-turn .wk-head").click();
+				await page.locator(".steps-beside .wk-head").click();
 				await removedLine.waitFor({ timeout: 10_000 });
 				const undoFolded = await removedLine.getByRole("button", { name: UNDO }).count();
 				expect(undoBefore === 1 && undoOpened === 1 && undoFolded === 1, `taken back: Undo stays after Remove when the turn's card opens and folds (${undoBefore}, ${undoOpened}, ${undoFolded})`);
@@ -418,19 +408,16 @@ try {
 				await page.setViewportSize({ width: 390, height: 844 });
 				await page.locator(".box-room-after").getByRole("button", { name: TURN_OFF }).waitFor({ timeout: 10_000 });
 				const narrow = await page.locator(".box-room-after").evaluateAll((rows) => rows.map((row) => {
-					const box = row.getBoundingClientRect();
-					const text = row.querySelector("span")!.getBoundingClientRect();
-					const button = row.querySelector("button")?.getBoundingClientRect();
-					return { top: box.top, bottom: box.bottom, textLeft: text.left, textBottom: text.bottom, buttonLeft: button?.left ?? null, buttonTop: button?.top ?? null };
+					const box = row.getBoundingClientRect(), sign = row.querySelector(".line-undo button")!.getBoundingClientRect(), chat = row.closest(".messages")!.getBoundingClientRect();
+					return { top: box.top, bottom: box.bottom, inSight: sign.width > 0 && sign.left >= chat.left && sign.right <= chat.right };
 				}));
-				const underOwnLine = narrow.every((row) => row.buttonTop === null || (row.buttonTop >= row.textBottom - 1 && Math.abs((row.buttonLeft ?? 0) - row.textLeft) <= 1));
-				const apart = narrow.slice(1).every((row, index) => row.top - narrow[index].bottom >= 10);
-				expect(narrow.length === 2 && underOwnLine && apart, `taken back: at phone width each button stands under its own line, and the next line keeps apart from it (${JSON.stringify(narrow)})`);
+				const apart = narrow.slice(1).every((row, index) => row.top - narrow[index].bottom >= 8);
+				expect(narrow.length === 2 && apart && narrow.every((row) => row.inSight), `taken back: at phone width the lines keep apart, each with its way back beside it (${JSON.stringify(narrow)})`);
 			} finally {
 				await undoContext.close();
 			}
 		} else {
-			console.log("  skip taken back: the room's asks run only where the box runs (a Mac today)");
+			console.log("  skip taken back: the room's asks run only where the box runs (needs a Mac)");
 		}
 
 		// The cards, handed to the page as the server sends them.
@@ -497,7 +484,7 @@ try {
 			send(pageCard("page-room", true));
 			const pageRow = panelOf(page).filter({ hasText: pageCardQuestion("built.test") });
 			await pageRow.waitFor();
-			expect(await pageRow.getByText(PAGE_CARD_LINE).count() === 1 && await pageRow.getByText(`${PAGE_CARD_ONCE_LINE} ${PAGE_CARD_ROOM_LINE}`, { exact: true }).count() === 1 && await pageRow.getByRole("button", { name: "Allow for this room" }).count() === 1, `page: with Allow for this room, the card's last line says what each yes covers (${await pageRow.innerText()})`);
+			expect(await pageRow.getByText(PAGE_CARD_LINE).count() === 1 && await pageRow.getByText(PAGE_CARD_ONCE_LINE, { exact: true }).count() === 1 && await pageRow.getByText(PAGE_CARD_ROOM_LINE, { exact: true }).count() === 1 && await pageRow.getByRole("button", { name: "Allow for this room" }).count() === 1, `page: with Allow for this room, the card's last lines say what each yes covers (${await pageRow.innerText()})`);
 			await awakeMain(page);
 			await page.keyboard.press("Escape");
 			await waitUntil(() => lastResponse()?.id === "page-room", "the page card is answered");
@@ -667,7 +654,8 @@ try {
 				const notAnswered = await page.getByText("Not answered").count();
 				send({ type: "ui_request_closed", id: "ask-folder", reason: "chosen", lasts: "answer" });
 				await waitUntil(async () => (await asking("ask-folder").count()) === 0, "a folder chosen in the window ends the card");
-				expect(await page.getByText("Not answered").count() === notAnswered, "folder: a folder chosen in the window ends the card as answered, not as left unanswered");
+				// The new line can fold an older one away, so there may be fewer than before.
+				expect(await page.getByText("Not answered").count() <= notAnswered, "folder: a folder chosen in the window ends the card as answered, not as left unanswered");
 				// The site card's Allow this time reads the same, so the row is found by the folder card's title too.
 				expect(await page.getByText(`You chose ${ALLOW_THIS_TIME_PICK} · ${folderAskTitle(true)}`, { exact: true }).count() === 1, `folder: the ended card names the button that chose (${await page.locator(".wk-row").allInnerTexts()})`);
 
@@ -692,7 +680,7 @@ try {
 				expect(socket.responses.length === beforeEnter + 1 && lastResponse().value === false, `commands: Enter, in the box or on Turn on anyway, answers nothing, and Escape in the card is Not now (${JSON.stringify(socket.responses.slice(beforeEnter))})`);
 				send({ type: "ui_request", kind: "commands", id: "ask-commands", title: COMMANDS_ASK_TITLE, reason: "It needs to run a script.", line: "in-box", anyway: false });
 				await asking("ask-commands").waitFor();
-				expect(await asking("ask-commands").getByText(COMMANDS_ASK_LINES["in-box"]).count() === 1 && COMMANDS_ASK_REACH === "It can open only files in this room's folders and the folders of the skills that are on here, and reach only the sites you allow and Python's package site, until you turn this off in Room settings.", `commands: inside the protection the card says Python's package site is reached without asking (${await asking("ask-commands").innerText()})`);
+				expect(await asking("ask-commands").getByText(COMMANDS_ASK_LINES["in-box"]).count() === 1 && COMMANDS_ASK_REACH === "It can open only files in this room's folders and the folders of the skills that are on here, and reach only the sites you allow and Python's package site, until you turn this off in Room settings. The room then works by itself and opens public websites too, unless you set it to ask first.", `commands: inside the protection the card says Python's package site is reached without asking (${await asking("ask-commands").innerText()})`);
 				const boxedGap = await lineGap(asking("ask-commands"));
 				expect(anywayGap === boxedGap, `commands: the line without the protection stands as far below the room's reason as the usual line (${anywayGap}, ${boxedGap})`);
 				expect(await asking("ask-commands").locator(".rs-btn-primary").innerText() === TURN_ON_COMMANDS, "commands: the main answer is Turn on commands");
@@ -712,18 +700,19 @@ try {
 				await waitUntil(() => lastResponse()?.id === "ask-folder-change", "Not now answers the folder card");
 				expect(lastResponse().value === false, `changes: Not now is the no (${lastResponse().value})`);
 
-				// Notifications: the folder and commands cards as the site card, each with its own title; a plain question raises none.
+				// Notifications: every question raises one, also a command to run and a plain one, and none says what is asked.
 				send(site("site-notify"));
 				await page.getByRole("button", { name: /Allow this time/ }).waitFor();
 				await awakeMain(page);
 				await page.keyboard.press("Escape");
-				send({ type: "ui_request", kind: "confirm", id: "plain-confirm", title: "A plain question?", message: "No notification." });
+				send({ type: "ui_request", kind: "confirm", id: "plain-confirm", title: "A plain question?", message: "It waits too." });
 				await page.getByText("A plain question?").waitFor();
+				send({ type: "ui_request", kind: "run", id: "run-notify", title: PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE, command: "ls", folder: null });
 				await page.evaluate(() => document.documentElement.classList.remove("desktop-app"));
 				const shown = await notified();
-				const expected = [folderAskTitle(true), COMMANDS_ASK_TITLE, COMMANDS_ASK_TITLE, folderAskTitle(true), siteCardQuestion("pypi.org")];
-				expect(JSON.stringify(shown) === JSON.stringify(expected.map((body) => `${roomNeedsAnswer("Box Room")} | ${body}`)), `notify: the folder and commands cards notify with their fixed title as the site card does, and a plain question doesn't (${JSON.stringify(shown)})`);
-				send({ type: "ui_request_closed", id: "plain-confirm", reason: "unanswered" });
+				// Two folder cards, two for commands, one for a site, the plain question and the command.
+				expect(JSON.stringify(shown) === JSON.stringify(Array(7).fill(`${roomNeedsAnswer("Box Room")} | ${OPEN_TO_ANSWER_LINE}`)), `notify: each question notifies once, without its words (${JSON.stringify(shown)})`);
+				for (const id of ["plain-confirm", "run-notify"]) send({ type: "ui_request_closed", id, reason: "unanswered" });
 
 			}
 
@@ -845,7 +834,7 @@ try {
 			// One site on the room's list, removed after the first turn: the state the next turn sends says the list is empty.
 			const listFile = path.join(agentsRoot, roomId, "runtime", "also-allowed.json");
 			const listBefore = fs.existsSync(listFile) ? JSON.parse(fs.readFileSync(listFile, "utf8")) : { folders: [], sites: [] };
-			assert(listBefore.folders.length === 0 && listBefore.sites.length === 0, `Box Room's list is empty before the real turn: ${JSON.stringify(listBefore)}`);
+			assert(listBefore.folders.every((each: { path: string }) => each.path === folder) && listBefore.sites.length === 0, `Box Room's list holds nothing but the folder it works in before the real turn: ${JSON.stringify(listBefore)}`);
 			fs.mkdirSync(path.dirname(listFile), { recursive: true });
 			fs.writeFileSync(listFile, JSON.stringify({ folders: [], sites: [{ host: "example.org", port: 443 }] }));
 			const boxedMessage = `RUN bash: echo boxed > '${file}'`;
@@ -855,7 +844,9 @@ try {
 			expect(offered.includes("run_outside_box") && offered.includes("bash"), `real turn: the model is offered both tools (${offered.join()})`);
 			expect(boxed.roomState.includes(" Also allowed in this room: example.org:443."), `real turn: the state names the site on the room's list (${boxed.roomState.slice(-400)})`);
 			// The room's questions are a panel above the message box: only the outside tool's own text still says card.
-			const saysCard = [...boxed.tools.filter((tool) => tool.name !== "run_outside_box").map((tool) => `${tool.name}: ${tool.description}`), boxed.roomState].filter((text) => /\bcards?\b/i.test(text));
+			// A long job and an offered task are cards of their own in the chat, and a payment card is no question. The browser tool speaks of cards on a web page.
+			const namesOwnCard = ["run_outside_box", "start_job", "suggest_task", "change_task", "browser"];
+			const saysCard = [...boxed.tools.filter((tool) => !namesOwnCard.includes(tool.name)).map((tool) => `${tool.name}: ${tool.description}`), boxed.roomState].filter((text) => /(?<!payment )\bcards?\b/i.test(text));
 			expect(saysCard.length === 0 && boxed.roomState.includes("The person can allow a folder or a site when the app asks them."), `real turn: no text the model reads calls the room's questions a card (${JSON.stringify(saysCard.map((text) => text.slice(0, 160)))})`);
 			await settled();
 			expect(!fs.existsSync(file), "real turn: the box held the write");
@@ -908,11 +899,14 @@ try {
 					// The server sends a phone no folder; were one to come, the phone draws none.
 					{ kind: "folder", id: "phone-folder", title: folderAskTitle(true), access: "read", roomHasFolder: true, canChoose: true, suggested: { name: "Phone Reports", path: "~/Documents/Phone Reports", once: true } },
 					{ kind: "commands", id: "phone-commands", title: COMMANDS_ASK_TITLE, line: "in-box", anyway: false },
+					{ kind: "computer", id: "phone-computer", title: COMPUTER_ASK_TITLE, on: "mac", downloadBytes: 102e6 },
 					// The server counts a phone's yes to running outside as a no: only the computer answers it.
 					{ kind: "outside", id: "phone-outside", title: OUTSIDE_TITLE, command: "git push origin main", reason: "It needs your SSH key." },
 				];
 				const icons: string[] = [];
 				for (const ask of asks) {
+					const before = asksPhone.page.locator(".messages .bubble-row").last();
+					const afterStep = await before.locator(".wk-card").count() > 0;
 					asksPhone.send({ type: "ui_request", ...ask });
 					const row = panelOf(asksPhone.page).filter({ hasText: ask.title });
 					await row.waitFor();
@@ -924,13 +918,15 @@ try {
 					} else {
 						expect(await row.locator(".ask-words").count() === 0 || (await row.locator(".ask-words").innerText()).trim() === "Waiting at the computer.", `phone: the ${ask.kind} question shows only that it waits at the computer (${await row.innerText()})`);
 					}
+					// The first one comes with no step before it: the panel says all there is, so the chat has no card that only repeats it.
 					const head = await asksPhone.page.locator(".wk-card .wk-head").last().innerText();
-					expect(head.includes("Waiting at the computer") && !head.includes("Waiting for"), `phone: the ${ask.kind} card's head says it waits at the computer (${head})`);
+					if (ask.kind === "folder" && !afterStep) expect(!head.includes("Waiting"), `phone: a question alone has no card of its own (${head}; the chat ends: ${(await asksPhone.page.locator(".messages").first().innerText()).slice(-300)})`);
+					else expect(head.includes("Waiting at the computer") && !head.includes("Waiting for"), `phone: the ${ask.kind} card's head says it waits at the computer (${head})`);
 					icons.push(await row.locator(".ask-title svg").innerHTML());
 					asksPhone.send({ type: "ui_request_closed", id: ask.id, reason: "unanswered" });
 					await row.waitFor({ state: "detached" });
 				}
-				expect(new Set(icons).size === 3, "phone: the folder, commands and run-outside questions each keep their own icon");
+				expect(new Set(icons).size === 4, "phone: the folder, commands, computer and run-outside questions each keep their own icon");
 			} finally {
 				await asksPhone.context.close();
 			}

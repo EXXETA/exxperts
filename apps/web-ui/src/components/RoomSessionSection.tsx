@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { apiFetch, ApiRequestError } from "../api";
+import { apiFetch, ApiRequestError, serverSentence } from "../api";
 import { confirmThenForget } from "../forget-clears";
 import { CONVERSATION_DELETED_LINE, CONVERSATION_NOT_DELETED, DELETE_CONVERSATION, DELETE_CONVERSATION_ROW_LINE } from "../forget-clears-words";
+import { CLEAR_SCREEN, CLEAR_SCREEN_LINE } from "../memory-surface-copy";
 import { useRemoteClientContext } from "../remote-client-context";
 import type { PersistentAgentMementoBoundaryResponse, PersistentAgentStatus } from "../types";
 import { modelDisplayName, modelTooltipName } from "../model-names";
-import { RsInfo } from "./rs-info";
-import { PaneHeader } from "./pane-header";
-import { useSettingsLookNext } from "../settings-look";
 import { useRoomReadOnly } from "../room-read-only";
 
 /** Forget, with the key of what the person was shown it clears (`clears`, forget-clears.ts): on the desktop, Delete conversation with the saved summaries it counted. */
@@ -22,7 +20,7 @@ async function applyMemento(agentId: string, conversationId: string, clears: str
 	try { payload = text.trim() ? JSON.parse(text) : null; } catch { payload = text; }
 	if (!response.ok) {
 		const { error, code, details } = payload && typeof payload === "object" ? (payload as { error?: unknown; code?: unknown; details?: unknown }) : {};
-		throw new ApiRequestError(typeof error === "string" && error.trim() ? error.trim() : shared ? `Failed to forget this conversation (${response.status}).` : CONVERSATION_NOT_DELETED, response.status, typeof code === "string" ? code : undefined, details);
+		throw new ApiRequestError(serverSentence({ error }) ?? (shared ? `Failed to forget this conversation (${response.status}).` : CONVERSATION_NOT_DELETED), response.status, typeof code === "string" ? code : undefined, details);
 	}
 	return payload as PersistentAgentMementoBoundaryResponse;
 }
@@ -34,7 +32,7 @@ function sessionModelLabel(status: PersistentAgentStatus): { name: string; title
 	return { name: modelDisplayName(input) || model.model, title: modelTooltipName(input) || model.model };
 }
 
-export function RoomSessionSection({ status, answering, alone, onRefresh, onMementoApplied, onMementoForget }: { status: PersistentAgentStatus; answering: boolean; /** Nothing else stands on its page. */ alone: boolean; onRefresh: () => void; onMementoApplied?: () => void; onMementoForget?: () => void }) {
+export function RoomSessionSection({ status, answering, alone, onRefresh, onDeleteOpen, onMementoApplied, onMementoForget, onClearScreen }: { status: PersistentAgentStatus; answering: boolean; /** Nothing else stands on its page. */ alone: boolean; onRefresh: () => void; /** The open room deletes its conversation as its own menu does: asks, then shows its new one. */ onDeleteOpen?: () => Promise<void>; onMementoApplied?: () => void; onMementoForget?: () => void; onClearScreen?: () => void }) {
 	const readOnly = useRoomReadOnly();
 	// A shared server keeps Forget; the desktop deletes the conversation.
 	const shared = useRemoteClientContext().sharedServer;
@@ -55,6 +53,7 @@ export function RoomSessionSection({ status, answering, alone, onRefresh, onMeme
 
 	async function forgetConversation(): Promise<void> {
 		if (!activeThread) return;
+		if (onDeleteOpen) return onDeleteOpen();
 		setError(null);
 		setMessage(null);
 		try {
@@ -84,15 +83,10 @@ export function RoomSessionSection({ status, answering, alone, onRefresh, onMeme
 		}
 	}
 
-	const lookNext = useSettingsLookNext();
-	// Whoever can't forget is told only what is open, never of a Forget they don't have.
-	const head = !lookNext && <PaneHeader title="Conversation" line="The conversation this room has open right now." />;
-
 	if (!activeThread) {
 		return (
 			<div className="room-session-section">
-				{head}
-				{(!lookNext || alone) && <p className="settings-empty">{readOnly ? "No open conversation yet." : shared ? "No open conversation yet. Forget becomes available once the room has one." : "No open conversation yet."}</p>}
+				{alone && <p className="settings-empty">{shared && !readOnly ? "No open conversation yet. Forget becomes available once the room has one." : "No open conversation yet."}</p>}
 				{message && <div className="workspaces-success">{message}</div>}
 			</div>
 		);
@@ -100,19 +94,23 @@ export function RoomSessionSection({ status, answering, alone, onRefresh, onMeme
 
 	return (
 		<div className="room-session-section">
-			{head}
 			<div className="settings-rows">
+				{onClearScreen && !readOnly && (
+					<div className="settings-row">
+						<div className="settings-row-main"><span className="settings-row-label">{CLEAR_SCREEN}</span><span className="settings-row-sub">{CLEAR_SCREEN_LINE}</span></div>
+						<button type="button" className="rs-btn" aria-label={CLEAR_SCREEN} disabled={answering} onClick={onClearScreen}>Clear</button>
+					</div>
+				)}
 				<div className="settings-row">
 					<div className="settings-row-main">
 						<span className="settings-row-label">
-							{lookNext && !readOnly ? (shared ? "Forget the conversation" : DELETE_CONVERSATION) : <>Open conversation{modelLabel ? <> on <strong title={modelLabel.title}>{modelLabel.name}</strong></> : null}{busy ? " (in use)" : ""}</>}
+							{!readOnly ? (shared ? "Forget the conversation" : DELETE_CONVERSATION) : <>Open conversation{modelLabel ? <> on <strong title={modelLabel.title}>{modelLabel.name}</strong></> : null}{busy ? <> (in use)</> : ""}</>}
 						</span>
 						{!readOnly && <span className="settings-row-sub">
-							{!shared ? DELETE_CONVERSATION_ROW_LINE : lookNext ? "Deletes it for good and starts a new one" : "Forget ends this conversation and starts a fresh one. The room keeps everything already in its memory, and nothing new is saved from this conversation."}
-							{!lookNext && <RsInfo text="Useful when the conversation is stuck on a model or provider you no longer have access to." />}
+							{shared ? "Deletes it for good and starts a new one" : DELETE_CONVERSATION_ROW_LINE}
 						</span>}
 					</div>
-					{!readOnly && <button className="rs-btn" disabled={submitting} onClick={() => void forgetConversation()}>{submitting ? (shared ? "Forgetting…" : "Deleting…") : shared ? "Forget" : DELETE_CONVERSATION}</button>}
+					{!readOnly && <button className="rs-btn rs-btn-danger rs-btn-danger-soft" aria-label={shared || submitting ? undefined : DELETE_CONVERSATION} disabled={submitting} onClick={() => void forgetConversation()}>{submitting ? (shared ? "Forgetting…" : "Deleting…") : shared ? "Forget" : "Delete"}</button>}
 				</div>
 			</div>
 			{message && <div className="workspaces-success">{message}</div>}

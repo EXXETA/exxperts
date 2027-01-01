@@ -86,6 +86,9 @@ const VENDOR_TOKENS: Record<string, string> = {
 	zhipuai: "Zhipu AI",
 };
 
+// Companies that call their models by their own name: "deepseek-v4.1-flash" is DeepSeek V4.1 Flash, not V4.1 Flash.
+const FAMILY_FIRST = /^(?:deepseek|qwen)-/i;
+
 // Casing for word tokens the generic tidier can't derive: acronyms and brands.
 const WORD_CASING: Record<string, string> = {
 	gpt: "GPT",
@@ -133,8 +136,8 @@ function isVersionToken(token: string): boolean {
 
 function caseVersionToken(token: string): string {
 	// Keep digits/dots verbatim; single leading letter markers uppercase for
-	// K2.5 / V3.2, but "4o"-style suffix letters stay lowercase.
-	if (/^[vk]\d/i.test(token)) return token[0].toUpperCase() + token.slice(1);
+	// K2.5 / V3.2 / R1, but "4o"-style suffix letters stay lowercase.
+	if (/^[vkr]\d/i.test(token)) return token[0].toUpperCase() + token.slice(1);
 	return token;
 }
 
@@ -162,12 +165,12 @@ function tokenizeModelId(id: string): string[] {
 	return tokens;
 }
 
-/** Merge runs of 2+ consecutive integer tokens into a dotted version ("4","8" → "4.8"). */
+/** Merge runs of 2+ consecutive integer tokens into a dotted version ("4","8" → "4.8"), also after a letter ("v4","1" → "v4.1"). */
 function mergeVersionRuns(tokens: string[]): string[] {
 	const out: string[] = [];
 	let i = 0;
 	while (i < tokens.length) {
-		if (/^\d+$/.test(tokens[i])) {
+		if (/^[vk]?\d+$/i.test(tokens[i])) {
 			let j = i;
 			while (j + 1 < tokens.length && /^\d+$/.test(tokens[j + 1])) j++;
 			if (j > i) {
@@ -187,28 +190,38 @@ function mergeVersionRuns(tokens: string[]): string[] {
 const TRAILING_DATE = /[-_.@](20\d{2})-?(0[1-9]|1[0-2])-?(0[1-9]|[12]\d|3[01])$/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** The release date a model id ends with, in plain form ("29 Sep 2025"); null when it has none. */
+// The same without its year ("deepseek-v4-1-flash-1017", "gpt-4-0613"), after a known family only: elsewhere four digits can be a size.
+const TRAILING_DAY = /^(?=(?:[a-z0-9-]+[./])*(?:gpt|deepseek|kimi|qwen|glm)\b.*).+-(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/i;
+
+/** The release date a model id ends with, in plain form ("29 Sep 2025", or "17 Oct" where the id has no year); null when it has none. */
 export function modelIdDate(rawId: string): string | null {
 	const match = TRAILING_DATE.exec(rawId.trim());
-	return match ? `${Number(match[3])} ${MONTHS[Number(match[2]) - 1]} ${match[1]}` : null;
+	if (match) return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1]} ${match[1]}`;
+	const day = TRAILING_DAY.exec(rawId.trim());
+	return day ? `${Number(day[2])} ${MONTHS[Number(day[1]) - 1]}` : null;
+}
+
+function withoutDate(rawId: string): string {
+	return (TRAILING_DAY.test(rawId) ? rawId.slice(0, -5) : rawId.replace(TRAILING_DATE, "")) || rawId;
 }
 
 /** Tidy a raw model id into a readable name without inventing anything. */
 function prettifyModelId(rawId: string): string {
-	rawId = rawId.replace(TRAILING_DATE, "") || rawId;
+	// "deepseek-ai/DeepSeek-V4.1": the family after the slash says the vendor already.
+	rawId = withoutDate(rawId).replace(/^[^/]+\/(?=(?:deepseek|qwen)-)/i, "");
 	let tokens = mergeVersionRuns(tokenizeModelId(rawId));
 	if (tokens.length === 0) return rawId;
 
 	// Vendor prefix: drop it when a word token remains to carry the family;
 	// otherwise the vendor is the family ("deepseek.v3.2" → DeepSeek V3.2).
-	const vendor = VENDOR_TOKENS[tokens[0]?.toLowerCase() ?? ""];
+	const vendor = FAMILY_FIRST.test(rawId) ? undefined : VENDOR_TOKENS[tokens[0]?.toLowerCase() ?? ""];
 	if (vendor && tokens.length > 1) {
 		const rest = tokens.slice(1);
-		if (rest.some((t) => !isVersionToken(t))) tokens = rest;
+		if (rest.some((token) => !isVersionToken(token))) tokens = rest;
 		else tokens = [vendor.split(/\s+/)[0], ...rest];
 	}
 
-	const cased = tokens.map((t) => (isVersionToken(t) ? caseVersionToken(t) : caseWordToken(t)));
+	const cased = tokens.map((token) => (isVersionToken(token) ? caseVersionToken(token) : caseWordToken(token)));
 
 	// OpenAI convention: the version hyphenates onto GPT ("GPT-5.5", "GPT-4o",
 	// "GPT-4 Turbo"); everything else joins with spaces.
@@ -311,6 +324,19 @@ export function distinctModelNames(inputs: ModelNameInput[]): string[] {
 		const date = (counts.get(name.toLowerCase()) ?? 0) > 1 ? modelIdDate(inputs[index].model ?? "") : null;
 		return date ? `${name} (${date})` : name;
 	});
+}
+
+/**
+ * For each of one provider's models, the place of the same model without a
+ * release date in that list, or null: a service answers to both names, and
+ * the two would stand there as one model twice.
+ */
+export function undatedTwins(inputs: ModelNameInput[]): Array<number | null> {
+	const names = inputs.map((input) => modelDisplayName(input).toLowerCase());
+	const dated = inputs.map((input) => modelIdDate(input.model ?? "") !== null);
+	const undated = new Map<string, number>();
+	names.forEach((name, index) => { if (name && !dated[index] && !undated.has(name)) undated.set(name, index); });
+	return names.map((name, index) => (dated[index] ? undated.get(name) ?? null : null));
 }
 
 /**

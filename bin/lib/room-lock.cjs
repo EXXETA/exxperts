@@ -37,12 +37,22 @@ function lockPath(agentId) {
 	return path.join(lockDir(), `${safe}.json`);
 }
 
+// What Windows says while another program, often a virus scanner, has a file open. It lasts for moments.
+const HELD_OPEN = new Set(["EACCES", "EBUSY", "EPERM"]);
+
+const pauseFor = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
 function readRecord(file) {
-	try {
-		return JSON.parse(fs.readFileSync(file, "utf8"));
-	} catch {
-		return null;
+	for (const pause of [10, 30, 0]) {
+		try {
+			return JSON.parse(fs.readFileSync(file, "utf8"));
+		} catch (e) {
+			// A lock that can't be read just now isn't a stale one.
+			if (!pause || !e || !HELD_OPEN.has(e.code)) return null;
+			pauseFor(pause);
+		}
 	}
+	return null;
 }
 
 function readLock(agentId) {
@@ -86,6 +96,20 @@ function replaceLock(file, data) {
 	landThroughTemporary(file, data, (temporary) => fs.renameSync(temporary, file));
 }
 
+// The same while Windows refuses the rename, because another program has the lock open: written over what is there, in one
+// write. Only over a lock of this very process, whose calls here never overlap; nobody else takes a lock whose holder lives.
+function writeOwnLockInPlace(file, data) {
+	const fd = fs.openSync(file, "r+");
+	try {
+		const bytes = Buffer.from(data);
+		// Spaces after it instead of a cut before it: the record is whole at every moment.
+		const padded = Buffer.concat([bytes, Buffer.alloc(Math.max(0, fs.fstatSync(fd).size - bytes.length), " ")]);
+		fs.writeSync(fd, padded, 0, padded.length, 0);
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
 // Takes over the lock judged stale and never one taken since: two racers can
 // judge the same stale lock, and the slower must not replace what the faster
 // took. So a takeover has a small lock of its own and looks again under it.
@@ -121,6 +145,15 @@ function takeStaleLock(file, judged, data) {
 		try { fs.rmSync(taking(at), { force: true }); } catch {}
 	}
 	return taken;
+}
+
+function landed(write) {
+	try {
+		write();
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function pidAlive(pid) {
@@ -195,15 +228,20 @@ function tryAcquire(agentId, owner) {
 			return { ok: true, record };
 		} catch (e) {
 			if (!e || e.code !== "EEXIST") {
+				// Windows keeps the name of a lock just given back while another program still has it open.
+				if (e && HELD_OPEN.has(e.code) && attempt < 2) {
+					pauseFor(30);
+					continue;
+				}
 				return { ok: false, heldBy: readLock(agentId) }; // unexpected fs error: don't claim the lock
 			}
 			const existing = readLock(agentId);
 			if (existing && canTakeOver(existing, owner)) {
 				try {
 					replaceLock(file, data); // refresh / web reconnect takeover
-				} catch {
+				} catch (e) {
 					// Our own whole lock is still ours; a takeover that landed nothing owns nothing.
-					if (!sameOwner(existing, owner)) return { ok: false, heldBy: existing };
+					if (!sameOwner(existing, owner) && !(existing.life === THIS_LIFE && HELD_OPEN.has(e && e.code) && landed(() => writeOwnLockInPlace(file, data)))) return { ok: false, heldBy: existing };
 				}
 				return { ok: true, record };
 			}

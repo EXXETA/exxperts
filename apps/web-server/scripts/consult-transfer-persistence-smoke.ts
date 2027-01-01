@@ -259,7 +259,7 @@ try {
 		const unreadKept = getPersistentAgentThread(agentId, settleThreadId);
 		// The task result the row above left waiting waits beside it.
 		assert(unreadKept?.items.some((item: any) => item?.consultId === "consult-unread") && unreadKept.pendingHandoffs?.length === 2 && unreadKept.pendingHandoffs[0] === waitingTask, "a refused take-out leaves the answer in the chat and waiting");
-	} else console.log("the unreadable session file case skipped: a file mode can't refuse a read on Windows or as root");
+	} else console.log("SKIPPED: the unreadable session file case: a file mode can't refuse a read on Windows or as root");
 	const unreadRemoved = removeJoinedConsult(agentId, settleThreadId, "consult-unread");
 	assert(JSON.stringify(unreadRemoved?.pendingHandoffs) === JSON.stringify([waitingTask]) && !getPersistentAgentThread(agentId, settleThreadId)?.items.some((item: any) => item?.consultId === "consult-unread"), "with the session file read again, the answer no message carried is taken out");
 

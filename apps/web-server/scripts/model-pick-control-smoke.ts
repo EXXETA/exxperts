@@ -1,7 +1,7 @@
 // The message box's model and effort control and its too-long window, run
 // as the page draws them, before they are wired into the room: the level
 // names, the mark each pair of the read's `fits` and `freshFits` gives a
-// model's row, the trigger's words, the phone's needle, the panel's two views and its
+// model's row, the trigger's words, the panel's two views and its
 // keys (Tab, arrows, Home, End, Escape stepping back then closing), a held
 // pick's effort from the read, loading, a failed read with Try again, a
 // failed refresh keeping the last list, no models, a shortening that ends
@@ -15,6 +15,8 @@
 
 const { JSDOM } = await import("jsdom");
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: "http://page.test/" });
+// JSDOM has no media queries, and the page's modules read them on load.
+dom.window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as any;
 const globals = globalThis as any;
 globals.window = dom.window;
 globals.document = dom.window.document;
@@ -140,7 +142,7 @@ async function mountControl(props: Record<string, unknown> = {}): Promise<void> 
 }
 const trigger = () => $(".model-pick-trigger");
 const rowNamed = (name: string) => $$(".model-pick-row").find((row) => row.querySelector(".model-pick-row-name")?.textContent === name) ?? null;
-const rowLine = (row: HTMLElement) => `${row.querySelector(".model-pick-row-name")?.textContent}${row.getAttribute("aria-selected") === "true" ? " ✓" : ""}${row.classList.contains("is-greyed") ? " greyed" : ""}${row.getAttribute("aria-disabled") === "true" ? " disabled" : ""}${[...row.querySelectorAll(".room-model-option-tag, .model-pick-row-hint")].map((tag) => ` [${tag.textContent}]`).join("")}${row.title ? ` title="${row.title}"` : ""}`;
+const rowLine = (row: HTMLElement) => `${row.querySelector(".model-pick-row-name")?.textContent}${row.getAttribute("aria-selected") === "true" ? " ✓" : ""}${row.classList.contains("is-greyed") ? " greyed" : ""}${row.getAttribute("aria-disabled") === "true" ? " disabled" : ""}${[...row.querySelectorAll(".model-pick-row-hint")].map((tag) => ` [${tag.textContent}]`).join("")}${row.title ? ` title="${row.title}"` : ""}`;
 
 try {
 	// ---- the level names: one page table, an unknown word in title case ----
@@ -152,22 +154,11 @@ try {
 	assert(marks === "true/true=none, true/false=none, false/true=new-conversation, false/false=too-small", `marks: ${marks}`);
 	assert(control.modelMarkOf(undefined) === "none", "a model the read does not name carries no mark (the switch route checks it)");
 
-	// ---- the needle: one position per rung ----
-	const needles = new Set([0, 1, 2, 3, 4].map((index) => {
-		const holder = doc.createElement("div");
-		const root = createRoot(holder);
-		act(() => root.render(createElement(effortControl.SpeedometerIcon, { index, count: 5 })));
-		const needle = holder.querySelector("svg")?.style.getPropertyValue("--effort-at");
-		act(() => root.unmount());
-		return needle;
-	}));
-	assert(needles.size === 5, `five rungs draw five needle positions, got ${needles.size}`);
-
-	// ---- the trigger: the model's name and the effort's word; on the phone the needle and the name ----
+	// ---- the trigger: the model's name and the effort's word, on a phone too ----
 	await mountControl();
 	await until(() => trigger()?.getAttribute("aria-label") === "Model and effort: Big Model Medium", "the trigger names the model and its effort");
 	assert(trigger()?.title === "Model and effort: Big Model Medium", `its title keeps the effort word: ${trigger()?.title}`);
-	assert(trigger()?.textContent === "Big ModelMedium" && !trigger()?.querySelector(".speedometer-icon"), `the row shows the name and the effort's word, no needle: "${trigger()?.textContent}"`);
+	assert(trigger()?.textContent === "Big ModelMedium", `the row shows the name and the effort's word: "${trigger()?.textContent}"`);
 	assert(trigger()?.tagName === "BUTTON" && trigger()?.getAttribute("type") === "button", "the trigger is a button: Enter and Space open it on every system");
 	assert(reads.includes("/api/persistent-agents/room-1/threads/conv-1/model-options"), `the control reads the conversation's model options: ${reads.join(", ")}`);
 
@@ -192,7 +183,7 @@ try {
 	await until(() => $(".model-pick-list-title")?.textContent === "Models", "the name opens the models view");
 	const list = $$(".model-pick-row").map(rowLine).join("\n");
 	const expectedList = [
-		"Big Model ✓ [Recommended]",
+		"Big Model ✓",
 		"Mid Model",
 		// On the desktop the room is one continuous chat, which the switch shortens first: a model it is too long for reads like any other.
 		"Short Model",
@@ -249,7 +240,7 @@ try {
 	assert(calls.join(", ") === "effort low", `the slider picks on the held model's ladder: ${calls.join(", ")}`);
 	calls.length = 0;
 	await click($(".model-pick-effort-model"), "the model's name");
-	assert(rowLine(rowNamed("Mid Model")!) === "Mid Model ✓" && rowLine(rowNamed("Big Model")!) === "Big Model [Recommended]", "the list checks the held model; the model in use stays pickable");
+	assert(rowLine(rowNamed("Mid Model")!) === "Mid Model ✓" && rowLine(rowNamed("Big Model")!) === "Big Model", "the list checks the held model; the model in use stays pickable");
 
 	// ---- a level set on a held pick's dial stands on it ----
 	await mountControl({ held: { provider: "acme", model: "mid", level: "low" } });

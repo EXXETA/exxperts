@@ -411,7 +411,7 @@ try {
 		assert(offApproving.length === 0, `with Memory off no line says memory changes when she approves, got ${JSON.stringify(offApproving)}`);
 		for (const line of TODAY_LINES) assert(!off.includes(line), `with Memory off the room no longer reads today's line: ${line}`);
 		const { MEMORY_OFF_LINE } = await import("../../web-ui/src/memory-surface-copy.js");
-		for (const words of ["Learning is off in this room", MEMORY_OFF_LINE, "the Learning switch under the message box (on a phone, in the model's panel) is off", "You do not claim something is remembered."]) assert(off.includes(words), `with Memory off the room reads: ${words}`);
+		for (const words of ["Learning is off in this room", MEMORY_OFF_LINE, "Never answer with \"noted\".", "Asked to remember something, say so, and that Add a note or open item in the room's Memory tab keeps it.", "The Learning switch, in the + menu of the message box, can move during a chat"]) assert(off.includes(words), `with Memory off the room reads: ${words}`);
 		// What the switch's own line says is what the room says: the chat still shows and uses what was said, it is only never learned.
 		for (const words of ["isn't kept", "nothing from the chat is kept", "keeps nothing from the chat"]) assert(!off.includes(words), `with Memory off the room never reads: ${words}`);
 		assert(!off.includes("memory_learn_now"), "with Memory off the room is never told to ask for a learn");
@@ -421,7 +421,7 @@ try {
 		const approving = on.split("\n").filter((line) => /approv/i.test(line));
 		assert(approving.length === 0, `with Memory on no line says memory changes only when she approves, got ${JSON.stringify(approving)}`);
 		assert(!/approv/i.test(learning.systemPrompt), "nor anywhere else the room reads at its start");
-		for (const words of ["as the room learns from this conversation after your answers", "where the user can undo it", "call `memory_learn_now`", "You never write a note yourself", "comes back only when the room learns it again"]) assert(on.includes(words), `with Memory on the room reads: ${words}`);
+		for (const words of ["The room learns from the chat by itself after your answers, and the user can undo it.", "call `memory_learn_now`", "without that call never say \"noted\" or \"I'll remember\", and never that something is saved.", "The user brings one back with Put back under Archived notes in the room's Memory tab."]) assert(on.includes(words), `with Memory on the room reads: ${words}`);
 		assert(readText(roomL1a) === onDisk, "the constitution on disk is unchanged by Memory on");
 		setMemoryOn(room, false);
 		assert(rulesOf(boot()) === off, "Memory off again: the room reads the same Memory-off rules byte for byte");

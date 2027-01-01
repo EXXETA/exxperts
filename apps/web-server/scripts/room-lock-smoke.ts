@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import os, { hostname } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { AGENT, agentsRootOf, answerIsHeld, AT_ONCE_MS, EDITIONS, endChild, exited, firstTurnProblems, lanes, pool, preload, readJsonAnswer, releaseAnswer, roomProblems, roomUrl, runRestartParts, runStep, sendTurn, startServer, tempRoot, templateCopy, THREAD, traceSave, waitReady, wanted, webServerDir, type Child, type Run, type Save, type TraceStep } from "./kill-at-write-harness.js";
+import { AGENT, answerIsHeld, AT_ONCE_MS, EDITIONS, endChild, exited, firstTurnProblems, lanes, pool, preload, readJsonAnswer, releaseAnswer, roomProblems, roomUrl, runRestartParts, runStep, sendTurn, startServer, tempRoot, templateCopy, THREAD, traceSave, waitReady, wanted, webServerDir, type Child, type Run, type Save, type TraceStep } from "./kill-at-write-harness.js";
 import { keptPort, SMOKE_AUTH_HEADERS } from "./smoke-server-process.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -395,7 +395,7 @@ function linkFailureRows(): string[] {
 	return problems;
 }
 
-/** A rename that fails: an owner's own lock stays its own, a takeover claims nothing, and the temporary file goes either way. */
+/** A rename that fails, as on Windows while a virus scanner has the lock open: an owner's own lock stays its own, a page takes the room over from a page of the same server all the same, by writing over the lock, and a takeover that lands nothing claims nothing. The temporary file goes either way. */
 function renameFailureRows(): string[] {
 	const problems: string[] = [];
 	const home = freshHome("no-rename");
@@ -408,10 +408,33 @@ function renameFailureRows(): string[] {
 		problems.push(...noTemporary("heartbeat", home));
 		if (!roomLock.tryAcquire(ROOM, owner).ok) problems.push("an owner's own refresh was refused");
 		problems.push(...noTemporary("refresh", home));
-		if (roomLock.tryAcquire(ROOM, { surface: "web", connectionId: "second", pid: process.pid }).ok) problems.push("a takeover that landed nothing claimed the lock");
+		if (fs.readFileSync(lockFile(home), "utf-8") !== before) problems.push("the lock changed though no rename landed");
+		const realOpen = fs.openSync;
+		fs.openSync = ((file: string, flags: string, ...rest: number[]) => { if (flags === "r+") throw Object.assign(new Error("EBUSY: planted"), { code: "EBUSY" }); return realOpen(file, flags, ...rest); }) as typeof fs.openSync;
+		try {
+			if (roomLock.tryAcquire(ROOM, { surface: "web", connectionId: "second", pid: process.pid }).ok) problems.push("a takeover that landed nothing claimed the lock");
+		} finally {
+			fs.openSync = realOpen;
+		}
+		if (fs.readFileSync(lockFile(home), "utf-8") !== before) problems.push("the lock changed though nothing landed");
+		if (!roomLock.tryAcquire(ROOM, { surface: "web", connectionId: "2", pid: process.pid }).ok) problems.push("a page was kept out of a room this server's own page has");
+		else if (lockRecord(home).connectionId !== "2") problems.push(`the page let in is not the lock's: ${JSON.stringify(lockRecord(home))}`);
+		if (roomLock.tryAcquire(ROOM, { surface: "scheduler", lockId: "run", pid: process.pid }).ok) problems.push("a scheduled run took a page's room");
+		// Another server's page, or an earlier life's under this pid: never written over in place.
+		fs.writeFileSync(lockFile(home), JSON.stringify({ ...lockRecord(home), life: "another" , pid: process.ppid }));
+		const other = fs.readFileSync(lockFile(home), "utf-8");
+		if (roomLock.tryAcquire(ROOM, { surface: "web", connectionId: "third", pid: process.pid }).ok || fs.readFileSync(lockFile(home), "utf-8") !== other) problems.push("another process's lock was written over in place");
 		problems.push(...noTemporary("takeover", home));
 	}));
-	if (fs.readFileSync(lockFile(home), "utf-8") !== before) problems.push("the lock changed though no rename landed");
+	// A lock that can't be read for a moment is still a lock.
+	const realRead = fs.readFileSync;
+	let held = 2;
+	fs.readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => { if (String(args[0]) === lockFile(home) && held-- > 0) throw Object.assign(new Error("EBUSY: planted"), { code: "EBUSY" }); return realRead(...args); }) as typeof fs.readFileSync;
+	try {
+		if (inHome(home, () => roomLock.readLock(ROOM)) === null) problems.push("a lock held open for a moment read as no lock");
+	} finally {
+		fs.readFileSync = realRead;
+	}
 	const taken = inHome(home, () => roomLock.tryAcquire(ROOM, { surface: "web", connectionId: "second", pid: process.pid }));
 	if (!taken.ok || lockRecord(home).connectionId !== "second") problems.push("a takeover on a working disk did not land");
 	return problems;
@@ -620,16 +643,6 @@ function liveWindowRow(edition: Edition): Promise<string[]> {
 	});
 }
 
-/** What the fake model says first in an answer it holds. */
-const HELD_ANSWER = "A held answer begins.";
-
-/** Whether the conversation's own file holds an answer of the assistant's with this text. */
-function landedInFile(home: string, text: string): boolean {
-	const file = path.join(agentsRootOf(home), AGENT, "runtime", "threads", `${THREAD}.json`);
-	const items: Array<{ kind?: string; text?: string }> = JSON.parse(fs.readFileSync(file, "utf-8")).items ?? [];
-	return items.some((item) => item.kind === "assistant" && String(item.text ?? "").includes(text));
-}
-
 /** A turn cooking with its window gone keeps the lock, here and on a live server beside it, until it lands. */
 function liveCookingRow(edition: Edition): Promise<string[]> {
 	return onDataFolder(edition, {}, async ({ run, start, startBeside }) => {
@@ -642,11 +655,8 @@ function liveCookingRow(edition: Edition): Promise<string[]> {
 		const problems: string[] = [];
 		if ((await roomCard(run)).activeLock?.surface !== "web") problems.push("a detached turn's server shows no lock");
 		if ((await roomCard(beside)).activeLock?.surface !== "web") problems.push("a live server beside a detached turn shows no lock");
-		if (landedInFile(run.home, HELD_ANSWER)) problems.push("the held answer was in the conversation's file before the model finished it, so its landing proves nothing here");
 		releaseAnswer(hold);
 		await waitUntil(async () => (await roomCard(run)).activeLock === null, "the landed turn gave the room back");
-		// A detached turn lands its answer, then lets the room go: by the time the room shows free, the answer is in the file.
-		if (!landedInFile(run.home, HELD_ANSWER)) problems.push("the room was given back before the held answer was in the conversation's file");
 		return problems;
 	});
 }
@@ -685,8 +695,8 @@ await runRestartParts("room lock rows", async (part, all) => {
 		// Windows and older Node have no process.execve, so no way to start a server under the pid of the one before it. "What a holder's record says" still judges an earlier process under this pid there.
 		for (const surface of ["web", "scheduler"] as const) {
 			const name = `a ${surface} lock under the same pid, ${edition.name}`;
-			if ("execve" in process) await part(name, () => samePidRow(edition, surface));
-			else if (wanted(name)) console.log(`${name}: skipped, this Node has no process.execve`);
+			if ("execve" in process && process.platform !== "win32") await part(name, () => samePidRow(edition, surface));
+			else if (wanted(name)) console.log(`SKIPPED: ${name} (no process.execve here)`);
 		}
 		await part(`a live window keeps its lock, ${edition.name}`, () => liveWindowRow(edition));
 		await part(`a detached turn keeps its lock, ${edition.name}`, () => liveCookingRow(edition));

@@ -1804,7 +1804,8 @@ async function main(): Promise<void> {
 		const scheduled = getPersistentRoomToolPolicy(ROOM_ID, { workspaceToolsEnabled: true, workspaceAccessMode: "localFiles", bashEnabled: false, bashRuntimeAllowed: false });
 		assert(!scheduled.allowedToolNames.includes("bash"), "commands in a scheduled run");
 		const source = fs.readFileSync(path.join(webServerRoot, "src", "persistent-room-background-execution.ts"), "utf8");
-		assert(source.includes("bashEnabled: false, bashRuntimeAllowed: false") && !source.includes("createRoomCommandTools"), "a scheduled run builds commands");
+		// Only a long job's own session may, whose commands it brings itself (job-commands-smoke.ts).
+		assert(source.includes("bashEnabled: input.job?.commands === true, bashRuntimeAllowed: input.job?.commands === true") && !source.includes("createRoomCommandTools"), "a scheduled run builds commands");
 	});
 
 	await row("outside: only a live turn at the computer with a box is offered the tool", () => {
@@ -2677,7 +2678,7 @@ async function main(): Promise<void> {
 	});
 }
 
-main().catch((error) => {
+await main().catch((error) => {
 	failures.push(`crashed: ${(error as Error).stack}`);
 }).finally(() => {
 	fs.rmSync(folder, { recursive: true, force: true });

@@ -1,3 +1,5 @@
+import { askedDelayMs, endedInSilence, SENT_NOTHING } from "./provider-error-fields.js";
+
 const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
 
 /**
@@ -38,23 +40,24 @@ function letGo(response: Response): void {
  * A fetch for the model libraries that keeps `maxRetryDelayMs` (its meaning and
  * default are on StreamOptions): they wait as long as a server asks before they
  * ask again, so a refusal that asks for longer is marked as not to be asked
- * again, and fails at once with the server's own words.
+ * again, and fails at once with the server's own words. So is one with a status
+ * in `leaveStatuses` (`leaveRetriesOn` on StreamOptions).
+ *
+ * A server that sends nothing at all is given up by Node after five minutes, and
+ * the libraries then ask it twice more without a word to anyone: a quarter of an
+ * hour, for each try of the session's own. That end is handed on at once, as the
+ * refusal of a gateway that waited too long, so whoever asked hears of it.
  */
-export function fetchWithBoundedRetryDelay(maxRetryDelayMs = DEFAULT_MAX_RETRY_DELAY_MS) {
+export function fetchWithBoundedRetryDelay(maxRetryDelayMs = DEFAULT_MAX_RETRY_DELAY_MS, leaveStatuses: readonly number[] = []) {
 	return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-		const response = await fetch(input, init);
-		if (response.ok || maxRetryDelayMs <= 0 || !(askedDelayMs(response.headers) > maxRetryDelayMs)) return response;
+		const response = await fetch(input, init).catch((error: unknown) => {
+			if (!endedInSilence(error)) throw error;
+			return Response.json({ error: { type: SENT_NOTHING, message: "Nothing came for several minutes, so the request timed out." } }, { status: 504, headers: { "x-should-retry": "false" } });
+		});
+		const tooLong = maxRetryDelayMs > 0 && askedDelayMs(response.headers) > maxRetryDelayMs;
+		if (response.ok || !(tooLong || leaveStatuses.includes(response.status))) return response;
 		const headers = new Headers(response.headers);
 		headers.set("x-should-retry", "false");
 		return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 	};
-}
-
-/** The wait a server asks for, read as the libraries read it (`retryRequest` in their clients); NaN when it asks for none. */
-function askedDelayMs(headers: Headers): number {
-	const milliseconds = Number.parseFloat(headers.get("retry-after-ms") ?? "");
-	if (milliseconds) return milliseconds;
-	const retryAfter = headers.get("retry-after") ?? "";
-	const seconds = Number.parseFloat(retryAfter);
-	return Number.isNaN(seconds) ? Date.parse(retryAfter) - Date.now() : seconds * 1000;
 }

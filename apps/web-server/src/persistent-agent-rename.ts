@@ -7,11 +7,6 @@ import type { RoomViewer } from "./persistent-agent-status.js";
 import { refuseContentWriteOf } from "./room-content-source.js";
 import { restoreMemoryFile, type MemoryEditEventRecord } from "./memory-entries-store.js";
 
-export interface PersistentAgentRenameMemoryMention {
-	line: number;
-	text: string;
-}
-
 export interface PersistentAgentRenameResult {
 	agentId: PersistentAgentId;
 	displayName: string;
@@ -21,58 +16,69 @@ export interface PersistentAgentRenameResult {
 	/** True only when both constitution anchors (heading + Identity line) matched the old name and were rewritten. */
 	constitutionUpdated: boolean;
 	constitutionAnchors: { heading: boolean; identity: boolean };
-	/** Word-boundary exact mentions of the old name in L1b/current.md (the learned memory). */
-	memoryMentions: { count: number; lines: PersistentAgentRenameMemoryMention[] };
-	/** True when L1b was rewritten (apply mode with at least one mention). */
+	/** True when the app's own lines at the top of L1b/current.md took the new name (apply mode). A note never does. */
 	memoryUpdated: boolean;
 	/** Agent-root-relative path of the pre-rename L1b archive copy, when memory was rewritten. */
 	archivedL1b: string | null;
 }
 
 /**
- * Whole-word/phrase boundary: the character adjacent to a match must not be a
- * Unicode letter or digit (start/end of text counts as a boundary). This keeps
- * "Test Room" from matching inside "Test Roomy" while still matching next to
- * punctuation, markdown emphasis, and non-ASCII text.
+ * The learned memory with the new name in the two lines the app itself wrote when the room was made (genericL1b): the
+ * room's name among its dates, and the sentence a room with no notes yet starts from. Null where neither says the old
+ * name. Every other word is a note, a topic or a page, and stays: a room called "Lisbon trip" holds notes on a trip to
+ * Lisbon, and calling the room "Portugal trip" does not move the trip.
  */
-function isNameMentionBoundary(char: string | undefined): boolean {
-	if (char === undefined) return true;
-	return !/[\p{L}\p{N}]/u.test(char);
+export function withNewNameInAppLines(l1b: string, oldName: string, newName: string): string | null {
+	const own = [
+		[`- Agent display name: ${oldName}`, `- Agent display name: ${newName}`, true],
+		[`What is known so far comes from the scaffolded identity: **${oldName}** works with **`, `What is known so far comes from the scaffolded identity: **${newName}** works with **`, false],
+	] as const;
+	const next = l1b.split("\n").map((line) => {
+		for (const [before, after, whole] of own) {
+			if (whole ? line.trimEnd() === before : line.startsWith("Durable understanding is still forming.") && line.includes(before)) return line.replace(before, () => after);
+		}
+		return line;
+	}).join("\n");
+	return next === l1b ? null : next;
 }
 
-function findWholeNameMentionIndexes(text: string, name: string): number[] {
-	const indexes: number[] = [];
-	if (!name) return indexes;
-	let from = 0;
-	while (true) {
-		const at = text.indexOf(name, from);
-		if (at < 0) break;
-		if (isNameMentionBoundary(text[at - 1]) && isNameMentionBoundary(text[at + name.length])) indexes.push(at);
-		from = at + name.length;
+/** The constitution with the new name at its two anchors, and which of them said the old name or say the new one already. */
+export function constitutionWithNewName(l1a: string, oldName: string, newName: string): { l1a: string; headingUpdated: boolean; identityUpdated: boolean } {
+	let headingUpdated = false, identityUpdated = false;
+	let next = l1a;
+	// Anchor 1: the line-1 constitution heading.
+	const lines = next.split("\n");
+	const firstLineHadCr = lines[0]?.endsWith("\r") ?? false;
+	const firstLine = firstLineHadCr ? lines[0].slice(0, -1) : (lines[0] ?? "");
+	if (firstLine === `# ${oldName} Constitution`) {
+		lines[0] = `# ${newName} Constitution${firstLineHadCr ? "\r" : ""}`;
+		next = lines.join("\n");
+		headingUpdated = true;
+	} else if (firstLine === `# ${newName} Constitution`) {
+		// Already carries the new name (a prior partially-applied rename); report it as
+		// current so a retry does not claim "constitution not updated" when it was.
+		headingUpdated = true;
 	}
-	return indexes;
-}
-
-const RENAME_MENTION_LINE_PREVIEW_MAX_CHARS = 300;
-
-function nameMentionLinePreviews(text: string, indexes: number[]): PersistentAgentRenameMemoryMention[] {
-	return indexes.map((at) => {
-		const lineStart = text.lastIndexOf("\n", at - 1) + 1;
-		const lineEndRaw = text.indexOf("\n", at);
-		const lineEnd = lineEndRaw < 0 ? text.length : lineEndRaw;
-		const line = text.slice(0, at).split("\n").length;
-		return { line, text: text.slice(lineStart, lineEnd).trim().slice(0, RENAME_MENTION_LINE_PREVIEW_MAX_CHARS) };
-	});
-}
-
-function replaceNameMentions(text: string, indexes: number[], oldName: string, newName: string): string {
-	let out = "";
-	let prev = 0;
-	for (const at of indexes) {
-		out += text.slice(prev, at) + newName;
-		prev = at + oldName.length;
+	// Anchor 2: the first "You are **<oldName>**" inside the Identity section only.
+	const identityHeading = /^##[ \t]+Identity[ \t]*\r?$/m.exec(next);
+	if (identityHeading && identityHeading.index != null) {
+		const sectionStart = identityHeading.index + identityHeading[0].length;
+		const rest = next.slice(sectionStart);
+		const nextHeading = /^##\s+/m.exec(rest);
+		const sectionEnd = nextHeading?.index == null ? next.length : sectionStart + nextHeading.index;
+		const section = next.slice(sectionStart, sectionEnd);
+		const anchor = `You are **${oldName}**`;
+		const at = section.indexOf(anchor);
+		if (at >= 0) {
+			const rewritten = section.slice(0, at) + `You are **${newName}**` + section.slice(at + anchor.length);
+			next = next.slice(0, sectionStart) + rewritten + next.slice(sectionEnd);
+			identityUpdated = true;
+		} else if (section.includes(`You are **${newName}**`)) {
+			// Same as the heading: a prior partially-applied rename already rewrote it.
+			identityUpdated = true;
+		}
 	}
-	return out + text.slice(prev);
+	return { l1a: next, headingUpdated, identityUpdated };
 }
 
 /**
@@ -83,14 +89,13 @@ function replaceNameMentions(text: string, indexes: number[], oldName: string, n
  * the Identity section. Anchors that do not match (user-customized
  * constitution) are left untouched and reported via constitutionUpdated.
  *
- * The learned memory (L1b/current.md) is the other live prompt input, so
- * word-boundary exact mentions of the old name there are replaced too, but
- * never blind: `dryRun: true` returns the exact matched lines for the user to
- * review, and an apply archives the previous L1b to the room's l1bArchiveDir
- * (same convention as checkpoint/structural review) before writing. Events and
- * thread files are historical records and are never touched; L0/L2 and layer
- * titles are generated from agent.json at session boot, and
- * section_registry.json carries only fixed system section descriptions.
+ * In the learned memory (L1b/current.md) only the two lines the app wrote
+ * itself follow (withNewNameInAppLines), and the previous file is archived to
+ * the room's l1bArchiveDir first. Notes, topics, pages, events and thread files
+ * keep every word: every answer is told the room's name of today beside them
+ * (buildPersistentAgentCurrentIdentitySection). L0/L2 and layer titles are
+ * generated from agent.json at session boot, and section_registry.json carries
+ * only fixed system section descriptions.
  */
 export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknown, options: { dryRun?: boolean; viewer?: RoomViewer } = {}): PersistentAgentRenameResult {
 	// A rename rewrites the memory's name lines, which a linked room reads from the room it is linked to.
@@ -125,8 +130,8 @@ export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknow
 		(error as any).statusCode = 400;
 		throw error;
 	}
-	// A rename rewrites every whole-name mention in the memory file: a name that
-	// starts like a heading or a comment could stand alone on a line as one.
+	// The name stands in the room's own texts, where one that starts like a
+	// heading or a comment could be read as one.
 	if (/^(?:#|<!--)/.test(displayName)) {
 		const error = new Error("A room name can't start with # or <!--. Choose another name.");
 		(error as any).statusCode = 400;
@@ -159,57 +164,11 @@ export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknow
 			l1a = null;
 		}
 		if (l1a !== null) {
-			let next = l1a;
-			// Anchor 1: the line-1 constitution heading.
-			const lines = next.split("\n");
-			const firstLineHadCr = lines[0]?.endsWith("\r") ?? false;
-			const firstLine = firstLineHadCr ? lines[0].slice(0, -1) : (lines[0] ?? "");
-			if (firstLine === `# ${previousDisplayName} Constitution`) {
-				lines[0] = `# ${displayName} Constitution${firstLineHadCr ? "\r" : ""}`;
-				next = lines.join("\n");
-				headingUpdated = true;
-			} else if (firstLine === `# ${displayName} Constitution`) {
-				// Already carries the new name (a prior partially-applied rename); report it as
-				// current so a retry does not claim "constitution not updated" when it was.
-				headingUpdated = true;
-			}
-			// Anchor 2: the first "You are **<oldName>**" inside the Identity section only.
-			const identityHeading = /^##[ \t]+Identity[ \t]*\r?$/m.exec(next);
-			if (identityHeading && identityHeading.index != null) {
-				const sectionStart = identityHeading.index + identityHeading[0].length;
-				const rest = next.slice(sectionStart);
-				const nextHeading = /^##\s+/m.exec(rest);
-				const sectionEnd = nextHeading?.index == null ? next.length : sectionStart + nextHeading.index;
-				const section = next.slice(sectionStart, sectionEnd);
-				const anchor = `You are **${previousDisplayName}**`;
-				const at = section.indexOf(anchor);
-				if (at >= 0) {
-					const rewritten = section.slice(0, at) + `You are **${displayName}**` + section.slice(at + anchor.length);
-					next = next.slice(0, sectionStart) + rewritten + next.slice(sectionEnd);
-					identityUpdated = true;
-				} else if (section.includes(`You are **${displayName}**`)) {
-					// Same as the heading: a prior partially-applied rename already rewrote it.
-					identityUpdated = true;
-				}
-			}
-			if (headingUpdated || identityUpdated) nextL1a = next;
+			const renamed = constitutionWithNewName(l1a, previousDisplayName, displayName);
+			({ headingUpdated, identityUpdated } = renamed);
+			if (headingUpdated || identityUpdated) nextL1a = renamed.l1a;
 		}
 	}
-
-	// L1b: find word-boundary exact mentions of the old name (nothing written yet).
-	let currentL1b: string | null = null;
-	if (previousDisplayName) {
-		try {
-			currentL1b = instance.readL1b(meta);
-		} catch {
-			currentL1b = null;
-		}
-	}
-	const mentionIndexes = currentL1b !== null ? findWholeNameMentionIndexes(currentL1b, previousDisplayName) : [];
-	const memoryMentions = {
-		count: mentionIndexes.length,
-		lines: currentL1b !== null ? nameMentionLinePreviews(currentL1b, mentionIndexes) : [],
-	};
 
 	const updatedAt = Date.now();
 	if (dryRun) {
@@ -221,34 +180,25 @@ export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknow
 			dryRun: true,
 			constitutionUpdated: headingUpdated && identityUpdated,
 			constitutionAnchors: { heading: headingUpdated, identity: identityUpdated },
-			memoryMentions,
 			memoryUpdated: false,
 			archivedL1b: null,
 		};
 	}
 
-	// Apply. Re-read L1b immediately before the read-modify-write: a memory write that landed
-	// after the preview scan above (a checkpoint approval, Memorize) must be renamed too, never
-	// silently reverted to the stale snapshot. The store's verbatim write keeps the copy of the
-	// file before it and the rows of the notes and pages it changed, with a record of its own.
+	// Apply. L1b is read right before it is written, so no memory write is lost. The store's
+	// verbatim write keeps the copy of the file before it, with a record of its own.
 	let archivedL1bRelPath: string | null = null;
 	let memoryUpdated = false;
-	let appliedMemoryMentions = memoryMentions;
 	if (previousDisplayName) {
-		let freshL1b: string | null = null;
+		let restoredL1b: string | null = null;
 		try {
-			freshL1b = instance.readL1b(meta);
+			restoredL1b = withNewNameInAppLines(instance.readL1b(meta), previousDisplayName, displayName);
 		} catch {
-			freshL1b = null;
+			restoredL1b = null;
 		}
-		const freshIndexes = freshL1b !== null ? findWholeNameMentionIndexes(freshL1b, previousDisplayName) : [];
-		appliedMemoryMentions = {
-			count: freshIndexes.length,
-			lines: freshL1b !== null ? nameMentionLinePreviews(freshL1b, freshIndexes) : [],
-		};
-		if (freshL1b !== null && freshIndexes.length > 0) {
+		if (restoredL1b !== null) {
 			const written = restoreMemoryFile(instance.agentId, {
-				restoredL1b: replaceNameMentions(freshL1b, freshIndexes, previousDisplayName, displayName),
+				restoredL1b,
 				snapshotLabel: "rename",
 				duringTurn: true,
 				now: new Date(updatedAt),
@@ -297,7 +247,6 @@ export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknow
 		dryRun: false,
 		constitutionUpdated: headingUpdated && identityUpdated,
 		constitutionAnchors: { heading: headingUpdated, identity: identityUpdated },
-		memoryMentions: appliedMemoryMentions,
 		memoryUpdated,
 		archivedL1b: archivedL1bRelPath,
 	};

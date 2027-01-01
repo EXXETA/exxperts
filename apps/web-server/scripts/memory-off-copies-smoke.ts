@@ -10,15 +10,12 @@ import { chromium, type Page, type BrowserContext } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, keptPort } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { modelGateway } from "./smoke-model-gateway.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { openAppHome, openRoomPanel } from "./smoke-open-app.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
-import { MEMORY_PAUSED, MEMORY_SWITCH_LABEL, MEMORY_SWITCH_OFF_LABEL } from "../../web-ui/src/memory-surface-copy.js";
+import { learningShown, pressLearning } from "./memory-panel-smoke-parts.js";
 
 const waitUntil = waitEvery(100);
-// The switch under the message box reads one of these: on, on but paused, or off.
-const SWITCH_ON: string[] = [MEMORY_SWITCH_LABEL, MEMORY_PAUSED];
-const SWITCH_SHOWN = [...SWITCH_ON, MEMORY_SWITCH_OFF_LABEL];
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -122,11 +119,11 @@ try {
 		const sentUnder = new Map<string, string>();
 		const WORDS = ["ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOX", "GOLF"];
 		/** What the page sent and heard, and the frames a row keeps from the room. */
-		type Watched = { page: Page; sent: string[]; heard: string[]; dropHolds: boolean; dropPromptOf: string | null; dropped: string[] };
+		type Watched = { page: Page; sent: string[]; heard: string[]; dropHolds: boolean; dropPromptOf: string | null; dropMemoryNews?: boolean; dropped: string[] };
 		const openRoom = async (page: Page) => {
 			const before = await lockTakenAt();
 			await page.goto(`${baseUrl}/#/room/${agentId}`);
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 30_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 30_000 });
 			await waitUntil(async () => (await lockTakenAt()) > before, "the window's connection is ready");
 		};
 		const watchedPage = async (): Promise<Watched> => {
@@ -136,6 +133,8 @@ try {
 				const toServer = ws.connectToServer();
 				toServer.onMessage((message) => {
 					watched.heard.push(String(message));
+					// The word that memory changed, still on its way to this window.
+					if (watched.dropMemoryNews && String(message).includes('"type":"memory_changed"')) return;
 					ws.send(message);
 				});
 				ws.onMessage((message) => {
@@ -164,13 +163,12 @@ try {
 			await sendFromBox(page);
 		};
 		const queued = (page: Page, text: string) => page.locator(".bubble-row.user.queued", { hasText: text });
-		/** The room's Memory switch under this page's box, set as the person sets it. */
+		/** The room's Learning switch in this page's message box, set as the person sets it. */
 		const setMemory = async (page: Page, on: boolean) => {
-			const label = page.locator(".composer-under-row .memory-switch-label");
-			const shown = async () => (await label.innerText()).trim();
-			await waitUntil(async () => SWITCH_SHOWN.includes(await shown()), "the room's Memory switch shows");
-			if ((await shown() === MEMORY_SWITCH_OFF_LABEL) === on) await page.locator(".composer-under-row .memory-switch-toggle").click({ timeout: 30_000 });
-			await waitUntil(async () => (on ? SWITCH_ON : [MEMORY_SWITCH_OFF_LABEL]).includes(await shown()), `Memory is ${on ? "on" : "off"}`);
+			await openRoomPanel(page, "Memory");
+			await waitUntil(async () => (await learningShown(page)) !== null, "the room's Learning switch shows");
+			if ((await learningShown(page)) !== on) await pressLearning(page);
+			await waitUntil(async () => (await learningShown(page)) === on, `Memory is ${on ? "on" : "off"}`);
 		};
 		/** Whether the room noted the message it last sent under this word as sent with Memory off. */
 		const keptOff = (word: string) => roomFiles().filter(({ file }) => file.endsWith(".memory-at-send.json")).flatMap(({ text }) => JSON.parse(text).messages as Array<[string, boolean]>).find(([id]) => id === sentUnder.get(word))?.[1];
@@ -188,9 +186,9 @@ try {
 			let release = () => {};
 			gateway.others = new Promise<void>((resolve) => { release = resolve; });
 			gateway.readTokens = 195_000;
-			const summaries = gateway.othersAsked;
+			const summaries = gateway.summariesAsked;
 			await say(page, text);
-			await waitUntil(() => gateway.othersAsked > summaries, `the summary after "${text}" is asked for`, 60_000);
+			await waitUntil(() => gateway.summariesAsked > summaries, `the summary after "${text}" is asked for`, 60_000);
 			gateway.readTokens = 150;
 			await waitForTurnSettled(requestJson, agentId, `the answer to "${text}" has ended`);
 			return () => { release(); gateway.others = Promise.resolve(); };
@@ -265,7 +263,9 @@ try {
 			await waitUntil(() => p.heard.some((text) => text.includes('"steer_waiting"')), `${word} waits for the running answer`);
 			// The page's own hold of it never reaches the room: the room's copy alone keeps it.
 			p.dropHolds = roomAlone;
-			await p.page.locator(".composer-box .stop-btn").click();
+			// Words she has begun meanwhile: with the box empty, Stop gives the waiting words back to it, to send anew.
+			await p.page.locator("textarea").first().fill("Not that yet.");
+			await p.page.locator("textarea").first().press("Escape");
 			await queued(p.page, `The code word is ${word}.`).waitFor();
 			await waitUntil(() => heldFiles().some(({ text }) => text.includes(word)), `${word} is held on disk`);
 			if (roomAlone) await waitUntil(() => p.dropped.some((text) => text.includes(word)), `the page's hold of ${word} is kept from the room`);
@@ -280,7 +280,7 @@ try {
 		await row("a message Stop holds before the answer took it keeps Memory off over a reload", () => heldByStop("BRAVO", false));
 		await row("a message Stop holds keeps Memory off in the room's own copy, with no hold from its page", () => heldByStop("CHARLIE", true));
 
-		await row("a message refused while another window's answer runs keeps Memory off for its Try again", async () => {
+		await row("a message written while another window's answer runs waits, and keeps Memory off when it goes by itself", async () => {
 			const p = await watchedPage();
 			const o = await watchedPage();
 			pages = [p.page, o.page];
@@ -291,12 +291,8 @@ try {
 			await say(o.page, "The other window's long answer.");
 			await waitUntil(() => gateway.asked > asked, "the other window's answer has begun");
 			await say(p.page, "The code word is DELTA.");
-			await waitUntil(() => p.heard.some((text) => text.includes('"turn_running"') && text.includes(sentUnder.get("DELTA") ?? "-")), "the room refuses DELTA while the other answer runs");
-			await queued(p.page, "The code word is DELTA.").getByRole("button", { name: "Try again" }).waitFor({ timeout: 30_000 });
+			await waitUntil(() => p.heard.some((text) => text.includes('"held_changed"') && text.includes("DELTA") && text.includes('"memoryOff":true')), "DELTA waits with Memory off while the other answer runs");
 			go();
-			await waitForTurnSettled(requestJson, agentId, "the other window's answer has ended");
-			await setMemory(p.page, true);
-			await queued(p.page, "The code word is DELTA.").getByRole("button", { name: "Try again" }).click({ timeout: 30_000 });
 			await goesOff("DELTA");
 		});
 
@@ -322,22 +318,26 @@ try {
 			const asked = gateway.asked;
 			await say(p.page, "The code word is FOX.");
 			await waitUntil(() => gateway.asked > asked, "FOX is asked");
-			await p.page.goto(`${baseUrl}/#/`);
+			await p.page.goto(`${baseUrl}/#/rooms`);
 			gateway.failNext = "The model couldn't answer FOX.";
 			go();
 			await waitForTurnSettled(requestJson, agentId, "the failed answer has ended");
 			await waitUntil(() => heldFiles().some(({ text }) => text.includes("FOX")), "FOX is held for its sender");
 			await openRoom(p.page);
 			await setMemory(p.page, true);
+			// The failed attempt has reached the assistant with the same words already: this one counts once it is asked anew.
+			const before = gateway.asked;
 			await queued(p.page, "The code word is FOX.").getByRole("button", { name: "Try again" }).click({ timeout: 30_000 });
+			await waitUntil(() => gateway.asked > before, "FOX is asked again");
 			await goesOff("FOX");
 		});
 		await row("a message queued into a running answer keeps Memory off over a reload, when Send now makes it the next message", async () => {
 			const p = await watchedPage();
 			pages = [p.page];
 			await setMemory(p.page, false);
-			// Another window, opened with Memory off, turns it on while the room is idle: this one shows off until it reads
-			// the switch again.
+			// Another window, opened with Memory off, turns it on while the room is idle: this one shows off until the word
+			// of it arrives.
+			p.dropMemoryNews = true;
 			const o = await watchedPage();
 			pages.push(o.page);
 			await setMemory(o.page, true);
@@ -348,9 +348,11 @@ try {
 			await waitUntil(() => gateway.asked > asked, "the long answer has begun");
 			await say(p.page, "The code word is GOLF.");
 			await waitUntil(() => p.heard.some((text) => text.includes('"steer_waiting"')), "GOLF waits for the running answer");
+			p.dropMemoryNews = false;
 			await p.page.reload();
 			await queued(p.page, "The code word is GOLF.").waitFor({ timeout: 30_000 });
-			await waitUntil(async () => SWITCH_ON.includes((await p.page.locator(".composer-under-row .memory-switch-label").innerText()).trim()), "the reloaded window shows Memory on");
+			await openRoomPanel(p.page, "Memory");
+			await waitUntil(async () => (await learningShown(p.page)) === true, "the reloaded window shows Memory on");
 			const heardBefore = p.heard.length;
 			await queued(p.page, "The code word is GOLF.").getByRole("button", { name: "Send now" }).click({ timeout: 30_000 });
 			await waitUntil(() => p.heard.slice(heardBefore).some((text) => text.includes('"steer_returned"') && text.includes("GOLF")), "the answer hands GOLF back to go next");

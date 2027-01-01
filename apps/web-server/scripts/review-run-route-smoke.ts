@@ -395,7 +395,7 @@ try {
 	roomModelWindow(60_000);
 	const pastTheModel = await requestJson(`${runUrl}/budget`, jsonBody("POST", { budgetTokens: RAISED_BUDGET_TOKENS }));
 	roomModelWindow(400_000);
-	assert(pastTheModel.status === 400 && pastTheModel.body?.error === "A memory budget of 60k needs a larger Memory model than Room Model. Choose one in Room settings, Model first.", `a limit the Memory model cannot hold is refused on the card, got ${pastTheModel.status}: ${JSON.stringify(pastTheModel.body)}`);
+	assert(pastTheModel.status === 400 && pastTheModel.body?.error === "A memory budget of 60k needs a larger Memory model than Room Model. Choose one in Room settings, General first.", `a limit the Memory model cannot hold is refused on the card, got ${pastTheModel.status}: ${JSON.stringify(pastTheModel.body)}`);
 	const raised = await requestJson(`${runUrl}/budget`, jsonBody("POST", { budgetTokens: RAISED_BUDGET_TOKENS }));
 	assert(raised.status === 200 && raised.body.budget.budgetTokens === RAISED_BUDGET_TOKENS, `POST review/runs/:runId/budget should return the run measured against the new budget, got ${raised.status}: ${JSON.stringify(raised.body?.budget)}`);
 

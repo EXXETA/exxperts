@@ -1,22 +1,28 @@
 import { useEffect, useRef, useState } from "react";
+import { fetchJson } from "../api";
 import { AiProfileRowMenu } from "./ai-profile-switcher";
 import { confirmDialog } from "./confirm-dialog";
-import { PlusIcon } from "./icons";
-import { PaneHeader } from "./pane-header";
+import { FolderIcon, PlusIcon, TrashIcon } from "./icons";
+import { PaneFoot, PaneHeader } from "./pane-header";
 import { useEscapeKey } from "./use-escape-key";
+import type { PersistentAgentStatus } from "../types";
+import { plural, said } from "../words";
 
 type Home = { dir: string; canMove: boolean; reason?: string };
-type Plan = { dir: string; mode: "migrate" | "adopt"; moving: string[] };
+type Plan = { dir: string; mode: "migrate" | "adopt"; moving: string[]; /** Whether a room has a Linux computer, which a move leaves behind. */ linux?: boolean };
 
 /** A profile with no name of its own: the one exxperts starts with. */
 const STANDARD = "Standard profile";
-const lastPart = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
+/** A data folder brings connectors and AI sign-ins, and either can be a program that exxperts starts. */
+export const OWN_FOLDER_ONLY = "Go on only if the folder is your own: one from somebody else can run programs on this computer.";
 
-function Initial({ name, on }: { name: string; on?: boolean }) {
-	return <span className={`profile-initial${on ? " is-on" : ""}`} aria-hidden="true">{[...name.trim()][0]?.toLocaleUpperCase() ?? ""}</span>;
+function Initial({ name }: { name: string }) {
+	return <span className="profile-initial" aria-hidden="true">{[...name.trim()][0]?.toLocaleUpperCase() ?? ""}</span>;
 }
 
-/** Settings, Profiles: who is in use, the others to switch to, and a line for a new one once it is asked for. */
+const PROFILES_LINE = "Keep work and private apart. Each profile has its own rooms and memory.";
+
+/** Settings, Privacy and data, Profiles: who is in use, the others to switch to, and a line for a new one once it is asked for. */
 export function ProfilesList({ active, profiles, home, busy, problem, onSwitch, onDelete, draft, onDraft, creating, createProblem, onCreate, move }: {
 	active: string | null;
 	profiles: ReadonlyArray<{ name: string }>;
@@ -47,18 +53,21 @@ export function ProfilesList({ active, profiles, home, busy, problem, onSwitch, 
 		void confirmDialog({
 			title: plan.mode === "migrate" ? "Move your data folder?" : "Use the data in this folder?",
 			body: plan.mode === "migrate"
-				? `${plan.moving.length > 0 ? `${plan.moving.join(", ")} move to “${plan.dir}”.` : `“${plan.dir}” becomes the new data folder.`} Nothing is deleted, nothing changes inside your profiles.`
-				: `“${plan.dir}” already holds exxperts data. What you see right now stays behind, unchanged, at “${home?.dir}”: nothing is moved or merged.`,
+				? `${plan.moving.length > 0 ? `${plan.moving.join(", ")} move to “${plan.dir}”.` : `“${plan.dir}” becomes the new data folder.`} Your profiles stay as they are.${plan.linux ? " Rooms with a Linux computer of their own download it again there, without the programs they had installed." : ""}`
+				: `“${plan.dir}” already holds exxperts data. What you see right now stays behind, unchanged, at “${home?.dir}”: nothing is moved or merged. ${OWN_FOLDER_ONLY}`,
 			confirmLabel: plan.mode === "migrate" ? "Move and reload" : "Use it and reload",
 			cancelLabel: "Cancel",
 		}).then((ok) => (ok ? move.onApply() : move.onDrop()));
 	});
 	const askSwitch = async (name: string | null) => {
-		if (await confirmDialog({ title: `Switch to ${name ?? STANDARD}?`, body: "exxperts reloads and shows that profile.", confirmLabel: "Switch", cancelLabel: "Cancel" })) onSwitch(name);
+		const temporary = (await fetchJson<PersistentAgentStatus[]>("/api/persistent-agents").catch(() => [])).filter((room) => room.temporary).length;
+		if (await confirmDialog({ title: `Switch to ${name ?? STANDARD}?`, body: temporary === 0 ? "exxperts reloads and shows that profile." : temporary === 1 ? "exxperts reloads and shows that profile. Your temporary chat is deleted with its files." : "exxperts reloads and shows that profile. Your temporary chats are deleted with their files.", confirmLabel: "Switch", cancelLabel: "Cancel" })) onSwitch(name);
 	};
 	const askDelete = async (name: string) => {
 		setMenu(null);
-		if (await confirmDialog({ title: `Delete ${name}?`, body: "Everything in it is deleted from this computer, forever.", confirmLabel: "Delete profile", cancelLabel: "Cancel", danger: true })) onDelete(name);
+		const { files } = await fetchJson<{ files: { files: number; more: boolean } | null }>(`/api/settings/state-profile/files?name=${encodeURIComponent(name)}`).catch(() => ({ files: null }));
+		const theirs = files?.files === 0 ? "" : ` ${!files || files.more ? "The files its rooms keep in exxperts go too." : plural(files.files, "The {n} file its rooms keep in exxperts goes too.|The {n} files its rooms keep in exxperts go too.")} Folders you chose stay.`;
+		if (await confirmDialog({ title: `Delete ${name}?`, body: `Its rooms, memory and sign-ins are deleted from this computer, forever.${theirs}`, confirmLabel: "Delete profile", cancelLabel: "Cancel", danger: true })) onDelete(name);
 	};
 	const create = async () => { if (await onCreate()) setAdding(false); };
 	// Every row keeps the menu's place once one has a menu, so the buttons stand under each other.
@@ -66,10 +75,10 @@ export function ProfilesList({ active, profiles, home, busy, problem, onSwitch, 
 	const others = [...(active === null ? [] : [null]), ...profiles.map(({ name }) => name)];
 	return (
 		<>
-			<PaneHeader title="Profiles" line="Keep work and private apart. Each profile has its own rooms and memory." actions={!adding && <button type="button" className="rs-btn" onClick={() => setAdding(true)}><PlusIcon size={14} /> New profile</button>} />
+			<PaneHeader title="Profiles" actions={!adding && <button type="button" className="rs-btn" onClick={() => setAdding(true)}><PlusIcon size={14} /> New profile</button>} />
 			<div className="settings-rows profile-rows">
 				<div className="settings-row">
-					<Initial name={active ?? STANDARD} on />
+					<Initial name={active ?? STANDARD} />
 					<span className="settings-row-main settings-row-label">{active ?? STANDARD}</span>
 					<span className="profile-in-use">In use</span>
 					{moreSlot}
@@ -84,7 +93,7 @@ export function ProfilesList({ active, profiles, home, busy, problem, onSwitch, 
 						)}
 						{menu === name && name !== null && (
 							<AiProfileRowMenu anchorRef={anchor} onDismiss={() => setMenu(null)}>
-								<button type="button" className="ai-profile-menu-item danger" role="menuitem" onClick={() => void askDelete(name)}>Delete</button>
+								<button type="button" className="danger" role="menuitem" onClick={() => void askDelete(name)}><TrashIcon />Delete</button>
 							</AiProfileRowMenu>
 						)}
 					</div>
@@ -101,15 +110,19 @@ export function ProfilesList({ active, profiles, home, busy, problem, onSwitch, 
 					</div>
 				)}
 			</div>
+			<PaneFoot>{PROFILES_LINE}</PaneFoot>
 			{problem && <div className="workspaces-error archived-rooms-note" role="alert">{problem}</div>}
 			{home && (
-				<div className="profile-folder">
-					<span>Data folder</span>
-					<span className="profile-folder-name" title={home.dir}>{lastPart(home.dir)}</span>
+				<div className="profile-folder settings-rows"><div className="settings-row">
+					<span className="profile-folder-mark" aria-hidden="true"><FolderIcon size={18} /></span>
+					<span className="settings-row-main">
+						<span className="settings-row-label">Data folder</span>
+						<span className="settings-row-sub profile-folder-name">{home.dir}</span>
+						{!home.canMove && home.reason && <span className="settings-row-sub profile-folder-reason">{said(home.reason)}</span>}
+					</span>
 					{home.canMove && !move.typing && <button type="button" className="rs-btn" disabled={move.busy} onClick={move.onPick}>Move</button>}
-				</div>
+				</div></div>
 			)}
-			{home && !home.canMove && home.reason && <p className="profile-folder-reason">{home.reason}</p>}
 			{home && move.typing && !plan && (
 				<div className="profile-folder">
 					<input className="launcher-path-input" type="text" autoFocus value={move.typed} placeholder="Where the new folder is" aria-label="Where the new data folder is" disabled={move.busy} onChange={(event) => move.onTyped(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && move.typed.trim()) move.onCheck(); }} />

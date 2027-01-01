@@ -31,7 +31,8 @@ export interface PythonForCommand {
 
 /**
  * The stand-ins' text for each name, on a Mac or in bash, and on Windows. The
- * Mac's hands over to a Python 3.10 or newer outside Apple's, after a failure.
+ * first hands over to a Python 3.10 or newer, after a failure: on a Mac one
+ * outside Apple's, on Linux the system's own too.
  * On Windows a Python of the person's comes before them on PATH, with its
  * own pip often last (`withInstalledPython`), so pip hands over to the first
  * python: theirs, or the stand-in's line.
@@ -44,11 +45,12 @@ export function standInFiles(reason: PythonNotReady, windows = process.platform 
 		const pip = "@echo off\r\nset NoDefaultCurrentDirectoryInExePath=1\r\npython -m pip %*\r\nexit /b %ERRORLEVEL%\r\n";
 		return { "python.cmd": python, "python3.cmd": python, "pip.cmd": pip, "pip3.cmd": pip };
 	}
+	const apples = process.platform === "darwin" ? "|/usr/bin|/bin|/usr/sbin|/sbin|/Library/Developer/CommandLineTools/usr/bin|*/Contents/Developer/usr/bin" : "";
 	const fallback = reason === "preparing" ? "" : `set -f
 saved=$IFS
 IFS=:
 for dir in $PATH; do
-  case "$dir" in ""|"$here"|/usr/bin|/bin|/usr/sbin|/sbin|/Library/Developer/CommandLineTools/usr/bin|*/Contents/Developer/usr/bin) continue ;; esac
+  case "$dir" in ""|"$here"${apples}) continue ;; esac
   if [ -x "$dir/python3" ] && "$dir/python3" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
     IFS=$saved
     if [ -n "$pip" ]; then exec "$dir/python3" -m pip "$@"; fi
@@ -180,7 +182,7 @@ export class RoomPython {
 /**
  * A command's environment with the app's Python, for the Mac's box and a
  * plain command: the setup's programs first once it is made, else the
- * stand-ins, first on a Mac (they hand over to a Python of the person's
+ * stand-ins, first on a Mac and on Linux (they hand over to a Python of the person's
  * themselves), and on Windows first only while Python is set up, else just
  * before Windows' own stand-ins, so a Python of the person's answers before
  * them, as `withInstalledPython` (../room-box/windows/installed-python.ts)

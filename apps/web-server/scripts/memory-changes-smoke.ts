@@ -13,8 +13,7 @@
 //   change's day and nothing written; an added note goes to the archive; an
 //   undo's own row can be undone. A Memorize undone after one of its notes was
 //   changed again puts back the rest and names that one.
-// - History pages back through every save, newest first, and "What changed"
-//   and the past-moment view still answer.
+// - History pages back through every save, newest first.
 // - A kill at each write. A child process runs one save under
 //   kill-at-write-preload.mjs, traced once, then killed at each step it traces;
 //   once the room settles, the memory and its archive are as before with no new
@@ -27,6 +26,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -199,11 +199,11 @@ const KILL_SAVES: KillSave[] = [
 		changesArchive: true,
 	},
 	{
-		name: "rename",
+		name: "rename of an earlier version",
 		prepare: async (home) => { await killRoom(home, { extraNote: `- ${KILL_ROOM} answers in English.` }); },
 		save: async (home) => {
-			const { renamePersistentAgent } = await import("../src/persistent-agent-rename.js");
-			renamePersistentAgent(roomOf(home), "Change Log Renamed Room");
+			const { renameTheOldWay } = await import("./smoke-old-rename.js");
+			renameTheOldWay(roomOf(home), KILL_ROOM, "Change Log Renamed Room");
 		},
 	},
 	{
@@ -318,6 +318,7 @@ const { approveAbsorbRun, getAbsorbRun, setAbsorbFoldRateLimitPauseForTests, sta
 const { approveReviewRun, getReviewRun, startReviewRun } = await import("../src/review-run.js");
 const { deleteArchivedEntry, readArchive } = await import("../src/memory-entries-store.js");
 const { renamePersistentAgent } = await import("../src/persistent-agent-rename.js");
+const { renameTheOldWay } = await import("./smoke-old-rename.js");
 const { createPersistentRoomMemoryRecallTool, MEMORY_RECALL_REASON_WORDS } = await import("../src/persistent-room-memory-recall-tool.js");
 const { memoryChangeWords } = await import("../../web-ui/src/memory-surface-copy.js");
 await import("../src/room-settings-routes.js");
@@ -503,9 +504,13 @@ async function rowsPerWriter(): Promise<void> {
 	const doneRow = only1((await newest(id)).changes, "finish");
 	assert(doneRow.change === "finished" && doneRow.note === "m-0201", `a finished item's row says finished, got ${JSON.stringify(doneRow)}`);
 	// Allowed: an item she ticks herself is done, in the archive's words too.
-	const { archivedNoteTitle, archiveRowMeta } = await import("../../web-ui/src/memory-surface-copy.js");
+	const { archivedNoteTitle, archiveRowMeta, fmtMemoryDay, fmtMemoryMoment, lineDay } = await import("../../web-ui/src/memory-surface-copy.js");
+	mock.timers.enable({ apis: ["Date"], now: new Date(2027, 0, 2, 12) });
+	const days = [fmtMemoryDay("2026-12-24"), fmtMemoryDay(new Date(2026, 11, 24).getTime()), fmtMemoryMoment(new Date(2026, 11, 24, 9, 5).getTime()).split(",")[0], lineDay("2026-12-24"), lineDay("2027-01-01"), fmtMemoryDay("2027-01-01")];
+	mock.timers.reset();
+	assert(days.join("|") === "24 Dec 2026|24 Dec 2026|24 Dec 2026|24 Dec 2026|yesterday|1 Jan", `past the turn of the year a day of the last one says its year, got ${days.join("|")}`);
 	const ticked = (await ok("GET", roomUrl(id, "entries"))).topics.flatMap((topic: any) => topic.entries).find((entry: any) => entry.id === "m-0201");
-	assert(ticked?.status === "done" && ticked.removed === undefined && archivedNoteTitle(ticked) === "Done" && archiveRowMeta("2026-12-09", "done", ticked) === "archived 9 Dec · finished", `an item she ticks reads done, got ${JSON.stringify(ticked)}`);
+	assert(ticked?.status === "done" && ticked.removed === undefined && archivedNoteTitle(ticked) === "Done" && archiveRowMeta("2026-12-09", "done", ticked) === `archived ${fmtMemoryDay("2026-12-09")} · finished`, `an item she ticks reads done, got ${JSON.stringify(ticked)}`);
 	await ok("PUT", roomUrl(id, "entries/m-0201"), { status: "open" });
 	assert(only1((await newest(id)).changes, "reopen").change === "reopened", "a reopened item's row says reopened");
 	pass("finish and reopen: one row each");
@@ -538,12 +543,17 @@ async function rowsPerWriter(): Promise<void> {
 	assert(LONG_NOTE.length > 200 && cutRow.change === "deleted" && cutRow.before === `${LONG_NOTE.slice(0, 200).trimEnd()}…`, `a long note deleted for good shows its first 200 characters and a mark that the rest is gone, got ${JSON.stringify(cutRow)}`);
 	pass("the store's delete from the archive alone, of a long note: its first 200 characters, marked as cut");
 
-	const before = renamePersistentAgent(id, "Change Log Renamed Room");
-	assert(before.displayName === "Change Log Renamed Room", "the rename lands");
+	renamePersistentAgent(id, "Change Log Other Room");
+	const newName = await newest(id);
+	assert(!(newName.kind === "rename" && newName.changes?.length) && fs.readFileSync(path.join(agentsRoot, id, "L1b", "current.md"), "utf-8").includes("- Change Log Notes Room answers in English."), `a new name changes no note, got ${JSON.stringify(newName)}`);
+	pass("rename: a new room name leaves every note as it is");
+
+	// A save an earlier version made, which wrote the name into the notes, still shows what it did.
+	renameTheOldWay(id, "Change Log Notes Room", "Change Log Renamed Room");
 	const renamed = await newest(id);
 	const renameRow = only1(renamed.changes, "rename");
 	assert(renamed.kind === "rename" && renameRow.change === "changed" && renameRow.before === "- Change Log Notes Room answers in English." && renameRow.after === "- Change Log Renamed Room answers in English.", `a rename's row has the note before and after, got ${JSON.stringify(renamed)}`);
-	pass("rename: one row, changed, with the old name and the new one");
+	pass("a rename from an earlier version: one row, changed, with the old name and the new one");
 
 	const migrated = createRoom("Change Log Older Room", v1Fixture);
 	const migratedEntries = await ok("GET", roomUrl(migrated.agentId, "entries"));
@@ -930,14 +940,14 @@ async function recalled(agentId: string, query: string): Promise<string> {
  * conversations' own holds its words, and the Memorize's row in History no longer shows them.
  */
 async function olderValueDeletedForGood(): Promise<void> {
-	const NEWER_CODE = "- The yard gate code is 7781.";
-	const OLDER_CODE = "- The yard gate code is 5512.";
+	const NEWER_CODE = "- The yard rack code is 7781.";
+	const OLDER_CODE = "- The yard rack code is 5512.";
 	const room = createRoom("Change Log Older Value Deleted Room", (agentId) => memoryFixture(agentId, { page: true }).replace("id=m-0002 kind=fact saved=2026-09-01", "id=m-0002 kind=fact saved=2026-09-01 learned=2026-09-20").replace(NOTES.window, NEWER_CODE));
 	const saveId = await memorize(room.agentId, [{ op: "supersede", id: "m-0002", text: OLDER_CODE }]);
 	const older = readArchive(room.agentId).find((row) => row.text.trim() === OLDER_CODE);
 	assert(older?.why === "history" && await noteText(room.agentId, "m-0002") === NEWER_CODE, `the Memorize keeps the older value as history, got ${JSON.stringify(readArchive(room.agentId))}`);
 	const before = await recalled(room.agentId, "5512");
-	assert(before.includes("gate code is 5512") && before.includes(MEMORY_RECALL_REASON_WORDS.history), `before the delete, recall finds the older value marked as one, got ${before.slice(0, 400)}`);
+	assert(before.includes("rack code is 5512") && before.includes(MEMORY_RECALL_REASON_WORDS.history), `before the delete, recall finds the older value marked as one, got ${before.slice(0, 400)}`);
 	const keptWords = async () => {
 		const save = ((await history(room.agentId)).history as Array<{ saveId: string; changes: any[] }>).find((event) => event.saveId === saveId);
 		return (save?.changes ?? []).filter((row) => row.change === "kept" || row.forgotten).map((row) => memoryChangeWords(row));
@@ -947,7 +957,7 @@ async function olderValueDeletedForGood(): Promise<void> {
 	await ok("POST", roomUrl(room.agentId, "archive/delete"), { ids: [older!.id], inUse: [] });
 	assert(!readArchive(room.agentId).some((row) => row.id === older!.id || row.text.includes("5512")), "the older value's row leaves the archive file");
 	const after = await recalled(room.agentId, "5512");
-	assert(!after.includes("gate code is 5512"), `recall no longer finds the older value, got ${after.slice(0, 400)}`);
+	assert(!after.includes("rack code is 5512"), `recall no longer finds the older value, got ${after.slice(0, 400)}`);
 	const left = roomFilesHolding(room.agentId, "5512");
 	assert(left.length === 0, `no file of the room but the conversations' own holds the older value: ${left.join(", ")}`);
 	assert(await noteText(room.agentId, "m-0002") === NEWER_CODE, "the note stays as it is");
@@ -971,23 +981,14 @@ async function historyPages(): Promise<void> {
 	assert(all[SAVES - 1].changes[0].change === "pinned" && all[0].changes[0].change === "pinned", "the oldest save and the newest each carry their row");
 	pass("History pages back through every save, newest first");
 
-	const edited = createRoom("Change Log What Changed Room", (agentId) => memoryFixture(agentId));
-	await ok("PUT", roomUrl(edited.agentId, "entries/m-0002"), { text: EDITED_WINDOW });
-	const edit = await newest(edited.agentId);
-	assert(edit.diffable === true, "the edit still offers What changed");
-	const diff = await ok("GET", `/api/memory/rooms/${encodeURIComponent(edited.agentId)}/event-diff?kind=user_edit&event=${encodeURIComponent(edit.id)}`);
-	const pair = diff.topics.flatMap((topic: any) => topic.changes).find((change: any) => change.id === "m-0002");
-	assert(pair?.before?.includes("six weeks") && pair?.after?.includes("four weeks"), `What changed still shows the note before and after, got ${JSON.stringify(diff.topics)}`);
-	const past = await ok("GET", `/api/memory/rooms/${encodeURIComponent(edited.agentId)}/snapshot?at=${edit.ts - 1}`);
-	assert(JSON.stringify(past).includes("six weeks") && !JSON.stringify(past).includes("four weeks"), `the past-moment view still shows the memory before the edit, got ${JSON.stringify(past).slice(0, 400)}`);
-	pass("What changed and the past-moment view still answer from the copies");
 }
 
 // --- Part 4: a kill at each write ----------------------------------------------------------------
 
 async function killsAtEachWrite(): Promise<string[]> {
-	const { flushOrderProblems, lanes, pool, preload, tempRoot: harnessRoot, tsxLoader, webServerDir } = await import("./kill-at-write-harness.js");
+	const { flushOrderProblems, lanes, pool, preload, tempRoot: harnessRoot, webServerDir } = await import("./kill-at-write-harness.js");
 	cleanups.push(() => fs.rmSync(harnessRoot, { recursive: true, force: true, maxRetries: 5 }));
+	const packed = await (await import("./smoke-packed-child.js")).packChild(THIS_FILE);
 	type TraceStep = import("./kill-at-write-harness.js").TraceStep;
 	const problems: string[] = [];
 
@@ -997,7 +998,7 @@ async function killsAtEachWrite(): Promise<string[]> {
 		fs.mkdirSync(killHome, { recursive: true });
 		return killHome;
 	};
-	const child = (mode: "--save" | "--state", save: KillSave, killHome: string, env: Record<string, string>) => new Promise<{ status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve) => execFile(process.execPath, ["--import", tsxLoader, ...(mode === "--save" ? ["--import", preload] : []), THIS_FILE, mode, save.name], {
+	const child = (mode: "--save" | "--state", save: KillSave, killHome: string, env: Record<string, string>) => new Promise<{ status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve) => execFile(process.execPath, [...(mode === "--save" ? ["--import", preload] : []), packed, mode, save.name], {
 		cwd: webServerDir,
 		env: { ...process.env, KILL_ROOT: killHome, KILL_ARM: path.join(path.dirname(killHome), "armed"), KILL_ARM_AT: path.join(path.dirname(killHome), "armed"), ...env },
 		maxBuffer: 64 * 1024 * 1024,
@@ -1101,7 +1102,7 @@ async function learnRows(): Promise<void> {
 	const card = (await ok("GET", roomUrl(room.agentId, "archive"))).entries.find((entry: any) => entry.id === "m-0201");
 	const done = topics.find((entry: any) => entry.id === "m-0202");
 	assert(!topics.some((entry: any) => entry.id === "m-0201") && card?.why === "stale" && card.kind === "item", `the item a learn took off the list is in the archive, got ${JSON.stringify(card)}`);
-	assert(archivedNoteTitle(card) === `Removed ${fmtMemoryDay(card.archived)}` && archiveRowMeta("2026-12-09", card.why, card) === "archived 9 Dec · removed", `its words say removed, got ${archivedNoteTitle(card)} and ${archiveRowMeta("2026-12-09", card.why, card)}`);
+	assert(archivedNoteTitle(card) === `Removed ${fmtMemoryDay(card.archived)}` && archiveRowMeta("2026-12-09", card.why, card) === `archived ${fmtMemoryDay("2026-12-09")} · removed`, `its words say removed, got ${archivedNoteTitle(card)} and ${archiveRowMeta("2026-12-09", card.why, card)}`);
 	assert(done?.status === "done" && archivedNoteTitle(done).startsWith("Done") && noteRowMetaParts(done).some((part: any) => part.words === "done") && !noteRowMetaParts(done).some((part: any) => /removed/i.test(part.words)), `the item a learn ticked reads done, never removed, got ${JSON.stringify(done)}`);
 	assert(changed?.change === "changed" && changed.before === NOTES.pricing && changed.after === "- The pricing arrangement follows the signed addendum.", `a change's row has the words before and after, got ${JSON.stringify(changed)}`);
 	assert(added && added.after?.includes("reachable on Tuesdays") && added.before === undefined, `an add's row has its words, got ${JSON.stringify(added)}`);

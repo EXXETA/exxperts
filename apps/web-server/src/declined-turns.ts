@@ -11,7 +11,7 @@
 // Each message of a declined turn is then known on its own, by when the person
 // wrote it and its words, or by its step's call.
 
-import type { ContextEvent, ExtensionAPI, SessionEntry } from "@exxeta/exxperts-runtime";
+import type { ContextEvent, ExtensionAPI, SessionBeforeCompactEvent, SessionEntry } from "@exxeta/exxperts-runtime";
 import { defangNoteMarkers, withoutAnswerNote, withoutMemoryChanged, withoutRoomNotes } from "./cut-answer-note.js";
 import { changedThingOf, changedThings, withoutEditNote } from "./edit-last-message.js";
 import { contentRefused } from "./model-call-causes.js";
@@ -125,13 +125,18 @@ function withoutDeclinedTurns(messages: Message[], saved: readonly SessionEntry[
 	return placed.size === 0 ? messages : left;
 }
 
+/** The same for what a shortening is about to summarize, in place: whichever part of the room writes the summary first asks for it. */
+export function withoutDeclinedTurnsToSummarize(event: Pick<SessionBeforeCompactEvent, "preparation" | "branchEntries">, model: { api?: string } | undefined): void {
+	if (model?.api !== CLAUDE_API) return;
+	event.preparation.messagesToSummarize = withoutDeclinedTurns(event.preparation.messagesToSummarize, event.branchEntries, false);
+	event.preparation.turnPrefixMessages = withoutDeclinedTurns(event.preparation.turnPrefixMessages, event.branchEntries, false);
+}
+
 export default function declinedTurnsExt(pi: ExtensionAPI) {
 	pi.on("context", (event, ctx) => (ctx.model?.api === CLAUDE_API ? { messages: withoutDeclinedTurns(event.messages, ctx.sessionManager.getBranch(), true) } : undefined));
 	// The summary of a shortening is asked of the same model, which would decline it too, also a turn declined just now.
 	pi.on("session_before_compact", (event, ctx) => {
-		if (ctx.model?.api !== CLAUDE_API) return undefined;
-		event.preparation.messagesToSummarize = withoutDeclinedTurns(event.preparation.messagesToSummarize, event.branchEntries, false);
-		event.preparation.turnPrefixMessages = withoutDeclinedTurns(event.preparation.turnPrefixMessages, event.branchEntries, false);
+		withoutDeclinedTurnsToSummarize(event, ctx.model);
 		return undefined;
 	});
 }

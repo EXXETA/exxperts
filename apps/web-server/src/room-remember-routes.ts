@@ -7,7 +7,7 @@ import path from "node:path";
 import { persistentAgentModelLocksEqual } from "./persistent-agent-ai-profiles.js";
 import { estimateTokens } from "./token-estimate.js";
 import { rememberSentenceModelName } from "./checkpoint-compression.js";
-import { freshConversationFits } from "./room-thread-routes.js";
+import { freshConversationFits, throwIfRefusedOnceWaited } from "./room-thread-routes.js";
 import type { PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import { runIsolatedPersistentAgentWorker } from "./persistent-agent-worker-runtime.js";
 import { usageMovedNothing } from "./usage-log.js";
@@ -18,9 +18,9 @@ import { cancelRememberJob, startRememberJob, rememberJobSettled, rememberJobSta
 import { countRememberPartNotes, rememberWorkDir, writeRememberFile } from "./remember-parts-cache.js";
 import { MODEL_CALL_IDLE_TIMEOUT_MS } from "./model-call-causes.js";
 import { REPO_ROOT } from "./server-install-root.js";
+import { mayUseNamedRoom } from "./rooms-shown.js";
 import { isSharedServer } from "./server-hooks.js";
 import { app } from "./server-app.js";
-import { remoteRoomExposure } from "./request-checks.js";
 import { browserSafeCheckpointApprovalResponse, getPersistentAgentStatusForCheckpoint, getPersistentAgentStatusForMaintenance, persistentAgentNormalUseErrorReply } from "./room-status.js";
 import { getWebChatModelRegistry, roomModelLockPayload, webChatModelLabel } from "./ai-models.js";
 import { CONSULT_TRIGGER_PROMPT, consultedRoomModel, consultModelWindow, MAINTENANCE_WORKER_TIMEOUT_MS, memoryModelProbe, resolveBoundaryFreshThreadModel, resolveConfiguredWorkerModel, resolveConsultModel, roomMemoryModelSelection, runIsolatedLifecycleWorker } from "./ai-profile-models.js";
@@ -335,6 +335,7 @@ app.post("/api/persistent-agents/:id/checkpoint/approve", async (req, reply) => 
 		// lock has left the list; the old conversation itself keeps its lock.
 		const defaultFreshModel = resolveBoundaryFreshThreadModel(status.id, parsed.request.conversationId);
 		const result = await withRoomSaveLock(status.id, () => {
+			throwIfRefusedOnceWaited(req, status.id);
 			const continuation = rememberContinuation(status.id, parsed.request.conversationId, (req.body as any)?.proposal?.continueOn, parsed.request.approvedRecentContext, defaultFreshModel);
 			const freshModel = continuation?.kind === "continued" ? continuation.model : defaultFreshModel;
 			// In the same step as the move, so no message joins the line between this check and the new conversation.
@@ -398,12 +399,14 @@ app.post("/api/persistent-agents/:targetId/consult", async (req, reply) => {
 		const model = consultedRoomModel(id, status.displayName || id);
 		// Consult usage bills to the asking room (room A) when one is named;
 		// a direct consult with no asking room bills to the consulted room.
-		const usageAgent = String(body.fromRoomId ?? "").trim() || id;
+		const askingRoom = String(body.fromRoomId ?? "").trim();
+		const usageAgent = askingRoom || id;
+		const notTheirs = askingRoom !== "" && !(await mayUseNamedRoom(req, askingRoom));
 		return await buildConsultAnswer(
 			{ ...body, targetAgentId: id, targetLifecycleStatus: status.status },
 			model,
 			async (prompt, modelLock) => runIsolatedLifecycleWorker(prompt, modelLock, resolveConsultModel, "consult worker", CONSULT_TRIGGER_PROMPT, "consult worker produced no text", { agent: usageAgent, kind: "consult" }, { callKind: "consult" }),
-			{ resolveModelWindow: consultModelWindow, ...((req as any).exxRemoteDevice ? { hiddenRoom: (roomId: string) => remoteRoomExposure.isHidden(roomId) } : {}) },
+			{ resolveModelWindow: consultModelWindow, ...(notTheirs ? { hiddenRoom: () => true } : {}) },
 		);
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);

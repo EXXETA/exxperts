@@ -62,6 +62,8 @@ export type GatewayModelDetection = {
 	adaptiveThinking?: boolean;
 	/** Present only when the gateway said whether the deployment honors prompt-cache markers. */
 	promptCaching?: boolean;
+	/** Present, and true, only when the model's name or the one behind it says that it is a Claude model. */
+	claude?: true;
 	/** Present only when the gateway published an input and an output price, in USD per million tokens. */
 	cost?: GatewayModelCost;
 };
@@ -73,6 +75,8 @@ export type GatewayDiscovery = {
 function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+const isClaude = (name: unknown): boolean => typeof name === "string" && /claude/i.test(name);
 
 function positiveInteger(value: unknown): number | undefined {
 	if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
@@ -130,7 +134,7 @@ export function isNonChatGatewayMode(mode: string | null | undefined): boolean {
 }
 
 /** Read the body with a hard ceiling, giving up the moment the cap is passed. */
-async function readCappedText(response: Response): Promise<string> {
+export async function readCappedText(response: Response, maxBytes = PROBE_MAX_BYTES): Promise<string> {
 	if (!response.body) return await response.text();
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
@@ -141,7 +145,7 @@ async function readCappedText(response: Response): Promise<string> {
 			if (done) break;
 			if (!value) continue;
 			size += value.byteLength;
-			if (size > PROBE_MAX_BYTES) throw new Error(`response is larger than ${Math.round(PROBE_MAX_BYTES / (1024 * 1024))}MB`);
+			if (size > maxBytes) throw new Error(`response is larger than ${Math.round(maxBytes / (1024 * 1024))}MB`);
 			chunks.push(value);
 		}
 	} finally {
@@ -159,7 +163,7 @@ async function readCappedText(response: Response): Promise<string> {
 // never asked for one, and is reported as the plain status it is.
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-type ProbeFailure = { ok: false; status?: number; message: string; timedOut: boolean; redirected?: boolean; reason?: string };
+type ProbeFailure = { ok: false; status?: number; message: string; timedOut: boolean; redirected?: boolean; reason?: string; /** It answered, but not in JSON. */ otherAnswer?: boolean; /** Its certificate is not trusted here. */ untrusted?: boolean };
 
 const REFUSAL_REASON_MAX_CHARS = 300;
 
@@ -196,7 +200,7 @@ function refusalReason(raw: string, key: string): string | undefined {
 	return chars.length > REFUSAL_REASON_MAX_CHARS ? `${chars.slice(0, REFUSAL_REASON_MAX_CHARS - 1).join("")}…` : line;
 }
 
-async function fetchJsonWithTimeout(url: string, key: string, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<{ ok: true; payload: unknown } | ProbeFailure> {
+export async function fetchGatewayJson(url: string, key: string, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<{ ok: true; payload: unknown } | ProbeFailure> {
 	const abort = new AbortController();
 	const timeout = setTimeout(() => abort.abort(), options.timeoutMs ?? PROBE_TIMEOUT_MS);
 	const stop = () => abort.abort();
@@ -218,7 +222,8 @@ async function fetchJsonWithTimeout(url: string, key: string, options: { timeout
 		}
 		return { ok: true, payload: JSON.parse(await readCappedText(response)) as unknown };
 	} catch (error) {
-		return { ok: false, message: abort.signal.aborted ? "timed out" : (error as Error).message, timedOut: abort.signal.aborted };
+		const code = String(((error as Error).cause as { code?: unknown } | undefined)?.code ?? "");
+		return { ok: false, message: abort.signal.aborted ? "timed out" : (error as Error).message, timedOut: abort.signal.aborted, ...(error instanceof SyntaxError ? { otherAnswer: true } : {}), ...(/CERT|SIGNATURE|SELF_SIGNED/.test(code) ? { untrusted: true } : {}) };
 	} finally {
 		clearTimeout(timeout);
 		options.signal?.removeEventListener("abort", stop);
@@ -237,7 +242,7 @@ function modelRowsOf(payload: unknown): unknown[] | null {
  * gateway's own words are never kept.
  */
 export async function listGatewayModelIds(baseUrl: string, key: string, options: { timeoutMs: number; signal?: AbortSignal }): Promise<{ ids: ReadonlySet<string> } | { status?: number }> {
-	const listed = await fetchJsonWithTimeout(`${normalizeGatewayBaseUrl(baseUrl)}/models`, key, options);
+	const listed = await fetchGatewayJson(`${normalizeGatewayBaseUrl(baseUrl)}/models`, key, options);
 	if (!listed.ok) return listed.status === undefined ? {} : { status: listed.status };
 	const rows = modelRowsOf(listed.payload);
 	if (!rows) return {};
@@ -260,6 +265,12 @@ export function normalizeGatewayBaseUrl(baseUrl: string): string {
 	} catch {
 		return trimmed.replace(/[?#].*$/, "").replace(/\/+$/, "");
 	}
+}
+
+/** Whether two addresses are one AI's: people leave the "/v1" at the end off, or add it, and it answers at both. */
+export function sameGatewayAddress(a: string, b: string): boolean {
+	const bare = (address: string) => normalizeGatewayBaseUrl(address).replace(/\/v1$/, "");
+	return bare(a) === bare(b);
 }
 
 /**
@@ -391,6 +402,10 @@ function detectionsFromLiteLlmModelInfo(payload: unknown): Map<string, Omit<Gate
 		// LiteLLM's side like the effort flags, and null on most rows; only a real
 		// boolean is a declaration. The /models row shapes never carry it.
 		if (typeof info.supports_prompt_caching === "boolean") detection.promptCaching = info.supports_prompt_caching;
+		// A company often gives a model a name of its own. The name behind it says
+		// whose it is, and with that whether its prompts need cache marks.
+		const route = isObject(row.litellm_params) ? row.litellm_params.model : undefined;
+		if ([modelName, info.key, info.base_model, route].some(isClaude)) detection.claude = true;
 		// The deployment's price, per token. Seen live on every row of a company
 		// gateway; a row that publishes none leaves the price unknown, and the
 		// catalog then writes none, so the ledger never multiplies by a guess.
@@ -408,6 +423,9 @@ export class GatewayDiscoveryError extends Error {
 	}
 }
 
+export const GATEWAY_KEY_REFUSED = "The key was refused. Check it with whoever gave it to you.";
+const notAnAi = (root: string) => `What answered at ${root} isn't an AI exxperts can use. Check the address.`;
+
 /**
  * The model list a gateway routes, with whatever capability facts it publishes.
  * The /models call is the one that may fail out loud, because without it there
@@ -415,32 +433,34 @@ export class GatewayDiscoveryError extends Error {
  */
 export async function discoverGatewayModels(baseUrl: string, key: string): Promise<GatewayDiscovery> {
 	const root = normalizeGatewayBaseUrl(baseUrl);
-	const listed = await fetchJsonWithTimeout(`${root}/models`, key);
+	const listed = await fetchGatewayJson(`${root}/models`, key);
 	if (!listed.ok) {
 		if (listed.redirected) throw new GatewayDiscoveryError(`${root}/models redirected to another address; enter the gateway's final URL.`);
-		if (listed.status === 401 || listed.status === 403) throw new GatewayDiscoveryError("The gateway rejected the API key.");
+		if (listed.status === 401 || listed.status === 403) throw new GatewayDiscoveryError(GATEWAY_KEY_REFUSED);
 		if (listed.status !== undefined) {
 			// A 404 is most often a wrong address, and the address is what helps.
 			throw new GatewayDiscoveryError(listed.reason && listed.status !== 404
 				? `The gateway refused: ${listed.reason}`
 				: `The gateway answered ${listed.status} for ${root}/models.`);
 		}
-		throw new GatewayDiscoveryError(`Could not reach ${root}/models: ${listed.message}`);
+		if (listed.otherAnswer) throw new GatewayDiscoveryError(notAnAi(root));
+		if (listed.untrusted) throw new GatewayDiscoveryError(`${root} answered with a certificate this computer doesn't trust, so nothing was sent.`);
+		throw new GatewayDiscoveryError(`${listed.timedOut ? "No answer in time from" : "Nothing answered at"} ${root}. Check the address, and that the AI there is running.`);
 	}
 	const payload = listed.payload;
 	const rows = modelRowsOf(payload);
-	if (!rows) throw new GatewayDiscoveryError("The gateway response is not an OpenAI-style model list; check the base URL.");
+	if (!rows) throw new GatewayDiscoveryError(notAnAi(root));
 
 	const detections = new Map<string, GatewayModelDetection>();
 	for (const row of rows) {
 		if (!isObject(row)) continue;
 		const id = typeof row.id === "string" ? row.id.trim() : "";
 		if (!id || detections.has(id)) continue;
-		detections.set(id, { id, ...detectionFromModelsRow(row) });
+		detections.set(id, { id, ...detectionFromModelsRow(row), ...(isClaude(id) ? { claude: true } : {}) });
 	}
 	if (detections.size === 0) throw new GatewayDiscoveryError("The gateway lists no models for this key.");
 
-	const info = await fetchJsonWithTimeout(`${root}/model/info`, key);
+	const info = await fetchGatewayJson(`${root}/model/info`, key);
 	if (info.ok) {
 		// LiteLLM is the more specific source: it answers about the deployment
 		// behind the alias, not about a catalog entry, so it overrides.
@@ -457,6 +477,7 @@ export async function discoverGatewayModels(baseUrl: string, key: string): Promi
 			if (detection.effortCeiling !== undefined) existing.effortCeiling = detection.effortCeiling;
 			if (detection.adaptiveThinking !== undefined) existing.adaptiveThinking = detection.adaptiveThinking;
 			if (detection.promptCaching !== undefined) existing.promptCaching = detection.promptCaching;
+			if (detection.claude) existing.claude = true;
 			if (detection.cost !== undefined) existing.cost = detection.cost;
 		}
 	}

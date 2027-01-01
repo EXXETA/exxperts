@@ -354,10 +354,10 @@ await row("O8 a room on Auto, chosen here on a Mac: the older app reads it as as
 	await on("darwin", async () => {
 		await saveFolder(roomId, { root: newFolder(), workspaceAccessMode: "localFiles" });
 		const protection = (await call("GET", roomUrl(roomId, "bash-settings"))).protection;
-		await call("PUT", roomUrl(roomId, "bash-settings"), { autoApprove: true, free: true, protection });
+		await call("PUT", roomUrl(roomId, "bash-settings"), { autoApprove: true, protection });
 	});
 	const here = (await on("darwin", () => call("GET", roomUrl(roomId, "bash-settings")))).settings;
-	assert(here.free === true && here.autoApprove === true, `O8: this version no longer reads the room as Auto: ${JSON.stringify(here)}`);
+	assert(here.opensSites === true && here.autoApprove === true, `O8: this version no longer reads the room as Auto: ${JSON.stringify(here)}`);
 	assert(older.bash.readPersistentRoomBashSettings(roomId, OLDER).autoApprove === false, "O8: the older app reads Auto as Run without asking");
 	olderAppStarts([roomId]);
 	await olderAppHolds("O8", roomId);
@@ -368,27 +368,27 @@ await row("N11 an older app's own Run without asking, read here: Auto on a Mac, 
 	const mac = await newRoom("linux");
 	await olderAppSaves(mac, { access: "localFiles", bash: true, autoApprove: true });
 	const onMac = await read("darwin", mac);
-	assert(onMac.free === true && onMac.autoApprove === true, `N11 on a Mac: ${JSON.stringify(onMac)}`);
+	assert(onMac.opensSites === true && onMac.autoApprove === true, `N11 on a Mac: ${JSON.stringify(onMac)}`);
 	await on("darwin", () => call("PUT", roomUrl(mac, "protection"), { state: "off" }));
 	const off = await read("darwin", mac);
-	assert(off.free === undefined && off.autoApprove === false, `N11 turned off: ${JSON.stringify(off)}`);
+	assert(off.opensSites === undefined && off.autoApprove === false, `N11 turned off: ${JSON.stringify(off)}`);
 	await on("darwin", () => call("PUT", roomUrl(mac, "protection"), { state: "on" }));
-	assert((await read("darwin", mac)).free === true, "N11: turned on again, the room isn't on Auto");
+	assert((await read("darwin", mac)).opensSites === true, "N11: turned on again, the room isn't on Auto");
 	const elsewhere = await newRoom("linux");
 	await olderAppSaves(elsewhere, { access: "localFiles", bash: true, autoApprove: true });
 	const noProtection = await read("linux", elsewhere);
-	assert(noProtection.free === undefined && noProtection.autoApprove === true, `N11 with no protection: ${JSON.stringify(noProtection)}`);
+	assert(noProtection.opensSites === undefined && noProtection.autoApprove === true, `N11 with no protection: ${JSON.stringify(noProtection)}`);
 	const asks = await newRoom("linux");
 	await olderAppSaves(asks, { access: "localFiles", bash: true, autoApprove: false });
 	const askFirst = await read("darwin", asks);
-	assert(askFirst.free === undefined && askFirst.autoApprove === false, `N11 Ask first: ${JSON.stringify(askFirst)}`);
+	assert(askFirst.opensSites === undefined && askFirst.autoApprove === false, `N11 Ask first: ${JSON.stringify(askFirst)}`);
 });
 
 await row("N12 an older app's own Run without asking in a room whose commands it left off, read here on a Mac: Semi, not Auto, since that room never ran commands", async () => {
 	const roomId = await newRoom("linux");
 	await olderAppSaves(roomId, { access: "localFiles", bash: false, autoApprove: true });
 	const read = (await on("darwin", () => call("GET", roomUrl(roomId, "bash-settings")))).settings;
-	assert(read.free === undefined && read.autoApprove === true, `N12: ${JSON.stringify(read)}`);
+	assert(read.opensSites === undefined && read.autoApprove === true, `N12: ${JSON.stringify(read)}`);
 });
 
 fs.rmSync(tempRoot, { recursive: true, force: true });

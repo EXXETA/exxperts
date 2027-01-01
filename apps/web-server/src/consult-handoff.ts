@@ -73,7 +73,7 @@ export const CONSULT_HANDOFF_RESERVED_TOKEN = "**must-keep**";
 // of the name (`[[/X]]` would otherwise become `[/X]`), so one pass is enough.
 // Stopping the rest at any bracket and checking the lookbehind only after a
 // "[" keep the work linear in the text's length, however it is nested.
-const FENCE_MARKER_LIKE = /\[(?<!\[[\s/]*\[)[[\s/]*(?:CONSULT\s+HANDOFF|SPECIALIST\s+RESULT|ANSWER\s+CUT\s+OFF|SENT\s+WHILE\s+YOU\s+WORKED|SKILL\s+PICKED|MESSAGE\s+FROM|NOTES\s+IN\s+THE\s+CONVERSATION|MEMORY\s+CHANGED)\b[^[\]\n]*\]?/gi;
+const FENCE_MARKER_LIKE = /\[(?<!\[[\s/]*\[)[[\s/]*(?:CONSULT\s+HANDOFF|SPECIALIST\s+RESULT|ANSWER\s+CUT\s+OFF|SENT\s+WHILE\s+YOU\s+WORKED|SKILL\s+PICKED|MESSAGE\s+FROM|NOTES\s+IN\s+THE\s+CONVERSATION|MEMORY\s+CHANGED|REPLYING\s+TO|SPOKEN\s+CONVERSATION|NOT\s+SPOKEN)\b[^[\]\n]*\]?/gi;
 const MUST_KEEP_EMPHASIS = /[*_]{1,3}\s*must[\s‐-―_-]*keep\s*[*_]{1,3}/gi;
 
 /**
@@ -131,7 +131,7 @@ export interface ConsultHandoffInput {
  * A request time as the person's clock shows it, to the minute: a UTC time names yesterday just after midnight east
  * of Greenwich. One that can't be read is shown as given.
  */
-function requestTimeShown(requestedAt: string): string {
+export function requestTimeShown(requestedAt: string): string {
 	const ms = Date.parse(requestedAt);
 	return Number.isFinite(ms) ? localTimeStamp(new Date(ms)) : String(requestedAt ?? "");
 }
@@ -142,7 +142,8 @@ function requestTimeShown(requestedAt: string): string {
  */
 export type ConsultKeeping = "remember" | "learns" | "out";
 
-const KEPT_LINE: Record<ConsultKeeping, readonly [one: string, many: string]> = {
+/** The end of the line that says whose words an answer is, for one answer and for several. */
+export const KEPT_LINE: Record<ConsultKeeping, readonly [one: string, many: string]> = {
 	remember: ["room's own knowledge; it becomes durable here only if it is saved through Remember.", "room's own knowledge; they become durable here only if they are saved through Remember."],
 	learns: ["room's own knowledge; this room may learn from it by itself.", "room's own knowledge; this room may learn from them by itself."],
 	out: ["room's own knowledge; this room keeps nothing of it.", "room's own knowledge; this room keeps nothing of them."],

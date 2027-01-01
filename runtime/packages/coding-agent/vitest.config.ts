@@ -9,6 +9,7 @@ export default defineConfig({
 	test: {
 		globals: true,
 		environment: "node",
+		setupFiles: ["../../no-live-keys.ts"],
 		testTimeout: 30000,
 		server: {
 			deps: {

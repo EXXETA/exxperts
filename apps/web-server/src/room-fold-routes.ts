@@ -2,6 +2,7 @@ import { getAbsorbAvailability, createPersistentAgentInstance, parseAssessmentRe
 import { waitForMemoryRoomTurn } from "./memory-entries-store.js";
 import { registerReviewAssessRoutes } from "./review-assess-routes.js";
 import { withRoomSaveLock } from "./memory-commit.js";
+import { throwIfRefusedOnceWaited } from "./room-thread-routes.js";
 import { registerStartupResume, startedModelCanRun } from "./memory-resume.js";
 import { cancelFirstRead, firstReadAsk, clearKeptDiscussion, firstReadOnce, askerLeftSignal, keepDiscussionTurns } from "./memorize-discussion-keep.js";
 import { absorbRunStatusFields, startAbsorbRun, parseAbsorbRunProposeRequest, getAbsorbRun, keepAbsorbRunEntries, editAbsorbRunEntry, moveAbsorbRunSortedNote, chooseAbsorbRunBeside, setAbsorbRunBudget, cancelAbsorbRun, resumeAbsorbRun, approveAbsorbRun, continueCutAbsorbRun } from "./absorb-run.js";
@@ -249,6 +250,7 @@ app.post("/api/persistent-agents/:id/absorb/approve", async (req, reply) => {
 		if (!runId) throw new Error("runId is required: start Memorize again to build a memory update this room can save.");
 		const result = await withRoomSaveLock(status.id, async () => {
 			await waitForMemoryRoomTurn(status.id);
+			throwIfRefusedOnceWaited(req, status.id);
 			return saveWithOpenConversationCheck(status.id, () => approveAbsorbRun(status.id, runId));
 		});
 		return browserSafeAbsorbApprovalResponse(result);

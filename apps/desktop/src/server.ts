@@ -18,6 +18,8 @@ const LOG_LINES_KEPT = 300;
 
 // The stop message's type; apps/web-server/src/server-stop.ts takes it as a stop.
 const SERVER_STOP_MESSAGE = "exxperts:stop";
+/** What the server says as its rooms do something else (apps/web-server/src/tell-desktop.ts). */
+const ROOMS_CHANGED_MESSAGE = "exxperts:rooms-changed";
 // The server's own stop ends within about 3.5 s (its 2 s wait, then its endings and its close).
 const STOP_LIMIT_MS = 5000;
 const SIGNAL_LIMIT_MS = 1000;
@@ -86,6 +88,8 @@ export function stateHome(): string {
 type StateProfilesModule = {
   SWITCH_EXIT_CODE: number;
   readActiveProfile: (home: string) => string | null;
+  writeActiveProfile: (home: string, name: string | null) => void;
+  profileProblem?: (home: string) => { message: string; what: string; profiles: string[] } | null;
   serverEnvForProfile: (home: string, name: string | null) => Record<string, string>;
   activeTokenPath: (home: string) => string;
   adoptStateHome?: (loginHome: string, env: NodeJS.ProcessEnv) => { home: string; source: string };
@@ -93,6 +97,27 @@ type StateProfilesModule = {
 };
 export function stateProfilesModule(): StateProfilesModule {
   return require(path.join(serverRoot(), "bin", "lib", "state-profiles.cjs")) as StateProfilesModule;
+}
+
+// Sign-in links and the server's proof that it is ours, shared with the CLI launcher.
+type SignInLinkModule = {
+  heldOnIpv6: (port: number) => Promise<boolean>;
+  pageAddress: (port: number) => Promise<string>;
+  provesItself: (port: number, token: string) => Promise<boolean>;
+  /** Missing in a payload from before it. */
+  runningOn?: (folder: string, token: string) => Promise<{ port: number } | null>;
+  signInPath: (token: string) => string;
+};
+function signInLinkModule(): SignInLinkModule {
+  return require(path.join(serverRoot(), "bin", "lib", "sign-in-link.cjs")) as SignInLinkModule;
+}
+
+/** Signs the app's own window in, once. */
+export const windowSignIn = (token: string): string => `${SERVER_ORIGIN}${signInLinkModule().signInPath(token)}`;
+
+/** The same for the person's browser, which every account of this computer can see being started with it. */
+export async function browserSignIn(token: string): Promise<string> {
+  return `${await signInLinkModule().pageAddress(PORT)}${signInLinkModule().signInPath(token)}`;
 }
 
 // Which entry starts the server, shared with the CLI launcher (plain CJS in
@@ -148,6 +173,8 @@ export function serverEnv(): NodeJS.ProcessEnv {
       env.EXXPERTS_LOGIN_HOME = os.homedir();
     }
     env.EXXPERTS_REAL_HOME = stateHome();
+    const unsure = profiles.profileProblem?.(stateHome());
+    if (unsure) throw new Error(unsure.message);
     Object.assign(env, profiles.serverEnvForProfile(stateHome(), profiles.readActiveProfile(stateHome())));
   }
   // The packaged app ships ripgrep as the "tools" extraResource; pointing the
@@ -172,6 +199,16 @@ export function payloadVersion(): string {
   }
 }
 
+function tokenFile(): string {
+  try {
+    // The token belongs to the ACTIVE profile's tree, standard or named.
+    return stateProfilesModule().activeTokenPath(stateHome());
+  } catch {
+    // Payload without the module: standard profile only.
+    return path.join(stateHome(), ".exxperts", "app", "auth-token");
+  }
+}
+
 export type PortState =
   | { kind: "free" }
   | { kind: "exxperts" }
@@ -193,7 +230,8 @@ export async function probePort(): Promise<PortState> {
     return { kind: "other", detail: `HTTP ${res.status} from an unrecognized service` };
   } catch (err) {
     const code = (err as { cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code;
-    if (code === "ECONNREFUSED") return { kind: "free" };
+    // The app's window goes to "localhost", which may lead to [::1] first; the server never listens there.
+    if (code === "ECONNREFUSED") return (await signInLinkModule().heldOnIpv6(PORT)) ? { kind: "other", detail: "a service on [::1]" } : { kind: "free" };
     if (err instanceof Error && err.name === "TimeoutError") return { kind: "other", detail: "a service that did not answer /healthz in time" };
     // ECONNRESET and friends: something owns the socket but is not speaking
     // plain HTTP to us; treat as an unrecognized occupant.
@@ -201,20 +239,31 @@ export async function probePort(): Promise<PortState> {
   }
 }
 
-function pidsOnPort(): number[] {
+/** The port of an exxperts that a terminal started on another port with this same data folder, or null: two would write over each other's notes. Whatever fails here keeps nothing from starting. */
+export async function runningElsewhere(): Promise<number | null> {
+  try {
+    const file = tokenFile();
+    const token = process.env.EXXPERTS_AUTH_TOKEN?.trim() || fs.readFileSync(file, "utf8").trim();
+    return (await signInLinkModule().runningOn?.(path.dirname(file), token))?.port ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function pidsOnPort(port: number): number[] {
   if (process.platform === "win32") {
     const out = spawnSync("netstat", ["-ano"], { encoding: "utf8" });
     if (out.status !== 0) return [];
     const pids = new Set<number>();
     for (const line of out.stdout.split(/\r?\n/)) {
-      if (line.includes(`:${PORT}`) && /LISTENING/i.test(line)) {
+      if (new RegExp(`:${port}\\s`).test(line) && /LISTENING/i.test(line)) {
         const pid = Number(line.trim().split(/\s+/).pop());
         if (Number.isFinite(pid) && pid > 0) pids.add(pid);
       }
     }
     return [...pids];
   }
-  const out = spawnSync("lsof", ["-ti", `tcp:${PORT}`, "-sTCP:LISTEN"], { encoding: "utf8" });
+  const out = spawnSync("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"], { encoding: "utf8" });
   if (out.status !== 0) return [];
   return out.stdout.split(/\r?\n/).map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
 }
@@ -223,9 +272,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Stops whatever is listening on the port (used after the user confirms the
 // takeover dialog): polite signal first, escalate only if it lingers.
-export async function takeOverPort(): Promise<void> {
+export async function takeOverPort(port = PORT): Promise<void> {
   for (const escalate of [false, true]) {
-    const pids = pidsOnPort();
+    const pids = pidsOnPort(port);
     if (pids.length === 0) return;
     for (const pid of pids) {
       try {
@@ -240,10 +289,10 @@ export async function takeOverPort(): Promise<void> {
     }
     for (let i = 0; i < 12; i++) {
       await sleep(250);
-      if (pidsOnPort().length === 0) return;
+      if (pidsOnPort(port).length === 0) return;
     }
   }
-  if (pidsOnPort().length > 0) throw new Error(`Could not free port ${PORT}; the existing server refused to stop.`);
+  if (pidsOnPort(port).length > 0) throw new Error(`Could not free port ${port}; the existing server refused to stop.`);
 }
 
 export class ServerHandle {
@@ -251,6 +300,7 @@ export class ServerHandle {
   private logLines: string[] = [];
   private exited: { code: number | null; signal: string | null } | null = null;
   private stopping = false;
+  private roomsChanged: (() => void) | null = null;
   private unexpectedExit: ((code: number | null, signal: string | null) => void) | null = null;
 
   get running(): boolean {
@@ -263,6 +313,10 @@ export class ServerHandle {
 
   // Fired when the child dies WITHOUT stop() having been asked for - the
   // watchdog signal. Survives restarts (start() re-arms it on the new child).
+  onRoomsChanged(cb: () => void): void {
+    this.roomsChanged = cb;
+  }
+
   onUnexpectedExit(cb: (code: number | null, signal: string | null) => void): void {
     this.unexpectedExit = cb;
   }
@@ -271,7 +325,8 @@ export class ServerHandle {
     return this.logLines.slice(-lines).join("\n");
   }
 
-  start(): void {
+  /** `sameSitting`: it is started again by itself, so what goes when the person closes exxperts stays. */
+  start({ sameSitting = false } = {}): void {
     const root = serverRoot();
     // The child must BE the server - one process, exact signals, exact
     // watchdog: the bundled server with plain node, or the source with tsx's
@@ -281,10 +336,10 @@ export class ServerHandle {
     // kept answering /healthz and faked out the watchdog).
     const serverEntry = require(path.join(root, "bin", "lib", "server-entry.cjs")) as ServerEntryModule;
     const serverArgs = serverEntry.serverLaunchArgs(root, { tsxLoader: true });
-    // The IPC channel carries the stop message (stop()).
+    // The IPC channel carries the stop message (stop()), and word of the rooms.
     const child = spawn(nodeBinary(), serverArgs, {
       cwd: root,
-      env: serverEnv(),
+      env: { ...serverEnv(), ...(sameSitting ? { EXXPERTS_SAME_SITTING: "1" } : {}) },
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     const keep = (chunk: Buffer, sink: NodeJS.WriteStream) => {
@@ -297,6 +352,9 @@ export class ServerHandle {
     };
     child.stdout?.on("data", (c: Buffer) => keep(c, process.stdout));
     child.stderr?.on("data", (c: Buffer) => keep(c, process.stderr));
+    child.on("message", (message: { type?: unknown } | null) => {
+      if (message?.type === ROOMS_CHANGED_MESSAGE) this.roomsChanged?.();
+    });
     child.on("exit", (code, signal) => {
       this.exited = { code, signal };
       if (!this.stopping) this.unexpectedExit?.(code, signal);
@@ -325,8 +383,10 @@ export class ServerHandle {
         throw new Error(`The exxperts server exited during startup (code ${this.exited.code ?? "?"}${this.exited.signal ? `, signal ${this.exited.signal}` : ""}).`);
       }
       try {
-        const res = await fetch(`${SERVER_ORIGIN}/healthz`, { signal: AbortSignal.timeout(1000) });
-        if (res.status < 500) return;
+        // Something may have taken the port before the server did: only the
+        // server that knows the token gets a sign-in link.
+        const token = this.tokenNow();
+        if (token && await signInLinkModule().provesItself(PORT, token)) return;
       } catch {
         // not up yet
       }
@@ -340,25 +400,22 @@ export class ServerHandle {
   // EXXPERTS_AUTH_TOKEN wins: the server then uses the env value and never
   // writes the file, so reading a (possibly stale) file would 403.
   async authToken(): Promise<string> {
-    const envToken = process.env.EXXPERTS_AUTH_TOKEN?.trim();
-    if (envToken) return envToken;
-    let tokenFile = path.join(stateHome(), ".exxperts", "app", "auth-token");
-    try {
-      // The token belongs to the ACTIVE profile's tree, standard or named.
-      tokenFile = stateProfilesModule().activeTokenPath(stateHome());
-    } catch {
-      // Payload without the module: standard profile only.
-    }
     for (let i = 0; i < 20; i++) {
-      try {
-        const token = fs.readFileSync(tokenFile, "utf8").trim();
-        if (token) return token;
-      } catch {
-        // not there yet
-      }
+      const token = this.tokenNow();
+      if (token) return token;
       await sleep(150);
     }
-    throw new Error(`No auth token appeared at ${tokenFile}; cannot sign the window in.`);
+    throw new Error(`No auth token appeared at ${tokenFile()}; cannot sign the window in.`);
+  }
+
+  private tokenNow(): string | null {
+    const envToken = process.env.EXXPERTS_AUTH_TOKEN?.trim();
+    if (envToken) return envToken;
+    try {
+      return fs.readFileSync(tokenFile(), "utf8").trim() || null;
+    } catch {
+      return null;
+    }
   }
 
   // The server's own stop first, through the stop message: on Windows a

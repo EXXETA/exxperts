@@ -18,4 +18,9 @@ function createPersistentAgent(request: PersistentAgentCreateRequest): Promise<P
 	});
 }
 
-export { createPersistentAgent, fetchPersistentAgentStatus, fetchPersistentAgentStatuses };
+const madeListeners = new Set<() => void>();
+/** A room was made outside the app's own Create a room: the lists that show rooms read them again. */
+const roomMade = (): void => { for (const listener of [...madeListeners]) listener(); };
+const onRoomMade = (listener: () => void): (() => void) => { madeListeners.add(listener); return () => { madeListeners.delete(listener); }; };
+
+export { onRoomMade, roomMade, createPersistentAgent, fetchPersistentAgentStatus, fetchPersistentAgentStatuses };

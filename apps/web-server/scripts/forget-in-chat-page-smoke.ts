@@ -1,10 +1,10 @@
 // The row under an answer that took notes out of memory at the person's ask, driven in the real page as a person does,
 // on a served room whose chat model goes to a local stand-in (smoke-learn-model.ts).
-// On the desktop a forget deletes, with no question:
-// - the answer's line, one quiet line as every memory action is, says "Deleted from memory:" and the note, with no
-//   button while closed; a press, Enter or Space opens it with Undo; Undo puts it back and the line says so;
+// On the desktop a forget shows the notes and asks, and deletes on Allow:
+// - the answer's line, one quiet line as every memory action is, says "Deleted from memory" and no word of the note, with
+//   Undo beside it; a press, Enter or Space opens it with the note; Undo puts it back and the line says so;
 // - a forget that matched no note says so in its step, and shows no line;
-// - more than one note: the line says how many, and opened shows each;
+// - more than one note: the same line, and opened it shows each;
 // - the row is still there after a reload, and in another window at phone width; a page that may only look sees the
 //   notes and no buttons;
 // - a forget from another window shows its row when the person comes back without a reload;
@@ -28,17 +28,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page, type Route } from "playwright";
 import { authedFetch, type AuthedFetchInit, freePort, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
-import { markWhatsNewSeen } from "./smoke-open-app.js";
+import { allRoomsLink, markWhatsNewSeen, openRoomPanel, withPanelClosed } from "./smoke-open-app.js";
 import { plantLearnStart, plantMemoryOn, startLearnModel, writeLearnModelSettings } from "./smoke-learn-model.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { DARK, desktop, phone } from "./settings-look-smoke-parts.js";
-import { memoryPanel, toMemory, toView } from "./memory-panel-smoke-parts.js";
+import { learningShown, memoryPanel, toMemory, toView } from "./memory-panel-smoke-parts.js";
 import { forgottenRowKey, PERSISTENT_ROOM_FORGET_TOOL_NAME } from "../src/persistent-room-tool-policy.js";
 import { ROOM_MEMORY_UPDATED } from "../src/thread-items-by-id.js";
 import { DELETE_CHANGED_SENTENCE } from "../src/forget-note-words.js";
-import { archivedDeleteBody, chatDeleteWords, forgetLineWords, FORGET_STEP_DELETED, FORGET_STEP_NOTHING_LINE, forgetStepDone, FORGOTTEN_DELETE_LABEL, FORGOTTEN_DELETED_LINE, FORGOTTEN_BACK_LINE, FORGOTTEN_KEEP_LABEL, FORGOTTEN_ROW_LEAD, forgottenDeletedSome, forgottenDeleteQuestion, forgottenRowMore, HISTORY_UNDO_LABEL, SHORTENED_ROW_LEAD, shortenedNowWords } from "../../web-ui/src/memory-surface-copy.js";
+import { archivedDeleteBody, chatDeleteWords, DELETED_ROW_CHAT_STAYS, FORGET_LINE, FORGET_STEP_NOTHING_LINE, forgetStepDone, FORGOTTEN_DELETE_LABEL, FORGOTTEN_DELETED_LINE, FORGOTTEN_BACK_LINE, FORGOTTEN_KEEP_LABEL, FORGOTTEN_ROW_LEAD, forgottenDeletedSome, forgottenDeleteQuestion, forgottenRowMore, HISTORY_UNDO_LABEL, shortenedNowWords } from "../../web-ui/src/memory-surface-copy.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -76,7 +76,7 @@ const agentsRoot = path.join(appDir, "personalized-agents");
 fs.mkdirSync(agentsRoot, { recursive: true, mode: 0o700 });
 // The earlier code's move to the archive, run in this process on the served room's folder to plant an older answer.
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
-const { moveAskedNotes } = await import("../src/persistent-room-forget-tool.js");
+const { FORGET_ASK_STAYS_LINE, FORGET_ASK_TITLE, moveAskedNotes } = await import("../src/persistent-room-forget-tool.js");
 const { PERSISTENT_AGENTS_ROOT } = await import("../src/persistent-agent-store.js");
 if (PERSISTENT_AGENTS_ROOT !== agentsRoot) throw new Error(`the planting writes to the served rooms, got ${PERSISTENT_AGENTS_ROOT}`);
 
@@ -108,25 +108,43 @@ async function openRoom(browser: Browser, options: BrowserContextOptions, capabi
 	if (capability) await page.route(/\/api\/remote\/client-context$/, (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability, sharedServer: false }) }));
 	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	const door = page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link");
-	// A device that may only look gets a room's notes from its door, so it goes in by the room's address.
-	if (capability === "read-only") await page.goto(new URL((await door.getAttribute("href")) ?? "", page.url()).href);
-	else await door.click();
-	await page.locator("textarea").first().waitFor({ timeout: 15_000 });
+	await door.click();
+	// A device that may only look gets the room as a page to read, with no message box.
+	await page.locator(capability === "read-only" ? ".look-room .messages" : "textarea").first().waitFor({ timeout: 15_000 });
 	return page;
 }
 
+/** The answers a page shows, once it has drawn the chat it opened: counted while they still come in, one more answer looks like many.
+ * On a busy computer the page stands empty for longer than it is watched here, so it shows as many as the chat holds first. */
+const answersShown = async (on: Page, agentId: string): Promise<number> => {
+	const count = () => on.locator(".messages").getByText(model.roomAnswer).count();
+	const threadId = (await api(`/api/persistent-agents/${encodeURIComponent(agentId)}/status`)).body?.runtime?.activeThreadId;
+	const items: any[] = threadId ? (await api(`/api/persistent-agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(String(threadId))}`)).body?.thread?.items ?? [] : [];
+	const held = items.filter((item) => item.kind === "assistant" && String(item.text).includes(model.roomAnswer)).length;
+	await waitUntil(async () => (await count()) >= held, `the page shows the ${held} answers of the chat`);
+	for (let was = await count(); ; ) {
+		await new Promise((done) => setTimeout(done, 400));
+		const now = await count();
+		if (now === was) return now;
+		was = now;
+	}
+};
+
 const rows = (page: Page) => page.locator(".memory-line");
-/** A line that holds the note: closed, one that names it; opened, any that lists it. */
+/** An opened line that holds the note: closed, none says a word of it. */
 const rowWith = (page: Page, text: string) => rows(page).filter({ hasText: text });
 /** Opens every line still closed, as a person presses each, so every note's words and the line's buttons show. A line
  * may stop opening meanwhile (its delete undone, read after a reload): the closed ones are found again after each press. */
 const openAll = async (page: Page) => {
-	const closed = page.locator('.memory-line > button.learned-line-head[aria-expanded="false"]');
+	const closed = page.locator('.memory-line button.learned-line-head[aria-expanded="false"]');
 	for (let pressed = 0; pressed < 50 && (await closed.count()) > 0; pressed += 1) await closed.first().click({ timeout: 2_000 }).catch(() => {});
 };
+/** The line of the note says that it is back in memory. */
+const saysBack = (page: Page, text: string) => rowWith(page, text).filter({ hasText: FORGET_LINE.back }).first().waitFor({ timeout: 10_000 });
 const button = async (page: Page, text: string, name: string) => {
 	await openAll(page);
-	return rowWith(page, text).getByRole("button", { name, exact: true });
+	// Undo stands behind the words as a sign, and its name says what it takes back.
+	return rowWith(page, text).getByRole("button", name === HISTORY_UNDO_LABEL ? { name: /^Undo(: |$)/ } : { name, exact: true });
 };
 /** Waits for as many lines holding the note, opening each as it comes. */
 const lineHolding = async (page: Page, text: string, count = 1) => waitUntil(async () => {
@@ -141,11 +159,8 @@ const shownNotes = async (page: Page, text: string) => {
 const closedWords = async (line: ReturnType<typeof rows>) => (await line.locator(".memory-line-words").innerText()).trim();
 
 let shotCount = 0;
-async function shot(page: Page, name: string, learning = true): Promise<void> {
+async function shot(page: Page, name: string): Promise<void> {
 	if (!shotsDir) return;
-	// A page just opened is still reading the room: the picture waits for its Learning switch to read as the room has it.
-	const memorySwitch = page.locator(".composer-under-row .memory-switch-toggle");
-	await waitUntil(async () => (await memorySwitch.count()) === 0 || (await memorySwitch.isChecked()) === learning, "the page has read the room");
 	// Animations that end; one that repeats for ever (a step waiting on its question) never finishes.
 	await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => undefined))));
 	shotCount += 1;
@@ -174,79 +189,80 @@ try {
 		return items.filter((item) => item.kind === "tool" && item.name === PERSISTENT_ROOM_FORGET_TOOL_NAME);
 	};
 
-	const browser = await chromium.launch();
+	const browser = withPanelClosed(await chromium.launch());
 	try {
 		let page = await openRoom(browser, desktop(1280));
 		shown = page;
 		/** Sends a request to forget, as the person types it, and waits for the whole answer. */
-		const ask = async (text: string, notes: string[], on: Page = page, callId?: string) => {
-			const answers = await on.getByText(model.roomAnswer).count();
+		const ask = async (text: string, notes: string[], on: Page = page, callId?: string, answer: "Allow" | "Deny" | "not asked" = "Allow") => {
+			const answers = await answersShown(on, agentId);
 			model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: text, notes }, ...(callId ? { id: callId } : {}) }]);
 			await on.locator("textarea").first().fill(`${text}, thanks.`);
 			await sendFromBox(on);
+			if (answer !== "not asked") {
+				const card = on.locator(".wk-ask").filter({ hasText: FORGET_ASK_TITLE });
+				await card.waitFor({ timeout: 15_000 });
+				const words = await card.innerText();
+				assert(notes.every((note) => words.includes(note)), `the question shows every note, got ${JSON.stringify(words)}`);
+				const before = await inMemory();
+				assert(notes.every((note) => before.includes(note)), "and none is gone while it asks");
+				if (notes.length > 1 || answer === "Deny") await shot(on, `question-${notes.length}-${answer}`);
+				await card.getByRole("button", { name: new RegExp(`^${answer}`) }).click();
+			}
 			await waitForTurnSettled(api, agentId, `the answer to "${text}" ends`);
 			// The answer's words show one by one: the pictures wait for all of them.
-			await waitUntil(async () => (await on.getByText(model.roomAnswer).count()) === answers + 1, "the whole answer shows");
+			await waitUntil(async () => (await on.locator(".messages").getByText(model.roomAnswer).count()) === answers + 1, "the whole answer shows");
 		};
-		const noQuestion = async (on: Page) => assert(await on.locator(".wk-ask").count() === 0, "nothing is asked first");
 
-		// One note: nothing is asked; the line says it was deleted and names it, with no button while closed and the steps'
-		// arrow after its words; a press, Enter or Space opens it with Undo alone, as its words already hold the note whole,
-		// and only a line too narrow for them shows the note again; Undo puts it back, the same line says so and no longer
-		// opens.
+		// No keeps the note, with no line under the answer.
+		await ask(ASK_ONE, [BERLIN], page, undefined, "Deny");
+		assert((await inMemory()).includes(BERLIN) && await rows(page).count() === 0, "Deny keeps the note, and no line says that it went");
+		pass("the question shows the note, and Deny keeps it");
+
+		// One note, allowed: the line says that it was deleted and none of its words, with Undo beside it, and opens to the note
+		// and what stays in the chat; Undo puts it back, and the same line says so.
 		await ask(ASK_ONE, [BERLIN]);
-		await noQuestion(page);
-		await rowWith(page, BERLIN).waitFor({ timeout: 15_000 });
-		const berlinLine = rowWith(page, BERLIN);
-		assert(await closedWords(berlinLine) === forgetLineWords("deleted", [{ text: BERLIN }]) && forgetLineWords("deleted", [{ text: BERLIN }]) === `Deleted from memory: ${BERLIN}`, `the line says what happened and the note, got ${JSON.stringify(await closedWords(berlinLine))}`);
+		const berlinLine = rows(page).first();
+		await berlinLine.waitFor({ timeout: 15_000 });
+		assert(await closedWords(berlinLine) === FORGET_LINE.deleted && (await berlinLine.innerText()).trim() === "Deleted from memory", `the line says what happened, and no word of the note, got ${JSON.stringify(await berlinLine.innerText())}`);
 		const berlinHead = berlinLine.locator("button.learned-line-head");
-		assert(await berlinLine.getByRole("button").count() === 1 && (await berlinHead.getAttribute("aria-expanded")) === "false", "closed, the line is one button that says it is closed, and no other button stands in the chat");
+		assert(await berlinLine.getByRole("button").count() === 2 && await berlinLine.getByRole("button", { name: `${HISTORY_UNDO_LABEL}: ${FORGET_LINE.deleted}`, exact: true }).count() === 1 && await berlinLine.getByText(DELETED_ROW_CHAT_STAYS).count() === 0, "the line is its words, with Undo beside them, and no Delete");
+		assert((await berlinHead.getAttribute("aria-expanded")) === "false" && await berlinHead.locator("svg").count() === 1, "closed, it says that it opens, with the memory sign and no arrow beside its words");
 		await shot(page, "one-note-desktop-light");
-		const caret = berlinHead.locator(".memory-line-caret");
-		const turned = () => caret.evaluate((mark) => getComputedStyle(mark).transform);
-		assert(await caret.count() === 1 && ["none", "matrix(1, 0, 0, 1, 0, 0)"].includes(await turned()), `closed, the arrow after the words points right, got ${await turned()}`);
 		await berlinHead.focus();
 		await page.keyboard.press("Enter");
 		await waitUntil(async () => (await berlinHead.getAttribute("aria-expanded")) === "true", "Enter opens the line");
-		await waitUntil(async () => (await turned()).startsWith("matrix(0"), "opened, the arrow points down");
-		assert(await berlinLine.locator(".learned-notes li").count() === 0, "opened, it shows the note no second time: the words hold it whole");
-		assert(await berlinLine.getByRole("button", { name: HISTORY_UNDO_LABEL, exact: true }).count() === 1 && await berlinLine.getByRole("button", { name: FORGOTTEN_DELETE_LABEL, exact: true }).count() === 0, "opened, it has Undo, and no Delete");
+		await waitUntil(async () => JSON.stringify(await berlinLine.locator(".learned-notes li").allInnerTexts()) === JSON.stringify([BERLIN]), "opened, it shows the note");
+		await berlinLine.getByText(DELETED_ROW_CHAT_STAYS).waitFor({ timeout: 5_000 });
 		await shot(page, "one-note-open-desktop-light");
 		await page.keyboard.press("Space");
 		await waitUntil(async () => (await berlinHead.getAttribute("aria-expanded")) === "false", "Space closes it again");
-		// Too narrow for its words, the line cuts them, and opened it shows the note whole.
-		await berlinLine.evaluate((line) => { (line as HTMLElement).style.width = "160px"; });
-		await berlinHead.click();
-		await waitUntil(async () => JSON.stringify(await berlinLine.locator(".learned-notes li").allInnerTexts()) === JSON.stringify([BERLIN]), "a line too narrow for its words shows the note whole, opened");
-		await shot(page, "one-note-cut-open-desktop-light");
-		await berlinHead.click();
-		await berlinLine.evaluate((line) => { (line as HTMLElement).style.width = ""; });
 		assert(!(await inMemory()).includes(BERLIN) && !(await inArchive()).includes(BERLIN), "the note is in neither memory nor the archive");
 		await (await button(page, BERLIN, HISTORY_UNDO_LABEL)).click();
-		await page.getByRole("status").filter({ hasText: forgetLineWords("back", [{ text: BERLIN }]) }).waitFor({ timeout: 10_000 });
+		await saysBack(page, BERLIN);
 		assert((await inMemory()).filter((text) => text === BERLIN).length === 1 && !(await inArchive()).includes(BERLIN), "Undo put the note back in memory, once");
-		assert(await rowWith(page, BERLIN).getByRole("button").count() === 0 && await rowWith(page, BERLIN).locator(".learned-notes").count() === 0, "the line that is back offers no Undo, and with nothing more to show it does not open");
+		assert(await rowWith(page, BERLIN).getByRole("button", { name: /^Undo/ }).count() === 0 && await rowWith(page, BERLIN).getByText(DELETED_ROW_CHAT_STAYS).count() === 0, "the line that is back offers no Undo");
 		await shot(page, "undone-desktop-light");
-		pass("one note: nothing is asked; the line says it was deleted and names the note, with no button while closed and the arrow after its words; opened by Enter, it has Undo alone, the note shown again only where the words are cut; Undo puts it back, the line says so and no longer opens");
+		pass("one note: on Allow the line says it was deleted, with Undo beside it, and opens to the note; Undo puts it back and the line says so");
 
 		// No note says it: the step says it took nothing, and no row shows; the step that deleted one says so.
-		await ask("please forget my cat's name", ["My cat is called Felix."]);
+		await ask("please forget my cat's name", ["My cat is called Felix."], page, undefined, "not asked");
 		const steps = page.locator(".wk-card").filter({ hasText: /(out of|from) memory/ });
 		const captions = (await steps.locator(".wk-head .wk-lbl").allInnerTexts()).map((words) => words.replace(/\s+/g, " ").trim());
-		assert(JSON.stringify(captions) === JSON.stringify([FORGET_STEP_DELETED, forgetStepDone({ outcome: "none" })]) && forgetStepDone({ outcome: "none" }) === "Took nothing out of memory", `each step says what it did, got ${JSON.stringify(captions)}`);
+		assert(JSON.stringify(captions) === JSON.stringify([forgetStepDone({ outcome: "declined" }), forgetStepDone({ outcome: "none" })]) && forgetStepDone({ outcome: "none" }) === "Took nothing out of memory", `each step that took nothing says so, and the one that deleted leaves it to its line, got ${JSON.stringify(captions)}`);
 		assert(await rows(page).filter({ hasText: "Felix" }).count() === 0, "no row for a forget that took nothing");
 		await shot(page, "nothing-matched-desktop-light");
 		pass("a forget that matched no note says it took nothing out, and shows no row");
 
-		// Four notes: the line says how many; opened, it shows all four.
-		const FOUR_DELETED = forgetLineWords("deleted", OFFICE.map((text) => ({ text })));
+		// Four notes: the line says the same; opened, it shows all four.
+		const FOUR_DELETED = FORGET_LINE.deleted;
 		await ask(ASK_MANY, OFFICE);
 		await rows(page).filter({ hasText: FOUR_DELETED }).waitFor({ timeout: 15_000 });
-		assert(FOUR_DELETED === "4 notes deleted from memory" && !(await rows(page).filter({ hasText: FOUR_DELETED }).innerText()).includes(OFFICE[0]!), `closed, the line says how many and no note's words, got ${JSON.stringify(await rows(page).filter({ hasText: FOUR_DELETED }).innerText())}`);
+		assert((await rows(page).filter({ hasText: FOUR_DELETED }).innerText()).trim() === FOUR_DELETED, `closed, the line says no note's words, got ${JSON.stringify(await rows(page).filter({ hasText: FOUR_DELETED }).innerText())}`);
 		await shot(page, "four-notes-desktop-light");
 		assert(JSON.stringify(await shownNotes(page, OFFICE[0]!)) === JSON.stringify(OFFICE), `opened, all four notes show, got ${JSON.stringify(await shownNotes(page, OFFICE[0]!))}`);
 		await shot(page, "four-notes-open-desktop-light");
-		pass("four notes: the line says how many, and opened it shows all four");
+		pass("four notes: one line, and opened it shows all four");
 
 		// A reload keeps the line.
 		await page.reload();
@@ -255,40 +271,43 @@ try {
 		assert(await (await button(page, OFFICE[0]!, HISTORY_UNDO_LABEL)).count() === 1, "after a reload the row still has Undo");
 		// A line whose delete was undone reads back after a reload too, with no Undo: what is saved says so, not the page.
 		const berlinReloaded = rowWith(page, BERLIN);
-		await waitUntil(async () => (await closedWords(berlinReloaded)) === forgetLineWords("back", [{ text: BERLIN }]), "after a reload the undone line reads back").catch(async () => { throw new Error(`after a reload the undone line reads back, got ${JSON.stringify(await closedWords(berlinReloaded))}`); });
-		assert(await berlinReloaded.getByRole("button").count() === 0 && await berlinReloaded.locator(".learned-notes").count() === 0, "the undone line offers no Undo, and does not open");
-		pass("after a reload an undone line reads back, with no Undo, and does not open; one not undone keeps its Undo");
-		// The next message takes the conversation's start text afresh, without the notes deleted, and one quiet line says so.
+		await waitUntil(async () => (await closedWords(berlinReloaded)) === FORGET_LINE.back, "after a reload the undone line reads back").catch(async () => { throw new Error(`after a reload the undone line reads back, got ${JSON.stringify(await closedWords(berlinReloaded))}`); });
+		assert(await berlinReloaded.getByRole("button", { name: /^Undo/ }).count() === 0, "the undone line offers no Undo");
+		pass("after a reload an undone line reads back, with no Undo; one not undone keeps its Undo");
+		// The next message takes the conversation's start text afresh, without the notes deleted.
 		const sentBefore = model.roomRequests.length;
-		const answered = await page.getByText(model.roomAnswer).count();
+		const answered = await answersShown(page, agentId);
 		await page.locator("textarea").first().fill("Thanks.");
 		await sendFromBox(page);
 		await waitForTurnSettled(api, agentId, "the answer to \"Thanks.\" ends");
-		await waitUntil(async () => (await page.getByText(model.roomAnswer).count()) === answered + 1, "the whole answer shows");
+		await waitUntil(async () => (await page.locator(".messages").getByText(model.roomAnswer).count()) === answered + 1, "the whole answer shows");
 		const startText = String(JSON.parse(model.roomRequests[sentBefore]?.body ?? "{}").messages?.find((message: any) => message.role === "system" || message.role === "developer")?.content ?? "");
 		assert(startText !== "" && OFFICE.every((text) => !startText.includes(text)) && startText.includes(BERLIN), "the next message's start text holds none of the notes deleted, and the one put back");
-		await page.getByText(ROOM_MEMORY_UPDATED, { exact: true }).first().waitFor({ timeout: 15_000 });
-
-		// The page's own save keeps it, so it is still there after a reload (with the one the earlier forget and its Undo left).
+		// The person took it out themselves: a line that the memory was updated, under their next words, read as news of those.
 		await page.reload();
-		await page.getByText(ROOM_MEMORY_UPDATED, { exact: true }).first().waitFor({ timeout: 15_000 });
+		await waitUntil(async () => (await page.locator(".messages").getByText(model.roomAnswer).count()) === answered + 1, "the chat shows again");
+		assert(await page.getByText(ROOM_MEMORY_UPDATED, { exact: true }).count() === 0, "no line says the memory was updated");
+		// Two forgets stand here, one put back since: the row's own state, read after the reload, decides.
+		const stays = page.locator(".memory-line").filter({ hasText: DELETED_ROW_CHAT_STAYS });
+		await openAll(page);
+		await waitUntil(async () => await stays.count() === 1 && await stays.filter({ hasText: BERLIN }).count() === 0, "what was deleted says, opened, that the messages stay, and under what was put back none does");
 		await shot(page, "memory-taken-afresh-desktop-light");
-		pass("a reload keeps the row and its Undo, and a line says the room's memory was taken afresh");
+		pass("a reload keeps the row, its Undo and that the messages stay; nothing says the memory was updated");
 		await page.context().close();
 
 		// In dark, at phone width with full access, and on a page that may only look.
 		const dark = await openRoom(browser, desktop(1280, 900, DARK));
-		await rows(dark).filter({ hasText: FOUR_DELETED }).waitFor({ timeout: 15_000 });
+		await rows(dark).nth(1).waitFor({ timeout: 15_000 });
 		await shot(dark, "four-notes-desktop-dark");
 		await lineHolding(dark, OFFICE[0]!);
 		await shot(dark, "four-notes-open-desktop-dark");
 		await dark.context().close();
 		for (const [capability, theme] of [["full", DARK], ["read-only", undefined]] as const) {
 			const small = await openRoom(browser, phone(theme), capability);
-			await rows(small).filter({ hasText: FOUR_DELETED }).waitFor({ timeout: 15_000 });
+			await rows(small).nth(1).waitFor({ timeout: 15_000 });
 			await shot(small, `four-notes-closed-phone-${capability}-${theme ?? "light"}`);
 			await lineHolding(small, OFFICE[0]!);
-			const buttons = await rowWith(small, OFFICE[0]!).getByRole("button", { name: new RegExp(`^(${HISTORY_UNDO_LABEL}|${FORGOTTEN_DELETE_LABEL})$`) }).count();
+			const buttons = await rowWith(small, OFFICE[0]!).getByRole("button", { name: new RegExp(`^(${HISTORY_UNDO_LABEL}: .*|${FORGOTTEN_DELETE_LABEL})$`) }).count();
 			assert(capability === "read-only" ? buttons === 0 : buttons === 1, `the ${capability} phone ${capability === "read-only" ? "has no Undo" : "has Undo"}, got ${buttons}`);
 			assert(JSON.stringify(await shownNotes(small, OFFICE[0]!)) === JSON.stringify(OFFICE), `the ${capability} phone shows the notes`);
 			await shot(small, `four-notes-phone-${capability}-${theme ?? "light"}`);
@@ -301,14 +320,14 @@ try {
 		shown = page;
 		await lineHolding(page, OFFICE[0]!);
 		await (await button(page, OFFICE[0]!, HISTORY_UNDO_LABEL)).click();
-		await page.getByRole("status").filter({ hasText: forgetLineWords("back", OFFICE.map((text) => ({ text }))) }).waitFor({ timeout: 10_000 });
+		await saysBack(page, OFFICE[0]!);
 		const officeBack = await inMemory();
 		assert(OFFICE.every((text) => officeBack.filter((note) => note === text).length === 1), `Undo puts all four back, once each, got ${JSON.stringify(officeBack)}`);
 		pass("Undo under a delete of four puts all four back");
 
 		// Left for the rooms, a forget from another window, and back without a reload: its row shows, with its Undo.
 		const away = page;
-		await away.getByRole("button", { name: "All rooms" }).click();
+		await allRoomsLink(away).click();
 		await away.locator(".persistent-agent-card").filter({ hasText: ROOM }).waitFor({ timeout: 15_000 });
 		const forgetsBefore = (await savedForgets()).length;
 		page = await openRoom(browser, desktop(1280));
@@ -320,7 +339,7 @@ try {
 		page = away;
 		await away.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		// The first answer's row names the note too: what a step deleted stays in its row, whose Undo adds nothing twice.
-		await waitUntil(async () => (await rowWith(away, BERLIN).count()) === 2 && (await openAll(away), (await rowWith(away, BERLIN).last().getByRole("button", { name: HISTORY_UNDO_LABEL, exact: true }).count()) === 1), "back in the room, the newer forget's line shows with Undo");
+		await waitUntil(async () => (await openAll(away), await rowWith(away, BERLIN).count()) === 2 && ((await rowWith(away, BERLIN).last().getByRole("button", { name: /^Undo: / }).count()) === 1), "back in the room, the newer forget's line shows with Undo");
 		assert(!(await inMemory()).includes(BERLIN), "the newer forget deleted the note");
 		pass("back in the room without a reload, a forget made in another window shows its row");
 		await away.context().close();
@@ -334,7 +353,7 @@ try {
 		const plantOldAnswer = async (notes: readonly string[], cut = false, callId?: string) => {
 			const forgets = (await savedForgets()).length;
 			const planting = await openRoom(browser, desktop(1280));
-			await ask("please forget the zebra code QX-9", ["the zebra code is QX-9"], planting, callId);
+			await ask("please forget the zebra code QX-9", ["the zebra code is QX-9"], planting, callId, "not asked");
 			await waitUntil(async () => (await savedForgets()).length === forgets + 1, "the conversation holds the step");
 			await planting.context().close();
 			const threadId = String((await api(`/api/persistent-agents/${encodeURIComponent(agentId)}/status`)).body?.runtime?.activeThreadId);
@@ -369,7 +388,7 @@ try {
 		shown = page;
 		// The delete's row named the same notes before its Undo: the older answer's row is the newer one, from the archive.
 		await lineHolding(page, OFFICE[0]!, 2);
-		assert(await closedWords(rowWith(page, OFFICE[0]!).last()) === forgetLineWords("taken-out", OFFICE.map((text) => ({ text }))) && forgetLineWords("taken-out", [{ text: BERLIN }]) === `Taken out of memory: ${BERLIN}`, "the older answer's line says the notes were taken out");
+		assert(await closedWords(rowWith(page, OFFICE[0]!).last()) === FORGET_LINE["taken-out"], "the older answer's line says the notes were taken out");
 		await (await button(page, OFFICE[0]!, FORGOTTEN_DELETE_LABEL)).click();
 		const question = page.getByRole("group", { name: forgottenDeleteQuestion(4) });
 		await question.waitFor({ timeout: 5_000 });
@@ -407,7 +426,7 @@ try {
 		});
 		shown = page;
 		await waitUntil(() => failedReads > 0, "the first archive read fails");
-		await page.getByText(model.roomAnswer).last().waitFor({ timeout: 15_000 });
+		await page.locator(".messages").getByText(model.roomAnswer).last().waitFor({ timeout: 15_000 });
 		assert(await rowWith(page, PLANTS).count() === 0, "with the archive unread, the older answer's row doesn't show");
 		failArchive = false;
 		const before = sockets.length;
@@ -556,7 +575,7 @@ try {
 		underIdInUse = false;
 		const vanKey = await api(`/api/persistent-agents/${agentId}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "fact", text: "The van key hangs by the door." }) });
 		assert(vanKey.status < 300 && (await api(`/api/persistent-agents/${agentId}/memory/entries/${encodeURIComponent(String(vanKey.body?.entry?.id))}`, { method: "DELETE" })).status === 200, "another window adds a note and archives it");
-		await waitUntil(async () => (await closedWords(rowWith(page, BAY[0]!))) === forgetLineWords("taken-out", [{ text: BAY[0]! }]), "the archive is read again under the open question");
+		await waitUntil(async () => (await closedWords(rowWith(page, BAY[0]!))) === FORGET_LINE["taken-out"], "the archive is read again under the open question");
 		const bayStill = (await bayQuestion.innerText()).trim();
 		assert(bayStill === bayAsked, `the open question's words stay as asked, got ${JSON.stringify(bayStill)}`);
 		const baySent = page.waitForRequest((request) => request.method() === "DELETE" && new URL(request.url()).pathname.includes("/memory/archive/"));
@@ -581,16 +600,22 @@ try {
 		model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: "please forget that the call is on Tuesdays", notes: [], shorten: [{ note: CALL, keep: "Has a standing call at noon." }] } }]);
 		await page.locator("textarea").first().fill("please forget that the call is on Tuesdays, thanks.");
 		await sendFromBox(page);
+		const partCard = page.locator(".wk-ask").filter({ hasText: FORGET_ASK_TITLE });
+		await partCard.waitFor({ timeout: 15_000 });
+		assert(JSON.stringify([await partCard.locator("li").allInnerTexts(), await partCard.locator("del").allInnerTexts()]) === JSON.stringify([[CALL], ["on Tuesdays"]]) && (await partCard.innerText()).includes(`${FORGET_ASK_STAYS_LINE} Has a standing call at noon.`), `the question shows the note whole, with what goes struck out, got ${JSON.stringify(await partCard.innerHTML())}`);
+		await shot(page, "question-part-desktop-light");
+		const linesBefore = await rows(page).count();
+		await partCard.getByRole("button", { name: /^Allow/ }).click();
 		await waitForTurnSettled(api, agentId, "the kept part's answer ends");
-		const keptLine = rows(page).filter({ hasText: SHORTENED_ROW_LEAD });
-		await keptLine.waitFor({ timeout: 15_000 });
-		assert(await closedWords(keptLine) === `${SHORTENED_ROW_LEAD} on Tuesdays`, `the kept part's line says the words taken out, got ${JSON.stringify(await closedWords(keptLine))}`);
+		const keptLine = rows(page).last();
+		await waitUntil(async () => (await rows(page).count()) > linesBefore, "the kept part's line lands");
+		assert(await closedWords(keptLine) === FORGET_LINE.deleted, `the kept part's line says that something was deleted, and none of its words, got ${JSON.stringify(await closedWords(keptLine))}`);
 		await page.reload();
 		await page.locator("textarea").first().waitFor({ timeout: 15_000 });
-		// Its delete was undone above, so after the reload the line reads back.
-		const fourLine = rows(page).filter({ hasText: forgetLineWords("back", OFFICE.map((text) => ({ text }))) });
+		// The second line of the chat is that of the four notes. Its delete was undone above, so after the reload it reads back.
+		const fourLine = rows(page).nth(1).filter({ hasText: FORGET_LINE.back });
 		await fourLine.first().waitFor({ timeout: 15_000 });
-		await page.locator(".attachments-entry").click();
+		await openRoomPanel(page, "Files");
 		await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 		await toMemory(page);
 		await toView(page, "history");
@@ -613,8 +638,8 @@ try {
 		pass("History's row for a delete or a kept part asked in the chat brings its line into view, opened, with the keyboard on it");
 		// Undo of the kept part puts the whole note back: the opened line no longer says what it says now.
 		const callLine = rows(page).filter({ hasText: CALL });
-		await callLine.getByRole("button", { name: HISTORY_UNDO_LABEL, exact: true }).click();
-		await waitUntil(async () => (await closedWords(callLine)) === forgetLineWords("back", [{ text: CALL }]), "Undo of the kept part says the note is back");
+		await callLine.getByRole("button", { name: /^Undo(: |$)/ }).click();
+		await waitUntil(async () => (await closedWords(callLine)) === FORGET_LINE.back, "Undo of the kept part says the note is back");
 		const undoneBody = await callLine.locator(".learned-notes li").innerText();
 		assert(undoneBody.includes(CALL) && !undoneBody.includes(shortenedNowWords("Has a standing call at noon.")), `opened after Undo, the line shows the whole note and no shortened words, got ${JSON.stringify(undoneBody)}`);
 		pass("after Undo of a kept part, the opened line shows the whole note back and not the shortened words");
@@ -626,16 +651,17 @@ try {
 		assert((await api(`/api/persistent-agents/${agentId}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "fact", text: PARKING }) })).status < 300, "the parking note is added");
 		await ask("please forget where I park", [PARKING], page, LONG_CALL_ID);
 		const parkingLine = rowWith(page, PARKING);
-		await parkingLine.waitFor({ timeout: 15_000 });
+		await lineHolding(page, PARKING);
 		assert(String((await savedForgets()).at(-1)?.callId) === LONG_CALL_ID && !(await inMemory()).includes(PARKING), "the step carries the long id, and the note is deleted");
 		await (await button(page, PARKING, HISTORY_UNDO_LABEL)).click();
-		await waitUntil(async () => (await closedWords(parkingLine)) === forgetLineWords("back", [{ text: PARKING }]), "Undo with the long id says the note is back").catch(async () => { throw new Error(`Undo with the long id says the note is back, got ${JSON.stringify(await closedWords(parkingLine))} ${JSON.stringify(await parkingLine.innerText())}`); });
+		await waitUntil(async () => (await closedWords(parkingLine)) === FORGET_LINE.back, "Undo with the long id says the note is back").catch(async () => { throw new Error(`Undo with the long id says the note is back, got ${JSON.stringify(await closedWords(parkingLine))} ${JSON.stringify(await parkingLine.innerText())}`); });
 		assert((await inMemory()).filter((text) => text === PARKING).length === 1, "Undo put the note back in memory, once");
 		await page.reload();
 		await page.locator("textarea").first().waitFor({ timeout: 15_000 });
 		const parkingReloaded = rowWith(page, PARKING);
-		await waitUntil(async () => (await parkingReloaded.count()) === 1 && (await closedWords(parkingReloaded)) === forgetLineWords("back", [{ text: PARKING }]), "after a reload the long id's line reads back undone");
-		assert(await parkingReloaded.getByRole("button").count() === 0, "after a reload it offers no Undo");
+		await waitUntil(async () => (await openAll(page), await parkingReloaded.count()) === 1 && (await closedWords(parkingReloaded)) === FORGET_LINE.back, "after a reload the long id's line reads back undone");
+		// The line offers Undo until its notes are read, so its button may go a moment after its words come.
+		await waitUntil(async () => (await parkingReloaded.getByRole("button", { name: /^Undo/ }).count()) === 0, "after a reload it offers no Undo");
 		pass("a call id of 498 characters with \"+\", \"/\" and \"=\": Undo puts the note back once, the line says so, and after a reload it reads back undone");
 		await page.context().close();
 
@@ -647,33 +673,36 @@ try {
 		assert(learningOff.status === 200 && learningOff.body?.on === false, `Learning is switched off, got ${learningOff.status} ${JSON.stringify(learningOff.body)}`);
 		page = await openRoom(browser, desktop(1280));
 		shown = page;
-		const learningSwitch = page.locator(".composer-under-row .memory-switch-toggle");
-		await waitUntil(async () => (await learningSwitch.count()) === 1 && !(await learningSwitch.isChecked()), "the page shows Learning off");
+		await toMemory(page);
+		await waitUntil(async () => (await learningShown(page)) === false, "the page shows Learning off");
 		await ask("Delete the note about the budget", [BUDGET]);
-		await noQuestion(page);
 		const budgetLine = rowWith(page, BUDGET);
-		await budgetLine.waitFor({ timeout: 15_000 });
-		assert(await closedWords(budgetLine) === forgetLineWords("deleted", [{ text: BUDGET }]), `with Learning off the line says it was deleted and names the note, got ${JSON.stringify(await closedWords(budgetLine))}`);
-		await shot(page, "learning-off-deleted-desktop-light", false);
+		await lineHolding(page, BUDGET);
+		assert(await closedWords(budgetLine) === FORGET_LINE.deleted, `with Learning off the line says it was deleted, got ${JSON.stringify(await closedWords(budgetLine))}`);
+		await shot(page, "learning-off-deleted-desktop-light");
 		assert(!(await inMemory()).includes(BUDGET) && !(await inArchive()).includes(BUDGET), "the note is in neither memory nor the archive");
 		await page.reload();
 		await page.locator("textarea").first().waitFor({ timeout: 15_000 });
 		await lineHolding(page, BUDGET);
-		assert(await closedWords(rowWith(page, BUDGET)) === forgetLineWords("deleted", [{ text: BUDGET }]), "after a reload the line still says it was deleted");
-		await page.locator(".attachments-entry").click();
+		assert(await closedWords(rowWith(page, BUDGET)) === FORGET_LINE.deleted, "after a reload the line still says it was deleted");
+		await openRoomPanel(page, "Files");
 		await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 		await toMemory(page);
 		await toView(page, "history");
 		const budgetToLine = memoryPanel(page).locator("button.memory-change-to-line").filter({ hasText: chatDeleteWords(1) }).first();
 		await budgetToLine.waitFor({ timeout: 15_000 });
 		await budgetToLine.click();
-		const budgetHead = rowWith(page, BUDGET).locator("button.learned-line-head");
-		await waitUntil(async () => (await budgetHead.getAttribute("aria-expanded")) === "true", "History's newest delete row opens the budget's line");
-		await shot(page, "learning-off-history-led-to-line-desktop-light", false);
-		await rowWith(page, BUDGET).getByRole("button", { name: HISTORY_UNDO_LABEL, exact: true }).click();
-		await page.getByRole("status").filter({ hasText: forgetLineWords("back", [{ text: BUDGET }]) }).waitFor({ timeout: 10_000 });
+		await waitUntil(async () => rowWith(page, BUDGET).evaluate((line) => line.contains(document.activeElement)), "History's newest delete row leads to the budget's line, with the keyboard on it");
+		await shot(page, "learning-off-history-led-to-line-desktop-light");
+		// The row in All changes has the line's own Undo, and offers it no more once the note is back.
+		const budgetRow = memoryPanel(page).locator(".memory-change").filter({ hasText: chatDeleteWords(1) }).first();
+		const undosOffered = async () => memoryPanel(page).getByRole("button", { name: `${HISTORY_UNDO_LABEL}: ${chatDeleteWords(1)}`, exact: true }).count();
+		const offered = await undosOffered();
+		await budgetRow.getByRole("button", { name: `${HISTORY_UNDO_LABEL}: ${chatDeleteWords(1)}`, exact: true }).click();
+		await waitUntil(async () => (await undosOffered()) === offered - 1, "the undone delete offers no Undo in All changes");
+		await saysBack(page, BUDGET);
 		assert((await inMemory()).filter((text) => text === BUDGET).length === 1, "Undo put the note back in memory, once");
-		pass("with Learning off a note the person asks for is deleted with the line and Undo, kept after a reload; History's row leads to the line, and Undo puts the note back");
+		pass("with Learning off a note the person asks for is deleted with the line and Undo, kept after a reload; History's row leads to the line, and its own Undo puts the note back");
 		await page.context().close();
 		const learningOn = await api(`/api/persistent-agents/${agentId}/memory-switch`, { method: "PUT", body: JSON.stringify({ on: true }) });
 		assert(learningOn.status === 200 && learningOn.body?.on === true, `Learning is switched on again, got ${learningOn.status} ${JSON.stringify(learningOn.body)}`);
@@ -686,7 +715,7 @@ try {
 		assert(gone.status === 200, `the conversation is forgotten, got ${gone.status} ${JSON.stringify(gone.body)}`);
 		page = await openRoom(browser, desktop(1280));
 		shown = page;
-		await page.locator(".attachments-entry").click();
+		await openRoomPanel(page, "Files");
 		await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 		await toMemory(page);
 		await toView(page, "history");
@@ -746,17 +775,18 @@ try {
 		for (const text of GATEWAY) assert((await api(`/api/persistent-agents/${agentId}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "fact", text }) })).status < 300, `the note "${text}" is added`);
 		page = await openRoom(browser, desktop(1280));
 		shown = page;
-		const forgetSteps = () => page.locator(".wk-card").filter({ hasText: /(out of|from) memory/ });
+		const forgetSteps = () => page.locator('.steps-beside .wk-turn:not([data-steps*=" "])');
 		/** Her request to forget one note, the stand-in sending its call under `callId` as the gateway does. */
 		const askSent = async (note: string, callId: string) => {
 			const text = `please forget this note: ${note}`;
-			const answers = await page.getByText(model.roomAnswer).count();
+			const answers = await answersShown(page, agentId);
 			const steps = await forgetSteps().count();
 			model.roomLegs.push([{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, arguments: { request: text, notes: [note] }, id: callId }]);
 			await page.locator("textarea").first().fill(text);
 			await sendFromBox(page);
+			await page.locator(".wk-ask").filter({ hasText: note }).getByRole("button", { name: /^Allow/ }).click({ timeout: 15_000 });
 			await waitForTurnSettled(api, agentId, `the answer to "${text}" ends`);
-			await waitUntil(async () => (await page.getByText(model.roomAnswer).count()) === answers + 1, "the whole answer shows");
+			await waitUntil(async () => (await page.locator(".messages").getByText(model.roomAnswer).count()) === answers + 1, "the whole answer shows");
 			assert(await forgetSteps().count() === steps + 1, `the forget's step shows once, got ${(await forgetSteps().count()) - steps}`);
 		};
 		/** Every gateway line shows once, saying its note was deleted, with Undo. */
@@ -769,8 +799,8 @@ try {
 			}
 		};
 		await askSent(GATEWAY[0]!, "");
-		await waitUntil(async () => (await rowWith(page, GATEWAY[0]!).count()) === 1, "the line of the call sent with an empty id shows");
-		assert(await closedWords(rowWith(page, GATEWAY[0]!)) === forgetLineWords("deleted", [{ text: GATEWAY[0]! }]), `the line says the note was deleted, got ${JSON.stringify(await closedWords(rowWith(page, GATEWAY[0]!)))}`);
+		await waitUntil(async () => (await openAll(page), await rowWith(page, GATEWAY[0]!).count()) === 1, "the line of the call sent with an empty id shows");
+		assert(await closedWords(rowWith(page, GATEWAY[0]!)) === FORGET_LINE.deleted, `the line says the note was deleted, got ${JSON.stringify(await closedWords(rowWith(page, GATEWAY[0]!)))}`);
 		for (const text of GATEWAY.slice(1)) await askSent(text, "call_0");
 		const afterForgets = await inMemory();
 		assert(GATEWAY.every((text) => !afterForgets.includes(text)), `each forget deleted its own note, got ${JSON.stringify(afterForgets)}`);
@@ -780,11 +810,11 @@ try {
 		await eachLine("after a reload");
 		for (const text of GATEWAY) {
 			await (await button(page, text, HISTORY_UNDO_LABEL)).click();
-			await page.getByRole("status").filter({ hasText: forgetLineWords("back", [{ text }]) }).waitFor({ timeout: 10_000 });
+			await saysBack(page, text);
 		}
 		const back = await inMemory();
 		assert(GATEWAY.every((text) => back.filter((note) => note === text).length === 1), `Undo under each line puts its note back, once, got ${JSON.stringify(back)}`);
-		pass("a gateway that sends an empty call id, then \"call_0\" in three answers: each step shows once, each line says what it deleted, the earlier lines stay, after a reload too, and Undo under each puts its note back");
+		pass("a gateway that sends an empty call id, then \"call_0\" in three answers: each step shows once, each line opens to what it deleted, the earlier lines stay, after a reload too, and Undo under each puts its note back");
 		await page.context().close();
 	} catch (error) {
 		if (shown) await shown.screenshot({ path: path.join(tempRoot, "failed.png") }).catch(() => {});

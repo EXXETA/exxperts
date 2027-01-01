@@ -1,5 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
+import { forgetSecret } from "./everyday-apps/key-store.mjs";
+import { deleteFilesOfProfile, filesOfProfile, keptFoldersOfProfile } from "./profile-room-files.js";
+import { secretsOnlyIn } from "./profile-secrets.js";
 import { stateProfileLoginHome, stateProfileRealHome, stateProfiles } from "./server-install-root.js";
 import { app } from "./server-app.js";
+import { isSharedServer } from "./server-hooks.js";
+import { endTemporaryRoomsLeft } from "./temporary-chats.js";
 
 // Data profiles: which state tree this computer runs. The standard profile
 // is always ~/.exxperts (never renamed, never deletable, has no name);
@@ -66,10 +73,18 @@ app.post("/api/settings/state-profile/create", async (req, reply) => {
 	return stateProfilePayload();
 });
 
+// For the question before it: what its rooms made goes too.
+app.get("/api/settings/state-profile/files", async (req) => ({ files: await filesOfProfile(String((req.query as { name?: unknown }).name ?? "")) }));
+
 app.post("/api/settings/state-profile/delete", async (req, reply) => {
 	const name = String((req.body as { name?: unknown } | null)?.name ?? "");
 	try {
-		stateProfiles.deleteProfile(stateProfileRealHome(), name);
+		const home = stateProfileRealHome();
+		const secrets = secretsOnlyIn(home, stateProfiles.listProfiles(home).map((profile) => profile.name), name);
+		const folders = keptFoldersOfProfile(name);
+		stateProfiles.deleteProfile(home, name);
+		deleteFilesOfProfile(folders);
+		for (const secret of secrets) void forgetSecret(secret);
 	} catch (e) {
 		return reply.code(409).send({ error: (e as Error).message });
 	}
@@ -105,7 +120,9 @@ app.post("/api/settings/state-profile/switch", async (req, reply) => {
 	// second here is a second closer to a false alarm.
 	setTimeout(() => process.exit(stateProfiles.SWITCH_EXIT_CODE), 750).unref();
 	setImmediate(() => {
-		void app.close().finally(() => process.exit(stateProfiles.SWITCH_EXIT_CODE));
+		// The next start is another profile's, and this one may never start again: what goes with the app goes now.
+		const temporary = isSharedServer() ? null : endTemporaryRoomsLeft("all");
+		void Promise.allSettled([app.close(), temporary]).finally(() => process.exit(stateProfiles.SWITCH_EXIT_CODE));
 	});
 	return { ok: true, restarting: true, target: name, signInPath: `/auth/session?token=${encodeURIComponent(nextToken)}` };
 });
@@ -114,7 +131,8 @@ app.post("/api/settings/state-profile/switch", async (req, reply) => {
 // what a confirmation must disclose (mode "migrate" moves the whole family
 // there; mode "adopt" means the folder already holds exxperts data (the
 // other-computer case for a cloud-synced folder) and is used as-is, nothing
-// moved or merged). /apply re-validates, records the move for the supervisor
+// moved or merged). /apply re-validates, refuses a folder whose mode is no longer
+// the one asked about, records the move for the supervisor
 // to execute between legs, and exits with the same sentinel a profile switch
 // uses; the reply carries the sign-in link the restarted leg will honor.
 app.post("/api/settings/state-home/plan", async (req, reply) => {
@@ -122,7 +140,8 @@ app.post("/api/settings/state-home/plan", async (req, reply) => {
 	if (refusal) return reply.code(409).send({ error: refusal });
 	const dir = String((req.body as { dir?: unknown } | null)?.dir ?? "");
 	try {
-		return stateProfiles.planHomeMove(stateProfileRealHome(), dir);
+		const home = stateProfileRealHome(), plan = stateProfiles.planHomeMove(home, dir);
+		return { ...plan, linux: plan.moving.some((name) => stateProfiles.linuxComputersIn(path.join(home, name)).some((place) => fs.existsSync(place))) };
 	} catch (e) {
 		return reply.code(409).send({ error: (e as Error).message });
 	}
@@ -131,10 +150,11 @@ app.post("/api/settings/state-home/plan", async (req, reply) => {
 app.post("/api/settings/state-home/apply", async (req, reply) => {
 	const refusal = stateHomeMoveRefusal();
 	if (refusal) return reply.code(409).send({ error: refusal });
-	const dir = String((req.body as { dir?: unknown } | null)?.dir ?? "");
+	const { dir: named, mode } = (req.body ?? {}) as { dir?: unknown; mode?: unknown };
+	const dir = String(named ?? "");
 	let token: string;
 	try {
-		token = stateProfiles.prepareHomeMove(stateProfileLoginHome(), stateProfileRealHome(), dir).token;
+		token = stateProfiles.prepareHomeMove(stateProfileLoginHome(), stateProfileRealHome(), dir, mode === "adopt" ? "adopt" : "migrate").token;
 	} catch (e) {
 		return reply.code(409).send({ error: (e as Error).message });
 	}

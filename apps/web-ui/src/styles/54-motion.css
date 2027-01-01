@@ -18,14 +18,25 @@
 html.sidebar-slides :is(.app, .landing-shell.with-product-sidebar) {
 	isolation: isolate;
 	&::after { content: ""; position: fixed; inset: 0; z-index: -1; border-left: 1px solid var(--exx-divider); background: var(--bg); pointer-events: none; }
-	& > .sidebar { display: flex; z-index: -1; }
+	& > .kept-place .sidebar { display: flex; z-index: -1; }
 }
-html.sidebar-slides.sidebar-collapsed .sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-width); box-sizing: border-box; }
-/* a room's bar: its line belongs to the sheet, and its title may start left of it */
-html.sidebar-slides .app.app::after { background: linear-gradient(var(--exx-divider), var(--exx-divider)) 0 47px / 100% 1px no-repeat var(--bg); }
-:root:root.sidebar-slides .app .topbar.topbar { border-bottom-color: transparent; }
+/* folding: the strip is there at once, and what the open one covered stays its colour until the sheet has come over it */
+html.sidebar-slides.sidebar-collapsed .sidebar::before { content: ""; position: absolute; inset: 0 auto 0 0; z-index: -1; width: var(--side-open); background: var(--exx-surface-side); }
 html.sidebar-slides .workbench { overflow: visible; }
 :root:root.sidebar-slides .landing.landing { background: none; }
+
+/* THE PANEL beside the chat moves the same way at the other edge: it stays in place, the page is a sheet over it, and the page's words lie on the sheet. */
+html.panel-slides .workbench {
+	position: relative;
+	isolation: isolate;
+	&::after { content: ""; position: absolute; inset: 0 -1px 0 0; z-index: 1; border-right: 1px solid var(--exx-divider); background: var(--bg); pointer-events: none; }
+	& > .main { position: relative; z-index: 2; }
+	& > .pane-resizer { visibility: hidden; }
+	/* its head and menus have layers of their own, all of them under the sheet: in the Mac app the panel lies above everything else (34-desktop-app.css) */
+	& > :not(.main, .pane-resizer) { z-index: auto; isolation: isolate; }
+	/* wider for the moment than it looks (holdForPanel): a press on the panel under it is the panel's */
+	& .messages { --bar-thumb: transparent; pointer-events: none; & > * { pointer-events: auto; } }
+}
 
 /* Where the person wants no movement, only colours ease, a thing shows or goes at once, and a spinner breathes.
    Opacity is left out: in the list, it would give a fade to every element that eases only its colour. */

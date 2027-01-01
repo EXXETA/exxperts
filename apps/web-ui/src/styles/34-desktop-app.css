@@ -1,13 +1,14 @@
 /* Desktop app (Electron shell) -------------------------------------- */
 /* macOS hidden title bar: one top row, the window buttons' (centre y 25 in
-   window points, so 50 tall), holds the window buttons, the sidebar toggle
-   and the arrows, and beside the sidebar the room name with its actions and
+   window points, so 50 tall), holds the window buttons and the sidebar
+   toggle, and beside the sidebar the room name with its actions and
    the right pane's header, all centred on it. The row drags the window; its controls
-   opt back out. The window buttons keep their place under page zoom, so the
-   row is set in window points too, as the toggle's spot is
-   (35-sidebar-remote.css): the window's title bar overlay gives the row's
-   height in CSS pixels, and a fiftieth of it is one window point. Fullscreen
-   has no overlay, so there the page supplies the zoom (sidebar-collapse.tsx).
+   opt back out. The window buttons keep their place and size under page zoom:
+   the window's title bar overlay says in CSS pixels how far they reach, across
+   and, with as much under them as over them, down. Zoomed out, the row is as
+   tall as that; zoomed in, it grows with the page and its middle goes lower
+   than theirs, or the window's top would cut what stands on it. Fullscreen has
+   no overlay.
    The sidebar header doubles as the window drag
    region (interactive children opt back out); the logo gets a row of its own
    under the strip, its left edge on the list text's (12px list padding + 1px
@@ -15,28 +16,15 @@
    the strip, where a click would drag the window. Gated by the shell's UA
    token via the classes set in index.html; the browser app is untouched. */
 html.desktop-app-mac {
-	--mac-row-height: env(titlebar-area-height, calc(50px / var(--window-zoom, 1)));
+	--mac-lights: env(titlebar-area-x, 0px);
+	--mac-row-height: max(46px, env(titlebar-area-height, 50px));
+	--window-row: var(--mac-row-height);
 	--mac-row-centre: calc(var(--mac-row-height) / 2);
-	--mac-point: calc(var(--mac-row-height) / 50);
 }
 html.desktop-app-mac .sidebar-header {
 	-webkit-app-region: drag;
-	display: block;
 	min-height: 0;
-	padding: 62px 12px 20px var(--sidebar-text-left);
-}
-/* The header's own bottom padding is the air above the list; the list steps
-   32px: 28px boxes, as a native mac sidebar's, 4px apart so a selected row and
-   a hovered one do not touch. */
-/* The pages start as close under the logo as in the browser. */
-html.desktop-app-mac .rooms-sidebar .product-nav {
-	margin-top: -18px;
-	gap: 4px;
-}
-html.desktop-app-mac .product-nav .list-btn,
-html.desktop-app-mac .rooms-sidebar-row {
-	padding-top: 4px;
-	padding-bottom: 4px;
+	padding: calc(var(--mac-row-height) + 8px) 10px 8px 20px;
 }
 html.desktop-app-mac .sidebar-header a,
 html.desktop-app-mac .sidebar-header button,
@@ -45,6 +33,15 @@ html.desktop-app-mac .sidebar-header input {
 }
 html.desktop-app-mac .sidebar-header img {
 	-webkit-user-drag: none;
+}
+
+/* The open list's three buttons stand at the end of the row, on the Mac and on Windows, and the logo under it. */
+@media (min-width: 761px) {
+	html:is(.desktop-app-mac, .desktop-app-win):not(.sidebar-collapsed) .sidebar-header {
+		& > .brand { min-height: 28px; }
+		/* Over the strip that moves the window. */
+		& > button { position: absolute; z-index: 21; top: calc((var(--window-row) - 36px) / 2); right: 12px; margin: 0; &:nth-last-child(2) { right: 58px; } &:nth-last-child(3) { right: 104px; } }
+	}
 }
 
 /* Desktop app, mac: draggable strip across the whole window top. The landing
@@ -79,25 +76,13 @@ html.desktop-app-mac .topbar {
 	position: relative;
 	z-index: 21;
 	-webkit-app-region: drag;
-	/* The bar is as tall as its 32px actions, so they centre 16px under this
-	   padding, on the row. Past about 156% zoom the row is shorter than the
-	   actions and they keep to the window's top. The bar covers the whole
-	   strip: under its bottom edge the strip would be the top layer, and a
-	   click on the chat there would drag the window. */
-	padding-top: max(0px, calc(var(--mac-row-centre) - 16px));
-	min-height: var(--mac-row-height);
 }
 /* The row stays one line: a long name ends in an ellipsis rather than
-   wrapping or pushing the actions under it. The name's side is padded by
-   half of 32px less its 16.8px line (16px at a 1.05 line height), less the
-   1px its ink sits under its line's centre, so its ink centres where the
-   actions do. */
+   wrapping or pushing the actions under it. */
 html.desktop-app-mac .topbar {
-	align-items: flex-start;
 	flex-wrap: nowrap;
 }
 html.desktop-app-mac .topbar .left {
-	padding-top: 6.6px;
 	flex: 1 1 auto;
 	flex-wrap: nowrap;
 	min-width: 0;
@@ -117,30 +102,32 @@ html.desktop-app-mac .topbar button,
 html.desktop-app-mac .topbar input {
 	-webkit-app-region: no-drag;
 }
-/* Collapsed sidebar: the chat column becomes the window's left edge, and the
-   window buttons, the sidebar toggle and the arrows share the row with the
-   room name, which starts 12px past the arrows. At
-   phone width the home button sits beside the arrows (38-phone.css), so the
-   floor moves past it too. The browser's collapsed clearance for the
-   floating toggle stays a separate :not(.desktop-app-mac) rule, in
-   35-sidebar-remote.css. */
-html.desktop-app-mac.sidebar-collapsed .topbar {
-	padding-left: calc(var(--mac-row-buttons-end) + 12px);
+@media (min-width: 761px) {
+	/* The room's bar on the Mac and on Windows: its middle is the row's, and it covers the whole strip, which would else
+	   take the clicks on the chat under it. */
+	html:is(.desktop-app-mac, .desktop-app-win) .main > .topbar { align-items: center; box-sizing: border-box; height: max(60px, var(--window-row)); min-height: 0; padding-bottom: max(0px, 60px - var(--window-row)); }
+	/* The name stands in the middle of its chat as long as there is room for it. */
+	html:is(.desktop-app-mac, .desktop-app-win) .main.main.main > .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr); }
+	/* Its round ground is as tall as the round buttons, so all in the row has as much air over it, and they keep their distance from the window's own. */
+	html:is(.desktop-app-mac, .desktop-app-win) .main > .topbar > .left { box-sizing: border-box; height: 36px; padding-block: 0; }
 }
 @media (max-width: 760px) {
-	html.desktop-app-mac .app .topbar {
-		padding-left: calc(var(--mac-row-buttons-end) + 48px);
-	}
+	/* A window as narrow as a phone: the bar is the row, and the room's places, its panel and notes start right under it.
+	   The way back to the rooms is the sidebar button. */
+	html.desktop-app-mac { --room-bar-h: max(44px, 2 * var(--mac-row-centre)); }
+	html.desktop-app-mac .app .topbar.topbar { align-items: center; box-sizing: border-box; height: var(--room-bar-h); min-height: 0; padding-block: 0; }
+	html.desktop-app-mac .app .topbar { padding-left: calc(var(--mac-row-buttons-end) + 12px); }
+	html.desktop-app-mac .topbar .topbar-home-btn { display: none; }
 }
 /* Maintain workspaces: Memorize and Review are full-page takeovers with no
    sidebar, and the chooser sits beside the product sidebar, which can be
    hidden. Their header carries the exit button under the strip, so without
    the lift the strip eats its clicks. Same pattern: header
    above the strip, bar drags, controls opt out. The content starts below the
-   traffic lights (x 18-78, y 18-32 at 100%), as Home does, so the title keeps
+   traffic lights (x 14-74, y 18-32 at 100%), as All rooms does, so the title keeps
    the content's left edge. The text starts at 52px (48px on the discussion
    step), which clears the buttons down to about 67% zoom: Electron's 69.4% too.
-   Zoomed out, the arrows reach lower, and a long room name reaches them. */
+   Zoomed out, the sidebar toggle reaches lower, and a long room name reaches it. */
 html.desktop-app-mac .absorb-workspace-header {
 	position: relative;
 	z-index: 21;
@@ -148,10 +135,6 @@ html.desktop-app-mac .absorb-workspace-header {
 }
 html.desktop-app-mac .maintain-workspace .absorb-workspace-header { padding-top: max(52px, calc(var(--mac-row-buttons-bottom) + 2px)); }
 html.desktop-app-mac .maintain-workspace .absorb-workspace-header.compact { padding-top: max(48px, calc(var(--mac-row-buttons-bottom) + 2px)); }
-/* The Windows app: a step with no sidebar beside it (Memorize's and Review's
-   discussion) starts its header 8px under the arrows, which keep the sidebar
-   button's line at the top left (35-sidebar-remote.css). */
-html.desktop-app:not(.desktop-app-mac):not(:has(.sidebar)) .maintain-workspace .absorb-workspace-header { padding-top: 46px; }
 html.desktop-app-mac .absorb-workspace-header a,
 html.desktop-app-mac .absorb-workspace-header button,
 html.desktop-app-mac .absorb-workspace-header input {
@@ -200,11 +183,16 @@ html.desktop-app-mac .preview-head {
 	padding-top: 0;
 	padding-bottom: 0;
 }
+/* A file beside the chat is a card with air over it: its head ends with the row and centres on it. Zoomed in, the row has less air than that. */
+@media (min-width: 761px) {
+	html.desktop-app-mac { --open-file-top: clamp(0px, calc((var(--mac-row-height) - 38px) / 2), 6px); }
+	html.desktop-app-mac .workbench > .artifact-viewer > .artifact-viewer-head { min-height: calc(var(--mac-row-height) - var(--open-file-top)); padding-bottom: var(--open-file-top); }
+}
 html.desktop-app-mac .artifact-viewer-provenance {
 	gap: 0;
 }
 /* A file's name alone: its ink sits 0.75px below its line's centre. */
-html.desktop-app .artifact-viewer-provenance:has(> .artifact-viewer-kicker-noun) {
+html.desktop-app .artifact-viewer-provenance:has(> .artifact-viewer-kicker-noun):not(:has(> .file-head-line)) {
 	padding-bottom: 1.5px;
 }
 /* The kicker's capitals sit low in their line: lifted 1px, kicker and name centre on the row. */
@@ -220,10 +208,10 @@ html.desktop-app-mac .artifact-viewer-provenance:has(.artifact-viewer-kicker:not
 	line-height: 1.2;
 }
 /* The preview's kicker line has more air above its letters than its title
-   line has below, so their ink sits 1.75px above the block's centre: the
-   block starts 3.5px lower to put it on the row. */
+   line has below, so their ink sits 2.5px above the block's centre: the
+   block starts 5px lower to put it on the row. */
 html.desktop-app-mac .preview-head > div {
-	padding-top: 3.5px;
+	padding-top: 5px;
 }
 html.desktop-app-mac .artifact-viewer-head a,
 html.desktop-app-mac .artifact-viewer-head button,
@@ -241,20 +229,19 @@ html.desktop-app-mac .preview-head input {
    title-bar inset only, and the backdrop stays a click-to-dismiss surface. */
 html.desktop-app-mac .checkpoint-preview-backdrop,
 html.desktop-app-mac .mermaid-viewer-overlay,
-html.desktop-app-mac .creator-overlay,
-html.desktop-app-mac .agent-details-overlay,
 html.desktop-app-mac .room-settings-overlay,
 html.desktop-app-mac .help-overlay,
 html.desktop-app-mac .skill-upload-overlay,
 html.desktop-app-mac .ai-profile-menu-backdrop,
-html.desktop-app-mac .settings-dialog-backdrop {
+html.desktop-app-mac .settings-dialog-backdrop,
+html.desktop-app-mac :is([aria-modal="true"], [role="dialog"], [role="menu"]) {
 	-webkit-app-region: no-drag;
 }
 /* The open drawer at phone width lies over these bars, and they come after
    it in the page, so a bar that drags would take the clicks of the drawer's
    sidebar button. No bar drags while it is open: the dim closes it along the
    row too, and the window drags by the drawer's header under the row. */
-html.desktop-app-mac:has(.sidebar-drawer-backdrop) :is(.topbar, .absorb-workspace-header, .artifact-viewer-head, .preview-head, .attachments-panel .att-head) {
+html.desktop-app-mac[data-shows-drawer] :is(.topbar, .absorb-workspace-header, .artifact-viewer-head, .preview-head, .attachments-panel .att-head) {
 	-webkit-app-region: no-drag;
 }
 
@@ -270,7 +257,7 @@ html.desktop-app-mac:has(.sidebar-drawer-backdrop) :is(.topbar, .absorb-workspac
 	margin: 0;
 }
 .checkpoint-input-card .checkpoint-input-heading h2 {
-	font-size: 24px;
+	font-size: var(--size-title);
 	line-height: 1.15;
 	margin: 6px 0 8px;
 }
@@ -291,13 +278,13 @@ html.desktop-app-mac:has(.sidebar-drawer-backdrop) :is(.topbar, .absorb-workspac
 	margin: 0;
 }
 .absorb-workspace .checkpoint-proposal-page .checkpoint-input-heading h2 {
-	font-size: 24px;
+	font-size: var(--size-title);
 	line-height: 1.15;
 	margin: 6px 0 8px;
 }
 .checkpoint-footnote {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.45;
 	margin: 2px 0 0;
 	text-align: left;
@@ -314,44 +301,38 @@ html.desktop-app-mac:has(.sidebar-drawer-backdrop) :is(.topbar, .absorb-workspac
    DETAILS control that reads HIDE when open. Purely visual - the whole summary
    row stays the native disclosure (keyboard and screen-reader semantics
    untouched, expanded state announced by details itself). */
-.absorb-candidate-disclosure > summary,
-.absorb-raw-markdown-disclosure > summary {
+.absorb-candidate-disclosure > summary {
 	list-style: none;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
 }
-.absorb-candidate-disclosure > summary::-webkit-details-marker,
-.absorb-raw-markdown-disclosure > summary::-webkit-details-marker {
+.absorb-candidate-disclosure > summary::-webkit-details-marker {
 	display: none;
 }
-.absorb-candidate-disclosure > summary::after,
-.absorb-raw-markdown-disclosure > summary::after {
+.absorb-candidate-disclosure > summary::after {
 	content: "Details";
 	background: var(--exx-action-secondary-bg);
 	border: 1px solid var(--exx-action-secondary-border);
 	border-radius: var(--exx-radius-control);
 	color: var(--exx-action-secondary-fg);
-	font-size: 11px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 	line-height: 1;
 	padding: 8px 10px;
 	transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.absorb-candidate-disclosure[open] > summary::after,
-.absorb-raw-markdown-disclosure[open] > summary::after {
+.absorb-candidate-disclosure[open] > summary::after {
 	content: "Hide";
 }
-.absorb-candidate-disclosure > summary:hover::after,
-.absorb-raw-markdown-disclosure > summary:hover::after {
+.absorb-candidate-disclosure > summary:hover::after {
 	background: color-mix(in srgb, var(--fg) 8%, transparent);
 	border-color: var(--border);
 	color: var(--fg);
 }
 @media (prefers-reduced-motion: reduce) {
-	.absorb-candidate-disclosure > summary::after,
-	.absorb-raw-markdown-disclosure > summary::after {
+	.absorb-candidate-disclosure > summary::after {
 		transition: none;
 	}
 }

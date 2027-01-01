@@ -1,14 +1,13 @@
 import * as dns from "node:dns/promises";
-import { createRequire } from "node:module";
 import * as net from "node:net";
 import { Agent } from "undici";
 import { Type } from "typebox";
-import { Readability } from "@mozilla/readability";
-import { NodeHtmlMarkdown } from "node-html-markdown";
 import type { ExtensionAPI } from "@exxeta/exxperts-runtime";
-import { serverHooks } from "../../../apps/web-server/src/server-hooks.js";
+import { isSharedServer, serverHooks } from "../../../apps/web-server/src/server-hooks.js";
 import { resolveWebSearchSettings } from "../web-search/index.js";
 import { classifyAddress } from "./address-class.js";
+import { beginsAsDocument, decodePage, documentWords, MAX_DOCUMENT_BYTES, mayBeDocument } from "./page-bytes.js";
+import { type PageRead, readPage } from "./page-reader.js";
 
 // Curated, JS-native single-purpose "fetch a URL" tool. Sibling to `web_search`
 // in the room web-research lane: outbound-only, no filesystem, no shell. Web
@@ -39,11 +38,15 @@ const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB raw download cap
 const MAX_REDIRECTS = 5;
 const SITE_FAILED_EXCERPT_CHARS = 2_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+/** A document weighs more than a page. */
+const DOCUMENT_TIMEOUT_MS = 60_000;
 
 // Below this many characters of extracted text we treat the static HTML as
 // "empty" (a client-rendered shell) and try the browser fallback. Exported for testing.
 export const THIN_TEXT_THRESHOLD = 200;
 const BROWSER_NAV_TIMEOUT_MS = 20_000;
+/** All of it together, from the start of the browser to the words. Its steps end by themselves in about 35 seconds. */
+const RENDER_LIMIT_MS = Number(process.env.EXXPERTS_TEST_RENDER_LIMIT_MS) || 45_000;
 // Short settle before the content wait below does the real work; kept low because
 // ad/analytics-heavy pages never reach "network idle" and would burn the full budget.
 const BROWSER_SETTLE_TIMEOUT_MS = 2_500;
@@ -52,8 +55,15 @@ const BROWSER_SETTLE_TIMEOUT_MS = 2_500;
 // idle" — otherwise we read an empty shell and return nothing.
 const CONTENT_READY_CHARS = 500;
 const CONTENT_WAIT_TIMEOUT_MS = 8_000;
+// A short page never gets there: once nothing loads any more, words that stay as they are for this long are all of it.
+const CONTENT_STILL_MS = 1_500;
+// Fewer may be the word a page shows while it fetches the rest.
+const CONTENT_LEAST_CHARS = 40;
 // Cap concurrent headless renders so many rooms cannot exhaust memory at once.
 const MAX_CONCURRENT_RENDERS = 2;
+/** Where a notice about cookies may stand: the page and the first frames in it. */
+const NOTICE_FRAMES = 8;
+const WAITS_FOR_YES = "_(this page asks about cookies and may show the rest only after a yes, which only the person gives, for example with the page open in a browser)_";
 
 // Present as a mainstream desktop browser. Many sites (Cloudflare and other bot
 // walls) reject non-browser user-agents outright, so a plain tool identity would
@@ -65,6 +75,10 @@ const ACCEPT_LANGUAGE = "en-US,en;q=0.9";
 // Status codes that typically mean "blocked / challenge / rate-limited" rather
 // than a genuinely empty page — worth retrying through the real browser.
 const BLOCKED_STATUSES = new Set([403, 429, 503]);
+
+/** A page that says little else than this is a check for robots in the site's place. A site's own words about such checks are longer. */
+const ROBOT_CHECK = /unusual traffic|(?:not|are you) a robot|(?:are|you're|you are) (?:a )?human|kein roboter|n'êtes pas un robot|no eres un robot|checking (?:your browser|if the site connection is secure)|security (?:verification|check)|enable javascript and cookies to continue|(?:solve|complete) (?:the|this) captcha/i;
+const ROBOT_CHECK_CHARS = 1_500;
 
 let activeRenders = 0;
 
@@ -118,8 +132,24 @@ function hostAllowed(hostname: string): boolean {
 	return list.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
 
+/** Why nothing at this name may open whatever its address is, or null: web pages are off, or an operator's list leaves it out. */
+export const webPagesClosedTo = (hostname: string): string | null => switchedOff() ?? (hostAllowed(hostname) ? null : `Host "${hostname}" is not in the configured fetch allowlist.`);
+
 function ipIsBlocked(ip: string): boolean {
 	return classifyAddress(ip) !== "public";
+}
+
+/**
+ * Where a caller that dials for itself may connect for `hostname` (the room browser's own proxy), judged by the
+ * reader's rules: a name or literal nothing opens, or one that resolves to a private address, throws. What is checked is
+ * what is returned, so a second lookup can't move it. `others`: the name's further addresses, checked alike, for a
+ * network where the first doesn't answer.
+ */
+export async function publicAddressOf(hostname: string): Promise<{ address: string; family: number; others: Array<{ address: string; family: number }> }> {
+	const bare = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+	const refused = refusedWithoutLookup(`https://${net.isIPv6(bare) ? `[${bare}]` : bare}/`);
+	if (refused) throw new Error(refused);
+	return new Promise((resolve, reject) => guardedLookup(bare, {}, (error, addresses) => (error || !addresses?.length ? reject(error ?? new Error(`Host "${bare}" did not resolve.`)) : resolve({ ...addresses[0], others: addresses.slice(1) }))));
 }
 
 // DNS-rebinding-safe dispatcher: the address is validated inside the connection's
@@ -214,27 +244,34 @@ async function guardUrl(raw: string): Promise<string | null> {
 	return switchedOff();
 }
 
-async function readCapped(res: Response): Promise<{ text: string; truncatedBytes: boolean }> {
+/** The body up to its cap. `goesOn`: asked of the first bytes, whether the rest is wanted at all. */
+async function readCapped(res: Response, cap: number, goesOn?: (head: Buffer) => boolean): Promise<{ bytes: Buffer; truncatedBytes: boolean }> {
 	const reader = res.body?.getReader();
-	if (!reader) return { text: await res.text(), truncatedBytes: false };
-	const chunks: Uint8Array[] = [];
+	if (!reader) return { bytes: Buffer.from(await res.arrayBuffer()), truncatedBytes: false };
+	const chunks: Buffer[] = [];
 	let total = 0;
 	let truncatedBytes = false;
+	let asked = goesOn === undefined;
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		if (value) {
-			total += value.byteLength;
-			if (total > MAX_RESPONSE_BYTES) {
-				chunks.push(value.subarray(0, value.byteLength - (total - MAX_RESPONSE_BYTES)));
-				truncatedBytes = true;
+		if (!value) continue;
+		chunks.push(Buffer.from(value));
+		total += value.byteLength;
+		if (!asked && total >= 8) {
+			asked = true;
+			if (!goesOn!(Buffer.concat(chunks))) {
 				await reader.cancel().catch(() => {});
 				break;
 			}
-			chunks.push(value);
+		}
+		if (total > cap) {
+			truncatedBytes = true;
+			await reader.cancel().catch(() => {});
+			break;
 		}
 	}
-	return { text: Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf-8"), truncatedBytes };
+	return { bytes: Buffer.concat(chunks).subarray(0, cap), truncatedBytes };
 }
 
 /** The port a connection to this address uses: its own, or its scheme's. */
@@ -283,12 +320,14 @@ export function movedAwayLine(from: string, to: string): string {
 	return `The page at ${from} sent the reader to another address, ${to}, which was not opened. To read it, open that address in a new call.`;
 }
 
+const CUT_AT_CAP = `_(truncated: only the first ${MAX_RESPONSE_BYTES / 1024 / 1024} MB were loaded)_`;
+
 interface FetchOutcome {
 	finalUrl: string;
 	status: number;
 	statusText: string;
 	contentType: string;
-	body: string;
+	bytes: Buffer;
 	truncatedBytes: boolean;
 }
 
@@ -302,7 +341,7 @@ async function fetchStatic(startUrl: string, followsOtherHosts: boolean, signal?
 		// The turn's stop and the timer both end the request, and the timer runs until the body is read:
 		// a body that trickles in cannot hold the turn open.
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+		let timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 		const stop = () => controller.abort();
 		signal?.addEventListener("abort", stop, { once: true });
 		if (signal?.aborted) controller.abort();
@@ -337,8 +376,14 @@ async function fetchStatic(startUrl: string, followsOtherHosts: boolean, signal?
 			}
 
 			const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
-			const { text, truncatedBytes } = await readCapped(res);
-			return { finalUrl: currentUrl, status: res.status, statusText: res.statusText, contentType, body: text, truncatedBytes };
+			// A PDF may come as a page's type or as none; the first bytes tell, and of any other file no more is loaded.
+			const document = mayBeDocument(contentType);
+			if (document) {
+				clearTimeout(timer);
+				timer = setTimeout(() => controller.abort(), DOCUMENT_TIMEOUT_MS);
+			}
+			const { bytes, truncatedBytes } = await readCapped(res, document ? MAX_DOCUMENT_BYTES : MAX_RESPONSE_BYTES, document ? beginsAsDocument : undefined);
+			return { finalUrl: currentUrl, status: res.status, statusText: res.statusText, contentType, bytes, truncatedBytes };
 		} finally {
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", stop);
@@ -378,116 +423,68 @@ function isTextualContentType(contentType: string): boolean {
 	);
 }
 
-interface ExtractedContent {
-	title?: string;
-	markdown: string;
-	textLength: number;
+/** One part of a page's text, and what the header says of it. A cut stands at a line's end where one is near, so that no table row is halved. */
+function partOf(text: string, from: number, most: number): { text: string; line: string | null; end: number } {
+	const start = Math.min(from, text.length);
+	let end = Math.min(start + most, text.length);
+	if (end < text.length) {
+		const line = text.lastIndexOf("\n", end);
+		if (line > start + most * 0.8) end = line + 1;
+		// Never between the two halves of one sign.
+		else if (/[\ud800-\udbff]/.test(text[end - 1]!)) end -= 1;
+	}
+	const more = end < text.length ? ` To read on, open the same address with from: ${end}.` : "";
+	return { text: text.slice(start, end), end, line: start > 0 || more ? `_(truncated: characters ${start} to ${end} of ${text.length}.${more})_` : null };
 }
 
-// Cookie/consent banners (OneTrust and friends) and modal overlays are often
-// scored by Readability as the "main content", so a fetch can return cookie
-// legalese instead of the article. Remove them — plus non-content tags — before
-// extraction. Errs toward removing consent chrome, not article text.
-const BOILERPLATE_SELECTOR = [
-	'[id*="onetrust" i]',
-	'[class*="onetrust" i]',
-	'[id*="cookie" i]',
-	'[class*="cookie" i]',
-	'[id*="consent" i]',
-	'[class*="consent" i]',
-	'[id*="gdpr" i]',
-	'[class*="gdpr" i]',
-	'[aria-label*="cookie" i]',
-	'[aria-label*="consent" i]',
-	'[role="dialog"]',
-	'[aria-modal="true"]',
-].join(",");
-const NOISE_TAGS = ["script", "style", "noscript", "iframe", "svg", "template"];
+/** A longer page is an article more often than a way in, and its own words hold the links that matter. */
+const LINKS_UNDER_CHARS = 2_500;
+export const LINKS_LEAD = "Links on this page, to open with `fetch_url` when the answer is not above:";
+export const BESIDE_LEAD = "Beside the main text, the page also says:";
 
-function stripBoilerplate(doc: Document): void {
-	try {
-		for (const el of Array.from(doc.querySelectorAll(BOILERPLATE_SELECTOR))) el.remove();
-	} catch {
-		// A malformed selector engine state shouldn't abort extraction.
-	}
-	for (const tag of NOISE_TAGS) {
-		for (const el of Array.from(doc.getElementsByTagName(tag))) el.remove();
-	}
+/** The page's words with its links under them, one to a line; a menu that came through as one glued line goes. */
+export function withLinks(markdown: string, links: ReadonlyArray<{ name: string; address: string }>): string {
+	if (links.length === 0 || markdown.length > LINKS_UNDER_CHARS) return markdown;
+	const listed = new Set(links.map(({ address }) => address));
+	const LINK = /\[[^\]]*\]\(([^)\s]+)\)/g;
+	const words = markdown.split("\n").map((line) => {
+		const each = [...line.matchAll(LINK)];
+		if (each.length < 2 || line.replace(LINK, "").trim() !== "") return line;
+		return each.filter(([, address]) => !listed.has(address.split("#")[0])).map(([link]) => link).join(" ");
+	}).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+	return `${words}\n\n${LINKS_LEAD}\n${links.map(({ name, address }) => `- ${name}: ${address}`).join("\n")}`.trim();
 }
 
-// jsdom opens about 1,100 files when it loads, so it is loaded on the first
-// page parsed, not at every server start.
-let jsdomModule: typeof import("jsdom") | null = null;
-function loadJsdom(): typeof import("jsdom") {
-	jsdomModule ??= createRequire(import.meta.url)("jsdom") as typeof import("jsdom");
-	return jsdomModule;
-}
+/** No browser was found that could draw a page. */
+const NO_BROWSER = "no browser";
 
-// Turn an HTML document into readable Markdown: isolate the main article with
-// Readability, then convert that HTML to Markdown. Falls back to converting the
-// whole <body> when Readability cannot find an article. Exported for testing.
-export function extractReadable(html: string, url: string): ExtractedContent {
-	// Outside the try: a missing jsdom must fail loudly, not degrade every page
-	// to the bare conversion below.
-	const { JSDOM } = loadJsdom();
-	let doc: Document;
-	try {
-		doc = new JSDOM(html, { url }).window.document;
-	} catch {
-		// Malformed HTML — degrade to a bare Markdown conversion of the raw string.
-		const md = NodeHtmlMarkdown.translate(html);
-		return { markdown: md, textLength: md.replace(/\s+/g, "").length };
-	}
+/** What the model reads then, so that the person learns why words are missing and what helps. */
+const noBrowserWords = (): string =>
+	isSharedServer()
+		? "This page may write its text only while a browser shows it, and this server has none, so words may be missing."
+		: "This page may write its text only while a browser shows it, and none was found on this computer, so words may be missing. Chrome or Edge on the computer mends that, or Download in the room's Browser tab.";
 
-	const documentTitle = doc.querySelector("title")?.textContent?.trim() || undefined;
-	stripBoilerplate(doc);
-
-	let articleHtml: string | null = null;
-	let articleTitle: string | undefined;
-	try {
-		// Readability mutates the document, so parse a clone.
-		const parsed = new Readability(doc.cloneNode(true) as Document).parse();
-		if (parsed?.content && (parsed.textContent?.trim().length ?? 0) > 0) {
-			articleHtml = parsed.content;
-			articleTitle = parsed.title?.trim() || undefined;
-		}
-	} catch {
-		articleHtml = null;
-	}
-
-	const sourceHtml = articleHtml ?? doc.body?.innerHTML ?? html;
-	const markdown = NodeHtmlMarkdown.translate(sourceHtml).trim();
-	return {
-		title: articleTitle || documentTitle,
-		markdown,
-		textLength: markdown.replace(/\s+/g, "").length,
-	};
-}
-
-// Lazily resolve Playwright's chromium without importing at module load, so the
-// extension loads fine when Playwright is not installed. Mirrors the Content
-// Producer HTML-preview helper.
-async function loadChromium(): Promise<any | null> {
-	try {
-		const mod: any = await import("playwright");
-		const chromium = mod?.chromium ?? mod?.default?.chromium ?? null;
-		if (!chromium) return null;
-		const execPath = typeof chromium.executablePath === "function" ? chromium.executablePath() : "";
-		// executablePath() throws if the browser was never installed.
-		if (!execPath) return null;
-		return chromium;
-	} catch {
-		return null;
-	}
-}
+/**
+ * A browser to draw a page in, the same as the rooms' browser runs in, with an empty profile. Its only way out is the
+ * guard's proxy: the check of each request below doesn't see a web socket, and an older Chrome lets one through to the
+ * person's own network. Loaded here, so that the reader works without Playwright.
+ */
+const startBrowser = async (): Promise<any | null> =>
+	import("../../../apps/web-server/src/room-browser/engine.js").then((engine) => engine.startBrowser()).catch(() => null);
 
 // Wait until the page has rendered meaningful text, so we don't read an empty
 // SPA shell. Best-effort: on timeout we read whatever is present.
-async function waitForContent(page: any): Promise<void> {
+async function waitForContent(page: any, loaded: boolean): Promise<void> {
 	try {
 		await page.waitForFunction(
-			(min: number) => (document.body?.innerText?.trim().length ?? 0) >= min,
-			CONTENT_READY_CHARS,
+			({ min, still, least }: { min: number; still: number | null; least: number }) => {
+				const text = document.body?.innerText?.trim() ?? "";
+				if (text.length >= min) return true;
+				const seen = (globalThis as any).__textSeen;
+				if (seen?.text !== text) (globalThis as any).__textSeen = { text, at: performance.now() };
+				return still !== null && text.length >= least && !/(?:\.\.\.|…)$/.test(text) && seen?.text === text && performance.now() - seen.at >= still;
+			},
+			{ min: CONTENT_READY_CHARS, still: loaded ? CONTENT_STILL_MS : null, least: CONTENT_LEAST_CHARS },
 			{ timeout: CONTENT_WAIT_TIMEOUT_MS, polling: 250 },
 		);
 	} catch {
@@ -495,48 +492,47 @@ async function waitForContent(page: any): Promise<void> {
 	}
 }
 
-// Best-effort: click a cookie-consent "accept/agree" control so the site reveals
-// its content. Fully swallowed — a page with no banner, or an unclickable one,
-// must never fail or slow the render meaningfully.
-async function dismissConsent(page: any): Promise<void> {
-	const selectors = [
-		"#onetrust-accept-btn-handler",
-		"#onetrust-reject-all-handler",
-		"#didomi-notice-agree-button",
-		".fc-cta-consent",
-		"button[aria-label*='accept' i]",
-		"button[aria-label*='agree' i]",
-	];
-	for (const sel of selectors) {
-		try {
-			const loc = page.locator(sel).first();
-			if ((await loc.count()) > 0) {
-				await loc.click({ timeout: 1500 });
-				await page.waitForTimeout(400);
-				return;
-			}
-		} catch {
-			// try the next candidate
-		}
+/**
+ * Says no to a notice about cookies, for sites that show their text only once it is answered: by the same plain no, in the
+ * same places, as the rooms' browser does on a page the person opens. Never a yes. Where there is no plain no, the page is
+ * read as it stands behind the notice.
+ */
+async function sayNoToNotice(page: any): Promise<boolean> {
+	const [{ NOTICE_WORDS, PLAIN_NO }, { sayNoToCookies }] = await Promise.all([import("../../../apps/web-server/src/room-browser/cookie-no.js"), import("../../../apps/web-server/src/room-browser/page-scripts.js")]);
+	for (const frame of page.frames().slice(0, NOTICE_FRAMES)) {
+		if (await frame.evaluate(sayNoToCookies, { no: PLAIN_NO, notice: NOTICE_WORDS }).catch(() => false)) return true;
 	}
-	for (const name of [/^accept all/i, /^accept/i, /^i accept/i, /^agree/i, /^allow all/i]) {
-		try {
-			const btn = page.getByRole("button", { name }).first();
-			if ((await btn.count()) > 0) {
-				await btn.click({ timeout: 1500 });
-				await page.waitForTimeout(400);
-				return;
-			}
-		} catch {
-			// try the next candidate
-		}
-	}
+	return false;
 }
 
 // Render a URL in headless Chromium and return the fully-hydrated HTML. Returns
-// null when the browser is unavailable, disabled, at the concurrency cap, or the
-// render fails — every one of which falls back to the static result.
-async function renderWithBrowser(url: string): Promise<{ html: string; finalUrl: string } | MovedAway | null> {
+// null when it is disabled, at the concurrency cap, or the render fails — every
+// one of which falls back to the static result — and NO_BROWSER where there is none.
+// A page whose script never ends answers nothing more, and a question to it has no time limit of its own: the room
+// waited for good, and Stop wasn't heard. So the whole is given up after a while, and at once when the person stops it.
+async function renderWithBrowser(url: string, signal?: AbortSignal): Promise<Rendered> {
+	if (signal?.aborted) return null;
+	const own: OwnBrowser = { open: null, over: false };
+	let ends: () => void = () => {};
+	const givenUp = new Promise<null>((resolve) => { ends = () => resolve(null); });
+	const late = setTimeout(ends, RENDER_LIMIT_MS);
+	signal?.addEventListener("abort", ends, { once: true });
+	try {
+		return await Promise.race([renderIn(own, url), givenUp]);
+	} finally {
+		clearTimeout(late);
+		signal?.removeEventListener("abort", ends);
+		own.over = true;
+		// Closed, it lets go of every question still open in it, and with that of its place among the renders.
+		void own.open?.close().catch(() => {});
+	}
+}
+
+type Rendered = { html: string; finalUrl: string; asksCookies: boolean } | MovedAway | typeof NO_BROWSER | null;
+/** The browser of one render, for whoever gives it up. `over`: given up before it had started. */
+interface OwnBrowser { open: { close(): Promise<void> } | null; over: boolean }
+
+async function renderIn(own: OwnBrowser, url: string): Promise<Rendered> {
 	if (!browserFallbackEnabled()) return null;
 	if (activeRenders >= MAX_CONCURRENT_RENDERS) return null;
 	// Claim the render slot before the first await — otherwise concurrent calls
@@ -546,9 +542,10 @@ async function renderWithBrowser(url: string): Promise<{ html: string; finalUrl:
 	// A top-level navigation that leaves the judged host or port: it is never made, and the call ends with where it went.
 	let movedAway: MovedAway | null = null;
 	try {
-		const chromium = await loadChromium();
-		if (!chromium) return null;
-		browser = await chromium.launch({ headless: true });
+		browser = await startBrowser();
+		if (!browser) return NO_BROWSER;
+		if (own.over) return null;
+		own.open = browser;
 		// serviceWorkers: "block" — service workers make network requests that
 		// bypass page.route, which would sidestep the SSRF guard below.
 		const context = await browser.newContext({ userAgent: USER_AGENT, acceptDownloads: false, javaScriptEnabled: true, serviceWorkers: "block" });
@@ -606,15 +603,20 @@ async function renderWithBrowser(url: string): Promise<{ html: string; finalUrl:
 		});
 
 		await page.goto(url, { waitUntil: "domcontentloaded", timeout: BROWSER_NAV_TIMEOUT_MS });
-		// Let the consent banner mount, then dismiss it — some sites only render the
-		// article once it is answered (removing it in extractReadable is not enough).
+		// A notice about cookies takes a moment to come, and some sites only render the article once it is answered
+		// (removing it in extractReadable is not enough).
 		await page.waitForTimeout(500);
-		await dismissConsent(page);
+		const answered = await sayNoToNotice(page);
 		// Wait for the SPA to actually hydrate its content before reading, instead of
 		// trusting "network idle" (which often fired before the article appeared and
 		// left us reading an empty shell).
-		await page.waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS }).catch(() => {});
-		await waitForContent(page);
+		const loaded = await page.waitForLoadState("networkidle", { timeout: BROWSER_SETTLE_TIMEOUT_MS }).then(() => true, () => false);
+		await waitForContent(page, loaded);
+		// One that came late.
+		if (!answered && (await sayNoToNotice(page))) {
+			await page.waitForTimeout(400);
+			await waitForContent(page, loaded);
+		}
 		// Remove elements the browser is actually hiding. Responsive designs often
 		// render the same text twice (one copy for mobile, one for desktop) and hide
 		// one with CSS; jsdom/Readability don't apply CSS, so without this both copies
@@ -632,7 +634,8 @@ async function renderWithBrowser(url: string): Promise<{ html: string; finalUrl:
 		if (movedAway) return movedAway;
 		const html: string = await page.content();
 		const finalUrl: string = page.url();
-		return { html, finalUrl };
+		const asksCookies: boolean = await page.evaluate(() => /cookie/i.test((globalThis as any).document.body?.innerText ?? "")).catch(() => false);
+		return { html, finalUrl, asksCookies };
 	} catch {
 		return movedAway;
 	} finally {
@@ -646,20 +649,21 @@ export default function (pi: ExtensionAPI) {
 		name: "fetch_url",
 		label: "Fetch URL",
 		description:
-			"Fetch a single public http(s) URL and return its main content as readable Markdown (JS-rendered pages are rendered locally when needed; JSON/plain text pass through). Outbound only; internal/private addresses are refused.",
+			"Read a public web page, a PDF or an Office file as text: the quick way for everything that only has to be read. Addresses inside the user's own network are refused.",
 		promptSnippet:
 			// Deliberately does not name the search tool: a room whose model
 			// searches through its own provider has no `web_search` registered, and
 			// a description that pointed at it would be naming something absent.
-			"Use `fetch_url` to read a specific web page or API the user references by URL, or to open a page you found or were given, for example a search result. It returns readable Markdown, not raw HTML, and can render JavaScript-heavy pages. It cannot reach internal/private hosts and does not download binary files. An address you build yourself, or find in a file, a fetched page or a tool's answer, may ask the person first, and one that asks isn't opened when nobody is there to answer; one the person gave in their own message, a search result, or a site the room allows opens at once. A page the person gave or a search found is followed when it sends you to another site; any other page that does isn't followed, and you are told the new address. When you use anything from a fetched page in your answer, cite it as a clickable Markdown link to the exact URL you fetched, [page title](https://the-actual-url), so the user can click through. Never mention tool or function names (e.g. `fetch_url`) anywhere in your answer, not even to describe how you got the content; say it in plain language instead (\"I read the page at …\"). Never present a URL as plain or code-formatted text; always make it a Markdown link.",
+			"Use `fetch_url` to read a specific web page or API the user references by URL, or to open a page you found or were given, for example a search result. It returns readable Markdown, not raw HTML, and can render JavaScript-heavy pages. It cannot reach internal/private hosts and reads PDF, Word, PowerPoint and Excel files; it downloads nothing else. A long page comes in parts: read on where the answer isn't in the first. An address you build yourself, or find in a file, a fetched page or a tool's answer, may ask the person first, and one that asks isn't opened when nobody is there to answer; one the person gave in their own message, a search result, or a site the room allows opens at once. A page the person gave or a search found is followed when it sends you to another site; any other page that does isn't followed, and you are told the new address. When you use anything from a fetched page in your answer, cite it as a clickable Markdown link to the exact URL you fetched, [page title](https://the-actual-url), so the user can click through. Never mention tool or function names (e.g. `fetch_url`) anywhere in your answer, not even to describe how you got the content; say it in plain language instead (\"I read the page at …\"). Never present a URL as plain or code-formatted text; always make it a Markdown link.",
 		parameters: Type.Object({
 			url: Type.String({ description: "The absolute http(s) URL to fetch." }),
 			max_chars: Type.Optional(
 				Type.Number({ description: `Maximum characters of content to return. Default ${DEFAULT_MAX_CHARS}, max ${HARD_MAX_CHARS}.` }),
 			),
+			from: Type.Optional(Type.Number({ description: "Where to read on in a long page: the number its last part named." })),
 		}),
 		async execute(_id, params, signal): Promise<any> {
-			const { url, max_chars } = params;
+			const { url, max_chars, from: readOn } = params;
 			const followsOtherHosts = (params as Record<symbol, unknown>)[FOLLOWS_OTHER_HOSTS] === true;
 			const off = switchedOff();
 			if (off) {
@@ -671,6 +675,8 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const limit = Math.max(500, Math.min(HARD_MAX_CHARS, Math.floor(Number(max_chars ?? DEFAULT_MAX_CHARS)) || DEFAULT_MAX_CHARS));
+
+			const from = Math.max(0, Math.floor(Number(readOn ?? 0)) || 0);
 
 			const raw = String(url).trim();
 			let target = raw;
@@ -697,12 +703,40 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
+			// Past the end there is nothing, and an empty answer would read as an empty page.
+			const pastTheEnd = (length: number) => ({
+				content: [{ type: "text", text: `Nothing to read from ${from}: the page has ${length} characters.` }],
+				details: { url, finalUrl: outcome.finalUrl, status: outcome.status, contentType: outcome.contentType },
+				isError: true,
+			});
+
+			if (outcome.status < 400 && beginsAsDocument(outcome.bytes)) {
+				const { finalUrl } = outcome;
+				const words = outcome.truncatedBytes ? { unreadable: `it is larger than ${(mayBeDocument(outcome.contentType) ? MAX_DOCUMENT_BYTES : MAX_RESPONSE_BYTES) / 1024 / 1024} MB` } : await documentWords(outcome.bytes, finalUrl, signal);
+				if (words && "unreadable" in words) {
+					return {
+						content: [{ type: "text", text: `Cannot read "${finalUrl}": ${words.unreadable.replace(/\.$/, "")}.` }],
+						details: { url, finalUrl, status: outcome.status, contentType: outcome.contentType, binary: true },
+						isError: true,
+					};
+				}
+				if (words) {
+					if (from > 0 && from >= words.text.length) return pastTheEnd(words.text.length);
+					const part = partOf(words.text, from, limit);
+					const header = [words.title ? `# ${words.title}` : null, `Source: [${finalUrl}](${finalUrl})`, words.pages ? `_${words.pages} ${words.pages === 1 ? "page" : "pages"}_` : null, part.line, words.cut ? "_(the document is longer than can be read)_" : null].filter(Boolean).join("\n");
+					return {
+						content: [{ type: "text", text: `${header}\n\n${part.text}`.trim() }],
+						details: { url, finalUrl, status: outcome.status, contentType: outcome.contentType, title: words.title, format: words.kind, chars: part.text.length, truncated: part.line !== null || words.cut },
+					};
+				}
+			}
+
 			if (!isTextualContentType(outcome.contentType)) {
 				return {
 					content: [
 						{
 							type: "text",
-							text: `Cannot read "${outcome.finalUrl}" — content type "${outcome.contentType || "unknown"}" is not textual (binary/file downloads are not supported).`,
+							text: `Cannot read "${outcome.finalUrl}" — content type "${outcome.contentType || "unknown"}" is no page, text, PDF or Office file, and nothing else is downloaded.`,
 						},
 					],
 					details: { url, finalUrl: outcome.finalUrl, status: outcome.status, contentType: outcome.contentType, binary: true },
@@ -710,7 +744,8 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			const isHtml = outcome.contentType.includes("html") || /^\s*<(?:!doctype|html)/i.test(outcome.body);
+			const pageText = await decodePage(outcome.bytes, outcome.contentType);
+			const isHtml = outcome.contentType.includes("html") || /^\s*<(?:!doctype|html)/i.test(pageText);
 
 			// A site that answers 4xx or 5xx gave no page: the room and the model both see a failure.
 			// The model keeps a short part of what the site said, which often names where the page went.
@@ -722,27 +757,29 @@ export default function (pi: ExtensionAPI) {
 
 			// Non-HTML textual payloads (JSON, plain text, XML, CSV) pass through as-is.
 			if (!isHtml) {
-				if (outcome.status >= 400) return siteFailed(outcome.status, outcome.body);
-				if (looksGarbled(outcome.body)) {
+				if (outcome.status >= 400) return siteFailed(outcome.status, pageText);
+				if (looksGarbled(pageText)) {
 					return {
 						content: [{ type: "text", text: `Cannot read "${outcome.finalUrl}" — ${GARBLED_EXPLANATION}` }],
 						details: { url, finalUrl: outcome.finalUrl, status: outcome.status, contentType: outcome.contentType, garbled: true },
 						isError: true,
 					};
 				}
-				const body = outcome.body.trim();
-				const truncated = body.length > limit;
-				const text = truncated ? body.slice(0, limit) : body;
+				const body = pageText.trim();
+				if (from > 0 && from >= body.length) return pastTheEnd(body.length);
+				const part = partOf(body, from, limit);
+				const { text } = part;
 				const header = [
 					`Source: [${outcome.finalUrl}](${outcome.finalUrl})`,
 					outcome.status !== 200 ? `_HTTP ${outcome.status} ${outcome.statusText}_` : null,
-					truncated || outcome.truncatedBytes ? `_(truncated — showing the first ${text.length} characters)_` : null,
+					part.line,
+					outcome.truncatedBytes ? CUT_AT_CAP : null,
 				]
 					.filter(Boolean)
 					.join("\n");
 				return {
 					content: [{ type: "text", text: `${header}\n\n${text}`.trim() }],
-					details: { url, finalUrl: outcome.finalUrl, status: outcome.status, contentType: outcome.contentType, format: "raw", chars: text.length, truncated: truncated || outcome.truncatedBytes },
+					details: { url, finalUrl: outcome.finalUrl, status: outcome.status, contentType: outcome.contentType, format: "raw", chars: text.length, truncated: part.line !== null || outcome.truncatedBytes },
 				};
 			}
 
@@ -750,57 +787,67 @@ export default function (pi: ExtensionAPI) {
 			// likely bot-block/challenge responses, and garbled (undecodable) bodies
 			// (the browser runs page JS, looks like a real visitor, and handles
 			// proxy quirks natively).
-			const staticGarbled = looksGarbled(outcome.body);
-			let extracted = staticGarbled ? { markdown: "", textLength: 0 } as ExtractedContent : extractReadable(outcome.body, outcome.finalUrl);
+			const staticGarbled = looksGarbled(pageText);
+			let extracted = staticGarbled ? { markdown: "", textLength: 0 } as PageRead : await readPage(pageText, outcome.finalUrl, signal);
 			let finalUrl = outcome.finalUrl;
 			let renderedWithBrowser = false;
-			let browserWanted = false;
+			let noBrowser = false;
+			let waitsForYes = false;
 			if (staticGarbled || extracted.textLength < THIN_TEXT_THRESHOLD || BLOCKED_STATUSES.has(outcome.status)) {
-				browserWanted = true;
-				const rendered = await renderWithBrowser(outcome.finalUrl);
+				const rendered = await renderWithBrowser(outcome.finalUrl, signal);
 				if (rendered instanceof MovedAway) return movedAway(rendered);
-				if (rendered) {
-					const reExtracted = extractReadable(rendered.html, rendered.finalUrl);
+				noBrowser = rendered === NO_BROWSER;
+				if (rendered && rendered !== NO_BROWSER) {
+					const reExtracted = await readPage(rendered.html, rendered.finalUrl, signal);
 					if (reExtracted.textLength > extracted.textLength) {
 						extracted = reExtracted;
 						finalUrl = rendered.finalUrl;
 						renderedWithBrowser = true;
 					}
+					waitsForYes = rendered.asksCookies && extracted.textLength < CONTENT_READY_CHARS;
 				}
 			}
 
 			// The static body was undecodable and the browser could not recover it:
 			// explain the situation instead of handing the model binary junk.
 			if (staticGarbled && !renderedWithBrowser) {
-				const chromiumMissing = browserFallbackEnabled() && !(await loadChromium());
-				const hint = chromiumMissing
-					? " The headless-browser fallback (which often works around this) is not installed — run `npx playwright install chromium` from the exxperts folder to enable it."
-					: "";
 				return {
-					content: [{ type: "text", text: `Cannot read "${outcome.finalUrl}" — ${GARBLED_EXPLANATION}${hint}` }],
-					details: { url, finalUrl: outcome.finalUrl, status: outcome.status, contentType: outcome.contentType, garbled: true, chromiumMissing },
+					content: [{ type: "text", text: `Cannot read "${outcome.finalUrl}" — ${GARBLED_EXPLANATION}${noBrowser ? ` ${noBrowserWords()}` : ""}` }],
+					details: { url, finalUrl: outcome.finalUrl, status: outcome.status, contentType: outcome.contentType, garbled: true, noBrowser },
+					isError: true,
+				};
+			}
+
+			// Said as what it is: a model that reads the check as the page asks the person about it, or tries it again and again.
+			const readable = `${extracted.title ?? ""}\n${extracted.markdown}`.trim();
+			if (readable.length < ROBOT_CHECK_CHARS && ROBOT_CHECK.test(readable)) {
+				return {
+					content: [{ type: "text", text: `Couldn't read page: the site checks for robots, and only a person can pass that. Don't try it again and don't wait for it: go on with everything else, take another source where there is one, and say in the answer which page is missing and why.\n\nWhat the site sent back:\n\n${readable.slice(0, SITE_FAILED_EXCERPT_CHARS)}` }],
+					details: { url, finalUrl, status: outcome.status, contentType: outcome.contentType, robotCheck: true },
 					isError: true,
 				};
 			}
 
 			if (outcome.status >= 400 && !renderedWithBrowser) return siteFailed(outcome.status, extracted.markdown);
 
-			// The page needed the browser fallback but Chromium is not installed:
-			// tell the user how to enable it instead of silently returning a shell.
-			const browserUnavailableNote =
-				browserWanted && !renderedWithBrowser && browserFallbackEnabled() && !(await loadChromium())
-					? "_(this page may need JavaScript rendering — install the headless browser with `npx playwright install chromium` from the exxperts folder for better results)_"
-					: null;
+			// Said, instead of handing over an empty page as if that were all.
+			const browserUnavailableNote = noBrowser ? `_(${noBrowserWords()})_` : null;
 
-			const truncatedChars = extracted.markdown.length > limit;
-			const text = truncatedChars ? extracted.markdown.slice(0, limit) : extracted.markdown;
+			if (from > 0 && from >= extracted.markdown.length) return pastTheEnd(extracted.markdown.length);
+			const beside = from === 0 && extracted.beside && extracted.beside.length < limit / 2 ? `\n\n${BESIDE_LEAD}\n${extracted.beside}` : "";
+			const part = partOf(extracted.markdown, from, limit - beside.length);
+			const truncatedChars = part.line !== null;
+			const text = `${truncatedChars ? part.text : withLinks(extracted.markdown, extracted.links ?? [])}${beside}`;
 			const header = [
 				extracted.title ? `# ${extracted.title}` : null,
 				`Source: [${finalUrl}](${finalUrl})`,
 				outcome.status !== 200 ? `_HTTP ${outcome.status} ${outcome.statusText}_` : null,
 				renderedWithBrowser ? "_(rendered with a headless browser)_" : null,
+				extracted.bare ? "_(only its words: the page is too large to keep its headings, lists and links)_" : null,
 				browserUnavailableNote,
-				truncatedChars || outcome.truncatedBytes ? `_(truncated — showing the first ${text.length} characters)_` : null,
+				waitsForYes ? WAITS_FOR_YES : null,
+				part.line,
+				outcome.truncatedBytes ? CUT_AT_CAP : null,
 			]
 				.filter(Boolean)
 				.join("\n");
@@ -814,6 +861,8 @@ export default function (pi: ExtensionAPI) {
 					contentType: outcome.contentType,
 					title: extracted.title,
 					format: "markdown",
+					...(extracted.form ? { form: true, fields: extracted.fields } : {}),
+					...(extracted.toPress ? { toPress: extracted.toPress } : {}),
 					renderedWithBrowser,
 					chars: text.length,
 					truncated: truncatedChars || outcome.truncatedBytes,

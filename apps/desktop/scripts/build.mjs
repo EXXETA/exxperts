@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { licenceText, packageFolder, readPackage, withWords } from "../../../scripts/licences.mjs";
 
 const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(path.join(pkgRoot, "package.json"));
@@ -28,15 +29,27 @@ if (tsc.status !== 0) process.exit(tsc.status ?? 1);
 fs.rmSync(path.join(pkgRoot, "dist"), { recursive: true, force: true });
 
 const esbuild = require("esbuild");
-await esbuild.build({
+const { metafile } = await esbuild.build({
   absWorkingDir: pkgRoot,
-  entryPoints: [path.join(pkgRoot, "src", "main.ts")],
+  // The pages' few ways to the shell (preload.ts, pointing-preload.ts, desk-door-preload.ts) are files of their own: a window
+  // loads them, main.js doesn't. So is the helper that reads what the person points at (sight-process.ts), a process of its own.
+  entryPoints: Object.fromEntries(["main", "preload", "pointing-preload", "desk-door-preload", "sight-process"].map((each) => [path.basename(each), path.join(pkgRoot, "src", `${each}.ts`)])),
   bundle: true,
   platform: "node",
   format: "cjs",
   target: "node20",
   external: ["electron"],
-  outfile: path.join(pkgRoot, "dist", "main.js"),
+  outdir: path.join(pkgRoot, "dist"),
   sourcemap: true,
+  metafile: true,
 });
-console.log("[build] dist/main.js bundled");
+
+// The packages inlined into the shell travel with their licences, as the server's and the page's do.
+const packages = [...new Set(Object.keys(metafile.inputs).map(packageFolder).filter(Boolean))].map((dir) => withWords(readPackage(path.resolve(pkgRoot, dir))));
+const problems = packages.map(({ problem }) => problem).filter(Boolean);
+if (problems.length > 0) {
+  console.error(`[build] the shell's licences:\n  - ${problems.join("\n  - ")}`);
+  process.exit(1);
+}
+fs.writeFileSync(path.join(pkgRoot, "dist", "licenses.txt"), licenceText(["Software of others inlined into main.js, with the licence and notice files each package ships."], packages.map(({ pkg }) => pkg)));
+console.log("[build] dist/main.js, its preloads and its helper bundled");

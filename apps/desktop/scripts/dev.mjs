@@ -4,7 +4,7 @@
 //   npm run dev             build + launch against a SCRATCH state dir
 //   npm run dev -- --real-state   use the real ~/.exxperts (only once trusted)
 //   npm run smoke           headless-ish end-to-end check: runs the update
-//                           attempt's unit cases, boots the app, asserts the
+//                           attempt's cases, boots the app, asserts the
 //                           window landed signed-in, screenshots, quits (and
 //                           stops the server it spawned)
 //   npm run smoke:update    the same with an update on offer
@@ -30,8 +30,10 @@ const smoke = argv.includes("--smoke");
 const realState = argv.includes("--real-state");
 
 if (smoke) {
-  const cases = spawnSync("node", [path.join(here, "update-attempt-smoke.mjs")], { cwd: pkgRoot, stdio: "inherit" });
-  if (cases.status !== 0) process.exit(cases.status ?? 1);
+  for (const script of ["update-attempt-smoke.mjs", "update-sends-smoke.mjs", "update-install-smoke.mjs"]) {
+    const cases = spawnSync("node", [path.join(here, script)], { cwd: pkgRoot, stdio: "inherit" });
+    if (cases.status !== 0) process.exit(cases.status ?? 1);
+  }
 }
 
 const build = spawnSync("node", [path.join(here, "build.mjs")], { cwd: pkgRoot, stdio: "inherit" });

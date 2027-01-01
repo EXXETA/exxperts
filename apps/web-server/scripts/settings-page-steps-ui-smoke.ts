@@ -19,7 +19,7 @@ import { startSmokeServer } from "./smoke-server-start.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { pairDevice } from "./smoke-pairing.js";
 import { waitEvery } from "./smoke-wait.js";
-import { assert, closeWindow, desktop, goToPage, lookPages, same, type Window } from "./settings-look-smoke-parts.js";
+import { asSharedServer, assert, closeWindow, desktop, goToPage, lookPages, same, type Window } from "./settings-look-smoke-parts.js";
 import { REMOVE_PHONE_LINE } from "../../web-ui/src/remote-client-context.js";
 import { TASK_LEARNING_LABEL, TASK_LEARNING_ROOM_OFF_LABEL } from "../../web-ui/src/components/scheduled-tasks.js";
 
@@ -93,7 +93,7 @@ async function aiSetup(page: Page, pane: Locator): Promise<void> {
 	const notice = "Saved. Its service didn't answer, so the key isn't checked yet.";
 	await page.route("**/api/auth/api-key", (route) => route.fulfill({ json: { ok: true, notice } }));
 	const keyRow = pane.locator('[data-provider-id="synthetic"]');
-	await keyRow.getByRole("button", { name: "Add API key", exact: true }).click();
+	await keyRow.getByRole("button", { name: "Add key", exact: true }).click();
 	await keyRow.locator("input").fill("synthetic-test-key");
 	await keyRow.getByRole("button", { name: "Save key", exact: true }).click();
 	await pane.getByRole("status").filter({ hasText: notice }).waitFor();
@@ -103,7 +103,7 @@ async function webSearch(page: Page, pane: Locator): Promise<void> {
 	await refuse(page, "PUT", "/api/settings/web-search", "The settings file could not be written.");
 	await pane.getByRole("radio", { name: /^Off/ }).click({ force: true });
 	await saysWhy(pane, "The settings file could not be written.");
-	same(await pane.getByRole("radio", { name: /^DuckDuckGo/ }).isChecked(), true, "the saved search is still the one chosen");
+	same(await pane.getByRole("radio", { name: /^The AI's own/ }).isChecked(), true, "the saved search is still the one chosen");
 }
 
 async function remoteAccess(page: Page, pane: Locator): Promise<void> {
@@ -114,11 +114,28 @@ async function remoteAccess(page: Page, pane: Locator): Promise<void> {
 	await saysWhy(pane, "The room could not be changed.");
 
 	const paired = async () => ((await api("GET", "/api/remote/devices")).devices as Array<{ name: string }>).some((device) => device.name === DEVICE);
-	const remove = pane.locator(".remote-device-row").filter({ hasText: DEVICE }).getByRole("button", { name: "Remove", exact: true });
+	const row = pane.locator(".remote-device-row").filter({ hasText: DEVICE }), unsaved = row.getByText("Viewing only, but not saved yet. Press Viewing only once more.");
+	// As on a full disk: the choice holds, isn't saved, and the same button once more saves it.
+	let full = true;
+	await page.route("**/api/remote/devices/capability", (one) => (full ? one.fulfill({ status: 507, json: { error: "This couldn't be saved." } }) : one.fallback()));
+	await page.route("**/api/remote/devices", async (one) => {
+		const answer = await one.fetch(), { devices } = await answer.json() as { devices: Array<{ name: string }> };
+		await one.fulfill({ response: answer, json: { devices: devices.map((device) => (full && device.name === DEVICE ? { ...device, capability: "read-only", unsaved: true } : device)) } });
+	});
+	await row.getByRole("button", { name: "Viewing only", exact: true }).click();
+	await saysWhy(pane, "This couldn't be saved.");
+	await unsaved.waitFor();
+	full = false;
+	await row.getByRole("button", { name: "Viewing only", exact: true }).click();
+	await unsaved.waitFor({ state: "detached" });
+	same(((await api("GET", "/api/remote/devices")).devices as Array<{ name: string; capability: string }>).find((device) => device.name === DEVICE)?.capability, "read-only", "Viewing only pressed once more is saved");
+	const remove = row.getByRole("button", { name: "Remove", exact: true });
 	const question = page.locator(".confirm-dialog-backdrop");
 	await remove.click();
 	// The question says what Remove will do: until it is pressed, the phone keeps its access.
 	same((await question.locator(".maintain-confirm-card").innerText()).includes(REMOVE_PHONE_LINE), true, "Remove's question says the phone is signed out only once removed");
+	// Nor does it promise more than Remove can do: what the phone holds stays on it, and what it began goes on.
+	same(/already on it stay there, and work it began may still finish/.test(REMOVE_PHONE_LINE), true, "Remove's question says what removing can't take back");
 	await question.getByRole("button", { name: "Cancel", exact: true }).click();
 	await question.waitFor({ state: "detached" });
 	same(await paired(), true, "Remove asked and Cancel pressed: the device is still paired");
@@ -168,7 +185,7 @@ async function task(page: Page, pane: Locator): Promise<void> {
 	await waitUntil(enabled, "the switch turns the task on again");
 	// The window holds the task as it was, so a press on the switch behind it would leave the two apart.
 	await pane.locator(".room-task-open").filter({ hasText: TASK }).click();
-	const taskWindow = page.getByRole("dialog", { name: "Edit scheduled task", exact: true });
+	const taskWindow = page.getByRole("dialog", { name: "Edit task", exact: true });
 	await taskWindow.waitFor();
 	same(await pressable(toggle), false, "the switch takes a press while the task's window is open");
 	await taskWindow.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -176,11 +193,14 @@ async function task(page: Page, pane: Locator): Promise<void> {
 	same(await pressable(toggle), true, "the switch takes a press once the task's window is closed");
 }
 
-async function taskMemory(page: Page, pane: Locator): Promise<void> {
+/** On the page Scheduled, where a task's window opens as it does everywhere. */
+async function taskMemory(page: Page): Promise<void> {
+	await closeWindow(page);
+	await page.evaluate(() => { location.hash = "#/scheduled"; });
 	const setRoomMemory = (on: boolean) => api("PUT", `/api/persistent-agents/${roomId}/memory-switch`, { on });
 	const openTask = async (): Promise<Locator> => {
-		await pane.locator(".room-task-open").filter({ hasText: TASK }).click();
-		const taskWindow = page.getByRole("dialog", { name: "Edit scheduled task", exact: true });
+		await page.locator(".task-row button.list-row-words").filter({ hasText: TASK }).click();
+		const taskWindow = page.getByRole("dialog", { name: "Edit task", exact: true });
 		await taskWindow.waitFor();
 		return taskWindow;
 	};
@@ -212,6 +232,7 @@ async function taskMemory(page: Page, pane: Locator): Promise<void> {
 	} finally {
 		await setRoomMemory(true);
 	}
+	await openWindow(page, "room");
 }
 
 /** Whether a press at the middle of `control` lands on it, rather than on something drawn over it. */
@@ -240,21 +261,23 @@ async function roomName(page: Page): Promise<void> {
 	await save.click();
 	await page.locator(".settings-dialog").getByText(`A room named ${OTHER_ROOM} already exists`).waitFor();
 	same(savedName(), ROOM, "a name another room has is not saved");
-	// The room's memory names the room, so the new name asks before it changes that too.
+	// Only the lines written with the room name it: they change with it, and nothing asks a second time.
 	await field.fill(NEW_NAME);
 	await save.click();
-	await page.getByRole("button", { name: "Apply", exact: true }).click();
 	await page.locator("#room-settings-title").filter({ hasText: NEW_NAME }).waitFor();
 	same(savedName(), NEW_NAME, "the new name, saved");
 }
 
+// Only a shared server keeps a room's tasks in its settings.
+const shared = async (page: Page): Promise<void> => { await asSharedServer(page); await page.reload(); };
+const afresh = async (page: Page): Promise<void> => { await page.unrouteAll({ behavior: "ignoreErrors" }); await page.reload(); };
 const ROWS: Array<{ name: string; which: Window; label: string; check: (page: Page, pane: Locator) => Promise<void>; before?: (page: Page) => Promise<void> }> = [
 	{ name: "a refused sign-in and an unchecked key say so, and a sign-in under way can be cancelled", which: "settings", label: "AI setup", check: aiSetup },
 	{ name: "a failed save on Web search is said", which: "settings", label: "Web search", check: webSearch },
 	{ name: "a failed save on Remote access is said, and a device's Remove asks first", which: "settings", label: "Remote access", check: remoteAccess },
 	{ name: "unreadable profiles offer Try again, and a profile's Delete and the data folder's Move ask first", which: "settings", label: "Profiles", check: profiles, before: (page) => refuse(page, "GET", "/api/settings/state-profile", "The profiles could not be read.") },
-	{ name: "a task's switch turns it off and on, and takes no press while its window is open", which: "room", label: "Scheduled", check: task },
-	{ name: "a task's Memory switch says what it does, and with the room's Memory off shows off and takes no press", which: "room", label: "Scheduled", check: taskMemory },
+	{ name: "a task's switch turns it off and on, and takes no press while its window is open", which: "room", label: "Scheduled", check: task, before: shared },
+	{ name: "a task's Memory switch says what it does, and with the room's Memory off shows off and takes no press", which: "room", label: "General", check: taskMemory, before: afresh },
 	{ name: "Delete room's question starts on Cancel", which: "room", label: "Archive or delete", check: deleteRoom },
 	// Last: the room's card has its new name afterwards.
 	{ name: "a name another room has is refused in words, and a new name is saved", which: "room", label: "Model", check: roomName },
@@ -285,7 +308,7 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const open = async (): Promise<Page> => {
-			const page = await openPage(browser, desktop(), "on");
+			const page = await openPage(browser, desktop());
 			page.setDefaultTimeout(8_000);
 			sent = [];
 			page.on("request", (request) => { if (request.method() !== "GET") sent.push(new URL(request.url()).pathname); });

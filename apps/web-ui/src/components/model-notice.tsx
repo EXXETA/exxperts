@@ -8,12 +8,14 @@
 import { useState } from "react";
 import { ApiRequestError } from "../api";
 import { credentialGoneOf, type CredentialKey } from "../../../web-server/src/model-not-offered";
-import { clockTime, failureButtons, isGatewayFind, quotaCause, quotaOffersTryAgain, quotaWayOn, type GatewayFind, type QuotaWay } from "../turn-failure-line";
+import { clockTime } from "../clock";
+import { failureButtons, isGatewayFind, quotaCause, quotaOffersTryAgain, quotaWayOn, type GatewayFind, type QuotaWay } from "../turn-failure-line";
 import { sharedServerRole, useRemoteClientContext } from "../remote-client-context";
 import { canonicalModelName } from "../model-names";
 import { ABSORB_CHOOSE_MODEL_LABEL, ABSORB_TRY_AGAIN_LABEL, memoryModelSignInLabel } from "../memory-v2-copy";
+import { said } from "../words";
 
-export type ModelNoticeDetail = "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "not-answering" | "still-busy" | "too-small";
+export type ModelNoticeDetail = "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "not-answering" | "still-busy" | "spending-limit" | "too-small";
 
 export interface ModelNotice {
 	detail: ModelNoticeDetail;
@@ -127,11 +129,11 @@ export function MemoryWaysOnButtons({ ways, cause, credentialKey, row, busy }: {
 export function modelNoticeSentence(notice: ModelNotice): string {
 	if (notice.detail !== "quota" || !notice.quotaWay || !notice.modelName) return notice.sentence;
 	const wayOn = quotaWayOn(notice.quotaWay);
-	return `${notice.modelName} ${quotaCause(notice.quotaWay)}. Nothing was lost.${wayOn ? ` ${wayOn}` : ""}`;
+	return said(`${notice.modelName} ${quotaCause(notice.quotaWay)}. Nothing was lost.${wayOn ? ` ${wayOn}` : ""}`); // not shown
 }
 
 function isNoticeDetail(value: unknown): value is ModelNoticeDetail {
-	return value === "signed-out" || value === "quota" || value === "not-offered" || value === "not-on-account" || value === "region-or-plan" || value === "gateway-refused" || value === "gateway-not-found" || value === "not-answering" || value === "still-busy";
+	return value === "signed-out" || value === "quota" || value === "not-offered" || value === "not-on-account" || value === "region-or-plan" || value === "gateway-refused" || value === "gateway-not-found" || value === "not-answering" || value === "still-busy" || value === "spending-limit";
 }
 
 /**

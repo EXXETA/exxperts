@@ -32,6 +32,8 @@ function markDownloaded(file: string, warn: (message: string) => void): void {
  */
 export function markDownloads(session: Session, warn: (message: string) => void): void {
   session.on("will-download", (_event, item) => {
+    // Without a title the dialog carries the address the page made the file at.
+    item.setSaveDialogOptions({ title: `Save ${item.getFilename()}` });
     item.once("done", (_done, state) => {
       if (state === "completed" && item.getSavePath()) markDownloaded(item.getSavePath(), warn);
     });

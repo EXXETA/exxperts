@@ -4,14 +4,18 @@
 // keeps what is said in it: Remember reads the person's message and its answer,
 // and the conversation's session file holds both [control: the save first, as
 // the page mostly does].
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
+
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-room-bind-order-home-"));
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -66,12 +70,7 @@ async function startServer(probeEnv: Record<string, string>): Promise<Server> {
 	env.EXXETA_HOME = repoRoot;
 	env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 	env.NODE_OPTIONS = `${env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ` : ""}--import ${preloadUrl}`;
-	const child = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env,
-	});
+	const child = startSmokeServer({ env });
 	const output: string[] = [];
 	child.stdout.on("data", (chunk) => output.push(String(chunk)));
 	child.stderr.on("data", (chunk) => output.push(String(chunk)));

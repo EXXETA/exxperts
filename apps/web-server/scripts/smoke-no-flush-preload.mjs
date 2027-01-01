@@ -30,7 +30,6 @@ import { isMainThread } from "node:worker_threads";
 export const KEEP_REAL_FLUSH = [
 	// The fsync row asks this drive to flush a file and a folder; under the no-op it would pass without asking.
 	"folder-contract-smoke.ts",
-	"folder-contract-faults-smoke.ts",
 	// One run end to end with every flush real: a room made, turns saved, a rename, Remember.
 	"room-state-message-smoke.ts",
 ];

@@ -133,7 +133,7 @@ interface AdapterArgs {
 	scripted: boolean;
 	out?: string;
 	keepHome: boolean;
-	/** Copy the sign-in from ~/.exxperts/agent for a real run (else RECALL_BENCH_AGENT_DIR names one). */
+	/** Have ~/.exxperts/agent lend the sign-in for a real run (else RECALL_BENCH_AGENT_DIR names who lends). */
 	signInFromHome?: boolean;
 	/** Carry on into an existing hypothesis file: its instances are skipped, the rest appended. */
 	resume: boolean;

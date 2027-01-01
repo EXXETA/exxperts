@@ -1,0 +1,13 @@
+/* A CARD WITH AN OFFER, on All rooms: its words, and at its right what to press. */
+.job-words { display: grid; flex: 1 1 320px; gap: 2px; min-width: 0; }
+.job-buttons { display: flex; flex: none; align-items: center; gap: 4px; margin-right: calc(-1 * var(--exx-btn-inset-sm)); }
+.jobs .job-failed { flex: 1 1 100%; margin: 0; color: var(--exx-danger); font-size: var(--size-small); }
+.jobs.is-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.landing .is-offer h2 { margin: 0; font-size: var(--size-body); }
+.jobs.is-offer .job-words > p { max-width: none; margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.settings-jobs-row { cursor: pointer; }
+
+@media (max-width: 760px) {
+	.job-words { flex-basis: calc(100% - 44px); }
+	.job-buttons { margin-left: auto; margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 12px)); }
+}

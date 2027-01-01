@@ -4,12 +4,15 @@
 #
 # What it does: downloads the prebuilt release archive for Windows (app +
 # vendored Node.js runtime, no Git/Node/npm needed to run it), verifies its
-# checksum, and unpacks it under $env:LOCALAPPDATA\Programs\exxperts. When the
-# archive path cannot finish (blocked download, no release yet, ...), it falls
-# back to the source install: check prerequisites (Git for Windows with Git
+# checksum, starts it once to see that it works here, and only then puts it
+# under $env:LOCALAPPDATA\Programs\exxperts. When the archive path
+# cannot finish (blocked download, no release yet, ...), it falls back to the
+# source install: check prerequisites (Git for Windows with Git
 # Bash, Node.js), clone the repo into $HOME\exxperts (override with
 # EXXPERTS_DIR), then run `npm install` and `npm run install:global`.
-# Re-running the same command updates an existing install either way.
+# Re-running the same command updates an existing install either way, and never
+# puts an older version over a newer one. The source install takes the newest
+# release too, not what main holds since.
 #
 # Env overrides:
 #   EXXPERTS_INSTALL_METHOD  unset: archive first, source fallback.
@@ -27,10 +30,160 @@
 $ErrorActionPreference = "Stop"
 
 $script:RepoUrl = if ($env:EXXPERTS_REPO) { $env:EXXPERTS_REPO } else { "https://github.com/EXXETA/exxperts.git" }
+$script:ReleasesUrl = "https://github.com/EXXETA/exxperts/releases"
 $script:PkgName = "@exxeta/exxperts-app"
 
-function Say([string]$Message) { Write-Host "[exxperts] $Message" }
+# Somebody watching a window sees the steps drawn: one line each, with a sign that
+# moves while it lasts and a tick once it is done. Everywhere else (a log, a pipe,
+# CI) each step is a plain line that begins with [exxperts]. install.sh does the
+# same. No sign is written out below: Windows PowerShell reads a file without a
+# byte order mark in the computer's own old encoding.
+$script:Drawn = $false
+try { $script:Drawn = $Host.Name -eq "ConsoleHost" -and -not [Console]::IsOutputRedirected -and -not $env:CI -and [Console]::WindowWidth -gt 20 } catch {}
+$script:Tick = [string][char]0x221A
+$script:Cross = "x"
+$script:Turns = "-", "\", "|", "/"
+if ($env:WT_SESSION) {
+    $script:Tick = [string][char]0x2713
+    $script:Cross = [string][char]0x2717
+    $script:Turns = 0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [string][char]$_ }
+}
+$script:Turn = 0
+$script:StepWords = ""
+$script:StepWidth = 0
+$script:Told = $false
+
+function Write-Part([string]$Text, [string]$Colour = "") {
+    if (-not $Colour -or $env:NO_COLOR) { Write-Host $Text -NoNewline }
+    elseif ($Colour -eq "Lilac") {
+        # The app's lilac where the window has that many colours.
+        if ($Host.UI.PSObject.Properties["SupportsVirtualTerminal"] -and $Host.UI.SupportsVirtualTerminal) {
+            $escape = [char]27
+            Write-Host "$escape[38;2;140;165;255m$Text$escape[0m" -NoNewline
+        }
+        else { Write-Host $Text -NoNewline -ForegroundColor Cyan }
+    }
+    else { Write-Host $Text -NoNewline -ForegroundColor $Colour }
+}
+function Clear-Step {
+    if ($script:StepWidth) { Write-Host ("`r" + (" " * $script:StepWidth) + "`r") -NoNewline }
+    $script:StepWidth = 0
+}
+function Write-Step([string]$Sign, [string]$Colour, [string]$Behind = "") {
+    # Written over what stands there, not cleared first: that would flicker.
+    $width = 4 + $script:StepWords.Length
+    Write-Host "`r  " -NoNewline
+    Write-Part $Sign $Colour
+    Write-Host (" " + $script:StepWords) -NoNewline
+    if ($Behind) { Write-Part "  $Behind" "DarkGray"; $width += 2 + $Behind.Length }
+    if ($script:StepWidth -gt $width) { Write-Host (" " * ($script:StepWidth - $width)) -NoNewline }
+    $script:StepWidth = $width
+}
+# Under the steps, set in and folded to the window.
+function Write-Under([string]$Text, [string]$Sign = "") {
+    $wide = [Math]::Max(34, [Math]::Min(94, [Console]::WindowWidth - 6))
+    foreach ($line in $Text -split "`r?`n") {
+        $rest = $line.TrimEnd()
+        do {
+            $cut = $rest.Length
+            if ($cut -gt $wide) {
+                $cut = $rest.LastIndexOf(" ", $wide)
+                if ($cut -lt 1 -or -not $rest.Substring(0, $cut).Trim()) { $cut = $wide }
+            }
+            if ($Sign) { Write-Host "  " -NoNewline; Write-Part $Sign "Red"; Write-Host " " -NoNewline; $Sign = "" }
+            else { Write-Host "    " -NoNewline }
+            Write-Host $rest.Substring(0, $cut)
+            $rest = $rest.Substring($cut)
+            if ($cut -lt $wide -or $rest.StartsWith(" ")) { $rest = $rest.TrimStart() }
+        } while ($rest)
+    }
+}
+
+function Say([string]$Message) {
+    if (-not $script:Drawn) { Write-Host "[exxperts] $Message"; return }
+    Clear-Step
+    Write-Under $Message
+    if ($script:StepWords) { Write-Step "." "DarkGray" }
+}
+# A step begins: the words drawn, and the ones a log has.
+function Start-Step([string]$Words, [string]$Plain = "") {
+    if (-not $script:Drawn) { if ($Plain) { Say $Plain }; return }
+    $script:StepWords = $Words
+    Write-Step "." "DarkGray"
+}
+function Complete-Step([string]$Words, [string]$Behind = "", [string]$Plain = "") {
+    if (-not $script:Drawn) { if ($Plain) { Say $Plain }; return }
+    $script:StepWords = $Words
+    Write-Step $script:Tick "Green" $Behind
+    Write-Host ""
+    $script:StepWords = ""
+    $script:StepWidth = 0
+}
+function Stop-Step {
+    if (-not $script:Drawn -or -not $script:StepWords) { return }
+    Write-Step $script:Cross "Red"
+    Write-Host ""
+    $script:StepWords = ""
+    $script:StepWidth = 0
+}
+function Step-Sign([string]$Behind = "") {
+    Write-Step $script:Turns[$script:Turn % $script:Turns.Count] "Lilac" $Behind
+    $script:Turn++
+}
+function Show-Cursor([bool]$Shown) { try { [Console]::CursorVisible = $Shown } catch {} }
+
+# Runs a program and returns how it ended. Where the steps are drawn, the sign
+# keeps moving meanwhile, and what the program wrote is shown only when it failed.
+function Invoke-During([string]$File, [string[]]$Arguments) {
+    if (-not $script:Drawn) {
+        # Out-Host: whatever it says would else be part of this function's answer.
+        & $File @Arguments | Out-Host
+        return $LASTEXITCODE
+    }
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $File
+    $start.Arguments = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join " "
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $start.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        $said = $process.StandardOutput.ReadToEndAsync(), $process.StandardError.ReadToEndAsync()
+        Show-Cursor $false
+        while (-not $process.WaitForExit(100)) { Step-Sign }
+        if ($process.ExitCode -ne 0) {
+            Stop-Step
+            $text = (($said | ForEach-Object { $_.Result }) -join "`n" -split "`r?`n" | Where-Object { $_ -notlike "?exxperts? still starting*" }) -join "`n"
+            if ($text.Trim()) { Write-Under $text.Trim() }
+        }
+        return $process.ExitCode
+    }
+    finally {
+        Show-Cursor $true
+        # Ctrl+C reached it too, and it may still have something to end.
+        if (-not $process.HasExited -and -not $process.WaitForExit(12000)) { try { $process.Kill() } catch {} }
+        $process.Dispose()
+    }
+}
+# After a failed step, from the clone in $Dir: every check, each failed one
+# with its fix.
+function Show-WhatsWrong([string]$Dir) {
+    Write-Host ""
+    try { & node (Join-Path $Dir "scripts/check-install.mjs") | Out-Host } catch { }
+    Write-Host ""
+}
 function Fail([string]$Message) {
+    if ($script:Drawn) {
+        Clear-Step
+        $script:StepWords = ""
+        Write-Host ""
+        Write-Under $Message $script:Cross
+        Write-Host ""
+        $script:Told = $true
+        throw "exxperts install failed (see the message above)"
+    }
     foreach ($line in $Message -split "`n") { Write-Host "[exxperts] $line" -ForegroundColor Red }
     # throw, not exit: under `irm | iex` an exit would close the user's
     # PowerShell window and take the message above with it.
@@ -89,7 +242,7 @@ function Test-Prerequisites {
         Fail "Git Bash (bash.exe) was not found. exxperts needs Git for Windows 2.40 or newer, which includes it. Install it from https://gitforwindows.org, then re-run this command."
     }
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-        Fail ("Node.js is not installed. Install Node.js 20.6 or newer from https://nodejs.org, then`n" +
+        Fail ("Node.js is not installed. Install Node.js 20.19 or newer from https://nodejs.org, then`n" +
             "re-run this command. No admin rights? The ZIP download from nodejs.org needs none:`n" +
             "unpack it into a folder you own and add that folder to your PATH.")
     }
@@ -102,8 +255,8 @@ function Test-Prerequisites {
 
     $nodeVersionRaw = (& node --version).Trim()
     $nodeVersion = [version]($nodeVersionRaw.TrimStart("v"))
-    if ($nodeVersion -lt [version]"20.6.0") {
-        Fail "Node.js $nodeVersionRaw is too old; exxperts needs Node.js 20.6 or newer. Update it from https://nodejs.org, then re-run this command."
+    if ($nodeVersion -lt [version]"20.19.0") {
+        Fail "Node.js $nodeVersionRaw is too old; exxperts needs Node.js 20.19 or newer. Update it from https://nodejs.org, then re-run this command."
     }
 
     # npm 12 refuses to run on Node versions outside its own engines range
@@ -189,6 +342,29 @@ function Test-GitSucceeds([string[]]$GitArgs) {
     return $LASTEXITCODE -eq 0
 }
 
+# The newest release's tag, for a clone that comes from the public repository: main can be ahead of it with work nobody
+# has been given yet. Nothing for a fork or another branch, which is taken as it stands.
+function Get-ReleaseTag([string]$Dir) {
+    $ErrorActionPreference = "Continue"
+    $PSNativeCommandUseErrorActionPreference = $false
+    if ("$(& git -C $Dir config --get remote.origin.url)".Trim() -notmatch '[/:]EXXETA/exxperts(\.git)?$') { return "" }
+    if ("$(& git -C $Dir symbolic-ref --quiet --short HEAD)".Trim() -ne "main") { return "" }
+    Test-GitSucceeds @("-C", $Dir, "fetch", "--quiet", "--tags", "origin") | Out-Null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $request = [System.Net.WebRequest]::Create("$($script:ReleasesUrl)/latest")
+        $request.Method = "HEAD"
+        $request.UserAgent = "exxperts-installer"
+        $request.Timeout = 30000
+        $response = $request.GetResponse()
+        $at = $response.ResponseUri.AbsoluteUri
+        $response.Close()
+        if ($at -match '/releases/tag/(v[0-9][0-9A-Za-z.]*)$') { return $Matches[1] }
+    }
+    catch {}
+    return "$(@(& git -C $Dir tag --list "v[0-9]*" --sort=-v:refname) | Where-Object { $_ -notlike "*-*" } | Select-Object -First 1)"
+}
+
 # Bring an existing clone up to date. Skips quietly when the clone has no
 # upstream branch to pull from (e.g. a CI checkout on a detached commit).
 function Update-Clone([string]$Dir) {
@@ -197,7 +373,9 @@ function Update-Clone([string]$Dir) {
         return
     }
     Say "updating existing clone in $Dir ..."
-    & git -C $Dir pull --ff-only
+    $tag = Get-ReleaseTag $Dir
+    # A clone that is ahead of the release already stays where it is.
+    if ($tag) { & git -C $Dir merge --ff-only $tag } else { & git -C $Dir pull --ff-only }
     if ($LASTEXITCODE -ne 0) {
         Fail ("could not update ${Dir}: the clone has local changes or has diverged from the remote.`n" +
             "Either commit/stash your changes and run 'git pull' there yourself,`n" +
@@ -286,18 +464,53 @@ function Get-ArchiveSource {
     # like install.sh. A release missing the sums file surfaces later as the
     # distinct "could not download the checksum file" fallback reason.
     foreach ($release in @($releases)) {
-        $asset = @($release.assets) | Where-Object { $_.name -like "exxperts-*-win-x64.zip" } | Select-Object -First 1
+        $asset = @($release.assets) | Where-Object { $_.name -like "exxperts-[0-9]*-win-x64.zip" } | Select-Object -First 1
         if (-not $asset) { continue }
         $sums = $asset.browser_download_url -replace '/[^/]+$', '/SHA256SUMS.txt'
-        return @{ Archive = $asset.browser_download_url; Sums = $sums }
+        return @{ Archive = $asset.browser_download_url; Sums = $sums; Size = [long]$asset.size }
     }
     $script:ArchiveFailReason = "no published release has a win-x64 archive yet"
     return $null
 }
 
+function Get-Megabytes([long]$Have, [long]$Size = 0) {
+    $have = [Math]::Floor($Have / 1000000)
+    if ($Size -gt 0) { return "$have of $([Math]::Floor($Size / 1000000)) MB" }
+    return "$have MB"
+}
+
+# Downloads piece by piece, so that the step can say how far it is.
+function Receive-WithProgress([string]$Source, [string]$Dest, [long]$Size) {
+    $request = [System.Net.WebRequest]::Create($Source)
+    $request.UserAgent = "exxperts-installer"
+    $request.Timeout = 60000
+    $request.ReadWriteTimeout = 60000
+    $response = $request.GetResponse()
+    try {
+        if ($Size -le 0) { $Size = $response.ContentLength }
+        $from = $response.GetResponseStream()
+        $to = [System.IO.File]::Create($Dest)
+        try {
+            $piece = New-Object byte[] 262144
+            $have = [long]0
+            $since = [System.Diagnostics.Stopwatch]::StartNew()
+            Show-Cursor $false
+            Step-Sign (Get-Megabytes 0 $Size)
+            while (($read = $from.Read($piece, 0, $piece.Length)) -gt 0) {
+                $to.Write($piece, 0, $read)
+                $have += $read
+                if ($since.ElapsedMilliseconds -ge 100) { Step-Sign (Get-Megabytes $have $Size); $since.Restart() }
+            }
+            if ($response.ContentLength -gt 0 -and $have -ne $response.ContentLength) { throw "the connection ended too early" }
+        }
+        finally { $to.Dispose(); $from.Dispose(); Show-Cursor $true }
+    }
+    finally { $response.Close() }
+}
+
 # Fetches <Source> (an https URL, or a local file path mostly for CI and
 # air-gapped installs via EXXPERTS_ARCHIVE_URL) to <Dest>.
-function Get-ArchiveFile([string]$Source, [string]$Dest) {
+function Get-ArchiveFile([string]$Source, [string]$Dest, [long]$Size = 0) {
     if ($Source -notmatch '^https?://') {
         try {
             if (-not (Test-Path -LiteralPath $Source)) {
@@ -319,7 +532,8 @@ function Get-ArchiveFile([string]$Source, [string]$Dest) {
     $ProgressPreference = "SilentlyContinue"
     try {
         try {
-            Invoke-WebRequest -Uri $Source -OutFile $Dest -UseBasicParsing
+            if ($script:Drawn) { Receive-WithProgress $Source $Dest $Size }
+            else { Invoke-WebRequest -Uri $Source -OutFile $Dest -UseBasicParsing }
         }
         catch {
             Say "download failed once ($($_.Exception.Message)); retrying ..."
@@ -328,6 +542,7 @@ function Get-ArchiveFile([string]$Source, [string]$Dest) {
         return $true
     }
     catch {
+        Stop-Step
         Say "download failed: $Source"
         Say ("  " + $_.Exception.Message)
         Say "If the error above mentions an SSL/TLS certificate, your company network inspects"
@@ -367,8 +582,7 @@ function Expand-ZipArchive([string]$ZipPath, [string]$Dest) {
     if ($sysDir) {
         $tarExe = Join-Path $sysDir "tar.exe"
         if (Test-Path -LiteralPath $tarExe) {
-            & $tarExe -xf $ZipPath -C $Dest
-            if ($LASTEXITCODE -eq 0) { return }
+            if ((Invoke-During $tarExe @("-xf", $ZipPath, "-C", $Dest)) -eq 0) { return }
             Say "tar.exe could not extract the archive; trying the built-in .NET extraction ..."
         }
     }
@@ -414,7 +628,8 @@ function Add-DirToUserPath([string]$Dir) {
                 $newPath = if ($userPath.Trim()) { $Dir + ";" + $userPath.TrimStart(";") } else { $Dir }
                 $key.SetValue("Path", $newPath, $kind)
                 $persisted = $true
-                Say "added $Dir to the front of your user PATH; new terminals pick it up automatically."
+                if ($script:Drawn) { Complete-Step "Every new terminal knows the exxperts command" }
+                else { Say "added $Dir to the front of your user PATH; new terminals pick it up automatically." }
             }
         }
         finally { $key.Dispose() }
@@ -565,6 +780,82 @@ function Move-DirWithRetry {
     return $false
 }
 
+# An unpacked version that says its number can still fail to start here, so it
+# is started once before anything of the installed one is touched. install.sh
+# holds the same words.
+$script:TryStart = @'
+// Starts the new version once, on a free port and in an empty folder of its own,
+// and stops it again. Ends well only when it answered.
+const { spawn, spawnSync } = require("node:child_process"), http = require("node:http"), net = require("node:net"), path = require("node:path");
+const [app, home] = process.argv.slice(2), win = process.platform === "win32", env = { ...process.env };
+// Nothing of the person's may be found: not their data, and no setting that names it.
+for (const name of Object.keys(env)) if (/^((EXXPERTS|EXXETA|PI|XDG|NODE)_.*|PORT)$/i.test(name)) delete env[name];
+Object.assign(env, win ? { USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") } : { HOME: home });
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const answers = (port) => new Promise((resolve) => {
+  const asked = http.get({ host: "127.0.0.1", port, path: "/healthz", timeout: 2000 }, (answer) => { answer.resume(); resolve(answer.statusCode === 200); });
+  asked.on("timeout", () => asked.destroy());
+  asked.on("error", () => resolve(false));
+});
+const probe = net.createServer();
+probe.on("error", (error) => { console.log(error.message); process.exit(1); });
+probe.listen(0, "127.0.0.1", () => {
+  const { port } = probe.address();
+  probe.close(async () => {
+    const child = spawn(process.execPath, [path.join(app, "bin", "exxperts.cjs"), "web", "--no-open", "--port", String(port)], { cwd: home, env, detached: !win, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let said = "", over = false;
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (text) => { said = (said + text).slice(-20000); });
+    child.on("error", (error) => { said += error.message; over = true; });
+    child.on("exit", () => { over = true; });
+    // The server is a child of the command, so both are ended together.
+    const end = (signal) => {
+      if (win) return void spawnSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      try { process.kill(-child.pid, signal); } catch {}
+    };
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => { end("SIGKILL"); process.kill(process.pid, signal); });
+    let good = false;
+    const begun = Date.now();
+    for (let told = begun; !over && !good && Date.now() - begun < 300000;) {
+      good = await answers(port);
+      if (!good) await wait(250);
+      if (Date.now() - told > 30000) { told = Date.now(); console.log("[exxperts] still starting ..."); }
+    }
+    good = good && !over;
+    if (!good) console.log(said.trim().split("\n").slice(-15).join("\n").replace(/token=[^\s"'&]+/g, "token=..."));
+    end("SIGTERM");
+    for (let waited = 0; !over && waited < 10000; waited += 100) await wait(100);
+    end("SIGKILL");
+    process.exit(good ? 0 : 1);
+  });
+});
+'@
+
+# $true when the unpacked version in $NewTree starts, in an empty folder of its own under $Tmp.
+function Test-NewVersionStarts([string]$NewTree, [string]$Tmp) {
+    try {
+        $tryScript = Join-Path $Tmp "try-start.cjs"
+        $tryHome = Join-Path $Tmp "first-start"
+        New-Item -ItemType Directory -Path $tryHome -Force | Out-Null
+        [System.IO.File]::WriteAllText($tryScript, $script:TryStart)
+        return (Invoke-During (Join-Path $NewTree "vendor\node\node.exe") @($tryScript, (Join-Path $NewTree "app"), $tryHome)) -eq 0
+    }
+    catch { return $false }
+}
+
+# The last words, where the steps are drawn.
+function Write-AllSet([string]$Version, [string]$Where) {
+    Write-Host ""
+    Write-Part "  exxperts $Version is ready." "White"
+    Write-Host "`n"
+    foreach ($row in @(@("Start it  ", "exxperts"), @("Update it ", "run this same command again"),
+        @("Your rooms", "in $HOME\.exxperts; installing never touches them"), @("The app   ", $Where))) {
+        Write-Part "  $($row[0])   " "DarkGray"
+        Write-Part $row[1] $(if ($row[1] -eq "exxperts") { "Lilac" } else { "" })
+        Write-Host ""
+    }
+    Write-Host ""
+}
+
 function Install-FromArchive {
     if (-not $env:LOCALAPPDATA) {
         $script:ArchiveFailReason = "LOCALAPPDATA is not set"
@@ -580,6 +871,19 @@ function Install-FromArchive {
     $source = Get-ArchiveSource
     if (-not $source) { return $false }
 
+    # The newest release can be older than what is here, when a release was taken back. Rooms that a newer version has
+    # changed may not suit an older one, so that is only done for somebody who names the archive (EXXPERTS_ARCHIVE_URL).
+    $have = ""
+    try { $have = (Get-Content (Join-Path $env:LOCALAPPDATA "Programs\exxperts\exxperts\app\package.json") -Raw -ErrorAction Stop | ConvertFrom-Json).version } catch {}
+    if (-not $env:EXXPERTS_ARCHIVE_URL -and $have -match '^\d+\.\d+\.\d+') {
+        $haveNumber = [version]$Matches[0]
+        if ((Split-Path -Leaf $source.Archive) -match '^exxperts-(\d+\.\d+\.\d+)' -and $haveNumber -gt [version]$Matches[1]) {
+            Say "You have exxperts $have. The newest release is $($Matches[1]), which is older."
+            Say "Nothing was changed: rooms that a newer version has used may not work in an older one."
+            return $true
+        }
+    }
+
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("exxperts-install-" + [System.IO.Path]::GetRandomFileName())
     try {
         New-Item -ItemType Directory -Path $tmp -Force | Out-Null
@@ -593,8 +897,8 @@ function Install-FromArchive {
         $archivePath = Join-Path $tmp $archiveName
         $sumsPath = Join-Path $tmp "SHA256SUMS.txt"
 
-        Say "downloading $archiveName ..."
-        if (-not (Get-ArchiveFile $source.Archive $archivePath)) {
+        Start-Step "Downloading" "downloading $archiveName ..."
+        if (-not (Get-ArchiveFile $source.Archive $archivePath $source.Size)) {
             $script:ArchiveFailReason = "could not download the release archive"
             return $false
         }
@@ -602,6 +906,9 @@ function Install-FromArchive {
             $script:ArchiveFailReason = "could not download the checksum file"
             return $false
         }
+        Complete-Step "Downloaded" (Get-Megabytes (Get-Item -LiteralPath $archivePath).Length)
+
+        Start-Step "Checking that it is the released file"
 
         $expected = ""
         foreach ($line in (Get-Content $sumsPath)) {
@@ -624,12 +931,13 @@ function Install-FromArchive {
             return $false
         }
         if ($actual -ne $expected) {
-            Say "WARNING: checksum mismatch for $archiveName (expected $expected, got $actual)."
-            Say "WARNING: the download may be corrupted or tampered with; not installing it."
-            $script:ArchiveFailReason = "checksum verification failed"
-            return $false
+            # Not a case for the source install: whoever changed the download should not get the machine to go on by another way.
+            Fail ("checksum mismatch for $archiveName (expected $expected, got $actual).`n" +
+                "The download is damaged, or it isn't the one that was released. Nothing was installed.`n" +
+                "Re-run this command. If it says the same again, please report it before you install:`n" +
+                "  https://github.com/EXXETA/exxperts/issues")
         }
-        Say "checksum verified."
+        Complete-Step "Checked: it is the released file" "" "checksum verified."
 
         $base = Join-Path $env:LOCALAPPDATA "Programs\exxperts"
         $tree = Join-Path $base "exxperts"
@@ -701,7 +1009,7 @@ function Install-FromArchive {
                 }
             }
 
-            Say "unpacking to $tree ..."
+            Start-Step "Unpacking" "unpacking to $tree ..."
             $staging = Join-Path $base (".staging-" + [System.IO.Path]::GetRandomFileName())
             try {
                 New-Item -ItemType Directory -Path $staging -Force | Out-Null
@@ -719,14 +1027,31 @@ function Install-FromArchive {
                 return $false
             }
 
+            Complete-Step "Unpacked"
+
+            Start-Step "Starting it once to see that it works here" "starting it once to see that it works here; on a slow computer that takes a minute or two ..."
+            if (-not (Test-NewVersionStarts $newTree $tmp)) {
+                Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $tree) {
+                    Fail ("The new version doesn't start on this computer (its last words are above). Your exxperts stays as it was.`n" +
+                        "Please report it, with those words: https://github.com/EXXETA/exxperts/issues")
+                }
+                $script:ArchiveFailReason = "the downloaded app doesn't start on this computer"
+                return $false
+            }
+
+            Complete-Step "It works on this computer"
+
             # Update in place: keep the old tree around (renamed aside) until the
             # new one passes its self-check, and carry the user's app\.env forward.
             # A rename that throws here, right after the probe above succeeded,
             # is the same locked-tree condition; falling back to a 3 GB source
             # build would not fix it, so it is the probe's hard failure instead.
             $old = ""
+            $before = ""
             if (Test-Path -LiteralPath $tree) {
-                Say "updating existing install in $tree ..."
+                try { $before = (Get-Content (Join-Path $tree "app\package.json") -Raw | ConvertFrom-Json).version } catch {}
+                Start-Step "Putting it in place of the old one" "updating existing install in $tree ..."
                 $old = Join-Path $base (".old-" + [System.IO.Path]::GetRandomFileName())
                 if (-not (Move-DirWithRetry $tree $old)) {
                     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
@@ -736,7 +1061,13 @@ function Install-FromArchive {
                 # snapshot: what a failure would restore is exactly what was read.
                 $envFile = Join-Path $old "app\.env"
                 if ((Test-Path -LiteralPath $envFile) -and -not (Test-Path -LiteralPath (Join-Path $newTree "app\.env"))) {
-                    try { Copy-Item -LiteralPath $envFile -Destination (Join-Path $newTree "app\.env") } catch {}
+                    try { Copy-Item -LiteralPath $envFile -Destination (Join-Path $newTree "app\.env") -ErrorAction Stop }
+                    catch {
+                        Move-DirWithRetry $old $tree | Out-Null
+                        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+                        Fail ("Your settings in $tree\app\.env could not be copied. Your exxperts stays as it was.`n" +
+                            "Check that the disk has room and that you may read that file, then re-run this command.")
+                    }
                 }
             }
             if (-not (Move-DirWithRetry $newTree $tree)) {
@@ -770,8 +1101,9 @@ function Install-FromArchive {
                 return $false
             }
 
-            # Self-check: the installed launcher must run and report the version
-            # packed into the archive, before the old tree is deleted.
+            # Self-check: the app started above; now the installed launcher must
+            # find it and report the version packed into the archive, before the
+            # old tree is deleted.
             $version = ""
             try { $version = (Get-Content (Join-Path $tree "app\package.json") -Raw | ConvertFrom-Json).version } catch {}
             $reported = ""
@@ -786,6 +1118,8 @@ function Install-FromArchive {
                 return $false
             }
             if ($old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+            if ($before -and $before -ne $version) { Complete-Step "Updated from $before" }
+            else { Complete-Step "Installed" }
         }
         finally {
             Remove-Item -LiteralPath $lockDir -Force -ErrorAction SilentlyContinue
@@ -797,6 +1131,11 @@ function Install-FromArchive {
         if (Test-ExxpertsClone (Join-Path $HOME "exxperts")) {
             Say "note: the source clone at $HOME\exxperts is no longer needed to run exxperts."
             Say "Keep it for development, or delete it by hand if you want the space back."
+        }
+
+        if ($script:Drawn) {
+            Write-AllSet $version $tree
+            return $true
         }
 
         Say ""
@@ -850,6 +1189,11 @@ function Install-FromSource {
                 "TLS: ask IT for the corporate root certificate (a .pem file) and point git at it with`n" +
                 "  git config --global http.sslCAInfo C:\path\to\corp-root.pem")
         }
+        $tag = Get-ReleaseTag $dir
+        if ($tag) {
+            & git -C $dir reset --quiet --hard $tag
+            if ($LASTEXITCODE -ne 0) { Fail "could not go to $tag in $dir." }
+        }
     }
 
     Push-Location $dir
@@ -857,9 +1201,10 @@ function Install-FromSource {
         Say "installing dependencies (npm install) ..."
         & npm.cmd install
         if ($LASTEXITCODE -ne 0) {
-            Fail ("npm install failed. From $dir, run 'npm run doctor'; it checks every layer and prints the fix.`n" +
-                "If the error above mentions EPERM, EBUSY, or a file in use: close exxperts if it is`n" +
-                "running (Windows locks its files while it runs), then re-run this command. If it keeps`n" +
+            Show-WhatsWrong $dir
+            Fail ("npm install failed. The list above says what exxperts found wrong, and the fix.`n" +
+                "If npm's own error before it mentions EPERM, EBUSY, or a file in use: close exxperts if`n" +
+                "it is running (Windows locks its files while it runs), then re-run this command. If it keeps`n" +
                 "failing with exxperts closed, an antivirus may be scanning the install; add an`n" +
                 "exclusion for $dir and re-run.`n" +
                 "If it mentions a certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE, SELF_SIGNED_CERT_IN_CHAIN),`n" +
@@ -872,9 +1217,10 @@ function Install-FromSource {
         Say "this builds the whole app; give it a few minutes."
         & npm.cmd run install:global
         if ($LASTEXITCODE -ne 0) {
-            Fail ("the build-and-install step failed. From $dir, run 'npm run doctor'; it checks every layer and prints the fix.`n" +
-                "If the error above mentions EPERM, EBUSY, or a file in use: close exxperts if it is`n" +
-                "running (Windows locks its files while it runs), then re-run this command. If it keeps`n" +
+            Show-WhatsWrong $dir
+            Fail ("the build-and-install step failed. The list above says what exxperts found wrong, and the fix.`n" +
+                "If the build's own error before it mentions EPERM, EBUSY, or a file in use: close exxperts if`n" +
+                "it is running (Windows locks its files while it runs), then re-run this command. If it keeps`n" +
                 "failing with exxperts closed, an antivirus may be scanning the install; add an`n" +
                 "exclusion for $dir and re-run.")
         }
@@ -914,6 +1260,10 @@ function Install-FromSource {
         Say "then open a new terminal. (Alternatively, run 'exxperts.cmd' or use cmd.exe.)"
     }
 
+    if ($script:Drawn) {
+        Write-AllSet $script:InstalledVersion $dir
+        return
+    }
     Say ""
     Say "all set. Start exxperts with:"
     Say ""
@@ -926,7 +1276,12 @@ function Install-FromSource {
 }
 
 function Install-Exxperts {
-    Say "official exxperts installer"
+    if ($script:Drawn) {
+        Write-Host ""
+        Write-Part "  exxperts" "White"
+        Write-Host "`n"
+    }
+    else { Say "official exxperts installer" }
 
     # -eq on strings is case-insensitive in PowerShell, matching install.sh's
     # normalized comparison.
@@ -949,9 +1304,20 @@ function Install-Exxperts {
         if ($method -eq "archive") {
             Fail "archive install failed ($reason), and EXXPERTS_INSTALL_METHOD=archive rules out the source fallback."
         }
+        Stop-Step
         Say "archive install unavailable ($reason); falling back to the source install."
     }
     Install-FromSource
 }
 
-Install-Exxperts
+# $true when the command was typed into a window that stays open.
+function Test-TypedHere {
+    $with = @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1 | Where-Object { $_ -notmatch "^[-/]no[lp]" })
+    return $with.Count -eq 0 -or @($with -match "^[-/]noe").Count -gt 0
+}
+
+try { Install-Exxperts }
+catch {
+    # The words above say it all to whoever typed this. A script that runs it still has to hear of the failure.
+    if (-not ($script:Told -and (Test-TypedHere))) { throw }
+}

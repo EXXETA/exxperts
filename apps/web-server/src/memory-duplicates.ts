@@ -44,6 +44,9 @@
 // predicate per question, in one place, is the point.
 
 import { nearDuplicateTopicTitle } from "./absorb-ops.js";
+import { BROUGHT_IN_ADDRESS } from "./memory-brought.js";
+import { SAYS_NO } from "./says-no.js";
+import { monthsIn, weekdaysIn } from "./years-in-notes.js";
 import { dayWords, type MemoryDocument, type MemorySection } from "./memory-entries.js";
 
 /** One note as a duplicate pair names it: where it lives and what it says. */
@@ -134,7 +137,7 @@ const MUST_KEEP_MARKERS = /\*\*must-keep\b:?\*{0,2}/gi;
 /** The `(saved YYYY-MM-DD)` stamp older memories carry inside a note's words. */
 const SAVED_STAMPS = /\(saved [^)]*\)/gi;
 /** The address the context render writes into a note's first line: `[m-0031]`, `[m-0031 · pinned]`. */
-const BRACKETED_IDS = /\[[A-Za-z][\w-]*(?:\s*·\s*pinned)?\]/g;
+const BRACKETED_IDS = new RegExp(String.raw`\[[A-Za-z][\w-]*(?:\s*·\s*pinned)?(?:${BROUGHT_IN_ADDRESS})?\]`, "g");
 const LINE_TERMINATORS_G = /\r\n?|[\u2028\u2029]/g;
 
 /** A note's words without the system's own marks: no bullet, no marker, no stamp, no id. Casing and punctuation kept. */
@@ -425,7 +428,95 @@ function isNameAnchor(anchor: number, a: AnalyzedNote, b: AnalyzedNote): boolean
 	return [...groupsAt(a, anchor), ...groupsAt(b, anchor)].every((group) => group.tokens.every((token) => !VALUE_WORD_SET.has(token)));
 }
 
+// --- Two notes of the same words that don't say the same ----------------------
+
+/** What a name is written with beside its letters: "C++" and "C#" are not "C". */
+const NAME_SIGNS = /(?<=\p{L})[+#]+/gu;
+/** What turns a number into another: "-18", "minus 18", "< 40". Not the dash of a range or a list. */
+const NUMBER_SIGNS = /(?<!\S)(?:[-−](?=\p{N})|(?:minus|moins|menos|meno|min)\s+(?=\p{N})|(?:[<>]=?|[≤≥])\s*(?=[-−]?\p{N}))/giu;
+const UNIT_SIGNS = /[€$£¥₹%]/gu;
+const signsOf = (text: string, signs: RegExp): string => (text.match(signs) ?? []).map((sign) => (/^(?:[-−]|\p{L})/u.test(sign) ? "-" : sign.trim())).sort().join(" ");
+
+/** Where one part of a sentence ends and the next begins: "500 euros in March and 600 in April", "Lena pays 40, Marco 55". */
+const PART_ENDS = /[,;:.!?]\s|[\n()–—]|\s-\s/u;
+const JOINS_PARTS = new Set(["and", "but", "while", "whereas", "und", "aber", "während", "et", "mais", "y", "pero", "e", "ma", "mas", "en", "maar"]);
+
+/** A word where it stands: in which part of the note, and what is next to it there. */
+interface PlacedWord {
+	word: string;
+	part: number;
+	before: string;
+	after: string;
+	capital: boolean;
+}
+
+/** "31.12.2026" as "2026-12-31": one day written in two ways has its figures in another order. */
+const DAY_FIRST = /(?<!\d)(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})(?!\d)/gu;
+
+function placedWords(note: AnalyzedNote): PlacedWord[] {
+	const text = note.stripped.replace(DAY_FIRST, "$3-$2-$1");
+	let part = 0;
+	let end = 0;
+	const placed: PlacedWord[] = [];
+	for (const match of text.matchAll(GROUPED_NUMBER_OR_WORD_RUNS)) {
+		const word = comparableToken(match[0].replace(/[.,]/g, "").toLowerCase());
+		if (placed.length > 0 && (PART_ENDS.test(text.slice(end, match.index)) || JOINS_PARTS.has(word))) part += 1;
+		end = match.index + match[0].length;
+		if (JOINS_PARTS.has(word)) continue;
+		const last = placed.at(-1);
+		const beside = last?.part === part ? last : undefined;
+		if (beside) beside.after = word;
+		placed.push({ word, part, before: beside?.word ?? "", after: "", capital: /^\p{Lu}/u.test(match[0]) });
+	}
+	return placed;
+}
+
+/**
+ * Whether two notes of the same words give their values to different things: "500 in March and 600 in April" against "600
+ * in March and 500 in April", "Lena pays Marco" against "Marco pays Lena". Two values of a kind have changed places where
+ * each stands in the one note among the words the other has around it in the other note, or, within one part, right next
+ * to the word the other stands next to. Both of them must have moved: one alone is the same thing told in other words.
+ */
+function valuesSwapped(a: AnalyzedNote, b: AnalyzedNote): boolean {
+	const [inA, inB] = [placedWords(a), placedWords(b)];
+	const onlyOnce = (all: readonly PlacedWord[]) => new Map(all.filter((each) => all.every((other) => other === each || other.word !== each.word)).map((each) => [each.word, each]));
+	const [onceA, onceB] = [onlyOnce(inA), onlyOnce(inB)];
+	/** A word that both notes open with may have its capital from there: no name. */
+	const kindOf = (here: PlacedWord, there: PlacedWord) => (HAS_DIGIT.test(here.word) ? "figure" : VALUE_WORD_SET.has(here.word) ? "day" : here.capital && there.capital && !(here === inA[0] && there === inB[0]) ? "name" : null);
+	const values = [...onceA.values()].flatMap((here) => {
+		const there = onceB.get(here.word);
+		const kind = there && kindOf(here, there);
+		return kind ? [{ here, there, kind }] : [];
+	});
+	type Value = (typeof values)[number];
+	/** How many words of `one`'s part of `a` stand around `value` in `b`: none of its own kind, as a day and its hour move together. */
+	const around = (value: Value, one: Value) => [...onceA.values()].filter((each) => each.part === one.here.part && each !== one.here && onceB.get(each.word)?.part === value.there.part && !values.some((other) => other.here === each && other.kind === value.kind)).length;
+	const nextTo = (value: Value, one: Value) => Number(one.here.before !== "" && one.here.before === value.there.before) + Number(one.here.after !== "" && one.here.after === value.there.after);
+	const standsAs = (value: Value, one: Value) => (value.here.part === one.here.part ? nextTo(value, one) > nextTo(value, value) : around(value, one) > around(value, value));
+	return values.some((one, n) => values.slice(n + 1).some((other) => one.kind === other.kind && standsAs(one, other) && standsAs(other, one)));
+}
+
+/**
+ * One says no and the other doesn't, or each names another weekday or month, in the languages the lists above don't hold:
+ * "Le bail ne se renouvelle pas" and later "Le bail se renouvelle" passed for one note, and the newer one was left out.
+ */
+function saysOtherwise(a: string, b: string): boolean {
+	const other = (inA: ReadonlySet<number>, inB: ReadonlySet<number>) => inA.size > 0 && inB.size > 0 && (inA.size !== inB.size || [...inA].some((each) => !inB.has(each)));
+	return SAYS_NO.test(a) !== SAYS_NO.test(b) || other(weekdaysIn(a), weekdaysIn(b)) || other(monthsIn(a), monthsIn(b));
+}
+
+/** The words decide first. Two notes that share them all still differ by a sign, or by which value goes with what. */
 function classifyAnalyzed(a: AnalyzedNote, b: AnalyzedNote): NotePairClass {
+	const pair = classifyByWords(a, b);
+	if (pair !== "duplicate") return pair;
+	if (a.normalized !== b.normalized && saysOtherwise(a.normalized, b.normalized)) return "conflict";
+	if (signsOf(a.stripped, NAME_SIGNS) !== signsOf(b.stripped, NAME_SIGNS)) return "different";
+	const units = [signsOf(a.stripped, UNIT_SIGNS), signsOf(b.stripped, UNIT_SIGNS)];
+	if (signsOf(a.stripped, NUMBER_SIGNS) !== signsOf(b.stripped, NUMBER_SIGNS) || (units[0] !== "" && units[1] !== "" && units[0] !== units[1])) return "conflict";
+	return valuesSwapped(a, b) ? "conflict" : "duplicate";
+}
+
+function classifyByWords(a: AnalyzedNote, b: AnalyzedNote): NotePairClass {
 	if (!a.normalized || !b.normalized) return "different";
 	if (a.normalized === b.normalized) return "duplicate";
 	// The plain words the same, in the same order, and enough of them: the
@@ -454,6 +545,22 @@ function classifyAnalyzed(a: AnalyzedNote, b: AnalyzedNote): NotePairClass {
  */
 export function classifyNotePair(a: string, b: string): NotePairClass {
 	return classifyAnalyzed(analyzeNote(a), analyzeNote(b));
+}
+
+/** The same by the words alone. For what was asked to be forgotten: a sentence that says it with another sign, or the other way round, goes too. */
+export function sameByWords(a: string, b: string): boolean {
+	return classifyByWords(analyzeNote(a), analyzeNote(b)) === "duplicate";
+}
+
+/** classifyNotePair for many pairs of the same notes: each note is read once, not once a pair. */
+export function notePairClassifier(): typeof classifyNotePair {
+	const read = new Map<string, AnalyzedNote>();
+	const analyzed = (text: string): AnalyzedNote => {
+		const known = read.get(text) ?? analyzeNote(text);
+		read.set(text, known);
+		return known;
+	};
+	return (a, b) => classifyAnalyzed(analyzed(a), analyzed(b));
 }
 
 // --- The pairs of a document -------------------------------------------------

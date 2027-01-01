@@ -18,7 +18,7 @@ function readRoomOrder(): Promise<RoomOrderResponse> {
 
 /**
  * What a failed save was, while the controller remembers one: an arrangement
- * (arrange mode's Done, or the way out of Home while arranging), whose failure
+ * (arrange mode's Done, or the way out of All rooms while arranging), whose failure
  * the page says in its own words, or a choice from the menu, said in the
  * words the controller kept.
  */
@@ -42,7 +42,7 @@ export type HomeRoomOrderFailedSave = { kind: "arrangement" } | { kind: "mode"; 
  * never overlap and a starting save clears the sentence (home-room-order.ts,
  * rules 2 and 4), so a sentence always belongs to the last save sent.
  */
-export function useHomeRoomOrder(screen: string, heldRoom: string | null, rooms: { statuses: ReadonlyArray<{ id: string; lastUsedAt?: string | null }>; refresh: RefreshRooms }): { view: HomeRoomOrderView; failedSave: HomeRoomOrderFailedSave | null; choose: (choice: RoomOrderChoice) => Promise<boolean> } {
+export function useHomeRoomOrder(screen: string, heldRoom: string | null, rooms: { statuses: ReadonlyArray<{ id: string; lastUsedAt?: string | null }>; refresh: RefreshRooms; /** What the person wrote last in the room on screen, and when. */ wrote?: { roomId: string; at: number } | null }): { view: HomeRoomOrderView; failedSave: HomeRoomOrderFailedSave | null; choose: (choice: RoomOrderChoice) => Promise<boolean> } {
 	const roomsRef = useRef(rooms);
 	roomsRef.current = rooms;
 	const lastSentArrangementRef = useRef(false);
@@ -66,6 +66,10 @@ export function useHomeRoomOrder(screen: string, heldRoom: string | null, rooms:
 		// The held room belongs to the screen: a new screen is a new arrival, never the held room alone.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [controller, screen]);
+	const { roomId: wroteIn, at: wroteAt } = rooms.wrote ?? {};
+	useEffect(() => {
+		if (wroteIn !== undefined && wroteAt !== undefined) controller.wrote(wroteIn, wroteAt);
+	}, [controller, wroteIn, wroteAt]);
 	const failedSave: HomeRoomOrderFailedSave | null = view.saveError === null ? null : lastSentArrangementRef.current ? { kind: "arrangement" } : { kind: "mode", sentence: view.saveError };
 	return { view, failedSave, choose: controller.choose };
 }

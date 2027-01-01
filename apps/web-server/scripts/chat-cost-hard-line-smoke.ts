@@ -12,6 +12,7 @@
 // - talk alone; one large result followed by long talk with no pause, and the same after a break;
 // - a chat kept for the hour whose Memory is then switched off, and a room whose Memory is off from the start: neither
 //   is asked for the hour with Memory off, and the second costs what it cost before;
+// - talk around large results, and the same with the room left and opened again now and then, which costs no more;
 // - talk with the room's tools changed after each break; one continuous chat whose older parts are set aside;
 // - a schedule's run in a room open on a shared server, which is never asked for the hour.
 // A table gives each day before and now, and the most its chat was above before at any moment.
@@ -112,9 +113,10 @@ interface Day {
 	/**
 	 * Each message: the minutes since the one before, whether it reads the file, whether a schedule sends it, whether
 	 * Memory is switched off first, whether the room's tools are changed first, whether the chat is so long by then that
-	 * its turn's end sets the older part aside, and how many of its first requests the provider fails.
+	 * its turn's end sets the older part aside, how many of its first requests the provider fails, and whether the room was
+	 * left and opened again first.
 	 */
-	messages: Array<{ after: number; reads: boolean; scheduled?: boolean; memoryOff?: boolean; toolsChanged?: boolean; partClosed?: boolean; fails?: number }>;
+	messages: Array<{ after: number; reads: boolean; scheduled?: boolean; memoryOff?: boolean; toolsChanged?: boolean; partClosed?: boolean; fails?: number; reopened?: boolean }>;
 	fileTokens: number;
 	/** The room is one continuous chat, whose older parts are set aside as it grows. */
 	oneChat?: boolean;
@@ -269,15 +271,25 @@ async function live(plan: Day): Promise<Ledger> {
 	const thread = await json(`/api/persistent-agents/${id}/threads/${conversation}`, "PUT", { state: "active", origin: "launcher", model: { provider: "anthropic-api-key", model: MODEL }, items: [] });
 	assert(thread.status === 200, `the conversation is made, got ${thread.status} ${JSON.stringify(thread.body)}`);
 	const frames: any[] = [];
-	const socket = new WebSocketImpl(`${baseUrl.replace("http", "ws")}/ws?persistentAgentId=${id}&conversationId=${conversation}&modelProvider=anthropic-api-key&model=${MODEL}&reattach=1`, { headers: { ...SMOKE_AUTH_HEADERS } });
-	socket.on("message", (data: unknown) => { frames.push(JSON.parse(String(data))); });
-	socket.on("error", () => {});
+	const open = () => {
+		const opened = new WebSocketImpl(`${baseUrl.replace("http", "ws")}/ws?persistentAgentId=${id}&conversationId=${conversation}&modelProvider=anthropic-api-key&model=${MODEL}&reattach=1`, { headers: { ...SMOKE_AUTH_HEADERS } });
+		opened.on("message", (data: unknown) => { frames.push(JSON.parse(String(data))); });
+		opened.on("error", () => {});
+		return opened;
+	};
+	let socket = open();
 	let memoryOff = false;
 	try {
 		await waitUntil(() => frames.some((frame) => frame.type === "ready"), `${plan.name} is ready`);
 		for (const message of plan.messages) {
 			setAhead(ahead + message.after * MINUTE);
 			ledger.turn += 1;
+			if (message.reopened) {
+				const left = frames.length;
+				await new Promise<void>((resolve) => { socket.once("close", () => resolve()); socket.close(); });
+				socket = open();
+				await waitUntil(() => frames.slice(left).some((frame) => frame.type === "ready"), `${plan.name} is ready again at message ${ledger.turn}`);
+			}
 			const from = frames.length;
 			const hoursBefore = ledger.hours;
 			if (message.memoryOff) {
@@ -375,6 +387,7 @@ globalThis.fetch = (input, init) => {
 	const offered = await json("/api/persistent-agent-ai-profiles/custom", "PUT", { providerId: "anthropic-api-key", label: "Claude API key", roomModels: [MODEL], learnModel: MODEL });
 	assert(offered.status === 200, `the key's model is offered, got ${offered.status} ${JSON.stringify(offered.body)}`);
 
+	const talkFor = (count: number) => Array.from({ length: count }, () => ({ after: 1.5, reads: false }));
 	const normal = await live(day("A normal day", 40, 5, [20, 35, 12, 45, 25, 300, 15, 40], 4, 3_000));
 	const research = await live(day("A research day", 30, 5, [20, 35, 12, 45, 25, 300], 9, 8_000));
 	const rare = await live(day("One question every few hours", 12, 1, [130, 200, 90], 4, 3_000));
@@ -385,12 +398,20 @@ globalThis.fetch = (input, init) => {
 	await live({ name: "One read, then talk without a pause", fileTokens: 8_000, messages: [{ after: 1.5, reads: true }, ...Array.from({ length: 149 }, () => ({ after: 1, reads: false }))] });
 	// The same after a break, so the cache is kept for the hour when the talk begins.
 	await live({ name: "One read, a break, then talk without a pause", fileTokens: 8_000, messages: [{ after: 1.5, reads: true }, { after: 1.5, reads: false }, { after: 20, reads: false }, ...Array.from({ length: 149 }, () => ({ after: 1, reads: false }))] });
+	// Talk with large results, kept for the hour after a break; the second time the room is left and opened again now and then.
+	// Both begin at nine in the morning: every request holds the day's date, so a room opened again past midnight does write its chat anew.
+	const atNine = () => { const nine = new Date(Date.now() + ahead); nine.setDate(nine.getDate() + 1); nine.setHours(9, 0, 0, 0); setAhead(nine.getTime() - Date.now()); };
+	const readsOf = (count: number) => Array.from({ length: count }, () => ({ after: 1.5, reads: true }));
+	const kept = (name: string, reopened: boolean): Day => ({ name, fileTokens: 8_000, messages: [...readsOf(2), ...talkFor(4), { after: 12, reads: false }, ...readsOf(4), ...Array.from({ length: 10 }, (_, n) => ({ after: 1, reads: false, reopened: reopened && n % 3 === 0 }))] });
+	atNine();
+	const stayed = await live(kept("Reads, a break, more reads, then talk", false));
+	atNine();
+	const reopened = await live(kept("The same, the room opened again and again", true));
 	// A chat kept for the hour, then Memory switched off: the start of every request changes, so all of it is written
 	// again. The provider fails the first requests after the switch, so the one that is answered is a retry.
 	const read = { after: 1.5, reads: true };
 	const switched = await live({ name: "Memory switched off in a chat kept for the hour", fileTokens: 3_000, messages: [read, read, read, read, read, { after: 20, reads: false }, { after: 1.5, reads: false, memoryOff: true, fails: 3 }, { after: 1.5, reads: false }] });
 	// Talk, then after each break the room's tools changed: every request after one begins anew, so all of it is written.
-	const talkFor = (count: number) => Array.from({ length: count }, () => ({ after: 1.5, reads: false }));
 	await live({ name: "Tools changed after each break", fileTokens: 3_000, messages: [...talkFor(TALK), { after: 20, reads: false }, { after: 1.5, reads: false }, ...Array.from({ length: 3 }, () => ({ after: 20, reads: false, toolsChanged: true }))] });
 	// One continuous chat: the turn after a break sets its older part aside, and the breaks after it outlast the hour.
 	await live({ name: "A part set aside after a break", fileTokens: 3_000, oneChat: true, messages: [...talkFor(TALK), ...Array.from({ length: 4 }, (_, n) => [{ after: 20, reads: false, partClosed: n < 3 }, { after: 70, reads: false }, { after: 1.5, reads: false }]).flat()] });
@@ -412,6 +433,7 @@ globalThis.fetch = (input, init) => {
 		assert(usual.cost < usual.costBefore, `${name} costs less than before: $${usual.costBefore.toFixed(3)} before, $${usual.cost.toFixed(3)} now`);
 		assert(cached(usual) > 0.5, `${name}: most of what is sent is read from the cache, got ${Math.round(cached(usual) * 100)}%`);
 	}
+	assert(reopened.cost <= stayed.cost * 1.01, `leaving a room and opening it again writes nothing of its chat again: $${stayed.cost.toFixed(3)} without, $${reopened.cost.toFixed(3)} with`);
 	assert(normal.hours > 0, "a normal day's chat is asked for the hour");
 	assert(rare.hours === 0 && steady.hours === 0, `a room asked now and then, and work without a pause, are never asked for the hour: ${rare.hours} and ${steady.hours} calls`);
 	assert(switched.hours > 0 && switched.hoursWithMemoryOff === 0, `a chat kept for the hour is asked for it no more once Memory is off: ${switched.hours} calls for the hour, ${switched.hoursWithMemoryOff} with Memory off`);

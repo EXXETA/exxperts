@@ -1,6 +1,6 @@
 .absorb-fast-path-note {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.45;
 }
 .room-maintenance-section {
@@ -11,7 +11,7 @@
 /* The theme's error red, a touch toward the text colour so it reads at 4.5:1 on the dark pane too. */
 .room-maintenance-error {
 	color: color-mix(in srgb, var(--error) 80%, var(--fg));
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 /* The budget row: the slider and its value on the right, as wide as the
    row leaves; on a phone the control takes its own line. */
@@ -21,14 +21,14 @@
 }
 .memory-budget-value {
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	font-weight: 400;
 	font-variant-numeric: tabular-nums;
 }
 .memory-budget-slider {
 	flex: 1 1 auto;
 	min-width: 0;
-	accent-color: var(--exx-plan);
+	accent-color: var(--exx-on-edge);
 	cursor: pointer;
 }
 .memory-budget-slider:disabled {
@@ -42,11 +42,11 @@
 .memory-history-status {
 	margin: 10px 0 0;
 	color: var(--fg-soft);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .memory-history-line-problem {
 	margin: 2px 0 4px;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--danger);
 }
 .saved-undo-left { margin: 4px 0 0; padding-left: 18px; color: var(--fg-soft); }
@@ -55,7 +55,7 @@
 	gap: 4px;
 }
 .settings-field > span {
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 }
 /* A form that opens inside a list ends with Cancel, then its primary
@@ -81,7 +81,7 @@
 .memory-entry-move select,
 .memory-entry-move input[type="text"] {
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--fg);
 	background: var(--bg-2);
 	border: 1px solid var(--border-soft);
@@ -116,17 +116,18 @@
 	box-sizing: border-box;
 	height: 32px;
 	border: 1px solid var(--border-soft);
-	border-radius: 8px;
+	border-radius: 999px;
 	overflow: hidden;
 }
 .settings-dialog .settings-segments { --picked: var(--exx-segment-chosen); --picked-shadow: var(--exx-shadow-small); }
 .settings-segment {
 	background: transparent;
 	border: none;
+	border-radius: 999px;
 	color: var(--muted);
 	cursor: pointer;
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	padding: 0 12px;
 	white-space: nowrap;
 }
@@ -167,7 +168,7 @@
 .room-instructions-textarea {
 	min-height: 220px;
 	resize: vertical;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 	/* The text wraps before Clear or Undo, 17 px from the edge and up to
 	   67 px wide at a finger's size, so a click on the text never lands on it. */
@@ -187,7 +188,7 @@
    limit, so the buttons beside it stay put. */
 .room-instructions-count {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
@@ -198,7 +199,7 @@
 .room-instructions-controls {
 	margin: 0;
 	color: var(--error);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 }
 /* Above the box: "Show the global instructions" (a room's pane only). Clear
@@ -226,7 +227,7 @@
 /* "Unsaved changes" or "Saved · just now", beside the buttons it explains. */
 .room-instructions-state {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 }
 /* Under the "use the global instructions" row: the row above the box, with
@@ -240,7 +241,7 @@
 .room-instructions-global-toggle {
 	margin-left: 0;
 	text-align: left;
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .room-instructions-global-text {
 	margin: 0;
@@ -248,7 +249,7 @@
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;

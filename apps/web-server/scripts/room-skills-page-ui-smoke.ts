@@ -17,7 +17,7 @@
 // do with their files, where a skill that is on has some: without a folder,
 // or with Commands off; nothing with Commands on or on a shared server, the
 // first sentence alone on a remote device, and read again when the page is
-// shown after the Folder page. A skill from the folder shared with other
+// shown after commands went on in the room's Workspace. A skill from the folder shared with other
 // tools counts in that line when its files open; one whose files rooms can't
 // open says why under its description; one whose name another skill has says
 // so and has no switch. Enable all and Disable all turn every switchable
@@ -31,12 +31,12 @@ import path from "node:path";
 import { chromium, type Locator, type Page } from "playwright";
 import { agentDir, assert, baseUrl, requestJson, startRoomStateServer, stopRoomStateServer, tempHome, waitUntil } from "./room-state-setup.js";
 import * as cardText from "../src/room-box/card-text.js";
-import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { chooseRight, openAppHome, rightNow, rightRow, openRoomSettings } from "./smoke-open-app.js";
 import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import * as skillCopy from "../../web-ui/src/skill-source-copy.js";
-import { OPEN_SKILL, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_MANAGE, ROOM_SKILLS_ENABLE_ALL, ROOM_SKILLS_DISABLE_ALL, roomListOnCount, ROOM_SKILL_UNREADABLE_LINE, SKILL_BY_HAND_TAG, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, skillNameTakenByOtherLine, skillPickHowLine } from "../../web-ui/src/skill-source-copy.js";
+import { ADD_TO_THIS_ROOM, FOR_ALL_ROOMS, notOnInRoomLine, onInRoomLine } from "../../web-ui/src/in-room-adding.js";
+import { ADD_SKILL_WAYS, OPEN_SKILL, SKILL_PAGE_BACK_NAME, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_ENABLE_ALL, ROOM_SKILLS_DISABLE_ALL, roomListOnCount, ROOM_SKILL_UNREADABLE_LINE, SKILL_BY_HAND_TAG, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, skillNameTakenByOtherLine, skillPickHowLine } from "../../web-ui/src/skill-source-copy.js";
 import { closeBrowser } from "./smoke-close-context.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -125,22 +125,22 @@ let failure: unknown;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
 try {
 	await startRoomStateServer();
-	await createRoom("Empty Desk");
+	const emptyDesk = await createRoom("Empty Desk");
 	const busy = await createRoom("Busy Desk");
 	await switchInRoom(busy, "enable", "alpha-notes");
 	await switchInRoom(busy, "enable", "broken-on");
 	breakSkill(brokenOn);
 
 	browser = await chromium.launch();
-	const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
-	await keepARoute(context);
+	// The phone's service worker would take the reads this smoke holds past page.route.
+	const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
 	const page = await context.newPage();
 	await openAppHome(page, baseUrl);
 
 	// 1. Nothing on: the lead, a switch for every library skill, all off, one count of how many are on and no extra sentence.
 	if (wants(1)) {
 		const pane = await openSkillsPane(page, "Empty Desk");
-		assert((await pane.getByRole("button", { name: ROOM_SKILLS_MANAGE }).count()) === 1 && (await pane.locator(".pane-lead").count()) === 0, "the one way to Settings, Skills, and no lead");
+		assert((await pane.getByRole("button", { name: "Add skill" }).count()) === 1 && (await pane.locator(".pane-lead").count()) === 0, "the one way to add a skill, and no lead");
 		assert((await namesIn(pane)).sort().join() === ALL.join(), `a row for every library skill, got ${JSON.stringify(await namesIn(pane))}`);
 		for (const name of ALL) assert(!(await switchOf(pane, name).isChecked()), `${name} is off in a room with nothing on`);
 		// One list in the new look, and how many of them are on beside the title.
@@ -269,18 +269,18 @@ try {
 		console.log("  ok  a skill that can't be opened: its line, off only");
 	}
 
-	// 8. A skill rooms can use is plain text in its row; the one way to Settings, Skills is at the end of the lead.
+	// 8. A skill's name opens its page in this window, which says it counts for all rooms and leads back to the same place in the list; no other window opens.
 	if (wants(8)) {
 		const pane = await openSkillsPane(page, "Busy Desk");
 		const row = rowOf(pane, "beta-report");
-		assert((await row.getByRole("button").count()) === 0, "a skill that works is no button");
-		assert((await row.locator(".room-skill-name").innerText()).trim() === "beta-report", "and its name is text");
-		await pane.getByRole("button", { name: ROOM_SKILLS_MANAGE }).click();
-		await page.locator(".settings-overlay .settings-dialog-nav-item[aria-current=page]").filter({ hasText: /^Skills/ }).waitFor({ timeout: 10_000 });
-		await waitUntil(async () => (await page.locator(".settings-dialog .room-skills-section").count()) === 0, "Room settings closed");
-		await page.locator(".settings-overlay .settings-dialog-close").click();
-		await page.locator(".settings-overlay").waitFor({ state: "detached", timeout: 10_000 });
-		console.log("  ok  a row is plain text and the lead's link opens Settings, Skills");
+		await row.getByRole("button", { name: "beta-report", exact: true }).click();
+		await pane.locator(".skill-detail").waitFor({ timeout: 10_000 });
+		assert((await pane.locator(".pane-head-beside").innerText()).trim() === FOR_ALL_ROOMS, "the page says a change there counts for all rooms");
+		assert((await page.locator(".settings-overlay").count()) === 0 && (await page.locator(".rs-shell").count()) === 1, "Room settings stay, and no other window opens");
+		await pane.getByRole("button", { name: SKILL_PAGE_BACK_NAME }).click();
+		await waitUntil(async () => rowOf(pane, "beta-report").getByRole("button", { name: "beta-report", exact: true }).evaluate((el) => el === document.activeElement), "back in the list, on the name that was pressed");
+		await closeSettings(page);
+		console.log("  ok  a skill's page opens in Room settings, says it is for all rooms, and leads back");
 	}
 
 	// 9. A switch the server saved stays where it was moved, though the read after it fails, and keeps the keyboard's place.
@@ -381,7 +381,7 @@ try {
 		console.log("  ok  a tapped switch leaves its row in place until the search changes or the page opens again");
 	}
 
-	// 13. A skill rooms can't use keeps its one way to its page: its name and description are one target of 44 px or more.
+	// 13. A skill rooms can't use opens its page too: its name and description are one target of 44 px or more.
 	if (wants(13)) {
 		const pane = await openSkillsPane(page, "Busy Desk");
 		const open = rowOf(pane, "broken-off").getByRole("button", { name: "broken-off", exact: true });
@@ -390,11 +390,10 @@ try {
 		const described = await open.evaluate((el) => (el.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim());
 		assert(described.includes(ROOM_SKILL_UNREADABLE_LINE), `the target is described by why, got ${JSON.stringify(described)}`);
 		await open.getByText(ROOM_SKILL_UNREADABLE_LINE).click();
-		const detail = page.locator(".settings-overlay .skill-detail");
+		const detail = page.locator(".rs-shell .skill-detail");
 		await detail.waitFor({ timeout: 10_000 });
 		assert((await detail.locator("h2").innerText()).trim() === "broken-off", "the row's words open the skill's page");
-		await page.locator(".settings-overlay .settings-dialog-close").click();
-		await page.locator(".settings-overlay").waitFor({ state: "detached", timeout: 10_000 });
+		await closeSettings(page);
 		console.log("  ok  a skill rooms can't use opens its page from one 44 px target");
 	}
 
@@ -437,28 +436,49 @@ try {
 		console.log("  ok  a save whose answer was lost shows what the room has");
 	}
 
-	// 10. An empty library: one line, and on this computer the way to add a skill, which opens Settings, Skills.
+	// 10. An empty library: one line, and on this computer the way to add a skill, which starts and ends in this window with the skill on in this room.
 	if (wants(10)) {
 		const aside = `${skillsDir}-aside`;
 		fs.renameSync(skillsDir, aside);
 		try {
 			const pane = await openSkillsPane(page, "Empty Desk", (found) => found.locator(".settings-nothing"));
 			const empty = (await pane.locator(".settings-nothing p").innerText()).trim();
-			assert(empty === "A skill shows a room how you do something, like your monthly report", `what a skill is good for, got ${JSON.stringify(empty)}`);
+			assert(empty === "A skill shows a room how you do something, like your monthly report.", `what a skill is good for, got ${JSON.stringify(empty)}`);
 			assert((await pane.getByRole("switch").count()) === 0, "no switch in an empty library");
-			// The way to Settings, Skills is the page's own button.
-			await pane.getByRole("button", { name: "Add a skill" }).click();
-			await page.locator(".settings-overlay .settings-dialog-nav-item[aria-current=page]").filter({ hasText: /^Skills/ }).waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await page.locator(".settings-dialog .room-skills-section").count()) === 0, "Room settings closed");
-			await page.locator(".settings-overlay .settings-dialog-close").click();
-			await page.locator(".settings-overlay").waitFor({ state: "detached", timeout: 10_000 });
+			await pane.getByRole("button", { name: "Add skill" }).click();
+			await page.getByRole("menuitem", { name: ADD_SKILL_WAYS.write }).click();
+			const fields = pane.locator(".skill-write-block :is(input, textarea)");
+			await fields.nth(0).fill("Plant diary");
+			// Closing asks first while the form holds words, and going on keeps them.
+			await page.locator(".settings-dialog-close:visible").first().click();
+			await page.getByRole("button", { name: "Keep editing" }).click();
+			assert((await fields.nth(0).inputValue()) === "Plant diary", "the words stay");
+			await fields.nth(1).fill("Keep a short diary of what was planted.");
+			await fields.nth(2).fill("Write one line per plant, with its date.");
+			await pane.getByRole("button", { name: ADD_TO_THIS_ROOM }).click();
+			await pane.locator(".added-in-room").waitFor({ timeout: 10_000 });
+			assert((await pane.locator(".added-in-room").innerText()).trim() === onInRoomLine("Plant diary", "Empty Desk"), "one line says it is on in this room");
+			assert(await switchOf(pane, "Plant diary").isChecked(), "and its switch is on");
+			assert((await onInRoom(emptyDesk)).includes("plant-diary") && !(await onInRoom(busy)).includes("plant-diary"), "on in this room, and in no other");
+			assert((await page.locator(".settings-overlay").count()) === 0, "nobody was sent to Settings");
+			// One the room can't switch on is still added, and the line says so beside its switch.
+			await page.route("**/api/persistent-agents/*/skill-settings", (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "refused by the smoke" }) }) : route.fallback()));
+			await pane.getByRole("button", { name: "Add skill" }).click();
+			await page.getByRole("menuitem", { name: ADD_SKILL_WAYS.write }).click();
+			for (const [at, text] of ["Tidy notes", "Tidy up notes.", "Sort them by day."].entries()) await fields.nth(at).fill(text);
+			await pane.getByRole("button", { name: ADD_TO_THIS_ROOM }).click();
+			await pane.getByRole("alert").waitFor({ timeout: 10_000 });
+			assert((await pane.getByRole("alert").innerText()).trim() === notOnInRoomLine("Tidy notes", "Empty Desk") && !(await switchOf(pane, "Tidy notes").isChecked()), "added but not on: the line says so, and its switch is off");
+			await page.unroute("**/api/persistent-agents/*/skill-settings");
+			await closeSettings(page);
+			fs.rmSync(skillsDir, { recursive: true, force: true });
 			// A shared server's member: the company's line, and no way to add one.
 			await page.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true, person: { id: "11111111-1111-4111-8111-111111111111", name: "Sample Member", admin: false } }) }));
 			await page.reload();
 			const memberPane = await openSkillsPane(page, "Empty Desk", (found) => found.locator(".settings-nothing"));
 			const memberEmpty = (await memberPane.locator(".settings-nothing p").innerText()).trim();
 			assert(memberEmpty === ROOM_SKILLS_EMPTY_LIBRARY.company, `a member's empty library line, got ${JSON.stringify(memberEmpty)}`);
-			assert((await memberPane.getByRole("button", { name: "Add a skill" }).count()) === 0, "a member has no way to add a skill");
+			assert((await memberPane.getByRole("button", { name: "Add skill" }).count()) === 0, "a member has no way to add a skill");
 			await page.unroute("**/api/remote/client-context");
 			await closeSettings(page);
 			await page.reload();
@@ -502,7 +522,7 @@ try {
 			await page.reload();
 			const noFolder = await lineOf("Files Desk");
 			check(noFolder === `${none.what} ${none.how}`, `without a folder: reading and running, and how, got ${JSON.stringify(noFolder)}`);
-			const wholeLead = (await (await openSkillsPane(page, "Files Desk")).locator(".pane-lead").innerText()).trim();
+			const wholeLead = (await (await openSkillsPane(page, "Files Desk")).locator(".pane-foot").innerText()).trim();
 			check(wholeLead === `${none.what} ${none.how}`, `the files line is the lead, got ${JSON.stringify(wholeLead)}`);
 			await closeSettings(page);
 			// A room whose skills that are on have SKILL.md alone says nothing of files.
@@ -526,18 +546,20 @@ try {
 			const commandsOff = async () => JSON.stringify((await filesLine(pane).allInnerTexts()).map((text) => text.trim())) === JSON.stringify([`${read.what} ${read.how}`]);
 			await waitUntil(commandsOff, "with Commands off: the line says scripts can't run, and how to run them").catch((error: Error) => check(false, error.message));
 			// The line showed with Commands off, so the row below judges a line that went away.
-			check(await commandsOff(), "the line showed with Commands off before the Folder page");
-			// Commands on from the Folder page, Room settings left open: back on Skills, the line is gone.
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-			const commands = page.locator(".room-settings-section:not([hidden])").getByRole("switch", { name: "Commands", exact: true });
-			await commands.click();
-			// Saved: the switch is on and can move again.
-			await waitUntil(async () => (await commands.isChecked()) && (await commands.isEnabled()), "Commands on was saved");
+			check(await commandsOff(), "the line showed with Commands off before they went on");
+			// As the line says, commands go on under What it may do, a page of the same settings: back on Skills, the line is gone without a reload.
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^What it may do$/ }).first().click();
+			const mayDo = page.locator(".room-rights");
+			await rightRow(mayDo, cardText.COMMANDS).waitFor({ timeout: 10_000 });
+			await chooseRight(mayDo, cardText.COMMANDS, cardText.ASKS);
+			await waitUntil(async () => (await rightNow(mayDo, cardText.COMMANDS)) === cardText.ASKS, "Commands on was saved");
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Skills/ }).first().click();
-			await waitUntil(async () => (await filesLine(pane).count()) === 0, "after Commands went on in the Folder page, the line is gone without closing Room settings").catch((error: Error) => check(false, error.message));
+			await pane.getByRole("switch").first().waitFor({ timeout: 10_000 });
+			await waitUntil(async () => (await filesLine(pane).count()) === 0, "after Commands went on under What it may do, the line is gone without a reload").catch((error: Error) => check(false, error.message));
 			await closeSettings(page);
+			await page.evaluate(() => { location.hash = "#/rooms"; });
 			check(await lineOf("Files Desk") === null, "nothing with Commands on");
-			// The first read, answered with Commands off, lands only after Commands went on from the Folder page: the line stays gone.
+			// The first read, answered with Commands off, lands only after Commands went on elsewhere, as in another window: the line stays gone.
 			await setFolder(false);
 			await page.reload();
 			let release = (): void => {};
@@ -555,10 +577,8 @@ try {
 			await openRoomSettings(card);
 			await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
 			await waitUntil(async () => firstHeld, "the first read was answered with Commands off and held");
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
-			const commandsLate = page.locator(".room-settings-section:not([hidden])").getByRole("switch", { name: "Commands", exact: true });
-			await commandsLate.click();
-			await waitUntil(async () => (await commandsLate.isChecked()) && (await commandsLate.isEnabled()), "Commands on was saved, with the first read held");
+			await setFolder(true);
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
 			// The held first read has no answer yet, so the first answer seen is the Skills page's second read.
 			const secondAnswered = page.waitForResponse((response) => response.url().includes("/skill-settings") && response.request().method() === "GET", { timeout: 10_000 });
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Skills/ }).first().click();
@@ -570,7 +590,7 @@ try {
 			const latePane = page.locator(".room-settings-section:not([hidden]) .room-skills-section");
 			await latePane.getByRole("switch").first().waitFor({ timeout: 10_000 });
 			await pageTurn(page);
-			check((await filesLine(latePane).count()) === 0, "a first read that lands after the Folder change doesn't bring the old line back");
+			check((await filesLine(latePane).count()) === 0, "a first read that lands after the change doesn't bring the old line back");
 			await page.unroute("**/api/persistent-agents/*/skill-settings");
 			await closeSettings(page);
 			assert(rowFailed.length === 0, rowFailed.join("\n"));
@@ -579,7 +599,7 @@ try {
 			await switchInRoom(desk, "disable", "files-skill");
 			fs.rmSync(filesSkill, { recursive: true, force: true });
 		}
-		console.log("  ok  the files line: no folder, Commands off, a remote device's first sentence, nothing with Commands on or on a shared server, and it follows the Folder page, even when the first read lands late");
+		console.log("  ok  the files line: no folder, Commands off, a remote device's first sentence, nothing with Commands on or on a shared server, and it follows the switch in the room's Workspace, even when the first read lands late");
 	}
 
 	// 17. Skills from the folder shared with other tools: one whose files open counts in the files line; one linked
@@ -604,10 +624,15 @@ try {
 		plantShared(path.join(shared, "alpha_notes"), "Alpha Notes", false);
 		const { none } = cardText.ROOM_SKILL_FILES_LINES ?? { none: { what: "(no line)", how: "" } };
 		const homeLine = (skillCopy as Record<string, any>).SKILL_INSTRUCTIONS_ONLY_LINES?.home ?? "(no home line)";
-		const awayLine = (skillCopy as Record<string, any>).skillFilesAtLine?.("~/away/shared-away") ?? "(no files-at line)";
+		const awayLine = (skillCopy as Record<string, any>).skillFilesAtLine?.(path.join("~", "away", "shared-away")) ?? "(no files-at line)";
 		const rowFailed: string[] = [];
 		const check = (condition: unknown, message: string): void => {
 			if (!condition) rowFailed.push(message);
+		};
+		/** The line under the list, which comes once the room's folder is read. */
+		const filesLine = async (pane: Locator): Promise<string | null> => {
+			const line = pane.locator(".room-skills-files");
+			return line.waitFor({ timeout: 10_000 }).then(async () => (await line.innerText()).trim(), () => null);
 		};
 		const openDesk = await createRoom("Shared Open Desk");
 		const awayDesk = await createRoom("Shared Away Desk");
@@ -619,12 +644,12 @@ try {
 			await page.reload();
 			const openPane = await openSkillsPane(page, "Shared Open Desk");
 			await pageTurn(page);
-			const openLine = (await openPane.locator(".room-skills-files").count()) ? (await openPane.locator(".room-skills-files").innerText()).trim() : null;
+			const openLine = await filesLine(openPane);
 			check(openLine === `${none.what} ${none.how}`, `a shared-folder skill whose files open counts in the files line, got ${JSON.stringify(openLine)}`);
 			await closeSettings(page);
 			const awayPane = await openSkillsPane(page, "Shared Away Desk");
 			await pageTurn(page);
-			const awayFiles = (await awayPane.locator(".room-skills-files").count()) ? (await awayPane.locator(".room-skills-files").innerText()).trim() : null;
+			const awayFiles = await filesLine(awayPane);
 			check(awayFiles === `${none.what} ${none.how}`, `a shared-folder skill linked outside ~/.agents counts in the files line, got ${JSON.stringify(awayFiles)}`);
 			const awayRow = rowOf(awayPane, "shared-away");
 			const awayText = (await awayRow.innerText()).trim();
@@ -636,10 +661,15 @@ try {
 			// answer's scriptsReadOnly, which skills-room-folders-smoke pins on the server) says under it where its scripts run.
 			const readOnlyLine = (skillCopy as Record<string, any>).SKILL_SCRIPTS_READ_ONLY_LINE ?? "(no read-only line)";
 			const listRoute = /\/api\/skills(\?|$)/;
-			await page.route(listRoute, async (route) => {
-				const response = await route.fetch();
-				const items = await response.json();
-				await route.fulfill({ response, json: Array.isArray(items) ? items.map((item: { name: string }) => (item.name === "shared-away" ? { ...item, scriptsReadOnly: true } : item)) : items });
+			const answers: Array<Promise<void>> = [];
+			await page.route(listRoute, (route) => {
+				const answer = (async () => {
+					const response = await route.fetch();
+					const items = await response.json();
+					await route.fulfill({ response, json: Array.isArray(items) ? items.map((item: { name: string }) => (item.name === "shared-away" ? { ...item, scriptsReadOnly: true } : item)) : items });
+				})();
+				answers.push(answer);
+				return answer;
 			});
 			await page.reload();
 			const readOnlyPane = await openSkillsPane(page, "Shared Away Desk");
@@ -647,6 +677,8 @@ try {
 			const readOnlyLines = (await rowOf(readOnlyPane, "shared-away").locator(".room-skill-how").allInnerTexts()).map((text) => text.trim());
 			check(readOnlyLines.includes(readOnlyLine) && readOnlyLines.includes(awayLine), `a skill whose scripts run only from a folder the room already opens on this Windows computer says so under it, beside where its files are, got ${JSON.stringify(readOnlyLines)}`);
 			await closeSettings(page);
+			// A list still being answered would be answered a second time by the browser.
+			await Promise.all(answers);
 			await page.unroute(listRoute);
 			await page.reload();
 			const homePane = await openSkillsPane(page, "Shared Home Desk");

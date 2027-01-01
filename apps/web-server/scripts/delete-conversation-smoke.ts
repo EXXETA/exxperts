@@ -134,7 +134,17 @@ const NEW_PART = "Delete conversation in the room's menu deletes every message o
 const startText = (rules: "learning" | "memory-off") => withMemoryRules(persistentAgentPlatformKernel(), rules, "");
 const lineOf = (text: string) => /Memory on screen: [^\n]*?Use these on-screen names, never internal ones\./.exec(text)![0];
 /** The line a conversation begun before froze: the older one, or today's with Forget in it. */
-const linesBefore = (rules: "learning" | "memory-off") => [rules === "learning" ? OLD_LEARNING_LINE : OLD_OFF_LINE, lineOf(startText(rules)).replace(NEW_PART, "Forget removes the conversation.")];
+/** What opens the Memory tab, and what did before, when a button named as the tab stood at the top of the room. */
+const OPENS_NOW = 'beside the chat; when it is closed, the icon Memory at the top right of the room opens it; on a phone, Memory is among the tabs at the top of the room';
+const OPENED_BY_ONE_ICON = 'beside the chat; when it is closed, the icon "Show the side panel" at the top right of the room opens it; on a phone, Memory is among the tabs at the top of the room';
+const OPENED_BY_ITS_NAME = "beside the chat; when it is closed, Memory at the top of the room opens it";
+/** The same line as it read while the switch stood under the message box, the list of changes was called History and Files and Memory opened the tab. */
+const placesBefore = (line: string) => line.replace("the Learning switch in the + menu of the message box", "the Learning switch under the message box (on a phone, in the model's panel)").replace(", All changes and", ", History and").replace(OPENS_NOW, "Files and Memory, at the top of the room");
+/** And while the switch stood at the tab's foot. */
+const atFoot = (line: string) => line.replace("the Learning switch in the + menu of the message box", "the Learning switch at the foot of the room's Memory tab");
+/** And while it stood in the tab's menu. */
+const inTab = (line: string) => line.replace("the Learning switch in the + menu of the message box", "the Learning switch in the ⋯ menu at the top of the room's Memory tab");
+const linesBefore = (rules: "learning" | "memory-off") => [rules === "learning" ? OLD_LEARNING_LINE : OLD_OFF_LINE, placesBefore(lineOf(startText(rules))), placesBefore(lineOf(startText(rules))).replace(NEW_PART, "Forget removes the conversation."), atFoot(lineOf(startText(rules))).replace(OPENS_NOW, OPENED_BY_ONE_ICON), atFoot(lineOf(startText(rules))).replace(OPENS_NOW, OPENED_BY_ITS_NAME), inTab(lineOf(startText(rules))).replace(OPENS_NOW, OPENED_BY_ONE_ICON), inTab(lineOf(startText(rules)))];
 /** A frozen start text with an old line in place of today's. */
 const frozenWith = (rules: "learning" | "memory-off", line: string) => startText(rules).replace(lineOf(startText(rules)), line);
 
@@ -416,29 +426,30 @@ try {
 		assert(filesHolding(room.dir, "QUEUED-4410").length === 0, `the words are in no file, got ${JSON.stringify(filesHolding(room.dir, "QUEUED-4410"))}`);
 	});
 
-	await row("D4 the room is told Delete conversation, never Forget: a new conversation's start text, and the correction a conversation begun before gets, with Memory on or off; one on today's lines gets none", async () => {
+	await row("D4 the room is told Delete conversation, never Forget: a new conversation's start text, and the correction a conversation begun before gets, with Memory on or off; one on today's lines gets none; a new conversation's start text names neither", async () => {
 		for (const rules of ["learning", "memory-off"] as const) {
 			const now = startText(rules);
 			assert(now.includes(NEW_PART) && !now.includes("Forget removes the conversation"), `${rules}: the start text names Delete conversation`);
 			assert(kernelRulesNowInForceSection(now) === "", `${rules}: a conversation on today's lines gets no correction, got ${kernelRulesNowInForceSection(now)}`);
 			for (const line of linesBefore(rules)) {
 				const old = frozenWith(rules, line);
-				assert(old.includes(line) && !old.includes(NEW_PART), `${rules}: the frozen start text holds the old line`);
+				assert(old.includes(line) && !old.includes(lineOf(now)), `${rules}: the frozen start text holds the old line`);
 				const told = kernelRulesNowInForceSection(old);
 				assert(told.includes("## Rules now in force") && told.includes(`Your Memory on screen line now reads:\n\n${lineOf(now)}`), `${rules}: a conversation begun before is told the line as it reads now, got ${JSON.stringify(told)}`);
 			}
 		}
 		const room = makeRoom("start text");
 		const boot = buildPersistentAgentBootContext({ agentId: room.agentId, conversationId: room.threadId, sessionId: null, model: CHAT as any }).systemPrompt;
-		assert(boot.includes(NEW_PART) && !/\bForget\b/.test(boot), "a room's new conversation reads Delete conversation and no Forget");
+		// How to delete a conversation is looked up in the guide, so the start text can't hold an old name for it.
+		assert(!boot.includes("Memory on screen:") && !/\bForget\b/.test(boot) && kernelRulesNowInForceSection(boot) === "", "a room's new conversation reads no line on the memory screen, no Forget, and gets no correction");
 	});
 
 	await row("D13 a conversation begun before the switch was called Learning, with its Memory switch line, Forget or Delete conversation in it, Learning on or off: it is told the line as it reads now, with the Learning switch", async () => {
 		for (const rules of ["learning", "memory-off"] as const) {
 			const now = lineOf(startText(rules));
-			assert(now.includes("the Learning switch under the message box"), `${rules}: today's line names the Learning switch, got ${now}`);
+			assert(now.includes("the Learning switch in the + menu of the message box"), `${rules}: today's line names the Learning switch, got ${now}`);
 			for (const line of [now, now.replace(NEW_PART, "Forget removes the conversation.")]) {
-				const before = line.replace("the Learning switch under the message box", "the Memory switch under the message box");
+				const before = placesBefore(line).replace("the Learning switch", "the Memory switch");
 				const told = kernelRulesNowInForceSection(frozenWith(rules, before));
 				assert(told.includes(`Your Memory on screen line now reads:\n\n${now}`), `${rules}: a conversation that froze "${before}" is told the line as it reads now, got ${JSON.stringify(told)}`);
 			}

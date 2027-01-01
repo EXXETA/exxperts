@@ -1,5 +1,5 @@
 // Notes in view shrink to fit, on the desktop: a room whose notes are more than
-// a 32K model reads at once starts on a start text with its notes cut from the
+// a 36K model reads at once starts on a start text with its notes cut from the
 // bottom of the one ranking (rankEntriesForDemotion: here every note is a fact
 // of one age, so the largest leave first), pinned notes and open items kept,
 // and a line telling the assistant memory_recall finds the rest. Nothing
@@ -53,13 +53,13 @@ const { search } = await import("../src/memory-search-index.js");
 const { estimateTokens } = await import("../src/token-estimate.js");
 const { MORE_NOTES_LINE } = await import("../src/notes-in-view.js");
 const { CHAT_MIN, MARK_FLOOR, RUNTIME_RESERVE, roomNumbers, startTextFit, startTextTokens } = await import("../src/room-shortening-numbers.js");
-const { roomToolListTokens } = await import("../src/persistent-room-tool-policy.js");
+const { roomToolListTokens } = await import("../src/room-tool-tokens.js");
 const { resolvePersistentRoomEffectiveWorkspacePolicy } = await import("../src/persistent-room-workspace-policy.js");
 const { FEWER_NOTES_LINE, rulesDontFitLine } = await import("../../web-ui/src/memory-surface-copy.js");
 writePersistentAgentAiProfileState("openai-compatible");
 
 const model = { provider: "openai-compatible", model: "gpt-5.5", label: "GPT-5.5" };
-const SMALL = { contextWindow: 32_768, maxOutputTokens: 8_192 };
+const SMALL = { contextWindow: 36_000, maxOutputTokens: 8_192 };
 const MID = { contextWindow: 49_152, maxOutputTokens: 8_192 };
 const LARGE = { contextWindow: 400_000, maxOutputTokens: 32_000 };
 const TINY = { contextWindow: 4_096, maxOutputTokens: 1_024 };
@@ -80,8 +80,8 @@ const filler = (chars: number) => {
 type Note = { id: string; word: string; chars: number; pinned?: boolean; item?: "open" };
 // Fifty facts of one age, each larger than the one before, a pinned note and an open item larger than any of them.
 const facts: Note[] = Array.from({ length: 50 }, (_, i) => ({ id: `m-${String(i + 1).padStart(4, "0")}`, word: wordOf(i), chars: 1_400 + i * 40 }));
-const pinned: Note = { id: "m-0100", word: wordOf(100), chars: 4_000, pinned: true };
-const openItem: Note = { id: "m-0101", word: wordOf(101), chars: 4_000, item: "open" };
+const pinned: Note = { id: "m-0100", word: wordOf(100), chars: 3_380, pinned: true };
+const openItem: Note = { id: "m-0101", word: wordOf(101), chars: 3_380, item: "open" };
 
 function memoryFile(roomId: string, factCount = facts.length): string {
 	const block = (note: Note) => [
@@ -144,9 +144,9 @@ try {
 	// --- 1. The whole start text on a model that reads it all: nothing cut -------------------------
 	const large = buildPersistentAgentBootContext(contract(roomId), { window: LARGE });
 	check(large.notesCut === 0 && [...facts, pinned, openItem].every((note) => shownIn(memoryLayer(large), note)) && !large.systemPrompt.includes(MORE_NOTES_LINE), "on a model that reads every note at once, the start text holds them all and no line");
-	check(estimateTokens(large.systemPrompt) > budget, `the whole start text is more than the 32K model's budget (${estimateTokens(large.systemPrompt)} > ${budget})`);
+	check(estimateTokens(large.systemPrompt) > budget, `the whole start text is more than the 36K model's budget (${estimateTokens(large.systemPrompt)} > ${budget})`);
 
-	// --- 2. Notes are cut from the bottom of the ranking: on a 48K model some, on a 32K model every fact ------
+	// --- 2. Notes are cut from the bottom of the ranking: on a 48K model some, on a 36K model every fact ------
 	const mid = buildPersistentAgentBootContext(contract(roomId), { window: MID });
 	const midLayer = memoryLayer(mid);
 	const midCut = facts.filter((note) => !shownIn(midLayer, note));
@@ -156,9 +156,10 @@ try {
 	const small = buildPersistentAgentBootContext(contract(roomId), { window: SMALL });
 	const layer = memoryLayer(small);
 	const cut = facts.filter((note) => !shownIn(layer, note));
-	check(small.notesCut > 0 && small.notesCut === cut.length, `on a 32K model notes are cut, and the count says how many (${small.notesCut}, ${cut.length} facts gone)`);
+	check(small.notesCut > 0 && small.notesCut === cut.length, `on a 36K model notes are cut, and the count says how many (${small.notesCut}, ${cut.length} facts gone)`);
 	check(shownIn(layer, pinned) && shownIn(layer, openItem), "the pinned note and the open item stay while they fit, though each is larger than any fact");
 	check(layer.includes(MORE_NOTES_LINE), "the start text says more notes exist and that memory_recall finds them");
+	check(layer.includes(` Left out: ${cut.length} on Suppliers. To read a topic's notes, give memory_recall the topic and an empty query.`), "and under which topic they are, with how to open it");
 	const smallNumbers = numbersOn(SMALL, small.systemPrompt, roomId);
 	check(smallNumbers.chatRoom >= MARK_FLOOR, `the cut start text, its tools counted, leaves the chat its floor under the runtime's limit (${smallNumbers.chatRoom} >= ${MARK_FLOOR})`);
 	check(sha(memoryPath) === before, "the memory file is the same byte for byte: nothing left memory");
@@ -169,6 +170,8 @@ try {
 	const recalled = await recall.execute("recall-1", { query: lost.word } as never, undefined as never, undefined as never, undefined as never);
 	const recalledText = JSON.stringify(recalled.content);
 	check(recalledText.includes(lost.word), `memory_recall finds a cut note by its word (${lost.word})`);
+	const opened = JSON.stringify((await recall.execute("recall-topic", { query: "", topic: "Suppliers", sources: ["notes"] } as never, undefined as never, undefined as never, undefined as never)).content);
+	check(facts.filter((note) => opened.includes(note.word)).length > 1, "memory_recall opens the topic with no words to look for");
 	const corpus = loadRoomCorpus(roomId);
 	check(search(corpus.index, lost.word).some((hit) => JSON.stringify(hit).includes(lost.word)), "the room's search finds the same cut note");
 
@@ -202,21 +205,21 @@ try {
 	const wideRebuilt = refusalOf(bigRoom, "pi_fit_wide_0001", snapshotOf(bigRoom, "pi_fit_wide_0001"), WIDE);
 	check(wideRebuilt === null, `the rebuilt start text passes the start check on 64K (${wideRebuilt?.message ?? "accepted"})`);
 
-	// 4b. On 32K, a room main answers: it still answers, with its notes cut so the chat keeps its room.
+	// 4b. On 36K, a room main answers: it still answers, with its notes cut so the chat keeps its room.
 	const answeredRoom = seedRoom("Some Notes Room", (id) => memoryFile(id, 20));
 	emptyThread(answeredRoom, "pi_fit_some_0001");
 	const someWhole = snapshotOf(answeredRoom, "pi_fit_some_0001");
-	check(estimateTokens(someWhole) <= budget && refusalOf(answeredRoom, "pi_fit_some_0001", someWhole, SMALL) === null, `on 32K a room whose whole start text main answers is accepted (${estimateTokens(someWhole)} <= ${budget})`);
+	check(estimateTokens(someWhole) <= budget && refusalOf(answeredRoom, "pi_fit_some_0001", someWhole, SMALL) === null, `on 36K a room whose whole start text main answers is accepted (${estimateTokens(someWhole)} <= ${budget})`);
 	const someRefresh = refreshEmptyPersistentAgentThreadBootSnapshot(answeredRoom, "pi_fit_some_0001", { window: SMALL });
-	check((someRefresh?.rebuilt?.notesCut ?? 0) > 0 && refusalOf(answeredRoom, "pi_fit_some_0001", snapshotOf(answeredRoom, "pi_fit_some_0001"), SMALL) === null, `bound on 32K it is rebuilt with notes cut and still accepted (${someRefresh?.rebuilt?.notesCut} cut)`);
+	check((someRefresh?.rebuilt?.notesCut ?? 0) > 0 && refusalOf(answeredRoom, "pi_fit_some_0001", snapshotOf(answeredRoom, "pi_fit_some_0001"), SMALL) === null, `bound on 36K it is rebuilt with notes cut and still accepted (${someRefresh?.rebuilt?.notesCut} cut)`);
 
-	// 4c. On 32K, a room main refuses: refused, whole or cut.
+	// 4c. On 36K, a room main refuses: refused, whole or cut.
 	const threadId = "pi_fit_empty_0001";
 	emptyThread(roomId, threadId);
 	const whole = snapshotOf(roomId, threadId);
-	check(estimateTokens(whole) > budget && refusalOf(roomId, threadId, whole, SMALL) !== null, `on 32K a room whose whole start text main refuses is refused (${estimateTokens(whole)} > ${budget})`);
+	check(estimateTokens(whole) > budget && refusalOf(roomId, threadId, whole, SMALL) !== null, `on 36K a room whose whole start text main refuses is refused (${estimateTokens(whole)} > ${budget})`);
 	const refresh = refreshEmptyPersistentAgentThreadBootSnapshot(roomId, threadId, { window: SMALL });
-	check(refresh?.rebuilt && refresh.rebuilt.notesCut === small.notesCut, `binding on the 32K model rebuilds the empty conversation's start text with the same notes cut (${refresh?.rebuilt?.notesCut})`);
+	check(refresh?.rebuilt && refresh.rebuilt.notesCut === small.notesCut, `binding on the 36K model rebuilds the empty conversation's start text with the same notes cut (${refresh?.rebuilt?.notesCut})`);
 	const rebuiltRefusal = refusalOf(roomId, threadId, snapshotOf(roomId, threadId), SMALL);
 	check(rebuiltRefusal?.message === rulesDontFitLine("GPT-5.5"), `cut, it is still refused, since even with every note cut the chat would have less room than a shortening needs (${rebuiltRefusal?.message})`);
 	check(refreshEmptyPersistentAgentThreadBootSnapshot(roomId, threadId, { window: SMALL })?.rebuilt === null, "a second bind on the same model rebuilds nothing");
@@ -250,7 +253,7 @@ try {
 		rulesRefusal = error as Error;
 	}
 	check(rulesRefusal?.message === rulesDontFitLine("GPT-5.5"), `with every note cut, the rules and instructions alone are refused in the desktop's words (${rulesRefusal?.message})`);
-	check(rulesRefusal?.message === "GPT-5.5 can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.", "the words, as the owner reads them");
+	check(rulesRefusal?.message === "GPT-5.5 can't read this room's rules and instructions at once. Continue on a model that can read more at once.", "the words, as the owner reads them");
 
 	// --- 8. At 32K, 64K, 128K and 200K: after a cut the chat keeps its floor under the runtime's limit, or, with every
 	// note cut, what the rules, instructions and tools leave ---------------------------------------------------------
@@ -264,6 +267,30 @@ try {
 		const gate = refusalOf(bigRoom, "fit-smoke", boot.systemPrompt, window);
 		check(contextWindow === 32_768 || gate === null, `at ${contextWindow}: the start text cut to fit passes the start check (${gate?.message ?? "accepted"})`);
 		console.log(`  at ${contextWindow}: start text and tools ${numbers.startText}, notes kept ${memoryEntries(boot)} of 70, chat room ${numbers.chatRoom}`);
+	}
+
+	// --- 9. A window that leaves the chat less than its floor with no note in it: the notes keep a share, the pinned first --
+	{
+		const NARROW = { contextWindow: 32_000, maxOutputTokens: 8_192 };
+		const lines = (notes: string[]) => (roomId: string) => ["<!-- exxeta:l1b schema_version=1 -->", "", "## Chronos", "", `- Persistent agent id: ${roomId}`, "", "## Deep Memory", "", "<!-- entries: next=900 -->", "", "### General", "", notes.map((text, n) => `<!-- e: id=m-${String(n + 1).padStart(4, "0")} kind=fact saved=2026-12-0${1 + (n % 9)}${n === 1 ? " pinned=true" : ""} -->\n- ${text}\n`).join("\n"), "## Active Items", "", "## Recent Context", "", "No checkpointed sessions yet.", ""].join("\n");
+		const two = ["My dentist is Dr. Kunz.", "I'm allergic to peanuts."];
+		// Instructions fill what is left, as more tools would, down to a chat of about 5,000 tokens.
+		const narrow = (name: string, notes: string[], chat: number) => {
+			const room = seedRoom(name, lines(notes));
+			const tools = roomToolListTokens(room, resolvePersistentRoomEffectiveWorkspacePolicy(room, "fit-smoke"));
+			const bare = buildPersistentAgentBootContext(contract(room), { floor: true }).notesFloorTokens!;
+			const spare = startTextFit({ ...model, contextWindow: NARROW.contextWindow }, tools, checkpointPromptTokenBudget(NARROW, model)).promptLimit - bare - chat;
+			fs.appendFileSync(createPersistentAgentInstance(room).l1aPath(createPersistentAgentInstance(room).readAgentJson()!), `\n${"Word. ".repeat(Math.ceil(Math.max(0, spare) / 2))}`);
+			return { boot: buildPersistentAgentBootContext(contract(room), { window: NARROW }), room };
+		};
+		const few = narrow("Narrow Few", two, 5_000);
+		const left = numbersOn(NARROW, few.boot.systemPrompt, few.room).chatRoom;
+		check(left < MARK_FLOOR && few.boot.notesCut === 0 && two.every((note) => memoryLayer(few.boot).includes(note)) && !memoryLayer(few.boot).includes(MORE_NOTES_LINE), `at 32000 a room with two notes shows both, with ${left} left for the chat (${few.boot.notesCut} cut)`);
+		const many = narrow("Narrow Many", [...Array.from({ length: 300 }, (_, n) => `Shelf ${n} holds the boxes for order ${1_000 + n}, back from the printer.`)], 5_000);
+		const shown = (memoryLayer(many.boot).match(/^- Shelf \d+/gm) ?? []).length;
+		const chat = numbersOn(NARROW, many.boot.systemPrompt, many.room).chatRoom;
+		check(shown > 10 && shown < 300 && memoryLayer(many.boot).includes("Shelf 1 holds") && chat > 3_000, `one with 300 shows some, the pinned one among them, and leaves the chat most of its room (${shown} shown, ${chat} left)`);
+		check(/Left out: \d+ on General\./.test(memoryLayer(many.boot)), "and says which topic the others are on");
 	}
 
 	// --- 7. A shared server: nothing cut, today's refusal ---------------------------------------------

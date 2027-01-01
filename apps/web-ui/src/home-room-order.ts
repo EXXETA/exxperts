@@ -66,7 +66,7 @@ import { ROOM_ORDER_SAVE_FALLBACK, type RoomOrderResponse } from "./room-order-a
  *    A refresh that fails leaves the times in hand, silently, like a read
  *    that fails. Choosing "recently used" during a visit freezes the times
  *    the same way when the answer is drawn. A room that is not in the times
- *    (created during the visit) counts as never used until the next arrival.
+ *    (created during the visit, or never used) stands by when it was made.
  *    No wait outlives its visit: leaving the screen ends the wait for
  *    the refresh, so a choice whose answer was waiting to be drawn settles
  *    (undrawn, `saving` cleared) and the next arrival is not held by it. An
@@ -85,6 +85,8 @@ export interface HomeRoomOrder {
 	unreadable: string | null;
 	saveBlocked: boolean;
 	loadFailed: boolean;
+	/** Nothing was ever saved: the order drawn is the app's, not the person's. */
+	neverChosen?: boolean;
 }
 
 export interface HomeRoomOrderView {
@@ -108,13 +110,30 @@ export function customOpensArranging(order: HomeRoomOrder | null, mode: RoomOrde
 	return mode === "custom" && order !== null && order.mode !== "custom" && order.customOrder.length === 0;
 }
 
+/** A room nobody has used yet stands by when it was made: a new room comes first, where the person who made it looks. */
+function timesWithNew(rooms: readonly ListedRoom[], lastUsed: RoomLastUsedTimes): RoomLastUsedTimes {
+	const unused = rooms.filter((room) => room.createdAt !== undefined && !lastUsed.has(room.id));
+	return unused.length === 0 ? lastUsed : new Map([...lastUsed, ...unused.map((room) => [room.id, room.createdAt!] as const)]);
+}
+
+/** Over the person's own arrangement, which stays as they made it: the rooms made since come before it, the newest first. */
+function newRoomsFirst<T extends ListedRoom>(ordered: T[], order: HomeRoomOrder): T[] {
+	if (order.mode !== "custom" || order.customOrder.length === 0) return ordered;
+	const arranged = new Set(order.customOrder);
+	const made = ordered.filter((room) => !arranged.has(room.id) && room.createdAt !== undefined);
+	if (made.length === 0) return ordered;
+	return [...made.sort((a, b) => b.createdAt! - a.createdAt!), ...ordered.filter((room) => !made.includes(room))];
+}
+
+type ListedRoom = RoomOrderable & { readonly sharing?: RoomSharing; readonly createdAt?: number };
+
 /**
  * The rooms as both views list them: the person's own in the order drawn, and
  * on a shared server the rooms others shared with them in a group of their
  * own, A to Z. Nothing is listed while the order is withheld (null).
  */
-export function roomGroups<T extends RoomOrderable & { readonly sharing?: RoomSharing }>(rooms: readonly T[], order: HomeRoomOrder | null, lastUsed: RoomLastUsedTimes, sharedServer: boolean): { yours: T[]; sharedWithMe: T[] } {
-	const ordered = order ? orderRooms(rooms, order, lastUsed) : [];
+export function roomGroups<T extends ListedRoom>(rooms: readonly T[], order: HomeRoomOrder | null, lastUsed: RoomLastUsedTimes, sharedServer: boolean): { yours: T[]; sharedWithMe: T[] } {
+	const ordered = order ? newRoomsFirst(orderRooms(rooms, order, order.mode === "recent" ? timesWithNew(rooms, lastUsed) : lastUsed), order) : [];
 	const sharedWithMe = sharedServer ? orderRooms(ordered.filter(isSharedWithYou), { mode: "name-asc" }) : [];
 	return { yours: sharedWithMe.length > 0 ? ordered.filter((room) => !isSharedWithYou(room)) : ordered, sharedWithMe };
 }
@@ -156,6 +175,8 @@ export interface HomeRoomOrderController {
 	arrive: (heldRoom?: string | null) => void;
 	/** The screen is left. */
 	leave: () => void;
+	/** The person wrote in a room at `at`: by "recently used" it goes where that puts it now, not once they leave the room. */
+	wrote: (roomId: string, at: number) => void;
 	/**
 	 * Resolves true when what was chosen is what is saved (the control closes
 	 * its menu; arrange mode closes), false when the save failed or could not
@@ -177,7 +198,7 @@ function newerTimes(fetched: RoomLastUsedTimes | null, inHand: RoomLastUsedTimes
 }
 
 function homeRoomOrderFrom(response: RoomOrderResponse): HomeRoomOrder {
-	return { mode: response.order.mode, customOrder: response.order.customOrder, unreadable: response.order.unreadable ?? null, saveBlocked: response.order.saveBlocked === true, loadFailed: false };
+	return { mode: response.order.mode, customOrder: response.order.customOrder, unreadable: response.order.unreadable ?? null, saveBlocked: response.order.saveBlocked === true, loadFailed: false, ...(response.order.updatedAt === null && !response.order.unreadable ? { neverChosen: true } : {}) };
 }
 
 export function createHomeRoomOrderController(transport: HomeRoomOrderTransport): HomeRoomOrderController {
@@ -193,6 +214,8 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 	/** Settles when the server has answered the save in flight; never rejects. */
 	let saveSettled: Promise<void> = Promise.resolve();
 	let lastUsed: RoomLastUsedTimes = NO_TIMES;
+	/** When the person last wrote in a room on this page: known before any list says it. */
+	const written = new Map<string, number>();
 	// Whether `lastUsed` is the order last drawn: no other order drawn since it was frozen.
 	let lastUsedDrawn = false;
 	/** This visit's refresh of the rooms; never rejects. */
@@ -229,7 +252,7 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 		if (next.mode === "recent") {
 			const fetched = await Promise.race([visitRefresh, visitEnded.then(() => null)]);
 			if (!current()) return;
-			const times = new Map(newerTimes(fetched, transport.lastUsedInHand()));
+			const times = new Map(newerTimes(written, newerTimes(fetched, transport.lastUsedInHand())));
 			// A room with no time frozen before (a first load on its address, a room just made), or one frozen before
 			// another order was drawn, is drawn where its time puts it: that place was not under the pointer.
 			const before = heldRoom === null || !lastUsedDrawn ? undefined : lastUsed.get(heldRoom);
@@ -316,6 +339,15 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 		return outcome;
 	}
 
+	function wrote(roomId: string, at: number): void {
+		if (at <= (written.get(roomId) ?? Number.NEGATIVE_INFINITY)) return;
+		written.set(roomId, at);
+		// Before the first drawing there is nothing to move: it reads what was written.
+		if (lastUsed === NO_TIMES || at <= (lastUsed.get(roomId) ?? Number.NEGATIVE_INFINITY)) return;
+		lastUsed = new Map(lastUsed).set(roomId, at);
+		emit();
+	}
+
 	return {
 		getView: () => view,
 		subscribe: (listener) => {
@@ -324,6 +356,7 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 		},
 		arrive,
 		leave,
+		wrote,
 		choose,
 	};
 }

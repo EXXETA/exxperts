@@ -1,8 +1,7 @@
 import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
 import { useEffect, useState, type ReactNode } from "react";
-import { apiFetch, fetchJson } from "../api";
+import { apiFetch, fetchJson, SERVER_STUMBLED, serverSentence } from "../api";
 import { chooseSystemFolder } from "../persistent-room-workspace-api";
-import { useSettingsLookNext } from "../settings-look";
 import { PaneHeader } from "./pane-header";
 import { ProfilesList } from "./profiles-list";
 
@@ -33,7 +32,7 @@ type StateHomeInfo = { dir: string; defaultDir: string; source: "env" | "setting
 type StateProfilePayload = { active: string | null; profiles: Array<{ name: string }>; home?: StateHomeInfo };
 
 /** What a home move would do; "adopt" = the target already holds exxperts data and is used as-is. */
-type MovePlan = { dir: string; mode: "migrate" | "adopt"; moving: string[] };
+type MovePlan = { dir: string; mode: "migrate" | "adopt"; moving: string[]; /** Whether a room has a Linux computer, which a move leaves behind. */ linux?: boolean };
 
 /** One armed action at a time; name null addresses the standard profile. */
 type Armed = { kind: "switch" | "delete"; name: string | null } | null;
@@ -41,49 +40,8 @@ type Armed = { kind: "switch" | "delete"; name: string | null } | null;
 /** Terminal restart states: a profile switch, or a move of the whole data home. */
 type Restarting = { kind: "switch"; name: string | null; signInPath: string | null } | { kind: "home"; dir: string; signInPath: string | null };
 
-/**
- * A path in two parts for the new look's middle cut: the head, which gives
- * way with "…", and the last two parts, kept whole. Either separator counts.
- */
-function pathEnds(dir: string): [string, string] {
-	const marks = [...dir.matchAll(/[\\/](?=[^\\/])/g)].map((match) => match.index);
-	const at = marks.length >= 2 ? marks[marks.length - 2] : 0;
-	return [dir.slice(0, at), dir.slice(at)];
-}
-
-/**
- * The data folder's path: whole as text in the old look; in the new, cut in
- * the middle on screen and whole to a screen reader and in a selection. The
- * two halves draw their words from `data-text`, so the only words to select
- * and copy are the whole path.
- */
-function DataFolderPath({ dir }: { dir: string }) {
-	const lookNext = useSettingsLookNext();
-	if (!lookNext) return <code className="settings-chip" title={dir}>{dir}</code>;
-	const [head, tail] = pathEnds(dir);
-	return (
-		<code className="settings-chip" title={dir}>
-			<span className="sr-only">{dir}</span>
-			<span className="state-profile-path-head" aria-hidden="true" data-text={head} />
-			<span className="state-profile-path-tail" aria-hidden="true" data-text={tail} />
-		</code>
-	);
-}
-
-/** The Profiles page. The old look names it over every state; the new one's name comes with each state. */
+/** The Profiles page. */
 export function StateProfileSection() {
-	const lookNext = useSettingsLookNext();
-	if (lookNext) return <ProfilesPage />;
-	return (
-		<>
-			<PaneHeader title="Profiles" line="A profile is everything exxperts holds: rooms, history, usage, memory. One is loaded at a time; switching reloads the app." />
-			<ProfilesPage />
-		</>
-	);
-}
-
-function ProfilesPage() {
-	const lookNext = useSettingsLookNext();
 	const [payload, setPayload] = useKeptState<StateProfilePayload | null>("state-profile-section.tsx", null);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState<string | null>(null);
@@ -113,7 +71,7 @@ function ProfilesPage() {
 				if (res.status === 404) return { error: "This server does not offer profiles yet. Update it to switch profiles from here." };
 				if (!res.ok) {
 					const body = (await res.json().catch(() => null)) as { error?: string } | null;
-					return { error: body?.error ?? `Request failed (${res.status})` };
+					return { error: serverSentence(body) ?? SERVER_STUMBLED };
 				}
 				return { payload: await res.json() as StateProfilePayload };
 			})());
@@ -246,7 +204,7 @@ function ProfilesPage() {
 			const reply = await fetchJson<{ signInPath?: string }>("/api/settings/state-home/apply", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ dir: movePlan.dir }),
+				body: JSON.stringify({ dir: movePlan.dir, mode: movePlan.mode }),
 			});
 			setRestarting({ kind: "home", dir: movePlan.dir, signInPath: reply.signInPath ?? null });
 		} catch (e) {
@@ -312,11 +270,11 @@ function ProfilesPage() {
 	if (restarting) {
 		return (
 			<section className="ai-setup-section state-profiles" aria-label="Profiles">
-				{lookNext && <PaneHeader title="Profiles" />}
+				<PaneHeader title="Profiles" />
 				<p className="ai-setup-copy" role="status">
 					{restarting.kind === "home"
 						? `Moving the exxperts data to “${restarting.dir}”… This page reloads and signs in by itself in a few seconds.`
-						: `Switching to ${lookNext ? restarting.name ?? "Standard profile" : `profile “${restarting.name ?? ".exxperts"}”`}… This page reloads and signs in by itself in a few seconds.`}
+						: `Switching to ${restarting.name ?? "Standard profile"}… This page reloads and signs in by itself in a few seconds.`}
 				</p>
 				{restarting.signInPath && (
 					<p className="ai-setup-copy">
@@ -330,7 +288,7 @@ function ProfilesPage() {
 	if (loading && !payload) {
 		return (
 			<section className="ai-setup-section state-profiles" aria-label="Profiles">
-				{lookNext && <PaneHeader title="Profiles" />}
+				<PaneHeader title="Profiles" />
 				<p className="ai-setup-copy loads-late" role="status">Loading…</p>
 			</section>
 		);
@@ -338,22 +296,14 @@ function ProfilesPage() {
 
 	if (loadError || !payload) {
 		const failed = loadError ?? "Could not read the profiles.";
-		// The new look's message carries its one button at its end, as the small kind.
-		if (lookNext) {
-			return (
-				<section className="ai-setup-section state-profiles" aria-label="Profiles">
-					<PaneHeader title="Profiles" />
-					<div className="workspaces-error archived-rooms-note" role="alert">
-						{failed}
-						<button className="rs-btn rs-btn-sm" type="button" onClick={() => void load()}>Try again</button>
-					</div>
-				</section>
-			);
-		}
+		// The message carries its one button at its end, as the small kind.
 		return (
 			<section className="ai-setup-section state-profiles" aria-label="Profiles">
-				<div className="workspaces-error archived-rooms-note" role="alert">{failed}</div>
-				<p><button className="rs-btn" type="button" onClick={() => void load()}>Try again</button></p>
+				<PaneHeader title="Profiles" />
+				<div className="workspaces-error archived-rooms-note" role="alert">
+					{failed}
+					<button className="rs-btn rs-btn-sm" type="button" onClick={() => void load()}>Try again</button>
+				</div>
 			</section>
 		);
 	}
@@ -361,192 +311,21 @@ function ProfilesPage() {
 	// The list kept from last time, while it is read again: shown, and nothing on it can be used.
 	const waitingFor = (page: ReactNode) => loading ? <div className="kept-reading-wrap" {...waitingWhile(true)}>{page}</div> : page;
 
-	// The new look says it under the field, the old one under the row's words.
-	const createErrorLine = createError && <span className="settings-row-sub workspaces-error" role="alert">{createError}</span>;
-
-	if (lookNext) {
-		return waitingFor(
-			<ProfilesList
-				active={payload.active}
-				profiles={payload.profiles}
-				home={payload.home}
-				busy={busy}
-				problem={listError}
-				onSwitch={(name) => void switchTo(name, true)}
-				onDelete={(name) => void deleteProfile(name, true)}
-				draft={draft}
-				onDraft={(name) => { setDraft(name); setCreateError(null); }}
-				creating={creating}
-				createProblem={createError}
-				onCreate={create}
-				move={{ plan: movePlan, busy: moveBusy, problem: moveError, typing: manualVisible, typed: manualDir, onTyped: setManualDir, onCheck: () => void requestMovePlan(manualDir.trim()), onPick: () => void pickMoveTarget(), onApply: () => void applyMove(), onDrop: () => { setMovePlan(null); setMoveError(null); } }}
-			/>,
-		);
-	}
-
 	return waitingFor(
-		<>
-			<section className="ai-setup-section state-profiles" aria-label="Profiles on this computer">
-				<div className="settings-rows">
-					<div className="settings-row">
-						<div className="settings-row-main">
-							{/* The standard profile is a role, not a folder name: it says what it is
-							    and answers on the spot why no Delete button stands next to it. A named
-							    profile keeps its own name. Its folder is in the Data folder row. */}
-							<span className="settings-row-label">{payload.active ?? "Standard profile"}</span>
-							<span className="settings-row-sub">
-								{payload.active === null
-									? "Always on this computer; it cannot be deleted."
-									: "Everything you see in the app right now lives here"}
-							</span>
-						</div>
-						<span className="settings-row-value">Loaded</span>
-					</div>
-					{payload.active !== null && (
-						<div className="settings-row">
-							<div className="settings-row-main">
-								<span className="settings-row-label">Standard profile</span>
-								<span className="settings-row-sub">Always on this computer; it cannot be deleted</span>
-								{armed?.kind === "switch" && armed.name === null && (
-									<span className="settings-row-sub state-profile-asking" role="status">Switch back to “.exxperts” and reload now?</span>
-								)}
-							</div>
-							<div className="settings-row-value">
-								{armed?.kind === "switch" && armed.name === null && (
-									<button className="rs-btn" type="button" disabled={busy} onClick={() => setArmed(null)}>Keep it</button>
-								)}
-								<button className={armed?.kind === "switch" && armed.name === null ? "rs-btn rs-btn-primary" : "rs-btn"} type="button" disabled={busy} onClick={() => void switchTo(null)}>
-									{busy && armed?.kind === "switch" && armed.name === null ? "Switching…" : armed?.kind === "switch" && armed.name === null ? "Switch and reload" : "Switch"}
-								</button>
-							</div>
-						</div>
-					)}
-					{payload.profiles.map((profile) => {
-						const switchArmed = armed?.kind === "switch" && armed.name === profile.name;
-						const deleteArmed = armed?.kind === "delete" && armed.name === profile.name;
-						return (
-							<div className={deleteArmed ? "settings-row settings-row-armed" : "settings-row"} key={profile.name}>
-								<div className="settings-row-main">
-									<span className="settings-row-label">{profile.name}</span>
-									{switchArmed && (
-										<span className="settings-row-sub state-profile-asking" role="status">Switch to “{profile.name}” and reload now?</span>
-									)}
-									{deleteArmed && (
-										<span className="settings-row-sub room-danger-armed" role="alert">
-											Delete “{profile.name}” forever? Everything in it is removed from this machine.
-										</span>
-									)}
-								</div>
-								<div className="settings-row-value">
-									{(switchArmed || deleteArmed) && (
-										<button className="rs-btn" type="button" disabled={busy} onClick={() => setArmed(null)}>Keep it</button>
-									)}
-									{!deleteArmed && (
-										<button className={switchArmed ? "rs-btn rs-btn-primary" : "rs-btn"} type="button" disabled={busy} onClick={() => void switchTo(profile.name)}>
-											{busy && switchArmed ? "Switching…" : switchArmed ? "Switch and reload" : "Switch"}
-										</button>
-									)}
-									{!switchArmed && (
-										<button className="rs-btn rs-btn-danger" type="button" disabled={busy} onClick={() => void deleteProfile(profile.name)}>
-											{busy && deleteArmed ? "Deleting…" : "Delete"}
-										</button>
-									)}
-								</div>
-							</div>
-						);
-					})}
-					<div className="settings-row state-profile-new">
-						<div className="settings-row-main">
-							<span className="settings-row-label">New profile</span>
-							<span className="settings-row-sub">Adds an empty profile, like a fresh install, to the list above. The loaded profile stays loaded until you switch.</span>
-							{!lookNext && createErrorLine}
-						</div>
-						<div className="settings-row-value">
-							<input
-								className="launcher-path-input"
-								type="text"
-								value={draft}
-								placeholder="Profile name"
-								aria-invalid={lookNext && createError ? true : undefined}
-								disabled={creating}
-								onChange={(e) => { setDraft(e.target.value); setCreateError(null); }}
-								onKeyDown={(e) => { if (e.key === "Enter") void create(); }}
-								aria-label="New profile name"
-							/>
-							{/* Never greyed for an empty name: pressing it shows the server's own reason. */}
-							<button className="rs-btn" type="button" disabled={creating} onClick={() => void create()}>
-								{creating ? "Creating…" : "Create profile"}
-							</button>
-							{lookNext && createErrorLine}
-						</div>
-					</div>
-				</div>
-				{listError && <div className="workspaces-error archived-rooms-note" role="alert">{listError}</div>}
-			</section>
-			{payload.home && (
-				<section className="ai-setup-section state-profiles settings-group" aria-label="Data folder">
-					<p className="settings-group-kicker">Data folder</p>
-					<div className="settings-rows">
-						<div className="settings-row">
-							<div className="settings-row-main">
-								<span className="settings-row-label"><DataFolderPath dir={payload.home.dir} /></span>
-								<span className="settings-row-sub">
-									{payload.home.source === "default"
-										? "All profiles live here. They can move anywhere, for example a folder synced by OneDrive or Dropbox, to use the same setup on more than one computer."
-										: payload.home.source === "env"
-											? "All profiles live here, set by the EXXPERTS_DATA_DIR environment variable."
-											: "All profiles live here. Moving takes every profile along and reloads exxperts."}
-								</span>
-								{!payload.home.canMove && !movePlan && <span className="settings-row-sub">{payload.home.reason}</span>}
-								{movePlan && (
-									<span className="settings-row-sub state-profile-asking" role="status">
-										{movePlan.mode === "migrate"
-											? `Move everything to “${movePlan.dir}” and reload now? ${movePlan.moving.length > 0 ? `${movePlan.moving.join(", ")} move there.` : "It becomes the new data folder."} Nothing is deleted, nothing changes inside your profiles.`
-											: `“${movePlan.dir}” already holds exxperts data. Use that data as it is and reload now? What is loaded right now stays behind, unchanged, at “${payload.home.dir}”: nothing is moved or merged.`}
-									</span>
-								)}
-							</div>
-							<div className="settings-row-value">
-								{movePlan ? (
-									<>
-										<button className="rs-btn" type="button" disabled={moveBusy} onClick={() => { setMovePlan(null); setMoveError(null); }}>Keep it</button>
-										<button className="rs-btn rs-btn-primary" type="button" disabled={moveBusy} onClick={() => void applyMove()}>
-											{moveBusy ? "Moving…" : movePlan.mode === "migrate" ? "Move and reload" : "Use it and reload"}
-										</button>
-									</>
-								) : payload.home.canMove ? (
-									<button className="rs-btn" type="button" disabled={moveBusy} onClick={() => void pickMoveTarget()}>
-										{moveBusy ? "Choosing…" : "Move"}
-									</button>
-								) : null}
-							</div>
-						</div>
-						{manualVisible && !movePlan && (
-							<div className="settings-row">
-								<div className="settings-row-main">
-									<span className="settings-row-sub">No folder picker is available here. Enter the full path of the new folder.</span>
-								</div>
-								<div className="settings-row-value">
-									<input
-										className="launcher-path-input"
-										type="text"
-										value={manualDir}
-										placeholder="/path/to/folder"
-										disabled={moveBusy}
-										onChange={(e) => setManualDir(e.target.value)}
-										onKeyDown={(e) => { if (e.key === "Enter" && manualDir.trim()) void requestMovePlan(manualDir.trim()); }}
-										aria-label="New data folder path"
-									/>
-									<button className="rs-btn" type="button" disabled={moveBusy || !manualDir.trim()} onClick={() => void requestMovePlan(manualDir.trim())}>
-										Check
-									</button>
-								</div>
-							</div>
-						)}
-					</div>
-					{moveError && <div className="workspaces-error archived-rooms-note" role="alert">{moveError}</div>}
-				</section>
-			)}
-		</>,
+		<ProfilesList
+			active={payload.active}
+			profiles={payload.profiles}
+			home={payload.home}
+			busy={busy}
+			problem={listError}
+			onSwitch={(name) => void switchTo(name, true)}
+			onDelete={(name) => void deleteProfile(name, true)}
+			draft={draft}
+			onDraft={(name) => { setDraft(name); setCreateError(null); }}
+			creating={creating}
+			createProblem={createError}
+			onCreate={create}
+			move={{ plan: movePlan, busy: moveBusy, problem: moveError, typing: manualVisible, typed: manualDir, onTyped: setManualDir, onCheck: () => void requestMovePlan(manualDir.trim()), onPick: () => void pickMoveTarget(), onApply: () => void applyMove(), onDrop: () => { setMovePlan(null); setMoveError(null); } }}
+		/>
 	);
 }

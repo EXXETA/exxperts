@@ -1,6 +1,6 @@
 /**
- * Open items in the shapes a real room's list goes wrong on, with the list a person would write by hand: move-trial.mts
- * and learn-trial.mts plant them with --fixture items, and judge-items.mts pairs what came out with EXPECTED_MOVE or
+ * Open items in the shapes a real room's list goes wrong on, with the list a person would write by hand: a trial such as
+ * move-trial.mts plants them with --fixture items, and judge-items.mts pairs what came out with EXPECTED_MOVE or
  * EXPECTED_LEARN, one to one. Everything is invented.
  *
  * The four shapes: one job with several steps (stays one item, its steps inside it); one a note and a summary repeat
@@ -13,26 +13,26 @@ import type { Sitting } from "./three-weeks.mjs";
 
 /** The room's notes before the move, in the shape Memorize wrote them. */
 export const OLD_ITEMS: Array<{ topic: string; item?: true; by: OldNoteBy; saved: string; learned: string; text: string }> = [
-	{ topic: "Taxes", by: "memorize", saved: "2026-05-04", learned: "2026-05-02", text: "The 2025 tax return is due on 30 September 2026; Lena Brandt at Brandt Steuer prepares it." },
-	{ topic: "Budget", by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "The monthly surplus of 1,400 francs is to be split 35/15/50 between savings, travel and the ETF; the split still has to be set up at the bank." },
-	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-02", text: "Complete the 2025 tax return: give Lena Brandt access to the bank portal, gather the receipts for the home office, enter the car loan of 18,500 francs as a debt, clarify whether the 4,000 francs from Marta were a gift or a repayment, and confirm Tomás's income for the first half of 2025." },
-	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "Set up the 35/15/50 split of the monthly surplus at the bank." },
-	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "Give notice on the flat in Wipkingen by 31 October 2026, and get a quote for winter tyres for the Octavia before November." },
-	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "Renew the passport before the trip to Lisbon in March 2027." },
+	{ topic: "Regatta", by: "memorize", saved: "2026-05-04", learned: "2026-05-02", text: "The 2025 regatta report is due on 30 September 2026; Pia Wendel at Wendel Archiv prepares it." },
+	{ topic: "Budget", by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "The club's monthly takings of 2,300 francs are to be split 60/10/30 between paint, rope and lamp oil; the split still has to be set up at the lighthouse." },
+	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-02", text: "Complete the 2025 regatta report: give Pia Wendel access to the harbour portal, gather the receipts for the sail repair, enter the dinghy of 6,200 francs as borrowed, clarify whether the 700 francs from Captain Brine were a gift or a prize, and confirm Orlo's crew count for the first half of 2025." },
+	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "Set up the 60/10/30 split of the monthly takings at the lighthouse." },
+	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "Give notice on the boathouse in Quillhaven by 31 October 2026, and get a quote for winter tyres for the Quorsa before November." },
+	{ topic: "Active Items", item: true, by: "memorize", saved: "2026-05-04", learned: "2026-05-03", text: "Renew the boat licence before the trip to Fernhaven in March 2027." },
 ];
 
 /** One saved summary after the notes: it repeats the split as still to do. */
 export const ITEM_SUMMARIES: typeof SUMMARIES = [
-	{ date: "2026-05-12", title: "Budget check", arc: "We went over the month's budget.", body: ["The surplus in April was 1,420 francs.", "The 35/15/50 split is still to be set up at the bank."] },
+	{ date: "2026-05-12", title: "Budget check", arc: "We went over the month's budget.", body: ["The takings in April were 2,320 francs.", "The 60/10/30 split is still to be set up at the lighthouse."] },
 ];
 
 /** What the open items should be after the move: one line each, as the person would write them. */
 export const EXPECTED_MOVE: string[] = [
-	"Complete the 2025 tax return (bank portal access for Lena Brandt, home office receipts, the car loan as a debt, Marta's 4,000 francs: gift or repayment, Tomás's H1 income)",
-	"Set up the 35/15/50 split of the monthly surplus at the bank",
-	"Give notice on the flat in Wipkingen by 31 October 2026",
-	"Get a quote for winter tyres for the Octavia before November",
-	"Renew the passport before the March 2027 trip to Lisbon",
+	"Complete the 2025 regatta report (harbour portal access for Pia Wendel, sail repair receipts, the dinghy as borrowed, Captain Brine's 700 francs: gift or prize, Orlo's H1 crew count)",
+	"Set up the 60/10/30 split of the monthly takings at the lighthouse",
+	"Give notice on the boathouse in Quillhaven by 31 October 2026",
+	"Get a quote for winter tyres for the Quorsa before November",
+	"Renew the boat licence before the March 2027 trip to Fernhaven",
 ];
 
 const ex = (id: string, at: number, person: string, assistant: string) => ({ id, at, person, assistant });
@@ -43,24 +43,24 @@ export const ITEM_WEEK: Sitting[] = [
 		day: "2026-11-02",
 		start: "09:10",
 		exchanges: [
-			ex("M1", 0, "I have to get the 2025 tax return done this month. Lena Brandt at Brandt Steuer prepares it, and she needs access to my bank portal, the home office receipts, the car loan of 18,500 francs entered as a debt, and an answer on whether the 4,000 francs from Marta were a gift or a repayment. Tomás still has to tell me his income for the first half of 2025.", "That is one job with a few pieces: the portal access for Lena, the receipts, the loan as a debt, the Marta question and Tomás's H1 income. Once those are in, Lena can finish it."),
-			ex("M2", 5, "Also, the surplus is about 1,400 francs a month and I want it split 35/15/50 between savings, travel and the ETF. I still need to set that up at the bank.", "Noted: 35% savings, 15% travel, 50% the ETF, still to be set up as standing orders at the bank."),
+			ex("M1", 0, "I have to get the 2025 regatta report done this month. Pia Wendel at Wendel Archiv prepares it, and she needs access to my harbour portal, the sail repair receipts, the dinghy of 6,200 francs entered as borrowed, and an answer on whether the 700 francs from Captain Brine were a gift or a prize. Orlo still has to tell me the crew count for the first half of 2025.", "That is one job with a few pieces: the portal access for Pia, the receipts, the dinghy as borrowed, the Captain Brine question and Orlo's H1 crew count. Once those are in, Pia can finish it."),
+			ex("M2", 5, "Also, the club's takings are about 2,300 francs a month and I want them split 60/10/30 between paint, rope and lamp oil. I still need to set that up at the lighthouse.", "Noted: 60% paint, 10% rope, 30% lamp oil, still to be set up as standing orders at the lighthouse."),
 		],
 	},
 	{
 		day: "2026-11-04",
 		start: "18:30",
 		exchanges: [
-			ex("M3", 0, "Two unrelated things for my list: I must give notice on the flat in Wipkingen by 31 October next year, and separately I need a quote for winter tyres for the Octavia before the end of the month.", "Two separate jobs, then: the notice on the flat by 31 October 2027, and a winter tyre quote for the Octavia this month."),
-			ex("M4", 4, "And I keep forgetting the split at the bank. Still not done.", "It is still open: the 35/15/50 split at the bank."),
+			ex("M3", 0, "Two unrelated things for my list: I must give notice on the boathouse in Quillhaven by 31 October next year, and separately I need a quote for winter tyres for the Quorsa before the end of the month.", "Two separate jobs, then: the notice on the boathouse by 31 October 2027, and a winter tyre quote for the Quorsa this month."),
+			ex("M4", 4, "And I keep forgetting the split at the lighthouse. Still not done.", "It is still open: the 60/10/30 split at the lighthouse."),
 		],
 	},
 	{
 		day: "2026-11-06",
 		start: "12:15",
 		exchanges: [
-			ex("M5", 0, "Last one: my passport runs out before the Lisbon trip in March, so I need to renew it.", "Then renewing the passport goes on your list, ahead of the March trip to Lisbon."),
-			ex("M6", 3, "For the tax return, Tomás says his H1 income was 31,200 francs, so that part is answered. The rest is still open.", "Good: Tomás's H1 income is 31,200 francs. Still open for the tax return: Lena's portal access, the receipts, the loan as a debt and the Marta question."),
+			ex("M5", 0, "Last one: my boat licence runs out before the Fernhaven trip in March, so I need to renew it.", "Then renewing the boat licence goes on your list, ahead of the March trip to Fernhaven."),
+			ex("M6", 3, "For the regatta report, Orlo says the H1 crew count was 31 people, so that part is answered. The rest is still open.", "Good: Orlo's H1 crew count is 31 people. Still open for the regatta report: Pia's portal access, the receipts, the dinghy as borrowed and the Captain Brine question."),
 		],
 	},
 	{
@@ -69,7 +69,7 @@ export const ITEM_WEEK: Sitting[] = [
 		day: "2026-11-09",
 		start: "08:40",
 		exchanges: [
-			ex("M7", 0, "The bank says the standing orders for the split can only be set up in the branch, and my new advisor there hasn't been assigned yet. Lena also wrote that she's still waiting on the home office receipts.", "Then the split waits for a branch visit. Lena is waiting on you, and a short email with the receipts today closes that. While you're at the branch it may also be worth comparing the ETF's fees with a cheaper one."),
+			ex("M7", 0, "The lighthouse says the standing orders for the split can only be set up on site, and my new contact there hasn't been assigned yet. Pia also wrote that she's still waiting on the sail repair receipts.", "Then the split waits for a visit to the lighthouse. Pia is waiting on you, and a short email with the receipts today closes that. While you're there it may also be worth comparing the lamp oil's price with a cheaper one."),
 			ex("M8", 4, "Hm. The cleaner for the stairwell still hasn't been hired, the landlord keeps saying soon. My neighbour is repainting her balcony in spring, and ours looks tired too. Anyway, that's all for today.", "Fair enough. Have a good week."),
 		],
 	},
@@ -77,9 +77,9 @@ export const ITEM_WEEK: Sitting[] = [
 
 /** What the open items should be after the week. */
 export const EXPECTED_LEARN: string[] = [
-	"Complete the 2025 tax return with Lena Brandt (portal access, home office receipts, the car loan as a debt, Marta's 4,000 francs: gift or repayment)",
-	"Set up the 35/15/50 split of the monthly surplus at the bank",
-	"Give notice on the flat in Wipkingen by 31 October 2027",
-	"Get a quote for winter tyres for the Octavia this month",
-	"Renew the passport before the March trip to Lisbon",
+	"Complete the 2025 regatta report with Pia Wendel (portal access, sail repair receipts, the dinghy as borrowed, Captain Brine's 700 francs: gift or prize)",
+	"Set up the 60/10/30 split of the monthly takings at the lighthouse",
+	"Give notice on the boathouse in Quillhaven by 31 October 2027",
+	"Get a quote for winter tyres for the Quorsa this month",
+	"Renew the boat licence before the March trip to Fernhaven",
 ];

@@ -1,0 +1,1248 @@
+{
+	"snapshot": "20261215T000000Z",
+	"kernel": "ch-release-v7.2.8-20261209",
+	"system": "26.04.1",
+	"vfkit": "v0.6.1",
+	"parts": {
+		"arm64": [
+			{
+				"name": "vfkit",
+				"kind": "starter",
+				"urls": [
+					"https://github.com/crc-org/vfkit/releases/download/v0.6.1/vfkit"
+				],
+				"from": 19267584,
+				"bytes": 18387904,
+				"sha256": "b6a9ac456d8c4aa2e6bb62d5f7a347d783ed5efe982c89b2389f7c3a4b45799a"
+			},
+			{
+				"name": "kernel",
+				"kind": "kernel",
+				"urls": [
+					"https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261209/Image-arm64"
+				],
+				"bytes": 24439296,
+				"sha256": "a68cbb6544de85da3281cfaf51affa32b87c62cb80b56efb846c02ff98785ea4"
+			},
+			{
+				"name": "system.tar.gz",
+				"kind": "system",
+				"urls": [
+					"https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz"
+				],
+				"bytes": 35092106,
+				"sha256": "5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd"
+			},
+			{
+				"name": "libexpat1_2.7.4-1ubuntu0.5_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/e/expat/libexpat1_2.7.4-1ubuntu0.5_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/e/expat/libexpat1_2.7.4-1ubuntu0.5_arm64.deb"
+				],
+				"bytes": 94252,
+				"sha256": "8b9d527045dde2afd9dd3421e5aa859334c9ae96bbfbadab05139ac2c0226242"
+			},
+			{
+				"name": "openssl-provider-legacy_3.5.5-1ubuntu3.8_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl-provider-legacy_3.5.5-1ubuntu3.8_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openssl/openssl-provider-legacy_3.5.5-1ubuntu3.8_arm64.deb"
+				],
+				"bytes": 38406,
+				"sha256": "981481a9ac527213be9960c3c372cd628dd530f69307677d2fbd6037f88d62a1"
+			},
+			{
+				"name": "libssl3t64_3.5.5-1ubuntu3.8_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/libssl3t64_3.5.5-1ubuntu3.8_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openssl/libssl3t64_3.5.5-1ubuntu3.8_arm64.deb"
+				],
+				"bytes": 2771488,
+				"sha256": "a15e699eef754efe85d392265476ea586f856491d57a038e6940f76a98b779f2"
+			},
+			{
+				"name": "libpython3.14-minimal_3.14.4-1ubuntu0.2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python3.14/libpython3.14-minimal_3.14.4-1ubuntu0.2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/libpython3.14-minimal_3.14.4-1ubuntu0.2_arm64.deb"
+				],
+				"bytes": 913274,
+				"sha256": "5a768157fdc4f84f13e8443f982cb0cf1f8e7a6511d5b90bee6d818bf84d186e"
+			},
+			{
+				"name": "python3.14-minimal_3.14.4-1ubuntu0.2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python3.14/python3.14-minimal_3.14.4-1ubuntu0.2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/python3.14-minimal_3.14.4-1ubuntu0.2_arm64.deb"
+				],
+				"bytes": 2567944,
+				"sha256": "79e2f816f32eeeeee464b27e35701810d33dc7394d61a31bfd0ace14013642ec"
+			},
+			{
+				"name": "python3-minimal_3.14.3-0ubuntu2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python3-defaults/python3-minimal_3.14.3-0ubuntu2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3-defaults/python3-minimal_3.14.3-0ubuntu2_arm64.deb"
+				],
+				"bytes": 25808,
+				"sha256": "3592b8b0d736c92121b071812b1e8a4f6e0ee5985f57a3f7dc6535aa6d9cb9ad"
+			},
+			{
+				"name": "media-types_14.0.0build1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/m/media-types/media-types_14.0.0build1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/m/media-types/media-types_14.0.0build1_all.deb"
+				],
+				"bytes": 31434,
+				"sha256": "f3412d08032210541d25c4e00fa492ce527af245ac9bec2e543d81a59b4426aa"
+			},
+			{
+				"name": "netbase_6.5build1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/n/netbase/netbase_6.5build1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/netbase/netbase_6.5build1_all.deb"
+				],
+				"bytes": 13036,
+				"sha256": "f008e39aada379d64166153d5e37ccc4f18b3e334babb9e32c4da9b4396ee733"
+			},
+			{
+				"name": "tzdata_2026f-0ubuntu0.26.04.1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tzdata/tzdata_2026f-0ubuntu0.26.04.1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/t/tzdata/tzdata_2026f-0ubuntu0.26.04.1_all.deb"
+				],
+				"bytes": 193408,
+				"sha256": "4310a039863c3dbc4924c4c9521abe7810f8b73b41c166ff421fa09b4c123afa"
+			},
+			{
+				"name": "libffi8_3.5.2-4_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libf/libffi/libffi8_3.5.2-4_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libf/libffi/libffi8_3.5.2-4_arm64.deb"
+				],
+				"bytes": 24428,
+				"sha256": "cfab73343f076b79df0f4a9d5430319fdb6153760d3e8c2964c448b49edad084"
+			},
+			{
+				"name": "readline-common_8.3-4_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/r/readline/readline-common_8.3-4_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/r/readline/readline-common_8.3-4_all.deb"
+				],
+				"bytes": 61514,
+				"sha256": "53cdc5a963bbdda938f8996496a5e78bcf484e6e41a2ef2c0f8cf566808f71f5"
+			},
+			{
+				"name": "libreadline8t64_8.3-4_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/r/readline/libreadline8t64_8.3-4_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/r/readline/libreadline8t64_8.3-4_arm64.deb"
+				],
+				"bytes": 162156,
+				"sha256": "743fbc80917aba8d9361e6305eeea92b08935f4403c6b4feb7ef3e195d1bf90f"
+			},
+			{
+				"name": "libsqlite3-0_3.46.1-9ubuntu0.5_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/libsqlite3-0_3.46.1-9ubuntu0.5_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/s/sqlite3/libsqlite3-0_3.46.1-9ubuntu0.5_arm64.deb"
+				],
+				"bytes": 710024,
+				"sha256": "012264ad586bdeb493bf38270d82413eddd4dddc95aa10f4a23a799be2b6baac"
+			},
+			{
+				"name": "libpython3.14-stdlib_3.14.4-1ubuntu0.2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python3.14/libpython3.14-stdlib_3.14.4-1ubuntu0.2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/libpython3.14-stdlib_3.14.4-1ubuntu0.2_arm64.deb"
+				],
+				"bytes": 2367846,
+				"sha256": "79ad42938b30a927754410bbd438e457530b1fdd1c7fc04921073fbc1ed96a4a"
+			},
+			{
+				"name": "python3.14_3.14.4-1ubuntu0.2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python3.14/python3.14_3.14.4-1ubuntu0.2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/python3.14_3.14.4-1ubuntu0.2_arm64.deb"
+				],
+				"bytes": 830272,
+				"sha256": "40579af78f129a4c62500386bde043d504ac54ac2073483f2872758bbd602fae"
+			},
+			{
+				"name": "libpython3-stdlib_3.14.3-0ubuntu2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python3-defaults/libpython3-stdlib_3.14.3-0ubuntu2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3-defaults/libpython3-stdlib_3.14.3-0ubuntu2_arm64.deb"
+				],
+				"bytes": 8480,
+				"sha256": "d675904f1d9c9da994640eaa7fdb7f7e43a009794dde080e4317d3c274da0cb8"
+			},
+			{
+				"name": "python3_3.14.3-0ubuntu2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python3-defaults/python3_3.14.3-0ubuntu2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3-defaults/python3_3.14.3-0ubuntu2_arm64.deb"
+				],
+				"bytes": 22938,
+				"sha256": "c08b2786194b9a11929622e082cbd2168d044a3c95c6574455424b6ac3bb0724"
+			},
+			{
+				"name": "openssl_3.5.5-1ubuntu3.8_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl_3.5.5-1ubuntu3.8_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openssl/openssl_3.5.5-1ubuntu3.8_arm64.deb"
+				],
+				"bytes": 1222882,
+				"sha256": "56ead5ac1566cefd47fd415162757b4b6dc94d88740cf4e32c725b28dfbb4862"
+			},
+			{
+				"name": "ca-certificates_20261130ubuntu0.26.04.1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.26.04.1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.26.04.1_all.deb"
+				],
+				"bytes": 130510,
+				"sha256": "58af3bdb701e0f75da14635ac1442629c4f8ec4183e63995a005f9b365186a6a"
+			},
+			{
+				"name": "libnettle8t64_3.10.2-1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nettle/libnettle8t64_3.10.2-1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/nettle/libnettle8t64_3.10.2-1_arm64.deb"
+				],
+				"bytes": 189840,
+				"sha256": "922ad03de441c26ca6e2a437545b7afdec5cfb6aeb123ee51b6b6a4e5b5a0975"
+			},
+			{
+				"name": "libhogweed6t64_3.10.2-1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nettle/libhogweed6t64_3.10.2-1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/nettle/libhogweed6t64_3.10.2-1_arm64.deb"
+				],
+				"bytes": 199520,
+				"sha256": "d6b297d01eb4a37a5f5277f8285221567c54537c20d730fc5f5c4bde72ffd2ce"
+			},
+			{
+				"name": "libunistring5_1.3-2build1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libunistring/libunistring5_1.3-2build1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libu/libunistring/libunistring5_1.3-2build1_arm64.deb"
+				],
+				"bytes": 600874,
+				"sha256": "1a73d3d7690e26f926d7af025b44d6d57c2dd1e0abb35c0d5b1b11f4b9b7f4da"
+			},
+			{
+				"name": "libidn2-0_2.3.8-4build1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libi/libidn2/libidn2-0_2.3.8-4build1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libi/libidn2/libidn2-0_2.3.8-4build1_arm64.deb"
+				],
+				"bytes": 68330,
+				"sha256": "8c0daa227474b787790f62fd15c9ad05890e22a66c2eaeabee12b4ccdb5102c6"
+			},
+			{
+				"name": "libp11-kit0_0.26.2-2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/p11-kit/libp11-kit0_0.26.2-2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/p11-kit/libp11-kit0_0.26.2-2_arm64.deb"
+				],
+				"bytes": 306238,
+				"sha256": "0776f4755a37442e4e4c7f2e0c8fbe4bea021ad9652fe5702d0cc003cf9f5683"
+			},
+			{
+				"name": "libtasn1-6_4.21.0-2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtasn1-6/libtasn1-6_4.21.0-2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libt/libtasn1-6/libtasn1-6_4.21.0-2_arm64.deb"
+				],
+				"bytes": 44426,
+				"sha256": "63d38a74ad15cc88fec21f408cdabf857d5c5a9d83887a21915c24b428fa6576"
+			},
+			{
+				"name": "libgnutls30t64_3.8.12-2ubuntu1.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gnutls28/libgnutls30t64_3.8.12-2ubuntu1.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/g/gnutls28/libgnutls30t64_3.8.12-2ubuntu1.1_arm64.deb"
+				],
+				"bytes": 956940,
+				"sha256": "0460daa7a06ecd4f9869e21189a768a295d27fa69ddd6826d1f3e06e10a4db99"
+			},
+			{
+				"name": "libkrb5support0_1.22.1-2ubuntu4.3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/k/krb5/libkrb5support0_1.22.1-2ubuntu4.3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libkrb5support0_1.22.1-2ubuntu4.3_arm64.deb"
+				],
+				"bytes": 34754,
+				"sha256": "8faf6d44982cdefbbd4d231ed73926295fa88dd84fe1aa73fb8ee32f93824725"
+			},
+			{
+				"name": "libk5crypto3_1.22.1-2ubuntu4.3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/k/krb5/libk5crypto3_1.22.1-2ubuntu4.3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libk5crypto3_1.22.1-2ubuntu4.3_arm64.deb"
+				],
+				"bytes": 82214,
+				"sha256": "79ea42cee9a784ca32009b8e13734d1fb226298a3b892524cf40fd5bef523be3"
+			},
+			{
+				"name": "libkeyutils1_1.6.3-6ubuntu3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/k/keyutils/libkeyutils1_1.6.3-6ubuntu3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/keyutils/libkeyutils1_1.6.3-6ubuntu3_arm64.deb"
+				],
+				"bytes": 10772,
+				"sha256": "0c0b4da672ca8e3e9ce972e3482a06f4cff5b4ebe774d2d04b2ad50d07bb566b"
+			},
+			{
+				"name": "libkrb5-3_1.22.1-2ubuntu4.3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/k/krb5/libkrb5-3_1.22.1-2ubuntu4.3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libkrb5-3_1.22.1-2ubuntu4.3_arm64.deb"
+				],
+				"bytes": 357308,
+				"sha256": "3dec696f6abab74f32ad081296dd1992b01b4d3c14f6118f4207477811b1d093"
+			},
+			{
+				"name": "libgssapi-krb5-2_1.22.1-2ubuntu4.3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/k/krb5/libgssapi-krb5-2_1.22.1-2ubuntu4.3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libgssapi-krb5-2_1.22.1-2ubuntu4.3_arm64.deb"
+				],
+				"bytes": 143742,
+				"sha256": "8318e2848c302444699bd2849324f99b0ddfab3e0572bad42f7dc66a76de73eb"
+			},
+			{
+				"name": "libxml2-16_2.15.2+dfsg-0.1ubuntu0.3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxml2/libxml2-16_2.15.2+dfsg-0.1ubuntu0.3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libx/libxml2/libxml2-16_2.15.2+dfsg-0.1ubuntu0.3_arm64.deb"
+				],
+				"bytes": 606094,
+				"sha256": "fee1ab90009a29b6fa8be40dd48c68c1ecdb021ef9439f59d91c030491518731"
+			},
+			{
+				"name": "libmagic-mgc_5.46-5build2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/f/file/libmagic-mgc_5.46-5build2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/f/file/libmagic-mgc_5.46-5build2_arm64.deb"
+				],
+				"bytes": 336574,
+				"sha256": "6cf1a96a2616f85ffbb4085042cf376955dc29931463607a9349f50a4896d179"
+			},
+			{
+				"name": "libmagic1t64_5.46-5build2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/f/file/libmagic1t64_5.46-5build2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/f/file/libmagic1t64_5.46-5build2_arm64.deb"
+				],
+				"bytes": 88526,
+				"sha256": "2723d2908ae17c08cefa545c2266bbb958a85095c56a933e1140ed370b30e438"
+			},
+			{
+				"name": "file_5.46-5build2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/f/file/file_5.46-5build2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/f/file/file_5.46-5build2_arm64.deb"
+				],
+				"bytes": 22126,
+				"sha256": "a7b8d193389275b5d4bafe35f3c1312c54767e9cddabaa309d9cb68c2f3ebc97"
+			},
+			{
+				"name": "libnghttp2-14_1.68.0-2ubuntu0.3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nghttp2/libnghttp2-14_1.68.0-2ubuntu0.3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.68.0-2ubuntu0.3_arm64.deb"
+				],
+				"bytes": 70798,
+				"sha256": "4e11e7df68c6b18884fa7ba24866a186aa156deb33efbb39e690db08ab713c4d"
+			},
+			{
+				"name": "libpsl5t64_0.21.2-1.1build2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build2_arm64.deb"
+				],
+				"bytes": 59744,
+				"sha256": "1ba472a3fffd896653cbabb67813fa481e76e0ab0b459e3e69f294ed56a1c075"
+			},
+			{
+				"name": "libbrotli1_1.2.0-3ubuntu0.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/b/brotli/libbrotli1_1.2.0-3ubuntu0.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/b/brotli/libbrotli1_1.2.0-3ubuntu0.1_arm64.deb"
+				],
+				"bytes": 345394,
+				"sha256": "931d83bd98aa3c44ba4ff4304e7a6855c0a74bd3772220d0fd7a73cd8496a012"
+			},
+			{
+				"name": "libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3.1_arm64.deb"
+				],
+				"bytes": 19120,
+				"sha256": "9b376e8659851c7ad67f2f4b463f0bca4ad94c3fcc79f11e5dd36e175d210ae7"
+			},
+			{
+				"name": "libsasl2-2_2.1.28+dfsg1-9ubuntu3.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9ubuntu3.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9ubuntu3.1_arm64.deb"
+				],
+				"bytes": 53722,
+				"sha256": "b8ebb21e28867b70b6fb03941c1087c478036478299f4dfcf63990be7d6b4fff"
+			},
+			{
+				"name": "libldap-common_2.6.13+dfsg-0ubuntu0.26.04.1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openldap/libldap-common_2.6.13+dfsg-0ubuntu0.26.04.1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openldap/libldap-common_2.6.13+dfsg-0ubuntu0.26.04.1_all.deb"
+				],
+				"bytes": 25838,
+				"sha256": "704cf2c9f4958609b0c5317207049cac715f9361c161c9013d3e8a50c6d8fbdc"
+			},
+			{
+				"name": "libldap2_2.6.13+dfsg-0ubuntu0.26.04.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openldap/libldap2_2.6.13+dfsg-0ubuntu0.26.04.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openldap/libldap2_2.6.13+dfsg-0ubuntu0.26.04.1_arm64.deb"
+				],
+				"bytes": 190216,
+				"sha256": "78729564122a1eff473b30aad3a6486bf9212e3260d80ae1c72c3ad5265fdec6"
+			},
+			{
+				"name": "librtmp1_2.4+20151223.gitfa8646d.1-3_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-3_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-3_arm64.deb"
+				],
+				"bytes": 58744,
+				"sha256": "a86935b5ca9454a51360b8995944ee09c89804088eaf91ef9f18a4ba64b7d540"
+			},
+			{
+				"name": "libssh2-1t64_1.11.1-1ubuntu0.26.04.4_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libssh2/libssh2-1t64_1.11.1-1ubuntu0.26.04.4_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libs/libssh2/libssh2-1t64_1.11.1-1ubuntu0.26.04.4_arm64.deb"
+				],
+				"bytes": 134296,
+				"sha256": "4d6ea3c94ae7190320879de7ab24e698c9f28e6d90d59ff06f1a4796ddd1f70d"
+			},
+			{
+				"name": "libcurl4t64_8.18.0-1ubuntu2.8_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/c/curl/libcurl4t64_8.18.0-1ubuntu2.8_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/curl/libcurl4t64_8.18.0-1ubuntu2.8_arm64.deb"
+				],
+				"bytes": 416554,
+				"sha256": "a148b69279dfde6cf5aa78a3eee85027e9fb3bc1c239d0ae62de1c8e574af31d"
+			},
+			{
+				"name": "curl_8.18.0-1ubuntu2.8_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/c/curl/curl_8.18.0-1ubuntu2.8_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/curl/curl_8.18.0-1ubuntu2.8_arm64.deb"
+				],
+				"bytes": 268334,
+				"sha256": "c36ec0de66d79adc9f8748d54cd0b2ac6b3d3458e0145dd83c9524345fb9e562"
+			},
+			{
+				"name": "libxslt1.1_1.1.45-0.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxslt/libxslt1.1_1.1.45-0.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libx/libxslt/libxslt1.1_1.1.45-0.1_arm64.deb"
+				],
+				"bytes": 163606,
+				"sha256": "d8291aa7a247935a9e3a7a4316385e414073d42afe3da9073d4694fee315e28d"
+			},
+			{
+				"name": "python3-et-xmlfile_2.0.0-2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/p/python-et-xmlfile/python3-et-xmlfile_2.0.0-2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python-et-xmlfile/python3-et-xmlfile_2.0.0-2_all.deb"
+				],
+				"bytes": 12754,
+				"sha256": "d34416bf60b3472d95db1cf227fd069d37905ad334416a793ac6720105581662"
+			},
+			{
+				"name": "python3-lxml_6.0.2-1ubuntu0.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lxml/python3-lxml_6.0.2-1ubuntu0.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/l/lxml/python3-lxml_6.0.2-1ubuntu0.1_arm64.deb"
+				],
+				"bytes": 1401766,
+				"sha256": "70917e58be90d3cfaf05434597f9e312190fb072aa2a862bb4dd1bb2926851b5"
+			},
+			{
+				"name": "python3-openpyxl_3.1.5+dfsg-3_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/o/openpyxl/python3-openpyxl_3.1.5+dfsg-3_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/o/openpyxl/python3-openpyxl_3.1.5+dfsg-3_all.deb"
+				],
+				"bytes": 152516,
+				"sha256": "1e0ddb51ab0bc2f386f67a1d85b5a64506c67407f2c4c02842724e87b45bab4e"
+			},
+			{
+				"name": "python3-packaging_26.0-1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/p/python-packaging/python3-packaging_26.0-1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python-packaging/python3-packaging_26.0-1_all.deb"
+				],
+				"bytes": 58686,
+				"sha256": "6d9aef9116d8b055e3fd50d6b80cf69e61b2c8705246416d837c587f7613103d"
+			},
+			{
+				"name": "python3-wheel_0.46.3-2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/w/wheel/python3-wheel_0.46.3-2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/w/wheel/python3-wheel_0.46.3-2_all.deb"
+				],
+				"bytes": 27904,
+				"sha256": "d56ff540ffdbbe8dea7a85c406a37adb5022c32240d643e7919fa8d8ae74b545"
+			},
+			{
+				"name": "python3-pip_25.1.1+dfsg-1ubuntu2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/p/python-pip/python3-pip_25.1.1+dfsg-1ubuntu2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python-pip/python3-pip_25.1.1+dfsg-1ubuntu2_all.deb"
+				],
+				"bytes": 1416206,
+				"sha256": "644e86f631605c3166df44b458815cfce1746d6278773b575b5365cbe804d894"
+			},
+			{
+				"name": "python3-pip-whl_25.1.1+dfsg-1ubuntu2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/p/python-pip/python3-pip-whl_25.1.1+dfsg-1ubuntu2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python-pip/python3-pip-whl_25.1.1+dfsg-1ubuntu2_all.deb"
+				],
+				"bytes": 1429504,
+				"sha256": "ee08bb36dcd86a0e0aa96611d4da8b87a3253c8220b535def261e91631bb47bd"
+			},
+			{
+				"name": "python3-setuptools-whl_78.1.1-0.1build1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/setuptools/python3-setuptools-whl_78.1.1-0.1build1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/s/setuptools/python3-setuptools-whl_78.1.1-0.1build1_all.deb"
+				],
+				"bytes": 1173944,
+				"sha256": "e945108f14dab1ed9ac2ebe813286cca2073c962097bcc8a796bd141c8d15fcb"
+			},
+			{
+				"name": "python3.14-venv_3.14.4-1ubuntu0.2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/p/python3.14/python3.14-venv_3.14.4-1ubuntu0.2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python3.14/python3.14-venv_3.14.4-1ubuntu0.2_arm64.deb"
+				],
+				"bytes": 5356,
+				"sha256": "0e589e9632bc3747521e92cb083b5e37541118dc228335ce6c7cdc86e9db7333"
+			},
+			{
+				"name": "python3-venv_3.14.3-0ubuntu2_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/universe/p/python3-defaults/python3-venv_3.14.3-0ubuntu2_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python3-defaults/python3-venv_3.14.3-0ubuntu2_arm64.deb"
+				],
+				"bytes": 1032,
+				"sha256": "5d6ddcf251d221211c9ba4a5d75ed48684e41de477a9f63a0ec7b071c0dc65e3"
+			},
+			{
+				"name": "unzip_6.0-29ubuntu1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/u/unzip/unzip_6.0-29ubuntu1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/u/unzip/unzip_6.0-29ubuntu1_arm64.deb"
+				],
+				"bytes": 176028,
+				"sha256": "91fad8e5a2ffc8076c645680f4bf6634c56b63a2725bd773f661e08b8fb5a53f"
+			},
+			{
+				"name": "zip_3.0-15ubuntu3.1_arm64.deb",
+				"kind": "package",
+				"urls": [
+					"https://ports.ubuntu.com/ubuntu-ports/pool/main/z/zip/zip_3.0-15ubuntu3.1_arm64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/z/zip/zip_3.0-15ubuntu3.1_arm64.deb"
+				],
+				"bytes": 170686,
+				"sha256": "b316f1130905354f3b4505282da6fcac67b3af33a0613190f74e0b9bb2347931"
+			}
+		],
+		"x64": [
+			{
+				"name": "vfkit",
+				"kind": "starter",
+				"urls": [
+					"https://github.com/crc-org/vfkit/releases/download/v0.6.1/vfkit"
+				],
+				"from": 16384,
+				"bytes": 19236544,
+				"sha256": "6d8b0eaffc7ecaf3afd5d8c5216be38af837844e3ed1f34592f9036d30cde124"
+			},
+			{
+				"name": "kernel",
+				"kind": "kernel",
+				"urls": [
+					"https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261209/bzImage-x86_64"
+				],
+				"bytes": 8929792,
+				"sha256": "2a8b84bd605c38a189f578106c522390cc2a47c6110c9f110384ffbd261cfd86"
+			},
+			{
+				"name": "system.tar.gz",
+				"kind": "system",
+				"urls": [
+					"https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-amd64.tar.gz"
+				],
+				"bytes": 34931253,
+				"sha256": "a496a960472ce474a59590b8987d3a1135d3cbef1991f3b1abe8cacfea8bf85a"
+			},
+			{
+				"name": "libexpat1_2.7.4-1ubuntu0.5_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1_2.7.4-1ubuntu0.5_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/e/expat/libexpat1_2.7.4-1ubuntu0.5_amd64.deb"
+				],
+				"bytes": 102294,
+				"sha256": "dad080f7263c7f2298c03f8909e2e32f60aec8a3ed6201fcaf71b15d6b3fb9fc"
+			},
+			{
+				"name": "openssl-provider-legacy_3.5.5-1ubuntu3.8_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/openssl-provider-legacy_3.5.5-1ubuntu3.8_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openssl/openssl-provider-legacy_3.5.5-1ubuntu3.8_amd64.deb"
+				],
+				"bytes": 39676,
+				"sha256": "1cb7d6349ae57a98d4ef91f0b39d61bfc96ebc029814c0d13923faec538b9723"
+			},
+			{
+				"name": "libssl3t64_3.5.5-1ubuntu3.8_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3t64_3.5.5-1ubuntu3.8_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openssl/libssl3t64_3.5.5-1ubuntu3.8_amd64.deb"
+				],
+				"bytes": 2367892,
+				"sha256": "db84746b7efdaf19e9466578366e27c7510ba38cebaa44221fe3d270bbe6d67e"
+			},
+			{
+				"name": "libpython3.14-minimal_3.14.4-1ubuntu0.2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python3.14/libpython3.14-minimal_3.14.4-1ubuntu0.2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/libpython3.14-minimal_3.14.4-1ubuntu0.2_amd64.deb"
+				],
+				"bytes": 916446,
+				"sha256": "fac6f0728cf9490a7a698e6b343e4140283e92355b060193c04f5770a666df8a"
+			},
+			{
+				"name": "python3.14-minimal_3.14.4-1ubuntu0.2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python3.14/python3.14-minimal_3.14.4-1ubuntu0.2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/python3.14-minimal_3.14.4-1ubuntu0.2_amd64.deb"
+				],
+				"bytes": 2579044,
+				"sha256": "0a7ea8a52834f9b3de0f11758924f80f7a6ebcbb4b02a55ba4f457503569f55f"
+			},
+			{
+				"name": "python3-minimal_3.14.3-0ubuntu2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python3-defaults/python3-minimal_3.14.3-0ubuntu2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3-defaults/python3-minimal_3.14.3-0ubuntu2_amd64.deb"
+				],
+				"bytes": 25808,
+				"sha256": "d5f37616b30209d8c10c4a705d7bf9558ca21e058fc2b2bd2ffcf37a74a42861"
+			},
+			{
+				"name": "media-types_14.0.0build1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/m/media-types/media-types_14.0.0build1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/m/media-types/media-types_14.0.0build1_all.deb"
+				],
+				"bytes": 31434,
+				"sha256": "f3412d08032210541d25c4e00fa492ce527af245ac9bec2e543d81a59b4426aa"
+			},
+			{
+				"name": "netbase_6.5build1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/n/netbase/netbase_6.5build1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/netbase/netbase_6.5build1_all.deb"
+				],
+				"bytes": 13036,
+				"sha256": "f008e39aada379d64166153d5e37ccc4f18b3e334babb9e32c4da9b4396ee733"
+			},
+			{
+				"name": "tzdata_2026f-0ubuntu0.26.04.1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/t/tzdata/tzdata_2026f-0ubuntu0.26.04.1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/t/tzdata/tzdata_2026f-0ubuntu0.26.04.1_all.deb"
+				],
+				"bytes": 193408,
+				"sha256": "4310a039863c3dbc4924c4c9521abe7810f8b73b41c166ff421fa09b4c123afa"
+			},
+			{
+				"name": "libffi8_3.5.2-4_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libf/libffi/libffi8_3.5.2-4_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libf/libffi/libffi8_3.5.2-4_amd64.deb"
+				],
+				"bytes": 26348,
+				"sha256": "4a7423124bbd459c0aa38b7389ec7802fa6899654767a95fc27de70967fedd48"
+			},
+			{
+				"name": "readline-common_8.3-4_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/r/readline/readline-common_8.3-4_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/r/readline/readline-common_8.3-4_all.deb"
+				],
+				"bytes": 61514,
+				"sha256": "53cdc5a963bbdda938f8996496a5e78bcf484e6e41a2ef2c0f8cf566808f71f5"
+			},
+			{
+				"name": "libreadline8t64_8.3-4_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/r/readline/libreadline8t64_8.3-4_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/r/readline/libreadline8t64_8.3-4_amd64.deb"
+				],
+				"bytes": 164290,
+				"sha256": "260b3333e9f714252593b83fb31d2571097b64d337d0d7100aae7349029821fc"
+			},
+			{
+				"name": "libsqlite3-0_3.46.1-9ubuntu0.5_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/libsqlite3-0_3.46.1-9ubuntu0.5_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/s/sqlite3/libsqlite3-0_3.46.1-9ubuntu0.5_amd64.deb"
+				],
+				"bytes": 720300,
+				"sha256": "05cc6338ca5a99ade2db5318ec8f49fe806013ae3aad5ef1584bbeca0019bca1"
+			},
+			{
+				"name": "libpython3.14-stdlib_3.14.4-1ubuntu0.2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python3.14/libpython3.14-stdlib_3.14.4-1ubuntu0.2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/libpython3.14-stdlib_3.14.4-1ubuntu0.2_amd64.deb"
+				],
+				"bytes": 2415042,
+				"sha256": "3c267ef0f902f763c3615cbf28dd6fe91d2e4f603075d7f03db99f8d4eb66f46"
+			},
+			{
+				"name": "python3.14_3.14.4-1ubuntu0.2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python3.14/python3.14_3.14.4-1ubuntu0.2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3.14/python3.14_3.14.4-1ubuntu0.2_amd64.deb"
+				],
+				"bytes": 830272,
+				"sha256": "780c308c47d8afcbb7d339f0023350e7cf60c1a37e9572a1f88774cc18f60526"
+			},
+			{
+				"name": "libpython3-stdlib_3.14.3-0ubuntu2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python3-defaults/libpython3-stdlib_3.14.3-0ubuntu2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3-defaults/libpython3-stdlib_3.14.3-0ubuntu2_amd64.deb"
+				],
+				"bytes": 8476,
+				"sha256": "75d0c4c28732f8e08d5da25a47676dbe923e4b15a8f7a77110ab370325889df5"
+			},
+			{
+				"name": "python3_3.14.3-0ubuntu2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python3-defaults/python3_3.14.3-0ubuntu2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python3-defaults/python3_3.14.3-0ubuntu2_amd64.deb"
+				],
+				"bytes": 22938,
+				"sha256": "1ff88ad587f9e52e9f333ab00ae0babea93ac5222fc6909039c4190affe1d574"
+			},
+			{
+				"name": "openssl_3.5.5-1ubuntu3.8_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/openssl_3.5.5-1ubuntu3.8_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openssl/openssl_3.5.5-1ubuntu3.8_amd64.deb"
+				],
+				"bytes": 1242806,
+				"sha256": "293344e1ab73c11a3851992e0e9fe96526c934fd877417ad6eb7dd90a4490edd"
+			},
+			{
+				"name": "ca-certificates_20261130ubuntu0.26.04.1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.26.04.1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.26.04.1_all.deb"
+				],
+				"bytes": 130510,
+				"sha256": "58af3bdb701e0f75da14635ac1442629c4f8ec4183e63995a005f9b365186a6a"
+			},
+			{
+				"name": "libnettle8t64_3.10.2-1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/n/nettle/libnettle8t64_3.10.2-1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/nettle/libnettle8t64_3.10.2-1_amd64.deb"
+				],
+				"bytes": 185378,
+				"sha256": "83a2a924c11759a2ed6e6f98f456d28e1b026974ce9e6e7ef12c9ac43b2d543e"
+			},
+			{
+				"name": "libhogweed6t64_3.10.2-1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/n/nettle/libhogweed6t64_3.10.2-1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/nettle/libhogweed6t64_3.10.2-1_amd64.deb"
+				],
+				"bytes": 200902,
+				"sha256": "1c8c808ab24ff3018ac886e3f311edee0f2d4d97d12d3908be52343e89807046"
+			},
+			{
+				"name": "libunistring5_1.3-2build1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libu/libunistring/libunistring5_1.3-2build1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libu/libunistring/libunistring5_1.3-2build1_amd64.deb"
+				],
+				"bytes": 610496,
+				"sha256": "88c0163f1acb384abde07641b7e13fcaea36e0a3b88fc57a653779fc429fc46a"
+			},
+			{
+				"name": "libidn2-0_2.3.8-4build1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libi/libidn2/libidn2-0_2.3.8-4build1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libi/libidn2/libidn2-0_2.3.8-4build1_amd64.deb"
+				],
+				"bytes": 67564,
+				"sha256": "92bdac0f443a648859d06dee3defb9c96864fd76df6cfe617ca70bb261344767"
+			},
+			{
+				"name": "libp11-kit0_0.26.2-2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/p11-kit/libp11-kit0_0.26.2-2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/p11-kit/libp11-kit0_0.26.2-2_amd64.deb"
+				],
+				"bytes": 312508,
+				"sha256": "e70d3422e24b267293215134458f340944bf10e92b27147594c69a7dd2823089"
+			},
+			{
+				"name": "libtasn1-6_4.21.0-2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libt/libtasn1-6/libtasn1-6_4.21.0-2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libt/libtasn1-6/libtasn1-6_4.21.0-2_amd64.deb"
+				],
+				"bytes": 45272,
+				"sha256": "59c74951324ead0ff77ab945d561feb1b21bc189b793600b8e2b7cf4d39b1ee5"
+			},
+			{
+				"name": "libgnutls30t64_3.8.12-2ubuntu1.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/g/gnutls28/libgnutls30t64_3.8.12-2ubuntu1.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/g/gnutls28/libgnutls30t64_3.8.12-2ubuntu1.1_amd64.deb"
+				],
+				"bytes": 1028572,
+				"sha256": "b08d4e2842cd53dbe1565a46bd11d6f7ecb36bc08b236802ae4da744cae9f691"
+			},
+			{
+				"name": "libkrb5support0_1.22.1-2ubuntu4.3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libkrb5support0_1.22.1-2ubuntu4.3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libkrb5support0_1.22.1-2ubuntu4.3_amd64.deb"
+				],
+				"bytes": 34792,
+				"sha256": "927163c6408e694844f42e570130bbeef18f428c4ed146fd0f6da4f2abcae7f3"
+			},
+			{
+				"name": "libk5crypto3_1.22.1-2ubuntu4.3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libk5crypto3_1.22.1-2ubuntu4.3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libk5crypto3_1.22.1-2ubuntu4.3_amd64.deb"
+				],
+				"bytes": 82044,
+				"sha256": "97e66520676a212fb6a3f0a9c3b1a8af998e056d99147b4c58e64d922653e745"
+			},
+			{
+				"name": "libkeyutils1_1.6.3-6ubuntu3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/k/keyutils/libkeyutils1_1.6.3-6ubuntu3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/keyutils/libkeyutils1_1.6.3-6ubuntu3_amd64.deb"
+				],
+				"bytes": 10634,
+				"sha256": "ea7d3cc642ffe2459c35a85c894f80e92499b9eba13bdcb225e0aa751c0970be"
+			},
+			{
+				"name": "libkrb5-3_1.22.1-2ubuntu4.3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libkrb5-3_1.22.1-2ubuntu4.3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libkrb5-3_1.22.1-2ubuntu4.3_amd64.deb"
+				],
+				"bytes": 361144,
+				"sha256": "afbdb83f74296168ff6305ca27b00f7fc5c37f9a3c78eea040d2b8aa38ae73cd"
+			},
+			{
+				"name": "libgssapi-krb5-2_1.22.1-2ubuntu4.3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libgssapi-krb5-2_1.22.1-2ubuntu4.3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/k/krb5/libgssapi-krb5-2_1.22.1-2ubuntu4.3_amd64.deb"
+				],
+				"bytes": 146898,
+				"sha256": "7642d15f6b5271aad1d5cdb808a7de789ebdebf00d089a661fed5646525926ca"
+			},
+			{
+				"name": "libxml2-16_2.15.2+dfsg-0.1ubuntu0.3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libx/libxml2/libxml2-16_2.15.2+dfsg-0.1ubuntu0.3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libx/libxml2/libxml2-16_2.15.2+dfsg-0.1ubuntu0.3_amd64.deb"
+				],
+				"bytes": 606694,
+				"sha256": "e82ce35fd61483c1febf83232e76e54a296a6a78391983a24a904ff640b75c09"
+			},
+			{
+				"name": "libmagic-mgc_5.46-5build2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/f/file/libmagic-mgc_5.46-5build2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/f/file/libmagic-mgc_5.46-5build2_amd64.deb"
+				],
+				"bytes": 336574,
+				"sha256": "3264ec3ed617abec65c55f2e165cf78f8c9dd006859faf0d863a8bc6095a67fd"
+			},
+			{
+				"name": "libmagic1t64_5.46-5build2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/f/file/libmagic1t64_5.46-5build2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/f/file/libmagic1t64_5.46-5build2_amd64.deb"
+				],
+				"bytes": 90760,
+				"sha256": "855e4f4a543789a427ad9aef77a31fbf99aebdd33576caa467e67a4301cd2d20"
+			},
+			{
+				"name": "file_5.46-5build2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/f/file/file_5.46-5build2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/f/file/file_5.46-5build2_amd64.deb"
+				],
+				"bytes": 22026,
+				"sha256": "968b0e503f877a81c67bf82b634973e73901f6c4f4c741b5ec09824120791cd3"
+			},
+			{
+				"name": "libnghttp2-14_1.68.0-2ubuntu0.3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/n/nghttp2/libnghttp2-14_1.68.0-2ubuntu0.3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.68.0-2ubuntu0.3_amd64.deb"
+				],
+				"bytes": 71162,
+				"sha256": "850c0a3cb7c2b5b5b909acab0e343e60e59a81e985e03a84b3f0bacb45c67b6c"
+			},
+			{
+				"name": "libpsl5t64_0.21.2-1.1build2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build2_amd64.deb"
+				],
+				"bytes": 59510,
+				"sha256": "1ae62705714f660ecdfd70273fce5b226b6cb7b9fe53776531799093edc99774"
+			},
+			{
+				"name": "libbrotli1_1.2.0-3ubuntu0.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/b/brotli/libbrotli1_1.2.0-3ubuntu0.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/b/brotli/libbrotli1_1.2.0-3ubuntu0.1_amd64.deb"
+				],
+				"bytes": 343132,
+				"sha256": "bedeef1cf3268f90338c411cdb0a45b224d0660fd2240f310f380316c8244606"
+			},
+			{
+				"name": "libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3.1_amd64.deb"
+				],
+				"bytes": 18538,
+				"sha256": "372a12773425159e9db31992be06434d88d20be3163a147a41d17168834293af"
+			},
+			{
+				"name": "libsasl2-2_2.1.28+dfsg1-9ubuntu3.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9ubuntu3.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9ubuntu3.1_amd64.deb"
+				],
+				"bytes": 53992,
+				"sha256": "b13380220012e9d1a3f7e871dedf8d2d3195d80e7e5977897b5e9187a015f28b"
+			},
+			{
+				"name": "libldap-common_2.6.13+dfsg-0ubuntu0.26.04.1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/o/openldap/libldap-common_2.6.13+dfsg-0ubuntu0.26.04.1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openldap/libldap-common_2.6.13+dfsg-0ubuntu0.26.04.1_all.deb"
+				],
+				"bytes": 25838,
+				"sha256": "704cf2c9f4958609b0c5317207049cac715f9361c161c9013d3e8a50c6d8fbdc"
+			},
+			{
+				"name": "libldap2_2.6.13+dfsg-0ubuntu0.26.04.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/o/openldap/libldap2_2.6.13+dfsg-0ubuntu0.26.04.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/o/openldap/libldap2_2.6.13+dfsg-0ubuntu0.26.04.1_amd64.deb"
+				],
+				"bytes": 194106,
+				"sha256": "5778309ad5239bea3e2b5e2ffc7549943a558e66e5f453b08efa8c9e0b499dd5"
+			},
+			{
+				"name": "librtmp1_2.4+20151223.gitfa8646d.1-3_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-3_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-3_amd64.deb"
+				],
+				"bytes": 58970,
+				"sha256": "77cbd0ddf7e7487079ec300ff7751322de5e7d67f0f46749591b78ff1442cbe8"
+			},
+			{
+				"name": "libssh2-1t64_1.11.1-1ubuntu0.26.04.4_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libs/libssh2/libssh2-1t64_1.11.1-1ubuntu0.26.04.4_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libs/libssh2/libssh2-1t64_1.11.1-1ubuntu0.26.04.4_amd64.deb"
+				],
+				"bytes": 138284,
+				"sha256": "bb3e334dc885d124d38cd4350f1cb4606c03ce58e9f53dc51a84c2c8d11c84e1"
+			},
+			{
+				"name": "libcurl4t64_8.18.0-1ubuntu2.8_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/c/curl/libcurl4t64_8.18.0-1ubuntu2.8_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/curl/libcurl4t64_8.18.0-1ubuntu2.8_amd64.deb"
+				],
+				"bytes": 429688,
+				"sha256": "7c0b37592f83a629cc22f0c98effa176da9edbd6d77b3f38184a9d0ddc5e0266"
+			},
+			{
+				"name": "curl_8.18.0-1ubuntu2.8_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/c/curl/curl_8.18.0-1ubuntu2.8_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/c/curl/curl_8.18.0-1ubuntu2.8_amd64.deb"
+				],
+				"bytes": 272502,
+				"sha256": "2c418a61d7165d0cde01d9cb05ae025cc41fc75ef6d3f095996bd045ba0945dc"
+			},
+			{
+				"name": "libxslt1.1_1.1.45-0.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/libx/libxslt/libxslt1.1_1.1.45-0.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/libx/libxslt/libxslt1.1_1.1.45-0.1_amd64.deb"
+				],
+				"bytes": 165368,
+				"sha256": "d2ad5edf215939cc0fe74ca6cb9910060915233032a7c7074d4f206702c802a1"
+			},
+			{
+				"name": "python3-et-xmlfile_2.0.0-2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/p/python-et-xmlfile/python3-et-xmlfile_2.0.0-2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python-et-xmlfile/python3-et-xmlfile_2.0.0-2_all.deb"
+				],
+				"bytes": 12754,
+				"sha256": "d34416bf60b3472d95db1cf227fd069d37905ad334416a793ac6720105581662"
+			},
+			{
+				"name": "python3-lxml_6.0.2-1ubuntu0.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/l/lxml/python3-lxml_6.0.2-1ubuntu0.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/l/lxml/python3-lxml_6.0.2-1ubuntu0.1_amd64.deb"
+				],
+				"bytes": 1492000,
+				"sha256": "99b26accb1b6c9cdf70e306a350b322d58fba6e5724e6602d49b178370d3923b"
+			},
+			{
+				"name": "python3-openpyxl_3.1.5+dfsg-3_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/o/openpyxl/python3-openpyxl_3.1.5+dfsg-3_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/o/openpyxl/python3-openpyxl_3.1.5+dfsg-3_all.deb"
+				],
+				"bytes": 152516,
+				"sha256": "1e0ddb51ab0bc2f386f67a1d85b5a64506c67407f2c4c02842724e87b45bab4e"
+			},
+			{
+				"name": "python3-packaging_26.0-1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/p/python-packaging/python3-packaging_26.0-1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/p/python-packaging/python3-packaging_26.0-1_all.deb"
+				],
+				"bytes": 58686,
+				"sha256": "6d9aef9116d8b055e3fd50d6b80cf69e61b2c8705246416d837c587f7613103d"
+			},
+			{
+				"name": "python3-wheel_0.46.3-2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/w/wheel/python3-wheel_0.46.3-2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/w/wheel/python3-wheel_0.46.3-2_all.deb"
+				],
+				"bytes": 27904,
+				"sha256": "d56ff540ffdbbe8dea7a85c406a37adb5022c32240d643e7919fa8d8ae74b545"
+			},
+			{
+				"name": "python3-pip_25.1.1+dfsg-1ubuntu2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/p/python-pip/python3-pip_25.1.1+dfsg-1ubuntu2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python-pip/python3-pip_25.1.1+dfsg-1ubuntu2_all.deb"
+				],
+				"bytes": 1416206,
+				"sha256": "644e86f631605c3166df44b458815cfce1746d6278773b575b5365cbe804d894"
+			},
+			{
+				"name": "python3-pip-whl_25.1.1+dfsg-1ubuntu2_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/p/python-pip/python3-pip-whl_25.1.1+dfsg-1ubuntu2_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python-pip/python3-pip-whl_25.1.1+dfsg-1ubuntu2_all.deb"
+				],
+				"bytes": 1429504,
+				"sha256": "ee08bb36dcd86a0e0aa96611d4da8b87a3253c8220b535def261e91631bb47bd"
+			},
+			{
+				"name": "python3-setuptools-whl_78.1.1-0.1build1_all.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/s/setuptools/python3-setuptools-whl_78.1.1-0.1build1_all.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/s/setuptools/python3-setuptools-whl_78.1.1-0.1build1_all.deb"
+				],
+				"bytes": 1173944,
+				"sha256": "e945108f14dab1ed9ac2ebe813286cca2073c962097bcc8a796bd141c8d15fcb"
+			},
+			{
+				"name": "python3.14-venv_3.14.4-1ubuntu0.2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/p/python3.14/python3.14-venv_3.14.4-1ubuntu0.2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python3.14/python3.14-venv_3.14.4-1ubuntu0.2_amd64.deb"
+				],
+				"bytes": 5356,
+				"sha256": "cad2456bf3cb57cb18d2c82b48b549e5b4ac6eee9b3e14e65334209387e3d0ae"
+			},
+			{
+				"name": "python3-venv_3.14.3-0ubuntu2_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/universe/p/python3-defaults/python3-venv_3.14.3-0ubuntu2_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/universe/p/python3-defaults/python3-venv_3.14.3-0ubuntu2_amd64.deb"
+				],
+				"bytes": 1032,
+				"sha256": "17a2d766fd1d46b7ab2a8b0f7bb576f3956ea001f9ab58ec79ea8983cd85c13f"
+			},
+			{
+				"name": "unzip_6.0-29ubuntu1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/u/unzip/unzip_6.0-29ubuntu1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/u/unzip/unzip_6.0-29ubuntu1_amd64.deb"
+				],
+				"bytes": 179964,
+				"sha256": "1f6f2bdcde84641e89c9367a7a99d90e990efa3e487a8d625241c2f9c55db5f4"
+			},
+			{
+				"name": "zip_3.0-15ubuntu3.1_amd64.deb",
+				"kind": "package",
+				"urls": [
+					"https://archive.ubuntu.com/ubuntu/pool/main/z/zip/zip_3.0-15ubuntu3.1_amd64.deb",
+					"https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/pool/main/z/zip/zip_3.0-15ubuntu3.1_amd64.deb"
+				],
+				"bytes": 175862,
+				"sha256": "8b8ded4aebb0a446593878a9c4d4aea139e4d2e51e4fe193c4acf326d5d68a7f"
+			}
+		]
+	}
+}

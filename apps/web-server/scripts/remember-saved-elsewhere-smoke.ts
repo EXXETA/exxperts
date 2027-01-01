@@ -6,7 +6,8 @@
 // in another window."), never an error; when this window's own save landed and opening
 // the fresh conversation fails, Home keeps the plain "Saved." line; and when
 // the first answer to Save was lost on the way back, the page finds it saved
-// by itself and shows its saved page. The dialog never asks for an estimate
+// by itself and shows its saved page, which stays when the connection is lost
+// and made anew right after. The dialog never asks for an estimate
 // of the empty conversation a save leaves behind. Offline: one synthetic provider.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -143,6 +144,17 @@ try {
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
+		// The page's connections, newest last, each to be cut by hand.
+		const connections: Array<{ ready: boolean; cut: () => void }> = [];
+		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			const toServer = ws.connectToServer();
+			const connection = { ready: false, cut: () => { void toServer.close(); void ws.close({ code: 1011 }); } };
+			connections.push(connection);
+			toServer.onMessage((message) => {
+				if (String(message).includes('"type":"ready"')) connection.ready = true;
+				ws.send(message);
+			});
+		});
 		await openAppHome(page, baseUrl);
 		const homeLine = page.locator(".home-resume-status");
 		const refusedEstimates: string[] = [];
@@ -153,11 +165,11 @@ try {
 		async function reviewEntry(p: typeof page, room: string): Promise<ReturnType<typeof page.getByRole>> {
 			await p.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			const composer = p.locator("textarea").first();
-			await p.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await p.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await p.waitForTimeout(800);
 			await composer.fill("We moved the launch to May.");
 			await sendFromBox(p);
-			await waitUntil(async () => (await p.getByText("Answer from claude-fake.").count()) === 1, `the answer in ${room}`);
+			await waitUntil(async () => (await p.getByRole("main").getByText("Answer from claude-fake.").count()) === 1, `the answer in ${room}`);
 			await p.waitForTimeout(800);
 			await p.getByRole("button", { name: "Remember", exact: true }).click();
 			const dialog = p.getByRole("dialog", { name: "Remember this conversation" });
@@ -173,7 +185,7 @@ try {
 		await second.waitForLoadState("networkidle");
 		const secondDialog = second.getByRole("dialog", { name: "Remember this conversation" });
 		if (!(await secondDialog.isVisible().catch(() => false))) {
-			await second.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await second.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await second.getByRole("button", { name: "Remember", exact: true }).click();
 		}
 		await secondDialog.getByText(POINTS[11]!, { exact: true }).waitFor({ timeout: 20000 });
@@ -185,7 +197,7 @@ try {
 		const firstSaves: Array<Promise<unknown>> = [];
 		page.on("response", (r) => { if (r.url().includes("/checkpoint/approve")) firstSaves.push(r.json()); });
 		await first.getByRole("button", { name: "Save to memory" }).click({ timeout: 3000 }).catch(() => {});
-		const followed = async () => (await first.count()) === 0 && (await page.locator('button[title="Send"]').count()) > 0;
+		const followed = async () => (await first.count()) === 0 && (await page.locator(':is(button[title="Send"], .voice-talk-btn)').count()) > 0;
 		await waitUntil(async () => (await homeLine.isVisible().catch(() => false)) || await followed(), "the first window goes Home or follows the room");
 		for (const answer of await Promise.all(firstSaves)) assert((answer as { alreadySaved?: unknown }).alreadySaved === true, `a Save the first window sent finds the entry saved, got ${JSON.stringify(answer)}`);
 		if (await homeLine.isVisible().catch(() => false)) assert(await homeLine.innerText() === SAVED_ELSEWHERE, `Home says another window saved it, got ${JSON.stringify(await homeLine.innerText())}`);
@@ -227,7 +239,14 @@ try {
 		await lostDialog.getByText("Memory updated").waitFor({ timeout: 15000 });
 		await page.unroute("**/checkpoint/approve");
 		console.log("  ok  this window's own save whose answer was lost: its saved page shows");
+		// The connection to the fresh conversation is lost and made anew: the page that says what was saved stays.
+		await waitUntil(() => connections.at(-1)!.ready, "the fresh conversation is open");
+		const before = connections.length;
+		connections.at(-1)!.cut();
+		await waitUntil(() => connections.length > before && connections.at(-1)!.ready, "the room connects again");
 		await page.waitForTimeout(1000);
+		assert(await lostDialog.getByText("Memory updated").isVisible(), `the saved page stays, got ${JSON.stringify((await lostDialog.innerText()).slice(0, 300))}`);
+		console.log("  ok  the saved page stays when the connection is made anew");
 		assert(refusedEstimates.length === 0, `the dialog asks no estimate of the conversation a save leaves behind, got ${JSON.stringify(refusedEstimates)}`);
 		console.log("  ok  no estimate is asked once a save is under way or done");
 		await closeContext(ctx);

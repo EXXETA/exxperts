@@ -1,0 +1,350 @@
+/* THE CALM PAGES: Settings, Scheduled, All rooms, Usage, Files and the search window. One ground, and what belongs
+   together lies on one card a step from it, under a small grey heading. No card on a card. */
+
+:root {
+	--calm-page: var(--bg);
+	--calm-window: 20px;
+	--calm-card: 14px;
+	--calm-inset: 16px;
+	--calm-example: var(--exx-icon-quiet);
+}
+:root[data-theme="light"] { --calm-example: #848484; }
+
+/* SETTINGS: a window in the middle of the page behind it, the list at the left, the page's name large, then its groups. */
+:root:root:root .settings-dialog.settings-look-next {
+	--exx-settings-line: var(--calm-edge);
+	--exx-settings-page: var(--calm-page);
+	--exx-settings-card: var(--calm-raised);
+	--exx-surface-card: var(--calm-raised);
+
+	/* A group's rows are one card. Rows that come from several places share the one around them. */
+	& :is(.settings-rows, .list-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table, .settings-joined, .voice-speakers):not(:empty, .settings-rows *, .settings-joined *, .settings-row *) {
+		padding: 4px var(--calm-inset);
+		border-radius: var(--calm-card);
+		background: var(--calm-raised);
+		box-shadow: inset 0 0 0 1px var(--calm-edge);
+	}
+	& .settings-row { min-height: 48px; padding: 6px 0; }
+	& .settings-row:has(.settings-row-sub) { min-height: 56px; }
+	& .settings-joined .settings-row { padding: 6px 0; }
+	& .settings-row-label { font-weight: 400; }
+	/* Every list has these two heights and its words at the same place, so going from page to page nothing changes its measure. */
+	& :is(.skill-table .skill-table-name-text, .ai-profile-switcher-section .ai-profile-name-text) { font-weight: 400; }
+	& .skill-table .skill-row { min-height: 56px; align-content: center; }
+	& .settings-dialog-pane .list-row-lead { width: 28px; }
+
+	/* Under a group's heading 8, and 24 to the next one. The heading stands over the words of its rows. */
+	& .settings-group, & .room-connector-group + .room-connector-group { margin-top: 24px; }
+	& .settings-joined > .settings-group { margin-top: 0; }
+	& :is(.group-head, .settings-group > .settings-group-kicker, .room-connector-group-title) { margin-bottom: 8px; padding-inline: var(--calm-inset); }
+	& .group-head > .settings-group-kicker { padding: 0; }
+	& .room-instructions-section > .group-head { margin-bottom: -4px; }
+	& .pane-top + *, & .pane-top + .settings-group { margin-top: 0; }
+	/* The pages space what stands on them by 12 already. */
+	& .settings-general { display: flex; flex-direction: column; gap: 12px; }
+	& :is(.landing.ai-setup-page, .ai-setup-section, .room-settings-section) > * + :is(.settings-group, .settings-joined):not(.pane-top + *) { margin-top: 12px; }
+	/* A page with nothing on it yet has one row on its card: what the thing is good for, and the first step at its end. */
+	& .settings-nothing {
+		display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 10px var(--calm-inset); border-radius: var(--calm-card); background: var(--calm-raised); box-shadow: inset 0 0 0 1px var(--calm-edge);
+		& p { flex: 1 1 0; min-width: 0; font: var(--type-small); }
+	}
+	/* The way to a skill's page shows under the pointer, as the marks of a row do. A finger has it always. */
+	@media (hover: hover) { & .room-skill-open:not(:hover, :focus-visible) .room-skill-chevron { opacity: 0; } }
+	/* In a list seen whole the switches say it; a long one, with its search, keeps the count. */
+	& .room-skills-section:not(:has(> .room-skills-search)) :is(.pane-head-beside, .room-list-count) { display: none; }
+
+	& .list-row { margin-inline: 0; }
+	& .list-row-line { min-height: 48px; padding-inline: 0; }
+	& .list-row.has-second > .list-row-line { min-height: 56px; }
+	& .list-row-title { font-weight: 400; }
+	& .list + .list { margin-top: 24px; }
+	/* What it may do keeps its own space between its lists, and its last line starts where the headings do. */
+	& .room-rights > .list + .list { margin-top: 0; }
+	& .rights-always { padding-inline: var(--calm-inset); }
+	& .instructions-box { border-radius: var(--calm-card); }
+	& .list-head { padding-inline: var(--calm-inset); }
+	& .list-head { margin-bottom: 8px; }
+
+	/* Connect an AI: what opens under one starts at its name and ends with its row, and its buttons are as tall as an account's. */
+	& .add-provider-panel { margin-top: 24px; gap: 8px; }
+	& .add-provider-panel:empty { display: none; }
+	& .add-provider-row-group > :not(.settings-row) { padding-inline: 48px 0; }
+	& .add-provider-block .settings-row .rs-btn { --btn-h: 28px; }
+	& :is(.add-provider-block > :is(.settings-help, .cli-note), .add-provider-added-note) { padding-inline: var(--calm-inset); }
+	/* A sign-in going on elsewhere, kept in sight at the foot: a card one step brighter than the list it passes over. */
+	& .connector-waiting-foot { bottom: 0; margin: 16px 0 0; padding: 0 var(--calm-inset); border: 0; border-radius: var(--calm-card); background: color-mix(in srgb, var(--exx-text) 4%, var(--calm-raised)); box-shadow: inset 0 0 0 1px var(--calm-edge); }
+	/* What went wrong stands beside its dot, and the way on under it. */
+	& .settings-dialog-pane .connector-load-error > span { flex: 1 1 calc(100% - 24px); }
+	/* These pages hold their cards 12 apart already: 24 between two of them, as everywhere. */
+	& .settings-copy > .ai-setup-section + .ai-setup-section:not(.settings-group), & .profile-rows + .profile-folder { margin-top: 12px; }
+	& .settings-copy .copy-points { margin-top: -12px; padding-inline: var(--calm-inset); }
+	/* A connector's page: the words between its cards start where the headings do. */
+	& .connector-page :is(.connector-tools-group, .everyday-did) > :is(.cli-note, .connector-tools-kicker, .connector-row-error, .connector-tools-unreadable) { padding-inline: var(--calm-inset); }
+	& .settings-dialog-pane .ai-profile-switcher-section .add-provider-filter.add-provider-filter { height: 32px; border-color: transparent; border-radius: 999px; background-color: var(--calm-raised); }
+
+	/* Phone access: a phone that waits for a yes is a card like the others, and the page begins where every page does. */
+	& .remote-pending-row { margin-bottom: 0; padding: 16px var(--calm-inset); border: 1px solid color-mix(in srgb, var(--exx-text) 32%, transparent); border-radius: var(--calm-card); }
+	& .remote-pairing-panel { padding: 16px var(--calm-inset); border-color: var(--calm-edge); border-radius: var(--calm-card); background: var(--calm-raised); }
+	& .remote-devices:first-child, & .pane-top + .remote-devices, & .pane-top + * > .remote-devices:first-child { margin-top: 0; }
+
+	/* What a page has to say in words, under the card it is about (PaneFoot): no page has a line under its name. 12 under
+	   the card, which a page's own gap gives where the line stands beside its card and not in the card's group. */
+	& .pane-foot { width: auto; max-width: none; margin: 0 var(--calm-inset); color: var(--exx-text-muted); font: var(--type-small); text-wrap: pretty; & + :is(.settings-rows, .settings-group, .settings-row) { margin-top: 12px; } }
+	& :is(.settings-group, .connector-tools-group) > .pane-foot { margin-top: 12px; }
+	& .rooms-may-do > .settings-help { margin-top: 8px; padding-inline: var(--calm-inset); color: var(--exx-text); }
+	/* Which rooms go on without asking is seen before a word is read. */
+	& .rooms-may-do .settings-page-row-end.is-free { color: var(--exx-text); font-weight: 500; }
+	& .rooms-may-do .settings-page-row-end.is-full { color: var(--error-text); }
+	/* What rooms may do: a room's name is the person's own, so one long word breaks before it meets how the room stands, or the window's edge. */
+	& .rooms-may-do [role="status"] { overflow-wrap: anywhere; }
+	& .rooms-may-do .settings-row-main { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+	/* A few choices go under a row's words where they would press them into a narrow column. */
+	& .settings-row:has(> .settings-segments) { flex-wrap: wrap; row-gap: 10px; & > .settings-row-main { min-width: 232px; } }
+	& .ai-profile-switcher-section > .cli-note { margin-top: 8px; padding-inline: var(--calm-inset); }
+	/* The one way to another AI is a button like Sign in under it, not a word of the heading. */
+	& .group-head .add-provider-toggle { --btn-h: 28px; --btn-pad: 12px; margin-block: -6px 0; }
+	/* A mark's help stands over the cards, on a menu's ground. */
+	& .rs-info-tip { background: var(--exx-menu-bg); }
+
+	/* What is pressed in a row is a quiet pill. */
+	& .rs-btn:not(.rs-btn-icon) { --btn-radius: 999px; }
+	& .settings-dialog-pane :is(input, textarea)::placeholder { color: var(--calm-example); }
+	& .settings-dialog-pane .settings-row input:not([type="checkbox"], [type="radio"], [type="range"]) { background-color: var(--calm-page); }
+	& .room-connectors-section > .cli-note { color: var(--exx-text-muted); }
+	/* What a row stands at is a plain word with the arrow after it, as on What it may do. */
+	& .settings-dialog-pane .settings-rows .settings-row select:not(.configure-profile-overlay *) {
+		width: auto; max-width: 72%; min-width: 0; padding: 0 18px 0 8px; color: var(--exx-text-muted); border-color: transparent; background-color: transparent; background-position: right 2px center; font: var(--type-small); text-align-last: right; field-sizing: content; cursor: pointer;
+		& > option { background-color: var(--exx-menu-bg); color: var(--exx-text); }
+		&:focus-visible { border-color: transparent; outline: 2px solid var(--exx-focus); outline-offset: 0; }
+	}
+}
+@media (min-width: 761px) {
+	:root:root:root .settings-dialog.settings-look-next {
+		--settings-side-w: 216px;
+		--settings-pad: 32px;
+		--settings-pad-end: 32px;
+		--settings-column: 640px;
+		width: min(900px, calc(100vw - 48px));
+		height: min(700px, calc(100vh - 72px));
+		border-color: var(--calm-edge);
+		border-radius: var(--calm-window);
+
+		/* The window's name, the page's name and the cross stand on one line. */
+		& .settings-dialog-side { padding-top: 10px; border-right-color: var(--calm-edge); background: none; }
+		& .settings-dialog-nav { gap: 2px; margin-top: 0; padding: 0 12px 12px; }
+		& .settings-dialog-nav-item { gap: 12px; height: 38px; padding: 0 12px; border-radius: 10px; color: var(--exx-text); }
+		& .settings-dialog-nav-item.active { background: var(--calm-raised); font-weight: 400; }
+		/* The window's name stands over its list, quietly: the page says its own, larger. */
+		&.settings-overlay .settings-dialog-head { min-height: 0; padding: 12px 24px 10px; }
+		&.settings-overlay .settings-dialog-title { color: var(--exx-text-muted); font: var(--type-row); }
+		&.settings-overlay .settings-side-line { display: none; }
+
+		&:not(.settings-overlay) .settings-dialog-nav { margin-top: 8px; }
+
+		& .settings-foot { margin: 0 12px; padding: 8px 0 14px; border-top: 0; }
+		& .settings-foot-row { gap: 12px; padding: 0 12px; border-radius: 10px; }
+
+		& .settings-dialog-bar { top: 16px; right: 16px; }
+		& .settings-dialog-pane { padding-top: 14px; scroll-padding-top: 62px; }
+		/* The page's name and its buttons stay in place, and the cards go under them: they would run under the window's cross. */
+		& .pane-top { position: sticky; top: -14px; z-index: 4; margin-top: -14px; padding-top: 14px; background: var(--calm-page); }
+		& .landing { overflow: visible; }
+		/* A page's name begins where the words on its cards do, as on every other page. */
+		& .pane-head { min-height: 36px; padding-inline: var(--calm-inset) 40px; }
+		& .pane-head h2 { font-size: 22px; line-height: 28px; font-weight: 500; }
+		& .pane-top > .pane-lead { padding-inline: 0; }
+		/* The first card, or its heading, begins close under the page's name, so both read as one page. */
+		& .pane-top + *, & .pane-top + .settings-group { margin-top: 12px; }
+		& .pane-top.with-line + * { margin-top: 6px; }
+		& .pane-top + :is(.settings-group, .connector-directory, .connector-list-section):has(> :is(.settings-group-kicker, .group-head):first-child) { margin-top: 0; }
+		/* A connector's page has its name in a holder of its own, and the page of all apps its search beside the heading. */
+		& .connector-page-head + .settings-group { margin-top: 24px; }
+		& .connector-directory.connector-directory:has(> .group-head .connector-dir-search) { gap: 0; margin-top: -14px; }
+		& .skill-detail > .pane-top + .settings-group:not(.settings-group ~ .settings-group) { margin-top: 24px; }
+		& .skill-detail > .pane-top.with-line + .settings-group:not(.settings-group ~ .settings-group) { margin-top: 18px; }
+		& .pane-top + .ai-setup-section:has(> .settings-group:first-child > :is(.settings-group-kicker, .group-head):first-child) { margin-top: 0; }
+	}
+}
+
+/* APPEARANCE: each answer is a picture of what it does, its name under it. The chosen one has the ring. */
+:root:root:root .settings-dialog.settings-look-next .look-group {
+	& > .look-line { margin: 12px var(--calm-inset) 0; color: var(--exx-text-muted); font: var(--type-small); }
+}
+/* The chosen one's ring reaches 4 past its picture: its outer edge is where every card's is. */
+.look-choices { padding-inline: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.look-choice {
+	display: grid; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: var(--exx-text-soft); font: 400 var(--size-small)/18px var(--exx-font-sans); text-align: center; cursor: pointer;
+	& > :first-child { box-sizing: border-box; height: 74px; border-radius: var(--calm-card); overflow: hidden; box-shadow: 0 0 0 1px var(--calm-look-edge); transition: box-shadow .12s ease-out; }
+	&[aria-pressed="true"] { color: var(--exx-text); & > :first-child { box-shadow: 0 0 0 2px var(--calm-page), 0 0 0 4px var(--exx-text); } }
+	&:focus-visible { outline: none; & > :first-child { box-shadow: 0 0 0 2px var(--calm-page), 0 0 0 4px var(--exx-focus); } }
+}
+@media (hover: hover) { .look-choice:not([aria-pressed="true"]):hover { color: var(--exx-text); & > :first-child { box-shadow: 0 0 0 1px var(--exx-text-muted); } } }
+:root { --calm-look-edge: rgba(255, 255, 255, .14); }
+:root[data-theme="light"] { --calm-look-edge: rgba(0, 0, 0, .14); }
+.look-picture { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 7px; min-width: 0; padding: 0 14px; background: var(--look-ground); --look-ground: var(--calm-page); --look-line: color-mix(in srgb, var(--exx-text) 16%, transparent); }
+.look-picture.is-light { --look-ground: #ffffff; --look-line: #dcdcdc; }
+.look-picture.is-dark { --look-ground: #121212; --look-line: #3a3a3a; }
+/* Beside each other, one is the left half of its picture and the other the right half: one window, changing with the day. */
+.look-both { position: relative; display: block; & > .look-picture { position: absolute; inset: 0; } & > .is-dark { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); } }
+.look-said { align-self: flex-end; width: 42%; height: 16px; border-radius: 8px; background: var(--look-line); &.in-room { background: var(--user-bubble); } &:last-child:not(.in-room) { width: 30%; } }
+.look-rooms { gap: 12px; & > span { display: flex; align-items: center; justify-content: space-between; } & .look-said { align-self: center; width: 52%; } }
+.look-answer { display: grid; gap: 5px; }
+:is(.look-answer, .look-width) > i { height: 5px; border-radius: 3px; background: var(--look-line); }
+.look-answer > i:first-child { width: 62%; }
+.look-answer > i { width: 44%; }
+.look-picture.look-text { display: grid; place-items: center; color: var(--exx-text-muted); font: 500 22px/1 var(--exx-font-sans); &.is-larger { font-size: 30px; } }
+.look-picture.look-width { gap: 9px; padding: 0 28%; &.is-wide { padding: 0 8%; } & > i:last-child { width: 60%; } }
+@media (max-width: 760px) {
+	.look-group.is-computer { display: none; }
+	.look-choices { gap: 10px; }
+	.look-picture:not(.look-width) { padding: 0 9px; }
+}
+
+/* A PAGE: its name large at the left, at most one button at the right, then its groups: a grey heading, one card under it. */
+.landing :is(.page-head h1, .use-top h1) { font-size: 22px; font-weight: 500; line-height: 28px; }
+.landing:not(.is-first) :is(.page-head, .use-top) { padding-inline: var(--calm-inset) 0; }
+.landing .use-top { min-height: 40px; margin-bottom: 20px; }
+/* Beside the page's name it adds no height, so the name stands where it does on each page of Settings. */
+.landing .pane-head-actions > .use-top { min-height: 0; margin-bottom: 0; }
+/* The first card stands as far under the name on each page. */
+.landing.home-page:not(.is-first) { gap: 20px; }
+:is(.landing.home-page, .landing.dashboard-page) {
+	& :is(.list, .sched-lists > div) > .list-rows,
+	& .task-steps > ul,
+	& :is(.cal, .use-answer, .use-tabs, .use-rhythm, .use-numbers) {
+		padding: 6px 8px;
+		border-radius: var(--calm-card);
+		background: var(--calm-raised);
+		box-shadow: inset 0 0 0 1px var(--calm-edge);
+	}
+	& .list-row { margin-inline: 0; border-radius: 10px; }
+	& .list-row-line { min-height: 40px; }
+	& .list-row.has-second > .list-row-line { min-height: 56px; }
+	& :is(.list-head, .landing-section-title, .task-steps > h2) { margin-bottom: 8px; padding-inline: var(--calm-inset); }
+	& .task-steps .job-row { margin-inline: 0; }
+	& .list-row-title { font-weight: 400; }
+	& > .room-ideas, & > * > .room-ideas { padding-inline: var(--calm-inset); }
+	& .sched-lists { gap: 24px; & > div > .list:first-child { margin-top: 0; } & > div > .sched-fold { margin-left: calc(var(--calm-inset) - 8px); } }
+	& :is(.sched-none, .sched-line) { padding-inline: var(--calm-inset); }
+	/* What waits for the person is read whole. */
+	& .sched-waits .list-row { & > .list-row-line { padding-block: 8px; } & .list-row-title { &, & > span { white-space: normal; } } }
+}
+.landing .page-head .rs-btn { --btn-radius: 999px; }
+
+/* THE CALENDAR is one card, its month's name and its marks in it. */
+.landing.sched-page .cal { padding: 12px var(--calm-inset); }
+.cal-day + .cal-day::before { content: none; }
+/* What comes is a step lighter than its card in both looks, so it lies on it and is never a hole in it; what a daily task did already is a little grey. */
+.cal { --cal-tile: #2c2c2c; --cal-picked: #3d3d3d; }
+:root[data-theme="light"] .cal { --cal-tile: var(--calm-page); --cal-picked: var(--calm-page); }
+.landing.sched-page :is(.cal-chip:not(.is-done), .cal-habit) { background: var(--cal-tile); }
+.landing.sched-page .cal-chip:not(.is-done):hover { background: color-mix(in srgb, var(--exx-text) 6%, var(--cal-tile)); }
+.landing.sched-page .cal-habit { background: linear-gradient(90deg, color-mix(in srgb, var(--exx-text) 10%, var(--cal-tile)) var(--ran), var(--cal-tile) var(--ran)); & > i { box-shadow: 0 0 0 4px var(--cal-tile); } }
+/* Both ways to look at it stand there, so neither word is taken for the page's name. */
+.cal > header > .settings-segments {
+	--picked: var(--cal-picked); height: 28px; margin-inline-end: 4px; padding: 2px; border: 0; background: color-mix(in srgb, var(--exx-text) 6%, transparent);
+	& > .settings-segment { padding-inline: 10px; border: 0; }
+}
+@media (max-width: 760px) {
+	.cal > header > .settings-segments { height: 36px; margin: 0; & > .settings-segment { padding-inline: 8px; } }
+	.cal > header > .rs-btn-icon:last-child { margin-inline-end: -12px; }
+	.landing.sched-page .cal .cal-chip { background: none; }
+	/* One day is too narrow for a word beside the door; the list below has the name. */
+	.cal-habit.is-one-day { justify-content: center; padding: 0; & > span:not(.room-mark) { display: none; } }
+}
+.cal-week { border-top-color: var(--calm-edge); }
+.cal-week:last-of-type { border-bottom: 0; }
+
+/* THE SEARCH WINDOW */
+.finder { border-color: var(--calm-edge); border-radius: var(--calm-window); background: var(--calm-page); }
+.finder-head { border-bottom: 0; }
+.finder-row[aria-selected="true"] { background: var(--calm-raised); }
+
+/* USAGE */
+:root:root .landing.dashboard-page {
+	& .use-answer { padding: 20px var(--calm-inset) 8px; }
+	& .use-note { padding: 0 8px 8px; }
+	& .use-rhythm { padding: 12px var(--calm-inset); }
+	& .use-numbers { padding: 0 var(--calm-inset); }
+	& .use-tabs { margin-inline: 0; }
+	& .use-answer .use-five > .list-rows { padding: 0; background: none; box-shadow: none; }
+	& .use-five .list-row-line { padding-inline: 0; }
+	& .use-five .list-row-words { flex: 1 0 auto; }
+	& .use-five .list-row-end { min-width: 0; text-align: right; }
+	& .use-head { font-size: 22px; font-weight: 500; line-height: 28px; }
+	& :is(.list, .use-section) { margin-top: 24px; }
+}
+
+/* THE WINDOWS a task, a room and a question open in: the search window's frame, their fields a step from it. */
+.sched-dialog { --panel: var(--calm-page); --field-line: var(--calm-edge); border-color: var(--calm-edge); border-radius: var(--calm-window); background: var(--calm-page); }
+.sched-dialog :is(.sched-input, .sched-chip), :root:root .sched-dialog .sched-box .composer-box { border-radius: 10px; background: var(--calm-raised); }
+.sched-dialog h2 { font-weight: 500; }
+.sched-dialog .rs-btn { --btn-radius: 999px; }
+
+@media (min-width: 761px) {
+	/* The window for a task or a new room opens where the search does, and keeps its top edge while lines come into it, so nothing moves away from the hand. */
+	:is(.sched-overlay, .create-room-overlay) { align-items: flex-start; padding-top: 12dvh; }
+	:is(.sched-overlay, .create-room-overlay) > .sched-dialog { max-height: calc(88dvh - 24px); }
+}
+
+/* AN APP'S WINDOW: the same frame, and its last lines fade while more stands under them. */
+.everyday-window { border-color: var(--calm-edge); border-radius: var(--calm-window); background: var(--calm-page); }
+.everyday-foot { border-top: 0; padding-top: 12px; }
+@supports (animation-timeline: scroll(self)) {
+	.everyday-body { mask-image: linear-gradient(to top, transparent, #000 var(--code-fade)); animation: more-below linear; animation-timeline: scroll(self); }
+	@keyframes more-below { from, 90% { --code-fade: 48px; } to { --code-fade: 0px; } }
+}
+
+/* A narrow window: a device's choice goes under its name, as on a phone, where beside it the name had a few letters. */
+@media (min-width: 761px) and (max-width: 940px) {
+	:root:root:root .settings-dialog.settings-look-next .remote-device-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+		& .settings-row-label { grid-area: 1 / 1 / 2 / 3; }
+		& .settings-row-sub:not(.remote-device-armed) { grid-area: 2 / 1 / 3 / 3; }
+		& .remote-capability-seg { grid-area: 3 / 1; justify-self: start; margin: 8px 12px 0 0; }
+		& .remote-device-actions > .rs-btn { grid-area: 3 / 2; margin-top: 8px; }
+		& .remote-device-armed { grid-area: 4 / 1 / 5 / 3; }
+		& .remote-device-actions > .rs-btn:not(:last-child) { grid-area: 5 / 1; justify-self: start; left: calc(-1 * var(--look-pull)); margin-top: 8px; }
+		&:has(.remote-device-armed) .remote-device-actions > .rs-btn:last-child { grid-area: 5 / 2; margin-top: 8px; }
+	}
+}
+/* Up to here also where the window is zoomed in. */
+@media (max-width: 740px) {
+	/* The room's picture and name: their two buttons stand under the words, or the words break. */
+	:root:root:root:root .settings-dialog.settings-look-next .settings-rows .room-name-row { flex-wrap: wrap; justify-content: flex-start; gap: 8px; padding-block: 10px; & > .settings-row-main { flex: 1 0 calc(100% - 56px); } }
+	/* In a window zoomed in far a button stands under a row's words, which else run down in a column of a few letters. */
+	:root:root:root.desktop-app .settings-dialog.settings-look-next {
+		& .settings-nothing, & .settings-rows > .settings-row:has(> .rs-btn, > .settings-row-value > .rs-btn):has(> .settings-row-main > .settings-row-sub) { flex-wrap: wrap; justify-content: flex-start; row-gap: 10px; }
+		& .settings-nothing > p, & .settings-rows > .settings-row:has(> .rs-btn, > .settings-row-value > .rs-btn) > .settings-row-main:has(> .settings-row-sub) { flex: 1 1 100%; }
+	}
+}
+@media (max-width: 760px) {
+	/* A skill's own name stands over its first card there. */
+	:root:root:root .settings-dialog.settings-look-next .skill-detail > .pane-top + .settings-group { margin-top: 24px; }
+	:root:root:root .settings-dialog.settings-look-next .pane-top.with-line + :is(.settings-group, .ai-setup-section):has(> :is(.settings-group-kicker, .group-head):first-child) { margin-top: 8px; }
+	/* A room and how it stands on one line, and what that means under both: beside each other the words had a third of the row. */
+	:root:root:root .settings-dialog.settings-look-next .rooms-may-do .settings-page-row {
+		display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 0 12px; align-items: center;
+		& > .room-mark { grid-row: 1 / 3; }
+		& > .settings-row-main { display: contents; }
+		& .settings-row-label { grid-area: 1 / 2; }
+		& .settings-row-sub { grid-area: 2 / 2 / 3 / 4; max-width: none; }
+		& > .settings-page-row-end { grid-area: 1 / 3; }
+	}
+	/* When a task runs and in which room are both read whole, one under the other. */
+	.sched-lists .task-row:not(.is-whole) { & > .list-row-line { padding-block: 8px; } & .task-dot { display: none; } & .task-when { display: block; white-space: normal; } & .task-room { display: block; overflow: hidden; text-overflow: ellipsis; } }
+	/* What Scheduled offers to start from is read whole. */
+	.sched-ideas .list-row:not(.is-whole) .list-row-title { white-space: normal; }
+	/* The heading, then the search under it, as wide as the card. */
+	:root:root:root:root .settings-dialog.settings-look-next .ai-profile-switcher-section .group-head:has(.add-provider-filter) {
+		flex-direction: column; align-items: stretch; gap: 8px; padding-inline: 0;
+		& > .pane-head-text { max-width: none; padding-inline: var(--calm-inset); }
+		& > .pane-head-actions { display: block; width: 100%; }
+		& .add-provider-filter.add-provider-filter.add-provider-filter { box-sizing: border-box; width: 100%; max-width: none; height: 44px; margin: 0; }
+	}
+	:root:root:root .settings-dialog.settings-look-next .add-provider-block .settings-row .rs-btn { --btn-h: 44px; }
+	/* A row with one button and no menu ends with it, where every row ends. */
+	:root:root:root .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-row:has(> .name-tile) .ai-profile-side > .rs-btn:only-child { grid-column: 3 / -1; justify-self: end; }
+	:root:root:root .settings-dialog.settings-look-next .group-head .add-provider-toggle { --btn-h: 44px; margin-block: -12px -4px; }
+	:root:root:root .settings-dialog.settings-look-next .remote-pending-actions > .remote-capability-seg { height: auto; }
+}

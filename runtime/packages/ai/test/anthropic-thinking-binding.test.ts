@@ -3,7 +3,7 @@ import { getModel } from "../src/models.js";
 import { streamAnthropic, streamSimpleAnthropic } from "../src/providers/anthropic.js";
 import type { Context, Model } from "../src/types.js";
 
-// Claude Fable 5.1 and 5.2, Mythos 5.1 and the 5.5 and 5.6 models bind every thinking block to the
+// Claude Fable 5.1 and 5.2, Mythos 5.1 and the 5.5 models bind every thinking block to the
 // exact prefix it was produced under, and this app rebuilds the system prompt with
 // live room state on every turn. The provider opts those models into the
 // documented remedy (drop the stale block, answer anyway) and records what the
@@ -70,7 +70,6 @@ vi.mock("@anthropic-ai/sdk", () => {
 
 const BINDING_BETA = "thinking-binding-controls-2026-08-01";
 const API_KEY = "sk-ant-api03-test-key";
-const OAUTH_KEY = "sk-ant-oat01-test-token";
 
 function makeContext(): Context {
 	return {
@@ -97,94 +96,46 @@ beforeEach(() => {
 });
 
 describe("thinking-block binding on the models that enforce it", () => {
-	it("claude-fable-5-1 asks the API to drop a block bound to a different prefix (API key path)", async () => {
+	it("claude-fable-5-1 asks the API to drop a block bound to a different prefix", async () => {
 		const { params, beta } = await requestWithReasoning("claude-fable-5-1", API_KEY);
 		expect(params.thinking.type).toBe("adaptive");
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
 	});
 
-	it("claude-fable-5-1 carries the same field and beta on the subscription (OAuth) path", async () => {
-		const { params, beta } = await requestWithReasoning("claude-fable-5-1", OAUTH_KEY);
-		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
-		expect(beta).toContain(BINDING_BETA);
-		// The OAuth identity betas are still there in front of it.
-		expect(beta).toContain("oauth-2025-04-20");
-	});
-
-	it("claude-fable-5-2 asks the API to drop a block bound to a different prefix (API key path)", async () => {
+	it("claude-fable-5-2 asks the API to drop a block bound to a different prefix", async () => {
 		const { params, beta } = await requestWithReasoning("claude-fable-5-2", API_KEY);
 		expect(params.thinking.type).toBe("adaptive");
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
 	});
 
-	it("claude-fable-5-2 carries the same field and beta on the subscription (OAuth) path", async () => {
-		const { params, beta } = await requestWithReasoning("claude-fable-5-2", OAUTH_KEY);
-		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
-		expect(beta).toContain(BINDING_BETA);
-		expect(beta).toContain("oauth-2025-04-20");
-		// The subscription refuses Fable 5.2 below Claude Code 2.1.290; this is past it.
-		const headers = (mockState.constructorOpts?.defaultHeaders ?? {}) as Record<string, string>;
-		expect(headers["user-agent"]).toBe("claude-cli/2.1.354");
-	});
-
-	it("claude-opus-5-5 asks the API to drop a block bound to a different prefix (API key path)", async () => {
+	it("claude-opus-5-5 asks the API to drop a block bound to a different prefix", async () => {
 		const { params, beta } = await requestWithReasoning("claude-opus-5-5", API_KEY);
 		expect(params.thinking.type).toBe("adaptive");
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
 	});
 
-	it("claude-opus-5-5 carries the same field and beta on the subscription (OAuth) path", async () => {
-		const { params, beta } = await requestWithReasoning("claude-opus-5-5", OAUTH_KEY);
-		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
-		expect(beta).toContain(BINDING_BETA);
-		expect(beta).toContain("oauth-2025-04-20");
-	});
-
-	it("claude-sonnet-5-5 asks the API to drop a block bound to a different prefix (API key path)", async () => {
+	it("claude-sonnet-5-5 asks the API to drop a block bound to a different prefix", async () => {
 		const { params, beta } = await requestWithReasoning("claude-sonnet-5-5", API_KEY);
 		expect(params.thinking.type).toBe("adaptive");
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
 	});
 
-	it("claude-sonnet-5-5 carries the same field and beta on the subscription (OAuth) path", async () => {
-		const { params, beta } = await requestWithReasoning("claude-sonnet-5-5", OAUTH_KEY);
+	it.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s asks the API to drop a block bound to a different prefix", async (id) => {
+		const { params, beta } = await requestWithReasoning(id, API_KEY);
+		expect(params.thinking.type).toBe("adaptive");
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
-		expect(beta).toContain("oauth-2025-04-20");
 	});
 
-	it("claude-haiku-5-5 asks the API to drop a block bound to a different prefix (API key path)", async () => {
+	it("claude-haiku-5-5 asks the API to drop a block bound to a different prefix", async () => {
 		const { params, beta } = await requestWithReasoning("claude-haiku-5-5", API_KEY);
 		expect(params.thinking.type).toBe("adaptive");
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
-	});
-
-	it("claude-haiku-5-5 carries the same field and beta on the subscription (OAuth) path", async () => {
-		const { params, beta } = await requestWithReasoning("claude-haiku-5-5", OAUTH_KEY);
-		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
-		expect(beta).toContain(BINDING_BETA);
-		expect(beta).toContain("oauth-2025-04-20");
-	});
-
-	it.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s asks the API to drop a block bound to a different prefix (API key path)", async (modelId) => {
-		const { params, beta } = await requestWithReasoning(modelId, API_KEY);
-		expect(params.thinking.type).toBe("adaptive");
-		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
-		expect(beta).toContain(BINDING_BETA);
-	});
-
-	it.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s carries the same field and beta on the subscription (OAuth) path, which asks for this Claude Code version", async (modelId) => {
-		const { params, beta } = await requestWithReasoning(modelId, OAUTH_KEY);
-		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
-		expect(beta).toContain(BINDING_BETA);
-		expect(beta).toContain("oauth-2025-04-20");
-		const headers = (mockState.constructorOpts?.defaultHeaders ?? {}) as Record<string, string>;
-		expect(headers["user-agent"]).toBe("claude-cli/2.1.354");
 	});
 
 	// The negative case: the earlier Claude 5 rows are not bound and must stay

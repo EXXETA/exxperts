@@ -95,10 +95,9 @@ if (held) {
 	const kinds: Record<string, Record<string, string>> = { on: {}, off: { probe: "appcontainer" }, broken: { crash: "check" } };
 	let answer: ReturnType<typeof heldCheck> | null = null;
 	(globalThis as { windowsSwitchOnHeldCheck?: () => ReturnType<typeof heldCheck> }).windowsSwitchOnHeldCheck = () => (answer ??= heldWithin(async () => {
-		// The file is there a moment before its word is.
-		const said = () => (fs.existsSync(held) ? fs.readFileSync(held, "utf8").trim() : "");
-		while (!(said() in kinds)) await settle(50);
-		return heldCheck({ system: WINDOWS_11, readMachine: async () => MACHINE, worker: standIn(kinds[said()], folder).worker, root: path.join(folder, heldRoot), requestPath: heldPath, passed: { before: () => false, note: () => {} } });
+		while (!fs.existsSync(held)) await settle(50);
+		const kind = fs.readFileSync(held, "utf8").trim();
+		return heldCheck({ system: WINDOWS_11, readMachine: async () => MACHINE, worker: standIn(kinds[kind], folder).worker, root: path.join(folder, heldRoot), requestPath: heldPath, passed: { before: () => false, note: () => {} } });
 	}, Number(process.env.WINDOWS_SWITCH_ON_HELD_LIMIT_MS)));
 	await import("../src/index.js");
 	// The server runs until the smoke stops it; nothing below runs here.
@@ -189,6 +188,12 @@ await row("a bind and a new room wait for Windows' check: until its answer, or i
 	const mac = Date.now();
 	await roomBoxSettled(5_000);
 	assert(Date.now() - mac < 100, "a Mac waited");
+	setRoomBoxForTests({ platform: "win32", windows: null, checks: false });
+	const beside = Date.now();
+	await roomBoxSettled(5_000);
+	assert(Date.now() - beside < 100 && persistentRoomProtection("any-room").state === "off", "a program that begins no check waited for its answer, or read a room as protected");
+	const start = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8"), begins = start.indexOf("\twindowsCheckBegins();");
+	assert(begins > 0 && begins < start.indexOf("windowsStartAnswer()") && begins < start.indexOf(".listen("), "the server doesn't say that its check begins before it answers anyone");
 });
 
 await row("the one-time grant: its rooms are picked and its mark written at start, while Windows' check runs; once the check answers it grants only those rooms, and never one deleted meanwhile", () => {
@@ -1003,7 +1008,7 @@ try {
 
 	// ---- 10. Servers whose check at start is held ----------------------------------------------------------
 	// Each home's rooms are made by a server acting as Windows, which then stops: they stand as an older app
-	// left them, before the one-time grant (its mark and their Run without asking gone). The same home's next
+	// left them, before the one-time grant (its mark and their Run without asking gone, their folder in its fields). The same home's next
 	// server runs this file, whose check at start waits for the row's answer (section "Run as a server").
 	const agentsOf = (server: Server) => path.join(server.home, ".exxperts", "app", "personalized-agents");
 	const settingsOf = (server: Server, id: string) => persistentRoomBashSettingsPath(id, { persistentAgentsRoot: agentsOf(server) });
@@ -1013,7 +1018,12 @@ try {
 			const rooms = { older: await folderRoom(maker, "Older Room", true), later: await folderRoom(maker, "Later Room", false) };
 			await stopSmokeServer(maker.process);
 			fs.rmSync(path.join(agentsOf(maker), ".bash-auto-approve-defaults-v1"), { force: true });
-			for (const id of Object.values(rooms)) fs.rmSync(settingsOf(maker, id), { force: true });
+			for (const id of Object.values(rooms)) {
+				fs.rmSync(settingsOf(maker, id), { force: true });
+				const file = path.join(path.dirname(settingsOf(maker, id)), "workspace-default.json");
+				const { access, commands, ...rest } = JSON.parse(fs.readFileSync(file, "utf8"));
+				fs.writeFileSync(file, JSON.stringify({ ...rest, workspaceAccessMode: access, bashEnabled: commands === "on" || commands === "automatic" }));
+			}
 			return rooms;
 		} catch (error) {
 			await stopSmokeServer(maker.process);

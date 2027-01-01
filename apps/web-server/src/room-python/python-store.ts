@@ -23,7 +23,7 @@ import { FIND_SCRIPT, lockId, STARTER_IMPORTS, STARTER_LOCKS, starterInstall, st
  * build and never write it.
  */
 
-export type PythonTarget = "mac-arm64" | "win-x64";
+export type PythonTarget = "mac-arm64" | "win-x64" | "linux-x64";
 
 type Failure = Exclude<PythonNotReady, "preparing">;
 
@@ -44,7 +44,7 @@ export type StoreView = { state: "ready"; build: StoreBuild } | { state: "prepar
 const isWindows = () => process.platform === "win32";
 
 /** The target whose starter set uv installs: the computer it runs on, also where a smoke acts as the other one. */
-export const installTarget = (): PythonTarget => (isWindows() ? "win-x64" : "mac-arm64");
+export const installTarget = (): PythonTarget => (isWindows() ? "win-x64" : process.platform === "linux" ? "linux-x64" : "mac-arm64");
 
 /** The build this release wants: Python's version, and its starter set's lock. */
 export const BUILD_ID = `python-${pin.python.version}-${lockId(STARTER_LOCKS[installTarget()])}`;
@@ -65,17 +65,18 @@ const POLL_MS = 500;
 const OUTPUT_KEPT = 16 * 1024;
 
 /**
- * Who gets the app's Python: a person's own Mac with Apple silicon or 64-bit
- * Windows PC, protected or not, whose app carries uv. A server acting as
+ * Who gets the app's Python: a person's own Mac with Apple silicon, 64-bit
+ * Windows PC or 64-bit Linux computer (x64), protected or not, whose app carries uv. A server acting as
  * another platform is that platform's computer. Never a shared server.
  */
 export function pythonTarget(): PythonTarget | null {
 	if (isSharedServer()) return null;
 	const platform = computerPlatform();
 	const acted = platform !== process.platform;
-	const arch = acted ? (platform === "win32" ? "x64" : "arm64") : process.arch;
+	const arch = acted ? (platform === "darwin" ? "arm64" : "x64") : process.arch;
 	if (platform === "darwin" && arch === "arm64") return "mac-arm64";
 	if (platform === "win32" && arch === "x64") return "win-x64";
+	if (platform === "linux" && arch === "x64") return "linux-x64";
 	return null;
 }
 
@@ -370,7 +371,7 @@ const FONT_LIST_NAME = /^fontlist-v[\w.]+\.json$/;
 const FONT_LIST_SCRIPT = "import sys\nsys.path.insert(0, sys.argv[1])\nimport matplotlib.font_manager\n";
 
 /**
- * On a Mac, makes Matplotlib's list of the computer's fonts in the build, as a
+ * On a Mac and on Linux, makes Matplotlib's list of the computer's fonts in the build, as a
  * room's Matplotlib would at its first chart, so each new room starts from a
  * copy (the room step, room-step.ts). Made from the system's font folders
  * alone: without the person's own fonts, which a room's commands can't read,

@@ -62,7 +62,7 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 const KEY_PROVIDER = "anthropic-api-key";
 const ON_KEY = { provider: KEY_PROVIDER, model: "claude-sonnet-5-5" };
 const ALLOWED = /^Allowed · /;
-const NOT_DONE = /^Not done · you said no/;
+const NOT_DONE = /^You didn't allow this/;
 // The line the server puts between the facts it wrote and the command the model wrote (persistent-room-bash-approval.ts).
 const COMMAND_FENCE = "─── Command (written by the room's model; the app has not verified it) ───";
 // A specialist's question as the room's delegate tool asks it: the app's facts, then the model's brief under its fence.
@@ -121,13 +121,22 @@ const endpoint = http.createServer((req, res) => {
 });
 
 // Where the waiting question's answers sit: under every other part of it (its title, the command's box, the facts, a text box), at the row's inner right edge.
-const answersPlaced = (page: Page) => page.locator(".wk-ask").last().evaluate((row) => {
+const answersPlacedNow = (page: Page) => page.locator(".wk-ask").last().evaluate((row) => {
 	const buttons = row.querySelector(".wk-ask-btns")!.getBoundingClientRect();
 	const above = [...row.querySelectorAll(".wk-tx, .wk-ask-sub, .wk-ask-meta, .wk-ask-more, .wk-ask-facts, .wk-ask-input")].map((el) => el.getBoundingClientRect().bottom);
 	const style = getComputedStyle(row);
 	const inner = row.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
 	return { below: above.length > 0 && buttons.top >= Math.max(...above) - 0.5, right: Math.abs(buttons.right - inner) <= 1 };
 });
+/** Once the row stands: it opens with a short move. */
+const answersPlaced = async (page: Page) => {
+	let placed = await answersPlacedNow(page);
+	for (const until = Date.now() + 2_000; !placedWell(placed) && Date.now() < until;) {
+		await page.waitForTimeout(50);
+		placed = await answersPlacedNow(page);
+	}
+	return placed;
+};
 const placedWell = (placed: { below: boolean; right: boolean }) => placed.below && placed.right;
 
 async function waitUntil(predicate: () => Promise<boolean> | boolean, label: string, timeoutMs = 20_000): Promise<void> {
@@ -185,8 +194,8 @@ try {
 			await waitUntil(() => socket.readies() > 0, "the room's connection is ready");
 			const composer = page.locator(".composer-box textarea");
 			const stopButton = page.locator(".composer-box .stop-btn");
-			// Idle: no Stop, and the box no longer reads "Stopping current response…".
-			const idle = async () => (await stopButton.count()) === 0 && (await composer.getAttribute("placeholder"))?.startsWith("Ask ") === true;
+			// Idle: no Stop, and the box no longer reads "Stopping current response…". On a phone it says only "Ask…".
+			const idle = async () => (await stopButton.count()) === 0 && (await composer.getAttribute("placeholder"))?.startsWith("Ask") === true;
 			const userBubbles = (text: string) => page.locator(".bubble.user").filter({ hasText: text }).count();
 			const ask = async (text: string) => {
 				await composer.fill(text);
@@ -320,21 +329,21 @@ try {
 				await waitUntil(async () => (await asks.count()) === 0, "the typed answer is cancelled", 3000);
 			});
 
-			// Another layer open over the room (a menu): Esc closes it first, and the question stays.
+			// Another layer open over the room (its settings, by its name): Esc closes it first, and the question stays.
 			await scene("layer", async () => {
-				await ask(`A slow answer with a question under a menu, please (${platform.name}).`);
+				await ask(`A slow answer with a question under a window, please (${platform.name}).`);
 				await waitingFor(`ask-3-${platform.name}`);
-				await page.locator(".sidebar-config-gear:visible").first().click();
-				const menu = page.locator(".sidebar-config-menu");
-				await menu.waitFor({ timeout: 3000 });
+				await page.locator(".topbar .room-name-button").click();
+				const menu = page.locator(".settings-dialog").filter({ visible: true });
+				await menu.waitFor({ timeout: 5000 });
 				await page.keyboard.press("Escape");
-				await waitUntil(async () => (await menu.count()) === 0, "Esc closes the menu", 3000).catch(() => {});
+				await waitUntil(async () => (await menu.count()) === 0, "Esc closes the settings", 3000).catch(() => {});
 				await page.waitForTimeout(300);
-				expect((await menu.count()) === 0 && (await asks.count()) === 1, `${tag} with a menu open, Esc closes the menu and the question stays (menus ${await menu.count()}, questions ${await asks.count()})`);
+				expect((await menu.count()) === 0 && (await asks.count()) === 1, `${tag} with the settings open, Esc closes them and the question stays (windows ${await menu.count()}, questions ${await asks.count()})`);
 				await clickElsewhere();
 				await page.keyboard.press("Escape");
 				await waitUntil(async () => (await asks.count()) === 0, "the next Esc denies", 3000).catch(() => {});
-				expect((await asks.count()) === 0, `${tag} with the menu closed, the next Esc denies the question`);
+				expect((await asks.count()) === 0, `${tag} with the settings closed, the next Esc denies the question`);
 			});
 
 			// An input method composing: its Enter picks the word, so it never sends and never answers the question.

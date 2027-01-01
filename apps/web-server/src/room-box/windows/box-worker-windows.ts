@@ -18,7 +18,7 @@ import pkg from "@microsoft/mxc-sdk/package.json" with { type: "json" };
 import { type ContainerRequest, getPlatformSupport, type MxcProcess, type PlatformSupport, probe, type ProbeOutput, SDK_CONTRACT_VERSION, spawn } from "@microsoft/mxc-sdk/v1";
 
 import type { SiteAnswer, SiteAsk, SiteAskHow } from "../box-process.js";
-import { type BoxProxy, openBoxProxy } from "./box-proxy.js";
+import { type BoxProxy, openBoxProxy } from "../box-proxy.js";
 import { ErrorTextTurner } from "./error-text.js";
 
 /** One of the kit's answers, or why it gave none. */

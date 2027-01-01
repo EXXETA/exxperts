@@ -5,10 +5,12 @@ import { listPersistentAgents, type RoomViewer } from "./persistent-agents.js";
 import { roomSkillState } from "./persistent-room-skill-settings.js";
 import { agentSkillsDir, isAbsent, isSkillId, readSkillFileText, readSkillIdentity, readSkillProvenance, SKILL_PROVENANCE_FILENAME } from "./skills-store.js";
 import { type InvisibleUnicodeFinding, isSkillScript, keptFileMode, nameFoldsOnto, scanInvisibleUnicode, filterRepoScanSkillFiles, SCRIPT_HEAD_BYTES, skillFileList, skillOverLimit, SkillTooBigError, type SkillFile } from "./skills-import.js";
-import { detectLicense, fitSkillName, frontmatterReplacing, oldSkillId, parseSkillFrontmatter as parseFrontmatter, registerCheckout, scriptFiles, skillIdFor, skillOutsidePath, skillVersion } from "./skills-repo-fetch.js";
+import { detectLicense, fitSkillName, frontmatterAsYaml, frontmatterReplacing, frontmatterUnclosed, oldSkillId, parseSkillFrontmatter as parseFrontmatter, registerCheckout, scriptFiles, skillIdFor, skillOutsidePath, skillVersion } from "./skills-repo-fetch.js";
+import { editedText } from "../../web-ui/src/components/file-edit/text-lines.js";
+import type { SkillFields } from "./skill-edit-shapes.js";
 import { SKILL_LIMITS, SKILL_MEASURED_MAX_BYTES } from "../../web-ui/src/skill-source-copy.js";
 import JSZip from "jszip";
-import { claimKey, frontmatterFlagTrue, inReadingOrder, libraryKey, librarySkillFolderView, type NameClaim, readLibrary, type SharedFilesView, readLibrarySkill, resolveLibrarySkillManifest, roomSkillEntries, skillDirs, skillManifestReader, type SkillSource } from "./skills-executable.js";
+import { claimKey, frontmatterFlagTrue, inReadingOrder, libraryKey, librarySkillFolderView, nameInHead, type NameClaim, readLibrary, type SharedFilesView, readLibrarySkill, resolveLibrarySkillManifest, roomSkillEntries, skillDirs, skillManifestReader, type SkillSource } from "./skills-executable.js";
 import { roomBoxComputer } from "./room-box/box-available.js";
 import { windowsSkillFolder } from "./room-box/windows/windows-engine.js";
 import { remoteRoomExposure } from "./request-checks.js";
@@ -132,7 +134,7 @@ function listSkills(): SkillInfo[] {
 			}
 			const { fm, body } = parseFrontmatter(manifest);
 			const written = (fm.name || entry.name).trim();
-			const { key: name, exact } = libraryKey(source, entry.name, fm.name);
+			const { key: name, exact } = libraryKey(source, entry.name, nameInHead(manifest, fm.name));
 			// A user skill whose import record can't be read has no identity a room
 			// could match (`readLibrary`): it can't be opened, on or off.
 			if (source === "user" && readSkillIdentity(path.join(dir, entry.name)) === "unreadable") {
@@ -326,6 +328,73 @@ function keptUploadManifest(asCame: string, input: { id: string; writtenName?: s
 	return buildUserSkillMarkdown({ ...input, instructions: before.body, disableModelInvocation: byHand, version: skillVersion(asCame) });
 }
 
+/** What the page lets the person change in a skill, as its SKILL.md says it: each of the first two on one line. A damaged top is read as far as it goes. */
+function skillFieldsIn(id: string, manifest: string): SkillFields {
+	const file = headMended(editedText(manifest).text);
+	const { fm, body } = parseFrontmatter(file);
+	const oneLine = (value: string | undefined): string => (value ?? "").replace(/\s*\n\s*/g, " ").trim();
+	return {
+		name: oneLine(fm.displayName) || oneLine(fm.display_name) || oneLine(fm.name) || id,
+		// Where the top can't be mended, what the reader takes for its line is the dashes it begins with.
+		line: frontmatterUnclosed(file) ? "" : oneLine(fm.description),
+		instructions: instructionsIn(body).words,
+	};
+}
+
+/** A text whose top begins and never ends, with the end put where its last "key: value" line stands. Nothing else changes. */
+function headMended(text: string): string {
+	if (!frontmatterUnclosed(text)) return text;
+	const lines = text.split("\n");
+	let end = 1;
+	// Keys are written small there, so a sentence such as "Note: ..." stays among the instructions.
+	while (end < lines.length && (/^[a-z][\w-]*:(\s|$)/.test(lines[end]!) || (end > 1 && /^[ \t]+\S/.test(lines[end]!)))) end += 1;
+	return end === 1 ? text : [...lines.slice(0, end), "---", ...lines.slice(end)].join("\n");
+}
+
+/** Whether the lines at a SKILL.md's top, which hold its name and when to use it, begin and never end. */
+function skillHeadDamaged(manifest: string): boolean {
+	return frontmatterUnclosed(editedText(manifest).text);
+}
+
+/** A body's words, and the empty lines before and after them, which an edit leaves as they are. */
+function instructionsIn(body: string): { before: string; words: string; after: string } {
+	const before = /^(?:[ \t]*\n)*/.exec(body)![0];
+	const words = body.slice(before.length).trimEnd();
+	return { before, words, after: body.slice(before.length + words.length) };
+}
+
+/**
+ * A SKILL.md with what the person changed in it, every other line, line end and field kept as written. The name a room
+ * calls it by ("/") stays: only the one it is shown by changes. The fields go in plain where they read back so, for
+ * the app and as YAML, else double-quoted; where neither does, the file is written as the app writes a skill.
+ */
+function editedSkillManifest(id: string, manifest: string, next: SkillFields): string {
+	const file = editedText(manifest);
+	const was = skillFieldsIn(id, manifest);
+	let text = headMended(file.text);
+	if (next.name !== was.name || next.line !== was.line || skillHeadDamaged(text)) {
+		const before = parseFrontmatter(text);
+		const input = { id, writtenName: before.fm.name, displayName: next.name, description: next.line };
+		const byHand = frontmatterFlagTrue(before.fm["disable-model-invocation"]);
+		const readable = [false, true].map((quoted) => frontmatterReplacing(text, REVIEWED_FIELDS, reviewedFieldLines(input, quoted))).filter((candidate) => {
+			const after = parseFrontmatter(candidate);
+			return after.fm.displayName === next.name && after.fm.description === next.line && frontmatterFlagTrue(after.fm["disable-model-invocation"]) === byHand && after.body === before.body;
+		});
+		// A name such as "Board: two" reads well here and breaks the whole top for a program that takes it as YAML.
+		const kept = readable.find((candidate) => {
+			const yaml = frontmatterAsYaml(candidate);
+			return yaml?.displayName === next.name && yaml.description === next.line;
+		}) ?? readable[0];
+		text = kept ?? buildUserSkillMarkdown({ ...input, instructions: before.body, disableModelInvocation: byHand, version: skillVersion(manifest) });
+	}
+	if (next.instructions !== was.instructions) {
+		const { body } = parseFrontmatter(text);
+		const { before, after } = instructionsIn(body);
+		text = `${text.slice(0, text.length - body.length)}${before}${instructionsIn(next.instructions).words}${after || "\n"}`;
+	}
+	return file.back(text);
+}
+
 /** A new folder an upload is kept in until it is added or expires. */
 function keptUploadDir(): string {
 	return fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-skill-upload-"));
@@ -352,8 +421,10 @@ function buildUserSkillMarkdown(input: { id: string; writtenName?: string; displ
 function validateSkillWritePayload(body: any, expectedId?: string, opts: { grandfatheredDescription?: string } = {}): { ok: true; value: { id: string; displayName: string; description: string; instructions: string } } | { ok: false; code: number; error: string } {
 	const rawId = String(body.id ?? expectedId ?? "");
 	const id = fitSkillName(rawId);
-	const displayName = String(body.displayName ?? "").trim();
-	const description = String(body.description ?? "").trim();
+	// Line breaks nobody sees, from text copied elsewhere: a field holding one couldn't be read back from its line.
+	const unseenBreaks = / *[\u2028\u2029]+ */g;
+	const displayName = String(body.displayName ?? "").replace(unseenBreaks, " ").trim();
+	const description = String(body.description ?? "").replace(unseenBreaks, " ").trim();
 	const instructions = String(body.instructions ?? body.body ?? "").trim();
 
 	if (!id || id !== rawId || !isSkillId(id)) return { ok: false, code: 400, error: "invalid skill id" };
@@ -626,4 +697,5 @@ async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): 
 	};
 }
 
-export { buildSkillCandidateFromUpload, buildUserSkillMarkdown, keptUploadManifest, frontmatterFlagTrue, getUserSkillFile, keptSkillId, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, resolveLibrarySkillManifest, skillExistsAnySource, skillLibraryFingerprint, skillRoomsByName, validateSkillWritePayload, withSkillDisplayNames };
+export { buildSkillCandidateFromUpload, buildUserSkillMarkdown, editedSkillManifest, keptUploadManifest, frontmatterFlagTrue, getUserSkillFile, keptSkillId, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, resolveLibrarySkillManifest, skillExistsAnySource, skillFieldsIn, skillHeadDamaged, skillLibraryFingerprint, skillRoomsByName, validateSkillWritePayload, withSkillDisplayNames };
+export { looksLikeZip, readZipEntryWithin, writeZipEntryWithin };

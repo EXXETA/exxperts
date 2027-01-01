@@ -1,0 +1,12 @@
+/* ONE'S OWN SHORTCUTS (keys-list.tsx): keys that can be changed are a button that looks like the others until it is pointed at. */
+.keys-list-line { margin: 0; padding: 0 32px 10px; color: var(--exx-text-muted); font: var(--type-small); }
+.keys-list-table td > small { display: block; color: var(--exx-text-muted); font: var(--type-small); }
+.keys-list-table :is(.keys-list-own, .keys-list-back) { padding: 2px 0; border: 0; background: none; color: var(--exx-text-muted); font: var(--type-small); cursor: pointer; }
+.keys-list-table .keys-list-back { margin-right: 12px; }
+.keys-list-own > kbd { display: inline-block; min-width: 14px; text-align: center; transition: background-color 120ms ease; }
+.keys-list-own[aria-pressed="true"] > kbd { border-color: var(--exx-text); }
+@media (hover: hover) {
+	.keys-list-own:hover > kbd { border-color: var(--exx-text-muted); background: var(--exx-surface-hover); }
+	.keys-list-back:hover { color: var(--exx-text); }
+}
+@media (hover: none) { .keys-list-table :is(.keys-list-own, .keys-list-back) { min-height: 44px; } }

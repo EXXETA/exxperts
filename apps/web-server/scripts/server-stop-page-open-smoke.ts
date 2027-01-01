@@ -196,7 +196,7 @@ try {
 			await openAppHome(page, baseUrl);
 			const readies = socket.readies;
 			await page.locator(".persistent-agent-card").filter({ hasText: "Quit Room" }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => socket.readies > readies, "the room's connection is ready");
 		};
 		await open();

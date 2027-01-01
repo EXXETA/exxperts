@@ -13,7 +13,6 @@ import * as _bundledPiAi from "@exxeta/exxperts-ai";
 import * as _bundledPiAiOauth from "@exxeta/exxperts-ai/oauth";
 import type { KeyId } from "@exxeta/exxperts-tui";
 import * as _bundledPiTui from "@exxeta/exxperts-tui";
-import { createJiti } from "jiti/static";
 // Static imports of packages that extensions may use.
 // These MUST be static so Bun bundles them into the compiled binary.
 // The virtualModules option then makes them available to extensions.
@@ -21,6 +20,7 @@ import * as _bundledTypebox from "typebox";
 import * as _bundledTypeboxCompile from "typebox/compile";
 import * as _bundledTypeboxValue from "typebox/value";
 import { CONFIG_DIR_NAME, getAgentDir, isBunBinary } from "../../config.js";
+import { readSmallFile } from "../../utils/small-file.js";
 // NOTE: This import works because loader.ts exports are NOT re-exported from index.ts,
 // avoiding a circular dependency. Extensions can import from @exxeta/exxperts-runtime.
 import * as _bundledPiCodingAgent from "../../index.js";
@@ -364,6 +364,8 @@ function createExtensionAPI(
 }
 
 async function loadExtensionModule(extensionPath: string) {
+	// Brings a whole compiler along, so it loads with the first extension that needs one.
+	const { createJiti } = await import("jiti/static");
 	const jiti = createJiti(import.meta.url, {
 		moduleCache: false,
 		// In Bun binary: use virtualModules for bundled packages (no filesystem resolution)
@@ -479,7 +481,7 @@ interface PiManifest {
 
 function readPiManifest(packageJsonPath: string): PiManifest | null {
 	try {
-		const content = fs.readFileSync(packageJsonPath, "utf-8");
+		const content = readSmallFile(packageJsonPath);
 		const pkg = JSON.parse(content);
 		if (pkg.pi && typeof pkg.pi === "object") {
 			return pkg.pi as PiManifest;

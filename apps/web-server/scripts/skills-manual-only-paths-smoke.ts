@@ -6,7 +6,7 @@
 // tag on a by-hand one. The page also asks "Replace <name>?" for a name in the
 // library and swaps its folder, and refuses a skill past the size limit with
 // the server's numbers or, past the upload cap, before sending it.
-// read_skill runs on the real library. In both looks of the settings window, a
+// read_skill runs on the real library. In the settings window, a
 // skill from the folder shared with other tools whose files open lists them on
 // its page with the Scripts line; one whose files rooms can't open says why in
 // its Files row and lists none; one whose name another skill has says so on
@@ -17,12 +17,10 @@ import path from "node:path";
 import JSZip from "jszip";
 import { chromium, type Page } from "playwright";
 import { agentDir, assert, baseUrl, openRoom, requestJson, startRoomStateServer, stopRoomStateServer, tempHome } from "./room-state-setup.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { openAppHome, openSettingsFromSidebar } from "./smoke-open-app.js";
 import * as skillCopy from "../../web-ui/src/skill-source-copy.js";
 import { ADD_SKILL_WAYS, ADD_TO_LIBRARY, REPLACE_SKILL, replaceSkillQuestion, replacesOtherSkillLine, SKILL_BY_HAND_TAG, skillChangedSinceReviewLine, SKILL_FILES_LINES, skillNameTakenByOtherLine, SKILL_PAGE_BACK_NAME, skillPickNameLine, skillScriptsCount, skillTooBigLine } from "../../web-ui/src/skill-source-copy.js";
-import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
 import { closeBrowser } from "./smoke-close-context.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -76,13 +74,11 @@ async function zipOf(name: string, text: string): Promise<Buffer> {
 	return zip.generateAsync({ type: "nodebuffer" });
 }
 
-/** The upload dialog: from the Add skill menu, or from the page itself while there is no skill yet. */
+/** The upload dialog, from the Add skill menu: at the page's top, or under the empty page's line. */
 async function openUpload(page: Page): Promise<void> {
-	const first = page.locator(".first-step-ways button").filter({ hasText: ADD_SKILL_WAYS.upload });
 	const menu = page.getByRole("button", { name: "Add skill" });
-	// Add skill shows while the list loads too, and an empty list then puts the ways in its place: wait for the list.
-	await first.or(page.locator(".skill-row")).first().waitFor({ timeout: 15_000 });
-	if (await first.count()) return first.click();
+	// Add skill shows while the list loads too, and an empty list then has it under its line: wait for the list.
+	await page.locator(".settings-nothing, .skill-row").first().waitFor({ timeout: 15_000 });
 	await menu.click();
 	await page.getByRole("menuitem", { name: ADD_SKILL_WAYS.upload }).click();
 }
@@ -151,8 +147,7 @@ try {
 	browser = await chromium.launch({ headless: true });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	await openAppHome(page, baseUrl);
-	await page.locator(".product-sidebar-footer button").first().click();
-	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+	await openSettingsFromSidebar(page);
 	await page.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
 
 	await uploadInPage(page, "file-manual.md", Buffer.from(manifest("file-manual", "File manual body.", [MARK])), "file-manual");
@@ -310,7 +305,7 @@ try {
 	assert(await browseRow("twin-one").getByRole("button", { name: "Review and add twin-skill" }).isEnabled(), "Browse's other twin can still be added");
 	assert(storedManifest("twin-skill").includes("Twin body from twin-two."), `Replace put the other twin in its place, got ${storedManifest("twin-skill")}`);
 
-	// Skills from the folder shared with other tools, on their pages in both looks.
+	// Skills from the folder shared with other tools, on their pages.
 	const sharedDir = path.join(tempHome, ".agents", "skills");
 	const plantShared = (dir: string, name: string, files: Record<string, string>): string => {
 		fs.mkdirSync(dir, { recursive: true });
@@ -338,129 +333,124 @@ try {
 	const check = (condition: unknown, message: string): void => {
 		if (!condition) lookFailed.push(message);
 	};
-	for (const look of ["old", "new"] as const) {
-		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		await keepARoute(context);
-		if (look === "old") await context.addInitScript(([key, old]) => localStorage.setItem(key, old), [SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD]);
-		const lookPage = await context.newPage();
-		await openAppHome(lookPage, baseUrl);
-		await lookPage.locator(".product-sidebar-footer button").first().click();
-		await lookPage.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
-		await lookPage.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
-		const rowNamed = (name: string) => lookPage.locator(".skill-table-row").filter({ has: lookPage.locator(".skill-table-name-text", { hasText: new RegExp(`^${name}$`) }) });
-		await rowNamed("shared-open").waitFor({ timeout: 15_000 });
-		check((await rowNamed("File Manual").innerText()).includes(takenLine), `${look} look: the Skills page says another skill has the name, got ${JSON.stringify(await rowNamed("File Manual").innerText())}`);
-		/** Opens a skill's page, hands it to `read`, and goes back to the list. */
-		const onPage = async (name: string, read: (detail: ReturnType<Page["locator"]>) => Promise<void>): Promise<void> => {
-			await rowNamed(name).click();
-			const detail = lookPage.locator(".skill-detail");
-			await detail.waitFor({ timeout: 15_000 });
-			await read(detail);
-			await detail.locator(look === "new" ? ".pane-head-back" : ".skill-detail-back").click();
-			await rowNamed(name).waitFor({ timeout: 15_000 });
-		};
-		const filesRowLine = async (detail: ReturnType<Page["locator"]>): Promise<string | null> => {
-			const row = detail.locator(".settings-row").filter({ has: lookPage.locator(".settings-row-label", { hasText: /^Files$/ }) }).locator(".settings-row-sub");
-			return (await row.count()) ? (await row.innerText()).trim() : null;
-		};
-		// The Files row's line reads like its neighbours' facts: "Files" styled as "From" is, the line given more
-		// than half the row, not squeezed into the label's column (which broke a path at its hyphens), and close under its count.
-		// No named function inside the page's code: tsx would wrap it in a helper the page lacks.
-		const filesRowShape = async (detail: ReturnType<Page["locator"]>): Promise<string> => detail.evaluate((pane) => {
-			const labels = [...pane.querySelectorAll(".settings-row > .settings-row-label")];
-			const files = labels.find((label) => label.textContent === "Files");
-			const from = labels.find((label) => label.textContent === "From");
-			const line = files?.parentElement?.querySelector(":scope > .skill-fact-line");
-			if (!files || !from || !line) return "no Files label, From label or line, each a child of its row";
-			const [filesStyle, fromStyle] = [files, from].map((label) => [getComputedStyle(label).color, getComputedStyle(label).fontWeight, getComputedStyle(label).fontSize].join(" "));
-			if (filesStyle !== fromStyle) return `"Files" is ${filesStyle}, "From" is ${fromStyle}`;
-			const share = line.getBoundingClientRect().width / files.parentElement!.getBoundingClientRect().width;
-			if (share <= 0.5) return `the line has ${Math.round(share * 100)}% of the row`;
-			// Under a count, the line follows it as the next line of the same fact, not a row's gap below.
-			const count = files.parentElement!.querySelector(":scope > .skill-fact-value");
-			const below = count ? Math.round(line.getBoundingClientRect().top - count.getBoundingClientRect().bottom) : 0;
-			return below <= 8 ? "ok" : `the line starts ${below} px under the count`;
-		});
-		await onPage("shared-open", async (detail) => {
-			// Each kind folds its names away; its head says the kind and how many, in either look.
+	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+	const lookPage = await context.newPage();
+	await openAppHome(lookPage, baseUrl);
+	await openSettingsFromSidebar(lookPage);
+	await lookPage.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
+	const rowNamed = (name: string) => lookPage.locator(".skill-table-row").filter({ has: lookPage.locator(".skill-table-name-text", { hasText: new RegExp(`^${name}$`) }) });
+	await rowNamed("shared-open").waitFor({ timeout: 15_000 });
+	check((await rowNamed("File Manual").innerText()).includes(takenLine), `the Skills page says another skill has the name, got ${JSON.stringify(await rowNamed("File Manual").innerText())}`);
+	/** Opens a skill's page, hands it to `read`, and goes back to the list. */
+	const onPage = async (name: string, read: (detail: ReturnType<Page["locator"]>) => Promise<void>): Promise<void> => {
+		await rowNamed(name).click();
+		const detail = lookPage.locator(".skill-detail");
+		await detail.waitFor({ timeout: 15_000 });
+		await read(detail);
+		await detail.locator(".pane-head-back").click();
+		await rowNamed(name).waitFor({ timeout: 15_000 });
+	};
+	const filesRowLine = async (detail: ReturnType<Page["locator"]>): Promise<string | null> => {
+		const row = detail.locator(".settings-row").filter({ has: lookPage.locator(".settings-row-label", { hasText: /^Files$/ }) }).locator(".settings-row-sub");
+		return (await row.count()) ? (await row.innerText()).trim() : null;
+	};
+	// The Files row's line reads like its neighbours' facts: "Files" styled as "From" is, the line given more
+	// than half the row, not squeezed into the label's column (which broke a path at its hyphens), and close under its count.
+	// No named function inside the page's code: tsx would wrap it in a helper the page lacks.
+	const filesRowShape = async (detail: ReturnType<Page["locator"]>): Promise<string> => detail.evaluate((pane) => {
+		const labels = [...pane.querySelectorAll(".settings-row > .settings-row-label")];
+		const files = labels.find((label) => label.textContent === "Files");
+		const from = labels.find((label) => label.textContent === "From");
+		const line = files?.parentElement?.querySelector(":scope > .skill-fact-line");
+		if (!files || !from || !line) return "no Files label, From label or line, each a child of its row";
+		const [filesStyle, fromStyle] = [files, from].map((label) => [getComputedStyle(label).color, getComputedStyle(label).fontWeight, getComputedStyle(label).fontSize].join(" "));
+		if (filesStyle !== fromStyle) return `"Files" is ${filesStyle}, "From" is ${fromStyle}`;
+		const share = line.getBoundingClientRect().width / files.parentElement!.getBoundingClientRect().width;
+		if (share <= 0.5) return `the line has ${Math.round(share * 100)}% of the row`;
+		// Under a count, the line follows it as the next line of the same fact, not a row's gap below.
+		const count = files.parentElement!.querySelector(":scope > .skill-fact-value");
+		const below = count ? Math.round(line.getBoundingClientRect().top - count.getBoundingClientRect().bottom) : 0;
+		return below <= 8 ? "ok" : `the line starts ${below} px under the count`;
+	});
+	await onPage("shared-open", async (detail) => {
+		// Each kind folds its names away; its head says the kind and how many.
+		const heads = (await detail.locator(".skill-file-kind-head").allInnerTexts()).map((text) => text.replace(/[\s()▸▾]+/g, ""));
+		const scripts = detail.locator(".skill-file-kind").filter({ has: lookPage.locator(".skill-file-kind-head", { hasText: "Scripts" }) });
+		check(JSON.stringify(heads) === JSON.stringify(["Instructions1", "Documents1", "Scripts1"]), `an open shared-folder skill's page lists its script and its other file by kind, got ${JSON.stringify(heads)}`);
+		check(JSON.stringify(await scripts.locator(".skill-file-kind-line").allTextContents()) === JSON.stringify([SKILL_FILES_LINES.run.one]), `with today's Scripts line, got ${JSON.stringify(await scripts.locator(".skill-file-kind-line").allTextContents())}`);
+		check(await filesRowLine(detail) === null, `and no reason`);
+		check((await detail.innerText()).includes("It lives in ~/.agents/skills, which other tools manage. Delete it there to remove it."), `the Delete row's line stays`);
+	});
+	// A skill whose scripts a protected room on this Windows computer reads but can't run (the answer's scriptsReadOnly,
+	// which skills-room-folders-smoke pins on the server): its Scripts line says so in place of "can run".
+	const oneSkill = /\/api\/skills\/shared-open(\?|$)/;
+	await lookPage.route(oneSkill, async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), scriptsReadOnly: true } });
+	});
+	await onPage("shared-open", async (detail) => {
+		const scripts = detail.locator(".skill-file-kind").filter({ has: lookPage.locator(".skill-file-kind-head", { hasText: "Scripts" }) });
+		const lines = await scripts.locator(".skill-file-kind-line").allTextContents();
+		check(JSON.stringify(lines) === JSON.stringify([(SKILL_FILES_LINES as Record<string, { one: string }>).readOnly?.one ?? "(no read-only line)"]), `a skill whose scripts can't run here says so, got ${JSON.stringify(lines)}`);
+	});
+	await lookPage.unroute(oneSkill);
+	for (const [name, files] of [["shared-away", ["Instructions1", "Scripts1"]], ["shared-away-notes", ["Instructions1", "Documents1"]]] as const) {
+		await onPage(name, async (detail) => {
 			const heads = (await detail.locator(".skill-file-kind-head").allInnerTexts()).map((text) => text.replace(/[\s()▸▾]+/g, ""));
-			const scripts = detail.locator(".skill-file-kind").filter({ has: lookPage.locator(".skill-file-kind-head", { hasText: "Scripts" }) });
-			check(JSON.stringify(heads) === JSON.stringify(["Instructions1", "Documents1", "Scripts1"]), `${look} look: an open shared-folder skill's page lists its script and its other file by kind, got ${JSON.stringify(heads)}`);
-			check(JSON.stringify(await scripts.locator(".skill-file-kind-line").allTextContents()) === JSON.stringify([SKILL_FILES_LINES.run.one]), `${look} look: with today's Scripts line, got ${JSON.stringify(await scripts.locator(".skill-file-kind-line").allTextContents())}`);
-			check(await filesRowLine(detail) === null, `${look} look: and no reason`);
-			check((await detail.innerText()).includes("It lives in ~/.agents/skills, which other tools manage. Delete it there to remove it."), `${look} look: the Delete row's line stays`);
-		});
-		// A skill whose scripts a protected room on this Windows computer reads but can't run (the answer's scriptsReadOnly,
-		// which skills-room-folders-smoke pins on the server): its Scripts line says so in place of "can run".
-		const oneSkill = /\/api\/skills\/shared-open(\?|$)/;
-		await lookPage.route(oneSkill, async (route) => {
-			const response = await route.fetch();
-			await route.fulfill({ response, json: { ...(await response.json()), scriptsReadOnly: true } });
-		});
-		await onPage("shared-open", async (detail) => {
-			const scripts = detail.locator(".skill-file-kind").filter({ has: lookPage.locator(".skill-file-kind-head", { hasText: "Scripts" }) });
-			const lines = await scripts.locator(".skill-file-kind-line").allTextContents();
-			check(JSON.stringify(lines) === JSON.stringify([(SKILL_FILES_LINES as Record<string, { one: string }>).readOnly?.one ?? "(no read-only line)"]), `${look} look: a skill whose scripts can't run here says so, got ${JSON.stringify(lines)}`);
-		});
-		await lookPage.unroute(oneSkill);
-		for (const [name, files] of [["shared-away", ["Instructions1", "Scripts1"]], ["shared-away-notes", ["Instructions1", "Documents1"]]] as const) {
-			await onPage(name, async (detail) => {
-				const heads = (await detail.locator(".skill-file-kind-head").allInnerTexts()).map((text) => text.replace(/[\s()▸▾]+/g, ""));
-				check(JSON.stringify(heads) === JSON.stringify(files), `${look} look: ${name}, linked outside ~/.agents, lists its files by kind, got ${JSON.stringify(heads)}`);
-				check(await filesRowLine(detail) === filesAtLine(`~/away/${name}`), `${look} look: ${name}'s Files row says where its files are, got ${JSON.stringify(await filesRowLine(detail))}`);
-				check(await filesRowShape(detail) === "ok", `${look} look: ${name}'s Files row reads like its neighbours, got ${await filesRowShape(detail)}`);
-				// Squeezed to nine characters, the path still breaks only after a "/": no folder's name is cut at its hyphen.
-				const path = await detail.locator(".skill-fact-line").first().evaluate((line) => {
-					(line as HTMLElement).style.maxWidth = "9ch";
-					const parts = [...line.querySelectorAll(".skill-path-part")];
-					const cut = parts.filter((part) => part.getClientRects().length > 1).map((part) => part.textContent);
-					(line as HTMLElement).style.maxWidth = "";
-					return { whole: parts.map((part) => part.textContent).join("/"), cut };
-				});
-				check(path.whole === `~/away/${name}` && path.cut.length === 0, `${look} look: ${name}'s path breaks only after a "/", got ${JSON.stringify(path)}`);
+			check(JSON.stringify(heads) === JSON.stringify(files), `${name}, linked outside ~/.agents, lists its files by kind, got ${JSON.stringify(heads)}`);
+			check(await filesRowLine(detail) === filesAtLine(`~/away/${name}`), `${name}'s Files row says where its files are, got ${JSON.stringify(await filesRowLine(detail))}`);
+			check(await filesRowShape(detail) === "ok", `${name}'s Files row reads like its neighbours, got ${await filesRowShape(detail)}`);
+			// Squeezed to nine characters, the path still breaks only after a "/": no folder's name is cut at its hyphen.
+			const path = await detail.locator(".skill-fact-line").first().evaluate((line) => {
+				(line as HTMLElement).style.maxWidth = "9ch";
+				const parts = [...line.querySelectorAll(".skill-path-part")];
+				const cut = parts.filter((part) => part.getClientRects().length > 1).map((part) => part.textContent);
+				(line as HTMLElement).style.maxWidth = "";
+				return { whole: parts.map((part) => part.textContent).join("/"), cut };
 			});
-		}
-		// A Windows computer's answer writes the path with "\\" (faked here): it breaks after each one, inside the row.
-		const windowsPlace = "~\\Documents\\company-team\\department-tools\\monthly-reports\\slides-helper";
-		const awaySkill = /\/api\/skills\/shared-away(\?|$)/;
-		await lookPage.route(awaySkill, async (route) => {
-			const response = await route.fetch();
-			await route.fulfill({ response, json: { ...(await response.json()), filesAt: windowsPlace } });
+			check(path.whole === `~/away/${name}` && path.cut.length === 0, `${name}'s path breaks only after a "/", got ${JSON.stringify(path)}`);
 		});
-		await onPage("shared-away", async (detail) => {
-			const line = detail.locator(".skill-fact-line").first();
-			const fits = await line.evaluate((element) => {
-				(element as HTMLElement).style.maxWidth = "24ch";
-				const parts = [...element.querySelectorAll(".skill-path-part")];
-				const result = { lines: new Set([...element.getClientRects()].map((rect) => Math.round(rect.top))).size, cut: parts.filter((part) => part.getClientRects().length > 1).map((part) => part.textContent), overflow: element.scrollWidth > element.clientWidth + 1 };
-				(element as HTMLElement).style.maxWidth = "";
-				return result;
-			});
-			check((await line.innerText()).trim() === filesAtLine(windowsPlace), `${look} look: a Windows path shows as written, got ${JSON.stringify(await line.innerText())}`);
-			check(fits.cut.length === 0 && !fits.overflow, `${look} look: a Windows path breaks after its "\\", inside the row, got ${JSON.stringify(fits)}`);
-		});
-		await lookPage.unroute(awaySkill);
-		for (const [name, reason] of [["shared-home", "home"], ["shared-closed", "cant-open"]] as const) {
-			await onPage(name, async (detail) => {
-				check(await filesRowLine(detail) === (keptLines[reason] ?? "(no line)"), `${look} look: ${name}'s Files row says why rooms use only its instructions, got ${JSON.stringify(await filesRowLine(detail))}`);
-				check(await filesRowShape(detail) === "ok", `${look} look: ${name}'s Files row reads like its neighbours, got ${await filesRowShape(detail)}`);
-				check(await detail.locator(".skill-file-kind").count() === 0, `${look} look: ${name}'s page lists no files`);
-			});
-		}
-		await onPage("File Manual", async (detail) => {
-			check((await detail.locator(".skill-detail-problem").allInnerTexts()).map((text) => text.trim()).includes(takenLine), `${look} look: the page of a skill whose name another has says so where its description would be`);
-			// It wraps at this width; each of its lines starts under the first line's words, never under the red dot.
-			const starts = await detail.locator(".skill-detail-problem").first().evaluate((line) => {
-				const range = document.createRange();
-				range.selectNodeContents(line);
-				const lefts = new Map<number, number>();
-				for (const rect of range.getClientRects()) if (rect.width > 0) lefts.set(Math.round(rect.top), Math.min(lefts.get(Math.round(rect.top)) ?? Infinity, rect.left));
-				return [...lefts.values()].map(Math.round);
-			});
-			check(starts.length > 1 && starts.every((left) => Math.abs(left - starts[0]!) <= 1), `${look} look: the name-taken line's wrapped lines start under its words, got the lines' left edges ${JSON.stringify(starts)}`);
-		});
-		await context.close();
 	}
+	// A Windows computer's answer writes the path with "\\" (faked here): it breaks after each one, inside the row.
+	const windowsPlace = "~\\Documents\\company-team\\department-tools\\monthly-reports\\slides-helper";
+	const awaySkill = /\/api\/skills\/shared-away(\?|$)/;
+	await lookPage.route(awaySkill, async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), filesAt: windowsPlace } });
+	});
+	await onPage("shared-away", async (detail) => {
+		const line = detail.locator(".skill-fact-line").first();
+		const fits = await line.evaluate((element) => {
+			(element as HTMLElement).style.maxWidth = "24ch";
+			const parts = [...element.querySelectorAll(".skill-path-part")];
+			const result = { lines: new Set([...element.getClientRects()].map((rect) => Math.round(rect.top))).size, cut: parts.filter((part) => part.getClientRects().length > 1).map((part) => part.textContent), overflow: element.scrollWidth > element.clientWidth + 1 };
+			(element as HTMLElement).style.maxWidth = "";
+			return result;
+		});
+		check((await line.innerText()).trim() === filesAtLine(windowsPlace), `a Windows path shows as written, got ${JSON.stringify(await line.innerText())}`);
+		check(fits.cut.length === 0 && !fits.overflow, `a Windows path breaks after its "\\", inside the row, got ${JSON.stringify(fits)}`);
+	});
+	await lookPage.unroute(awaySkill);
+	for (const [name, reason] of [["shared-home", "home"], ["shared-closed", "cant-open"]] as const) {
+		await onPage(name, async (detail) => {
+			check(await filesRowLine(detail) === (keptLines[reason] ?? "(no line)"), `${name}'s Files row says why rooms use only its instructions, got ${JSON.stringify(await filesRowLine(detail))}`);
+			check(await filesRowShape(detail) === "ok", `${name}'s Files row reads like its neighbours, got ${await filesRowShape(detail)}`);
+			check(await detail.locator(".skill-file-kind").count() === 0, `${name}'s page lists no files`);
+		});
+	}
+	await onPage("File Manual", async (detail) => {
+		check((await detail.locator(".skill-detail-problem").allInnerTexts()).map((text) => text.trim()).includes(takenLine), `the page of a skill whose name another has says so where its description would be`);
+		// It wraps at this width; each of its lines starts under the first line's words, never under the red dot.
+		const starts = await detail.locator(".skill-detail-problem").first().evaluate((line) => {
+			const range = document.createRange();
+			range.selectNodeContents(line);
+			const lefts = new Map<number, number>();
+			for (const rect of range.getClientRects()) if (rect.width > 0) lefts.set(Math.round(rect.top), Math.min(lefts.get(Math.round(rect.top)) ?? Infinity, rect.left));
+			return [...lefts.values()].map(Math.round);
+		});
+		check(starts.length > 1 && starts.every((left) => Math.abs(left - starts[0]!) <= 1), `the name-taken line's wrapped lines start under its words, got the lines' left edges ${JSON.stringify(starts)}`);
+	});
+	await context.close();
 	assert(lookFailed.length === 0, lookFailed.join("\n"));
 
 	console.log("skills-manual-only-paths-smoke: OK");

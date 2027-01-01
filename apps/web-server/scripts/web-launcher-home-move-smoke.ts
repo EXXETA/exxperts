@@ -151,6 +151,20 @@ try {
 	assert(listing.body?.home?.dir === loginHome, `the leg after moving back must run at the login home, got ${JSON.stringify(listing.body?.home)}`);
 	assert(!fs.existsSync(path.join(movedHome, ".exxperts")), `the folder the data left must hold no state tree, found ${path.join(movedHome, ".exxperts")}`);
 
+	// The data of another folder whose open profile isn't there: the launcher
+	// stops and says so, as its first start does. The standard profile in its
+	// place would show other rooms and run its own scheduled tasks.
+	const otherHome = path.join(tempRoot, "other");
+	const note = path.join(otherHome, ".exxperts", "app", "run", "active-profile.json");
+	fs.mkdirSync(path.dirname(note), { recursive: true });
+	fs.writeFileSync(note, JSON.stringify({ name: "Lost" }));
+	const used = await api("/api/settings/state-home/apply", { method: "POST", body: JSON.stringify({ dir: otherHome, mode: "adopt" }) });
+	assert(used.status === 200, `the other folder must be taken, got ${used.status} ${JSON.stringify(used.body)}`);
+	await waitForHealth(false, 30000, "the other folder");
+	for (const until = Date.now() + 120000; child.exitCode === null && !(await healthy()) && Date.now() < until;) await sleep(100);
+	assert(child.exitCode === 1 && launcherOutput.includes('The profile "Lost" was open') && launcherOutput.includes(note), `the launcher must stop and say which profile is missing, got ${child.exitCode}\n${withoutSignInTokens(launcherOutput)}`);
+	assert(fs.readFileSync(note, "utf8").includes("Lost"), "and leave the note of it as it was");
+
 	console.log("web-launcher-home-move smoke: OK");
 } finally {
 	await stopSmokeServer(launcher);

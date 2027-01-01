@@ -18,11 +18,12 @@
  * Pure: no file and no clock is read here.
  */
 import { normaliseAssistantText } from "../../web-ui/src/assistant-stream.js";
-import { upgradeLineWords } from "../../web-ui/src/memory-surface-copy.js";
+import { LEARNED_NOTHING_LINE, upgradeLineWords } from "../../web-ui/src/memory-surface-copy.js";
 import type { ChatItem } from "../../web-ui/src/types.js";
+import { type NotesMark, readNotesMark } from "./call-notes/shapes.js";
 import { MEMORY_NOTE_MAX_CHARS } from "./memory-typed-text.js";
 import { CONNECTOR_CHOICE_WORDS, PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE, connectorApprovalSubject, handOffApprovalSubject } from "./room-approval-titles.js";
-import { STOP_CUT_ANSWER_FIRST } from "./turn-ended-by.js";
+import { QUESTION_LEFT_NOTE, STOP_CUT_ANSWER_FIRST, STOP_CUT_ANSWER_SENTENCE } from "./turn-ended-by.js";
 
 export type ThreadItem = Record<string, unknown>;
 
@@ -164,6 +165,27 @@ function mergeAddOnly(fileItems: readonly ThreadItem[], save: readonly unknown[]
 	return result;
 }
 
+/**
+ * How a question was answered, kept through the save of a page that only watched it: that page holds it as still asking,
+ * or not at all. A missing one goes back after the item it followed. `removed`: what a save took out stays out.
+ */
+export function withAnswersKept(file: readonly unknown[], merged: readonly unknown[], removed: ReadonlySet<string>): unknown[] {
+	const answered = (item: unknown): item is ThreadItem => (item as ThreadItem | null)?.kind === "approval" && !!(item as ThreadItem).done;
+	const out = [...merged];
+	file.forEach((item, index) => {
+		if (!answered(item) || removed.has(idOf(item))) return;
+		const at = out.findIndex((each) => (each as ThreadItem | null)?.kind === "approval" && (each as ThreadItem).requestId === item.requestId);
+		if (at >= 0) {
+			if (!answered(out[at])) out[at] = item;
+			return;
+		}
+		const before = index > 0 ? out.findIndex((each) => idOf(each) === idOf(file[index - 1])) : -1;
+		// What it followed is gone from the conversation, so it goes with it.
+		if (before >= 0) out.splice(before + 1, 0, item);
+	});
+	return out;
+}
+
 /** The turn key an id belongs to: the key itself or a server-named id of it. */
 export function keyOfId(id: string): string | undefined {
 	const named = SERVER_NAMED.exec(id);
@@ -188,20 +210,47 @@ export function ofTurn(item: unknown, key: string): boolean {
 	return id === key || keyOfId(id) === key;
 }
 
-/** The bubble's words and file chips, as the page shows the question. */
-export type ShownPrompt = { text: string; files: Array<{ name: string; bytes: number; extension: string }> };
+/**
+ * The items with the line that exxperts stopped mid-answer said once. The server lands it under its turn's id; a page
+ * that was open meanwhile drew the same line under an id of its own, and saves it once it is back. Among lines with
+ * nothing of the chat between them, each of the server's takes the place of one of the page's. A page's line with none of the
+ * server's beside it stays: it is the only one.
+ */
+export function withStopLineOnce(items: unknown[]): unknown[] {
+	const doubled = new Set<number>();
+	let server = 0;
+	let page: number[] = [];
+	for (let index = 0; index <= items.length; index += 1) {
+		const item = items[index] as ThreadItem | undefined;
+		if (item?.kind === "system") {
+			if (item.text !== STOP_CUT_ANSWER_SENTENCE) continue;
+			const id = idOf(item);
+			const key = keyOfId(id);
+			if (key !== undefined && (id === partialLineId(key) || id === failureLineId(key))) server += 1;
+			else page.push(index);
+			continue;
+		}
+		for (const at of page.slice(0, server)) doubled.add(at);
+		server = 0;
+		page = [];
+	}
+	return doubled.size > 0 ? items.filter((_, index) => !doubled.has(index)) : items;
+}
+
+/** The bubble's words and file chips, as the page shows the question, and when the call it was said in began (web-ui/src/voice/call-line.ts). */
+export type ShownPrompt = { text: string; files: Array<{ name: string; bytes: number; extension: string }>; call?: number };
 
 /** `prompt.shown`, checked for shape only: a malformed file entry is dropped alone; a `shown` that is no object is none. */
 export function readShownPrompt(raw: unknown): ShownPrompt | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-	const value = raw as { text?: unknown; files?: unknown };
+	const value = raw as { text?: unknown; files?: unknown; call?: unknown };
 	const text = typeof value.text === "string" ? value.text : "";
 	const files = (Array.isArray(value.files) ? value.files : []).flatMap((file: any) => (
 		file && typeof file === "object" && typeof file.name === "string" && file.name && Number.isSafeInteger(file.bytes) && file.bytes >= 0 && typeof file.extension === "string"
 			? [{ name: file.name, bytes: file.bytes, extension: file.extension }]
 			: []
 	));
-	return { text, files };
+	return { text, files, ...(Number.isSafeInteger(value.call) && (value.call as number) > 0 ? { call: value.call as number } : {}) };
 }
 
 /**
@@ -256,12 +305,12 @@ export type RoomChange =
 	// A linked room's conversation (room-content-source.ts) took the memory of the room it reads afresh before a message.
 	| { readonly kind: "memory" }
 	// This room started from another, or another from this one (room-from-room.ts): that room by its id, its name looked
-	// up when shown, and what was copied, by counts. The quote of what was said there, and the card that offers a room
-	// for a topic of notes.
+	// up when shown, and what was copied, by counts. The quote of what was said there.
 	| { readonly kind: "started_from"; readonly room: string; readonly carried: RoomCarried }
 	| { readonly kind: "started_here"; readonly room: string }
 	| { readonly kind: "quote"; readonly room: string; readonly day: string; readonly messages: readonly QuotedLine[] }
-	| { readonly kind: "room_card"; readonly topic: string }
+	// Notes of a call the person saved in this room (call-notes/save.ts).
+	| { readonly kind: "call_notes"; readonly notes: NotesMark }
 	// A note (noteKind "note"): `read` once the AI was given it with a message that stayed. A proposal: the topic it
 	// proposes, and `decided` once added or declined.
 	// A note written in the team room itself (`here`) may name people in it (`named`), each where its words are in the text,
@@ -269,12 +318,18 @@ export type RoomChange =
 	| { readonly kind: "note"; readonly by: MessageAuthor; readonly noteKind: NoteKind; readonly text: string; readonly topic?: string; readonly read?: true; readonly decided?: NoteDecision; readonly here?: true; readonly named?: readonly NamedPick[]; readonly everyone?: true }
 	// A learn's save (memory-learn.ts), right after the last message it read (`upTo`, a screen item's id; "" when it sits
 	// at the end): what changed, `readKind` when every note from read text came from one kind of thing, a part it
-	// couldn't learn, and `undone` once Undo took the save back. `saveId` null: the learn kept nothing.
+	// couldn't learn, and `undone` once Undo took the save back. `saveId` null: the learn kept nothing; `nothing`: she
+	// had asked for it, so its line says so.
 	// `summaries`: how many of the room's old summaries the save turned into notes (memory-summaries-to-notes.ts).
 	// `upgrade`: the line of the room's memory update for the new version, while it runs and once done; `leftOut` when
 	// some of what it read went to Archived notes. A line with `summaries` or `rewritten` and no `upgrade` is an older one.
 	// `note`: the one note a learn added or changed, by id, where it concerned one alone.
-	| { readonly kind: "learned"; readonly saveId: string | null; readonly upTo: string; readonly counts: LearnedCounts; readonly note?: string; readonly readKind?: LearnedReadKind; readonly skipped?: true; readonly undone?: true; readonly summaries?: number; readonly rewritten?: true; readonly upgrade?: "running" | "done"; readonly leftOut?: true };
+	// `kept`: after an ask to forget everything about something, the notes told in the same message that may be on it too
+	// and stayed, by id, never their words.
+	| { readonly kind: "learned"; readonly saveId: string | null; readonly upTo: string; readonly counts: LearnedCounts; readonly note?: string; readonly kept?: readonly string[]; readonly readKind?: LearnedReadKind; readonly skipped?: true; readonly nothing?: true; readonly undone?: true; readonly summaries?: number; readonly rewritten?: true; readonly upgrade?: "running" | "done"; readonly leftOut?: true };
+
+/** A line names at most this many notes as kept. */
+export const LEARNED_KEPT_MOST = 100;
 
 /** What one learn changed, as its line counts it. */
 export interface LearnedCounts {
@@ -300,6 +355,8 @@ export interface RoomLinesReader {
 	undoable(): boolean;
 	/** Which making of this room the line is about, sent back with its Undo: a room made again under its name is another. */
 	made(): string | undefined;
+	/** What waits in this room's message box until something is said there, whatever becomes of Undo. */
+	firstJob(): string | undefined;
 }
 const ANOTHER_ROOM: ShownRoom = { is: "another" };
 const ROOM_ID_FORM = /^[a-zA-Z0-9_-]{1,160}$/;
@@ -373,7 +430,10 @@ export function readRoomChange(raw: unknown): RoomChange | undefined {
 		const messages = readQuotedLines(rawMessages);
 		return typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && messages ? { kind, room, day, messages } : undefined;
 	}
-	if (kind === "room_card") return typeof topic === "string" && topic.trim() && topic.length <= ROOM_CHANGE_MODEL_MAX ? { kind, topic } : undefined;
+	if (kind === "call_notes") {
+		const notes = readNotesMark((raw as { notes?: unknown }).notes);
+		return notes ? { kind, notes } : undefined;
+	}
 	if (kind === "learned") return readLearnedChange(raw as Record<string, unknown>);
 	if (kind === "note") {
 		const by = readMessageAuthor(rawBy);
@@ -414,8 +474,11 @@ function readLearnedCounts(raw: unknown): LearnedCounts | undefined {
 	return Object.values(read).some((value) => value === undefined) ? undefined : (read as LearnedCounts);
 }
 
+/** The notes a line names as kept, by id; none where the list is damaged. */
+const readKept = (kept: unknown): { kept?: string[] } => (Array.isArray(kept) && kept.length > 0 && kept.length <= LEARNED_KEPT_MOST && kept.every((id) => typeof id === "string" && ITEM_ID.test(id)) ? { kept: [...kept] } : {});
+
 function readLearnedChange(raw: Record<string, unknown>): RoomChange | undefined {
-	const { saveId, upTo, note, readKind, skipped, undone, summaries, rewritten, upgrade, leftOut } = raw;
+	const { saveId, upTo, note, kept, readKind, skipped, nothing, undone, summaries, rewritten, upgrade, leftOut } = raw;
 	if ((saveId !== null && (typeof saveId !== "string" || !ITEM_ID.test(saveId))) || typeof upTo !== "string" || (upTo !== "" && !ITEM_ID.test(upTo))) return undefined;
 	const counts = readLearnedCounts(raw.counts);
 	if (!counts) return undefined;
@@ -425,6 +488,7 @@ function readLearnedChange(raw: Record<string, unknown>): RoomChange | undefined
 		upTo,
 		counts,
 		...(typeof note === "string" && ITEM_ID.test(note) ? { note } : {}),
+		...readKept(kept),
 		...(LEARNED_READ_KINDS.includes(readKind as LearnedReadKind) ? { readKind: readKind as LearnedReadKind } : {}),
 		...(skipped === true ? { skipped } : {}),
 		...(undone === true ? { undone } : {}),
@@ -432,6 +496,7 @@ function readLearnedChange(raw: Record<string, unknown>): RoomChange | undefined
 		...(rewritten === true ? { rewritten } : {}),
 		...(upgrade === "running" || upgrade === "done" ? { upgrade } : {}),
 		...(leftOut === true ? { leftOut } : {}),
+		...(nothing === true ? { nothing } : {}),
 	};
 }
 
@@ -448,12 +513,14 @@ export const isMemorySwitchLine = (item: unknown): boolean =>
 
 /** The id of the line that says a model reads fewer notes, one per model (room-change-line.ts appendFewerNotesLine). */
 export const fewerNotesLineId = (hash: string): string => `fewer_notes_${hash}`;
-const isFewerNotesLine = (item: unknown): boolean =>
-	(item as { kind?: unknown } | null)?.kind === "system" && /^fewer_notes_/.test(String((item as { id?: unknown }).id ?? ""));
+/** The id of the line that says the room reads the older part of a long chat summed up, one per chat (room-change-line.ts appendOlderPartLine). */
+export const OLDER_PART_LINE_ID = "older_part_summed_up";
+const isOnceLine = (item: unknown): boolean =>
+	(item as { kind?: unknown } | null)?.kind === "system" && /^(?:fewer_notes_|older_part_summed_up$)/.test(String((item as { id?: unknown }).id ?? ""));
 
 /**
- * A learn's lines, the Memory switch's and the one that says a model reads fewer notes, as the conversation stores them,
- * kept through a page's save: a page never changes one, and a page that missed it (a save already on its way, a second
+ * A learn's lines, the Memory switch's and those said once (fewer notes, the older part summed up), as the conversation
+ * stores them, kept through a page's save: a page never changes one, and a page that missed it (a save already on its way, a second
  * open window) would drop it. One under the same id gives way to the stored line; a missing one goes back after the item
  * it followed. A line the page removed on purpose stays out.
  */
@@ -461,7 +528,7 @@ export function withStoredRoomLines(file: readonly unknown[], merged: readonly u
 	const idOf = (item: unknown) => String((item as { id?: unknown } | null)?.id ?? "");
 	const out = [...merged];
 	file.forEach((item, index) => {
-		const kept = isMemorySwitchLine(item) || isFewerNotesLine(item) || readRoomChange((item as { roomChange?: unknown } | null)?.roomChange)?.kind === "learned";
+		const kept = isMemorySwitchLine(item) || isOnceLine(item) || readRoomChange((item as { roomChange?: unknown } | null)?.roomChange)?.kind === "learned";
 		if (!kept || removed.has(idOf(item))) return;
 		const at = out.findIndex((each) => idOf(each) === idOf(item));
 		if (at >= 0) {
@@ -477,7 +544,7 @@ export function withStoredRoomLines(file: readonly unknown[], merged: readonly u
 type LearnedChange = Extract<RoomChange, { kind: "learned" }>;
 
 /** What a learn changed, as the chat's page words its line. */
-export type LearnedSave = Pick<LearnedChange, "saveId" | "counts" | "note" | "skipped" | "undone" | "summaries" | "rewritten" | "upgrade" | "leftOut"> & { readonly aside?: string };
+export type LearnedSave = Pick<LearnedChange, "saveId" | "counts" | "note" | "kept" | "skipped" | "nothing" | "undone" | "summaries" | "rewritten" | "upgrade" | "leftOut"> & { readonly aside?: string };
 
 /** Where what a learn took in came from, when it wasn't plain chat: "1 from a web page, 2 personal". */
 function learnedAside({ counts: { fromRead, personal }, readKind }: LearnedChange): string {
@@ -487,16 +554,16 @@ function learnedAside({ counts: { fromRead, personal }, readKind }: LearnedChang
 
 function learnedSave(change: LearnedChange): LearnedSave {
 	const aside = learnedAside(change);
-	return { saveId: change.saveId, counts: change.counts, ...(change.note ? { note: change.note } : {}), ...(change.skipped ? { skipped: true } : {}), ...(change.undone ? { undone: true } : {}), ...(change.summaries ? { summaries: change.summaries } : {}), ...(change.rewritten ? { rewritten: true } : {}), ...(change.upgrade ? { upgrade: change.upgrade } : {}), ...(change.leftOut ? { leftOut: true } : {}), ...(aside ? { aside } : {}) };
+	return { saveId: change.saveId, counts: change.counts, ...(change.note ? { note: change.note } : {}), ...(change.kept ? { kept: change.kept } : {}), ...(change.skipped ? { skipped: true } : {}), ...(change.nothing ? { nothing: true } : {}), ...(change.undone ? { undone: true } : {}), ...(change.summaries ? { summaries: change.summaries } : {}), ...(change.rewritten ? { rewritten: true } : {}), ...(change.upgrade ? { upgrade: change.upgrade } : {}), ...(change.leftOut ? { leftOut: true } : {}), ...(aside ? { aside } : {}) };
 }
 
 /** A learn's line as a frame brings it to the page; anything else is none. */
 export function readLearnedSave(raw: unknown): LearnedSave | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
-	const { saveId, note, skipped, undone, summaries, rewritten, upgrade, leftOut, aside } = raw as Record<string, unknown>;
+	const { saveId, note, kept, skipped, nothing, undone, summaries, rewritten, upgrade, leftOut, aside } = raw as Record<string, unknown>;
 	const counts = readLearnedCounts((raw as { counts?: unknown }).counts);
 	if (!counts || (saveId !== null && (typeof saveId !== "string" || !saveId))) return undefined;
-	return { saveId, counts, ...(typeof note === "string" && ITEM_ID.test(note) ? { note } : {}), ...(skipped === true ? { skipped } : {}), ...(undone === true ? { undone } : {}), ...(isSummariesCount(summaries) ? { summaries } : {}), ...(rewritten === true ? { rewritten } : {}), ...(upgrade === "running" || upgrade === "done" ? { upgrade } : {}), ...(leftOut === true ? { leftOut } : {}), ...(typeof aside === "string" && aside ? { aside } : {}) };
+	return { saveId, counts, ...(typeof note === "string" && ITEM_ID.test(note) ? { note } : {}), ...readKept(kept), ...(skipped === true ? { skipped } : {}), ...(nothing === true ? { nothing } : {}), ...(undone === true ? { undone } : {}), ...(isSummariesCount(summaries) ? { summaries } : {}), ...(rewritten === true ? { rewritten } : {}), ...(upgrade === "running" || upgrade === "done" ? { upgrade } : {}), ...(leftOut === true ? { leftOut } : {}), ...(typeof aside === "string" && aside ? { aside } : {}) };
 }
 
 export const LEARN_SKIPPED_PART = "Part of this chat couldn't be learned. It stays here.";
@@ -508,12 +575,14 @@ export function learnedLineText(change: LearnedChange): string {
 	const { added, changed, movedOut } = change.counts;
 	const from = learnedAside(change);
 	const aside = from ? ` (${from})` : "";
+	const beside = change.kept?.length ?? 0;
 	const said = [
 		...(added > 0 ? [`${added} new${aside}`] : []),
 		...(changed > 0 ? [`${changed} changed${added > 0 ? "" : aside}`] : []),
 		...(movedOut > 0 ? [`${movedOut} moved out`] : []),
+		...(beside > 0 ? [`${beside} kept, told in the same message`] : []),
 	];
-	if (said.length === 0) return change.skipped ? LEARN_SKIPPED_PART : "Learned up to here";
+	if (said.length === 0) return change.skipped ? LEARN_SKIPPED_PART : change.nothing ? LEARNED_NOTHING_LINE : "Learned up to here";
 	return `Learned up to here · ${said.join(", ")}${change.skipped ? ` · ${LEARN_SKIPPED_PART}` : ""}`;
 }
 
@@ -537,7 +606,7 @@ export function roomChangeText(change: RoomChange, senderOf: (author: MessageAut
 	if (change.kind === "schedules_off") return `Scheduled tasks ${who(change.whom, false)} set up here are switched off. An owner or editor can switch one on to run it as theirs.`;
 	if (change.kind === "memory") return ROOM_MEMORY_UPDATED;
 	// Their words are the page's (new-room-from-room-copy.ts), from the fields each reader is shown (itemsAsShown).
-	if (change.kind === "started_from" || change.kind === "started_here" || change.kind === "quote" || change.kind === "room_card") return "";
+	if (change.kind === "started_from" || change.kind === "started_here" || change.kind === "quote" || change.kind === "call_notes") return "";
 	if (change.kind === "learned") return learnedLineText(change);
 	if (change.kind === "note") return change.text;
 	if (change.kind === "left") return `${who(change.by, true)} left.`;
@@ -579,12 +648,12 @@ export function readMessageSenders(raw: unknown): Map<string, MessageSender> {
 
 /**
  * The item without the fields only the server writes about who sent it or who changed the room, and without a note,
- * which is drawn from the server's own change line when shown: what a page's save may hold of it, and what is shown of
+ * which is drawn from the server's own change line when shown, and without what a message replies to (reply-quotes-store.ts): what a page's save may hold of it, and what is shown of
  * a stored item before the server adds its own.
  */
 function withoutSenderFields(item: ThreadItem): ThreadItem {
-	if (!("author" in item) && !("sender" in item) && !("roomChange" in item) && !("note" in item)) return item;
-	const { author: _author, sender: _sender, roomChange: _change, note: _note, ...rest } = item as ThreadItem & { note?: unknown };
+	if (!("author" in item) && !("sender" in item) && !("roomChange" in item) && !("note" in item) && !("quotes" in item)) return item;
+	const { author: _author, sender: _sender, roomChange: _change, note: _note, quotes: _quotes, ...rest } = item as ThreadItem & { note?: unknown; quotes?: unknown };
 	return rest;
 }
 
@@ -655,10 +724,13 @@ export function itemsAsShown(items: readonly unknown[], senderOf: (author: Messa
 		const shown = withoutSenderFields(item as ThreadItem);
 		if (change?.kind === "note") return [{ ...shown, text: change.text, note: noteAsShown(change, senderOf) }];
 		const room = (id: string) => rooms?.room(id) ?? ANOTHER_ROOM;
-		if (change?.kind === "started_from") return [{ ...shown, startedFrom: { room: room(change.room), carried: change.carried, undo: rooms?.undoable() === true, made: rooms?.made() } }];
+		if (change?.kind === "started_from") {
+			const firstJob = rooms?.firstJob();
+			return [{ ...shown, startedFrom: { room: room(change.room), carried: change.carried, undo: rooms?.undoable() === true, made: rooms?.made(), ...(firstJob ? { firstJob } : {}) } }];
+		}
 		if (change?.kind === "started_here") return [{ ...shown, startedHere: { room: room(change.room) } }];
 		if (change?.kind === "quote") return [{ ...shown, quote: { room: room(change.room), day: change.day, messages: change.messages } }];
-		if (change?.kind === "room_card") return [{ ...shown, roomCard: { topic: change.topic } }];
+		if (change?.kind === "call_notes") return [{ ...shown, callNotes: change.notes }];
 		// A learn's line goes to the page as what it changed: the page words it, and reads its notes by the save.
 		if (change?.kind === "learned") return [{ ...shown, text: roomChangeText(change, senderOf), learned: learnedSave(change) }];
 		if (change?.kind === "stopped") return [{ ...shown, text: roomChangeText(change, senderOf), ...(senderOf(change.by).is === "you" ? { stopMine: true } : { stopTold: true }) }];
@@ -957,8 +1029,8 @@ export function declinedQuestionNoteText(question: string, wayOn = false): strin
 	if (handOffApprovalSubject(title) !== null) return "While you were away, the room asked to hand work to a specialist. It did not, because nobody was there to approve it.";
 	const connectorUse = connectorApprovalSubject(title);
 	if (connectorUse !== null) return connectorAwayNote(connectorUse, wayOn);
-	if (!title) return "While you were away, a question came up and was answered with a safe default.";
-	return `While you were away, a question came up and was answered with a safe default: ${title}`;
+	if (!title) return `${QUESTION_LEFT_NOTE}.`;
+	return `${QUESTION_LEFT_NOTE}: ${title}`;
 }
 
 /**
@@ -1087,15 +1159,20 @@ export function landTakenMessages(file: readonly ThreadItem[], taken: readonly T
 	return items;
 }
 
-/** A room line as the conversation stores it: the new room's first line, the old room's, the quote or the card. */
+/** A room line as the conversation stores it: the new room's first line, the old room's, or the quote. */
 export function isStoredRoomLine(item: unknown): boolean {
 	const kind = readRoomChange((item as { roomChange?: unknown } | null)?.roomChange)?.kind;
-	return kind === "started_from" || kind === "started_here" || kind === "quote" || kind === "room_card";
+	return kind === "started_from" || kind === "started_here" || kind === "quote" || kind === "call_notes";
 }
 
-/** A room line as a page was shown it (itemsAsShown): the new room's first line, the old room's, the quote or the card. */
+/** A room line as a page was shown it (itemsAsShown): the new room's first line, the old room's, or the quote. */
 export function isShownRoomLine(item: unknown): boolean {
-	return !!item && typeof item === "object" && (item as ThreadItem).kind === "system" && ["startedFrom", "startedHere", "quote", "roomCard"].some((field) => field in (item as object));
+	return !!item && typeof item === "object" && (item as ThreadItem).kind === "system" && ["startedFrom", "startedHere", "quote", "callNotes"].some((field) => field in (item as object));
+}
+
+/** A line of a scheduled run that had the room to itself: its message, its steps, its answer or why it has none. Only the server writes one, while no page has the room. */
+export function isScheduledRunItem(item: unknown): boolean {
+	return !!item && typeof item === "object" && idOf(item).startsWith("scheduled-");
 }
 
 /**
@@ -1157,7 +1234,8 @@ export function mergeSaveById(file: readonly unknown[], saved: readonly unknown[
 		const match = unmatched.get(id)?.shift();
 		if (match) { lastPlaced = match; return; }
 		// A line about a change to the room comes back to a save that lacks it, as a landed item does: another window's save never drops it.
-		if ((!keepEveryItem && !isLanded(item) && !isRoomChangeLine(item)) || removed.has(id)) return;
+		// So does what a scheduled run said: a page that read the conversation just before the run ended doesn't know it.
+		if ((!keepEveryItem && !isLanded(item) && !isRoomChangeLine(item) && !isScheduledRunItem(item)) || removed.has(id)) return;
 		const after = lastPlaced === undefined ? -1 : result.indexOf(lastPlaced);
 		if (after >= 0) result.splice(after + 1, 0, item);
 		else insertNear(result, item, undefined, fileItems.slice(index + 1).map(idOf).find((later) => present.has(later)));

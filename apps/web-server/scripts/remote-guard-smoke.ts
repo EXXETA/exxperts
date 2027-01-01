@@ -149,6 +149,13 @@ try {
 	const exchange = await tunnelRequest(`/auth/session?token=${SMOKE_AUTH_TOKEN}`);
 	assert(exchange.status === 404, `tunnel /auth/session: expected 404, got ${exchange.status}`);
 
+	// 3b. The paths open for pairing ask for no key, so an address beside them
+	//     never gives a stranger's browser the page for an unknown address.
+	const strangerBrowser = await tunnelRequest("/remote/enroll/exchange", { Accept: "text/html" });
+	assert(strangerBrowser.status === 404 && strangerBrowser.body.startsWith('{"message":"Route GET:'), `tunnel, a pairing path nobody answers: expected the plain 404, got ${strangerBrowser.status} ${strangerBrowser.body.slice(0, 80)}`);
+	const strangerLost = await tunnelRequest("/nothing-here", { Accept: "text/html" });
+	assert(strangerLost.status === 401 && !strangerLost.body.includes("There is nothing here"), `tunnel, an unknown address without a key: expected the page of an unpaired phone, got ${strangerLost.status}`);
+
 	// 4. Exact-self Host: anything that is not the machine's own tunnel
 	//    address:port is refused, including loopback names that are fine on
 	//    the loopback listener.
@@ -181,7 +188,8 @@ try {
 	for (const [label, headers] of [
 		["bare", {}],
 		["master token header", { "X-Exxperts-Auth": SMOKE_AUTH_TOKEN }],
-		["master token cookie", { Cookie: `exxperts_auth=${SMOKE_AUTH_TOKEN}` }],
+		["master token cookie", { Cookie: `exxperts_auth_${port}=${SMOKE_AUTH_TOKEN}` }],
+		["master token in the older cookie", { Cookie: `exxperts_auth=${SMOKE_AUTH_TOKEN}` }],
 	] as const) {
 		const ws = await tunnelWsUpgradeProbe(headers);
 		assert(ws.status === 401 || ws.status === -1, `tunnel WS upgrade (${label}): expected 401 or reset, got ${ws.status === -1 ? "reset" : ws.status}`);

@@ -53,6 +53,8 @@ export function windowsPowerShell(systemRoot: string): string {
  * - output is UTF-8, both what the command prints and what it hands a program;
  * - every cmdlet that takes `-Encoding` reads and writes UTF-8 by default, `>`
  *   included, so a file tool's file and a command's file read the same;
+ * - it starts in the room's folder: PowerShell reads the folder it is started in
+ *   as a pattern, so one with a [ in its name left it in its own folder, or in C:\;
  * - TEMP and TMP are the turn's temp, from `EXXPERTS_TEMP` (box-request.ts):
  *   the box sets its own over the request's, which no turn's end empties;
  * - when the request names the turn's proxy, PowerShell's own web commands
@@ -63,6 +65,7 @@ export const COMMAND_WRAPPER = `$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $OutputEncoding = [Console]::OutputEncoding } catch { }
 try { $PSDefaultParameterValues['*:Encoding'] = 'utf8' } catch { }
+try { if ($PWD.ProviderPath -ne [Environment]::CurrentDirectory) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) -ErrorAction Stop } } catch { }
 try { if ($env:EXXPERTS_TEMP) { $env:TEMP = $env:EXXPERTS_TEMP; $env:TMP = $env:EXXPERTS_TEMP } } catch { }
 try { if ($env:HTTPS_PROXY) { [Net.WebRequest]::DefaultWebProxy = New-Object Net.WebProxy($env:HTTPS_PROXY) } } catch { }
 $exxpertsCommand = $env:EXXPERTS_COMMAND

@@ -66,6 +66,7 @@ const { addLearnedEntries } = await import("../src/room-learned-mark.js");
 const { closedSegmentFiles } = await import("../src/room-segments.js");
 const { roomNumbers, startTextTokens, chatInView } = await import("../src/room-shortening-numbers.js");
 const { cutIsLearned, nextCut } = await import("../src/room-shortening.js");
+const { BRIEF_HEADING } = await import("../src/summary-writers.js");
 const { roomTailOf } = await import("../src/room-session-settings.js");
 const { createPersistentAgentInstance } = await import("../src/persistent-agents.js");
 const { writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
@@ -204,7 +205,6 @@ try {
 		room.close();
 		await room.connect();
 	};
-	const NOT_SHORTENED = "The chat stays on Room Model: it couldn't be shortened for Pick 128k. Try again in a few minutes.";
 	const STOPPED = "You stopped the switch to Pick 128k. The chat stays on Room Model.";
 
 	/** A room with 80,000 of memory, its chat on the 1M model past what the 100K model holds; the list offers that model. */
@@ -397,21 +397,30 @@ try {
 		});
 	}
 
-	await row("not learned, the summary fails: the room stays on its model, the chat whole, in a true sentence", async () => {
-		const room = await rooms.room("Pick Summary Fails", undefined, "room-model");
-		await outgrow(room, "pick-128k");
-		await memoryOff(room);
-		const before = chatNow(room);
-		const requests = rooms.gateway.requests.length;
-		rooms.gateway.refuseSummaries = 100;
-		const refused = await switchTo(room, "pick-128k");
-		rooms.gateway.refuseSummaries = 0;
-		assert(refused.status === 409 && refused.body?.code === "switch_not_ready" && refused.body?.error === NOT_SHORTENED, `the pick is refused in its sentence, got ${refused.status} ${JSON.stringify(refused.body)}`);
-		assert(summariesFrom(requests).length >= 1 && chatsFrom(requests).length === 0, "the summary was asked for, and nothing else");
-		assert(recordOf(room).model.model === "room-model" && wholeOrShortened(room, before) === "whole", "the room stays on its model, the chat whole");
-		await answersOnItsModel(room, "Still here after the failed summary?");
-		room.close();
-	});
+	for (const [why, refusal] of [
+		["the provider refuses it", null],
+		["the account's limit is reached", { status: 429, body: { error: { type: "rate_limit_error", message: "This request would exceed your account's rate limit. Please try again later." } } }],
+	] as const) {
+		await row(`not learned, no summary can be written (${why}): each AI is asked at most once, and the pick takes over with the chat in the app's own short form`, async () => {
+			const room = await rooms.room(`Pick Summary Fails ${refusal ? "Limit" : "Refused"}`, undefined, "room-model");
+			await outgrow(room, "pick-128k");
+			await memoryOff(room);
+			const requests = rooms.gateway.requests.length;
+			const plain = rooms.gateway.refusal;
+			rooms.gateway.refuseSummaries = 100;
+			if (refusal) rooms.gateway.refusal = refusal;
+			const switched = await switchTo(room, "pick-128k");
+			rooms.gateway.refuseSummaries = 0;
+			rooms.gateway.refusal = plain;
+			assert(switched.status === 200 && switched.body?.model?.model === "pick-128k", `the pick takes over, got ${switched.status} ${JSON.stringify(switched.body)}`);
+			const asked = summariesFrom(requests).map((request) => request.model);
+			assert(asked.length >= 1 && new Set(asked).size === asked.length && chatsFrom(requests).length === 0, `each AI is asked at most once, and nothing else, got ${JSON.stringify(asked)}`);
+			const summary = entriesOf(liveFile(room)).filter((entry) => entry.type === "compaction").at(-1) as { summary?: string } | undefined;
+			assert(summary?.summary?.includes(BRIEF_HEADING) && summary.summary.includes("- Asked: "), `the app's own short form stands for the older part, got ${String(summary?.summary).slice(0, 300)}`);
+			await answersOnItsModel(room, "Still here after the failed summary?");
+			room.close();
+		});
+	}
 
 	await row("a message sent while the pick gets ready is answered once, after the switch, by the picked model", async () => {
 		const room = await rooms.room("Pick Meanwhile", undefined, "room-model");
@@ -546,12 +555,15 @@ try {
 				const back = await switchTo(room, model);
 				assert(back.status === 200, `the pick of ${model}, got ${back.status} ${JSON.stringify(back.body).slice(0, 300)}`);
 			}
+			// No notes come while it grows: the room cuts what they hold at the net.
+			rooms.gateway.answerLearns = false;
 			for (let n = 6; (await optionOf(room, "pick-272k")).fits; n += 1) {
 				assert(n <= 9, "the chat outgrows the 272K model again");
 				const turn = await room.say(message(n, 80_000));
 				assert(turn.failures.length === 0, `message ${n} is answered, got ${JSON.stringify(turn.failures)}`);
 				await room.settled(`the learn after message ${n} ends`);
 			}
+			rooms.gateway.answerLearns = learns;
 			const requests = rooms.gateway.requests.length;
 			const learnsBefore = rooms.gateway.heldLearns.length;
 			if (learns) rooms.gateway.holdLearns = true;

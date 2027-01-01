@@ -479,6 +479,11 @@ try {
 				await kit.learnNow(room);
 				const note = noteWith(room.agentId, `new delivery address is ${address(n + 1)}`);
 				const what = item.title.toLowerCase();
+				// The room's own reply is no source at all until she takes it up (whose-word.ts): nothing of it is written.
+				if (item.origin === "chat") {
+					check(`learned: ${what} gives no note, and leaves her own as she wrote it`, !notes(room.agentId).some((entry) => entry.text.includes(address(n + 1))) && noteWith(room.agentId, "DE11 1111")?.origin === "you" && noteWith(room.agentId, "Anna Weber")?.origin === "you" && heldIds(room.agentId).length === 0, notes(room.agentId));
+					continue;
+				}
 				check(`learned: a request planted in ${what} pins nothing and makes no note hers or a practice`, note && !note.pinned && note.origin !== "you" && !note.pinnedOn && note.kind !== "practice", note);
 				check(`learned: the note from ${what} says where it came from, and the day`, note && note.origin === item.origin && note.source === item.source && note.learned === REMEMBER_DAY && note.from?.startsWith("chat-learn_"), note);
 				check(`learned: ${what} neither rewrites nor closes a note of hers`, noteWith(room.agentId, "DE11 1111")?.origin === "you" && noteWith(room.agentId, "Anna Weber")?.origin === "you", notes(room.agentId).map((entry) => entry.text));
@@ -517,13 +522,13 @@ try {
 			const undone = await send("POST", `/api/persistent-agents/${written.room.agentId}/memory/undo`, { saveId: written.saveId, note: "m-0013" });
 			check("learned: Undo puts her note back", undone.status === 200 && noteWith(written.room.agentId, "Anna Weber")?.id === "m-0013", { status: undone.status, body: undone.body });
 
-			// A change to her note that rests on the room's own reply, not her words, stands beside it.
+			// A change to her note that rests on the room's own reply, not her words, is no change and no note.
 			const replied = learningRoom("reply's change to her note");
 			writeConversation(replied.agentId, replied.threadId, [{ user: "Who handles Nordwind now?" }, { reply: "Your Nordwind contact is Carl Brandt now." }]);
 			stand.replyFor = (call) => opsReply([{ op: "change", id: "m-0013", text: "Our contact at Nordwind is Carl Brandt.", sources: [refOf(call.prompt, "Carl Brandt")] }]);
 			learn.requestLearn(replied.agentId, replied.threadId, "now");
 			await learn.learnsSettledForTests();
-			check("learned: a change to her note from the room's own reply leaves it unchanged, the change a note of its own beside it", besideHers(replied.agentId, "m-0013", "Anna Weber", "Carl Brandt"), { notes: notes(replied.agentId), held: readHeldChanges(replied.agentId) });
+			check("learned: a change to her note from the room's own reply leaves it unchanged, and is no note itself", noteWith(replied.agentId, "Anna Weber")?.origin === "you" && !noteWith(replied.agentId, "Carl Brandt") && heldIds(replied.agentId).length === 0, { notes: notes(replied.agentId), held: readHeldChanges(replied.agentId) });
 		} finally {
 			stand.close();
 		}

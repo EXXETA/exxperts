@@ -34,7 +34,8 @@ export function OfficePages(props: {
   kind: "slide" | "page";
   overlay?: (index: number) => ReactNode;
   footer?: (index: number) => ReactNode;
-  scrollRef?: RefObject<((index: number, y?: number) => void) | null>;
+  /** False while the page isn't there yet. */
+  scrollRef?: RefObject<((index: number, y?: number) => boolean) | null>;
   onPageChange?: (index: number) => void;
   onError: (error: unknown) => void;
 }) {
@@ -79,18 +80,19 @@ export function OfficePages(props: {
         const row = rows.current.get(index);
         const page = props.pages[index];
         const root = scroller.current;
-        if (!row || !page || !root) return;
+        if (!row || !page || !root || width === 0) return false;
         // A jump lands the page one gap below the top, so the page before is wholly out of view.
         const top = row.offsetTop + y * zoom * Math.min(1, Math.max(0, width - 48) / page.width) - GAP;
         jumpedTo.current = Math.max(0, Math.min(top, root.scrollHeight - root.clientHeight));
         root.scrollTo({ top });
+        return true;
       },
     [props.pages, width, zoom],
   );
   return (
     <div
       ref={scroller}
-      className="relative min-h-0 flex-1 overflow-auto bg-muted/60"
+      className="relative min-h-0 flex-1 overflow-auto"
       data-office-pages
       onScroll={() => {
         const root = scroller.current;

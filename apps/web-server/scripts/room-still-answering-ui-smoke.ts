@@ -36,7 +36,7 @@
 //
 // Every row runs and reports, so a run against an older page shows each one
 // that fails.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -44,10 +44,12 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page, type Request, type WebSocketRoute } from "playwright";
-import { askForget, authedFetch, killSmokeServer, putRunWithoutAsking, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { askForget, authedFetch, killSmokeServer, putRunWithoutAsking, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
+import { allRoomsLink } from "./smoke-open-app.js";
 import { EARLIER_STEPS_LATER_SENTENCE, ROOM_STILL_ANSWERING_SENTENCE } from "../../web-ui/src/turn-running-words.js";
 import { shownLanding } from "../../web-ui/src/room-thread-items.js";
 import type { ChatItem } from "../../web-ui/src/types.js";
@@ -273,13 +275,10 @@ try {
 	const agents = await import("../src/persistent-agents.js");
 	const FOLLOW_ROOMS = ["Desktop Follow Room", "Shared Follow Room", "Dropped Follow Room", "Retry Follow Room", "Next Follow Room", "Try Again Follow Room", "Stop Drop Follow Room"] as const;
 	type FollowRoom = (typeof FOLLOW_ROOMS)[number];
-	const ROOMS = [...FOLLOW_ROOMS, "Away Room", "Drop Room", "Crash Room", "Stale Room", "Moved Room", "Forget Room"] as const;
+	const ROOMS = [...FOLLOW_ROOMS, "Away Room", "Drop Room", "Crash Room", "Stale Room", "Moved Room", "Closed Room", "Forget Room"] as const;
 	const rooms = Object.fromEntries(ROOMS.map((displayName) => [displayName, agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId]));
 	const startServer = async () => {
-		const started = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: webServerDir,
+		const started = startSmokeServer({
 			env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXETA_REATTACH_REPLAY_CAP_BYTES: String(REPLAY_LIMIT_BYTES) }) as NodeJS.ProcessEnv,
 		});
 		started.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -329,6 +328,7 @@ try {
 			sendToPage: (frame: unknown) => void;
 			/** While held, a new room connection waits before it reaches the server; letting go connects the held ones. */
 			holdSockets: (hold: boolean) => void;
+			socketsHeld: () => number;
 			/** How many saves of the conversation the page sent after its newest ready the server took. */
 			savesSinceReady: () => number;
 			/** How many saves of the conversation the page sent, answered or not. */
@@ -451,6 +451,7 @@ try {
 					socketsOnHold = hold;
 					if (!hold) for (const next of heldSockets.splice(0)) next();
 				},
+				socketsHeld: () => heldSockets.length,
 				savesSinceReady: () => savesSinceReady,
 				savesSent: () => savesSent,
 				holdThreadRead: (conversationId) => { heldConversation = conversationId; },
@@ -473,7 +474,7 @@ try {
 		const toRooms = async (page: Page) => {
 			const back = page.getByRole("button", { name: "Back to rooms" });
 			if (await back.count()) await back.first().click();
-			else await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
+			else await allRoomsLink(page).click();
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 		};
 		/** Sends a gated question and releases an answer past the replay limit, all of it received by the page. */
@@ -495,7 +496,7 @@ try {
 			const hint = (await page.locator("textarea").first().getAttribute("placeholder")) ?? "";
 			if (/Reconnect/.test(hint)) return `the box's hint names Reconnect: "${hint}"`;
 			if ((await page.locator(".composer-context-pill").filter({ hasText: "Offline" }).count()) > 0) return "the pill says Offline";
-			return (await page.locator(".composer-context-pill").filter({ hasText: "Answering" }).count()) === 1 ? null : "the pill does not say Answering";
+			return (await page.locator(".composer-context-pill").filter({ hasText: "Working" }).count()) === 1 ? null : "the pill does not say Working";
 		};
 		/** The rows once the room's answer has landed: it opens again by itself, and the file holds the answer once and no line about the refusal. */
 		const afterTheLanding = async (room: RoomPage, roomName: string, whileOpening?: () => Promise<void>) => {
@@ -654,15 +655,15 @@ try {
 			// An attempt the room was to try again is no answer: its words are not landed, as a live page drops them too.
 			const landedSteps = retry ? STEP_COUNT - 1 : STEP_COUNT;
 			await row(`${roomName}: once the answer has ended the landing shows, the line goes, and the page saves again`, async () => {
-				// The first step's words, which the page following never held, are the landing's.
-				await waitUntil(async () => (await page.getByText(EARLIER_STEPS_LATER_SENTENCE).count()) === 0 && (await shown("Step 1 begins.")) > 0, "the line goes and the landing shows", 15_000);
-				// A finished answer of several steps folds the steps between its first card and its last words into one
-				// card: opened, it shows the middle step's words.
-				// The retried attempt lands fewer steps, and may fold none.
+				// The first step's words, which the page following never held, are the landing's. Each step's words stay in
+				// sight, and all its steps are one line.
 				const turnCard = page.locator(".messages .wk-turn");
+				await waitUntil(async () => {
+					if ((await page.getByText(EARLIER_STEPS_LATER_SENTENCE).count()) > 0) return false;
+					return (await shown("Step 1 begins.")) > 0;
+				}, "the line goes and the landing shows", 15_000);
 				const cards = await turnCard.count();
-				if (retry ? cards > 1 : cards !== 1) return `the answer's steps fold into ${cards} cards`;
-				if (cards === 1) await turnCard.getByRole("button").first().click();
+				if (cards !== 1) return `the answer's steps fold into ${cards} cards`;
 				for (let step = 1; step <= landedSteps; step++) {
 					const times = await shown(`Step ${step} begins.`);
 					if (times !== 1) return `step ${step} shows ${times} times`;
@@ -766,10 +767,19 @@ try {
 		 */
 		const onTheConversationLeft = async (roomName: string) => {
 			const stale = await enter(roomName);
+			// Something said in it: an empty conversation goes as the room is left.
+			await stale.page.locator("textarea").first().fill("Hello there");
+			await sendFromBox(stale.page);
+			await stale.page.locator(".messages .assistant-markdown").filter({ hasText: "OK." }).first().waitFor({ timeout: 20_000 });
+			await waitUntil(async () => (await stale.page.locator(".stop-btn").count()) === 0, "the short answer has ended");
 			await toRooms(stale.page);
-			const oldConversation = String((await requestJson(`/api/persistent-agents/${rooms[roomName]}/status`)).body?.activeThread?.threadId ?? "");
+			// All rooms shows before the leave has ended: the room names its conversation once it has.
+			let oldConversation = "";
+			await waitUntil(async () => (oldConversation = String((await requestJson(`/api/persistent-agents/${rooms[roomName]}/status`)).body?.activeThread?.threadId ?? "")) !== "", "the room left names its conversation", 15_000);
 			stale.holdSockets(true);
 			await openCard(stale.page, roomName);
+			// Its box shows before it has read which conversation the room is on: left sooner, it would open the new one.
+			await waitUntil(() => stale.socketsHeld() > 0, "the page asks to connect to the conversation the room is still on", 15_000);
 			const forgot = await (await askForget(`${baseUrl}/api/persistent-agents/${rooms[roomName]}/memento`, oldConversation))();
 			assert(forgot.ok, `the room leaves its conversation, got ${forgot.status}`);
 			const other = await enter(roomName);
@@ -827,6 +837,30 @@ try {
 			return box === TYPED_ELSEWHERE ? null : `the box holds ${JSON.stringify(box)}`;
 		});
 		await closeContext(moved.page.context());
+
+		// Another window forgets the chat while this page still reads it to open the room: the room opens on the chat it has now.
+		const closed = await enter("Closed Room");
+		await closed.page.locator("textarea").first().fill("Hello there");
+		await sendFromBox(closed.page);
+		await closed.page.locator(".messages .assistant-markdown").filter({ hasText: "OK." }).first().waitFor({ timeout: 20_000 });
+		await waitUntil(async () => (await closed.page.locator(".stop-btn").count()) === 0, "the short answer has ended");
+		await toRooms(closed.page);
+		let closedConversation = "";
+		await waitUntil(async () => (closedConversation = String((await requestJson(`/api/persistent-agents/${rooms["Closed Room"]}/status`)).body?.activeThread?.threadId ?? "")) !== "", "the room left names its conversation", 15_000);
+		closed.holdThreadRead(closedConversation);
+		const closedReadies = closed.readies();
+		await openCard(closed.page, "Closed Room");
+		await waitUntil(() => closed.threadReadsHeld() > 0, "the page reads the conversation to open the room");
+		const closedByOther = await (await askForget(`${baseUrl}/api/persistent-agents/${rooms["Closed Room"]}/memento`, closedConversation))();
+		assert(closedByOther.ok, `another window forgets the conversation, got ${closedByOther.status}`);
+		closed.releaseThreadReads();
+		await row("Closed Room: a room whose chat another window forgot while it opened opens on its new one, with no sentence about it", async () => {
+			await waitUntil(() => closed.readies() > closedReadies, "the room is open and connected", 30_000);
+			if ((await closed.page.locator(".topbar").filter({ hasText: "Closed Room" }).count()) === 0) return "the room is not open";
+			if ((await closed.page.getByText("non-resumable").count()) > 0) return "the page shows the server's sentence";
+			return (await closed.page.locator(".messages").getByText("Hello there").count()) === 0 ? null : "the forgotten chat still shows";
+		});
+		await closeContext(closed.page.context());
 
 		// On a shared server another page forgets the conversation once its answer lands, before this page's next status
 		// read: what was typed in it goes with it, as on the page that pressed Forget, and the room opens on its new one.

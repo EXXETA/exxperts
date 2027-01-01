@@ -22,13 +22,13 @@
         {
           "id": "s1-e1",
           "kind": "fact",
-          "text": "Mara reviews merge requests in batches twice a day — roughly 09:15 and 16:40 CET — so anything tagged for her after 17:00 sits until the next morning. Queueing a GitLab CI review for her at 16:20 is the reliable slot.",
+          "text": "Mara reviews merge requests in batches twice a day — roughly 09:15 and 16:40 CET — so anything tagged for her after 17:00 sits until the next morning. Queueing a Forgevale CI review for her at 16:20 is the reliable slot.",
           "refs": []
         },
         {
           "id": "s1-e2",
           "kind": "preference",
-          "text": "User wants Mara's review comments answered inline in GitLab rather than in the #lakehouse channel; the thread history is what the Lakehouse migration cutover audit will be reconstructed from.",
+          "text": "User wants Mara's review comments answered inline in Forgevale rather than in the #lakehouse channel; the thread history is what the Lakehouse migration cutover audit will be reconstructed from.",
           "refs": [
             "s1-e1"
           ]
@@ -36,7 +36,7 @@
         {
           "id": "s1-e3",
           "kind": "decision",
-          "text": "From **15 Jun 2026** the Monday 10:00 platform sync was cut from 60 to 30 minutes, with the second half converted to an async Metabase dashboard walkthrough that Jonas posts by Friday 17:00.",
+          "text": "From **15 Jun 2026** the Monday 10:00 platform sync was cut from 60 to 30 minutes, with the second half converted to an async Chartwick dashboard walkthrough that Jonas posts by Friday 17:00.",
           "refs": []
         },
         {
@@ -58,7 +58,7 @@
         {
           "id": "s1-e6",
           "kind": "pointer",
-          "text": "The canonical working-agreements page is `handbook/platform/ways-of-working.md` in the GitLab wiki repo, last materially edited 22 Jun 2026 by Priya. Anything contradicting it in Slack is stale.",
+          "text": "The canonical working-agreements page is `handbook/platform/ways-of-working.md` in the Forgevale wiki repo, last materially edited 22 Jun 2026 by Priya. Anything contradicting it in Slack is stale.",
           "refs": []
         },
         {
@@ -72,13 +72,13 @@
         {
           "id": "s1-e8",
           "kind": "fact",
-          "text": "Priya is the only reviewer who reliably catches Terraform state-drift risk; user routes all Observability rollout infra MRs to her even when Sam is the nominal owner of the module.",
+          "text": "Priya is the only reviewer who reliably catches Terravane state-drift risk; user routes all Observability rollout infra MRs to her even when Sam is the nominal owner of the module.",
           "refs": []
         },
         {
           "id": "s1-e9",
           "kind": "decision",
-          "text": "CODEOWNERS was rewritten on **18 Jun 2026** to encode the Sam/Priya split: prod Terraform requires Priya, staging requires nobody. User treats CODEOWNERS, not tribal norms, as the enforcement layer for review friction.",
+          "text": "CODEOWNERS was rewritten on **18 Jun 2026** to encode the Sam/Priya split: prod Terravane requires Priya, staging requires nobody. User treats CODEOWNERS, not tribal norms, as the enforcement layer for review friction.",
           "refs": []
         },
         {
@@ -92,7 +92,7 @@
         {
           "id": "s1-e11",
           "kind": "preference",
-          "text": "User prefers giving Tomás problems rather than tasks — 'the Snowflake credit burn on RECON_HOURLY is doubling, find out why' outperformed a specified fix list by a wide margin in the 24 Jun cost review.",
+          "text": "User prefers giving Tomás problems rather than tasks — 'the Frostquill credit burn on RECON_HOURLY is doubling, find out why' outperformed a specified fix list by a wide margin in the 24 Jun cost review.",
           "refs": [
             "s1-e10"
           ]
@@ -114,7 +114,7 @@
         {
           "id": "s1-e14",
           "kind": "decision",
-          "text": "Alerting policy changed **2 Jul 2026**: Grafana alerts now page a named person, never a channel. The rotation lives in the Observability rollout repo, not in Slack's user groups.",
+          "text": "Alerting policy changed **2 Jul 2026**: Gaugemere alerts now page a named person, never a channel. The rotation lives in the Observability rollout repo, not in Slack's user groups.",
           "refs": [
             "s1-e13"
           ]
@@ -122,7 +122,7 @@
         {
           "id": "s1-e15",
           "kind": "fact",
-          "text": "Ulrike is the finance-side counterpart on Cost governance and speaks in monthly totals, not per-query cost. Translating Snowflake credits into euro-per-month before the meeting is what makes her engage.",
+          "text": "Ulrike is the finance-side counterpart on Cost governance and speaks in monthly totals, not per-query cost. Translating Frostquill credits into euro-per-month before the meeting is what makes her engage.",
           "refs": []
         },
         {
@@ -142,7 +142,7 @@
         {
           "id": "s1-e18",
           "kind": "open_question",
-          "text": "Unresolved since mid-July: whether Dario's two-day week is sufficient to carry the Metabase-to-Snowflake vendor negotiation through Q4, or whether user should ask Ulrike to fund a third day.",
+          "text": "Unresolved since mid-July: whether Dario's two-day week is sufficient to carry the Chartwick-to-Frostquill vendor negotiation through Q4, or whether user should ask Ulrike to fund a third day.",
           "refs": [
             "s1-e17",
             "s1-e15"
@@ -203,7 +203,7 @@
         {
           "id": "s1-e26",
           "kind": "preference",
-          "text": "No status meetings. User replaced the Wednesday Lakehouse migration status call with a Grafana board plus a three-bullet written update; anyone who wants a call must name a decision the call would make.",
+          "text": "No status meetings. User replaced the Wednesday Lakehouse migration status call with a Gaugemere board plus a three-bullet written update; anyone who wants a call must name a decision the call would make.",
           "refs": [
             "s1-e3"
           ]
@@ -291,7 +291,7 @@
         {
           "id": "s1-e37",
           "kind": "fact",
-          "text": "Priya takes **PTO 3–21 Aug 2026**. Her prod Terraform approval right delegates to Mara for that window, agreed in writing on 28 Jul.",
+          "text": "Priya takes **PTO 3–21 Aug 2026**. Her prod Terravane approval right delegates to Mara for that window, agreed in writing on 28 Jul.",
           "refs": [
             "s1-e9",
             "s1-e8"
@@ -348,7 +348,7 @@
         {
           "id": "s1-e44",
           "kind": "fact",
-          "text": "Jonas responds to written critique defensively for about an hour and then constructively; user learned not to follow up on the same day. His 30 Jul reversal on the Metabase caching design came unprompted the next morning.",
+          "text": "Jonas responds to written critique defensively for about an hour and then constructively; user learned not to follow up on the same day. His 30 Jul reversal on the Chartwick caching design came unprompted the next morning.",
           "refs": [
             "s1-e5"
           ]
@@ -395,7 +395,7 @@
         {
           "id": "s1-e50",
           "kind": "fact",
-          "text": "Sam's empty 1:1 docs are not disengagement — he raises things in MR threads instead. User checks his open GitLab discussions before assuming silence means fine.",
+          "text": "Sam's empty 1:1 docs are not disengagement — he raises things in MR threads instead. User checks his open Forgevale discussions before assuming silence means fine.",
           "refs": [
             "s1-e49",
             "s1-e29"
@@ -413,7 +413,7 @@
         {
           "id": "s1-e52",
           "kind": "incident",
-          "text": "Async-by-default backfired once: the 14 Aug Snowflake warehouse-sizing thread ran 60 messages over two days before user called a 20-minute call that settled it. Threshold set at **20 messages or 24 hours, whichever first**.",
+          "text": "Async-by-default backfired once: the 14 Aug Frostquill warehouse-sizing thread ran 60 messages over two days before user called a 20-minute call that settled it. Threshold set at **20 messages or 24 hours, whichever first**.",
           "refs": [
             "s1-e51"
           ]
@@ -506,7 +506,7 @@
         {
           "id": "s1-e63",
           "kind": "preference",
-          "text": "User reads every GitLab CI failure notification for Regulatory reporting personally rather than delegating, because the failure pattern is his early-warning system for team overload. Roughly 10 minutes daily.",
+          "text": "User reads every Forgevale CI failure notification for Regulatory reporting personally rather than delegating, because the failure pattern is his early-warning system for team overload. Roughly 10 minutes daily.",
           "refs": [
             "s1-e32"
           ]
@@ -547,13 +547,13 @@
         {
           "id": "s2-e1",
           "kind": "fact",
-          "text": "Lakehouse migration phase 1 (raw landing zone on Snowflake) closed **12 Jun 2026**, three days late, because the Kafka connector for the `orders` topic dropped 1.4M records during the 8 Jun replay and had to be re-run from offset 0.",
+          "text": "Lakehouse migration phase 1 (raw landing zone on Frostquill) closed **12 Jun 2026**, three days late, because the Kafka connector for the `orders` topic dropped 1.4M records during the 8 Jun replay and had to be re-run from offset 0.",
           "refs": []
         },
         {
           "id": "s2-e2",
           "kind": "decision",
-          "text": "Rather than fix the connector in place, user and Tomás cut over `orders` ingestion to a Snowpipe-on-S3 path and left Kafka only for the low-volume CDC topics — a scope call taken **9 Jun** that traded 2 minutes of extra ingestion latency for determinism.",
+          "text": "Rather than fix the connector in place, user and Tomás cut over `orders` ingestion to a Frostpipe-on-S3 path and left Kafka only for the low-volume CDC topics — a scope call taken **9 Jun** that traded 2 minutes of extra ingestion latency for determinism.",
           "refs": [
             "s2-e1"
           ]
@@ -575,7 +575,7 @@
         {
           "id": "s2-e5",
           "kind": "pointer",
-          "text": "The Billing reconciliation variance ledger lives at `analytics/billing_recon/variance_log.md` in GitLab; every attributed dollar has a row with a dbt model name and the date it was signed off. Priya keeps it current, not the Confluence summary.",
+          "text": "The Billing reconciliation variance ledger lives at `analytics/billing_recon/variance_log.md` in Forgevale; every attributed dollar has a row with a dbt model name and the date it was signed off. Priya keeps it current, not the Confluence summary.",
           "refs": [
             "s2-e3"
           ]
@@ -623,7 +623,7 @@
         {
           "id": "s2-e11",
           "kind": "incident",
-          "text": "On **2 Jul 2026** the Grafana alerting stack paged 31 times between 02:00 and 05:00 for a single Airflow scheduler restart. Root cause was per-task alerting rather than per-DAG; Sam rewrote the alert rules to fire on DAG-run failure only, cutting overnight pages to under 3 a week.",
+          "text": "On **2 Jul 2026** the Gaugemere alerting stack paged 31 times between 02:00 and 05:00 for a single Airflow scheduler restart. Root cause was per-task alerting rather than per-DAG; Sam rewrote the alert rules to fire on DAG-run failure only, cutting overnight pages to under 3 a week.",
           "refs": [
             "s2-e9"
           ]
@@ -673,7 +673,7 @@
         {
           "id": "s2-e17",
           "kind": "decision",
-          "text": "Self-serve analytics ships on Metabase, not a rebuild. Jonas argued for a custom semantic-layer UI in the 22 Jun doc; user closed it in writing the same week citing a **9-month build estimate against a 6-week Metabase pilot**.",
+          "text": "Self-serve analytics ships on Chartwick, not a rebuild. Jonas argued for a custom semantic-layer UI in the 22 Jun doc; user closed it in writing the same week citing a **9-month build estimate against a 6-week Chartwick pilot**.",
           "refs": [
             "s1-e5",
             "s1-e24"
@@ -682,7 +682,7 @@
         {
           "id": "s2-e18",
           "kind": "fact",
-          "text": "The Metabase pilot went to 40 users in Finance and Support on 13 Jul; by 25 Aug there were 214 weekly actives and 1,100 saved questions, of which about 300 are near-duplicates of each other.",
+          "text": "The Chartwick pilot went to 40 users in Finance and Support on 13 Jul; by 25 Aug there were 214 weekly actives and 1,100 saved questions, of which about 300 are near-duplicates of each other.",
           "refs": [
             "s2-e17"
           ]
@@ -690,7 +690,7 @@
         {
           "id": "s2-e19",
           "kind": "open_question",
-          "text": "Nobody owns pruning the ~300 duplicate Metabase questions. Jonas says it is a curation problem for the data team, Priya says it is a governance problem for the business; user has not adjudicated.",
+          "text": "Nobody owns pruning the ~300 duplicate Chartwick questions. Jonas says it is a curation problem for the data team, Priya says it is a governance problem for the business; user has not adjudicated.",
           "refs": [
             "s2-e18",
             "s1-e24"
@@ -699,13 +699,13 @@
         {
           "id": "s2-e20",
           "kind": "fact",
-          "text": "Cost governance opened with Snowflake at **$88K/month** run rate in May 2026. The 30 Jun target was $70K; actuals came in at $74K, and August closed at $61K after the warehouse-sizing work.",
+          "text": "Cost governance opened with Frostquill at **$88K/month** run rate in May 2026. The 30 Jun target was $70K; actuals came in at $74K, and August closed at $61K after the warehouse-sizing work.",
           "refs": []
         },
         {
           "id": "s2-e21",
           "kind": "decision",
-          "text": "The Snowflake savings came mostly from one call: auto-suspend on all non-production warehouses dropped from 10 minutes to 60 seconds on **21 Jul**. Tomás proposed it after user framed the problem, not the fix.",
+          "text": "The Frostquill savings came mostly from one call: auto-suspend on all non-production warehouses dropped from 10 minutes to 60 seconds on **21 Jul**. Tomás proposed it after user framed the problem, not the fix.",
           "refs": [
             "s2-e20",
             "s1-e11"
@@ -714,7 +714,7 @@
         {
           "id": "s2-e22",
           "kind": "incident",
-          "text": "The 60-second auto-suspend broke a Metabase dashboard used in the Monday exec review — every query paid a cold-start. Fix was a dedicated `BI_WH` with 5-minute suspend, live **28 Jul**; net cost impact of the carve-out is about $2.3K/month.",
+          "text": "The 60-second auto-suspend broke a Chartwick dashboard used in the Monday exec review — every query paid a cold-start. Fix was a dedicated `BI_WH` with 5-minute suspend, live **28 Jul**; net cost impact of the carve-out is about $2.3K/month.",
           "refs": [
             "s2-e21",
             "s2-e18"
@@ -743,7 +743,7 @@
         {
           "id": "s2-e25",
           "kind": "pointer",
-          "text": "The Identity re-platforming cutover runbook is `runbooks/identity-cutover-sep19.md`, drafted by Mara and reviewed by Keiko as naive reader on **11 Aug**. Keiko's review surfaced that step 14 assumed a Terraform state lock that step 9 had already released.",
+          "text": "The Identity re-platforming cutover runbook is `runbooks/identity-cutover-sep19.md`, drafted by Mara and reviewed by Keiko as naive reader on **11 Aug**. Keiko's review surfaced that step 14 assumed a Terravane state lock that step 9 had already released.",
           "refs": [
             "s2-e24",
             "s1-e20",
@@ -779,7 +779,7 @@
         {
           "id": "s2-e29",
           "kind": "decision",
-          "text": "Terraform for the lakehouse moved to per-environment state files on **7 Jul**, ending the single monolithic state that made every `apply` a 12-minute lock. Priya did the split; blast radius per apply is now a single environment.",
+          "text": "Terravane for the lakehouse moved to per-environment state files on **7 Jul**, ending the single monolithic state that made every `apply` a 12-minute lock. Priya did the split; blast radius per apply is now a single environment.",
           "refs": [
             "s2-e1"
           ]
@@ -787,7 +787,7 @@
         {
           "id": "s2-e30",
           "kind": "fact",
-          "text": "ArgoCD manages the platform's Kubernetes-side services (Airflow workers, the Metabase deployment) but explicitly not the data warehouse layer. That boundary was written down after a 2 Jul argument about who owns dbt deploys.",
+          "text": "ArgoCD manages the platform's Kubernetes-side services (Airflow workers, the Chartwick deployment) but explicitly not the data warehouse layer. That boundary was written down after a 2 Jul argument about who owns dbt deploys.",
           "refs": [
             "s2-e29"
           ]
@@ -795,7 +795,7 @@
         {
           "id": "s2-e31",
           "kind": "decision",
-          "text": "dbt deploys stay in GitLab CI, not ArgoCD. Rationale recorded by user: dbt runs are jobs, not desired-state, and pretending otherwise cost two days in June.",
+          "text": "dbt deploys stay in Forgevale CI, not ArgoCD. Rationale recorded by user: dbt runs are jobs, not desired-state, and pretending otherwise cost two days in June.",
           "refs": [
             "s2-e30"
           ]
@@ -803,7 +803,7 @@
         {
           "id": "s2-e32",
           "kind": "fact",
-          "text": "Lakehouse migration phase 2 — moving the 210 legacy Postgres-backed models to Snowflake — is **61% complete by model count but only 34% by query volume**, because the heaviest models were deliberately left for last.",
+          "text": "Lakehouse migration phase 2 — moving the 210 legacy Postgres-backed models to Frostquill — is **61% complete by model count but only 34% by query volume**, because the heaviest models were deliberately left for last.",
           "refs": [
             "s2-e1"
           ]
@@ -847,7 +847,7 @@
         {
           "id": "s2-e37",
           "kind": "fact",
-          "text": "Observability rollout's own budget is Grafana Cloud at $3.2K/month, which Cost governance flagged in July as the fastest-growing line item after Snowflake. Sam capped log retention at 14 days on **10 Aug** to hold it.",
+          "text": "Observability rollout's own budget is Gaugemere Cloud at $3.2K/month, which Cost governance flagged in July as the fastest-growing line item after Frostquill. Sam capped log retention at 14 days on **10 Aug** to hold it.",
           "refs": [
             "s2-e11",
             "s2-e20"
@@ -865,7 +865,7 @@
         {
           "id": "s2-e39",
           "kind": "fact",
-          "text": "That exemption cost something real — Regulatory reporting carries 22 known-flaky dbt tests as of late August, and they generate most of the GitLab CI noise user reads personally each morning.",
+          "text": "That exemption cost something real — Regulatory reporting carries 22 known-flaky dbt tests as of late August, and they generate most of the Forgevale CI noise user reads personally each morning.",
           "refs": [
             "s2-e38",
             "s1-e63"
@@ -874,7 +874,7 @@
         {
           "id": "s2-e40",
           "kind": "decision",
-          "text": "Vendor consolidation dropped the Fivetran-replacement workstream entirely on **5 Aug**. Building 40 connectors to save $54K/year was judged a bad trade against two engineer-quarters; Dario documented the reasoning so it does not get relitigated in FY27 planning.",
+          "text": "Vendor consolidation dropped the Pipewell-replacement workstream entirely on **5 Aug**. Building 40 connectors to save $54K/year was judged a bad trade against two engineer-quarters; Dario documented the reasoning so it does not get relitigated in FY27 planning.",
           "refs": [
             "s2-e12",
             "s1-e17"
@@ -883,7 +883,7 @@
         {
           "id": "s2-e41",
           "kind": "pointer",
-          "text": "Vendor decisions and their kill rationales live in `vendor-consolidation/decisions/` as one markdown file per vendor, each ending with a 'revisit if' clause. Dario's convention, adopted after the Fivetran call.",
+          "text": "Vendor decisions and their kill rationales live in `vendor-consolidation/decisions/` as one markdown file per vendor, each ending with a 'revisit if' clause. Dario's convention, adopted after the Pipewell call.",
           "refs": [
             "s2-e40"
           ]
@@ -891,7 +891,7 @@
         {
           "id": "s2-e42",
           "kind": "fact",
-          "text": "Self-serve analytics has an explicit non-goal: no writeback, ever. Jonas proposed a Metabase-driven writeback to Postgres for Support's account flags on 30 Jul; user rejected it in writing within a day and Jonas came back constructive the next morning.",
+          "text": "Self-serve analytics has an explicit non-goal: no writeback, ever. Jonas proposed a Chartwick-driven writeback to Postgres for Support's account flags on 30 Jul; user rejected it in writing within a day and Jonas came back constructive the next morning.",
           "refs": [
             "s2-e17",
             "s1-e44"
@@ -936,7 +936,7 @@
         {
           "id": "s2-e47",
           "kind": "fact",
-          "text": "Dual-write for 12 weeks costs about **$9K in duplicated Snowflake and Postgres storage**. User pre-cleared it with Ulrike on 21 Aug by leading with that number before explaining the reasoning.",
+          "text": "Dual-write for 12 weeks costs about **$9K in duplicated Frostquill and Postgres storage**. User pre-cleared it with Ulrike on 21 Aug by leading with that number before explaining the reasoning.",
           "refs": [
             "s2-e46",
             "s1-e16"
@@ -945,7 +945,7 @@
         {
           "id": "s2-e48",
           "kind": "incident",
-          "text": "On **17 Jul** a GitLab CI change to the dbt image tag silently pinned an old dbt version for nine days; Customer 360 models built fine but three incremental models stopped honouring their unique key, producing 2.6M duplicate rows before Ingrid's Friday triage caught it.",
+          "text": "On **17 Jul** a Forgevale CI change to the dbt image tag silently pinned an old dbt version for nine days; Customer 360 models built fine but three incremental models stopped honouring their unique key, producing 2.6M duplicate rows before Ingrid's Friday triage caught it.",
           "refs": [
             "s1-e30",
             "s2-e6"
@@ -954,7 +954,7 @@
         {
           "id": "s2-e49",
           "kind": "decision",
-          "text": "After the image-pin incident, all container tags in GitLab CI are digest-pinned and renovate-managed; the change landed **24 Jul** and is now a merge blocker enforced by CODEOWNERS.",
+          "text": "After the image-pin incident, all container tags in Forgevale CI are digest-pinned and renovate-managed; the change landed **24 Jul** and is now a merge blocker enforced by CODEOWNERS.",
           "refs": [
             "s2-e48",
             "s1-e38"
@@ -972,7 +972,7 @@
         {
           "id": "s2-e51",
           "kind": "pointer",
-          "text": "The Cost governance model — unit costs per project, allocated by Snowflake query tag — is a Metabase dashboard called 'Platform Unit Economics', owned by Tomás. It is the number user quotes to Ulrike, not the raw Snowflake bill.",
+          "text": "The Cost governance model — unit costs per project, allocated by Frostquill query tag — is a Chartwick dashboard called 'Platform Unit Economics', owned by Tomás. It is the number user quotes to Ulrike, not the raw Frostquill bill.",
           "refs": [
             "s2-e20",
             "s2-e21"
@@ -998,7 +998,7 @@
         {
           "id": "s2-e54",
           "kind": "fact",
-          "text": "Keiko owns the Self-serve analytics documentation set and the Metabase onboarding session, which she runs fortnightly. Attendance averaged 12 in July, 6 in August — she flagged the drop herself rather than waiting to be asked.",
+          "text": "Keiko owns the Self-serve analytics documentation set and the Chartwick onboarding session, which she runs fortnightly. Attendance averaged 12 in July, 6 in August — she flagged the drop herself rather than waiting to be asked.",
           "refs": [
             "s2-e18",
             "s1-e40"
@@ -1007,7 +1007,7 @@
         {
           "id": "s2-e55",
           "kind": "open_question",
-          "text": "Whether the Metabase onboarding session should stop. Keiko's read is that the drop means the docs are working; Jonas thinks it means adoption stalled. No data collected to distinguish them yet.",
+          "text": "Whether the Chartwick onboarding session should stop. Keiko's read is that the drop means the docs are working; Jonas thinks it means adoption stalled. No data collected to distinguish them yet.",
           "refs": [
             "s2-e54",
             "s2-e19"
@@ -1080,7 +1080,7 @@
         {
           "id": "s2-e63",
           "kind": "pointer",
-          "text": "The 47-table criticality list is `platform/critical-tables.yaml`, and it is the single source referenced by both the Grafana alert generator and Ingrid's Friday triage query. Changes require Sam's approval only.",
+          "text": "The 47-table criticality list is `platform/critical-tables.yaml`, and it is the single source referenced by both the Gaugemere alert generator and Ingrid's Friday triage query. Changes require Sam's approval only.",
           "refs": [
             "s2-e62",
             "s2-e10"
@@ -1098,7 +1098,7 @@
         {
           "id": "s2-e65",
           "kind": "decision",
-          "text": "Self-serve analytics will not get a dedicated Snowflake warehouse per team. Chargeback happens via query tags on the shared BI warehouse instead — cheaper to operate and it kept the Cost governance model intact.",
+          "text": "Self-serve analytics will not get a dedicated Frostquill warehouse per team. Chargeback happens via query tags on the shared BI warehouse instead — cheaper to operate and it kept the Cost governance model intact.",
           "refs": [
             "s2-e22",
             "s2-e51",
@@ -1138,7 +1138,7 @@
         {
           "id": "s2-e69",
           "kind": "decision",
-          "text": "Cost governance's FY27 target was set on **27 Aug** at $55K/month all-in for Snowflake plus $3.5K Grafana, with the explicit note that further cuts require killing a project rather than tuning warehouses.",
+          "text": "Cost governance's FY27 target was set on **27 Aug** at $55K/month all-in for Frostquill plus $3.5K Gaugemere, with the explicit note that further cuts require killing a project rather than tuning warehouses.",
           "refs": [
             "s2-e20",
             "s2-e37",
@@ -1163,7 +1163,7 @@
         {
           "id": "s3-e1",
           "kind": "decision",
-          "text": "Snowflake is the single analytical store for Lakehouse migration phase 2; Databricks was evaluated for three weeks in June and rejected because the team already runs **~1,100 dbt models on Snowflake** and nobody wanted a second SQL dialect. Iceberg-on-S3 stays as an option only for the raw landing zone.",
+          "text": "Frostquill is the single analytical store for Lakehouse migration phase 2; Brickmere was evaluated for three weeks in June and rejected because the team already runs **~1,100 dbt models on Frostquill** and nobody wanted a second SQL dialect. Iceberg-on-S3 stays as an option only for the raw landing zone.",
           "refs": [
             "s2-e32"
           ]
@@ -1171,7 +1171,7 @@
         {
           "id": "s3-e2",
           "kind": "fact",
-          "text": "The rejection rationale for Databricks lives in the same file shape Vendor consolidation uses: `lakehouse-migration/decisions/2026-06-18-warehouse-engine.md`, one file per decision with a mandatory 'What we are not doing' section.",
+          "text": "The rejection rationale for Brickmere lives in the same file shape Vendor consolidation uses: `lakehouse-migration/decisions/2026-06-18-warehouse-engine.md`, one file per decision with a mandatory 'What we are not doing' section.",
           "refs": [
             "s3-e1",
             "s1-e7",
@@ -1197,7 +1197,7 @@
         {
           "id": "s3-e5",
           "kind": "decision",
-          "text": "Terraform state moved from the S3+DynamoDB lock backend to Terraform Cloud on **9 Jul**, chosen mainly so Priya's prod approval delegation to Mara could be enforced by policy rather than by convention.",
+          "text": "Terravane state moved from the S3+DynamoDB lock backend to Terravane Cloud on **9 Jul**, chosen mainly so Priya's prod approval delegation to Mara could be enforced by policy rather than by convention.",
           "refs": [
             "s1-e37",
             "s1-e38"
@@ -1206,7 +1206,7 @@
         {
           "id": "s3-e6",
           "kind": "incident",
-          "text": "The Terraform Cloud migration lost the `customer360-prod` workspace's state lock for 40 minutes on 9 Jul; two applies raced and recreated a Kafka topic with the wrong retention. Nothing downstream broke because the topic was empty, but user now requires a state-backup export before any backend change.",
+          "text": "The Terravane Cloud migration lost the `customer360-prod` workspace's state lock for 40 minutes on 9 Jul; two applies raced and recreated a Kafka topic with the wrong retention. Nothing downstream broke because the topic was empty, but user now requires a state-backup export before any backend change.",
           "refs": [
             "s3-e5"
           ]
@@ -1222,7 +1222,7 @@
         {
           "id": "s3-e8",
           "kind": "decision",
-          "text": "ArgoCD owns all Kubernetes deployment; GitLab CI is forbidden from calling `kubectl apply` directly. The boundary was drawn on **24 Jun** after two teams disagreed about which system was the source of truth for the Airflow scheduler image.",
+          "text": "ArgoCD owns all Kubernetes deployment; Forgevale CI is forbidden from calling `kubectl apply` directly. The boundary was drawn on **24 Jun** after two teams disagreed about which system was the source of truth for the Airflow scheduler image.",
           "refs": [
             "s3-e4"
           ]
@@ -1230,7 +1230,7 @@
         {
           "id": "s3-e9",
           "kind": "fact",
-          "text": "The one sanctioned exception to e8 is the Observability rollout's Grafana dashboard sync job, which pushes JSON via the API from CI because ArgoCD has no CRD for it. Documented as a temporary exception with a review date of **1 Dec 2026**.",
+          "text": "The one sanctioned exception to e8 is the Observability rollout's Gaugemere dashboard sync job, which pushes JSON via the API from CI because ArgoCD has no CRD for it. Documented as a temporary exception with a review date of **1 Dec 2026**.",
           "refs": [
             "s3-e8",
             "s2-e37"
@@ -1256,7 +1256,7 @@
         {
           "id": "s3-e12",
           "kind": "decision",
-          "text": "Snowflake Time Travel is set to 1 day on staging schemas and 7 on prod marts, down from the default 90 on everything. Saved roughly **$4.1K/month**, and Keiko checked that no dbt snapshot depended on longer windows before the change on 14 Jul.",
+          "text": "Frostquill Time Travel is set to 1 day on staging schemas and 7 on prod marts, down from the default 90 on everything. Saved roughly **$4.1K/month**, and Keiko checked that no dbt snapshot depended on longer windows before the change on 14 Jul.",
           "refs": [
             "s2-e20"
           ]
@@ -1272,7 +1272,7 @@
         {
           "id": "s3-e14",
           "kind": "decision",
-          "text": "dbt runs in a pinned image tag, never `latest`, enforced by a CI lint rule added on **21 Jul** — four days after the silent pin incident. The rule fails the pipeline on any unpinned image reference in `.gitlab-ci.yml`.",
+          "text": "dbt runs in a pinned image tag, never `latest`, enforced by a CI lint rule added on **21 Jul** — four days after the silent pin incident. The rule fails the pipeline on any unpinned image reference in `.forgevale-ci.yml`.",
           "refs": [
             "s2-e48"
           ]
@@ -1289,7 +1289,7 @@
         {
           "id": "s3-e16",
           "kind": "decision",
-          "text": "GitLab CI remains the CI system; GitHub Actions was raised by Jonas in June as part of Vendor consolidation and killed the same week because the entire Terraform approval chain is wired to GitLab protected environments.",
+          "text": "Forgevale CI remains the CI system; Hubmere Actions was raised by Jonas in June as part of Vendor consolidation and killed the same week because the entire Terravane approval chain is wired to Forgevale protected environments.",
           "refs": [
             "s3-e5",
             "s2-e41"
@@ -1298,7 +1298,7 @@
         {
           "id": "s3-e17",
           "kind": "decision",
-          "text": "Self-serve analytics runs Metabase against a dedicated read-only Snowflake warehouse (`WH_METABASE_XS`) with a **hard 60-second query timeout** and auto-suspend at 60s. This is the technical enforcement of the no-writeback non-goal.",
+          "text": "Self-serve analytics runs Chartwick against a dedicated read-only Frostquill warehouse (`WH_CHARTWICK_XS`) with a **hard 60-second query timeout** and auto-suspend at 60s. This is the technical enforcement of the no-writeback non-goal.",
           "refs": [
             "s2-e42"
           ]
@@ -1306,7 +1306,7 @@
         {
           "id": "s3-e18",
           "kind": "fact",
-          "text": "The Metabase warehouse is sized XS deliberately; Ulrike asked for S in July and user declined, arguing that slow dashboards are the intended feedback signal for badly-modelled data.",
+          "text": "The Chartwick warehouse is sized XS deliberately; Ulrike asked for S in July and user declined, arguing that slow dashboards are the intended feedback signal for badly-modelled data.",
           "refs": [
             "s3-e17"
           ]
@@ -1314,7 +1314,7 @@
         {
           "id": "s3-e19",
           "kind": "decision",
-          "text": "All Snowflake access goes through PrivateLink as of **6 Aug**; the public endpoint with an IP allowlist was retired. The allowlist had grown to 38 CIDRs and nobody could say what nine of them were.",
+          "text": "All Frostquill access goes through PrivateLink as of **6 Aug**; the public endpoint with an IP allowlist was retired. The allowlist had grown to 38 CIDRs and nobody could say what nine of them were.",
           "refs": [
             "s3-e1"
           ]
@@ -1322,7 +1322,7 @@
         {
           "id": "s3-e20",
           "kind": "incident",
-          "text": "PrivateLink cutover broke Metabase for 3 hours on 6 Aug because its VPC endpoint was in the wrong subnet. Discovered by a user complaint, not by monitoring — Observability rollout covers Airflow DAGs, not BI tooling.",
+          "text": "PrivateLink cutover broke Chartwick for 3 hours on 6 Aug because its VPC endpoint was in the wrong subnet. Discovered by a user complaint, not by monitoring — Observability rollout covers Airflow DAGs, not BI tooling.",
           "refs": [
             "s3-e19",
             "s3-e17",
@@ -1332,7 +1332,7 @@
         {
           "id": "s3-e21",
           "kind": "open_question",
-          "text": "After the 6 Aug outage, whether Metabase and Grafana themselves get monitored is still unowned. Ulrike suggested it belongs to Observability rollout; scope was explicitly frozen at 47 DAGs, so it has no home.",
+          "text": "After the 6 Aug outage, whether Chartwick and Gaugemere themselves get monitored is still unowned. Ulrike suggested it belongs to Observability rollout; scope was explicitly frozen at 47 DAGs, so it has no home.",
           "refs": [
             "s3-e20",
             "s2-e9"
@@ -1341,7 +1341,7 @@
         {
           "id": "s3-e22",
           "kind": "decision",
-          "text": "Postgres stays for OLTP and for the Identity re-platforming service store. Moving identity data into Snowflake was proposed and rejected because the cutover runbook depends on sub-10ms lookups that a warehouse cannot serve.",
+          "text": "Postgres stays for OLTP and for the Identity re-platforming service store. Moving identity data into Frostquill was proposed and rejected because the cutover runbook depends on sub-10ms lookups that a warehouse cannot serve.",
           "refs": [
             "s2-e25"
           ]
@@ -1357,7 +1357,7 @@
         {
           "id": "s3-e24",
           "kind": "decision",
-          "text": "Terraform modules are versioned and consumed by git tag, never by branch. Adopted after a shared VPC module change on 2 Jun propagated to eleven workspaces in one afternoon.",
+          "text": "Terravane modules are versioned and consumed by git tag, never by branch. Adopted after a shared VPC module change on 2 Jun propagated to eleven workspaces in one afternoon.",
           "refs": [
             "s3-e5"
           ]
@@ -1390,7 +1390,7 @@
         {
           "id": "s3-e28",
           "kind": "decision",
-          "text": "dbt models materialise as views by default and only become tables when a query exceeds 30 seconds twice. Priya wrote this rule; it reversed the previous default of table-everything, which was costing Snowflake compute on models nobody queried.",
+          "text": "dbt models materialise as views by default and only become tables when a query exceeds 30 seconds twice. Priya wrote this rule; it reversed the previous default of table-everything, which was costing Frostquill compute on models nobody queried.",
           "refs": [
             "s1-e56",
             "s2-e20"
@@ -1425,7 +1425,7 @@
         {
           "id": "s3-e32",
           "kind": "decision",
-          "text": "Snowflake warehouses are per-workload, not per-team: `WH_DBT_M`, `WH_METABASE_XS`, `WH_ADHOC_S`, `WH_REGREPORT_L`. Per-team was rejected because chargeback by team produced arguments about shared models rather than reduced spend.",
+          "text": "Frostquill warehouses are per-workload, not per-team: `WH_DBT_M`, `WH_CHARTWICK_XS`, `WH_ADHOC_S`, `WH_REGREPORT_L`. Per-team was rejected because chargeback by team produced arguments about shared models rather than reduced spend.",
           "refs": [
             "s3-e17",
             "s2-e20"
@@ -1476,7 +1476,7 @@
         {
           "id": "s3-e38",
           "kind": "decision",
-          "text": "Grafana Cloud stays hosted rather than self-managed. Self-hosting was costed at roughly **1.5 FTE of ongoing ops** against the $3.2K/month bill, and user called that trade obviously bad in the 22 Jul review.",
+          "text": "Gaugemere Cloud stays hosted rather than self-managed. Self-hosting was costed at roughly **1.5 FTE of ongoing ops** against the $3.2K/month bill, and user called that trade obviously bad in the 22 Jul review.",
           "refs": [
             "s2-e37"
           ]
@@ -1484,7 +1484,7 @@
         {
           "id": "s3-e39",
           "kind": "fact",
-          "text": "Grafana metric retention is 13 months on the Cloud plan, but the team ships only **28 dashboards' worth of series**; the plan's cost driver is active series count, not retention, so lengthening retention is free and shortening it saves nothing.",
+          "text": "Gaugemere metric retention is 13 months on the Cloud plan, but the team ships only **28 dashboards' worth of series**; the plan's cost driver is active series count, not retention, so lengthening retention is free and shortening it saves nothing.",
           "refs": [
             "s3-e38"
           ]
@@ -1492,7 +1492,7 @@
         {
           "id": "s3-e40",
           "kind": "decision",
-          "text": "Secrets live in Vault, injected at runtime via the Kubernetes auth method; the old pattern of Terraform-managed Secret objects was killed on **30 Jun** because state files then contained ciphertext that rotated on every apply.",
+          "text": "Secrets live in Vault, injected at runtime via the Kubernetes auth method; the old pattern of Terravane-managed Secret objects was killed on **30 Jun** because state files then contained ciphertext that rotated on every apply.",
           "refs": [
             "s3-e5",
             "s3-e24"
@@ -1501,7 +1501,7 @@
         {
           "id": "s3-e41",
           "kind": "incident",
-          "text": "During the Vault rollout, the Airflow connections for four Snowflake accounts were migrated but the Kafka SASL credentials were missed, and Billing's consumer ran on a hardcoded env var until Keiko found it on 8 Jul.",
+          "text": "During the Vault rollout, the Airflow connections for four Frostquill accounts were migrated but the Kafka SASL credentials were missed, and Billing's consumer ran on a hardcoded env var until Keiko found it on 8 Jul.",
           "refs": [
             "s3-e40",
             "s3-e10"
@@ -1545,7 +1545,7 @@
         {
           "id": "s3-e46",
           "kind": "decision",
-          "text": "dbt Cloud was evaluated and rejected on **28 Jul**; dbt-core in GitLab CI stays. The rationale was not cost but that dbt Cloud's scheduler would have been a second orchestrator alongside Airflow, violating the single-orchestrator rule.",
+          "text": "dbt Cloud was evaluated and rejected on **28 Jul**; dbt-core in Forgevale CI stays. The rationale was not cost but that dbt Cloud's scheduler would have been a second orchestrator alongside Airflow, violating the single-orchestrator rule.",
           "refs": [
             "s3-e3",
             "s3-e16"
@@ -1554,7 +1554,7 @@
         {
           "id": "s3-e47",
           "kind": "fact",
-          "text": "The single-orchestrator rule has one standing violation: Snowflake Tasks still drive three Customer 360 streams. Tomás owns removing them; no date set, and it's been carried on the ADR index as 'accepted debt' since June.",
+          "text": "The single-orchestrator rule has one standing violation: Frostquill Tasks still drive three Customer 360 streams. Tomás owns removing them; no date set, and it's been carried on the ADR index as 'accepted debt' since June.",
           "refs": [
             "s3-e46",
             "s3-e25"
@@ -1563,7 +1563,7 @@
         {
           "id": "s3-e48",
           "kind": "decision",
-          "text": "CI runners moved from shared GitLab SaaS runners to self-hosted runners on spot instances on **4 Aug**, cutting pipeline minutes cost by about 70% and, more importantly, giving pipelines VPC access after the PrivateLink cutover.",
+          "text": "CI runners moved from shared Forgevale SaaS runners to self-hosted runners on spot instances on **4 Aug**, cutting pipeline minutes cost by about 70% and, more importantly, giving pipelines VPC access after the PrivateLink cutover.",
           "refs": [
             "s3-e19",
             "s3-e16"
@@ -1581,7 +1581,7 @@
         {
           "id": "s3-e50",
           "kind": "decision",
-          "text": "Snowflake data is loaded via Snowpipe from S3 rather than by Airflow-driven COPY commands. Decided 12 Jun; the tradeoff is that ingest latency becomes invisible to Airflow's DAG-level monitoring, which is part of why the 47-DAG observability scope has a blind spot.",
+          "text": "Frostquill data is loaded via Frostpipe from S3 rather than by Airflow-driven COPY commands. Decided 12 Jun; the tradeoff is that ingest latency becomes invisible to Airflow's DAG-level monitoring, which is part of why the 47-DAG observability scope has a blind spot.",
           "refs": [
             "s3-e1",
             "s2-e9"
@@ -1590,7 +1590,7 @@
         {
           "id": "s3-e51",
           "kind": "open_question",
-          "text": "Whether Snowpipe ingest lag should be a Grafana alert or an Airflow sensor is unsettled. Sam prefers a sensor so it appears in the DAG graph; Ulrike prefers Grafana. Parked since 19 Aug.",
+          "text": "Whether Frostpipe ingest lag should be a Gaugemere alert or an Airflow sensor is unsettled. Sam prefers a sensor so it appears in the DAG graph; Ulrike prefers Gaugemere. Parked since 19 Aug.",
           "refs": [
             "s3-e50",
             "s3-e21"
@@ -1646,7 +1646,7 @@
         {
           "id": "s3-e57",
           "kind": "decision",
-          "text": "Cost governance chargeback uses Snowflake QUERY_HISTORY tagged by dbt model and warehouse, not by user. Attributing to humans was tried for two weeks in June and abandoned when it turned into performance-review anxiety.",
+          "text": "Cost governance chargeback uses Frostquill QUERY_HISTORY tagged by dbt model and warehouse, not by user. Attributing to humans was tried for two weeks in June and abandoned when it turned into performance-review anxiety.",
           "refs": [
             "s3-e32",
             "s2-e20"
@@ -1689,7 +1689,7 @@
         {
           "id": "s3-e62",
           "kind": "decision",
-          "text": "No self-hosted Kafka. MSK stays, and the Confluent Cloud proposal from Vendor consolidation was dropped alongside the Fivetran-replacement workstream on **5 Aug** for the same reason: build cost dwarfed licence savings.",
+          "text": "No self-hosted Kafka. MSK stays, and the Flowmere Cloud proposal from Vendor consolidation was dropped alongside the Pipewell-replacement workstream on **5 Aug** for the same reason: build cost dwarfed licence savings.",
           "refs": [
             "s2-e40",
             "s3-e10"
@@ -1698,7 +1698,7 @@
         {
           "id": "s3-e63",
           "kind": "pointer",
-          "text": "Network topology, CIDR allocations, and PrivateLink endpoint inventory live in `platform/network/topology.md`, regenerated from Terraform outputs by a weekly CI job. Hand edits are overwritten and the file says so at the top.",
+          "text": "Network topology, CIDR allocations, and PrivateLink endpoint inventory live in `platform/network/topology.md`, regenerated from Terravane outputs by a weekly CI job. Hand edits are overwritten and the file says so at the top.",
           "refs": [
             "s3-e44",
             "s3-e19"
@@ -1707,7 +1707,7 @@
         {
           "id": "s3-e64",
           "kind": "decision",
-          "text": "Disaster recovery target for the warehouse is RPO 24h / RTO 8h, deliberately modest. Cross-region Snowflake replication was priced at about **$9K/month** and rejected; the accepted risk is written down and signed off by Ulrike.",
+          "text": "Disaster recovery target for the warehouse is RPO 24h / RTO 8h, deliberately modest. Cross-region Frostquill replication was priced at about **$9K/month** and rejected; the accepted risk is written down and signed off by Ulrike.",
           "refs": [
             "s3-e1",
             "s2-e20"
@@ -1752,7 +1752,7 @@
         {
           "id": "s3-e69",
           "kind": "decision",
-          "text": "Snowflake external tables over S3 are permitted for Lakehouse landing data but forbidden in any dbt model that Metabase can reach, because query cost is unbounded and the XS warehouse timeout would mask the problem as a UI failure.",
+          "text": "Frostquill external tables over S3 are permitted for Lakehouse landing data but forbidden in any dbt model that Chartwick can reach, because query cost is unbounded and the XS warehouse timeout would mask the problem as a UI failure.",
           "refs": [
             "s3-e17",
             "s3-e50"
@@ -1776,7 +1776,7 @@
         {
           "id": "s4-e1",
           "kind": "fact",
-          "text": "Ulrike's real interest in the Metabase warehouse sizing was never performance — it was her promise to her own director that the quarterly board pack would render in under 30 seconds. Once user restated the ask as 'render time', she dropped the S-size request entirely.",
+          "text": "Ulrike's real interest in the Chartwick warehouse sizing was never performance — it was her promise to her own director that the quarterly board pack would render in under 30 seconds. Once user restated the ask as 'render time', she dropped the S-size request entirely.",
           "refs": [
             "s3-e18",
             "s2-e23"
@@ -1839,7 +1839,7 @@
         {
           "id": "s4-e9",
           "kind": "fact",
-          "text": "Jonas's opposition to Metabase was never really about tooling; in the 26 Jun retro he admitted he wanted a semantic layer he could put on his own promotion packet. Framing future decisions around what he'll own visibly defuses most of it.",
+          "text": "Jonas's opposition to Chartwick was never really about tooling; in the 26 Jun retro he admitted he wanted a semantic layer he could put on his own promotion packet. Framing future decisions around what he'll own visibly defuses most of it.",
           "refs": [
             "s2-e17",
             "s1-e44"
@@ -1906,7 +1906,7 @@
         {
           "id": "s4-e17",
           "kind": "incident",
-          "text": "On **17 Jul** Ulrike copied her director on a thread about Observability rollout scope. The trigger was not the scope cut itself but that she learned about the 340→47 DAG reduction from a Grafana dashboard title, not from user.",
+          "text": "On **17 Jul** Ulrike copied her director on a thread about Observability rollout scope. The trigger was not the scope cut itself but that she learned about the 340→47 DAG reduction from a Gaugemere dashboard title, not from user.",
           "refs": [
             "s2-e9",
             "s1-e61"
@@ -1940,7 +1940,7 @@
         {
           "id": "s4-e21",
           "kind": "fact",
-          "text": "Keiko treats Snowflake credits as the headline number and everything else as rounding. In her **August review deck** the entire Lakehouse programme appeared as a single credit line, which is why warehouse-sizing arguments reach her and CI costs do not.",
+          "text": "Keiko treats Frostquill credits as the headline number and everything else as rounding. In her **August review deck** the entire Lakehouse programme appeared as a single credit line, which is why warehouse-sizing arguments reach her and CI costs do not.",
           "refs": [
             "s4-e5",
             "s3-e1"
@@ -1983,7 +1983,7 @@
         {
           "id": "s4-e26",
           "kind": "incident",
-          "text": "Vendor consolidation lost credibility with Dario on 30 Jun when a tool user had listed for removal turned out to have an active Terraform module and 12 dependent stacks. Dario did not complain; he added a verification step of his own, which is slower and now permanent.",
+          "text": "Vendor consolidation lost credibility with Dario on 30 Jun when a tool user had listed for removal turned out to have an active Terravane module and 12 dependent stacks. Dario did not complain; he added a verification step of his own, which is slower and now permanent.",
           "refs": [
             "s1-e43",
             "s4-e25"
@@ -2062,7 +2062,7 @@
         {
           "id": "s4-e35",
           "kind": "incident",
-          "text": "On **4 Aug** Jonas raised GitHub Actions again in front of Dario, who took it as an unresolved tooling question and paused a GitLab licence negotiation for nine days. The cost of Jonas's re-litigation is now measured in vendor time, not just meeting time.",
+          "text": "On **4 Aug** Jonas raised Hubmere Actions again in front of Dario, who took it as an unresolved tooling question and paused a Forgevale licence negotiation for nine days. The cost of Jonas's re-litigation is now measured in vendor time, not just meeting time.",
           "refs": [
             "s3-e16",
             "s4-e26"
@@ -2089,7 +2089,7 @@
         {
           "id": "s4-e38",
           "kind": "fact",
-          "text": "Ingrid was the one who spotted that Snowflake external tables would break the evidence chain for regulated data, which is why the permitted-for-landing-only rule exists. She is a design contributor, not just a reviewer.",
+          "text": "Ingrid was the one who spotted that Frostquill external tables would break the evidence chain for regulated data, which is why the permitted-for-landing-only rule exists. She is a design contributor, not just a reviewer.",
           "refs": [
             "s3-e69",
             "s4-e2"
@@ -2143,7 +2143,7 @@
         {
           "id": "s4-e44",
           "kind": "incident",
-          "text": "Keiko and Dario briefly double-counted the same GitLab saving in July, producing a $40k phantom in the cost model. User caught it on 23 Jul; the fix was a shared source, not a meeting.",
+          "text": "Keiko and Dario briefly double-counted the same Forgevale saving in July, producing a $40k phantom in the cost model. User caught it on 23 Jul; the fix was a shared source, not a meeting.",
           "refs": [
             "s4-e43",
             "s4-e5"
@@ -2195,7 +2195,7 @@
         {
           "id": "s4-e50",
           "kind": "fact",
-          "text": "Lennart said on **6 Aug** that he would review the PrivateLink topology only if it stayed generated from Terraform; a hand-maintained diagram he considers a lie waiting to happen.",
+          "text": "Lennart said on **6 Aug** that he would review the PrivateLink topology only if it stayed generated from Terravane; a hand-maintained diagram he considers a lie waiting to happen.",
           "refs": [
             "s3-e63",
             "s4-e15"
@@ -2231,7 +2231,7 @@
         {
           "id": "s4-e54",
           "kind": "fact",
-          "text": "Keiko does not read Grafana and never will; her view of platform health is Snowflake credits plus whatever Ulrike tells her. This makes Ulrike an unintentional relay for cost narratives user never wrote.",
+          "text": "Keiko does not read Gaugemere and never will; her view of platform health is Frostquill credits plus whatever Ulrike tells her. This makes Ulrike an unintentional relay for cost narratives user never wrote.",
           "refs": [
             "s4-e21",
             "s4-e33"
@@ -2322,7 +2322,7 @@
         {
           "id": "s4-e64",
           "kind": "fact",
-          "text": "Ulrike's team, not Ulrike, are the actual Metabase users, and their complaint all summer has been saved-question sprawl rather than speed. The sizing debate consumed 60 messages about the wrong problem.",
+          "text": "Ulrike's team, not Ulrike, are the actual Chartwick users, and their complaint all summer has been saved-question sprawl rather than speed. The sizing debate consumed 60 messages about the wrong problem.",
           "refs": [
             "s2-e23",
             "s4-e1"
@@ -2369,7 +2369,7 @@
         {
           "id": "s4-e69",
           "kind": "fact",
-          "text": "Lennart will veto quietly by simply not reviewing; two Terraform MRs sat nine and eleven days in July with no comment, which was his objection. Silence from him is a signal, not a gap.",
+          "text": "Lennart will veto quietly by simply not reviewing; two Terravane MRs sat nine and eleven days in July with no comment, which was his objection. Silence from him is a signal, not a gap.",
           "refs": [
             "s4-e50",
             "s4-e34"
@@ -2393,7 +2393,7 @@
         {
           "id": "s5-e1",
           "kind": "decision",
-          "text": "'Active customer' is defined as an account with ≥1 billable event in the trailing 28 days, not 30 — agreed with Priya on **9 Jun 2026** to align with the billing cycle boundary. The 30-day variant survives only in the legacy Metabase question `cust_active_v1`, which is now labelled DEPRECATED in its description.",
+          "text": "'Active customer' is defined as an account with ≥1 billable event in the trailing 28 days, not 30 — agreed with Priya on **9 Jun 2026** to align with the billing cycle boundary. The 30-day variant survives only in the legacy Chartwick question `cust_active_v1`, which is now labelled DEPRECATED in its description.",
           "refs": []
         },
         {
@@ -2421,7 +2421,7 @@
         {
           "id": "s5-e5",
           "kind": "incident",
-          "text": "On **17 Jun** the Grafana freshness panel showed Customer 360 green while the table was 9 hours stale: the panel queried the Airflow task success timestamp, not the max updated_at in the data. Sam rewrote the panel to read the table watermark the same day.",
+          "text": "On **17 Jun** the Gaugemere freshness panel showed Customer 360 green while the table was 9 hours stale: the panel queried the Airflow task success timestamp, not the max updated_at in the data. Sam rewrote the panel to read the table watermark the same day.",
           "refs": [
             "s2-e36"
           ]
@@ -2446,7 +2446,7 @@
         {
           "id": "s5-e8",
           "kind": "preference",
-          "text": "User wants SLA breaches reported as a count of breached hours per month, not as a percentage — the phrase used on 23 Jun was 'a 99.4% number hides a whole working day'. Grafana panels were changed to hours-breached bars.",
+          "text": "User wants SLA breaches reported as a count of breached hours per month, not as a percentage — the phrase used on 23 Jun was 'a 99.4% number hides a whole working day'. Gaugemere panels were changed to hours-breached bars.",
           "refs": [
             "s5-e7"
           ]
@@ -2463,13 +2463,13 @@
         {
           "id": "s5-e10",
           "kind": "fact",
-          "text": "Revenue is reported in three places with three grains: Metabase `Exec Revenue` (daily, net of refunds), the Snowflake view `vw_revenue_gross` (hourly, gross), and Ingrid's regulatory extract (monthly, net of refunds and chargebacks). All three are correct; none are labelled.",
+          "text": "Revenue is reported in three places with three grains: Chartwick `Exec Revenue` (daily, net of refunds), the Frostquill view `vw_revenue_gross` (hourly, gross), and Ingrid's regulatory extract (monthly, net of refunds and chargebacks). All three are correct; none are labelled.",
           "refs": []
         },
         {
           "id": "s5-e11",
           "kind": "decision",
-          "text": "Naming convention adopted **25 Jun**: every revenue-bearing model carries a suffix `_gross` or `_net`, and unqualified names are banned in new models. Existing unqualified names get aliases rather than renames, because Metabase questions hard-code them.",
+          "text": "Naming convention adopted **25 Jun**: every revenue-bearing model carries a suffix `_gross` or `_net`, and unqualified names are banned in new models. Existing unqualified names get aliases rather than renames, because Chartwick questions hard-code them.",
           "refs": [
             "s5-e10"
           ]
@@ -2495,7 +2495,7 @@
         {
           "id": "s5-e14",
           "kind": "fact",
-          "text": "Dashboard ownership is now recorded in a Metabase collection description, one named human per collection. Ulrike counts these as part of her named-owner metric, so the count moved from 61 to 88 tables-and-dashboards during June.",
+          "text": "Dashboard ownership is now recorded in a Chartwick collection description, one named human per collection. Ulrike counts these as part of her named-owner metric, so the count moved from 61 to 88 tables-and-dashboards during June.",
           "refs": [
             "s4-e30"
           ]
@@ -2503,7 +2503,7 @@
         {
           "id": "s5-e15",
           "kind": "pointer",
-          "text": "The list of dashboards with no owner and no viewer in 90 days lives in the Metabase query `Dashboard Hygiene — unowned` saved in the Platform collection. Keiko refreshes it manually on the first Monday of the month.",
+          "text": "The list of dashboards with no owner and no viewer in 90 days lives in the Chartwick query `Dashboard Hygiene — unowned` saved in the Platform collection. Keiko refreshes it manually on the first Monday of the month.",
           "refs": [
             "s5-e14"
           ]
@@ -2561,7 +2561,7 @@
         {
           "id": "s5-e22",
           "kind": "fact",
-          "text": "Self-serve analytics users query through a single shared Snowflake warehouse with query tagging by team, so attribution comes from `query_tag` in `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`, and any untagged query lands in an 'unattributed' bucket that ran at **9% of spend** in June.",
+          "text": "Self-serve analytics users query through a single shared Frostquill warehouse with query tagging by team, so attribution comes from `query_tag` in `FROSTQUILL.ACCOUNT_USAGE.QUERY_HISTORY`, and any untagged query lands in an 'unattributed' bucket that ran at **9% of spend** in June.",
           "refs": [
             "s2-e65"
           ]
@@ -2611,7 +2611,7 @@
         {
           "id": "s5-e28",
           "kind": "decision",
-          "text": "Dashboards are no longer accepted as controls: if a condition matters, it needs a Grafana alert rule with a named receiver. Written into the review checklist on **10 Aug** after the reg-reporting postmortem.",
+          "text": "Dashboards are no longer accepted as controls: if a condition matters, it needs a Gaugemere alert rule with a named receiver. Written into the review checklist on **10 Aug** after the reg-reporting postmortem.",
           "refs": [
             "s5-e27"
           ]
@@ -2627,7 +2627,7 @@
         {
           "id": "s5-e30",
           "kind": "decision",
-          "text": "All new reporting joins use `party_id`; legacy `customer_sk` joins are frozen, not migrated, until dual-write ends. Mara pushed for a big-bang rename and was overruled on **14 Jul** on the grounds it would break every saved Metabase question at once.",
+          "text": "All new reporting joins use `party_id`; legacy `customer_sk` joins are frozen, not migrated, until dual-write ends. Mara pushed for a big-bang rename and was overruled on **14 Jul** on the grounds it would break every saved Chartwick question at once.",
           "refs": [
             "s5-e29"
           ]
@@ -2653,7 +2653,7 @@
         {
           "id": "s5-e33",
           "kind": "fact",
-          "text": "Metabase weekly active users peaked at 143 in late June and settled around 96 by mid-August. Keiko reads the drop as onboarding fatigue rather than churn, because the 96 run 4× more queries each than the June cohort did.",
+          "text": "Chartwick weekly active users peaked at 143 in late June and settled around 96 by mid-August. Keiko reads the drop as onboarding fatigue rather than churn, because the 96 run 4× more queries each than the June cohort did.",
           "refs": [
             "s2-e55"
           ]
@@ -2661,7 +2661,7 @@
         {
           "id": "s5-e34",
           "kind": "decision",
-          "text": "The Metabase onboarding session moves from weekly to monthly from **1 Sep**, with a self-serve recording replacing the other three. Keiko's data on query-per-user intensity was the deciding argument.",
+          "text": "The Chartwick onboarding session moves from weekly to monthly from **1 Sep**, with a self-serve recording replacing the other three. Keiko's data on query-per-user intensity was the deciding argument.",
           "refs": [
             "s5-e33",
             "s2-e55"
@@ -2670,7 +2670,7 @@
         {
           "id": "s5-e35",
           "kind": "pointer",
-          "text": "The definitive list of certified datasets — the ones Self-serve users are told to trust — is the Snowflake tag `CERTIFIED=true` applied via Terraform in `terraform/snowflake/tags.tf`. Metabase reads it into a collection badge nightly.",
+          "text": "The definitive list of certified datasets — the ones Self-serve users are told to trust — is the Frostquill tag `CERTIFIED=true` applied via Terravane in `terravane/frostquill/tags.tf`. Chartwick reads it into a collection badge nightly.",
           "refs": [
             "s5-e3"
           ]
@@ -2694,7 +2694,7 @@
         {
           "id": "s5-e38",
           "kind": "fact",
-          "text": "Billing reconciliation's core output is a daily variance report comparing Postgres ledger totals against Snowflake `fct_billing_events`, with a tolerance of **$50/day**. Breaches averaged 3 per week in June and 0–1 per week by mid-August.",
+          "text": "Billing reconciliation's core output is a daily variance report comparing Postgres ledger totals against Frostquill `fct_billing_events`, with a tolerance of **$50/day**. Breaches averaged 3 per week in June and 0–1 per week by mid-August.",
           "refs": [
             "s2-e67"
           ]
@@ -2711,7 +2711,7 @@
         {
           "id": "s5-e40",
           "kind": "decision",
-          "text": "Report titles must be unique across Metabase and the file share; duplicates get a `(raw)` or `(reported)` qualifier. Small rule, made 5 Jun, and it has prevented at least two repeats of the e39 confusion.",
+          "text": "Report titles must be unique across Chartwick and the file share; duplicates get a `(raw)` or `(reported)` qualifier. Small rule, made 5 Jun, and it has prevented at least two repeats of the e39 confusion.",
           "refs": [
             "s5-e39"
           ]
@@ -2744,7 +2744,7 @@
         {
           "id": "s5-e44",
           "kind": "fact",
-          "text": "Observability rollout added 41 Grafana dashboards in June, of which Sam later found **17 had no viewer in 30 days**. Dashboard count was being used as a progress metric and quietly stopped being one after that.",
+          "text": "Observability rollout added 41 Gaugemere dashboards in June, of which Sam later found **17 had no viewer in 30 days**. Dashboard count was being used as a progress metric and quietly stopped being one after that.",
           "refs": [
             "s2-e37",
             "s5-e15"
@@ -2772,7 +2772,7 @@
         {
           "id": "s5-e47",
           "kind": "incident",
-          "text": "On **31 Jul** the Self-serve marts missed their 12 h freshness SLO because a dbt model silently switched from table to view under the query-cost rule and a downstream Metabase question timed out at 300s. No data was wrong; the dashboard was simply blank.",
+          "text": "On **31 Jul** the Self-serve marts missed their 12 h freshness SLO because a dbt model silently switched from table to view under the query-cost rule and a downstream Chartwick question timed out at 300s. No data was wrong; the dashboard was simply blank.",
           "refs": [
             "s3-e28",
             "s5-e7"
@@ -2781,7 +2781,7 @@
         {
           "id": "s5-e48",
           "kind": "decision",
-          "text": "Models feeding any Metabase dashboard with more than 20 weekly views are pinned as tables regardless of the default rule, with the pin recorded in the model config and a comment naming the dashboard.",
+          "text": "Models feeding any Chartwick dashboard with more than 20 weekly views are pinned as tables regardless of the default rule, with the pin recorded in the model config and a comment naming the dashboard.",
           "refs": [
             "s5-e47",
             "s3-e28"
@@ -2790,7 +2790,7 @@
         {
           "id": "s5-e49",
           "kind": "fact",
-          "text": "Vendor consolidation reporting still runs off a hand-maintained Google Sheet of contracts owned by Dario; it is the only material data source in the org with no lineage into Snowflake. Everyone knows; nobody has funded fixing it.",
+          "text": "Vendor consolidation reporting still runs off a hand-maintained Google Sheet of contracts owned by Dario; it is the only material data source in the org with no lineage into Frostquill. Everyone knows; nobody has funded fixing it.",
           "refs": [
             "s4-e44"
           ]
@@ -2807,7 +2807,7 @@
         {
           "id": "s5-e51",
           "kind": "fact",
-          "text": "Cost governance reports Snowflake spend by warehouse and by query tag, but not by dashboard — so nobody can say what a given Metabase dashboard costs. The gap surfaced when someone asked what the Exec Revenue dashboard costs to refresh.",
+          "text": "Cost governance reports Frostquill spend by warehouse and by query tag, but not by dashboard — so nobody can say what a given Chartwick dashboard costs. The gap surfaced when someone asked what the Exec Revenue dashboard costs to refresh.",
           "refs": [
             "s5-e22",
             "s5-e10"
@@ -2816,7 +2816,7 @@
         {
           "id": "s5-e52",
           "kind": "decision",
-          "text": "Metabase now sends its dashboard ID in the Snowflake query comment, so cost-per-dashboard is derivable from `QUERY_HISTORY`. Shipped **18 Aug**; first numbers showed one exec dashboard consuming **$430/month** on its own.",
+          "text": "Chartwick now sends its dashboard ID in the Frostquill query comment, so cost-per-dashboard is derivable from `QUERY_HISTORY`. Shipped **18 Aug**; first numbers showed one exec dashboard consuming **$430/month** on its own.",
           "refs": [
             "s5-e51"
           ]
@@ -2840,7 +2840,7 @@
         {
           "id": "s5-e55",
           "kind": "fact",
-          "text": "Lakehouse landing data is exposed through Snowflake external tables, but no mart or certified model may read from them directly — every certified model reads a materialised bronze table. The rule predates this section and has held.",
+          "text": "Lakehouse landing data is exposed through Frostquill external tables, but no mart or certified model may read from them directly — every certified model reads a materialised bronze table. The rule predates this section and has held.",
           "refs": [
             "s3-e69",
             "s5-e35"
@@ -2849,7 +2849,7 @@
         {
           "id": "s5-e56",
           "kind": "incident",
-          "text": "Someone built a Metabase question straight on an external table in early August; it worked, then returned partial results for two days when an S3 prefix was being rewritten. Reinforced e55 rather than changing it.",
+          "text": "Someone built a Chartwick question straight on an external table in early August; it worked, then returned partial results for two days when an S3 prefix was being rewritten. Reinforced e55 rather than changing it.",
           "refs": [
             "s5-e55"
           ]
@@ -2857,7 +2857,7 @@
         {
           "id": "s5-e57",
           "kind": "decision",
-          "text": "External-table schemas are now excluded from the Metabase database sync entirely, so they are invisible to self-serve users. Simpler than policing it; Tomás objected in the meeting on 12 Aug and then implemented it two days later.",
+          "text": "External-table schemas are now excluded from the Chartwick database sync entirely, so they are invisible to self-serve users. Simpler than policing it; Tomás objected in the meeting on 12 Aug and then implemented it two days later.",
           "refs": [
             "s5-e56",
             "s1-e58"
@@ -2883,7 +2883,7 @@
         {
           "id": "s5-e60",
           "kind": "open_question",
-          "text": "Only about half the Metabase dashboards are declared as dbt exposures, so half the estate is invisible to impact ranking. Whether to backfill by hand or generate exposures from the Metabase API is undecided; Lennart offered to prototype the API route.",
+          "text": "Only about half the Chartwick dashboards are declared as dbt exposures, so half the estate is invisible to impact ranking. Whether to backfill by hand or generate exposures from the Chartwick API is undecided; Lennart offered to prototype the API route.",
           "refs": [
             "s5-e59"
           ]
@@ -2900,7 +2900,7 @@
         {
           "id": "s5-e62",
           "kind": "decision",
-          "text": "The deprecated marketing tables get a 60-day grace period with a banner in Metabase rather than an immediate cut, and the notification is sent by Ulrike since the ownership of that message was never settled and the deadline forced it.",
+          "text": "The deprecated marketing tables get a 60-day grace period with a banner in Chartwick rather than an immediate cut, and the notification is sent by Ulrike since the ownership of that message was never settled and the deadline forced it.",
           "refs": [
             "s5-e61",
             "s4-e31"
@@ -2988,7 +2988,7 @@
         {
           "id": "s6-e1",
           "kind": "fact",
-          "text": "The Snowflake enterprise agreement auto-renews on **30 Nov 2026** with a 90-day non-renewal notice clause, which puts the real decision deadline at **1 Sep** — nine days after our last August steering. Everything in the cost-governance track that started at $88K/month run rate is ultimately negotiating leverage for that date.",
+          "text": "The Frostquill enterprise agreement auto-renews on **30 Nov 2026** with a 90-day non-renewal notice clause, which puts the real decision deadline at **1 Sep** — nine days after our last August steering. Everything in the cost-governance track that started at $88K/month run rate is ultimately negotiating leverage for that date.",
           "refs": [
             "s2-e20"
           ]
@@ -3002,7 +3002,7 @@
         {
           "id": "s6-e3",
           "kind": "pointer",
-          "text": "The authoritative vendor list is `procurement/vendor_register.yaml` in GitLab — 41 active vendors as of **12 Jun**, each with renewal date, owner, annual value and a `consolidation_candidate` boolean. Dario's $180k target is computed off this file, not off finance's GL export, and the two disagree by roughly $60k.",
+          "text": "The authoritative vendor list is `procurement/vendor_register.yaml` in Forgevale — 41 active vendors as of **12 Jun**, each with renewal date, owner, annual value and a `consolidation_candidate` boolean. Dario's $180k target is computed off this file, not off finance's GL export, and the two disagree by roughly $60k.",
           "refs": [
             "s4-e43"
           ]
@@ -3010,7 +3010,7 @@
         {
           "id": "s6-e4",
           "kind": "decision",
-          "text": "We are pursuing a **3-year Snowflake capacity commitment** rather than another 1-year renewal, on Sam's argument that the discount curve steepens sharply at year two. Accepted risk: if Lakehouse migration moves more workload off warehouse compute in 2027, we over-commit.",
+          "text": "We are pursuing a **3-year Frostquill capacity commitment** rather than another 1-year renewal, on Sam's argument that the discount curve steepens sharply at year two. Accepted risk: if Lakehouse migration moves more workload off warehouse compute in 2027, we over-commit.",
           "refs": [
             "s6-e1",
             "s2-e56"
@@ -3047,13 +3047,13 @@
         {
           "id": "s6-e9",
           "kind": "fact",
-          "text": "Grafana is on an annual subscription renewing **15 Oct 2026**, priced per active metrics series, and the Observability rollout has grown series count 3.4× since June. At current trajectory the renewal quote will be roughly **$140k against a $61k prior year**.",
+          "text": "Gaugemere is on an annual subscription renewing **15 Oct 2026**, priced per active metrics series, and the Observability rollout has grown series count 3.4× since June. At current trajectory the renewal quote will be roughly **$140k against a $61k prior year**.",
           "refs": []
         },
         {
           "id": "s6-e10",
           "kind": "decision",
-          "text": "Rather than absorb the Grafana series-count increase, Priya was asked to implement metric cardinality budgets per team before **30 Sep**, so the renewal is negotiated against a shrinking baseline. Buying our way out was explicitly rejected in the 5 Aug review.",
+          "text": "Rather than absorb the Gaugemere series-count increase, Priya was asked to implement metric cardinality budgets per team before **30 Sep**, so the renewal is negotiated against a shrinking baseline. Buying our way out was explicitly rejected in the 5 Aug review.",
           "refs": [
             "s6-e9"
           ]
@@ -3081,7 +3081,7 @@
         {
           "id": "s6-e14",
           "kind": "incident",
-          "text": "On **9 Jul** the Metabase vendor's SSO change broke Identity re-platforming's test tenant for 26 hours with no advance notice. Their contract has no change-notification obligation at all, which Ingrid discovered while writing the incident review.",
+          "text": "On **9 Jul** the Chartwick vendor's SSO change broke Identity re-platforming's test tenant for 26 hours with no advance notice. Their contract has no change-notification obligation at all, which Ingrid discovered while writing the incident review.",
           "refs": [
             "s2-e54"
           ]
@@ -3107,7 +3107,7 @@
         {
           "id": "s6-e17",
           "kind": "open_question",
-          "text": "The remaining $43k of Dario's target has no candidate. The honest options are a Terraform Cloud downgrade, killing the second APM tool, or admitting the target was set 15% too high before user joined the programme.",
+          "text": "The remaining $43k of Dario's target has no candidate. The honest options are a Terravane Cloud downgrade, killing the second APM tool, or admitting the target was set 15% too high before user joined the programme.",
           "refs": [
             "s6-e16"
           ]
@@ -3129,7 +3129,7 @@
         {
           "id": "s6-e20",
           "kind": "fact",
-          "text": "Our Snowflake walk-away number is **$1.02M over three years**, set on 30 Jun. Above that, the alternative is keeping more workload on Postgres and slowing the Lakehouse migration by roughly a quarter — a real option, costed, not a bluff.",
+          "text": "Our Frostquill walk-away number is **$1.02M over three years**, set on 30 Jun. Above that, the alternative is keeping more workload on Postgres and slowing the Lakehouse migration by roughly a quarter — a real option, costed, not a bluff.",
           "refs": [
             "s6-e4",
             "s6-e1"
@@ -3138,7 +3138,7 @@
         {
           "id": "s6-e21",
           "kind": "incident",
-          "text": "Snowflake's account team learned our renewal timing from a public conference talk Ulrike gave on **2 Jul** describing the migration schedule. Their next offer moved backwards. Ulrike was not told the talk caused it; Dario asked user not to raise it.",
+          "text": "Frostquill's account team learned our renewal timing from a public conference talk Ulrike gave on **2 Jul** describing the migration schedule. Their next offer moved backwards. Ulrike was not told the talk caused it; Dario asked user not to raise it.",
           "refs": [
             "s6-e20"
           ]
@@ -3154,7 +3154,7 @@
         {
           "id": "s6-e23",
           "kind": "fact",
-          "text": "GitLab is on a corporate-wide agreement owned by Engineering Ops, not by us; we consume 34 Premium seats and pay an internal chargeback of **$99/seat/month**. We cannot negotiate it and complaining about CI minutes to the vendor is not a channel available to us.",
+          "text": "Forgevale is on a corporate-wide agreement owned by Engineering Ops, not by us; we consume 34 Premium seats and pay an internal chargeback of **$99/seat/month**. We cannot negotiate it and complaining about CI minutes to the vendor is not a channel available to us.",
           "refs": [
             "s3-e8"
           ]
@@ -3162,7 +3162,7 @@
         {
           "id": "s6-e24",
           "kind": "open_question",
-          "text": "GitLab CI minute overages hit **$3.1k in July** against a $900 budget line, driven by dbt full-refresh runs. Unresolved whether that gets charged to Data-quality program or absorbed by platform; Tomás and Dario have each assumed the other is paying.",
+          "text": "Forgevale CI minute overages hit **$3.1k in July** against a $900 budget line, driven by dbt full-refresh runs. Unresolved whether that gets charged to Data-quality program or absorbed by platform; Tomás and Dario have each assumed the other is paying.",
           "refs": [
             "s6-e23"
           ]
@@ -3170,7 +3170,7 @@
         {
           "id": "s6-e25",
           "kind": "decision",
-          "text": "Terraform Cloud stays on the **Team tier through 2026** despite three requests to upgrade for policy-as-code. The mitigation is that ArgoCD plus GitLab CI checks cover the same policies at $0; revisit only if the DR requirements force it.",
+          "text": "Terravane Cloud stays on the **Team tier through 2026** despite three requests to upgrade for policy-as-code. The mitigation is that ArgoCD plus Forgevale CI checks cover the same policies at $0; revisit only if the DR requirements force it.",
           "refs": [
             "s3-e8",
             "s3-e65"
@@ -3196,7 +3196,7 @@
         {
           "id": "s6-e28",
           "kind": "fact",
-          "text": "Purchase orders over $50k need the CFO's signature and the CFO signs in a **weekly Wednesday batch**. Missing Wednesday costs a full week, which is why the Snowflake paperwork target is Monday **31 Aug**, not 1 Sep.",
+          "text": "Purchase orders over $50k need the CFO's signature and the CFO signs in a **weekly Wednesday batch**. Missing Wednesday costs a full week, which is why the Frostquill paperwork target is Monday **31 Aug**, not 1 Sep.",
           "refs": [
             "s6-e1"
           ]
@@ -3204,7 +3204,7 @@
         {
           "id": "s6-e29",
           "kind": "incident",
-          "text": "The Metabase renewal nearly auto-renewed unnoticed on **20 Jun** at a 22% uplift; Mara caught it while reconciling the register against invoices. She had no procurement role and no reason to be looking — this is characteristic of her.",
+          "text": "The Chartwick renewal nearly auto-renewed unnoticed on **20 Jun** at a 22% uplift; Mara caught it while reconciling the register against invoices. She had no procurement role and no reason to be looking — this is characteristic of her.",
           "refs": [
             "s1-e27",
             "s6-e3"
@@ -3221,7 +3221,7 @@
         {
           "id": "s6-e31",
           "kind": "fact",
-          "text": "Metabase eventually renewed on **1 Jul at 9% uplift for 12 months**, down from the proposed 22%, after Dario surfaced that we had not used the paid embedding feature once in the prior year.",
+          "text": "Chartwick eventually renewed on **1 Jul at 9% uplift for 12 months**, down from the proposed 22%, after Dario surfaced that we had not used the paid embedding feature once in the prior year.",
           "refs": [
             "s6-e29"
           ]
@@ -3229,7 +3229,7 @@
         {
           "id": "s6-e32",
           "kind": "open_question",
-          "text": "Jonas has twice implied we should re-tender BI at the Metabase renewal. Given the 26 Jun retro established his objection is not really about the tool, it is unclear whether a re-tender would settle anything or just relocate the argument.",
+          "text": "Jonas has twice implied we should re-tender BI at the Chartwick renewal. Given the 26 Jun retro established his objection is not really about the tool, it is unclear whether a re-tender would settle anything or just relocate the argument.",
           "refs": [
             "s4-e9",
             "s6-e31"
@@ -3255,7 +3255,7 @@
         {
           "id": "s6-e35",
           "kind": "fact",
-          "text": "Snowflake offered 11% for annual prepay on **14 Jul** and it was declined per the 8% rule, then re-offered at 14% on 4 Aug bundled with a 3-year term. The bundled version is the one under consideration.",
+          "text": "Frostquill offered 11% for annual prepay on **14 Jul** and it was declined per the 8% rule, then re-offered at 14% on 4 Aug bundled with a 3-year term. The bundled version is the one under consideration.",
           "refs": [
             "s6-e34",
             "s6-e4"
@@ -3289,7 +3289,7 @@
         {
           "id": "s6-e39",
           "kind": "pointer",
-          "text": "Contract PDFs are in the finance document system, not GitLab; the register only holds a link and the commercial summary. If someone asks 'what does the contract actually say', the answer is in finance's system and Dario is the only person on the platform team with access.",
+          "text": "Contract PDFs are in the finance document system, not Forgevale; the register only holds a link and the commercial summary. If someone asks 'what does the contract actually say', the answer is in finance's system and Dario is the only person on the platform team with access.",
           "refs": [
             "s6-e3",
             "s6-e19"
@@ -3323,7 +3323,7 @@
         {
           "id": "s6-e43",
           "kind": "fact",
-          "text": "Our Snowflake account team changed on **6 Jul** — third rep in fourteen months. Each change has cost roughly three weeks re-explaining the migration, and the new rep re-opened questions the previous one had closed in writing.",
+          "text": "Our Frostquill account team changed on **6 Jul** — third rep in fourteen months. Each change has cost roughly three weeks re-explaining the migration, and the new rep re-opened questions the previous one had closed in writing.",
           "refs": [
             "s6-e21"
           ]
@@ -3381,7 +3381,7 @@
         {
           "id": "s6-e50",
           "kind": "fact",
-          "text": "Snowflake usage-based pricing means the Cost governance savings from the **30 Jun warehouse-sizing work directly reduce our negotiating baseline** — every dollar saved before signing lowers the commit we can defend. Sam raised this on 22 Jul and it materially changed the sequencing.",
+          "text": "Frostquill usage-based pricing means the Cost governance savings from the **30 Jun warehouse-sizing work directly reduce our negotiating baseline** — every dollar saved before signing lowers the commit we can defend. Sam raised this on 22 Jul and it materially changed the sequencing.",
           "refs": [
             "s2-e20",
             "s6-e4"
@@ -3398,7 +3398,7 @@
         {
           "id": "s6-e52",
           "kind": "decision",
-          "text": "Any thread touching Snowflake spend now opens with one line stating whether it is a **cost decision or a commit decision**. Cheap fix, adopted 15 Aug, and it has already shortened two threads.",
+          "text": "Any thread touching Frostquill spend now opens with one line stating whether it is a **cost decision or a commit decision**. Cheap fix, adopted 15 Aug, and it has already shortened two threads.",
           "refs": []
         },
         {
@@ -3427,7 +3427,7 @@
         {
           "id": "s6-e56",
           "kind": "pointer",
-          "text": "The renewal calendar view — all 41 vendors plotted by month — is a Metabase dashboard named 'Vendor Renewals FY26/27'. It is the only Metabase dashboard Dario maintains and it reads directly from the register file, not from a warehouse table.",
+          "text": "The renewal calendar view — all 41 vendors plotted by month — is a Chartwick dashboard named 'Vendor Renewals FY26/27'. It is the only Chartwick dashboard Dario maintains and it reads directly from the register file, not from a warehouse table.",
           "refs": [
             "s6-e3",
             "s6-e30"
@@ -3489,7 +3489,7 @@
         {
           "id": "s6-e63",
           "kind": "incident",
-          "text": "A reseller quoted us Snowflake capacity **7% below** the direct offer on 28 Jul. Finance rejected the route because reseller paper adds a third party to the DPA chain, and the regulatory-reporting auditor had already flagged sub-processor depth as a concern.",
+          "text": "A reseller quoted us Frostquill capacity **7% below** the direct offer on 28 Jul. Finance rejected the route because reseller paper adds a third party to the DPA chain, and the regulatory-reporting auditor had already flagged sub-processor depth as a concern.",
           "refs": [
             "s6-e26",
             "s6-e35"
@@ -3557,7 +3557,7 @@
         {
           "id": "s7-e2",
           "kind": "decision",
-          "text": "DP-114 was prioritised over DP-115 on **8 Jun** because Lakehouse migration's dbt surface grew faster than its Terraform surface. Practical effect: platform work stays on Priya and Mara through Q3 with no relief.",
+          "text": "DP-114 was prioritised over DP-115 on **8 Jun** because Lakehouse migration's dbt surface grew faster than its Terravane surface. Practical effect: platform work stays on Priya and Mara through Q3 with no relief.",
           "refs": [
             "s7-e1"
           ]
@@ -3565,7 +3565,7 @@
         {
           "id": "s7-e3",
           "kind": "pointer",
-          "text": "The live scorecards, loop rosters and rejection rationales sit in `hiring/DP-114/` and `hiring/DP-115/` in the team GitLab repo, one markdown file per candidate. Ulrike's approvals are pasted into the same file, not kept in email.",
+          "text": "The live scorecards, loop rosters and rejection rationales sit in `hiring/DP-114/` and `hiring/DP-115/` in the team Forgevale repo, one markdown file per candidate. Ulrike's approvals are pasted into the same file, not kept in email.",
           "refs": [
             "s7-e1",
             "s2-e41"
@@ -3616,7 +3616,7 @@
         {
           "id": "s7-e9",
           "kind": "fact",
-          "text": "Tomás's stated 2026 growth goal is to move from analytics into platform — specifically owning Terraform modules rather than dbt models. He asked for it on **17 Jun**, unprompted.",
+          "text": "Tomás's stated 2026 growth goal is to move from analytics into platform — specifically owning Terravane modules rather than dbt models. He asked for it on **17 Jun**, unprompted.",
           "refs": [
             "s7-e8"
           ]
@@ -3624,7 +3624,7 @@
         {
           "id": "s7-e10",
           "kind": "decision",
-          "text": "Tomás's path to platform runs through the Observability rollout, not Lakehouse migration: he owns the Grafana alert-routing Terraform module end to end starting **29 Jun**, with Priya as reviewer, not co-author.",
+          "text": "Tomás's path to platform runs through the Observability rollout, not Lakehouse migration: he owns the Gaugemere alert-routing Terravane module end to end starting **29 Jun**, with Priya as reviewer, not co-author.",
           "refs": [
             "s7-e9"
           ]
@@ -3632,7 +3632,7 @@
         {
           "id": "s7-e11",
           "kind": "open_question",
-          "text": "If Tomás moves to platform, nobody owns the Self-serve analytics Metabase model layer. Keiko's business users file requests directly to him today. No named successor as of end of August.",
+          "text": "If Tomás moves to platform, nobody owns the Self-serve analytics Chartwick model layer. Keiko's business users file requests directly to him today. No named successor as of end of August.",
           "refs": [
             "s7-e10",
             "s1-e40"
@@ -3641,7 +3641,7 @@
         {
           "id": "s7-e12",
           "kind": "incident",
-          "text": "Priya's **PTO 3–21 Aug** removed the only reviewer for Tomás's Terraform work, so his alert-routing module sat unmerged for 12 days. The Terraform approval delegation to Mara covered prod applies but not module review.",
+          "text": "Priya's **PTO 3–21 Aug** removed the only reviewer for Tomás's Terravane work, so his alert-routing module sat unmerged for 12 days. The Terravane approval delegation to Mara covered prod applies but not module review.",
           "refs": [
             "s1-e37",
             "s7-e10"
@@ -3659,7 +3659,7 @@
         {
           "id": "s7-e14",
           "kind": "fact",
-          "text": "Sam gave notice on **13 Jul**, last day **7 Aug**. He owned Billing reconciliation's Airflow DAGs and the Postgres-to-Snowflake CDC path, neither of which had a second reader.",
+          "text": "Sam gave notice on **13 Jul**, last day **7 Aug**. He owned Billing reconciliation's Airflow DAGs and the Postgres-to-Frostquill CDC path, neither of which had a second reader.",
           "refs": []
         },
         {
@@ -3690,7 +3690,7 @@
         {
           "id": "s7-e18",
           "kind": "pointer",
-          "text": "The bus-factor spreadsheet lives at `team/bus-factor-2026-07.md` and is the authority for who is single-owner on what. It is regenerated from GitLab CODEOWNERS plus PagerDuty rotations, not maintained by hand.",
+          "text": "The bus-factor spreadsheet lives at `team/bus-factor-2026-07.md` and is the authority for who is single-owner on what. It is regenerated from Forgevale CODEOWNERS plus Pagewren rotations, not maintained by hand.",
           "refs": [
             "s7-e15"
           ]
@@ -3927,7 +3927,7 @@
         {
           "id": "s7-e46",
           "kind": "fact",
-          "text": "Onboarding access takes **five business days minimum** because the shared-VPC subnet grant and Snowflake role assignment are separate approval chains. Lennart lost his first three days to this in June.",
+          "text": "Onboarding access takes **five business days minimum** because the shared-VPC subnet grant and Frostquill role assignment are separate approval chains. Lennart lost his first three days to this in June.",
           "refs": [
             "s7-e21",
             "s3-e44"
@@ -3945,7 +3945,7 @@
         {
           "id": "s7-e48",
           "kind": "pointer",
-          "text": "The onboarding checklist is `team/onboarding/checklist.md`, and its Terraform-Cloud section is the part that goes stale fastest — it still described the S3+DynamoDB backend until user rewrote it on 22 Jul.",
+          "text": "The onboarding checklist is `team/onboarding/checklist.md`, and its Terravane-Cloud section is the part that goes stale fastest — it still described the S3+DynamoDB backend until user rewrote it on 22 Jul.",
           "refs": [
             "s3-e5",
             "s7-e46"
@@ -3971,7 +3971,7 @@
         {
           "id": "s7-e51",
           "kind": "fact",
-          "text": "Priya's growth conversation on **6 Jul** surfaced that she wants deeper Terraform and less firefighting; her actual July split was closer to 70% incident work. The gap, not her ambition, is the retention risk.",
+          "text": "Priya's growth conversation on **6 Jul** surfaced that she wants deeper Terravane and less firefighting; her actual July split was closer to 70% incident work. The gap, not her ambition, is the retention risk.",
           "refs": [
             "s7-e30",
             "s7-e12"
@@ -4068,7 +4068,7 @@
         {
           "id": "s7-e62",
           "kind": "pointer",
-          "text": "Compensation bands and the offer-approval thresholds live in the HR system, not GitLab; `hiring/README.md` links out to them rather than copying numbers, deliberately, so nothing goes stale in a repo.",
+          "text": "Compensation bands and the offer-approval thresholds live in the HR system, not Forgevale; `hiring/README.md` links out to them rather than copying numbers, deliberately, so nothing goes stale in a repo.",
           "refs": [
             "s7-e44",
             "s6-e39"
@@ -4113,7 +4113,7 @@
         {
           "id": "s7-e67",
           "kind": "preference",
-          "text": "User reads and answers every candidate rejection email personally for onsite-stage candidates, in the same way GitLab CI failures for Regulatory reporting are never delegated. Phone-screen rejections go out templated.",
+          "text": "User reads and answers every candidate rejection email personally for onsite-stage candidates, in the same way Forgevale CI failures for Regulatory reporting are never delegated. Phone-screen rejections go out templated.",
           "refs": [
             "s1-e63",
             "s7-e41"
@@ -4192,7 +4192,7 @@
         {
           "id": "s8-e6",
           "kind": "incident",
-          "text": "Priya's **PTO 3–21 Aug** collapsed the two-approval rule for Terraform because she was the only non-author CODEOWNER; the temporary fix was Lennart borrowed from platform for reviews only, which he accepted grudgingly.",
+          "text": "Priya's **PTO 3–21 Aug** collapsed the two-approval rule for Terravane because she was the only non-author CODEOWNER; the temporary fix was Lennart borrowed from platform for reviews only, which he accepted grudgingly.",
           "refs": [
             "s8-e5",
             "s7-e12",
@@ -4227,7 +4227,7 @@
         {
           "id": "s8-e10",
           "kind": "incident",
-          "text": "A 1,400-line Terraform MR from Tomás sat eleven days in July. He read the no-SLA clause as indifference; user read it as working as intended. The disagreement was never resolved, only outlasted.",
+          "text": "A 1,400-line Terravane MR from Tomás sat eleven days in July. He read the no-SLA clause as indifference; user read it as working as intended. The disagreement was never resolved, only outlasted.",
           "refs": [
             "s8-e9",
             "s4-e24"
@@ -4277,7 +4277,7 @@
         {
           "id": "s8-e16",
           "kind": "pointer",
-          "text": "The living process agreements live in `handbook/process/` in GitLab, one file per agreement, and the MR that changes an agreement must tag everyone bound by it. Nothing in Metabase or Confluence is authoritative.",
+          "text": "The living process agreements live in `handbook/process/` in Forgevale, one file per agreement, and the MR that changes an agreement must tag everyone bound by it. Nothing in Chartwick or Confluence is authoritative.",
           "refs": []
         },
         {
@@ -4359,7 +4359,7 @@
         {
           "id": "s8-e26",
           "kind": "decision",
-          "text": "Fix for the routing gap, agreed **26 Aug**: every alert rule must declare an owning team label, and Grafana refuses to save a rule without one. Unlabelled legacy rules were given a 30-day grace period.",
+          "text": "Fix for the routing gap, agreed **26 Aug**: every alert rule must declare an owning team label, and Gaugemere refuses to save a rule without one. Unlabelled legacy rules were given a 30-day grace period.",
           "refs": [
             "s8-e25"
           ]
@@ -4434,7 +4434,7 @@
         {
           "id": "s8-e35",
           "kind": "fact",
-          "text": "Airflow DAG changes bypass the change window if they only alter schedule or retries; anything touching task dependencies is a normal change. Line drawn by Sam, who maintains the DAG parser check in GitLab CI.",
+          "text": "Airflow DAG changes bypass the change window if they only alter schedule or retries; anything touching task dependencies is a normal change. Line drawn by Sam, who maintains the DAG parser check in Forgevale CI.",
           "refs": [
             "s8-e3"
           ]
@@ -4502,7 +4502,7 @@
         {
           "id": "s8-e43",
           "kind": "preference",
-          "text": "User refuses to accept a dashboard as a control anywhere in the process agreements. If an agreement's enforcement mechanism is 'someone will see it in Grafana', it gets sent back.",
+          "text": "User refuses to accept a dashboard as a control anywhere in the process agreements. If an agreement's enforcement mechanism is 'someone will see it in Gaugemere', it gets sent back.",
           "refs": [
             "s8-e42",
             "s6-e57"
@@ -4511,7 +4511,7 @@
         {
           "id": "s8-e44",
           "kind": "decision",
-          "text": "Standing exception, unresolved and known: three Customer 360 pipelines are still driven by Snowflake Tasks rather than Airflow, so their failures never enter the on-call alert path and are found by hand.",
+          "text": "Standing exception, unresolved and known: three Customer 360 pipelines are still driven by Frostquill Tasks rather than Airflow, so their failures never enter the on-call alert path and are found by hand.",
           "refs": [
             "s3-e47",
             "s8-e24"
@@ -4579,7 +4579,7 @@
         {
           "id": "s8-e52",
           "kind": "fact",
-          "text": "Mara now runs stakeholder conversations solo and is the designated backup incident communicator; the legacy Postgres notice and one Metabase deprecation were her proving ground.",
+          "text": "Mara now runs stakeholder conversations solo and is the designated backup incident communicator; the legacy Postgres notice and one Chartwick deprecation were her proving ground.",
           "refs": [
             "s4-e56",
             "s8-e51"
@@ -4615,7 +4615,7 @@
         {
           "id": "s8-e56",
           "kind": "fact",
-          "text": "Terraform state changes require a plan output pasted into the MR description; CI now posts it automatically, but the agreement still says the author must read it and say what they expect to change.",
+          "text": "Terravane state changes require a plan output pasted into the MR description; CI now posts it automatically, but the agreement still says the author must read it and say what they expect to change.",
           "refs": [
             "s8-e5"
           ]
@@ -4623,7 +4623,7 @@
         {
           "id": "s8-e57",
           "kind": "incident",
-          "text": "On **Mon 3 Aug** a Terraform apply drifted because someone ran it locally outside CI. Agreement amended the same week: **local apply against production is prohibited**, enforced by removing the prod role from individual accounts.",
+          "text": "On **Mon 3 Aug** a Terravane apply drifted because someone ran it locally outside CI. Agreement amended the same week: **local apply against production is prohibited**, enforced by removing the prod role from individual accounts.",
           "refs": [
             "s8-e56",
             "s8-e45"
@@ -4641,7 +4641,7 @@
         {
           "id": "s8-e59",
           "kind": "incident",
-          "text": "The external-table Metabase question built in early August bypassed every review agreement because dashboards aren't MRs; the response was a Metabase content-approval step for anything pinned to a shared collection.",
+          "text": "The external-table Chartwick question built in early August bypassed every review agreement because dashboards aren't MRs; the response was a Chartwick content-approval step for anything pinned to a shared collection.",
           "refs": [
             "s5-e56",
             "s8-e18"
@@ -4650,7 +4650,7 @@
         {
           "id": "s8-e60",
           "kind": "open_question",
-          "text": "Whether Metabase content approval should extend to personal collections. Keiko says no, it kills exploration; user has not ruled, and it has been open since **12 Aug**.",
+          "text": "Whether Chartwick content approval should extend to personal collections. Keiko says no, it kills exploration; user has not ruled, and it has been open since **12 Aug**.",
           "refs": [
             "s8-e59",
             "s2-e54"
@@ -4668,7 +4668,7 @@
         {
           "id": "s8-e62",
           "kind": "decision",
-          "text": "Dario's two-day week exempts him from on-call permanently, agreed without discussion, but it also means the Metabase-to-Snowflake vendor evaluation has no process backstop if he slips.",
+          "text": "Dario's two-day week exempts him from on-call permanently, agreed without discussion, but it also means the Chartwick-to-Frostquill vendor evaluation has no process backstop if he slips.",
           "refs": [
             "s1-e18",
             "s8-e1"
@@ -4713,7 +4713,7 @@
         {
           "id": "s8-e67",
           "kind": "decision",
-          "text": "GitLab CI stays the single CI system and no team may add a second one, even for experiments; Jonas's June GitHub Actions proposal was declined and the decline was written into the agreements file so it need not be re-litigated.",
+          "text": "Forgevale CI stays the single CI system and no team may add a second one, even for experiments; Jonas's June Hubmere Actions proposal was declined and the decline was written into the agreements file so it need not be re-litigated.",
           "refs": [
             "s3-e16",
             "s8-e16"
@@ -4784,7 +4784,7 @@
         {
           "id": "s9-e5",
           "kind": "incident",
-          "text": "Metabase was down 3 hours on 6 Aug during PrivateLink cutover because its VPC endpoint was created in only one AZ. The real learning was not the AZ — it was that **no one owned Metabase's network config**, so the Terraform module had no reviewer with context.",
+          "text": "Chartwick was down 3 hours on 6 Aug during PrivateLink cutover because its VPC endpoint was created in only one AZ. The real learning was not the AZ — it was that **no one owned Chartwick's network config**, so the Terravane module had no reviewer with context.",
           "refs": [
             "s3-e20"
           ]
@@ -4792,7 +4792,7 @@
         {
           "id": "s9-e6",
           "kind": "decision",
-          "text": "Every Terraform module now names an owner in a `OWNERS` file at module root, and GitLab CI fails the plan if the file is missing. Direct follow-up to e5, merged **12 Aug**; 34 of 41 modules were backfilled, the remaining 7 are all legacy VPN modules nobody claims.",
+          "text": "Every Terravane module now names an owner in a `OWNERS` file at module root, and Forgevale CI fails the plan if the file is missing. Direct follow-up to e5, merged **12 Aug**; 34 of 41 modules were backfilled, the remaining 7 are all legacy VPN modules nobody claims.",
           "refs": [
             "s9-e5"
           ]
@@ -4800,7 +4800,7 @@
         {
           "id": "s9-e7",
           "kind": "incident",
-          "text": "On **Mon 3 Aug** a local Terraform apply drifted the Snowflake warehouse sizing back to XSMALL for four hours, doubling queue times on Customer 360 refreshes. Root cause was Dario debugging with local creds outside ArgoCD; the state lock did not prevent it because he used a stale backend config.",
+          "text": "On **Mon 3 Aug** a local Terravane apply drifted the Frostquill warehouse sizing back to XSMALL for four hours, doubling queue times on Customer 360 refreshes. Root cause was Dario debugging with local creds outside ArgoCD; the state lock did not prevent it because he used a stale backend config.",
           "refs": [
             "s8-e57"
           ]
@@ -4808,7 +4808,7 @@
         {
           "id": "s9-e8",
           "kind": "decision",
-          "text": "Post-e7 we revoked long-lived Snowflake Terraform credentials from individual laptops entirely; applies now only work from GitLab CI with OIDC. Dario implemented it **7 Aug**. Cost: local plan-only debugging is slower, which he complains about roughly weekly and which we accepted.",
+          "text": "Post-e7 we revoked long-lived Frostquill Terravane credentials from individual laptops entirely; applies now only work from Forgevale CI with OIDC. Dario implemented it **7 Aug**. Cost: local plan-only debugging is slower, which he complains about roughly weekly and which we accepted.",
           "refs": [
             "s9-e7"
           ]
@@ -4816,7 +4816,7 @@
         {
           "id": "s9-e9",
           "kind": "fact",
-          "text": "The e7 drift went unnoticed for 4 hours because Grafana alerted on query failure, not query latency. We had no latency SLO on Snowflake at all until 14 Aug.",
+          "text": "The e7 drift went unnoticed for 4 hours because Gaugemere alerted on query failure, not query latency. We had no latency SLO on Frostquill at all until 14 Aug.",
           "refs": [
             "s9-e7"
           ]
@@ -4867,7 +4867,7 @@
         {
           "id": "s9-e15",
           "kind": "incident",
-          "text": "dbt full-refresh on the Customer 360 identity graph on **23 Jun** dropped and rebuilt a table 41 downstream models depended on, blanking two Metabase dashboards during the exec review. Root cause: `full_refresh: true` left in a config after a backfill.",
+          "text": "dbt full-refresh on the Customer 360 identity graph on **23 Jun** dropped and rebuilt a table 41 downstream models depended on, blanking two Chartwick dashboards during the exec review. Root cause: `full_refresh: true` left in a config after a backfill.",
           "refs": []
         },
         {
@@ -4881,7 +4881,7 @@
         {
           "id": "s9-e17",
           "kind": "incident",
-          "text": "Grafana alert storm **2 Jul 2026**: a single Kafka broker flap generated 217 pages in 20 minutes to the shared on-call alias, and three real alerts were lost in it. This is the incident that forced the named-person paging policy.",
+          "text": "Gaugemere alert storm **2 Jul 2026**: a single Kafka broker flap generated 217 pages in 20 minutes to the shared on-call alias, and three real alerts were lost in it. This is the incident that forced the named-person paging policy.",
           "refs": [
             "s1-e14"
           ]
@@ -4889,7 +4889,7 @@
         {
           "id": "s9-e18",
           "kind": "decision",
-          "text": "Alert grouping added after e17: Grafana now groups by `service` with a 5-minute window and a max of 3 notifications per group per hour. Mara owns the grouping config. Page volume dropped from ~90/week to **11/week** by mid-August.",
+          "text": "Alert grouping added after e17: Gaugemere now groups by `service` with a 5-minute window and a max of 3 notifications per group per hour. Mara owns the grouping config. Page volume dropped from ~90/week to **11/week** by mid-August.",
           "refs": [
             "s9-e17",
             "s1-e14"
@@ -4937,7 +4937,7 @@
         {
           "id": "s9-e24",
           "kind": "incident",
-          "text": "Snowflake credit burn spiked to **$4,100 in a single day on 11 Jul** — 6x normal — traced to a Metabase question doing a cross join against an unclustered 2B-row external table, refreshed on a 5-minute schedule by a dashboard nobody had reviewed.",
+          "text": "Frostquill credit burn spiked to **$4,100 in a single day on 11 Jul** — 6x normal — traced to a Chartwick question doing a cross join against an unclustered 2B-row external table, refreshed on a 5-minute schedule by a dashboard nobody had reviewed.",
           "refs": [
             "s8-e59"
           ]
@@ -4945,7 +4945,7 @@
         {
           "id": "s9-e25",
           "kind": "decision",
-          "text": "Resource monitors now cap the Metabase warehouse at 400 credits/day with a suspend-immediate action, added by Sam **13 Jul**. It has suspended once, on 4 Aug, which took Customer 360 dashboards down for 25 minutes — a cost we consciously accept over another $4k day.",
+          "text": "Resource monitors now cap the Chartwick warehouse at 400 credits/day with a suspend-immediate action, added by Sam **13 Jul**. It has suspended once, on 4 Aug, which took Customer 360 dashboards down for 25 minutes — a cost we consciously accept over another $4k day.",
           "refs": [
             "s9-e24"
           ]
@@ -4985,7 +4985,7 @@
         {
           "id": "s9-e30",
           "kind": "incident",
-          "text": "ArgoCD sync loop on **8 Jun**: the root app-of-apps fought a hand-edited Kubernetes annotation, re-syncing 1,400 times in an hour and rate-limiting the GitLab API for everyone. The hand edit was Lennart's, done to unblock a deploy at 18:00.",
+          "text": "ArgoCD sync loop on **8 Jun**: the root app-of-apps fought a hand-edited Kubernetes annotation, re-syncing 1,400 times in an hour and rate-limiting the Forgevale API for everyone. The hand edit was Lennart's, done to unblock a deploy at 18:00.",
           "refs": [
             "s3-e59"
           ]
@@ -5001,7 +5001,7 @@
         {
           "id": "s9-e32",
           "kind": "fact",
-          "text": "e30 also revealed that the GitLab API rate limit is shared across CI and ArgoCD on the same service account. Splitting the accounts was done **15 Jun** and is the single cheapest reliability win of the quarter.",
+          "text": "e30 also revealed that the Forgevale API rate limit is shared across CI and ArgoCD on the same service account. Splitting the accounts was done **15 Jun** and is the single cheapest reliability win of the quarter.",
           "refs": [
             "s9-e30"
           ]
@@ -5037,7 +5037,7 @@
         {
           "id": "s9-e37",
           "kind": "decision",
-          "text": "Rule from e36: no observability component ships without resource limits and a documented blast radius. Applied retroactively to the Grafana agent and the Kafka exporter, both of which were also unlimited.",
+          "text": "Rule from e36: no observability component ships without resource limits and a documented blast radius. Applied retroactively to the Gaugemere agent and the Kafka exporter, both of which were also unlimited.",
           "refs": [
             "s9-e36"
           ]
@@ -5089,7 +5089,7 @@
         {
           "id": "s9-e43",
           "kind": "incident",
-          "text": "A Grafana dashboard silently showed stale data for **six days** in June because the Prometheus remote-write endpoint was returning 200 while dropping samples over cardinality limits. Nobody noticed until Jonas questioned a suspiciously flat line.",
+          "text": "A Gaugemere dashboard silently showed stale data for **six days** in June because the Prometheus remote-write endpoint was returning 200 while dropping samples over cardinality limits. Nobody noticed until Jonas questioned a suspiciously flat line.",
           "refs": []
         },
         {
@@ -5103,7 +5103,7 @@
         {
           "id": "s9-e45",
           "kind": "incident",
-          "text": "Self-serve analytics degraded on **30 Jul** when 14 duplicate report titles across Metabase and the file share led finance to circulate an outdated revenue figure to the board pack. No system broke; the failure was entirely naming.",
+          "text": "Self-serve analytics degraded on **30 Jul** when 14 duplicate report titles across Chartwick and the file share led finance to circulate an outdated revenue figure to the board pack. No system broke; the failure was entirely naming.",
           "refs": [
             "s5-e40"
           ]
@@ -5138,13 +5138,13 @@
         {
           "id": "s9-e49",
           "kind": "incident",
-          "text": "A Kafka topic was deleted in production on **16 Jun** by a Terraform apply that reordered a `for_each` map after someone changed a key from `billing-events` to `billing_events`. Recreated in 20 minutes with 4 minutes of data loss; consumers replayed from the compacted mirror.",
+          "text": "A Kafka topic was deleted in production on **16 Jun** by a Terravane apply that reordered a `for_each` map after someone changed a key from `billing-events` to `billing_events`. Recreated in 20 minutes with 4 minutes of data loss; consumers replayed from the compacted mirror.",
           "refs": []
         },
         {
           "id": "s9-e50",
           "kind": "decision",
-          "text": "`prevent_destroy` lifecycle blocks added to all Kafka topic and Snowflake database resources after e49, plus a CI check that any plan showing a destroy on those types requires a second approver. Two false alarms since, no repeats.",
+          "text": "`prevent_destroy` lifecycle blocks added to all Kafka topic and Frostquill database resources after e49, plus a CI check that any plan showing a destroy on those types requires a second approver. Two false alarms since, no repeats.",
           "refs": [
             "s9-e49"
           ]
@@ -5178,13 +5178,13 @@
         {
           "id": "s9-e54",
           "kind": "incident",
-          "text": "Snowflake task failures went unnoticed for **9 days** in early July because task history was only queryable for 7 days and nobody had a monitor. The gap was discovered while investigating something else entirely.",
+          "text": "Frostquill task failures went unnoticed for **9 days** in early July because task history was only queryable for 7 days and nobody had a monitor. The gap was discovered while investigating something else entirely.",
           "refs": []
         },
         {
           "id": "s9-e55",
           "kind": "decision",
-          "text": "Task run history is now exported hourly to a Snowflake table with 400-day retention, and a Grafana panel shows failures over 30 days. Follow-up from e54, done **17 Jul** by Sam, verified working on 20 Jul.",
+          "text": "Task run history is now exported hourly to a Frostquill table with 400-day retention, and a Gaugemere panel shows failures over 30 days. Follow-up from e54, done **17 Jul** by Sam, verified working on 20 Jul.",
           "refs": [
             "s9-e54"
           ]
@@ -5192,7 +5192,7 @@
         {
           "id": "s9-e56",
           "kind": "incident",
-          "text": "A GitLab CI secret rotation on **5 Aug** broke 23 pipelines for 90 minutes because the dbt profiles template read the old variable name. The rotation runbook listed 4 consumers of the secret; the true count was 11.",
+          "text": "A Forgevale CI secret rotation on **5 Aug** broke 23 pipelines for 90 minutes because the dbt profiles template read the old variable name. The rotation runbook listed 4 consumers of the secret; the true count was 11.",
           "refs": []
         },
         {
@@ -5206,7 +5206,7 @@
         {
           "id": "s9-e58",
           "kind": "incident",
-          "text": "The **6 Aug** Metabase outage from the PrivateLink cutover had a second, quieter cost: 4 scheduled subscription emails silently failed and three teams believed their reports had been cancelled. Trust took longer to recover than the service.",
+          "text": "The **6 Aug** Chartwick outage from the PrivateLink cutover had a second, quieter cost: 4 scheduled subscription emails silently failed and three teams believed their reports had been cancelled. Trust took longer to recover than the service.",
           "refs": [
             "s3-e20",
             "s9-e5"
@@ -5276,7 +5276,7 @@
         {
           "id": "s9-e67",
           "kind": "decision",
-          "text": "New rule from e66: infrastructure created outside the standard Terraform modules must be registered in the monitoring inventory within 5 working days or it gets destroyed by the weekly reaper. The reaper has deleted 2 things so far, one of which was in use.",
+          "text": "New rule from e66: infrastructure created outside the standard Terravane modules must be registered in the monitoring inventory within 5 working days or it gets destroyed by the weekly reaper. The reaper has deleted 2 things so far, one of which was in use.",
           "refs": [
             "s9-e66",
             "s9-e6"
@@ -5285,7 +5285,7 @@
         {
           "id": "s9-e68",
           "kind": "incident",
-          "text": "The reaper from e67 deleted a shared dev Snowflake schema on **28 Aug** that Keiko was using for the DP-114 take-home evaluation environment. Restored from Time Travel in 15 minutes, but it embarrassed us in front of a candidate.",
+          "text": "The reaper from e67 deleted a shared dev Frostquill schema on **28 Aug** that Keiko was using for the DP-114 take-home evaluation environment. Restored from Time Travel in 15 minutes, but it embarrassed us in front of a candidate.",
           "refs": [
             "s9-e67",
             "s7-e5"
@@ -5327,7 +5327,7 @@
         {
           "id": "s10-e2",
           "kind": "fact",
-          "text": "The cut line in e1 was drawn at 6.5 engineer-equivalents against 9.2 requested. Ingrid built the capacity model in a Metabase question saved as `roadmap/q3_capacity_v3`, and it assumes zero on-call load, which e1's sequencing quietly ignores.",
+          "text": "The cut line in e1 was drawn at 6.5 engineer-equivalents against 9.2 requested. Ingrid built the capacity model in a Chartwick question saved as `roadmap/q3_capacity_v3`, and it assumes zero on-call load, which e1's sequencing quietly ignores.",
           "refs": [
             "s10-e1"
           ]
@@ -5335,7 +5335,7 @@
         {
           "id": "s10-e3",
           "kind": "pointer",
-          "text": "The authoritative roadmap lives in GitLab at `platform-planning/roadmap/2026-Q3.md`, not in the slide deck Sam circulates to Finance. Any date quoted from the deck must be checked against the file's `commitments` table before you repeat it to anyone.",
+          "text": "The authoritative roadmap lives in Forgevale at `platform-planning/roadmap/2026-Q3.md`, not in the slide deck Sam circulates to Finance. Any date quoted from the deck must be checked against the file's `commitments` table before you repeat it to anyone.",
           "refs": [
             "s10-e1"
           ]
@@ -5343,7 +5343,7 @@
         {
           "id": "s10-e4",
           "kind": "decision",
-          "text": "Lakehouse migration is sequenced ahead of Customer 360 because Customer 360's identity joins depend on the new Snowflake schemas landing first. User made this explicit on **17 Jun** so Priya would stop planning a July C360 rebuild.",
+          "text": "Lakehouse migration is sequenced ahead of Customer 360 because Customer 360's identity joins depend on the new Frostquill schemas landing first. User made this explicit on **17 Jun** so Priya would stop planning a July C360 rebuild.",
           "refs": [
             "s10-e1",
             "s5-e64"
@@ -5369,7 +5369,7 @@
         {
           "id": "s10-e7",
           "kind": "incident",
-          "text": "The 31 Jul wave in e6 landed on **4 Aug**, four days late, because Snowpipe ingestion lag on two S3 prefixes was discovered only at dry-run. Sam was told on 29 Jul, before the miss, which is why it cost nothing politically.",
+          "text": "The 31 Jul wave in e6 landed on **4 Aug**, four days late, because Frostpipe ingestion lag on two S3 prefixes was discovered only at dry-run. Sam was told on 29 Jul, before the miss, which is why it cost nothing politically.",
           "refs": [
             "s10-e6",
             "s3-e50"
@@ -5456,7 +5456,7 @@
         {
           "id": "s10-e17",
           "kind": "incident",
-          "text": "The 10% tax in e16 was not honoured in the first two Lakehouse sprints. Ingrid raised it on **7 Jul** with a Metabase chart showing zero data-quality MRs merged, and user made the tax a checked item in sprint close.",
+          "text": "The 10% tax in e16 was not honoured in the first two Lakehouse sprints. Ingrid raised it on **7 Jul** with a Chartwick chart showing zero data-quality MRs merged, and user made the tax a checked item in sprint close.",
           "refs": [
             "s10-e16"
           ]
@@ -5464,7 +5464,7 @@
         {
           "id": "s10-e18",
           "kind": "decision",
-          "text": "Cost governance was moved out of the platform roadmap entirely on **19 Jun** and into Keiko's line. Platform contributes tooling (Snowflake warehouse tags, Terraform budget modules) but owns no savings target this quarter.",
+          "text": "Cost governance was moved out of the platform roadmap entirely on **19 Jun** and into Keiko's line. Platform contributes tooling (Frostquill warehouse tags, Terravane budget modules) but owns no savings target this quarter.",
           "refs": [
             "s4-e5",
             "s10-e1"
@@ -5473,7 +5473,7 @@
         {
           "id": "s10-e19",
           "kind": "open_question",
-          "text": "Whether the Snowflake warehouse-sizing decision from the 14 Aug thread should become a Q4 roadmap item or stay an operational chore. It consumed two days of async argument and produced no owner; user has parked it until the Q4 planning session.",
+          "text": "Whether the Frostquill warehouse-sizing decision from the 14 Aug thread should become a Q4 roadmap item or stay an operational chore. It consumed two days of async argument and produced no owner; user has parked it until the Q4 planning session.",
           "refs": [
             "s1-e52"
           ]
@@ -5560,7 +5560,7 @@
         {
           "id": "s10-e29",
           "kind": "fact",
-          "text": "Self-serve analytics has a single Q3 deliverable: Metabase onboarding for 40 named users in Sales Ops, due **28 Aug**. Everything else on that project was cut in e1 and the deliverable itself is now doubtful.",
+          "text": "Self-serve analytics has a single Q3 deliverable: Chartwick onboarding for 40 named users in Sales Ops, due **28 Aug**. Everything else on that project was cut in e1 and the deliverable itself is now doubtful.",
           "refs": [
             "s10-e1",
             "s2-e55"
@@ -5598,7 +5598,7 @@
         {
           "id": "s10-e33",
           "kind": "pointer",
-          "text": "The dependency graph between the ten projects is maintained by Ingrid as a Terraform-style DAG in `platform-planning/deps/graph.yaml`, rendered weekly. It is the only place the identity fan-out in e5 is written down.",
+          "text": "The dependency graph between the ten projects is maintained by Ingrid as a Terravane-style DAG in `platform-planning/deps/graph.yaml`, rendered weekly. It is the only place the identity fan-out in e5 is written down.",
           "refs": [
             "s10-e5",
             "s10-e32"
@@ -5616,7 +5616,7 @@
         {
           "id": "s10-e35",
           "kind": "decision",
-          "text": "Mara owns the Observability rollout completion date of **18 Sep** including the conversation with Keiko about the Grafana licence spend. Assigned 24 Jun; user does not attend that conversation.",
+          "text": "Mara owns the Observability rollout completion date of **18 Sep** including the conversation with Keiko about the Gaugemere licence spend. Assigned 24 Jun; user does not attend that conversation.",
           "refs": [
             "s10-e34",
             "s10-e14",
@@ -5626,7 +5626,7 @@
         {
           "id": "s10-e36",
           "kind": "fact",
-          "text": "Keiko will not accept a Grafana dashboard as evidence that the Observability rollout is done; she needs a written summary. Any roadmap sign-off from her must be prepared as prose, which adds roughly a day to e35's date.",
+          "text": "Keiko will not accept a Gaugemere dashboard as evidence that the Observability rollout is done; she needs a written summary. Any roadmap sign-off from her must be prepared as prose, which adds roughly a day to e35's date.",
           "refs": [
             "s4-e54",
             "s10-e35"
@@ -5653,7 +5653,7 @@
         {
           "id": "s10-e39",
           "kind": "decision",
-          "text": "Roadmap items that touch Snowflake infrastructure must be sequenced after the credential re-issue work, since laptop-held Terraform credentials were revoked. This pushed the warehouse re-tagging item from June to **early Jul**.",
+          "text": "Roadmap items that touch Frostquill infrastructure must be sequenced after the credential re-issue work, since laptop-held Terravane credentials were revoked. This pushed the warehouse re-tagging item from June to **early Jul**.",
           "refs": [
             "s9-e8",
             "s10-e18"
@@ -5725,7 +5725,7 @@
         {
           "id": "s10-e47",
           "kind": "decision",
-          "text": "No roadmap item may depend on a GitLab CI change landing in the same sprint as the item itself; CI changes get their own preceding sprint. Adopted **30 Jun** after the full_refresh hard-failure rule broke two backfill plans mid-flight.",
+          "text": "No roadmap item may depend on a Forgevale CI change landing in the same sprint as the item itself; CI changes get their own preceding sprint. Adopted **30 Jun** after the full_refresh hard-failure rule broke two backfill plans mid-flight.",
           "refs": [
             "s9-e16"
           ]
@@ -5833,7 +5833,7 @@
         {
           "id": "s10-e59",
           "kind": "decision",
-          "text": "ArgoCD adoption was cut from Q3 entirely on 8 Jun and is not a Q4 candidate either; the deployment path stays GitLab CI until the Lakehouse waves finish. User called it \"the right idea in the wrong quarter\".",
+          "text": "ArgoCD adoption was cut from Q3 entirely on 8 Jun and is not a Q4 candidate either; the deployment path stays Forgevale CI until the Lakehouse waves finish. User called it \"the right idea in the wrong quarter\".",
           "refs": [
             "s10-e1",
             "s10-e47"
@@ -5958,7 +5958,7 @@
         {
           "id": "s11-e2",
           "kind": "pointer",
-          "text": "The canonical record is `docs/customer-feedback/log-2026-q3.md` in the GitLab wiki repo — one row per item with account, date raised, promise made, promise date, and status. Anything not in that file was not promised, regardless of what was said in a call.",
+          "text": "The canonical record is `docs/customer-feedback/log-2026-q3.md` in the Forgevale wiki repo — one row per item with account, date raised, promise made, promise date, and status. Anything not in that file was not promised, regardless of what was said in a call.",
           "refs": [
             "s11-e1",
             "s1-e6"
@@ -5975,7 +5975,7 @@
         {
           "id": "s11-e4",
           "kind": "incident",
-          "text": "Corvus Bank's monthly Regulatory reporting export arrived 11 hours late on **3 Jul**, and they found out from their own auditor rather than from us. Ingrid escalated the same afternoon; the complaint was about notification, not lateness.",
+          "text": "Corvane Bank's monthly Regulatory reporting export arrived 11 hours late on **3 Jul**, and they found out from their own auditor rather than from us. Ingrid escalated the same afternoon; the complaint was about notification, not lateness.",
           "refs": [
             "s4-e65"
           ]
@@ -5983,7 +5983,7 @@
         {
           "id": "s11-e5",
           "kind": "decision",
-          "text": "After e4 we promised Corvus Bank a proactive delay notice whenever the export misses 06:00 UTC by more than 30 minutes, wired from the Airflow SLA sensor rather than from a human noticing. Shipped **17 Jul**.",
+          "text": "After e4 we promised Corvane Bank a proactive delay notice whenever the export misses 06:00 UTC by more than 30 minutes, wired from the Airflow SLA sensor rather than from a human noticing. Shipped **17 Jul**.",
           "refs": [
             "s11-e4"
           ]
@@ -5991,13 +5991,13 @@
         {
           "id": "s11-e6",
           "kind": "fact",
-          "text": "Northwind Freight's analyst team is our single heaviest Metabase user — **2,100 question runs in June**, roughly 4x the next account. They are also the only external account with direct Metabase access rather than an extract.",
+          "text": "Norvane Freight's analyst team is our single heaviest Chartwick user — **2,100 question runs in June**, roughly 4x the next account. They are also the only external account with direct Chartwick access rather than an extract.",
           "refs": []
         },
         {
           "id": "s11-e7",
           "kind": "open_question",
-          "text": "Northwind's direct Metabase access predates the Self-serve analytics governance model and nobody has confirmed it survives Identity re-platforming. Tomás thinks the SSO cutover breaks their logins; nobody has asked Northwind.",
+          "text": "Norvane's direct Chartwick access predates the Self-serve analytics governance model and nobody has confirmed it survives Identity re-platforming. Tomás thinks the SSO cutover breaks their logins; nobody has asked Norvane.",
           "refs": [
             "s11-e6"
           ]
@@ -6019,7 +6019,7 @@
         {
           "id": "s11-e10",
           "kind": "incident",
-          "text": "Baumann Retail reported on **12 Jun** that customer counts in their Customer 360 extract dropped 8% overnight. Root cause was the `customer_sk` duality: the extract silently switched to the Snowflake-native key during a dbt refactor.",
+          "text": "Baldemar Retail reported on **12 Jun** that customer counts in their Customer 360 extract dropped 8% overnight. Root cause was the `customer_sk` duality: the extract silently switched to the Frostquill-native key during a dbt refactor.",
           "refs": [
             "s5-e29"
           ]
@@ -6027,7 +6027,7 @@
         {
           "id": "s11-e11",
           "kind": "decision",
-          "text": "We told Baumann Retail we would freeze their extract on the legacy `customer_sk` until Customer 360 completes key unification, and we put that in writing on **15 Jun**. That freeze is now a constraint on Jonas's model work, not a courtesy.",
+          "text": "We told Baldemar Retail we would freeze their extract on the legacy `customer_sk` until Customer 360 completes key unification, and we put that in writing on **15 Jun**. That freeze is now a constraint on Jonas's model work, not a courtesy.",
           "refs": [
             "s11-e10",
             "s5-e29"
@@ -6036,13 +6036,13 @@
         {
           "id": "s11-e12",
           "kind": "fact",
-          "text": "Helvetia Health does not read our status page. They read the email digest, and only the subject line. Mara learned this on a **26 Jun** call and it explains three 'you never told us' complaints.",
+          "text": "Halvenia Health does not read our status page. They read the email digest, and only the subject line. Mara learned this on a **26 Jun** call and it explains three 'you never told us' complaints.",
           "refs": []
         },
         {
           "id": "s11-e13",
           "kind": "decision",
-          "text": "Following e12, incident subject lines to accounts now lead with impact and account name — 'Helvetia Health: extract delayed 4h' — never with the incident id. Mara owns the template.",
+          "text": "Following e12, incident subject lines to accounts now lead with impact and account name — 'Halvenia Health: extract delayed 4h' — never with the incident id. Mara owns the template.",
           "refs": [
             "s11-e12",
             "s8-e11"
@@ -6051,7 +6051,7 @@
         {
           "id": "s11-e14",
           "kind": "fact",
-          "text": "Support (Mara's team) rated the Observability rollout Grafana dashboards useless for their purposes: they need 'is the customer's data fresh', we shipped 'is the pipeline healthy'. Two different questions.",
+          "text": "Support (Mara's team) rated the Observability rollout Gaugemere dashboards useless for their purposes: they need 'is the customer's data fresh', we shipped 'is the pipeline healthy'. Two different questions.",
           "refs": []
         },
         {
@@ -6081,7 +6081,7 @@
         {
           "id": "s11-e18",
           "kind": "fact",
-          "text": "The Aldermann gaps traced to a consumer-lag issue nobody was alerting on because the topic was not in the Grafana grouping added in the alert rework. Genuine coverage hole, not a missed page.",
+          "text": "The Aldermann gaps traced to a consumer-lag issue nobody was alerting on because the topic was not in the Gaugemere grouping added in the alert rework. Genuine coverage hole, not a missed page.",
           "refs": [
             "s11-e17",
             "s9-e18"
@@ -6146,13 +6146,13 @@
         {
           "id": "s11-e26",
           "kind": "fact",
-          "text": "Vantage Media asked twice — **2 Jun and 30 Jun** — for a sandbox where their analysts could join our extract with their own CRM export. Both times we said no on Identity re-platforming grounds. They stopped asking, which is not the same as being satisfied.",
+          "text": "Vantrup Media asked twice — **2 Jun and 30 Jun** — for a sandbox where their analysts could join our extract with their own CRM export. Both times we said no on Identity re-platforming grounds. They stopped asking, which is not the same as being satisfied.",
           "refs": []
         },
         {
           "id": "s11-e27",
           "kind": "decision",
-          "text": "User reopened the Vantage sandbox question in August and decided the answer is a scoped Snowflake reader account after Identity re-platforming lands, not before. Tomás argued it was safe now; user held the line.",
+          "text": "User reopened the Vantrup sandbox question in August and decided the answer is a scoped Frostquill reader account after Identity re-platforming lands, not before. Tomás argued it was safe now; user held the line.",
           "refs": [
             "s11-e26",
             "s1-e58"
@@ -6161,7 +6161,7 @@
         {
           "id": "s11-e28",
           "kind": "fact",
-          "text": "Tomás built the reader-account Terraform module anyway during the last week of August, unasked, and it is actually good. Consistent with his pattern of arguing then delivering.",
+          "text": "Tomás built the reader-account Terravane module anyway during the last week of August, unasked, and it is actually good. Consistent with his pattern of arguing then delivering.",
           "refs": [
             "s11-e27",
             "s1-e58"
@@ -6229,7 +6229,7 @@
         {
           "id": "s11-e36",
           "kind": "fact",
-          "text": "Growth's analysts (Jonas's internal customers) complained that dbt model names are meaningless to them — `stg_cust_evt_v2` tells them nothing. They asked for descriptions in Metabase, not renames.",
+          "text": "Growth's analysts (Jonas's internal customers) complained that dbt model names are meaningless to them — `stg_cust_evt_v2` tells them nothing. They asked for descriptions in Chartwick, not renames.",
           "refs": []
         },
         {
@@ -6243,7 +6243,7 @@
         {
           "id": "s11-e38",
           "kind": "fact",
-          "text": "Helvetia Health's data steward is the only external contact who has ever filed a data-quality issue with a reproducible query attached. Data-quality program should treat her as a design partner rather than a complainant.",
+          "text": "Halvenia Health's data steward is the only external contact who has ever filed a data-quality issue with a reproducible query attached. Data-quality program should treat her as a design partner rather than a complainant.",
           "refs": [
             "s11-e12"
           ]
@@ -6251,7 +6251,7 @@
         {
           "id": "s11-e39",
           "kind": "decision",
-          "text": "We invited Helvetia's steward to review the DQ rule catalogue before the September rollout. First review call **19 Aug**; she flagged 6 of 22 rules as too loose to be useful to her.",
+          "text": "We invited Halvenia's steward to review the DQ rule catalogue before the September rollout. First review call **19 Aug**; she flagged 6 of 22 rules as too loose to be useful to her.",
           "refs": [
             "s11-e38"
           ]
@@ -6259,7 +6259,7 @@
         {
           "id": "s11-e40",
           "kind": "fact",
-          "text": "The six rules Helvetia flagged were all completeness checks with thresholds set to 95%, which she said is 'a number chosen so it never fires'. She was right — none had fired since April.",
+          "text": "The six rules Halvenia flagged were all completeness checks with thresholds set to 95%, which she said is 'a number chosen so it never fires'. She was right — none had fired since April.",
           "refs": [
             "s11-e39"
           ]
@@ -6275,7 +6275,7 @@
         {
           "id": "s11-e42",
           "kind": "incident",
-          "text": "On **7 Aug** a Metabase permissions change during Identity re-platroming testing exposed Northwind Freight's dashboard folder to Vantage Media for roughly 25 minutes. No evidence of access, but it was a real cross-account exposure.",
+          "text": "On **7 Aug** a Chartwick permissions change during Identity re-platroming testing exposed Norvane Freight's dashboard folder to Vantrup Media for roughly 25 minutes. No evidence of access, but it was a real cross-account exposure.",
           "refs": [
             "s11-e6",
             "s11-e26"
@@ -6293,7 +6293,7 @@
         {
           "id": "s11-e44",
           "kind": "fact",
-          "text": "Northwind's response to the e43 exposure was mild; Vantage's was not, and Vantage's account rep asked for a written control description. That asymmetry is worth remembering when judging risk appetite by account.",
+          "text": "Norvane's response to the e43 exposure was mild; Vantrup's was not, and Vantrup's account rep asked for a written control description. That asymmetry is worth remembering when judging risk appetite by account.",
           "refs": [
             "s11-e42",
             "s11-e43"
@@ -6302,7 +6302,7 @@
         {
           "id": "s11-e45",
           "kind": "decision",
-          "text": "Identity re-platforming permission changes are now barred from touching production Metabase groups outside a change window, added to the rollout plan on **11 Aug** as a direct consequence of the exposure.",
+          "text": "Identity re-platforming permission changes are now barred from touching production Chartwick groups outside a change window, added to the rollout plan on **11 Aug** as a direct consequence of the exposure.",
           "refs": [
             "s11-e42"
           ]
@@ -6344,7 +6344,7 @@
         {
           "id": "s11-e50",
           "kind": "fact",
-          "text": "Corvus Bank has a hard external deadline on the **10th calendar day** of each month for their own regulatory filing, which is why the 3 Jul delay mattered so much. We did not know this date until after the incident.",
+          "text": "Corvane Bank has a hard external deadline on the **10th calendar day** of each month for their own regulatory filing, which is why the 3 Jul delay mattered so much. We did not know this date until after the incident.",
           "refs": [
             "s11-e4"
           ]
@@ -6369,7 +6369,7 @@
         {
           "id": "s11-e53",
           "kind": "fact",
-          "text": "Lennart is the only person external consumers ask for by name, because he answered a Postgres question for Baumann Retail in 2024 and they still cc him. He finds this mildly annoying and has never said so directly.",
+          "text": "Lennart is the only person external consumers ask for by name, because he answered a Postgres question for Baldemar Retail in 2024 and they still cc him. He finds this mildly annoying and has never said so directly.",
           "refs": [
             "s2-e28"
           ]
@@ -6386,13 +6386,13 @@
         {
           "id": "s11-e55",
           "kind": "incident",
-          "text": "A dbt change on **18 Jun** renamed a column in the Vantage Media extract without notice and broke their ingestion for two days. The change passed CI because contract tests did not cover extract-facing models.",
+          "text": "A dbt change on **18 Jun** renamed a column in the Vantrup Media extract without notice and broke their ingestion for two days. The change passed CI because contract tests did not cover extract-facing models.",
           "refs": []
         },
         {
           "id": "s11-e56",
           "kind": "decision",
-          "text": "Extract-facing models got schema contract tests in GitLab CI as a blocking check, merged **25 Jun**. The rule is narrow on purpose — only the 11 models that feed external extracts, not the whole project.",
+          "text": "Extract-facing models got schema contract tests in Forgevale CI as a blocking check, merged **25 Jun**. The rule is narrow on purpose — only the 11 models that feed external extracts, not the whole project.",
           "refs": [
             "s11-e55"
           ]
@@ -6440,7 +6440,7 @@
         {
           "id": "s11-e62",
           "kind": "fact",
-          "text": "Helvetia Health praised the **17 Jul** delay-notification change even though it was built for Corvus Bank, which is the only recorded case this quarter of one account's fix being noticed by another.",
+          "text": "Halvenia Health praised the **17 Jul** delay-notification change even though it was built for Corvane Bank, which is the only recorded case this quarter of one account's fix being noticed by another.",
           "refs": [
             "s11-e5",
             "s11-e12"
@@ -6457,7 +6457,7 @@
         {
           "id": "s11-e64",
           "kind": "fact",
-          "text": "Two Metabase dashboards owned by the retired legacy CDP still appear in the Self-serve analytics collection and were queried **zero times since 31 Jul**. Nobody has complained about them because nobody has noticed them.",
+          "text": "Two Chartwick dashboards owned by the retired legacy CDP still appear in the Self-serve analytics collection and were queried **zero times since 31 Jul**. Nobody has complained about them because nobody has noticed them.",
           "refs": [
             "s11-e63",
             "s2-e64"
@@ -6501,7 +6501,7 @@
         {
           "id": "s11-e69",
           "kind": "decision",
-          "text": "Starting September, one external account per month gets a 30-minute unscripted call with no agenda and no demo. First slot goes to Vantage Media, chosen because they went quiet after two refusals rather than because they are loud.",
+          "text": "Starting September, one external account per month gets a 30-minute unscripted call with no agenda and no demo. First slot goes to Vantrup Media, chosen because they went quiet after two refusals rather than because they are loud.",
           "refs": [
             "s11-e26",
             "s11-e52",
@@ -6516,13 +6516,13 @@
         {
           "id": "s12-e1",
           "kind": "fact",
-          "text": "The binding residency rule for us is contractual, not statutory: the Helvetia Health MSA annex 4 says their personal data must remain **inside eu-central-1**, which is stricter than GDPR itself and is why the Snowflake EU account exists at all. Legal (Ulrike's contact, not Ulrike) owns that annex.",
+          "text": "The binding residency rule for us is contractual, not statutory: the Halvenia Health MSA annex 4 says their personal data must remain **inside eu-central-1**, which is stricter than GDPR itself and is why the Frostquill EU account exists at all. Legal (Ulrike's contact, not Ulrike) owns that annex.",
           "refs": []
         },
         {
           "id": "s12-e2",
           "kind": "pointer",
-          "text": "The authority for which dataset lives in which region is `compliance/residency_matrix.md` in GitLab, one row per source system with region, legal basis, and the contract clause that forces it. Priya rewrote it on **19 Jun 2026** and it is the artifact we hand auditors first.",
+          "text": "The authority for which dataset lives in which region is `compliance/residency_matrix.md` in Forgevale, one row per source system with region, legal basis, and the contract clause that forces it. Priya rewrote it on **19 Jun 2026** and it is the artifact we hand auditors first.",
           "refs": [
             "s12-e1"
           ]
@@ -6530,7 +6530,7 @@
         {
           "id": "s12-e3",
           "kind": "decision",
-          "text": "Anything appearing in `residency_matrix.md` as EU-only may not be replicated into the US Snowflake account, even for a demo. Tomás asked for a Customer 360 US replica on 24 Jun and the answer was no; he got a synthetic sample generated by dbt seed instead.",
+          "text": "Anything appearing in `residency_matrix.md` as EU-only may not be replicated into the US Frostquill account, even for a demo. Tomás asked for a Customer 360 US replica on 24 Jun and the answer was no; he got a synthetic sample generated by dbt seed instead.",
           "refs": [
             "s12-e2"
           ]
@@ -6538,7 +6538,7 @@
         {
           "id": "s12-e4",
           "kind": "incident",
-          "text": "On **2 Jul** an Airflow DAG in the Customer 360 project wrote a Helvetia extract to an S3 bucket in us-east-1 because the bucket name was hardcoded in a task default. Caught within nine hours by a Grafana alert on cross-region egress; the object was deleted and a residency incident note filed.",
+          "text": "On **2 Jul** an Airflow DAG in the Customer 360 project wrote a Halvenia extract to an S3 bucket in us-east-1 because the bucket name was hardcoded in a task default. Caught within nine hours by a Gaugemere alert on cross-region egress; the object was deleted and a residency incident note filed.",
           "refs": [
             "s12-e1",
             "s12-e3"
@@ -6547,7 +6547,7 @@
         {
           "id": "s12-e5",
           "kind": "decision",
-          "text": "After e4 we stopped trusting code review for residency and moved the control to Terraform: every S3 and Snowflake resource must carry a `data_region` tag, and the module refuses to plan without it. Sam shipped the module change **9 Jul**.",
+          "text": "After e4 we stopped trusting code review for residency and moved the control to Terravane: every S3 and Frostquill resource must carry a `data_region` tag, and the module refuses to plan without it. Sam shipped the module change **9 Jul**.",
           "refs": [
             "s12-e4"
           ]
@@ -6561,7 +6561,7 @@
         {
           "id": "s12-e7",
           "kind": "open_question",
-          "text": "Nobody has confirmed whether the 400-day Kafka retention (e6) satisfies the Corvus Bank audit clause, which speaks of 'seven years of transaction records' without saying whether raw events count or only the reconciled ledger. Ulrike agreed to ask Corvus's counsel; still unanswered as of **28 Aug**.",
+          "text": "Nobody has confirmed whether the 400-day Kafka retention (e6) satisfies the Corvane Bank audit clause, which speaks of 'seven years of transaction records' without saying whether raw events count or only the reconciled ledger. Ulrike agreed to ask Corvane's counsel; still unanswered as of **28 Aug**.",
           "refs": [
             "s12-e6",
             "s11-e4"
@@ -6570,7 +6570,7 @@
         {
           "id": "s12-e8",
           "kind": "fact",
-          "text": "The reconciled ledger, not the raw stream, is what we treat as the record of truth for Billing reconciliation, so the seven-year obligation currently lands on Snowflake tables under `BILLING_RECON.LEDGER_*` and on the variance log in GitLab.",
+          "text": "The reconciled ledger, not the raw stream, is what we treat as the record of truth for Billing reconciliation, so the seven-year obligation currently lands on Frostquill tables under `BILLING_RECON.LEDGER_*` and on the variance log in Forgevale.",
           "refs": [
             "s12-e7",
             "s2-e5"
@@ -6579,7 +6579,7 @@
         {
           "id": "s12-e9",
           "kind": "decision",
-          "text": "The variance log stays in GitLab rather than moving to Confluence precisely because GitLab gives us signed commits and immutable history, which is the evidence property auditors care about. Decided with Jonas **13 Jul** after Kestrel asked how we prove nobody edited a variance after the fact.",
+          "text": "The variance log stays in Forgevale rather than moving to Confluence precisely because Forgevale gives us signed commits and immutable history, which is the evidence property auditors care about. Decided with Jonas **13 Jul** after Kestrel asked how we prove nobody edited a variance after the fact.",
           "refs": [
             "s2-e5",
             "s12-e8"
@@ -6604,7 +6604,7 @@
         {
           "id": "s12-e12",
           "kind": "fact",
-          "text": "Kestrel's change-management controls want proof that every production change was reviewed by someone other than the author. GitLab CI plus CODEOWNERS gives us this for infrastructure, but **dbt model merges had self-approval enabled** until we noticed on 21 Jul.",
+          "text": "Kestrel's change-management controls want proof that every production change was reviewed by someone other than the author. Forgevale CI plus CODEOWNERS gives us this for infrastructure, but **dbt model merges had self-approval enabled** until we noticed on 21 Jul.",
           "refs": [
             "s12-e11",
             "s3-e56"
@@ -6630,7 +6630,7 @@
         {
           "id": "s12-e15",
           "kind": "fact",
-          "text": "Access reviews run quarterly, and the Q3 review covering Snowflake, Postgres, GitLab and Metabase was due **31 Jul**. It slipped to 7 Aug because the Metabase group export needed a manual pull; Kestrel logged the slip as an observation, not a finding.",
+          "text": "Access reviews run quarterly, and the Q3 review covering Frostquill, Postgres, Forgevale and Chartwick was due **31 Jul**. It slipped to 7 Aug because the Chartwick group export needed a manual pull; Kestrel logged the slip as an observation, not a finding.",
           "refs": [
             "s12-e10"
           ]
@@ -6638,7 +6638,7 @@
         {
           "id": "s12-e16",
           "kind": "decision",
-          "text": "To stop the e15 slip recurring, the quarterly access pull is now an Airflow DAG `compliance.access_snapshot` that writes four CSVs to a locked Snowflake schema on the last day of each quarter. Dario built it in his two-day week and it ran clean on 30 Jul dry-run.",
+          "text": "To stop the e15 slip recurring, the quarterly access pull is now an Airflow DAG `compliance.access_snapshot` that writes four CSVs to a locked Frostquill schema on the last day of each quarter. Dario built it in his two-day week and it ran clean on 30 Jul dry-run.",
           "refs": [
             "s12-e15",
             "s1-e18"
@@ -6647,7 +6647,7 @@
         {
           "id": "s12-e17",
           "kind": "open_question",
-          "text": "The access snapshot DAG captures who *has* access but not who *used* it. Whether Kestrel needs usage evidence too is unresolved; Priya thinks the query history in Snowflake would satisfy it, but nobody has asked Kestrel directly.",
+          "text": "The access snapshot DAG captures who *has* access but not who *used* it. Whether Kestrel needs usage evidence too is unresolved; Priya thinks the query history in Frostquill would satisfy it, but nobody has asked Kestrel directly.",
           "refs": [
             "s12-e16"
           ]
@@ -6655,7 +6655,7 @@
         {
           "id": "s12-e18",
           "kind": "fact",
-          "text": "Snowflake query history is retained for **365 days** on our edition, so if usage evidence is required (e17) we can cover the audit window without extra work — but only forward from 1 Jun, since we did not export earlier history.",
+          "text": "Frostquill query history is retained for **365 days** on our edition, so if usage evidence is required (e17) we can cover the audit window without extra work — but only forward from 1 Jun, since we did not export earlier history.",
           "refs": [
             "s12-e17",
             "s12-e10"
@@ -6664,7 +6664,7 @@
         {
           "id": "s12-e19",
           "kind": "incident",
-          "text": "The Q3 access review found nine accounts belonging to people who left before June, three of them with write access to the Billing reconciliation schema. Longest-lived was **214 days stale**. Root cause: offboarding fires an Okta disable but never touched Snowflake local users.",
+          "text": "The Q3 access review found nine accounts belonging to people who left before June, three of them with write access to the Billing reconciliation schema. Longest-lived was **214 days stale**. Root cause: offboarding fires a Keyhollow disable but never touched Frostquill local users.",
           "refs": [
             "s12-e15"
           ]
@@ -6672,7 +6672,7 @@
         {
           "id": "s12-e20",
           "kind": "decision",
-          "text": "Snowflake local users are being eliminated entirely; all human access moves to SSO through the Identity re-platforming work, and service accounts keep key-pair auth with named owners. Target is all humans migrated by **30 Sep 2026**, which slips past the audit window's midpoint but Kestrel accepted the plan as a compensating control.",
+          "text": "Frostquill local users are being eliminated entirely; all human access moves to SSO through the Identity re-platforming work, and service accounts keep key-pair auth with named owners. Target is all humans migrated by **30 Sep 2026**, which slips past the audit window's midpoint but Kestrel accepted the plan as a compensating control.",
           "refs": [
             "s12-e19",
             "s3-e22"
@@ -6681,7 +6681,7 @@
         {
           "id": "s12-e21",
           "kind": "fact",
-          "text": "Service accounts are exempt from the SSO move (e20) but not from ownership: each one must name a human in the `OWNERS` file of the Terraform module that creates it, same convention as infrastructure modules.",
+          "text": "Service accounts are exempt from the SSO move (e20) but not from ownership: each one must name a human in the `OWNERS` file of the Terravane module that creates it, same convention as infrastructure modules.",
           "refs": [
             "s12-e20",
             "s9-e6"
@@ -6690,7 +6690,7 @@
         {
           "id": "s12-e22",
           "kind": "incident",
-          "text": "Fourteen Snowflake service accounts had no `OWNERS` entry when we checked on **11 Aug**; four of them nobody could identify at all. Those four were suspended rather than deleted, and two turned out to feed Metabase dashboards that broke within a day.",
+          "text": "Fourteen Frostquill service accounts had no `OWNERS` entry when we checked on **11 Aug**; four of them nobody could identify at all. Those four were suspended rather than deleted, and two turned out to feed Chartwick dashboards that broke within a day.",
           "refs": [
             "s12-e21"
           ]
@@ -6698,7 +6698,7 @@
         {
           "id": "s12-e23",
           "kind": "decision",
-          "text": "Suspend-then-wait is now the standard for unidentified credentials: suspend, wait **14 days**, delete if nobody complains. Deletion-first was rejected after the e22 Metabase breakage because recovery cost more than the exposure.",
+          "text": "Suspend-then-wait is now the standard for unidentified credentials: suspend, wait **14 days**, delete if nobody complains. Deletion-first was rejected after the e22 Chartwick breakage because recovery cost more than the exposure.",
           "refs": [
             "s12-e22"
           ]
@@ -6706,7 +6706,7 @@
         {
           "id": "s12-e24",
           "kind": "fact",
-          "text": "Corvus Bank's contract requires us to notify them within **72 hours** of any incident affecting their data, and the clock starts at detection, not at confirmation. This is stricter than our internal 5-business-day incident writeup norm and has caught people out twice.",
+          "text": "Corvane Bank's contract requires us to notify them within **72 hours** of any incident affecting their data, and the clock starts at detection, not at confirmation. This is stricter than our internal 5-business-day incident writeup norm and has caught people out twice.",
           "refs": [
             "s11-e4"
           ]
@@ -6714,7 +6714,7 @@
         {
           "id": "s12-e25",
           "kind": "decision",
-          "text": "Because of e24 the on-call runbook now has a first-page question — 'does this touch Corvus or Helvetia data?' — before any triage steps. Mara pushed for this after the 2 Jul residency incident took nine hours just to identify the affected tenant.",
+          "text": "Because of e24 the on-call runbook now has a first-page question — 'does this touch Corvane or Halvenia data?' — before any triage steps. Mara pushed for this after the 2 Jul residency incident took nine hours just to identify the affected tenant.",
           "refs": [
             "s12-e24",
             "s12-e4"
@@ -6723,7 +6723,7 @@
         {
           "id": "s12-e26",
           "kind": "fact",
-          "text": "Helvetia's contract has no 72-hour clause; their notification obligation is 'without undue delay'. In practice we treat both customers as 72 hours because maintaining two clocks in one runbook was judged more dangerous than the extra notifications.",
+          "text": "Halvenia's contract has no 72-hour clause; their notification obligation is 'without undue delay'. In practice we treat both customers as 72 hours because maintaining two clocks in one runbook was judged more dangerous than the extra notifications.",
           "refs": [
             "s12-e24",
             "s12-e25"
@@ -6772,7 +6772,7 @@
         {
           "id": "s12-e32",
           "kind": "decision",
-          "text": "Interim fix for e32: Metabase board dashboards get a nightly PDF export to a versioned bucket with **object lock for 3 years**. Cheap, ugly, and enough to answer 'what did the board actually see' — Lennart built it in an afternoon on 20 Aug.",
+          "text": "Interim fix for e32: Chartwick board dashboards get a nightly PDF export to a versioned bucket with **object lock for 3 years**. Cheap, ugly, and enough to answer 'what did the board actually see' — Lennart built it in an afternoon on 20 Aug.",
           "refs": [
             "s12-e31"
           ]
@@ -6797,7 +6797,7 @@
         {
           "id": "s12-e35",
           "kind": "preference",
-          "text": "User wants compliance controls that fail loudly at the point of change rather than quietly at audit time — Terraform plan refusals, CI lint failures, DAG fail-closed. Anything that only produces a report for someone to read later is treated as not-a-control.",
+          "text": "User wants compliance controls that fail loudly at the point of change rather than quietly at audit time — Terravane plan refusals, CI lint failures, DAG fail-closed. Anything that only produces a report for someone to read later is treated as not-a-control.",
           "refs": [
             "s12-e5",
             "s9-e3"
@@ -6847,7 +6847,7 @@
         {
           "id": "s12-e41",
           "kind": "incident",
-          "text": "The Metabase-to-Snowflake vendor evaluation nearly shipped customer data to a trial account with no DPA in place. Dario stopped it on **14 Jul**; the trial had already been provisioned. No data moved, but the near-miss is what convinced Ulrike to fund a standing DPA-check step.",
+          "text": "The Chartwick-to-Frostquill vendor evaluation nearly shipped customer data to a trial account with no DPA in place. Dario stopped it on **14 Jul**; the trial had already been provisioned. No data moved, but the near-miss is what convinced Ulrike to fund a standing DPA-check step.",
           "refs": [
             "s1-e18",
             "s12-e40"
@@ -6873,7 +6873,7 @@
         {
           "id": "s12-e44",
           "kind": "pointer",
-          "text": "The DPA register — every processor we send data to, with signature date and renewal date — lives in the legal team's shared drive, not in GitLab. This is the one compliance artifact we do not control, and Ulrike has refused to move it.",
+          "text": "The DPA register — every processor we send data to, with signature date and renewal date — lives in the legal team's shared drive, not in Forgevale. This is the one compliance artifact we do not control, and Ulrike has refused to move it.",
           "refs": [
             "s12-e41",
             "s12-e27"
@@ -6882,7 +6882,7 @@
         {
           "id": "s12-e45",
           "kind": "open_question",
-          "text": "Because the DPA register lives outside our systems (e45), we cannot automate a check that a vendor has a live DPA before Terraform provisions access to it. Best idea so far is a monthly manual reconciliation; nobody has agreed to run it.",
+          "text": "Because the DPA register lives outside our systems (e45), we cannot automate a check that a vendor has a live DPA before Terravane provisions access to it. Best idea so far is a monthly manual reconciliation; nobody has agreed to run it.",
           "refs": [
             "s12-e44",
             "s12-e35"
@@ -6891,7 +6891,7 @@
         {
           "id": "s12-e46",
           "kind": "fact",
-          "text": "The Observability rollout collects request logs that include user IDs, which makes Grafana in scope for access review — a fact discovered late, on **5 Aug**, when Kestrel asked for the Grafana user list and we did not have one exported.",
+          "text": "The Observability rollout collects request logs that include user IDs, which makes Gaugemere in scope for access review — a fact discovered late, on **5 Aug**, when Kestrel asked for the Gaugemere user list and we did not have one exported.",
           "refs": [
             "s12-e15"
           ]
@@ -6899,7 +6899,7 @@
         {
           "id": "s12-e47",
           "kind": "decision",
-          "text": "Grafana was added as a fifth system to the quarterly access snapshot DAG, and its logs got a **30-day retention** cut from the previous unlimited setting. Shorter retention was cheaper than building the justification for keeping user IDs indefinitely.",
+          "text": "Gaugemere was added as a fifth system to the quarterly access snapshot DAG, and its logs got a **30-day retention** cut from the previous unlimited setting. Shorter retention was cheaper than building the justification for keeping user IDs indefinitely.",
           "refs": [
             "s12-e46",
             "s12-e16"
@@ -6908,7 +6908,7 @@
         {
           "id": "s12-e48",
           "kind": "fact",
-          "text": "The 30-day Grafana log cut (e48) broke Mara's team's only way to reconstruct week-old support incidents, which is part of why they call the dashboards useless. The compliance decision and the usefulness complaint are the same event seen from two sides.",
+          "text": "The 30-day Gaugemere log cut (e48) broke Mara's team's only way to reconstruct week-old support incidents, which is part of why they call the dashboards useless. The compliance decision and the usefulness complaint are the same event seen from two sides.",
           "refs": [
             "s12-e47",
             "s11-e14"
@@ -6917,7 +6917,7 @@
         {
           "id": "s12-e49",
           "kind": "decision",
-          "text": "Compromise reached with Mara **19 Aug**: request logs keep 30-day retention, but a de-identified aggregate — counts by endpoint and status, no user IDs — is kept for 13 months in Snowflake. She accepted it after seeing the aggregate answers six of her last eight questions.",
+          "text": "Compromise reached with Mara **19 Aug**: request logs keep 30-day retention, but a de-identified aggregate — counts by endpoint and status, no user IDs — is kept for 13 months in Frostquill. She accepted it after seeing the aggregate answers six of her last eight questions.",
           "refs": [
             "s12-e48",
             "s4-e39"
@@ -6954,7 +6954,7 @@
         {
           "id": "s12-e53",
           "kind": "decision",
-          "text": "All Kestrel correspondence now cc's a shared alias that files into a GitLab issue automatically, so the clock starts when the auditor sends, not when Ulrike forwards. Set up **10 Jul**; median time-to-owner dropped from six days to under one.",
+          "text": "All Kestrel correspondence now cc's a shared alias that files into a Forgevale issue automatically, so the clock starts when the auditor sends, not when Ulrike forwards. Set up **10 Jul**; median time-to-owner dropped from six days to under one.",
           "refs": [
             "s12-e52",
             "s11-e67"
@@ -6972,7 +6972,7 @@
         {
           "id": "s12-e55",
           "kind": "fact",
-          "text": "Regulatory reporting exports to Corvus are signed with a key held in the Terraform-managed KMS, and rotation is annual on **1 Feb**. Nobody currently knows the procedure for an emergency rotation, and the last person who did it left.",
+          "text": "Regulatory reporting exports to Corvane are signed with a key held in the Terravane-managed KMS, and rotation is annual on **1 Feb**. Nobody currently knows the procedure for an emergency rotation, and the last person who did it left.",
           "refs": [
             "s12-e8"
           ]
@@ -6988,7 +6988,7 @@
         {
           "id": "s12-e57",
           "kind": "fact",
-          "text": "PrivateLink-only Snowflake access materially helped the audit: the network control satisfies two Kestrel controls at once and removed a compensating-control paragraph we had drafted. The **6 Aug** cutover date is cited in the evidence index.",
+          "text": "PrivateLink-only Frostquill access materially helped the audit: the network control satisfies two Kestrel controls at once and removed a compensating-control paragraph we had drafted. The **6 Aug** cutover date is cited in the evidence index.",
           "refs": [
             "s3-e19",
             "s12-e11"
@@ -6997,7 +6997,7 @@
         {
           "id": "s12-e58",
           "kind": "incident",
-          "text": "The early-August Metabase question built directly on an external table also bypassed the certified-mart lineage, meaning a number shown to a customer had no test coverage and no owner. Compliance treated it as an access-control gap, not a modelling mistake.",
+          "text": "The early-August Chartwick question built directly on an external table also bypassed the certified-mart lineage, meaning a number shown to a customer had no test coverage and no owner. Compliance treated it as an access-control gap, not a modelling mistake.",
           "refs": [
             "s5-e56",
             "s12-e28"
@@ -7006,7 +7006,7 @@
         {
           "id": "s12-e59",
           "kind": "decision",
-          "text": "Metabase's Snowflake role now has **no privileges on external tables at all**; analysts see marts only. Applied 12 Aug, broke two exploratory questions, and both were rebuilt on marts within a week.",
+          "text": "Chartwick's Frostquill role now has **no privileges on external tables at all**; analysts see marts only. Applied 12 Aug, broke two exploratory questions, and both were rebuilt on marts within a week.",
           "refs": [
             "s12-e58"
           ]
@@ -7022,7 +7022,7 @@
         {
           "id": "s12-e61",
           "kind": "pointer",
-          "text": "Purpose statements for data-access grants accumulate in the GitLab label `access-grant`, which is currently the closest thing we have to a purpose-limitation register. Not a real register; note this if a regulator ever asks for one.",
+          "text": "Purpose statements for data-access grants accumulate in the Forgevale label `access-grant`, which is currently the closest thing we have to a purpose-limitation register. Not a real register; note this if a regulator ever asks for one.",
           "refs": [
             "s12-e60"
           ]
@@ -7046,7 +7046,7 @@
         {
           "id": "s12-e64",
           "kind": "fact",
-          "text": "ArgoCD's audit trail was assumed to be evidence and turns out not to be: it records sync events but not who approved the underlying change, so the actual approval evidence stays in GitLab. Discovered **17 Aug** while filling an evidence index row.",
+          "text": "ArgoCD's audit trail was assumed to be evidence and turns out not to be: it records sync events but not who approved the underlying change, so the actual approval evidence stays in Forgevale. Discovered **17 Aug** while filling an evidence index row.",
           "refs": [
             "s12-e11",
             "s12-e12"
@@ -7063,7 +7063,7 @@
         {
           "id": "s12-e66",
           "kind": "fact",
-          "text": "The 17 Jul dbt image pin incident is now cited in the evidence index as a change-management *positive*: CI caught it, the fix was reviewed, and the whole sequence is reconstructable from GitLab alone. Kestrel asked for it as a worked example on **21 Aug**.",
+          "text": "The 17 Jul dbt image pin incident is now cited in the evidence index as a change-management *positive*: CI caught it, the fix was reviewed, and the whole sequence is reconstructable from Forgevale alone. Kestrel asked for it as a worked example on **21 Aug**.",
           "refs": [
             "s2-e48",
             "s12-e12"

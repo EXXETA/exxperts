@@ -358,6 +358,66 @@ try {
 	});
 	assert(raced.outcomes[0]?.status === "refreshed" && midProbeStore[0].label === "Acme renamed" && midProbeStore[0].roomModels.length === 1, `a save during the probe must not be overwritten with the stale copy, got ${JSON.stringify(midProbeStore[0])}`);
 
+	// Each gateway is taken as it is when its turn comes. While the first one is
+	// asked, the second moves to another server with a new key and the third is
+	// removed: the new key never goes to the old address. The fourth stayed where
+	// it was and is refreshed as before.
+	const inLine = (id: string): Gateway => ({ ...saved, id, providerId: id, label: id, baseUrl: `https://${id}.example.com/v1` });
+	let lineStore = ["first", "moved", "removed", "stayed"].map(inLine);
+	const lineKeys: Record<string, string> = { first: "first-key", moved: "old-key", removed: "removed-key", stayed: "stayed-key" };
+	const askedInLine: string[] = [];
+	const lineRun = await refreshGatewayDeclarations({
+		readGateways: () => lineStore,
+		findGateway: (id) => lineStore.find((gateway) => gateway.id === id),
+		resolveBaseUrl: (gateway) => gateway.baseUrl ?? "",
+		readKey: async (providerId) => lineKeys[providerId],
+		discover: async (baseUrl, key) => {
+			askedInLine.push(`${baseUrl} with ${key}`);
+			if (askedInLine.length === 1) {
+				lineStore = lineStore.filter((gateway) => gateway.id !== "removed").map((gateway) => (gateway.id === "moved" ? { ...gateway, baseUrl: "https://new-server.example.com/v1" } : gateway));
+				lineKeys.moved = "new-key";
+			}
+			return freshDiscovery;
+		},
+		save: (gateway) => { lineStore = lineStore.map((candidate) => (candidate.id === gateway.id ? gateway : candidate)); },
+	});
+	assert(askedInLine.join(", ") === "https://first.example.com/v1 with first-key, https://new-server.example.com/v1 with new-key, https://stayed.example.com/v1 with stayed-key", `a gateway moved before its turn is asked at its new address only, got ${askedInLine.join(", ")}`);
+	assert(lineRun.outcomes.map((outcome) => `${outcome.gatewayId} ${outcome.status}${"reason" in outcome ? `: ${outcome.reason}` : ""}`).join(", ") === "first refreshed, moved refreshed, removed skipped: removed while probing, stayed refreshed", `one removed before its turn is skipped, the others are refreshed, got ${JSON.stringify(lineRun.outcomes)}`);
+
+	// A new model joins where every model listed before is ticked, and only there.
+	const { takeNewGatewayModels } = refresh;
+	const listing = (...ids: string[]): Discovery => ({ models: ids.map((id) => ({ id, contextWindow: 64000 })) });
+	const ticked = (offered: string[] | undefined, ...ids: string[]): Gateway => ({ ...keyless, roomModels: ids.map((modelId) => ({ modelId, webSearch: true })), maintenanceModel: ids[0], ...(offered ? { offered } : {}) });
+	const idsOf = (gateway: Gateway) => gateway.roomModels.map((model) => model.modelId).join();
+	const firstLook = takeNewGatewayModels(ticked(undefined, "a", "c"), listing("a", "b", "c"));
+	assert(firstLook.added.length === 0 && idsOf(firstLook.gateway) === "a,c" && firstLook.gateway.offered?.join() === "a,b,c", `a first look only remembers, got ${JSON.stringify(firstLook)}`);
+	const joins = takeNewGatewayModels(ticked(["a", "c"], "a", "c"), { models: [...listing("a", "b", "c", "d").models, { id: "embedder", mode: "embedding" }] });
+	assert(joins.added.join() === "b,d" && idsOf(joins.gateway) === "a,b,c,d", `new models join in order and one that can't chat doesn't, got ${JSON.stringify(joins)}`);
+	const joined = joins.gateway.roomModels[1];
+	assert(joined.webSearch === undefined && joined.detected?.contextWindow === 64000 && joins.gateway.roomModels[0].webSearch === true, `a new model comes with what the gateway says of it and no search that could cost money, got ${JSON.stringify(joined)}`);
+	assert(takeNewGatewayModels(joins.gateway, listing("a", "b")).gateway === joins.gateway, "nothing new hands back the same gateway, and one that is missing stays");
+	const chosen = takeNewGatewayModels(ticked(["a", "b", "c"], "a", "c"), listing("a", "b", "c", "d"));
+	assert(chosen.added.length === 0 && idsOf(chosen.gateway) === "a,c", `where one was left out nothing joins, got ${JSON.stringify(chosen)}`);
+	const nightAway = takeNewGatewayModels(chosen.gateway, listing("a", "c")).gateway;
+	assert(takeNewGatewayModels(nightAway, listing("a", "b", "c", "d")).added.length === 0, "a model left out isn't new when it comes back");
+	let followed: Gateway[] = [ticked(undefined, "a")];
+	const catalogWrites: string[] = [];
+	const look = (discovery: Discovery, remembers = true) => refreshGatewayDeclarations({
+		readGateways: () => followed,
+		findGateway: () => followed[0],
+		resolveBaseUrl: (gateway) => gateway.baseUrl ?? "",
+		readKey: async () => "k",
+		discover: async () => discovery,
+		save: (gateway) => { catalogWrites.push(gateway.id); followed = [gateway]; },
+		...(remembers ? { rememberOffered: (gateway: Gateway) => { followed = [gateway]; } } : {}),
+	});
+	await look({ models: [{ id: "a" }] });
+	assert(catalogWrites.length === 0 && followed[0].offered?.join() === "a", "remembering what is offered doesn't write the catalog");
+	await look({ models: [{ id: "a" }, { id: "b" }] }, false);
+	assert(idsOf(followed[0]) === "a" && catalogWrites.length === 0, "a shared server's gateway takes no new model");
+	const taken = await look({ models: [{ id: "a" }, { id: "b" }] });
+	assert(idsOf(followed[0]) === "a,b" && Number(catalogWrites.length) === 1 && taken.outcomes[0].status === "refreshed" && taken.outcomes[0].added.join() === "b", `a new model is saved once, got ${JSON.stringify(taken.outcomes)}`);
+
 	// The env switch and the loop's own guarantees.
 	const off = resolveGatewayDeclarationsRefreshOptionsFromEnv({ EXXPERTS_GATEWAY_REFRESH_ENABLED: "off" });
 	assert(off.enabled === false, "EXXPERTS_GATEWAY_REFRESH_ENABLED=off switches the refresh off");

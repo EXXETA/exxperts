@@ -23,7 +23,7 @@ import { createCodingTools } from "../src/index.js";
  * API key for authenticated tests. Tests using this should be wrapped in
  * describe.skipIf(!API_KEY)
  */
-export const API_KEY = process.env.ANTHROPIC_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
+export const API_KEY = process.env.ANTHROPIC_API_KEY;
 
 // Creating symlinks on Windows needs Developer Mode or elevation; probe once
 // so symlink-dependent tests can skip instead of failing with EPERM.

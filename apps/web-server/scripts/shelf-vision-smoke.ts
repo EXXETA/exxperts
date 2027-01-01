@@ -15,7 +15,7 @@ process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 
 const { persistentRoomShelfDirPath } = await import("../src/persistent-room-shelf.js");
-const { NOTE_IMAGE_IS_VISUAL, NOTE_PDF_NO_TEXT_LAYER, SHELF_RASTER_PAGES_PER_READ, readShelfImageForVision, rasterizeShelfPdfForVision } = await import("../src/persistent-room-shelf-reading.js");
+const { NOTE_IMAGE_IS_VISUAL, NOTE_PDF_NO_TEXT_LAYER, SHELF_RASTER_PAGES_PER_READ, shelfPdfExtractionIsBlank, readShelfImageForVision, rasterizeShelfPdfForVision } = await import("../src/persistent-room-shelf-reading.js");
 const { createPersistentRoomShelfTools } = await import("../src/persistent-room-shelf-tools.js");
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -117,6 +117,8 @@ try {
 	assert(padded.width === 320 && padded.height === 200, "re-encoding a padded image keeps its real dimensions");
 
 	// ---- reading layer: scanned-pdf raster window ---------------------------
+	const cutAt = (words: string) => `[page 1]\n${words}\n\n[page 2]\n\n\n[stopped at the 200-page cap; the document has 350 pages]`;
+	assert(shelfPdfExtractionIsBlank("pdf", cutAt("")) && !shelfPdfExtractionIsBlank("pdf", cutAt("Rent")), "a scan of more pages than are read is still a scan: the line on where the reading stopped is no text of its own");
 	const raster = await rasterizeShelfPdfForVision(roomId, "scan.pdf", 1);
 	assert(raster.totalPages === SHELF_RASTER_PAGES_PER_READ + 2, `total pages survive, got ${raster.totalPages}`);
 	assert(raster.pages.length === SHELF_RASTER_PAGES_PER_READ && raster.firstPage === 1 && raster.lastPage === SHELF_RASTER_PAGES_PER_READ, "the first window is page-capped");

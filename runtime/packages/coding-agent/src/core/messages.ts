@@ -36,6 +36,19 @@ export function isRoomStateMessage(message: AgentMessage): boolean {
 }
 
 /**
+ * The custom type of the hidden message that carries the words of a small file
+ * attached to the user message it follows. The words are someone's document, so
+ * it never goes out marked as room state, which a provider may be sent as its
+ * system text.
+ */
+export const ATTACHED_WORDS_CUSTOM_TYPE = "attached-words";
+
+/** Whether a message only rides with the user message before it: it is never a cut point or a turn start, and Try again passes over it. */
+export function ridesWithUserMessage(message: AgentMessage): boolean {
+	return isRoomStateMessage(message) || (message.role === "custom" && message.customType === ATTACHED_WORDS_CUSTOM_TYPE);
+}
+
+/**
  * Message type for bash executions via the ! command.
  */
 export interface BashExecutionMessage {

@@ -7,7 +7,7 @@
 // Only node's own modules here: Forget's erase works from the room folder alone.
 
 import fs from "node:fs";
-import crypto from "node:crypto";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { marksFileOf } from "./room-segments.js";
 
 export type MarkList = "learningOff" | "forgotten";
@@ -53,8 +53,5 @@ export function addMarks(sessionFile: string, list: MarkList, entryIds: readonly
 	const known = new Set(lists[list]);
 	const added = entryIds.filter((id) => typeof id === "string" && id.length > 0 && !known.has(id) && (known.add(id), true));
 	if (added.length === 0) return;
-	const file = marksFileOf(sessionFile);
-	const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
-	fs.writeFileSync(tmp, `${JSON.stringify({ schemaVersion: 1, ...lists, [list]: [...lists[list], ...added] }, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeFileAtomic(marksFileOf(sessionFile), `${JSON.stringify({ schemaVersion: 1, ...lists, [list]: [...lists[list], ...added] }, null, 2)}\n`);
 }

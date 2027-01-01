@@ -1,5 +1,5 @@
 /**
- * Three invented work weeks on one client report, for learn-trial.mts: the person's messages and the assistant's
+ * Three invented work weeks on one client report, for the tests of a room's notes: the person's messages and the assistant's
  * replies, a sitting a day, with real gaps between the days. Everything is invented: every person, company, place and
  * figure.
  *

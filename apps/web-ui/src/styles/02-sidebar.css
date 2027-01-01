@@ -1,15 +1,15 @@
 /* Layout ------------------------------------------------------------ */
-/* The sidebar's width is the person's (--sidebar-width, sidebar-collapse.tsx). */
+/* The sidebar's width is the person's (--sidebar-width, sidebar-collapse.tsx), and never less than what stands in
+   the window's top row needs (--side-open). */
 .app {
 	display: grid;
-	grid-template-columns: var(--sidebar-width, 260px) 1fr;
+	grid-template-columns: var(--side-open) 1fr;
 	grid-template-rows: minmax(0, 1fr);
 	height: 100%;
 }
 .sidebar {
 	position: relative;
 	background: var(--exx-surface-side);
-	border-right: 1px solid var(--exx-divider);
 	color: var(--fg);
 	display: flex;
 	flex-direction: column;
@@ -24,23 +24,16 @@
 /* Where the sidebar's words start: every list's icons and names, on one line near the edge.
    The mac app's sidebar button starts on it in fullscreen (35-sidebar-remote.css). */
 :root {
-	--sidebar-text-left: 24px;
+	--sidebar-text-left: 20px;
 }
 .sidebar-header {
 	display: flex;
 	align-items: center;
 	min-height: 36px;
-	padding: 8px 12px 0 52px;
 }
-/* The sidebar button and the logo stand on the top bar's middle line, the logo's letters on the button's. */
-@media (min-width: 761px) {
-	html:not(.desktop-app-mac) .sidebar-header { padding-top: 10px; }
-}
-html:not(.desktop-app-mac) .sidebar-header .brand { transform: translateY(1.5px); }
-/* On a phone the name stands after its button, with air before the pages. */
-@media (max-width: 760px) {
-	.sidebar-header { padding: 11px 16px 17px 50px; }
-}
+/* The picture's middle counts the t's top and the p's tail. This puts the middle of its small letters on the line of the
+   buttons beside it, in every window. */
+.sidebar-header .brand { transform: translateY(.7px); }
 .brand {
 	display: flex;
 	align-items: center;
@@ -58,70 +51,62 @@ html:not(.desktop-app-mac) .sidebar-header .brand { transform: translateY(1.5px)
 	display: block;
 	filter: none;
 }
-:root[data-theme="light"] .landing-brand img {
-	filter: invert(1);
+/* The one sidebar (rooms-sidebar.tsx), on every screen: the logo's line, the search, the rooms, the other pages. Everything
+   stands on two lines: doors and icons round 28 px from the window's edge, words at 56. The first is the middle of the
+   folded column too, so folding moves nothing sideways. In the mac app the folded column is as wide as the window
+   buttons over it (35-sidebar-remote.css). */
+/* Registered, so code reads it in pixels (sidebar-collapse.tsx). */
+@property --side-fold { syntax: "<length>"; inherits: true; initial-value: 56px; }
+:root { --side-fold: 56px; --side-open: var(--sidebar-width, 264px); }
+.rooms-sidebar {
+	--side-hover: color-mix(in srgb, var(--exx-text) 5%, transparent);
+	--side-here: color-mix(in srgb, var(--exx-text) 9%, transparent);
+	/* Orange only for what waits for the person. */
+	--exx-wait-ink: #f3a45a;
+	font: 500 14px/20px var(--exx-font-sans);
 }
-/* The one sidebar (rooms-sidebar.tsx), on every screen: the pages, the
-   rooms, their groups, then the footer at the foot. Every row
-   is a 32px box, 4px apart (36px steps), its text on --sidebar-text-left: the
-   list's 12px padding and the row's 1px border come off it. The mac app
-   steps 32px (html.desktop-app-mac, 34-desktop-app.css). */
-.rooms-sidebar-row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	border: 1px solid transparent;
-	border-radius: var(--exx-radius-control);
-	background: transparent;
-	color: var(--fg-soft);
-	font: inherit;
-	font-size: 14px;
-	font-weight: 400;
-	line-height: 1.2;
-	text-align: left;
-	text-decoration: none;
-	padding: 6px 12px 6px calc(var(--sidebar-text-left) - 13px);
-	transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+:root[data-theme="light"] .rooms-sidebar { --exx-wait-ink: #a34f00; }
+/* What opens from the column has the page's letters, not the column's. */
+:where(.rooms-sidebar) :where(.help-modal, .rooms-sidebar-notice, [role="menu"]) { font: 400 var(--exx-font-size-base)/var(--exx-line-height) var(--exx-font-sans); }
+
+/* The first line: the sidebar button on its own spot (35-sidebar-remote.css), the logo, search, new room. */
+.rooms-sidebar .sidebar-header { flex: none; gap: 2px; min-height: 48px; box-sizing: border-box; padding: 10px 10px 10px 56px; }
+@media (hover: hover) and (min-width: 761px) { .rooms-sidebar .sidebar-header { gap: 10px; padding: 12px 12px 0 20px; } }
+.rooms-sidebar .sidebar-header .brand { flex: 1; }
+.side-mark { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--exx-text-muted); cursor: pointer; }
+.side-mark:hover { background: var(--side-hover); color: var(--exx-text); }
+/* All buttons of the window's first line are as the one at its right, which opens the panel there (63-side.css). */
+@media (hover: hover) and (min-width: 761px) {
+	:is(.rooms-sidebar .side-mark, .sidebar-toggle.sidebar-toggle, .app-menu > .app-menu-button) { width: 36px; height: 36px; border-radius: 50%; outline: 1px solid var(--calm-edge); outline-offset: 0; background: var(--calm-raised); color: var(--exx-text-soft); &:hover { background: color-mix(in srgb, var(--exx-text) 6%, var(--calm-raised)); color: var(--exx-text); } }
 }
-/* A plain grey fill under the pointer, no outline: lighter than the current row's fill, so the row under the
-   pointer never reads as the current one. The links at the foot take the same (04-home-shell.css). */
-.rooms-sidebar-row:hover,
-.rooms-sidebar-row:focus-visible {
-	background: color-mix(in srgb, var(--fg) 4%, transparent);
-	color: var(--fg);
-}
-/* Each row reaches half-way to the next (2px, and its border), under its own words, so the highlight never goes out
-   between two. One at the list's end shows its whole focus ring. */
-.product-nav .list-btn, .rooms-sidebar-row, .bash-mode-menu button { position: relative; isolation: isolate; --reach: 3px; }
-.bash-mode-menu button { --reach: 1px; }
-:is(.product-nav .list-btn, .rooms-sidebar-row, .bash-mode-menu button)::before { content: ""; position: absolute; inset: calc(-1 * var(--reach)) 0; z-index: -1; }
-.rooms-sidebar-row { scroll-margin-block: 6px; }
-.rooms-sidebar-row.is-current {
-	background: var(--exx-active-muted-bg);
-	border-color: var(--exx-divider);
-	color: var(--fg);
-}
-.rooms-sidebar-name {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-/* A room with an answer the person hasn't seen: its name in bold beside the lilac dot, until it is opened. */
-.rooms-sidebar-row.is-unseen .rooms-sidebar-name {
-	color: var(--fg);
-	font-weight: 600;
-}
+.rooms-sidebar :is(.side-mark, .side-line, .rooms-sidebar-row, .sidebar-toggle):focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+
+/* A page: its icon and its name. */
+.side-line { position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; height: 32px; padding: 0 8px 0 2px; border: 0; border-radius: 8px; background: none; color: var(--exx-text-soft); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.side-line:hover, .side-line[aria-expanded="true"] { background: var(--side-hover); color: var(--exx-text); }
+.side-line[aria-current] { background: var(--side-here); color: var(--exx-text); }
+.side-icon { flex: none; display: grid; place-items: center; width: 36px; color: var(--exx-text-muted); }
+.side-line:is(:hover, [aria-current], [aria-expanded="true"]) .side-icon { color: inherit; }
+.side-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Orange waits for the person, lila is new. */
+.side-dot { flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; &.is-waits { background: var(--exx-input-needed); } }
+
+.rooms-sidebar-label { margin: 0; padding-left: 10px; color: var(--exx-text-muted); font: 400 13px/18px var(--exx-font-sans); }
+.rooms-sidebar-scroll .rooms-sidebar-label { margin: 16px 0 4px; }
+
 .rooms-sidebar-scroll {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: 0 6px 8px 12px;
+	padding: 8px 2px 12px 8px;
 	/* The scroll bar has its own 6px at the edge, there or not, so rows end as far from the border as they start. */
 	scrollbar-width: auto;
 	scrollbar-color: auto;
 	scrollbar-gutter: stable;
+	/* What goes on past an edge fades there. */
+	&[data-below] { mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+	&[data-above] { mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent); }
+	&[data-above][data-below] { mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 }
 .rooms-sidebar-scroll::-webkit-scrollbar { width: 6px; }
 .rooms-sidebar-scroll::-webkit-scrollbar-track { background: transparent; }
@@ -130,162 +115,119 @@ html:not(.desktop-app-mac) .sidebar-header .brand { transform: translateY(1.5px)
 @media (hover: hover) {
 	.rooms-sidebar-scroll:not(:hover) { overflow-y: hidden; }
 }
-.rooms-sidebar-list {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-/* Rooms folds the list; the order and New room stand at its end, with a mouse only while the pointer or the keyboard is on it. */
-.rooms-sidebar-head {
-	position: relative;
-	display: flex;
+.rooms-sidebar-list { list-style: none; margin: 0; padding: 0; }
+
+/* One room: its door, its name, and under it what is true of it now, if anything is. */
+.rooms-sidebar-item { position: relative; & + & { margin-top: 2px; } }
+.rooms-sidebar-row {
+	display: grid;
+	grid-template-columns: 36px minmax(0, 1fr);
 	align-items: center;
-	gap: 6px;
-	height: 32px;
-	padding: 0 6px 0 0;
-	margin: 0 0 2px;
+	align-content: center;
+	column-gap: 10px;
+	box-sizing: border-box;
+	height: 52px;
+	padding: 0 8px 0 2px;
 	border-radius: 8px;
+	color: var(--exx-text-soft);
+	text-decoration: none;
+	scroll-margin-block: 32px;
+	& > .room-mark { grid-row: 1 / span 2; justify-self: center; }
+	& > .rooms-sidebar-name { grid-column: 2; }
+	&:not(.has-line) { & > .rooms-sidebar-name { grid-row: 1 / span 2; } }
+	& > .rooms-sidebar-line { grid-column: 2; }
+	&.is-brief { height: 34px; }
+	&:hover, .has-menu-open > & { background: var(--side-hover); color: var(--exx-text); }
+	&.is-current { background: var(--side-here); color: var(--exx-text); }
+	&.is-unseen { color: var(--exx-text); & > .rooms-sidebar-name { font-weight: 700; } }
 }
-.rooms-sidebar-label {
-	flex: 1;
+.rooms-sidebar-name { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.rooms-sidebar-line {
 	min-width: 0;
-	margin: 0;
-	font-size: 12.5px;
-	font-weight: 400;
-	line-height: 1;
-}
-.rooms-sidebar-head-fold {
-	display: flex;
-	align-items: center;
-	gap: 5px;
-	width: 100%;
-	height: 32px;
-	padding: 0 0 0 12px;
-	border: 0;
-	background: none;
+	overflow: hidden;
 	color: var(--exx-text-muted);
-	font: inherit;
-	text-align: left;
-	cursor: pointer;
-}
-.rooms-sidebar-head-fold:disabled { cursor: default; }
-.rooms-sidebar-head-fold:disabled .rooms-sidebar-chevron { display: none; }
-.rooms-sidebar-head-fold:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: -2px;
-	border-radius: 8px;
-}
-.rooms-sidebar-head-tools {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-}
-@media (hover: hover) and (min-width: 761px) {
-	.rooms-sidebar-head:not(.is-empty) :is(.rooms-sidebar-head-tools, .rooms-sidebar-head-fold[aria-expanded="true"] .rooms-sidebar-chevron) { opacity: 0; }
-	.rooms-sidebar-head:is(:hover, :has(:focus-visible), :has([aria-haspopup][aria-expanded="true"])) :is(.rooms-sidebar-head-tools, .rooms-sidebar-head-fold .rooms-sidebar-chevron) { opacity: 1; }
-	.rooms-sidebar-head:not(.is-empty):hover .rooms-sidebar-head-fold { color: var(--fg); }
-}
-@media (min-width: 761px) {
-	.rooms-sidebar-head { margin-top: 10px; }
-	.rooms-sidebar-mark { margin-right: 1px; }
-}
-@media (hover: none), (max-width: 760px) {
-	.rooms-sidebar-head,
-	.rooms-sidebar-head-fold { height: 44px; }
-	/* Their marks end where a room's row does. */
-	.rooms-sidebar-head-tools { margin-right: -9px; }
+	font: 400 13px/18px var(--exx-font-sans);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	&::before { content: attr(data-words); }
+	&.is-news { color: var(--exx-text); }
+	&.is-waits { color: var(--exx-wait-ink); }
+	&.is-bad { color: var(--error-text); }
 }
 /* A room being dragged in the list. */
-.rooms-sidebar li.is-dragged { opacity: .45; }
-.rooms-sidebar li.is-dragged .rooms-sidebar-row { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.rooms-sidebar-fold {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	width: 100%;
-	min-height: 28px;
-	padding: 10px 12px 2px calc(var(--sidebar-text-left) - 12px - 16px);
-	margin-bottom: 4px;
-	border: 0;
-	border-radius: var(--exx-radius-control);
-	background: transparent;
-	color: var(--muted);
-	font: inherit;
-	font-size: var(--exx-font-size-xs);
-	line-height: 1;
-	text-align: left;
-	cursor: pointer;
-}
-.rooms-sidebar-fold:hover,
-.rooms-sidebar-fold:focus-visible {
-	color: var(--fg);
-}
-.rooms-sidebar-fold:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: 2px;
-}
-.rooms-sidebar-chevron {
-	display: inline-flex;
-	width: 12px;
-	transition: transform 120ms ease;
-}
-:is(.rooms-sidebar-fold, .rooms-sidebar-head-fold)[aria-expanded="false"] .rooms-sidebar-chevron {
-	transform: rotate(-90deg);
-}
-.rooms-sidebar-count {
-	margin-left: auto;
-}
-/* Muted at rest; under the pointer or focus it takes the full text colour like every row, as muted words
-   on the hover fill would fall under 4.5:1. */
-.rooms-sidebar-row.is-archived:not(:hover):not(:focus-visible) {
-	color: var(--muted);
-}
+.rooms-sidebar li.is-dragged { opacity: .45; & > .rooms-sidebar-row { background: var(--side-here); } }
 
-/* The marks at a row's end: Input needed an orange dot, Answer ready a lilac
-   dot, Answering a grey dot that pulses, held still for a person who asks for
-   less motion. */
-.rooms-sidebar-mark {
-	margin-left: auto;
-	flex: none;
+/* The row's own menu: its button comes under the pointer. */
+.rooms-sidebar-more { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); opacity: 0; pointer-events: none; }
+@media (hover: hover) {
+	.rooms-sidebar-item:is(:hover, .has-menu-open, :has(> a:focus-visible)):has(> .rooms-sidebar-more) {
+		& > .rooms-sidebar-more { opacity: 1; pointer-events: auto; }
+		& > .rooms-sidebar-row { padding-right: 36px; }
+	}
 }
+@media (hover: none) { .rooms-sidebar-more { display: none; } }
+:root:root .rooms-sidebar-row-menu { position: fixed; right: auto; z-index: 70; }
+
+/* While the number key is held, each of the first nine rows says its number, in the dot's place. */
+.rooms-sidebar.is-numbered [data-number]::after {
+	content: attr(data-number);
+	position: absolute;
+	top: 50%;
+	right: 8px;
+	min-width: 20px;
+	height: 20px;
+	border-radius: 4px;
+	background: var(--exx-text);
+	color: var(--exx-canvas);
+	font: 700 var(--size-meta)/20px var(--exx-font-sans);
+	text-align: center;
+	transform: translateY(-50%);
+}
+.rooms-sidebar.is-numbered [data-number] > .rooms-sidebar-row { padding-right: 36px; }
+
+/* The foot. */
+.rooms-sidebar .product-sidebar-footer { flex: none; display: block; padding: 8px 8px 10px; border-top: 0; font-size: inherit; & > :is(.signed-in-as, .remote-on-pill) { margin: 0 10px 8px; } }
+.rooms-sidebar .side-line + .side-line, .rooms-sidebar-foot > .sidebar-config { margin-top: 1px; }
+
+/* What the list just did, over the foot. */
+.rooms-sidebar-notice { position: relative; flex: none; z-index: 5; }
+.rooms-sidebar-notice .room-toast { width: calc(100% - 16px); max-width: none; box-sizing: border-box; padding: 8px 12px; background: var(--exx-surface); overflow-wrap: anywhere; }
+/* With the column hidden, in the corner it would have. */
+.rooms-sidebar-notice.is-alone { position: fixed; left: 8px; bottom: 8px; z-index: 60; width: min(320px, calc(100vw - 16px)); }
+/* Over the phone's bar, never on it: the way on stays in reach. */
+html.phone-app .rooms-sidebar-notice.is-alone { left: 16px; bottom: calc(var(--phone-bar) + env(safe-area-inset-bottom, 0px) + 12px); width: calc(100vw - 32px); }
+
+/* On the button that shows a hidden sidebar: a new answer is a lila dot, rooms that wait their number in orange. */
 .room-dot {
 	display: inline-block;
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
 }
-.room-dot.is-input-needed {
-	background: var(--exx-input-needed);
-}
 .room-dot.is-answer-ready {
 	background: var(--exx-unseen);
-}
-.spinner.rooms-sidebar-mark.is-answering {
-	width: 8px;
-	height: 8px;
-	border: 0;
-	border-radius: 50%;
-	background: var(--exx-text-muted);
-	animation: room-answering 1.6s ease-in-out infinite;
-}
-@keyframes room-answering {
-	0%, 100% { opacity: .3; }
-	50% { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-	.spinner.rooms-sidebar-mark.is-answering {
-		animation: none;
-		opacity: .7;
-	}
 }
 /* On the button that shows a hidden sidebar, the phone's drawer button too: at its top right corner. */
 .sidebar-toggle .room-dot {
 	position: absolute;
 	top: 3px;
 	right: 3px;
+}
+.sidebar-waiting {
+	position: absolute;
+	top: -5px;
+	right: -5px;
+	box-sizing: border-box;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: var(--exx-radius-pill);
+	background: var(--exx-input-needed);
+	color: #101014;
+	font-size: var(--size-meta);
+	font-weight: 700;
+	line-height: 16px;
+	text-align: center;
 }
 
 /* The sidebar's right edge: 7.5px wide, astride the border, dragged or moved
@@ -333,300 +275,62 @@ html.sidebar-resizing * {
 	}
 }
 
-/* The order's button and + beside Rooms; the order's menu. */
-.rooms-sidebar-sort {
-	display: flex;
-}
-.rooms-sidebar-sort-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 26px;
-	height: 26px;
-	padding: 0;
-	border: 0;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--muted);
-	font: inherit;
-	font-size: 13px;
-	cursor: pointer;
-}
-/* A finger's size where nothing hovers or the page is a phone's width, as the button family's (01-base.css):
-   the heading and its buttons, the rows, the links and the folds are 44 high. */
-@media (hover: none), (max-width: 760px) {
-	.rooms-sidebar-sort-btn {
-		width: 44px;
-		height: 44px;
-	}
-	.rooms-sidebar-fold,
-	.rooms-sidebar-row,
-	.rooms-sidebar .product-nav .list-btn { min-height: 44px; }
-}
 /* On a phone the drawer's button is the only way between All rooms, Memory and Usage: it keeps its 28 px look
    and takes a finger's 44 px tap, closed and open. A room's top bar keeps the closed one at 28 px, as the way home
    sits 8 px beside it. */
 @media (max-width: 760px) {
-	html:not(.desktop-app):not(:has(.topbar-actions)) .sidebar-toggle-floating::after,
+	html:not(.desktop-app):not([data-shows-bar]) .sidebar-toggle-floating::after,
 	html:not(.desktop-app) .sidebar-header .sidebar-toggle::after {
 		content: "";
 		position: absolute;
 		inset: -8px;
 	}
 }
-.rooms-sidebar-sort-btn:hover,
-.rooms-sidebar-sort-btn:focus-visible,
-.rooms-sidebar-sort-btn[aria-expanded="true"] {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-.rooms-sidebar-sort-btn:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: 1px;
-}
-.rooms-sidebar-sort-menu {
-	position: absolute;
-	top: calc(100% + 2px);
-	right: 0;
-	z-index: 50;
-	min-width: 168px;
-	max-width: 220px;
-}
-.rooms-sidebar-sort-item {
-	color: var(--fg-soft);
-}
-/* Arrange… shows only where nothing can be dragged. */
-@media (pointer: fine) {
-	:root:root .rooms-sidebar-sort-menu > .is-touch { display: none; }
-}
-.rooms-sidebar-sort-item:hover:not(:disabled),
-.rooms-sidebar-sort-item:focus-visible {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-	color: var(--fg);
-	outline: none;
-}
-.rooms-sidebar-sort-item.is-current {
-	color: var(--fg);
-	font-weight: 600;
-}
-.rooms-sidebar-sort-item:disabled {
-	opacity: 0.55;
-	cursor: default;
-}
-.rooms-sidebar-tick {
-	width: 14px;
-	flex: none;
-	text-align: center;
-}
-.rooms-sidebar-sort-rule {
-	margin: 4px 2px;
-	border-top: 1px solid var(--border-soft);
-}
-.rooms-sidebar-sort-line {
-	margin: 4px 6px 2px;
-	color: var(--muted);
-	font-size: var(--exx-font-size-xs);
-	line-height: 1.35;
-}
-.rooms-sidebar-sort-line.is-failed {
-	color: var(--error-text);
+/* Rooms that wait for the person and stand outside what the list shows: over its lower edge, so the list keeps its height. */
+.side-more-wait { position: relative; z-index: 2; display: inline-flex; flex: none; align-items: center; align-self: center; gap: 6px; height: 28px; margin: -36px 0 8px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--exx-menu-bg); box-shadow: 0 0 0 1px var(--exx-border-card), 0 4px 12px rgba(0, 0, 0, .16); color: var(--exx-text); font: var(--type-meta); white-space: nowrap; cursor: pointer; }
+.side-more-wait > svg { color: var(--exx-input-needed); }
+.side-more-wait.is-above > svg { transform: rotate(180deg); }
+.side-more-wait:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+
+/* FOLDED: a strip of doors, each with its sign on the corner, right under the window's own buttons or menu; in a browser, which has none there, the first stands on the line of the room's name. New room and Search stand in the foot. */
+@media (min-width: 761px) {
+	html.sidebar-collapsed .rooms-sidebar {
+		/* As much as the line at its other edge, so its middle is a whole pixel. */
+		padding-left: 1px;
+		& .product-sidebar-footer { padding-inline: 7px; }
+		& .sidebar-header { padding: max(48px, var(--mac-row-height, 0px)) 0 0; & > .brand { display: none; } }
+		& .side-line { justify-content: center; padding: 0; & > .side-words { display: none; } & + .rooms-sidebar-foot { margin-top: 1px; } }
+		& .rooms-sidebar-scroll { padding-inline: 7px; scrollbar-gutter: auto; &::-webkit-scrollbar { display: none; } & .rooms-sidebar-label { height: 1px; margin: 8px 6px; padding: 0; overflow: hidden; background: var(--exx-divider); color: transparent; } }
+		& .rooms-sidebar-item, & .side-line { width: 40px; margin-inline: auto; }
+		& .rooms-sidebar-row { position: relative; grid-template-columns: auto; justify-content: center; height: 40px; padding: 0; & > .rooms-sidebar-name { display: none; } }
+		& .side-more-wait { width: 28px; padding: 0; justify-content: center; }
+		& .side-line > .side-dot { position: absolute; top: 8px; right: 8px; margin: 0; box-shadow: 0 0 0 2px var(--exx-surface-side); }
+		& .product-sidebar-footer > .signed-in-as { display: none; }
+		& .product-sidebar-footer > .remote-on-pill { width: 28px; margin-inline: 6px; padding-inline: 0; justify-content: center; font-size: 0; gap: 0; }
+		& .rooms-sidebar-notice .room-toast { width: 280px; margin-left: 8px; }
+	}
+	html.sidebar-collapsed:not(.desktop-app-mac, .desktop-app-win) .rooms-sidebar .sidebar-header { min-height: 0; padding-top: 2px; }
+	html.sidebar-collapsed .rooms-sidebar.is-numbered [data-number]::after { right: -2px; }
 }
 
-/* The pages, between the logo and the rooms. */
-.rooms-sidebar .product-nav {
-	padding: 4px 12px 6px;
+/* On a phone the column is a screen of its own, and everything in it a finger's size. */
+@media (hover: none), (max-width: 760px) {
+	.side-line { height: 44px; }
+	.side-mark { width: 44px; height: 44px; }
+	.rooms-sidebar-row { height: 60px; &.is-brief { height: 44px; } }
 }
-.rooms-sidebar .product-nav .list-btn { font-size: 14px; }
-@media (min-width: 761px) {
-	.rooms-sidebar .product-nav { padding-top: 16px; }
+@media (hover: none) and (min-width: 761px) { .rooms-sidebar .sidebar-header { padding-block: 2px; } }
+/* In a low window, as on a phone held sideways, the foot's pages share a line, by their icons: the rooms have the height.
+   The folded column has no room for a line: there the foot stays whole, and the doors scroll. */
+@media (min-width: 761px) and (max-height: 480px) {
+	html:not(.sidebar-collapsed) .rooms-sidebar {
+		& .product-sidebar-footer { padding-block: 4px; }
+		& .rooms-sidebar-foot { display: flex; justify-content: space-between; & .side-line { position: relative; width: 44px; margin: 0; padding: 0; justify-content: center; } & .side-dot { position: absolute; top: 6px; right: 6px; margin: 0; } & .side-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+	}
 }
 @media (max-width: 760px) {
-	.rooms-sidebar .product-nav { padding-bottom: 14px; }
+	.rooms-sidebar { font-size: 16px; }
+	.rooms-sidebar .sidebar-header { min-height: 44px; padding: 0 8px 0 52px; }
+	.rooms-sidebar-line { font-size: 14px; line-height: 20px; }
+	.rooms-sidebar .product-sidebar-footer { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 }
-
-.sidebar-body {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	display: flex;
-	flex-direction: column;
-}
-
-.sidebar-section {
-	padding: 12px;
-	border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-}
-.sidebar-section:last-child { border-bottom: none; }
-.sidebar-title {
-	font-size: 11px;
-	font-weight: 700;
-	color: var(--dim);
-	margin-bottom: 8px;
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	gap: 8px;
-}
-/* Section head wrapper aligned to the landing product-nav style.
-   It intentionally sets no font so the .product-nav-label inside renders in
-   the same body font as the landing. */
-.sidebar-section-head {
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	gap: 8px;
-	margin-bottom: 2px;
-}
-.section-toggle {
-	appearance: none;
-	background: transparent;
-	border: none;
-	color: var(--dim);
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 0;
-	font: inherit;
-	text-transform: inherit;
-	letter-spacing: inherit;
-	font-weight: inherit;
-}
-.section-toggle:hover { color: var(--fg); }
-.section-caret {
-	font-size: 12px;
-	line-height: 1;
-	width: 10px;
-	text-align: center;
-}
-.sidebar-list {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	max-height: 38vh;
-	overflow-y: auto;
-	padding-right: 2px;
-}
-
-.list-btn {
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 6px;
-	color: var(--fg);
-	padding: 8px 9px;
-	text-align: left;
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	transition: background 80ms, border-color 80ms;
-}
-.list-btn:hover,
-.list-btn:focus-visible {
-	background: color-mix(in srgb, currentColor 10%, transparent);
-	border-color: color-mix(in srgb, currentColor 24%, transparent);
-	outline: none;
-}
-.compact-list { max-height: 220px; }
-.conversation-row {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
-	gap: 8px;
-}
-.conversation-btn {
-	padding: 8px 9px;
-	min-width: 0;
-	width: 100%;
-}
-.conversation-btn .name { font-family: "Sen", sans-serif; font-size: 12px; letter-spacing: 0; }
-.conversation-inline-actions {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	font-size: 10px;
-	white-space: nowrap;
-	opacity: 0;
-	visibility: hidden;
-	pointer-events: none;
-}
-.conversation-row:hover .conversation-inline-actions,
-.conversation-row:focus-within .conversation-inline-actions {
-	opacity: 1;
-	visibility: visible;
-	pointer-events: auto;
-}
-.conversation-inline-action {
-	background: transparent;
-	border: none;
-	padding: 0;
-	margin: 0;
-	color: currentColor;
-	font-size: 10px;
-	line-height: 1;
-	text-decoration: underline;
-}
-.conversation-inline-action:hover,
-.conversation-inline-action:focus-visible {
-	outline: none;
-	font-weight: 700;
-}
-.conversation-action-sep {
-	font-size: 10px;
-	line-height: 1;
-}
-.list-btn .name-row { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; min-width: 0; }
-.list-btn .name {
-	font-weight: 700;
-	font-size: 14px;
-	letter-spacing: -0.005em;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.row-badge {
-	font-size: 9px;
-	font-weight: 700;
-	border: 1px solid var(--border);
-	border-radius: 999px;
-	padding: 1px 6px;
-}
-.list-btn .desc { color: var(--muted); font-size: 12px; line-height: 1.4; }
-.list-btn .meta {
-	color: var(--dim);
-	font-size: 10px;
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-}
-.row-action {
-	border: 1px solid var(--border);
-	border-radius: 999px;
-	padding: 0 6px;
-	font-size: 9px;
-	font-weight: 700;
-	color: var(--fg);
-	display: none;
-}
-.list-btn:hover .row-action,
-.list-btn:focus-within .row-action {
-	display: inline-flex;
-	align-items: center;
-}
-.row-action:hover,
-.row-action:focus-visible {
-	background: var(--fg);
-	color: var(--bg);
-	outline: none;
-}
-
-.list-btn.active {
-	background: var(--fg);
-	color: var(--bg);
-	border-color: var(--fg);
-}
-.list-btn.active .name { color: var(--bg); }
-.list-btn.active .row-badge { color: var(--bg); border-color: color-mix(in srgb, currentColor 34%, transparent); }
-.list-btn.active .row-action { color: var(--bg); border-color: color-mix(in srgb, currentColor 34%, transparent); }
-.list-btn.active .row-action:hover { background: var(--bg); color: var(--fg); }
-.list-btn.active .desc,
-.list-btn.active .meta { color: var(--bg); }

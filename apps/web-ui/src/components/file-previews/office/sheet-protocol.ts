@@ -12,6 +12,9 @@ import type { Method } from "./worker-rpc";
 /** A visible sheet: its index in the workbook and its tab name. */
 export type SheetTab = { readonly index: number; readonly name: string };
 
+/** A chart on a sheet: its title, empty where it has none, and whether it is drawn. */
+export type SheetChart = { readonly title: string; readonly drawn: boolean };
+
 /** What a sheet's grid needs from the workbook before its first frame. */
 export type SheetLayout = {
   readonly info: SheetInfo;
@@ -22,6 +25,7 @@ export type SheetLayout = {
   /** How far the charts reach, in the engine's scroll coordinates. */
   readonly chartWidth: number;
   readonly chartHeight: number;
+  readonly charts: readonly SheetChart[];
 };
 
 /** A viewport, in CSS pixels and the engine's scroll coordinates: the frozen panes, then the cells past them from `x`, `y`. */

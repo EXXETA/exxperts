@@ -111,7 +111,9 @@ function readKey(file: string): Buffer | null {
  * the root itself must be a plain folder: a link there would move the key and
  * every room's places to where it leads. The key is written aside and linked
  * into place, which fails when another server got there first: then that
- * one's key is read, so two servers never disagree on it.
+ * one's key is read, so two servers never disagree on it. It comes into place
+ * whole, so a file of another length is no other server's: the power went out
+ * while it was new, and it makes way.
  */
 export function openBoxRoot(root: string): BoxRoot {
 	const home = path.dirname(root);
@@ -122,7 +124,8 @@ export function openBoxRoot(root: string): BoxRoot {
 	let key = readKey(file);
 	if (!key) {
 		const aside = path.join(real, `key-${randomBytes(6).toString("hex")}`);
-		fs.writeFileSync(aside, randomBytes(KEY_BYTES), { flag: "wx" });
+		fs.writeFileSync(aside, randomBytes(KEY_BYTES), { flag: "wx", flush: true });
+		if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? KEY_BYTES) !== KEY_BYTES) fs.rmSync(file);
 		try {
 			fs.linkSync(aside, file);
 		} catch (error) {

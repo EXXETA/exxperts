@@ -17,7 +17,7 @@ export async function encodePng(url: string, { size, scale = 1, background }: { 
 	canvas.width = Math.round(width * scale);
 	canvas.height = Math.round(height * scale);
 	const context = canvas.getContext("2d");
-	if (!context) throw new Error("no canvas");
+	if (!context) throw new Error("no canvas"); // not shown
 	if (background) {
 		context.fillStyle = background;
 		context.fillRect(0, 0, canvas.width, canvas.height);
@@ -72,6 +72,6 @@ export async function svgPng(svg: SVGSVGElement, background: string): Promise<Bl
  * localhost): then nothing is made and this rejects, as a denied write does.
  */
 export function copyPng(make: () => Promise<Blob>): Promise<void> {
-	if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) return Promise.reject(new Error("no clipboard"));
+	if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) return Promise.reject(new Error("no clipboard")); // not shown
 	return navigator.clipboard.write([new ClipboardItem({ "image/png": make() })]);
 }

@@ -489,7 +489,6 @@ async function halfForget(): Promise<Fixture> {
 type Reader = { name: string; read(room: Fixture): Promise<string> | string; sees?(answer: string, room: Fixture): boolean; archived?: boolean };
 
 const api = (room: Fixture) => `/api/persistent-agents/${room.agentId}`;
-const memoryApi = (room: Fixture) => `/api/memory/rooms/${room.agentId}`;
 const route = (url: (room: Fixture) => string) => async (room: Fixture) => (await get(url(room))).body;
 const mentionsCheckpoint = (answer: string, room: Fixture) => answer.includes(room.checkpointId!);
 
@@ -497,10 +496,6 @@ const readers: Reader[] = [
 	// The list routes.
 	{ name: "room list", read: route(() => "/api/persistent-agents"), sees: mentionsCheckpoint },
 	{ name: "archived rooms", read: route(() => "/api/persistent-agents/archived"), archived: true },
-	{ name: "memory overview", read: route(() => "/api/memory/overview"), sees: (answer, room) => JSON.parse(answer).rooms.find((row: { id: string }) => row.id === room.agentId)?.checkpoints === 1 },
-	{ name: "room-memory (Home's memory)", read: route(() => "/api/memory/room-memory") },
-	{ name: "digest", read: route(() => "/api/memory/digest?since=1"), sees: (answer) => JSON.parse(answer).totals.newCheckpoints >= 1 },
-	{ name: "memory search", read: route(() => "/api/memory/search?q=blue") },
 	{ name: "memory ask", read: async () => (await get("/api/memory/ask", "POST", { question: "What was chosen?" })).body },
 	{ name: "skills list", read: route(() => "/api/skills") },
 	{ name: "one skill", read: route(() => "/api/skills/settle-skill") },
@@ -518,12 +513,6 @@ const readers: Reader[] = [
 	{ name: "Memorize status", read: route((room) => `${api(room)}/absorb/status`) },
 	{ name: "Review status", read: route((room) => `${api(room)}/review/status`) },
 	{ name: "a Memorize run", read: route((room) => `${api(room)}/absorb/runs/no-such-run`) },
-	{ name: "room memory", read: route(memoryApi) },
-	{ name: "memory area", read: route((room) => `${memoryApi(room)}/area?name=Recent%20Context`) },
-	{ name: "remembered conversation", read: route((room) => `${memoryApi(room)}/conversation?checkpoint=${room.checkpointId ?? "cp_none"}`), sees: (answer) => answer.includes(WORD) },
-	{ name: "remembered conversations", read: route((room) => `${memoryApi(room)}/conversations`), sees: mentionsCheckpoint },
-	{ name: "event diff", read: route((room) => `${memoryApi(room)}/event-diff?kind=checkpoint&event=${room.checkpointId ?? "cp_none"}`) },
-	{ name: "snapshot", read: route((room) => `${memoryApi(room)}/snapshot?view=notes`) },
 	{ name: "schedules", read: route((room) => `${api(room)}/schedules`) },
 	{ name: "background runs", read: route((room) => `${api(room)}/background-runs`) },
 	{ name: "shelf list", read: route((room) => `${api(room)}/files`) },
@@ -707,7 +696,7 @@ if (runs("inflight")) {
 			await held;
 			return approve(room.agentId, body);
 		});
-		for (const reader of [`/api/persistent-agents/${room.agentId}/threads/${room.threadId}`, `/api/memory/rooms/${room.agentId}`, "/api/persistent-agents"]) {
+		for (const reader of [`/api/persistent-agents/${room.agentId}/threads/${room.threadId}`, `/api/persistent-agents/${room.agentId}/memory/entries`, "/api/persistent-agents"]) {
 			const answer = await get(reader);
 			assert(answer.status === 200, `${reader}: ${answer.status}`);
 		}

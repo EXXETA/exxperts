@@ -40,25 +40,6 @@ function AssetDeleteDialog({ title, onDelete, onCancel }: { title: string; onDel
 	);
 }
 
-// Unified delete (files-management slice): the informed confirm for files
-// whose loss costs more than a re-upload — room-made files (the room's work)
-// and files the room already read this session. Cancel is the safe default.
-function FileDeleteDialog({ fileName, reason, onDelete, onCancel }: { fileName: string; reason: string; onDelete: () => void; onCancel: () => void }) {
-	useEscapeKey(onCancel, true);
-	return (
-		<div className="checkpoint-preview-backdrop maintain-confirm-backdrop" role="dialog" aria-modal="true" aria-label="Delete file">
-			<section className="checkpoint-input-card maintain-confirm-card">
-				<h2>Delete “{fileName}”?</h2>
-				<p>{reason} Snapshots you downloaded or saved to a folder stay.</p>
-				<div className="checkpoint-preview-actions">
-					<button className="rs-btn" autoFocus onClick={onCancel}>Cancel</button>
-					<button className="rs-btn rs-btn-primary rs-btn-danger" onClick={onDelete}>Delete</button>
-				</div>
-			</section>
-		</div>
-	);
-}
-
 // 💾 Save… filename step (files-management slice): pre-filled with the shelf
 // name, editable before the folder picker opens; the export and its collision
 // flow key off the chosen name.
@@ -95,5 +76,5 @@ function SaveAsDialog({ shelfName, onSave, onCancel }: { shelfName: string; onSa
 	);
 }
 
-export { AssetDeleteDialog, ExportCollisionDialog, FileDeleteDialog, SaveAsDialog };
+export { AssetDeleteDialog, ExportCollisionDialog, SaveAsDialog };
 export type { ExportCollision };

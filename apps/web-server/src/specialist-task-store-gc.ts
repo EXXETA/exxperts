@@ -73,14 +73,16 @@ function directoryBytes(dir: string): number {
 	return total;
 }
 
+/** Throws when the rooms' folder is there and can't be read: taken for empty, it would protect nothing. */
 function listRoomIds(agentsRoot: string): string[] {
 	try {
 		return fs
 			.readdirSync(agentsRoot, { withFileTypes: true })
 			.filter((entry) => entry.isDirectory() && ROOM_ID_PATTERN.test(entry.name))
 			.map((entry) => entry.name);
-	} catch {
-		return [];
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
 	}
 }
 

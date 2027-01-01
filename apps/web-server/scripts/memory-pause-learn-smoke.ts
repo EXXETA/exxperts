@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { chatOf, plantLearnStart, startLearnModel, writeLearnModelSettings } from "./smoke-learn-model.js";
+import { FILLER, chatOf, plantLearnStart, startLearnModel, writeLearnModelSettings } from "./smoke-learn-model.js";
 import { authedFetch, type AuthedFetchInit, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
@@ -72,24 +72,25 @@ try {
 	const notes = () => fs.readFileSync(path.join(root, agentId, "L1b", "current.md"), "utf-8");
 
 	const first = await open();
-	first.say("FACT the courier is Hermes.");
+	first.say("FACT the courier is Zelvik.");
 	await first.answered();
 	first.socket.close();
 	await waitForTurnSettled(requestJson, agentId, "the first answer settles");
-	await waitUntil(() => notes().includes("courier is Hermes"), "the room left right after the answer has its notes");
+	await waitUntil(() => notes().includes("courier is Zelvik"), "the room left right after the answer has its notes");
 	assert(learnCalls() === 1, `one learn, got ${learnCalls()}`);
 	console.log("  ok  a room closed right after the answer, in a short chat, has its notes once the pause has passed");
 
 	const second = await open();
 	const roomRequests = model.roomRequests.length;
 	model.holdRooms = true;
-	second.say("FACT the gate code is 4417.");
+	// Enough to learn from at once: a word or two more would wait for half an hour (memory-pause.ts LITTLE_LEARN_MS).
+	second.say(`FACT the rack code is 4417. ${FILLER.repeat(25)}`);
 	await waitUntil(() => model.roomRequests.length > roomRequests, "the model is asked");
 	second.socket.close();
 	model.letRoomsGo();
 	await waitForTurnSettled(requestJson, agentId, "the second answer settles");
-	await waitUntil(() => notes().includes("gate code is 4417"), "the room left while its answer ran has its notes too");
-	assert(learnCalls() === 2 && !chatOf(model.learnCalls[1]).includes("Hermes"), `opening the room again learned nothing, and the next pause reads only what is new, got ${learnCalls()} learns`);
+	await waitUntil(() => notes().includes("rack code is 4417"), "the room left while its answer ran has its notes too");
+	assert(learnCalls() === 2 && !chatOf(model.learnCalls[1]).includes("Zelvik"), `opening the room again learned nothing, and the next pause reads only what is new, got ${learnCalls()} learns`);
 	console.log("  ok  left while the answer ran, it learns after that answer, only what is new, and opening it again learns nothing");
 	console.log("memory-pause-learn-smoke: ok");
 } catch (error) {

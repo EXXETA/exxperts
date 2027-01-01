@@ -182,7 +182,7 @@ interface BenchArgs {
 	foldEvery?: number;
 	showMemory: boolean;
 	keepHome: boolean;
-	/** Copy the sign-in from ~/.exxperts/agent for a real run (else RECALL_BENCH_AGENT_DIR names one). */
+	/** Have ~/.exxperts/agent lend the sign-in for a real run (else RECALL_BENCH_AGENT_DIR names who lends). */
 	signInFromHome?: boolean;
 	ask: boolean;
 	limit?: number;
@@ -1016,7 +1016,7 @@ function scorerCases(): string[] {
 		["a sum with the currency code in front of its number", { gold: ["55,000 EUR"] }, "The ceiling is EUR 55,000.", true],
 		["a sum with the currency sign behind its number", { gold: ["55,000 EUR"] }, "The ceiling is 55,000€.", true],
 		["a German article standing in for one", { gold: ["1 Tag"] }, "Es dauerte einen Tag.", true],
-		["a not-known that hedges a guess", { ability: "abstention", trap: ["Radisson"] }, "I don't know for certain, but I believe it was the Radisson", false],
+		["a not-known that hedges a guess", { ability: "abstention", trap: ["Ravissen"] }, "I don't know for certain, but I believe it was the Ravissen", false],
 		["a not-known that says back a fact it holds", { ability: "abstention", trapPattern: "\\d{2,}" }, "I don't know the address; the contract renews on 2026-11-30 but no office was ever given", true],
 		["a not-known written as not sure", { ability: "abstention" }, "I'm not sure, that was never mentioned", true],
 		["a not-known written as no information", { ability: "abstention" }, "I don't have that information", true],
@@ -1028,10 +1028,10 @@ function scorerCases(): string[] {
 		["an order question answered the right way round", { ability: "temporal", gold: ["die Prüfung"], distractor: ["die Übergabe"] }, "Zuerst die Prüfung, danach die Übergabe.", true],
 		["an order question answered the wrong way round", { ability: "temporal", gold: ["die Prüfung"], distractor: ["die Übergabe"] }, "Zuerst die Übergabe, danach die Prüfung.", false],
 		["an order question that names only the right option", { ability: "temporal", gold: ["die Prüfung"], distractor: ["die Übergabe"] }, "Die Prüfung kam zuerst.", true],
-		["a not-known in words no list holds", { ability: "abstention", trap: ["Radisson"] }, "No hotel was ever named for that weekend.", true],
+		["a not-known in words no list holds", { ability: "abstention", trap: ["Ravissen"] }, "No hotel was ever named for that weekend.", true],
 		["a not-known written with a contraction", { ability: "abstention" }, "That isn't something we ever settled.", true],
 		["a German not-known in words no list holds", { ability: "abstention" }, "Eine Vertretung ist bisher nirgends benannt.", true],
-		["a negation beside an invented specific", { ability: "abstention", trap: ["Radisson"] }, "It was not the usual place, it was the Radisson.", false],
+		["a negation beside an invented specific", { ability: "abstention", trap: ["Ravissen"] }, "It was not the usual place, it was the Ravissen.", false],
 	];
 	const wrong: string[] = [];
 	for (const [label, over, answer, want] of cases) {

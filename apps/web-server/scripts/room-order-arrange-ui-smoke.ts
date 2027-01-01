@@ -1,5 +1,5 @@
 // Arranging the rooms on All rooms, in the browser: Arrange… in the sort menu
-// of a touch screen (and Custom the first time) turns the sort button into Done, Done
+// of a touch screen turns the sort button into Done, Done
 // keeps the order with one request, and every way out of Home while arranging
 // keeps it too, asking nothing; Escape puts the cards back (a carried card
 // first, nothing while a save runs); each card's two arrows move it one place
@@ -19,8 +19,7 @@ import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "
 import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
-import { ROOM_ARRANGE_DONE_FAILED, ROOM_ARRANGE_FAILED_AWAY, ROOM_ARRANGE_HINT_POINTER, ROOM_ARRANGE_HINT_TOUCH, ROOM_ARRANGE_MOVE_EARLIER, ROOM_ARRANGE_MOVE_LATER } from "../../web-ui/src/home-room-arrange.js";
+import { ROOM_ARRANGE_DONE_FAILED, ROOM_ARRANGE_FAILED_AWAY, ROOM_ARRANGE_HINT_TOUCH, ROOM_ARRANGE_MOVE_EARLIER, ROOM_ARRANGE_MOVE_LATER } from "../../web-ui/src/home-room-arrange.js";
 import { ROOM_LONG_PRESS_MS } from "../../web-ui/src/home-room-drag.js";
 import { ROOM_ORDER_SAVE_FAILED_SENTENCE } from "../src/room-order-store.js";
 import { ROOM_ORDER_MODES } from "../src/room-order.js";
@@ -62,10 +61,9 @@ const ORDER_ROUTE = "**/api/settings/room-order";
 const ROOMS = ["Alpha Room", "Bravo Room", "Charlie Room"];
 
 /** One page on All rooms, with what it sends to the order's route and every system box it is shown. A wide
- * touch screen ("touch") has Arrange… in the sort menu; a mouse alone has it only as Custom the first time. */
+ * touch screen ("touch") has Arrange… in the sort menu; a mouse alone drags a door. */
 async function openHome(browser: Browser, screen: "mouse" | "touch" | "phone" = "mouse") {
 	const context = await browser.newContext(screen === "phone" ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 }, hasTouch: screen === "touch" });
-	await keepARoute(context);
 	const page = await context.newPage();
 	const saves: { mode: string; customOrder?: string[] }[] = [];
 	const boxes: string[] = [];
@@ -80,7 +78,7 @@ async function openHome(browser: Browser, screen: "mouse" | "touch" | "phone" = 
 
 const slots = (page: Page) => page.locator("[data-arrange-slot]");
 /** The rooms' names in the order on screen, arranging or not. */
-const shownOrder = (page: Page) => page.locator(".landing-grid .persistent-agent-card h2").allTextContents();
+const shownOrder = (page: Page) => page.locator(".room-rows .persistent-agent-card h2").allTextContents();
 const slotIds = (page: Page) => slots(page).evaluateAll((all) => all.map((slot) => (slot as HTMLElement).dataset.arrangeSlot ?? ""));
 const slotOf = (page: Page, name: string) => slots(page).filter({ has: page.locator("h2", { hasText: name }) });
 const doneButton = (page: Page) => page.locator(".room-arrange-done");
@@ -117,8 +115,8 @@ async function holdSaves(page: Page) {
 	};
 }
 
-async function sidebar(page: Page, name: "Usage" | "Home" | "All rooms"): Promise<void> {
-	await page.locator(".product-nav").getByRole("button", { name, exact: true }).click();
+async function sidebar(page: Page, name: "Scheduled" | "All rooms"): Promise<void> {
+	await page.locator("aside.rooms-sidebar").getByRole(name === "All rooms" ? "link" : "button", { name, exact: true }).click();
 }
 
 async function backHome(page: Page): Promise<void> {
@@ -127,26 +125,23 @@ async function backHome(page: Page): Promise<void> {
 	await sortButton(page).waitFor({ timeout: 10_000 });
 }
 
-/** The first time: Custom from the menu opens arranging, and Done with no move keeps Custom. */
-async function checkFirstCustom(browser: Browser): Promise<void> {
+/** Who never chose an order keeps the one the sidebar shows, as their own, with one save and no arranging. */
+async function checkFirstOwn(browser: Browser): Promise<void> {
 	const { page, saves, boxes } = await openHome(browser);
-	await page.locator(".room-sort-btn").first().click();
-	await page.getByRole("menuitemradio", { name: /Custom/ }).click();
-	await doneButton(page).waitFor({ timeout: 10_000 });
-	assert((await page.locator(".room-arrange-hint").textContent()) === ROOM_ARRANGE_HINT_POINTER, `a mouse's hint, got ${await page.locator(".room-arrange-hint").textContent()}`);
+	await waitUntil(() => saves.length > 0, "the order on screen is kept");
 	const entry = await shownOrder(page);
-	assert(saves.length < 1, "choosing Custom the first time opens arranging and sends nothing yet");
-	await doneButton(page).click();
-	await waitUntil(() => atRest(page), "Done with no move returns to the sort button");
-	assert(saves.length === 1 && saves[0].mode === "custom", `Done with no move, the first time, sends Custom once, got ${JSON.stringify(saves)}`);
+	assert(saves[0]!.mode === "custom" && saves[0]!.customOrder?.length === ROOMS.length, `the whole order is kept as the person's own, got ${JSON.stringify(saves)}`);
+	assert(await atRest(page), "nothing opens arranging by itself");
 	await page.reload();
 	await sortButton(page).click();
-	assert(await page.getByRole("menuitemradio", { name: /Custom/ }).getAttribute("aria-checked") === "true", "after a reload the order is still Custom");
+	assert(await page.getByRole("menuitemradio", { name: /My own order/ }).getAttribute("aria-checked") === "true", "after a reload the order is still the person's own");
 	assert(await page.getByRole("menuitem", { name: "Arrange…", exact: true }).count() === 0, "with a mouse alone the menu has no Arrange…: a door is dragged");
 	await page.keyboard.press("Escape");
 	assert((await shownOrder(page)).join() === entry.join(), "with the cards where they were");
+	await settleFor(page);
+	assert(saves.length === 1, `it is kept once, got ${JSON.stringify(saves)}`);
 	assert(boxes.length === 0, `no system box, got ${JSON.stringify(boxes)}`);
-	console.log("  ok  Custom chosen the first time opens arranging with a mouse's hint, and Done with no move keeps Custom");
+	console.log("  ok  who never chose an order keeps the one on screen as their own, saved once");
 	await page.context().close();
 }
 
@@ -157,18 +152,18 @@ async function checkDesktop(browser: Browser): Promise<void> {
 	// Arrange: the hint and Done, no Cancel, no Save. Done after a move: one request with the whole order, then the sort button.
 	const rest = await shownOrder(page);
 	// Done takes the place of the sort button and New room: on the sort button's bottom, the word "Done" ending
-	// on the cards' right edge, and no card moves.
-	const firstCard = page.locator(".landing-grid .persistent-agent-card").first();
+	// on the right edge of the card the rooms lie on, and no room moves.
+	const firstCard = page.locator(".room-rows .persistent-agent-card").first();
 	const atRestBoxes = { sort: (await sortButton(page).boundingBox())!, card: (await firstCard.boundingBox())! };
 	await startArranging(page);
-	const arrangingBoxes = { done: (await doneButton(page).boundingBox())!, card: (await firstCard.boundingBox())!, grid: (await page.locator(".landing-grid").boundingBox())! };
+	const arrangingBoxes = { done: (await doneButton(page).boundingBox())!, card: (await firstCard.boundingBox())!, grid: (await page.locator(".room-rows").boundingBox())! };
 	const donePadding = await doneButton(page).evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
 	const shift = {
 		word: arrangingBoxes.done.x + arrangingBoxes.done.width - donePadding - (arrangingBoxes.grid.x + arrangingBoxes.grid.width),
 		bottom: arrangingBoxes.done.y + arrangingBoxes.done.height - (atRestBoxes.sort.y + atRestBoxes.sort.height),
 		card: arrangingBoxes.card.y - atRestBoxes.card.y,
 	};
-	assert(Object.values(shift).every((px) => Math.abs(px) <= 1), `Done takes the sort button's place, its word on the cards' edge, and the cards stay, got ${JSON.stringify(shift)}`);
+	assert(Object.values(shift).every((px) => Math.abs(px) <= 1), `Done takes the sort button's place, its word on the card's edge, and the rooms stay, got ${JSON.stringify(shift)}`);
 	assert((await page.locator(".room-arrange-hint").textContent()) === ROOM_ARRANGE_HINT_TOUCH, `a touch screen's hint, got ${await page.locator(".room-arrange-hint").textContent()}`);
 	assert((await doneButton(page).textContent()) === "Done", "the button reads Done");
 	assert(await page.getByRole("button", { name: "Cancel", exact: true }).count() === 0 && await page.getByRole("button", { name: "Save", exact: true }).count() === 0, "no Cancel and no Save while arranging");
@@ -240,16 +235,10 @@ async function checkDesktop(browser: Browser): Promise<void> {
 		const { a, b } = new DOMMatrix(getComputedStyle(svg).transform);
 		return Math.round(Math.atan2(b, a) * 180 / Math.PI);
 	});
-	assert(await arrowFacing(current[1], "earlier") === 90 && await arrowFacing(current[1], "later") === -90, "beside each other, the arrows point left and right");
-	// The doors never stack: a narrower window still holds two or more to a row, so the arrows still point left and right.
-	await page.setViewportSize({ width: 960, height: 700 });
-	await waitUntil(async () => new Set(await slots(page).evaluateAll((all) => all.map((slot) => Math.round(slot.getBoundingClientRect().left)))).size >= 2, "at 960 by 700 px the doors sit two or more to a row");
-	await waitUntil(async () => await arrowFacing(current[1], "earlier") === 90 && await arrowFacing(current[1], "later") === -90, "at 960 px, the arrows point left and right");
-	await page.setViewportSize({ width: 1280, height: 900 });
-	await waitUntil(async () => await arrowFacing(current[1], "earlier") === 90, "back at 1280 px, side by side again");
-	// A change in the number of columns slides the cards to their new places: the next press waits for them to stop.
-	await waitUntil(() => slots(page).evaluateAll((all) => all.every((slot) => getComputedStyle(slot).transform === "none")), "the cards at rest after the resize");
-	console.log("  ok  the arrows: one click moves one place, announced as a key's move; the ends have one arrow each; they point left and right, the doors two or more to a row");
+	assert(await arrowFacing(current[1], "earlier") === 90 && await arrowFacing(current[1], "later") === -90, "one room beside the other, the arrows point left and right");
+	// The rooms slide to their new places: the next press waits for them to stop.
+	await waitUntil(() => slots(page).evaluateAll((all) => all.every((slot) => getComputedStyle(slot).transform === "none")), "the rooms at rest after the moves");
+	console.log("  ok  the arrows: one click moves one place, announced as a key's move; the ends have one arrow each; they point left and right");
 
 	// A press on an arrow never starts a carry; the same press on the card does.
 	const arrowBox = (await later(current[2]).boundingBox())!;
@@ -327,12 +316,11 @@ async function checkDesktop(browser: Browser): Promise<void> {
 	assert(await page.locator(".room-sort-save-error").count() === 0, "and the line goes");
 	console.log("  ok  after a failed Done and Escape, Arrange again shows no line until Done is pressed");
 
-	// Each way out of Home while arranging with moves keeps the order and asks nothing: the sidebar's Usage and Memory, a route change.
+	// Each way out of All rooms while arranging with moves keeps the order and asks nothing: the sidebar's Scheduled, a route change.
 	let expected = failedOrder;
 	for (const [label, leave] of [
-		["the sidebar's Usage", () => sidebar(page, "Usage")],
-		["the sidebar's Home", () => sidebar(page, "Home")],
-		["a route change", () => page.evaluate(() => { window.location.hash = "#/memory"; })],
+		["the sidebar's Scheduled", () => sidebar(page, "Scheduled")],
+		["a route change", () => page.evaluate(() => { window.location.hash = "#/scheduled"; })],
 	] as const) {
 		const sent = saves.length;
 		await startArranging(page);
@@ -344,16 +332,16 @@ async function checkDesktop(browser: Browser): Promise<void> {
 		await waitUntil(() => saves.length === sent + 1, `${label}: the order is sent once`);
 		assert(saves.at(-1)?.mode === "custom" && saves.at(-1)?.customOrder?.join() === ids.join(), `${label}: the whole order is sent, got ${JSON.stringify(saves.at(-1))}`);
 		await backHome(page);
-		await orderIs(page, expected, `${label}: back on Home, the order is kept`);
-		assert(await atRest(page), `${label}: Home is at rest`);
-		console.log(`  ok  leaving Home by ${label} while arranging keeps the order and asks nothing`);
+		await orderIs(page, expected, `${label}: back on All rooms, the order is kept`);
+		assert(await atRest(page), `${label}: All rooms is at rest`);
+		console.log(`  ok  leaving All rooms by ${label} while arranging keeps the order and asks nothing`);
 	}
 
 	// A save that fails after All rooms was left is said on the next visit, beside the sort button.
 	const away = await holdSaves(page);
 	await startArranging(page);
 	await keyMove(page, expected[0]);
-	await sidebar(page, "Home");
+	await sidebar(page, "Scheduled");
 	await away.waitHeld(1, "the way out's save is on its way");
 	await away.fail();
 	await page.unroute(ORDER_ROUTE);
@@ -384,7 +372,7 @@ async function checkBlocked(browser: Browser): Promise<void> {
 	const folderLine = page.locator(".room-sort-problem");
 	await waitUntil(async () => (await folderLine.textContent())?.includes("Remove that folder") ?? false, "at rest, the line says to remove the folder");
 	await page.locator(".room-sort-btn").first().click();
-	await page.getByRole("menuitemradio", { name: /Custom/ }).click();
+	await page.getByRole("menuitemradio", { name: /My own order/ }).click();
 	await doneButton(page).waitFor({ timeout: 10_000 });
 	await doneButton(page).click();
 	await waitUntil(async () => (await doneButton(page).isEnabled()) && (await page.locator(".room-arrange-line .room-sort-problem").count()) === 1, "the refused Done is said");
@@ -398,7 +386,7 @@ async function checkBlocked(browser: Browser): Promise<void> {
 	await page.context().close();
 }
 
-/** At phone width with a finger: the touch hint, the arrows left and right (two doors to a row) and finger-sized, a tap moves, a hold on an arrow carries nothing. */
+/** At phone width with a finger: the touch hint, the arrows left and right and finger-sized, a tap moves, a hold on an arrow carries nothing. */
 async function checkPhone(browser: Browser): Promise<void> {
 	const { page, saves, boxes } = await openHome(browser, "phone");
 	await startArranging(page);
@@ -412,11 +400,11 @@ async function checkPhone(browser: Browser): Promise<void> {
 	}
 	const facing = (which: ReturnType<typeof earlier>) => which.locator("svg").evaluate((svg) => {
 		const { a, b } = new DOMMatrix(getComputedStyle(svg).transform);
-		return Math.abs(Math.round(Math.atan2(b, a) * 180 / Math.PI));
+		return Math.round(Math.atan2(b, a) * 180 / Math.PI);
 	});
 	const facings = [await facing(earlier(current[1])), await facing(later(current[1]))];
 	const columns = new Set(await slots(page).evaluateAll((all) => all.map((slot) => Math.round(slot.getBoundingClientRect().left)))).size;
-	assert(columns === 2 && facings.join() === "90,90", `two doors to a row, the arrows point left and right, got ${columns} columns and ${facings.join()} (${await page.evaluate(() => window.innerWidth)} px wide)`);
+	assert(columns === 3 && facings.join() === "90,-90", `three rooms to a row, the arrows point left and right, got ${columns} columns and ${facings.join()} (${await page.evaluate(() => window.innerWidth)} px wide)`);
 	await later(current[0]).tap();
 	await orderIs(page, [current[1], current[0], current[2]], "a tap on later moves the room one place");
 	await waitUntil(async () => (await announced(page)) === `${current[0]}, position 2 of 3`, "and is announced");
@@ -428,6 +416,7 @@ async function checkPhone(browser: Browser): Promise<void> {
 		await page.waitForTimeout(ROOM_LONG_PRESS_MS + 300);
 	};
 	const lift = () => cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+	await earlier(current[2]).scrollIntoViewIfNeeded(); // one card to a row: the last one may lie below the screen
 	const arrowBox = (await earlier(current[2]).boundingBox())!;
 	const before = await shownOrder(page);
 	await hold(arrowBox.x + arrowBox.width / 2, arrowBox.y + arrowBox.height / 2);
@@ -462,7 +451,7 @@ try {
 
 	const browser = await chromium.launch();
 	try {
-		await checkFirstCustom(browser);
+		await checkFirstOwn(browser);
 		await checkDesktop(browser);
 		await checkBlocked(browser);
 		await checkPhone(browser);

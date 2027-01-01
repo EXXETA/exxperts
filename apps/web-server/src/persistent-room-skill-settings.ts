@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
 import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
+import { savedTextOrThrow } from "./saved-text.js";
 import { SKILL_IDENTITY_RE } from "./skills-store.js";
 
 /**
@@ -129,8 +131,18 @@ export function persistentRoomSkillSettingsPath(agentIdRaw: string, options: Per
 export function readPersistentRoomSkillSettings(agentIdRaw: string, options: PersistentRoomSkillSettingsStorageOptions = {}): PersistentRoomSkillSettings {
 	const settingsPath = persistentRoomSkillSettingsPath(agentIdRaw, options);
 	try {
-		if (!fs.existsSync(settingsPath)) return { ...DEFAULT_SETTINGS, enabledSkills: [] };
-		const raw = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
+		return settingsToChange(settingsPath);
+	} catch {
+		return { ...DEFAULT_SETTINGS, enabledSkills: [] };
+	}
+}
+
+/** What the file holds, for the next change to it. Throws where the disk doesn't give it just now: a change would be saved without the skills in it. */
+function settingsToChange(settingsPath: string): PersistentRoomSkillSettings {
+	const text = savedTextOrThrow(settingsPath);
+	if (text === null) return { ...DEFAULT_SETTINGS, enabledSkills: [] };
+	try {
+		const raw = JSON.parse(text);
 		if (!raw || typeof raw !== "object" || raw.schemaVersion !== 1) return { ...DEFAULT_SETTINGS, enabledSkills: [] };
 		return {
 			schemaVersion: 1,
@@ -151,7 +163,8 @@ function writePersistentRoomSkillSettings(agentIdRaw: string, enabledSkills: Ena
 		updatedAt: now.toISOString(),
 	};
 	fs.mkdirSync(path.dirname(settingsPath), { recursive: true, mode: 0o700 });
-	fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 });
+	// Whole or not at all: a list cut off in the middle reads as no skills, and the next switch would save it so.
+	writeFileAtomic(settingsPath, JSON.stringify(settings, null, 2) + "\n");
 	return settings;
 }
 
@@ -194,7 +207,7 @@ export function enablePersistentRoomSkill(
 	const read = libraryRead(resolveBody, name);
 	if (read === null || "unreadable" in read) return { ok: false, reason: "unknown-skill" };
 	const identity = read.identity ?? null;
-	const current = readPersistentRoomSkillSettings(agentIdRaw, options);
+	const current = settingsToChange(persistentRoomSkillSettingsPath(agentIdRaw, options));
 	const entry: EnabledSkill = { name, ...(identity ? { identity } : {}) };
 	const next = [...current.enabledSkills.filter((skill) => skill.name !== name), entry];
 	return { ok: true, settings: writePersistentRoomSkillSettings(agentIdRaw, next, options, now) };
@@ -214,7 +227,7 @@ export function disablePersistentRoomSkill(
 	nameNow: (entryName: string) => string = (entryName) => entryName,
 ): SkillMutationResult {
 	if (!isValidSkillName(name)) return { ok: false, reason: "invalid-name" };
-	const current = readPersistentRoomSkillSettings(agentIdRaw, options);
+	const current = settingsToChange(persistentRoomSkillSettingsPath(agentIdRaw, options));
 	const isIt = (skill: EnabledSkill) => skill.name === name || nameNow(skill.name) === name;
 	if (!current.enabledSkills.some(isIt)) return { ok: true, settings: current };
 	const next = current.enabledSkills.filter((skill) => !isIt(skill));

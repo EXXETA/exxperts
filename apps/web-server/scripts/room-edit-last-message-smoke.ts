@@ -10,7 +10,7 @@
 //   passed over to the person's message; a forget that deleted notes or words
 //   of a note is named, counted, and not once it took nothing or its Undo ran;
 // - the pencil ("Edit") shows beside Copy on hover on the newest message,
-//   under it on a phone at a finger's size, never while the room answers, on
+//   in its menu on a phone at a finger's size, never while the room answers, on
 //   an older message, on a message with a file, after a shortening, or while
 //   a held message waits, and stays after a shortening that cut nothing;
 // - in the edit box, an input method's confirming Enter sends nothing;
@@ -44,11 +44,17 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { allowsForgetUntil } from "./smoke-forget-yes.js";
+import { longAnswer } from "./smoke-long-answer.js";
 import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, type AuthedFetchInit } from "./smoke-server-process.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { sendFromBox } from "./smoke-wait.js";
 import { plantMemoryOn } from "./smoke-learn-model.js";
 import { HISTORY_UNDO_LABEL } from "../../web-ui/src/memory-surface-copy.js";
+import { HELD_CAPTION } from "../../web-ui/src/outgoing-messages.js";
+
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -438,7 +444,7 @@ try {
 	};
 	await startServer();
 
-	for (const name of ["Edit Room", "Second Room", "Recovery Room", "Late Room", "Retry Room", "Race Room", "Busy Room", "Steer Room", "Steer Step Room", "Scheduled Room", "Rules Room", "Restart Room", "Hello Room", "Shortening Room", "Typing Room", "Moved Room", "Running Room", "Queued Room", "Ledger Books", "Carry Room", "Carry Stop Room"]) {
+	for (const name of ["Edit Room", "Reminder Room", "Second Room", "Recovery Room", "Late Room", "Retry Room", "Race Room", "Busy Room", "Steer Room", "Steer Step Room", "Scheduled Room", "Rules Room", "Restart Room", "Hello Room", "Shortening Room", "Typing Room", "Moved Room", "Running Room", "Queued Room", "Ledger Books", "Carry Room", "Carry Stop Room"]) {
 		const created = await json("/api/persistent-agents", { method: "POST", body: JSON.stringify({ displayName: name, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
 		const id = String(created.body?.agent?.id ?? created.body?.agent?.agentId ?? "");
 		assert(created.status === 201 && id, `${name} is created, got ${created.status}`);
@@ -474,7 +480,7 @@ try {
 			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			try {
-				await page.locator('button[title="Send"]').first().waitFor({ timeout: 20_000 });
+				await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 20_000 });
 			} catch (error) {
 				// What the room showed instead, for the failure's line.
 				throw new Error(`${room} did not open: ${(await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 200)} ${pageErrors.join(" | ").slice(0, 600)}`);
@@ -496,13 +502,13 @@ try {
 			await waitUntil(() => frames.some((frame) => frame.type === "ready"), "the socket's room is ready");
 			return { socket, frames, send: (frame: unknown) => socket.send(JSON.stringify(frame)), close: () => socket.close() };
 		};
-		const idle = (page: Page) => waitUntil(async () => (await page.locator(".stop-btn").count()) === 0 && (await page.locator('button[title="Send"]').count()) > 0, "the room is idle on the page");
+		const idle = (page: Page) => waitUntil(async () => (await page.locator(".stop-btn").count()) === 0 && (await page.locator(':is(button[title="Send"], .voice-talk-btn)').count()) > 0, "the room is idle on the page");
 		/** Waits for words in the room, answering a command's question on the way. */
 		const answered = async (page: Page, answerText: string) => {
 			const deadline = Date.now() + 30_000;
 			while ((await page.locator(".messages").getByText(answerText).count()) === 0) {
 				if (Date.now() > deadline) throw new Error(`timed out waiting for "${answerText}": ${(await page.locator(".messages").innerText()).replace(/\s+/g, " ").slice(-500)} | calls ${calls.length}`);
-				const yes = page.locator(".messages").getByRole("button", { name: /^(Allow|Yes|Approve)\b/ });
+				const yes = page.locator(".messages, .ask-panel").getByRole("button", { name: /^(Allow|Yes|Approve|Run once)/ });
 				if (await yes.count()) await yes.first().click().catch(() => {});
 				await page.waitForTimeout(150);
 			}
@@ -515,7 +521,7 @@ try {
 			await answered(page, answerText);
 			await waitUntil(async () => { const { items, inFlight } = await stored(room); return !inFlight && items.some((item) => String(item.text ?? "").includes(answerText)); }, `"${answerText}" is saved`);
 		};
-		// The pencil by its class and its name: the Delete beside it shares the class, a held message's Edit the name.
+		// The pencil by its class and its name: a held message's Edit has the name.
 		const PENCIL = '.message-edit-user[aria-label="Edit"]';
 		const pencils = (page: Page) => page.locator(PENCIL);
 		const newestBubble = (page: Page) => page.locator(".bubble-row.user:not(.queued)").last();
@@ -537,6 +543,66 @@ try {
 		const notSentRow = (page: Page, text: string) => page.locator(".bubble-row.user.queued[data-not-sent]").filter({ hasText: text });
 		const lastRequestWith = (text: string) => [...calls].reverse().find((c) => c.userTexts.some((t) => t.includes(text)));
 
+		await row("a reminder an edited message had set goes with it, and one the person changed since stays", async () => {
+			const room = "Reminder Room", page = await enter(room);
+			const ahead = new Date(Date.now() + 86_400_000), date = `${ahead.getFullYear()}-${String(ahead.getMonth() + 1).padStart(2, "0")}-${String(ahead.getDate()).padStart(2, "0")}`;
+			const jobs = async () => ((await json(`/api/persistent-agents/${rooms[room]}/schedules`)).body?.jobs ?? []) as { id: string; schedule: string; updatedAt: string }[];
+			const hours = async () => (await jobs()).map(({ schedule }) => new Date(schedule).getHours()).sort((a, b) => a - b).join();
+			const at = (time: string): Leg[] => [{ tools: [{ name: "suggest_task", args: { name: "Water the roses", instructions: "Remind me to water the roses.", repeat: "once", date, time } }] }, { text: `It is set for ${time}.` }];
+			legs = at("09:00");
+			await ask(page, room, "Remind me tomorrow at 09:00 to water the roses", "It is set for 09:00.");
+			assert(await hours() === "9", `[control] the reminder is set, got ${await hours()}`);
+			// Stopped before the edited message had an answer: nothing new is set, so the old one still comes.
+			legs = [{ held: true, text: "Never reached." }];
+			await clickEdit(page);
+			await editBox(page).fill("Remind me tomorrow at 9:30 to water the roses");
+			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" }).click();
+			await waitUntil(() => releaseHeld !== null, "the edited answer is held");
+			assert(await hours() === "9", `it stands while the new answer is written, got ${await hours()}`);
+			await page.locator(".stop-btn").click();
+			(releaseHeld as (() => void) | null)?.();
+			releaseHeld = null;
+			await idle(page);
+			assert(await hours() === "9", `a stopped answer leaves the reminder there was, got ${await hours()}`);
+			legs = at("10:00");
+			await sendEdit(page, "Remind me tomorrow at 10:00 to water the roses", "It is set for 10:00.");
+			assert(await hours() === "10", `only the edited one is set, got ${await hours()}`);
+			const [ten] = await jobs();
+			const changed = await json(`/api/persistent-agents/${rooms[room]}/schedules/${ten!.id}`, { method: "PATCH", body: JSON.stringify({ name: "Roses and tomatoes" }) });
+			assert(changed.status === 200, `[setup] the person changes it, got ${changed.status} ${JSON.stringify(changed.body)}`);
+			legs = at("11:00");
+			await sendEdit(page, "Remind me tomorrow at 11:00 to water the roses", "It is set for 11:00.");
+			assert(await hours() === "10,11", `what the person changed stays, got ${await hours()}`);
+			for (const enabled of [false, true]) await json(`/api/persistent-agents/${rooms[room]}/schedules/${(await jobs()).find(({ schedule }) => new Date(schedule).getHours() === 11)!.id}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
+			legs = at("12:00");
+			await sendEdit(page, "Remind me tomorrow at 12:00 to water the roses", "It is set for 12:00.");
+			assert(await hours() === "10,11,12", `and so does one they switched off and on again, got ${await hours()}`);
+			// The edited message asks for no reminder any more, and its answer ends by itself.
+			legs = [{ text: "Roses like water." }];
+			await sendEdit(page, "What do roses like?", "Roses like water.");
+			await waitUntil(async () => await hours() === "10,11", "the reminder goes once the new answer has ended without one");
+			// The AI changes the old reminder in place of setting another: its card needs the old one, which was gone when the answer ended.
+			for (const { id } of await jobs()) await json(`/api/persistent-agents/${rooms[room]}/schedules/${id}`, { method: "DELETE" });
+			legs = at("13:00");
+			await ask(page, room, "Remind me tomorrow at 13:00 to water the roses", "It is set for 13:00.");
+			legs = [{ tools: [{ name: "change_task", args: { task: "Water the roses", time: "14:00" } }] }, { text: "The change is ready." }];
+			await sendEdit(page, "Remind me tomorrow at 14:00 to water the roses", "The change is ready.");
+			await idle(page);
+			assert(await hours() === "13", `the old one stays while a card changes it, got ${await hours()}`);
+			await page.getByRole("button", { name: "Change it", exact: true }).click();
+			await waitUntil(async () => await hours() === "14", "and the press moves it");
+			// Changed by hand to the very hour the message then says: there is one already.
+			for (const { id } of await jobs()) await json(`/api/persistent-agents/${rooms[room]}/schedules/${id}`, { method: "DELETE" });
+			legs = at("15:00");
+			await ask(page, room, "Remind me tomorrow at 15:00 to water the roses", "It is set for 15:00.");
+			const byHand = await json(`/api/persistent-agents/${rooms[room]}/schedules/${(await jobs())[0]!.id}`, { method: "PATCH", body: JSON.stringify({ type: "once", schedule: new Date(`${date}T16:00`).toISOString() }) });
+			assert(byHand.status === 200 && await hours() === "16", `[setup] moved by hand, got ${byHand.status}`);
+			legs = at("16:00");
+			await sendEdit(page, "Remind me tomorrow at 16:00 to water the roses", "It is set for 16:00.");
+			assert(await hours() === "16", `one, not two, got ${await hours()}`);
+			await page.context().close();
+		});
+
 		// --- Pencil, Cancel, Esc, Send, a reload, and what memory reads.
 		await row("pencil, Cancel and Esc restore; Send replaces the message for the model, the room, a reload and memory", async () => {
 			const room = "Edit Room";
@@ -547,13 +613,12 @@ try {
 			assert(fs.existsSync(path.join(workspaceOf(room), "report.md")), "the step wrote report.md");
 			assert((await pencils(page).count()) === 1 && (await newestBubble(page).locator(PENCIL).count()) === 1, `the pencil is on the newest message only, got ${await pencils(page).count()}`);
 			const pencil = newestBubble(page).locator(PENCIL);
-			assert((await pencil.getAttribute("title")) === "Edit" && (await pencil.getAttribute("aria-label")) === "Edit", "the pencil's hover text and name are Edit");
-			assert((await pencil.evaluate((el) => getComputedStyle(el).opacity)) === "0", "hidden until the message is hovered");
-			const copyBox = await newestBubble(page).locator(".message-copy-user").boundingBox();
+			assert((await pencil.getAttribute("title")) === "Edit" && (await pencil.getAttribute("aria-label")) === "Edit", "the pencil's hover text and its name are Edit");
+			assert((await pencil.evaluate((el) => getComputedStyle(el.parentElement!).opacity)) === "0", "hidden until the message is hovered");
 			await newestBubble(page).hover();
-			await waitUntil(async () => (await pencil.evaluate((el) => getComputedStyle(el).opacity)) === "1", "the pencil shows on hover", 3000);
-			const pencilBox = await pencil.boundingBox();
-			assert(pencilBox && copyBox && Math.abs(pencilBox.y - copyBox.y) < 4 && copyBox.x < pencilBox.x && pencilBox.x - copyBox.x < 48, `beside Copy, after it, got ${JSON.stringify({ pencilBox, copyBox })}`);
+			await waitUntil(async () => (await pencil.evaluate((el) => getComputedStyle(el.parentElement!).opacity)) === "1", "the pencil shows on hover", 3000);
+			const pencilBox = await pencil.boundingBox(), copyBox = await newestBubble(page).locator(".message-copy-user").boundingBox();
+			assert(pencilBox && copyBox && Math.abs(pencilBox.y - copyBox.y) < 4 && pencilBox.x < copyBox.x && copyBox.x - pencilBox.x < 40, `beside Copy, at the message's left, got ${JSON.stringify({ pencilBox, copyBox })}`);
 			const before = { texts: await userTexts(page), answers: await page.locator(".messages .assistant-markdown").allInnerTexts(), calls: calls.length, items: (await settledItems(room)).map((item) => item.id) };
 
 			// Cancel, then Esc: everything as it was.
@@ -573,8 +638,14 @@ try {
 			const afterCancel = (await settledItems(room)).map((item) => item.id);
 			assert(JSON.stringify(afterCancel) === JSON.stringify(before.items), `Cancel and Esc change nothing saved, got ${JSON.stringify(afterCancel)} for ${JSON.stringify(before.items)}`);
 
-			// The box's Send is the message box's: lila under white words, a step darker under the pointer, and faded with nothing new, in both themes.
-			const LILA = "rgb(140, 165, 255)";
+			// The box's Send is the message box's, in the room's own colour, a step away from it under the pointer, and faded with no words, in both themes.
+			const roomsOwn = () => page.locator(".in-room").first().evaluate((element) => {
+				const spot = element.appendChild(document.createElement("span"));
+				spot.style.cssText = "background: var(--calm-own); color: var(--calm-own-ink)";
+				const own = [getComputedStyle(spot).backgroundColor, getComputedStyle(spot).color];
+				spot.remove();
+				return own;
+			});
 			const editSend = page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" });
 			const look = () => editSend.evaluate((element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color]);
 			await clickEdit(page);
@@ -583,14 +654,18 @@ try {
 			for (const theme of ["light", "dark"] as const) {
 				await page.emulateMedia({ colorScheme: theme });
 				await waitUntil(() => page.evaluate((want) => document.documentElement.dataset.theme === want, theme), `the page turns ${theme}`, 5000);
+				const own = await roomsOwn();
+				// The same words may go again, for another answer; no words may not.
 				await editBox(page).fill(ORIGINAL);
-				assert(await editSend.isDisabled(), `${theme}: Send waits for a change`);
+				assert(await editSend.isEnabled(), `${theme}: Send takes the same words again`);
+				await editBox(page).fill("");
+				assert(await editSend.isDisabled(), `${theme}: Send waits for words`);
 				const [faded] = await look();
-				assert(faded !== LILA, `${theme}: Send with nothing new is not the lila, got ${faded}`);
+				assert(faded !== own[0], `${theme}: Send with no words is not the full colour, got ${faded}`);
 				await editBox(page).fill("A change I will not keep.");
-				await waitUntil(async () => (await look()).join() === `${LILA},rgb(255, 255, 255)`, "", 3000).catch(async () => { throw new Error(`${theme}: Send is ${LILA} under white words, got ${(await look()).join(" under ")}`); });
+				await waitUntil(async () => (await look()).join() === own.join(), "", 3000).catch(async () => { throw new Error(`${theme}: Send is ${own.join(" under ")}, got ${(await look()).join(" under ")}`); });
 				await editSend.hover();
-				await waitUntil(async () => (await look())[0] !== LILA, "", 3000).catch(() => { throw new Error(`${theme}: Send is a step darker under the pointer, got ${LILA}`); });
+				await waitUntil(async () => (await look())[0] !== own[0], "", 3000).catch(() => { throw new Error(`${theme}: Send changes a step under the pointer, got ${own[0]}`); });
 				await page.mouse.move(0, 0);
 			}
 			await page.emulateMedia({ colorScheme: "light" });
@@ -687,13 +762,14 @@ try {
 				{ tools: [{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, args: { request: ASK, notes: [PARKING] } }] },
 				{ text: "Both are deleted." },
 			];
-			await ask(page, room, ASK, "Both are deleted.");
+			await allowsForgetUntil(page, ask(page, room, ASK, "Both are deleted."));
 			const texts = (memory: any): string[] => memory.topics.flatMap((topic: any) => topic.entries.map((entry: any) => String(entry.text)));
 			assert(!texts(await inMemory()).includes(SHOP) && !texts(await inMemory()).includes(PARKING), "both notes are deleted");
-			// Undo under the parking note's line, as the person presses it.
+			// Undo at the parking note's line, as the person presses it. A line says a note's words only once it is open.
+			const closed = page.locator('.memory-line button.learned-line-head[aria-expanded="false"]');
+			while (await closed.count() > 0) await closed.first().click();
 			const parkingLine = page.locator(".memory-line").filter({ hasText: PARKING });
-			await parkingLine.locator("button.learned-line-head").click();
-			await parkingLine.getByRole("button", { name: HISTORY_UNDO_LABEL, exact: true }).click();
+			await parkingLine.getByRole("button", { name: new RegExp(`^${HISTORY_UNDO_LABEL}: `) }).click();
 			await waitUntil(async () => { const memory = await inMemory(); return texts(memory).includes(PARKING) && memory.undoneInChat?.length === 1; }, "Undo brought the parking note back");
 			legs = [{ text: "The shop opens at 9." }];
 			await sendEdit(page, "When does the shop open?", "The shop opens at 9.");
@@ -905,7 +981,7 @@ try {
 			const saved = await json(`/api/persistent-agents/${rooms[room]}/threads/${encodeURIComponent(threadId)}`, { method: "PUT", body: JSON.stringify({ state: "active", origin: "unknown", items: scheduled }) });
 			assert(saved.status === 200, `the scheduled exchange is saved, got ${saved.status}`);
 			const reopened = await enter(room);
-			await reopened.locator(".messages").getByText("Check the release date.").waitFor({ timeout: 10_000 });
+			await reopened.locator(".messages .task-asked").waitFor({ timeout: 10_000 });
 			await readyDrawn(reopened);
 			assert((await pencils(reopened).count()) === 0, "no pencil on the scheduled run's prompt");
 			await reopened.context().close();
@@ -987,23 +1063,26 @@ try {
 		});
 
 		// --- A shortening that started and shortened nothing.
-		await row("a shortening that ends without shortening anything leaves the pencil on the newest message; one that shortens takes it away", async () => {
+		await row("a full chat with nothing to cut starts no shortening and leaves the pencil on the newest message; one that is shortened takes it away", async () => {
 			const room = "Shortening Room";
 			const page = await enter(room);
-			// An answer whose usage is past the shortening line: the runtime starts a shortening as the turn ends, and this short conversation has nothing to cut.
+			// An answer whose usage is past the shortening line, in a conversation too short to have anything to cut.
 			legs = [{ text: "Done.", promptTokens: 125_000 }];
 			await ask(page, room, "A question near the limit.", "Done.");
-			await waitUntil(() => (shorteningEnds.get(page) ?? 0) > 0, "the shortening ends", 20_000);
 			await idle(page);
+			assert((shorteningEnds.get(page) ?? 0) === 0, "no shortening starts where nothing can be cut");
 			await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 			await newestBubble(page).hover();
 			assert((await newestBubble(page).locator(PENCIL).count()) === 1, "the pencil shows: nothing was shortened");
-			// A long answer, then one past the line again: this time the long answer is summarized.
-			legs = [{ text: `Everything. ${"The release is on Friday. ".repeat(4000)}` }];
+			// Two long answers, then one past the line again: this time the first long answer is summarized.
+			const numbered = longAnswer(100_000);
+			legs = [{ text: `Everything. ${numbered}` }];
 			await ask(page, room, "Tell me everything.", "Everything.");
+			legs = [{ text: `The rest. ${numbered}` }];
+			await ask(page, room, "Tell me the rest.", "The rest.");
 			legs = [{ text: "Noted.", promptTokens: 125_000 }];
 			await ask(page, room, "One more near the limit.", "Noted.");
-			await waitUntil(() => (shorteningEnds.get(page) ?? 0) > 1, "the second shortening ends", 20_000);
+			await waitUntil(() => (shorteningEnds.get(page) ?? 0) > 0, "the shortening ends", 20_000);
 			await idle(page);
 			await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 			await newestBubble(page).hover();
@@ -1063,7 +1142,7 @@ try {
 			const shown = await shownAfterRefusal(page);
 			assert(JSON.stringify(shown) === JSON.stringify({ messages: ["Hello there."], queued: ["Also add the release date."], notSent: ["Hello again, with a fix."], lines: 1, answering: false }), `the held message shows once, queued, the edit's words once, not sent, and the rest once, got ${JSON.stringify(shown)}`);
 			const queued = page.locator(".bubble-row.user.queued:not([data-not-sent])").first();
-			assert((await queued.innerText()).includes("Queued"), "it says Queued");
+			assert((await queued.innerText()).includes(HELD_CAPTION), `it says "${HELD_CAPTION}"`);
 			assert(await newestBubble(page).evaluate((newest, below) => !!(newest.compareDocumentPosition(below as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await queued.elementHandle()), "it is under the newest message");
 			assert((await pencils(page).count()) === 0, "no pencil while it waits, as the room opened again shows");
 			assert(calls.length === callsBefore, "the model is asked nothing");
@@ -1212,13 +1291,14 @@ try {
 			const { dropHeldMessages } = await import("../src/held-messages-store.js");
 			dropHeldMessages(rooms[room]!, threadId, readHeldMessages(rooms[room]!, threadId, agentsRoot).map((message) => message.id), agentsRoot);
 
-			// On a phone: under the newest message, without a hover, at least 44 px to tap.
+			// On a phone: in the menu a tap on the newest message opens, at least 44 px to tap.
 			const phone = await enter(room, true);
 			await phone.locator(".messages").getByText("A plain one after it.").waitFor({ timeout: 10_000 });
-			const touchPencil = newestBubble(phone).locator(PENCIL);
+			const touchPencil = phone.getByRole("menuitem", { name: "Edit", exact: true });
+			await phone.locator(".messages").getByText("A plain one after it.").tap();
 			await touchPencil.waitFor({ timeout: 5000 });
-			const tap = await touchPencil.boundingBox();
-			assert(tap && tap.width >= 44 && tap.height >= 44, `the pencil is at least 44 px to tap, got ${JSON.stringify(tap)}`);
+			// Once the menu has grown to its size.
+			await waitUntil(async () => { const tap = await touchPencil.boundingBox(); return tap !== null && tap.width >= 44 && tap.height >= 44; }, "Edit is at least 44 px to tap");
 			assert(Number(await touchPencil.evaluate((el) => getComputedStyle(el).opacity)) > 0.4, "it shows without a hover");
 			await touchPencil.tap();
 			for (const name of ["Cancel", "Send"]) {

@@ -1,7 +1,10 @@
-import { apiFetch, fetchJson as fetchJsonWithCode } from "./api";
+import { dropRoomDrafts } from "./components/file-edit/file-draft";
+import type { RoomLook } from "../../web-server/src/room-look-choice";
+import { apiFetch, COMES_LAST, fetchJson as fetchJsonWithCode, serverSentence } from "./api";
 import { McpRequestError } from "./mcp-api";
 import { isTurnRunningRefusal, removalTurnRunningLine, type RoomRemoval } from "./turn-running-words";
-import type { ArchivedPersistentAgentSummary, PersistentAgentArchiveRequest, PersistentAgentArchiveResponse, PersistentAgentId, PersistentAgentLifecycleCounts, PersistentAgentPurgeBusyReason, PersistentAgentPurgeResponse, PersistentAgentRenameResponse, PersistentAgentRestoreResponse, PersistentRoomBashSettings, PersistentRoomProtection } from "./types";
+import type { ArchivedPersistentAgentSummary, PersistentAgentArchiveRequest, PersistentAgentArchiveResponse, PersistentAgentId, PersistentAgentPurgeBusyReason, PersistentAgentLifecycleCountsResponse, PersistentAgentPurgeResponse, PersistentAgentRenameResponse, PersistentAgentRestoreResponse, PersistentRoomBashSettings, PersistentRoomProtection } from "./types";
+import { t } from "./words";
 
 const PURGE_BUSY_REASONS: readonly PersistentAgentPurgeBusyReason[] = ["room_lock", "turn_in_flight", "detached_cooking", "specialist_running"];
 
@@ -11,14 +14,7 @@ export interface PersistentRoomPurgeError extends Error {
 }
 
 function parsePersistentRoomManagementError(payload: unknown, fallback = "Room management request failed."): string {
-	if (payload && typeof payload === "object") {
-		const error = (payload as { error?: unknown }).error;
-		if (typeof error === "string" && error.trim()) return error.trim();
-		const message = (payload as { message?: unknown }).message;
-		if (typeof message === "string" && message.trim()) return message.trim();
-	}
-	if (typeof payload === "string" && payload.trim()) return payload.trim();
-	return fallback;
+	return serverSentence(payload) ?? fallback;
 }
 
 async function readJsonOrText(response: Response): Promise<unknown> {
@@ -38,9 +34,15 @@ async function fetchJson<T>(input: RequestInfo | URL, init?: RequestInit, fallba
 	return payload as T;
 }
 
+/** Why the server left a room as it is, in the page's words: its own are for a program's log. */
+const removalBusyLine = (reason: unknown): string | undefined =>
+	reason === "room_lock" ? t("It is open in another window. Close it there, then try again.")
+		: reason === "detached_cooking" ? t("Its last answer is still finishing. Try again when it's done.")
+		: reason === "specialist_running" ? t("It is still working on something. Stop that or wait, then try again.") : undefined;
+
 function roomRemovalError(payload: unknown, removal: RoomRemoval): PersistentRoomPurgeError {
 	const reason = payload && typeof payload === "object" ? (payload as { reason?: unknown }).reason : undefined;
-	const error: PersistentRoomPurgeError = new Error(isTurnRunningRefusal(reason) ? removalTurnRunningLine(removal) : parsePersistentRoomManagementError(payload, "Failed to delete room."));
+	const error: PersistentRoomPurgeError = new Error(isTurnRunningRefusal(reason) ? removalTurnRunningLine(removal) : removalBusyLine(reason) ?? parsePersistentRoomManagementError(payload, "Failed to delete room."));
 	if (typeof reason === "string" && (PURGE_BUSY_REASONS as readonly string[]).includes(reason)) error.reason = reason as PersistentAgentPurgeBusyReason;
 	return error;
 }
@@ -62,10 +64,11 @@ export function restorePersistentRoom(agentId: PersistentAgentId): Promise<Persi
 	return fetchJson<PersistentAgentRestoreResponse>(
 		`/api/persistent-agents/${encodeURIComponent(agentId)}/restore`,
 		{ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
-		"Failed to restore room."
+		t("Failed to restore room.")
 	);
 }
 
+// The files the room keeps go with it: nothing would lead there any more.
 // Not fetchJson: the purge error carries a machine-readable busy reason the
 // caller needs — its own just-released lock is worth a short retry, a room
 // genuinely busy elsewhere is not.
@@ -73,24 +76,29 @@ export async function purgePersistentRoom(agentId: PersistentAgentId, confirmati
 	const response = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/purge`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ confirmation }),
+		body: JSON.stringify({ confirmation, withOwnFolder: true }),
 	});
 	const payload = await readJsonOrText(response);
 	if (!response.ok) throw roomRemovalError(payload, "deleted");
+	dropRoomDrafts(agentId);
 	return payload as PersistentAgentPurgeResponse;
 }
 
 export function fetchArchivedPersistentRooms(): Promise<ArchivedPersistentAgentSummary[]> {
-	return fetchJson<ArchivedPersistentAgentSummary[]>("/api/persistent-agents/archived", undefined, "Failed to load archived rooms.");
+	return fetchJson<ArchivedPersistentAgentSummary[]>("/api/persistent-agents/archived", undefined, t("Failed to load archived rooms."));
 }
 
-/** `counts` is null when a part of the room could not be read: no number is better than a wrong 0. */
-export function fetchPersistentRoomLifecycleCounts(agentId: PersistentAgentId): Promise<{ agentId: PersistentAgentId; counts: PersistentAgentLifecycleCounts | null }> {
-	return fetchJson<{ agentId: PersistentAgentId; counts: PersistentAgentLifecycleCounts | null }>(
+export function fetchPersistentRoomLifecycleCounts(agentId: PersistentAgentId): Promise<PersistentAgentLifecycleCountsResponse> {
+	return fetchJson<PersistentAgentLifecycleCountsResponse>(
 		`/api/persistent-agents/${encodeURIComponent(agentId)}/lifecycle-counts`,
 		undefined,
-		"Failed to load room contents."
+		t("Failed to load room contents.")
 	);
+}
+
+/** Gives the room the door its person chose; `picture` is a new picture for it, as a PNG in a data URL. */
+export function saveRoomLook(agentId: PersistentAgentId, look: RoomLook, picture?: string): Promise<{ look: RoomLook }> {
+	return fetchJson<{ look: RoomLook }>(`/api/persistent-agents/${encodeURIComponent(agentId)}/look`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ look, ...(picture ? { picture } : {}) }) }, t("The door couldn't be saved. The room keeps the one it has."));
 }
 
 export function renamePersistentRoom(agentId: PersistentAgentId, displayName: string, options: { dryRun?: boolean } = {}): Promise<PersistentAgentRenameResponse> {
@@ -101,7 +109,7 @@ export function renamePersistentRoom(agentId: PersistentAgentId, displayName: st
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ displayName, ...(options.dryRun ? { dryRun: true } : {}) }),
 		},
-		"Failed to rename room."
+		t("Failed to rename room.")
 	);
 }
 
@@ -125,8 +133,8 @@ export interface PersistentRoomMaintenanceSettingsResponse {
 export function fetchPersistentRoomMaintenanceSettings(agentId: PersistentAgentId): Promise<PersistentRoomMaintenanceSettingsResponse> {
 	return fetchJson<PersistentRoomMaintenanceSettingsResponse>(
 		`/api/persistent-agents/${encodeURIComponent(agentId)}/maintenance-settings`,
-		undefined,
-		"Failed to load memory maintenance settings."
+		COMES_LAST,
+		t("Failed to load memory maintenance settings.")
 	);
 }
 
@@ -138,7 +146,7 @@ export function updatePersistentRoomMaintenanceSettings(agentId: PersistentAgent
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(update),
 		},
-		"Failed to save memory maintenance settings."
+		t("Failed to save memory maintenance settings.")
 	);
 }
 
@@ -155,14 +163,14 @@ export interface MemorySwitchResponse {
 }
 
 export function fetchMemorySwitch(agentId: PersistentAgentId): Promise<MemorySwitchResponse> {
-	return fetchJson<MemorySwitchResponse>(`/api/persistent-agents/${encodeURIComponent(agentId)}/memory-switch`, {}, "Couldn't read whether Learning is on.");
+	return fetchJson<MemorySwitchResponse>(`/api/persistent-agents/${encodeURIComponent(agentId)}/memory-switch`, COMES_LAST, t("Couldn't read whether Learning is on."));
 }
 
 export function putMemorySwitch(agentId: PersistentAgentId, on: boolean): Promise<MemorySwitchResponse> {
 	return fetchJson<MemorySwitchResponse>(
 		`/api/persistent-agents/${encodeURIComponent(agentId)}/memory-switch`,
 		{ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) },
-		"Learning couldn't be switched. Try again.",
+		t("Learning couldn't be switched. Try again."),
 	);
 }
 
@@ -175,7 +183,7 @@ export async function checkPersistentRoomMemoryBudget(agentId: PersistentAgentId
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ memoryBudgetTokens, dryRun: true }),
 		},
-		"Failed to check the memory budget."
+		t("Failed to check the memory budget.")
 	);
 	return response.budgetRefusal ?? null;
 }
@@ -191,12 +199,12 @@ export function fetchPersistentRoomBashSettings(agentId: PersistentAgentId): Pro
 	return fetchJson<PersistentRoomBashSettingsResponse>(
 		`/api/persistent-agents/${encodeURIComponent(agentId)}/bash-settings`,
 		undefined,
-		"Failed to load bash approval settings."
+		t("Failed to load bash approval settings.")
 	);
 }
 
 /** `protection` is the one the page last read: the server refuses a write for another, or with none. `free` goes with `autoApprove` true, in a protected room. */
-export function updatePersistentRoomBashSettings(agentId: PersistentAgentId, update: { autoApprove?: boolean; free?: boolean; protection: PersistentRoomProtection | undefined }): Promise<PersistentRoomBashSettingsResponse> {
+export function updatePersistentRoomBashSettings(agentId: PersistentAgentId, update: { autoApprove?: boolean; sites?: "open" | "ask"; protection: PersistentRoomProtection | undefined }): Promise<PersistentRoomBashSettingsResponse> {
 	return fetchJson<PersistentRoomBashSettingsResponse>(
 		`/api/persistent-agents/${encodeURIComponent(agentId)}/bash-settings`,
 		{
@@ -204,7 +212,7 @@ export function updatePersistentRoomBashSettings(agentId: PersistentAgentId, upd
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(update),
 		},
-		"Failed to save bash approval settings."
+		t("Failed to save bash approval settings.")
 	);
 }
 
@@ -234,7 +242,7 @@ export function fetchPersistentRoomSkillSettings(agentId: PersistentAgentId): Pr
 	return fetchJson<PersistentRoomSkillSettingsResponse>(
 		`/api/persistent-agents/${encodeURIComponent(agentId)}/skill-settings`,
 		undefined,
-		"Failed to load room skill settings."
+		t("Failed to load room skill settings.")
 	);
 }
 

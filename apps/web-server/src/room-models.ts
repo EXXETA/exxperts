@@ -22,7 +22,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { ANTHROPIC_API_KEY_PROVIDER, AuthStorage, getAgentDir, ModelRegistry } from "@exxeta/exxperts-runtime";
+import { ANTHROPIC_API_KEY_PROVIDER, AuthStorage, getAgentDir, ModelRegistry, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { PERSISTENT_AGENT_AI_PROFILES, getAvailablePersistentAgentAiProfiles, getPersistentAgentAiProfile, isBuiltInPersistentAgentAiProfileId, isPersistentAgentAiProfileId, isPersistentRoomModelForProfile, persistentAgentModelLocksEqual, type PersistentAgentAiProfile, type PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import { PERSISTENT_AGENT_AI_PROFILE_FILE, readPersistentAgentAiProfileState, readSavedPersistentAgentAiProfileId } from "./persistent-agent-ai-profile-state.js";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
@@ -32,7 +32,12 @@ import { minimumMemoryWindow } from "./token-estimate.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { canonicalModelName, modelOnProvider } from "../../web-ui/src/model-names.js";
 import { roomModelsDamagedLine, roomModelUnavailableLine, type RoomModelRefusalOf } from "./model-not-offered.js";
+import { onlyLooking, savedJsonOrThrow } from "./saved-text.js";
 import { isSharedServer } from "./server-hooks.js";
+import { CLAUDE_PLAN_PROVIDER } from "./claude-code-connect.js";
+import { COPILOT_SUGGESTS, copilotAccountHas } from "./copilot-account-models.js";
+import { COPILOT_PROVIDER } from "./copilot-connect.js";
+import { modelOffered } from "./saved-model-lists.js";
 
 export type RoomModelTask = "conversation" | "memory";
 export const ROOM_MODEL_TASKS: readonly RoomModelTask[] = ["conversation", "memory"];
@@ -141,9 +146,7 @@ export const ROOM_MODELS_DAMAGED_SAVE = "Choose both models, Conversation and Me
 function writeJsonReadBack(file: string, payload: unknown): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	const text = `${JSON.stringify(payload, null, 2)}\n`;
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, text, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeFileAtomic(file, text);
 	if (fs.readFileSync(file, "utf-8") !== text) throw new Error(`${path.basename(file)} did not read back as written`);
 }
 
@@ -194,19 +197,18 @@ export function keepChatPickAsRoomModel(agentId: string, pick: PersistentAgentMo
 
 // --- Defaults for new rooms -------------------------------------------------------
 
-function readProfileStateFile(): Record<string, unknown> {
-	try {
-		if (!fs.existsSync(PERSISTENT_AGENT_AI_PROFILE_FILE)) return {};
-		const raw = JSON.parse(fs.readFileSync(PERSISTENT_AGENT_AI_PROFILE_FILE, "utf-8"));
-		return raw && typeof raw === "object" ? raw : {};
-	} catch {
-		return {};
-	}
+/** Throws where the disk doesn't give the file just now: saved after that, it would hold nothing else any more. */
+function profileStateToChange(): Record<string, unknown> {
+	const raw = savedJsonOrThrow(PERSISTENT_AGENT_AI_PROFILE_FILE);
+	return raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
 }
 
-/** The defaults as stored; a row missing here is derived from the saved AI profile (see resolveAiDefault). */
-export function readStoredAiDefaults(): AiDefaults {
-	const raw = readProfileStateFile().defaults as Record<string, unknown> | undefined;
+/** The defaults as stored; a row missing here is derived from the saved AI profile (see resolveAiDefault). For who only looks. */
+export const readStoredAiDefaults = (): AiDefaults => onlyLooking(storedAiDefaultsOrThrow, {});
+/** For who decides by them what to save. */
+export const storedAiDefaultsOrThrow = (): AiDefaults => defaultsIn(profileStateToChange());
+function defaultsIn(file: Record<string, unknown>): AiDefaults {
+	const raw = file.defaults as Record<string, unknown> | undefined;
 	const defaults: AiDefaults = {};
 	for (const task of ROOM_MODEL_TASKS) {
 		const lock = readLock(raw?.[task]);
@@ -217,10 +219,48 @@ export function readStoredAiDefaults(): AiDefaults {
 
 /** Sets the defaults; the saved profile pointer in the same file is kept as it is. */
 export function writeAiDefaults(patch: AiDefaults): AiDefaults {
-	const file = readProfileStateFile();
-	const defaults = { ...readStoredAiDefaults(), ...patch };
+	const file = profileStateToChange();
+	const defaults = { ...defaultsIn(file), ...patch };
 	writeJsonReadBack(PERSISTENT_AGENT_AI_PROFILE_FILE, { ...file, defaults });
 	return readStoredAiDefaults();
+}
+
+/**
+ * Before an AI is removed: a default on it that was only derived from the saved
+ * profile is stored, or it would go with the profile and leave no trace of what
+ * the rooms were on (see forgetRemovedAi).
+ */
+export function settleAiDefaultsOn(providerId: string): void {
+	if (isSharedServer()) return;
+	const stored = storedAiDefaultsOrThrow();
+	const patch: AiDefaults = {};
+	for (const task of ROOM_MODEL_TASKS) {
+		if (stored[task]) continue;
+		const derived = derivedAiDefault(task);
+		if (derived.chosen && derived.lock?.provider === providerId) patch[task] = derived.lock;
+	}
+	if (Object.keys(patch).length > 0) writeAiDefaults(patch);
+}
+
+/**
+ * The person removed this AI from the app. Where another can answer, a default
+ * on the removed one stays and its rooms wait: what is said in them would go to
+ * another company, so which one is the person's choice, asked where the AI is
+ * removed. The memory default, which the desktop doesn't show, follows the
+ * conversation's. Where none can answer, the default is forgotten, and the next
+ * AI the person connects becomes it. On a shared server the admin chooses.
+ */
+export function forgetRemovedAi(providerId: string): void {
+	if (isSharedServer()) return;
+	const defaults = readStoredAiDefaults();
+	const catalog = createRoomModelCatalog();
+	const gone = (lock: PersistentAgentModelLock | undefined) => Boolean(lock && (lock.provider === providerId || !catalog.providers.some((provider) => provider.providerId === lock.provider)));
+	const { conversation, memory } = defaults;
+	if (!gone(conversation) && !gone(memory)) return;
+	let kept: AiDefaults = defaults;
+	if (!catalog.firstAvailable("conversation")) kept = Object.fromEntries(Object.entries(defaults).filter(([, lock]) => !gone(lock)));
+	else if (conversation && !gone(conversation) && catalog.availability(conversation, "memory").ok) kept = { ...defaults, memory: conversation };
+	writeJsonReadBack(PERSISTENT_AGENT_AI_PROFILE_FILE, { ...profileStateToChange(), defaults: kept });
 }
 
 function readLegacyRoomModelSelection(): PersistentAgentModelLock | undefined {
@@ -327,11 +367,15 @@ function pushUnique(list: PersistentAgentModelLock[], lock: PersistentAgentModel
 
 /**
  * The model each picker tags Recommended for a provider: a curated provider's
- * recommendation, and on the Claude key the sign-in's, as it serves the same
- * models. Only a tag: what a default resolves to stays the key's own choice.
+ * recommendation, on the Claude key the sign-in's, as it serves the same
+ * models, and on Copilot the one its window suggests. Only a tag: what a default resolves to stays the key's own choice.
  */
 export function taggedRecommendation(provider: RoomModelProvider, catalog: RoomModelCatalog): Record<RoomModelTask, PersistentAgentModelLock | undefined> {
 	if (provider.curated) return provider.recommended;
+	if (provider.providerId === COPILOT_PROVIDER) {
+		const model = COPILOT_SUGGESTS.find((id) => copilotAccountHas(id) && provider.conversation.some((lock) => lock.model === id));
+		return { conversation: model ? { provider: COPILOT_PROVIDER, model } : undefined, memory: undefined };
+	}
 	if (provider.providerId !== ANTHROPIC_API_KEY_PROVIDER) return { conversation: undefined, memory: undefined };
 	const onKey = (lock: PersistentAgentModelLock | undefined) => lock && { provider: ANTHROPIC_API_KEY_PROVIDER, model: lock.model };
 	const signIn = catalog.providers.find((candidate) => candidate.providerId === "anthropic" && candidate.curated);
@@ -376,7 +420,8 @@ export function createRoomModelCatalog(options: RoomModelCatalogOptions = {}): R
 		for (const provider of providers) {
 			if (!provider.ready) continue;
 			const candidates = [provider.recommended[task], ...provider[task]].filter((lock): lock is PersistentAgentModelLock => Boolean(lock));
-			const found = candidates.find((lock) => availability(lock, task).ok);
+			// One its service no longer names may be ticked still, but nobody starts with it.
+			const found = candidates.find((lock) => modelOffered(lock.provider, lock.model) && availability(lock, task).ok);
 			if (found) return { ...found };
 		}
 		return undefined;
@@ -420,8 +465,8 @@ export interface RoomModelResolution {
  * When nothing was ever chosen the first ready model serves, and is stored as
  * the default right away, so a later sign-in elsewhere moves nothing.
  */
-export function resolveAiDefault(task: RoomModelTask, catalog: RoomModelCatalog = createRoomModelCatalog()): RoomModelResolution & { derived: boolean } {
-	const stored = readStoredAiDefaults()[task];
+export function resolveAiDefault(task: RoomModelTask, catalog: RoomModelCatalog = createRoomModelCatalog(), defaults: AiDefaults = readStoredAiDefaults()): RoomModelResolution & { derived: boolean } {
+	const stored = defaults[task];
 	const derived = stored ? undefined : derivedAiDefault(task);
 	const lock = stored ?? (derived?.chosen ? derived.lock : undefined);
 	if (lock) {
@@ -603,7 +648,8 @@ export function roomModelUnavailableSentence(chosen: PersistentAgentModelLock, r
  * in-memory store never touches the auth file.
  */
 export function providerSignsIn(providerId: string): boolean {
-	return AuthStorage.inMemory().getOAuthProviders().some((provider) => provider.id === providerId);
+	// Claude's plan is signed in to in Claude Code, so the runtime's list doesn't hold it.
+	return providerId === CLAUDE_PLAN_PROVIDER || AuthStorage.inMemory().getOAuthProviders().some((provider) => provider.id === providerId);
 }
 
 // --- The Memory model's size -------------------------------------------------------
@@ -643,7 +689,7 @@ export function memoryModelTooSmallSentence(model: string, of: "room" | "mainten
 
 /** The refusal of a budget raised past what the room's Memory model holds. */
 export function memoryBudgetNeedsLargerModelSentence(budgetTokens: number, model: string): string {
-	return `A memory budget of ${formatTokenLimit(budgetTokens)} needs a larger Memory model than ${model}. Choose one in Room settings, Model first.`;
+	return `A memory budget of ${formatTokenLimit(budgetTokens)} needs a larger Memory model than ${model}. Choose one in Room settings, General first.`;
 }
 
 /**

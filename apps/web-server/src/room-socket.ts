@@ -3,7 +3,7 @@
  * connection.
  *
  * Wire protocol (JSON over WS):
- *   client -> server:  { type: "prompt", text: string, id?, shown?: { text, files: [{ name, bytes, extension }] }, transfers?: string[], effort?: ThinkingLevel, explicit?: true, line?: true }
+ *   client -> server:  { type: "prompt", text: string, id?, shown?: { text, files: [{ name, bytes, extension }] }, transfers?: string[], effort?: ThinkingLevel, explicit?: true, line?: true, voice?: true, onCall?: true }
  *                        (`line`: on a shared server, the page sent it to the
  *                        room's line, so it joins the line even when the
  *                        answer it met has ended meanwhile)
@@ -15,15 +15,24 @@
  *                        the page shows; the server puts in front the stored
  *                        queue and those of them no message carried yet, and
  *                        a message without it leaves the queue as it is)
+ *                        (`quotes`, on a prompt, a steer and each message of a
+ *                        hold: what the message replies to, reply-quote.ts,
+ *                        kept by its id, reply-quotes-store.ts; it goes to
+ *                        the model in front of the words)
  *                        (`effort` is stored raw for this conversation exactly
  *                        like the effort frame's level; omit it to keep
  *                        whatever the conversation already runs at. This app's
  *                        composer always omits it: echoing back the clamped
  *                        level it was shown would overwrite the raw stored
  *                        preference)
+ *                        (`voice`: it was said in a call. `onCall`: typed
+ *                        while a call with this room is on, whose voice reads
+ *                        the answer out, spoken-message.ts)
  *                      { type: "continue", id? }
  *                        (Try again under a failed answer; `id` keys the
  *                        turn's items as a prompt's does)
+ *                      { type: "stop_beside" } (Stop for the answer another
+ *                        of the person's windows shows)
  *                      { type: "abort", shown?: number, forNext?: true }
  *                        (also hands back every steer the runtime has not
  *                        taken, as steer_returned; `shown`: how many
@@ -124,7 +133,7 @@
  *                      { type: "effort", level, supported }
  *                        (what an effort frame actually took hold as)
  *                      { type: "error", message: string }
- *                      { type: "turn_reattach", turnId, conversationId, settled, userText?, promptId?, promptFiles?, anchorItemId?, startedAt?, fromMessage?, now, waiting }
+ *                      { type: "turn_reattach", turnId, conversationId, settled, userText?, promptId?, promptFiles?, promptCall?, anchorItemId?, startedAt?, fromMessage?, now, waiting }
  *                        (`promptId` and `promptFiles`: a keyed turn's question
  *                        by id with its file chips; `userText` is then its
  *                        bubble's words, also when empty)
@@ -152,6 +161,14 @@
  *                        it, or was refused with the reason, held-messages-
  *                        store.ts; also the answer to a line_edit or
  *                        line_withdraw that changed nothing)
+ *                      { type: "answering_beside", beside: { screen, queued } | null }
+ *                        (another of the person's windows has the running
+ *                        answer: which screen, and their messages that wait
+ *                        in it; null once it ended. `ready` carries it too)
+ *                      { type: "stop_asked" } (Stop was pressed on another window)
+ *                      { type: "files_changed" } (the room's Files are to be listed again)
+ *                      { type: "room_works_there" } (another folder was chosen while the room answers, and once more when the answer is over where it can't be used any more, room-works-there.ts)
+ *                      { type: "room_renamed" } (its AI named it, room-name-by-ai.ts: name, door and Files are to be read again)
  *                      { type: "steer_waiting", id, afterText? } | { type: "steer_cut", id, quiet } | { type: "steer_refused", id, answering? }
  *                        (where a steer goes, steer-route.ts SteerRouted;
  *                        `answering`, { name }: the answer is another person's,
@@ -169,11 +186,17 @@
  *                        and when the turn settles; `held`: no window was
  *                        there to take them, or the server stops, so they
  *                        wait as held messages)
- *                      { type: "turn_reattach_replay_done", turnId }
+ *                      { type: "turn_reattach_replay_done", turnId, questionsNext? }
  *                        (closes the replay window opened by turn_reattach —
  *                        every frame between the two is catch-up the client
  *                        should render instantly; frames after it are live
- *                        and reveal at reading pace)
+ *                        and reveal at reading pace. `questionsNext`: the
+ *                        questions that wait come next, and
+ *                        turn_reattach_questions_done after them, also
+ *                        where none waits)
+ *                      { type: "turn_reattach_questions_done", turnId }
+ *                        (the page has every question that waits: only now
+ *                        it sends what was written while the room opened)
  *                      { type: "error", code: "room_displaced", ... }
  *                        (this session's adopted turn was taken over
  *                        by a newer connection for the same room)
@@ -182,78 +205,126 @@
 import { refuseWhileContentArchived, refuseWhileContentSaving } from "./linked-room-turn.js";
 import { isLinkedRoomId } from "./room-content-source.js";
 import { loadMemoryDocument } from "./memory-entries-store.js";
-import { memoryTold, memoryToTell, refreshLinkedPersistentAgentThreadBootSnapshot, refreshPersistentAgentThreadAfterForget, refreshPersistentAgentThreadForMemorySwitch } from "./persistent-agent-conversation-model.js";
-import { memoryOn, memorySwitchChangedAt } from "./memory-switch.js";
+import { memoryTold, memoryToTell, noteMemorySwitched, refreshLinkedPersistentAgentThreadBootSnapshot, refreshPersistentAgentThreadAfterForget, refreshPersistentAgentThreadForMemorySwitch } from "./persistent-agent-conversation-model.js";
+import { memoryLearns, memoryOn, memorySwitchChangedAt, setMemoryOn } from "./memory-switch.js";
+import { tellMemoryChanged } from "./memory-changed-frame.js";
+import { notesSensitive } from "./sensitive-notes.js";
 import type { PersistentAgentBootFit } from "./persistent-agent-boot.js";
 import { estimateTokens, estimateTokensFromChars } from "./token-estimate.js";
 import { withinLimit } from "./time-limit.js";
 import { createAgentSession, getAgentDir, DefaultResourceLoader, SessionManager } from "@exxeta/exxperts-runtime";
 import { RoomBox } from "./room-box/box-session.js";
-import { roomBoxComputer, roomBoxSettled } from "./room-box/box-available.js";
+import { chatFilePaths, chatFilesForCommands, chatFilesLine } from "./room-chat-files.js";
+import { ownFolderForOlderRoom } from "./room-own-folder.js";
+import { roomBoxComputer, roomBoxHoldsFiles, roomBoxSettled } from "./room-box/box-available.js";
 import { fileToolsWait } from "./room-box/windows/folder-wait.js";
 import { windowsBoxModelLine } from "./room-box/windows/model-lines.js";
 import { windowsSiteDecision } from "./room-box/windows/site-decision.js";
 import { conversationFolder, WindowsRoomBox, windowsSkillFolder } from "./room-box/windows/windows-engine.js";
+import { roomLinux } from "./room-computer-routes.js";
+import { giveRoomLinux, linuxComputerFor, linuxComputerOffered } from "./room-linux/linux-store.js";
 import { persistentRoomProtection, protectionJudgesFolder, unprotectedByRoom } from "./persistent-room-protection.js";
 import { addAlsoAllowedFolder, AnswerSites, readAlsoAllowed } from "./room-box/also-allowed.js";
-import { boxModelLine, type FolderAskAccess, FREE_READER_LINE, pythonModelLine, RUN_OUTSIDE_BOX_TOOL_NAME } from "./room-box/card-text.js";
+import { boxModelLine, type FolderAskAccess, FREE_READER_LINE, linuxComputerModelLine, LINUX_FILE_HOMES_LINE, pythonModelLine, RUN_OUTSIDE_BOX_TOOL_NAME, UNASKED_READER_LINE } from "./room-box/card-text.js";
 import { createRoomCommandTools, type PlainShell, plainShell, type RoomCommandTools } from "./room-command-tool.js";
 import { createWebUiContext } from "./web-ui-context.js";
 import { type AnswerNote, type RoomNoteForModel, serverStopNote, shownPart, withAnswerNote, withMemoryChanged, withMessageFrom, withRoomNotes } from "./cut-answer-note.js";
 import { answerPhase, bubbleIdOf, readShownChars, readSteerRequest, steerWay, type SteerRequest, type SteerRouted } from "./steer-route.js";
 import { createTurnFrameCoalescer } from "./turn-frame-coalescer.js";
-import { EARLIER_MESSAGE_KEPT_CODE, EARLIER_MESSAGE_KEPT_WORDS, HELD_FULL_CODE, HELD_FULL_WORDS, HELD_SENT_ELSEWHERE_CODE, MAX_HELD_MESSAGES, MESSAGE_TOO_LONG_CODE, MESSAGE_TOO_LONG_WORDS } from "./held-message-limits.js";
+import { EARLIER_MESSAGE_KEPT_CODE, EARLIER_MESSAGE_KEPT_WORDS, HELD_FULL_CODE, HELD_FULL_WORDS, HELD_SENT_ELSEWHERE_CODE, DISK_FULL_CODE, MAX_HELD_MESSAGES, MESSAGE_TOO_LONG_CODE, MESSAGE_TOO_LONG_WORDS } from "./held-message-limits.js";
 import { filesOfEntry, heldAsShown, heldMessageOf, heldIdFor, type LineChange, offWins, unheldAsShown, lineMayHoldMessages, lineWordsOf, type LineEntry, readHeldMessageList, readHeldMessages, readLine, type HeldCause, type HeldMessage } from "./room-held-words.js";
 import { changeLineEntry, claimedInLine, lineChangeRefused, claimLineHead, clearResending, dropCredentialCauses, endHeldCopies, endUntakenOf, endWithdrawnOffer, keepAwayInLine, markResending, registerRecordHost, settleResending, dropLineEntries, holdWaitingOf, holdWaitingOfThoseAway, sendersMayUseRoom, forgetsOf, forgetNoticeFor, forgetNoticeSeen, heldCauseOf, holdFailedWords, holdEditOf, holdMessages, holdMoved, holdRefusedInPlaceOf, joinLine, newMessageRefusal, markLineEntryBegun, readTakenCopies, wordsWithout, senderMayUseRoom, settleLine, takeBackLeftBehind, takeHeldMessages, tooLongRefusal, unclaimLineEntry } from "./room-held-words.js";
 import { conversationForgotten, eraseForgetCleanup } from "./forget-erase.js";
-import { addTakenSteer, deletedItemsOf, dropKeptLanding, dropTakenSteers, keepAnswerNoteFor, type KeyedLanding, readAnswerNote, readKeptLanding, readRunningTurn, readTakenSteers, type TakenSteer, type UntakenMessage, withdrawUntakenOf, writeKeptLanding } from "./turn-pieces-store.js";
+import { OpenQuestionKeeper } from "./stopped-question.js";
+import { addTakenSteer, deletedItemsOf, dropKeptLanding, endTakenSteers, keepAnswerNoteFor, type KeyedLanding, readAnswerNote, readKeptLanding, readRunningTurn, readTakenSteers, type TakenSteer, type UntakenMessage, withdrawUntakenOf, writeKeptLanding } from "./turn-pieces-store.js";
 import { STOPPED_BEFORE_ANSWER_SENTENCE, type TurnEndedBy } from "./turn-ended-by.js";
 import { CONSULT_ALREADY_RUNNING, CONSULT_QUESTION_MAX_CHARS, ConsultPromptOverflowError } from "./consult.js";
-import { createPersistentAgentInstance, validatePersistentAgentId, parsePersistentAgentL1aMarker, PERSISTENT_AGENT_L1A_TEMPLATE_VERSION, planPersistentAgentConstitutionUpgrade, upgradePersistentAgentConstitution, assertPersistentAgentAcceptsSession, RECENT_CONTEXT_BLOCK_CAP, getPersistentAgentThread, getPersistentAgentActiveTurnState, clearPersistentAgentUnseenLandedAnswerForBind, clearPersistentAgentUnseenLandedAnswerLoaded, getPersistentAgentUnseenLandedAnswer, markPersistentAgentTurnCancelling, writePersistentAgentThread, recordPersistentAgentUnseenLandedAnswer, switchPersistentAgentThreadModel, createPersistentRoomAutoDeclinedQuestionLog, refreshEmptyPersistentAgentThreadModel, persistentAgentThreadFollowsConversationPick, persistentAgentThreadIsEmpty, refreshEmptyPersistentAgentThreadBootSnapshot, buildPersistentAgentCurrentIdentitySection, fingerprintPersistentAgentBootContextInstructions, buildPersistentRoomCurrentWorkspaceSection, buildPersistentAgentBootContext, readPersistentAgentBootPromptSnapshot, assertPersistentAgentBootPromptFitsWindow, openPersistentAgentPiSessionManager, PersistentAgentMemoryOverflowError, emptyPersistentAgentThreadModelTarget, beginPersistentAgentTurn, finishPersistentAgentTurn, buildConsultAnswer, consultChatOf, getPersistentAgentRuntimeState } from "./persistent-agents.js";
+import { createPersistentAgentInstance, validatePersistentAgentId, parsePersistentAgentL1aMarker, PERSISTENT_AGENT_L1A_TEMPLATE_VERSION, planPersistentAgentConstitutionUpgrade, upgradePersistentAgentConstitution, assertPersistentAgentAcceptsSession, RECENT_CONTEXT_BLOCK_CAP, getPersistentAgentThread, getPersistentAgentThreadOrThrow, getPersistentAgentActiveTurnState, clearPersistentAgentUnseenLandedAnswerForBind, clearPersistentAgentUnseenLandedAnswerLoaded, getPersistentAgentUnseenLandedAnswer, markPersistentAgentTurnCancelling, writePersistentAgentThread, recordPersistentAgentUnseenLandedAnswer, switchPersistentAgentThreadModel, createPersistentRoomAutoDeclinedQuestionLog, refreshEmptyPersistentAgentThreadModel, persistentAgentThreadFollowsConversationPick, persistentAgentThreadIsEmpty, refreshEmptyPersistentAgentThreadBootSnapshot, buildPersistentAgentCurrentIdentitySection, fingerprintPersistentAgentBootContextInstructions, buildPersistentRoomCurrentWorkspaceSection, buildPersistentAgentBootContext, readPersistentAgentBootPromptSnapshot, assertPersistentAgentBootPromptFitsWindow, openPersistentAgentPiSessionManager, PersistentAgentMemoryOverflowError, emptyPersistentAgentThreadModelTarget, beginPersistentAgentTurn, dropRunningRecord, finishPersistentAgentTurn, buildConsultAnswer, consultChatOf, getPersistentAgentRuntimeState } from "./persistent-agents.js";
 import { buildPersistentRoomRestoredLiveThreadContext } from "./persistent-room-resume-context.js";
 import { getPersistentRoomToolPolicy, PERSISTENT_ROOM_BASH_TOOL_NAME, PERSISTENT_ROOM_FORGET_TOOL_NAME, PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME, persistentRoomBlockedToolLeaks } from "./persistent-room-tool-policy.js";
 import { persistentAgentRootPath, persistentRoomCommandsCanRun, persistentRoomCommandsSwitchedOff, persistentRoomRuntimeCwdForEffectiveWorkspacePolicy, resolvePersistentRoomEffectiveWorkspacePolicy, persistentRoomSettingsNotAppliedFrame } from "./persistent-room-workspace-policy.js";
 import { pythonOffered, storeView } from "./room-python/python-store.js";
 import { RoomPython, SETUP_FOLDER } from "./room-python/room-python.js";
 import { chooseLocalFolder, folderPickerPrompt } from "./local-folder-picker.js";
-import { roomFence } from "./room-files.js";
+import { otherFoldersToChange, roomFence } from "./room-files.js";
 import { AnswerFolders, commandOffLine, commandsAskState, createReasonKeeper, createRoomAsks, NotNowCount, removeAskedFolder, roomAsksOffered, type RoomAskView, setRoomCommands } from "./room-box/folder-question.js";
 import { createPersistentRoomBashApprovalExtension, createPersistentRoomBashApprovalGuard } from "./persistent-room-bash-approval.js";
-import { createRoomWebReaderExtension } from "./room-web-reader.js";
+import { lastOwnWords, personsOwnText, createRoomWebReaderExtension } from "./room-web-reader.js";
+import { roomBrowserOn, roomBrowserPrint } from "./room-browser/browser-store.js";
+import { roomCarries } from "./room-carries.js";
+import { createSearchAsksExtension, searchedWordsIn } from "./search-asks.js";
+import { searchAsksIn, setSearchAsks } from "./search-asks-setting.js";
+import { createRoomBrowserTool } from "./room-browser/browser-tool.js";
+import { chatWords } from "./room-jobs/chat-words.js";
+import { jobCommandsRoomFolder, jobFilesRoomFolder } from "./room-jobs/job-box.js";
+import { createChatJobTools } from "./room-jobs/job-tools.js";
+import { askForAllFirst, createChatAskToOpenTool, refusedInAnswer, refuseInAnswer } from "./ask-for-pages.js";
+import { roomJobsOffered, roomJobsSection } from "./room-jobs/jobs.js";
+import { editedAnswerEnded, reminderEditedAway } from "./room-jobs/task-offer-tool.js";
+import { taskCardsSection } from "./room-jobs/task-cards.js";
+import { scheduledRunsNow } from "./scheduled-runs-now.js";
+import { roomOpenedAfterJobs } from "./room-jobs/jobs-running.js";
+import { noteWritersZone } from "./room-jobs/writers-clock.js";
+import { roomBrowserRunsHere } from "./room-browser/engine.js";
+import { openRoomBrowser } from "./room-browser/room-browser.js";
 import { commandRunsWithoutAsking, roomReachesFreely, unprotectedRoomOnAuto } from "./persistent-room-bash-settings.js";
 import { createPersistentRoomShellMissingExtension } from "./persistent-room-shell-missing.js";
 import { createTurnStepLog, landedTextAfter, withFrameIds } from "./persistent-room-turn-steps.js";
 import { RoomModelUnavailableError, createRoomModelCatalog, resolveRoomModel } from "./room-models.js";
 import { effectiveConversationEffortChoice, isRoomEffortLevel, settleConversationEffortChoice } from "./persistent-room-effort-settings.js";
 import { readPersistentRoomInstructionsNow } from "./persistent-room-instructions.js";
+import { allRoomsSection } from "./all-rooms-ask.js";
 import { nextRoomStateMessage } from "./room-state-message.js";
 import { effectiveEnabledSkills } from "./persistent-room-skill-settings.js";
 import { createReadSkillTool, buildEnabledSkillsIndexSection, roomSkillFilesView, skillFilesReach, skillFilesSection, type SkillFilesReach, type SkillFilesResolver } from "./persistent-room-skill-tool.js";
 import { resolveSkillPick, skillPickNow, withSkillNote, withSkillNoteAgain } from "./skill-pick.js";
 import { pickedInConversation } from "./skill-picked-here.js";
+import { repliesIn, repliesToKeptOut, withReplyQuotes } from "./reply-quotes.js";
+import { keepReplyQuotes, quotesField, replyQuotesOf } from "./reply-quotes-store.js";
 import { userAuthoredPromptText } from "./persistent-room-delegate-tool.js";
-import { SPECIALISTS_OFF_SENTENCE } from "./room-approval-titles.js";
+import { SPOKEN_TURN_EFFORT, thinksLongerThanTalk, withHowItCame, withoutThinkingSummary, withSpokenConversationHint } from "./spoken-message.js";
 import { buildShelfManifestSection } from "./persistent-room-shelf.js";
+import { attachedWordsMessage } from "./attached-words.js";
 import { attachedFileVersion, createPersistentRoomShelfTools } from "./persistent-room-shelf-tools.js";
 import { changedSinceReadSection } from "./changed-since-read.js";
 import { createPersistentRoomMemoryRecallTool } from "./persistent-room-memory-recall-tool.js";
+import { meansTheOneBefore } from "./told-in-confidence.js";
+import { askedToNoteSection } from "./asked-as-said.js";
+import { confidenceSection } from "./confidence-answer.js";
+import { type LearningAsk, learningAskOf, learningAskSection } from "./learning-ask.js";
+import { memorySwitchLineAfterAnswer } from "./memory-switch-line.js";
+import { roomFolderPlaces } from "./room-folder-files.js";
+import { roomShown, type WorksThere, worksThereNow } from "./room-works-there.js";
 import { createPersistentRoomLearnNowTool, learnNowOffered as learnNowOfferedTo } from "./persistent-room-learn-now-tool.js";
+import { askedAboutForgettingSection } from "./asked-about-forgetting.js";
+import { forgetUnmet } from "./forget-unmet.js";
+import { saysForgotten } from "./forget-in-this-chat.js";
+import { messageWordsOfNotes } from "./note-message.js";
+import { forgetUnmetSaid } from "./forget-unmet-said.js";
+import { readSessionPathMessages } from "./session-path-reader.js";
+import { connectorNames } from "./connector-call-shape.js";
+import { createWordsOnlyExtension, putsWordsRight } from "./words-only.js";
+import { callWrittenOut, mailNotRead, neverTried, notDoneTold, ownApps } from "./not-done-told.js";
+import { toldWrong } from "./sums-answered.js";
+import { cardNeverMade, formOnlyOpened, formOnlyRead, filledNotSent, heldPressForgotten, leftUndone, nothingOpened, sentOtherwiseUntold, sentTwiceUntold, pressNeverFound, turnedDownUntold } from "./nothing-opened.js";
 import { anotherPersonWrote, createPersistentRoomForgetTool, forgetOffered as forgetOfferedTo, mayChangeRoomMemory, sessionReadBesidesThePerson, typedSinceLastAnswer } from "./persistent-room-forget-tool.js";
 import { learnAgainAfterEdit, learnAsTyped, learnBeforePick, learnNowState, requestLearn, stopLearn } from "./memory-learn.js";
 import { armPauseLearn, chatAtPause, netSummaryHeld, noteNetSummaryFailed, recordChatCall } from "./memory-pause.js";
 import { convertSummariesAfterAnswer } from "./memory-summaries-to-notes.js";
+import { nameRoomAfterAnswer } from "./room-name-by-ai.js";
 import { runMemoryUpdate } from "./memory-update-pass.js";
 import { answersMessageSentOff, answersOldMessageSentOff, carriedOnTurn, chatHeldKeptOut, markScheduledPrompt, markTurnSentWhileOff, messageSentOff, noteAnswerOutOfLearning, noteConsultAtJoin, noteMessageAtSend, noteOldTransfersAtSend, noteOldTurnAtSend, noteSentIntoAnswer, noteSteerTransfers, noteTurnAtSend, sentAsWhileOff, turnAtSend, type TurnAtSend } from "./memory-off-marks.js";
 import { listTaskLedgerRecords, selectTaskLedgerAwayNotices, markTaskLedgerRecordsAwayNoticed } from "./persistent-room-task-ledger.js";
-import { bindSpecialistSink, abortSpecialistTask, unbindSpecialistSink } from "./persistent-room-specialist-registry.js";
-import { createPersistentRoomWorkspaceTools, openedWithoutAsking, workspaceFileVersions } from "./persistent-room-workspace-tools.js";
+import { createPersistentRoomWorkspaceTools, folderSearchOf, openedWithoutAsking, type PersistentRoomWorkspaceToolsOptions, workspaceFileVersions } from "./persistent-room-workspace-tools.js";
 import type { FastifyRequest } from "fastify";
 import type { PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import { gatewayModelFind } from "./gateway-model-find.js";
 import { readGatewayProviderBaseUrl } from "./openai-compatible-gateway-catalog.js";
 import { IsolatedPersistentAgentWorkerTurnError, runIsolatedPersistentAgentWorker } from "./persistent-agent-worker-runtime.js";
 import { callCacheRetention } from "./memory-call-cache.js";
+import { appPlacesExtension, bytesToPlaceIn, findPlacesInAnswers } from "./answer-places.js";
 import { chatCacheExtension } from "./chat-cache.js";
+import { roomFilesAreTheFolder } from "./room-files-folder.js";
 import { hearMemoryChanges, MEMORY_CHANGED_FRAME } from "./memory-changed-frame.js";
 import { type PromptDiagnosticsModel, type RedactedPromptComponent, componentFromText, createPromptAssemblyManifest, estimateTextTokens } from "./prompt-diagnostics.js";
 import { recordPromptAssemblyManifest } from "./prompt-diagnostics-store.js";
@@ -268,54 +339,77 @@ import permissionsExt from "../../../pi-package/extensions/permissions/index.js"
 import artifactsExt from "../../../pi-package/extensions/artifacts/index.js";
 import { createRoomScopedMcpExtension } from "../../../pi-package/extensions/mcp/index.js";
 import { connectorsChangedSince, roomConnectorPrintsReader, type SessionConnectorReads } from "../../../pi-package/extensions/mcp/room-scope.js";
-import { endCutSession, endRoomSession, endUnderWay, followAsks, followRuns, OVERFLOW_RECOVERY_CEILING_MS, settleSummary, summaryBegins, summaryUnderWay } from "./room-session-end.js";
+import { askAgainBegins, endCutSession, endRoomSession, endUnderWay, followAsks, followRuns, OVERFLOW_RECOVERY_CEILING_MS, roomStillAnswers, settleSummary, summaryBegins, summaryUnderWay } from "./room-session-end.js";
 import { createStopLimit, type StopLimit, TurnEndForced } from "./turn-forced-end.js";
 import { roomLoaderSettings } from "./room-loader-settings.js";
 import { oneChatOn } from "./one-chat-switch.js";
-import { roomSessionSettings } from "./room-session-settings.js";
+import { earlierInChatSection } from "./earlier-in-chat.js";
+import { isTemporaryRoom, TEMPORARY_ROOM_SECTION } from "./temporary-room.js";
+import { roomSessionSettings, withKeptTail } from "./room-session-settings.js";
 import { DELETE_MESSAGES_WAITS_SENTENCE, deleteWaits, withRoomSaveLock } from "./memory-commit.js";
 import { closeLiveSegmentLocked, closeOwedLocked, finishCutCloseLocked, onSegmentClosed, type SegmentClosed, startTextNow } from "./room-segment-close.js";
 import { settleRoom } from "./room-settle.js";
-import { cutIsLearned, nextCut, nextShorteningIsRoomCut, oneCallTail, roomShorteningExtension, shorteningDueForSession } from "./room-shortening.js";
-import webSearchExt from "../../../pi-package/extensions/web-search/index.js";
-import { resolveNativeProviderSearchDecision, shouldRegisterClientWebSearch, createNativeProviderSearchExtension } from "../../../pi-package/extensions/web-search/native-provider-search.js";
+import { cutIsLearned, nextCut, nextShorteningIsRoomCut, oneCallTail, roomShorteningExtension, shorteningDueForSession, worthShortening } from "./room-shortening.js";
+import { createWebSearchExtension } from "../../../pi-package/extensions/web-search/index.js";
+import { roomCompanySearch } from "./company-search.js";
+import { aiSearchPrint, aiSearchesItself, resolveNativeProviderSearchDecision, createNativeProviderSearchExtension } from "../../../pi-package/extensions/web-search/native-provider-search.js";
 import fetchUrlExt from "../../../pi-package/extensions/fetch_url/index.js";
 import { readAgedToolResultMarker } from "../../../pi-package/extensions/tool-result-aging/index.js";
+import { callUsageOf, rowUsageOf } from "./call-usage.js";
+import { paidPerUse, spendingStop } from "./spending-limit.js";
+import { ROOM_STATE_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
+import { endBrokenOffAnswers } from "./answer-broke-off.js";
+import { keepInnerTalkOut } from "./inner-talk.js";
+import { ANSWER_NOW, ASKED_AGAIN, stopRepeatingAnswers, WRITE_IT_ANEW } from "./repeating-answer.js";
+import { holdStepsToSpendingLimit } from "./spending-limit-steps.js";
+import { openWhatWasClosed } from "./saved-sign-ins/start.js";
+import { SPENDING_LIMIT_CODE, spendingStopSentence } from "./spending-limit-words.js";
 import { emptyAnswer, answerlessCallMovedNothing, modelCallMetadata, resolveUsageAuthType } from "./usage-log.js";
 import declinedTurnsExt from "./declined-turns.js";
+import { noteAnswered, noteAtLimit } from "./summary-writers.js";
 import { undoneInChat } from "./memory-entries-api.js";
 import { editNoteKeptOut, keptBeforeNextMessage, lastMessageAuthor, markAppPrompt, markMessageAuthor, markScreenItem, savedMessageEntryId, resentOnPath, notEditableMessageId, notUndoneLine, readEditFrame, replacedItemIds, stepBackForEdit, withEditNote, type NotUndoneLine } from "./edit-last-message.js";
 import { keepAppTurnFailure, stepBackFromFailedPrompt, lastShownUserText, returnedPromptFrom, returnedPromptOf, type ReturnedPrompt, settleReturnedPrompt } from "./failed-prompt-step-back.js";
 import { addMessageUsage, clearPersistentRoomSettings, lastUserItemIsScheduledPrompt, SCHEDULED_QUESTION_DECLINED, scheduledAnswerKey, scheduledAnswerToolNames } from "./persistent-room-background-execution.js";
 import type { CredentialKey } from "./model-not-offered.js";
-import { credentialKeyOf, failureCodesOf, failedTurnCredential, noteKeyOutcome, turnFailureOf, answerStarted, retryFailureOf, failedMessageError, quotaWayOf, compactionFailureOf, notOnAccountLine, notOfferedLine, providerFailureLogFields } from "./model-call-causes.js";
+import { credentialKeyOf, failureCodesOf, failedTurnCredential, noteKeyOutcome, noteUnreached, turnFailureOf, answerStarted, retryFailureOf, failedMessageError, quotaWayOf, compactionFailureOf, contentRefused, notOnAccountLine, notOfferedLine, providerFailureLogFields } from "./model-call-causes.js";
+import { namesTogether, NOBODY_ANSWERED, type RoundTable, roundTableJoinOf, roundTableText } from "./round-table.js";
+import { roundTableRefusal, roundTableRooms, runRoundTable, skipAtRoundTable } from "./round-table-run.js";
 import { ANSWERS_WAITING_FULL, composeOutgoingPromptWithHandoffs, CONSULT_HANDOFF_MAX_PENDING, CONSULT_NOT_JOINED, consultJoinOf, readConsultHandoffQueue } from "./consult-handoff.js";
-import { RECONNECT_QUIETLY_CLOSE_CODE, serverHooks, isSharedServer, roomRoleOf, roomSharedWithOthers, roomSharingOf, type LiveSessionJoin } from "./server-hooks.js";
+import { RECONNECT_QUIETLY_CLOSE_CODE, promptOptions, serverHooks, isSharedServer, roomRoleOf, roomSharedWithOthers, roomSharingOf, type LiveSessionJoin } from "./server-hooks.js";
 import { sharedRoomLabel } from "./shared-room-label.js";
 import { answerAskerOf, releaseAnswerAsker, reserveAnswerAsker, roomAnswerReserved } from "./room-answer-asker.js";
 import { type RunAccount, type ScheduledCardStand, scheduledCardStand } from "./scheduled-run-questions.js";
-import { appendFewerNotesLine, appendRoomChangeLine, connectorLinesFor, roomChangeLineItem } from "./room-change-line.js";
-import { STOP_CUT_ANSWER_SENTENCE, trackLiveConnection, STOP_QUESTIONS_SENTENCE, answerAlreadyEnded, serverStopping, SERVER_STOPPED_REASON, SERVER_STOPPING_SENTENCE, SERVER_STOPPING_CODE, trackRunningWork } from "./server-stop.js";
-import { REPO_ROOT, roomLock, roomLockBusyInstruction, roomLockBusyStatus } from "./server-install-root.js";
+import { appendFewerNotesLine, appendOlderPartLine, appendRoomChangeLine, connectorLinesFor } from "./room-change-line.js";
+import { STOP_CUT_ANSWER_SENTENCE, trackLiveConnection, STOP_QUESTIONS_SENTENCE, answerAlreadyEnded, serverStopping, SERVER_STOPPED_REASON, SERVER_STOPPING_SENTENCE, SERVER_STOPPING_CODE, trackRunningWork, holdStopForLastWords } from "./server-stop.js";
+import { answerNotKeptWords, diskIsFull, isDiskFullError, messageNotSentFrame, messageNotSentWords, noRoomForMessage, roomNotOpenedWords } from "./full-disk.js";
+import { REPO_ROOT, ROOM_FILE_HELD_SENTENCE, roomLock, roomLockBusyInstruction, roomLockBusyStatus } from "./server-install-root.js";
 import fs from "node:fs";
 import path from "node:path";
 import { readAppVersion } from "./whats-new.js";
+import { createExxpertsGuideTool } from "./exxperts-guide.js";
+import { createRoomPictureTool } from "./pictures/room-pictures.js";
 import { kernelRulesNowInForceSection, persistentAgentInstallationSection } from "./persistent-agent-constitution.js";
-import { watchMessagesOnTheirWay, answersFor, answersLast, askedByOf, askerInRoom, askerOf, sameAsker, type Asker, authorOfPerson, begunInLineOf, cardStandFor, notYoursFrame, CONSULT_TOO_LONG, consultRunningIn, consultShownOn, consultShownTo, consultSnapshot, createRoomSocket, dropConsult, heldConsultOf, type HeldConsult, holdConsult, readConsultCard, sendConsultFrame, watchConsults, watchLandings, tellLanded, tellTakesMessages, heldIsTheirs, heldShownTo, itemsShownTo, lineShownTo, OWNER_AND_EDITORS, DETACHED_TURN_LIMIT_MS, DETACHED_TURN_SILENCE_MS, detachedCookingRooms, type DetachedCookingTurnHandle, detachedCookingTurnHandles, type PageFrame, pagePerson, type PersistentRoomLiveSession, type PickShortening, persistentRoomLiveSessions, questionFor, REATTACH_REPLAY_CAP_BYTES, reattachBufferProbe, ROOM_HOST_ENDED, roomPagesChanged, roomQuietSpell, SWITCH_WHILE_ANSWERING_MESSAGE, TEST_INTROSPECTION_ENABLED, trackRoomQuestions, roomHosts, type RoomHost, type RoomPage, type WaitingMessage, type RoomPerson, type RoomSocket, type ScheduledAnswer, type ScheduledAsk, sendersFrame, type TurnRecord, hearConversationDeleted } from "./room-live-sessions.js";
+import { answeringBeside, besideShown, displacedFrame, tellAnswering, tellRoomRenamed, tellHeldBeside, tellQueuedBeside, waitingInAnswer, watchMessagesOnTheirWay, answersFor, answersLast, askedByOf, askerInRoom, askerOf, sameAsker, type Asker, authorOfPerson, begunInLineOf, cardStandFor, notYoursFrame, CONSULT_TOO_LONG, consultRunningIn, consultShownOn, consultShownTo, consultSnapshot, createRoomSocket, dropConsult, heldConsultOf, type HeldConsult, holdConsult, readConsultCard, sendConsultFrame, watchConsults, watchLandings, tellLanded, tellTakesMessages, heldIsTheirs, heldShownTo, itemsShownTo, lineShownTo, OWNER_AND_EDITORS, DETACHED_TURN_LIMIT_MS, DETACHED_TURN_SILENCE_MS, detachedCookingRooms, type DetachedCookingTurnHandle, detachedCookingTurnHandles, type PageFrame, pagePerson, type PersistentRoomLiveSession, type PickShortening, persistentRoomLiveSessions, questionFor, REATTACH_REPLAY_CAP_BYTES, reattachBufferProbe, ROOM_HOST_ENDED, roomPagesChanged, roomQuietSpell, SWITCH_WHILE_ANSWERING_MESSAGE, TEST_INTROSPECTION_ENABLED, trackRoomQuestions, roomHosts, type RoomHost, type RoomPage, type WaitingMessage, type RoomPerson, type RoomSocket, type ScheduledAnswer, type ScheduledAsk, sendersFrame, type TurnRecord, hearConversationDeleted } from "./room-live-sessions.js";
 import { app } from "./server-app.js";
-import { isLocalPromptDiagnosticsRequest, isPromptDiagnosticsEnabled, remoteRoomExposure } from "./request-checks.js";
+import { isLocalPromptDiagnosticsRequest, isPromptDiagnosticsEnabled, remoteDevices, remoteRoomExposure } from "./request-checks.js";
 import { recordPersistentRoomPromptDiagnostics, safeDiagnosticIdPart } from "./room-prompt-diagnostics.js";
+import type { StepNow } from "./step-now-words.js";
 import { getPersistentAgentStatusForMaintenance, getUsablePersistentAgentStatusForNormalUse } from "./room-status.js";
-import { followLinkedRoomModel, followLinkedRoomModelAtOpen, ID_OF_SOMEONE_ELSE, idOfSomeoneElse, LINKED_ROOM_STOPPED, threadItemsCarryAssistantText } from "./room-thread-routes.js";
+import { deviceRefusedNow, followLinkedRoomModel, followLinkedRoomModelAtOpen, ID_OF_SOMEONE_ELSE, idOfSomeoneElse, LINKED_ROOM_STOPPED, threadItemsCarryAssistantText } from "./room-thread-routes.js";
 import { assertNoRememberGeneration, assertPersistentAgentTurnCanBegin, conversationMovedError, keepRunningTurn, turnAskerOf, markSentOn, latestTurnKey, recentTurnKeys, rememberRemovedIds, removedIdsOf, roomFilesUnreadableError } from "./persistent-agent-turns.js";
-import { acceptAnswerCut, claimTransfersForMessage, joinConsultAnswer, joinedConsultItems, keepAnsweredCard, refeedsKeptOutAnswer, removeEditedAwayItems, removeJoinedConsult, settleCarriedTransfers, takePendingTransfersForMessage, tellHostOfRoomLines, tellRoomOfLinesAfter, threadHasUserVisibleTurns } from "./persistent-agent-threads.js";
+import { acceptAnswerCut, claimTransfersForMessage, joinConsultAnswer, joinedConsultItems, keepAnsweredCard, refeedsKeptOutAnswer, removeEditedAwayItems, removeJoinedConsult, settleCarriedTransfers, takePendingTransfersForMessage, tellHostOfRoomLines, threadHasUserVisibleTurns } from "./persistent-agent-threads.js";
 import { type AwayLimit, awayLimitLine, type CardClosing, concernsFor, cutAnswerPart, endsOnAwayLimitStop, declinedNoticeIdPrefix, failureLineId, isAnswerPartId, isEmptyCut, isServerItemId, keyOfId, sameAuthor, landTurnItems, ofTurn, type MessageAuthor, partialLineId, readMessageAuthor, readShownPrompt, removalsOfOthers, readTurnKey, type ShownPrompt, type ThreadItem, withRunningMessages } from "./thread-items-by-id.js";
-import { requestGetsLocalPaths } from "./room-settings-routes.js";
-import { applyRoomEffortToSession, contextHealthForSession, getWebChatModelRegistry, initialContextHealthForSession, modelContextWindow, modelStatusPayload, recordConversationEffortChoice, roomEffortStatusPayload, roomModelRefusal, webChatModelLabel } from "./ai-models.js";
-import { CONSULT_TRIGGER_PROMPT, consultedRoomModel, consultModelWindow, resolveConsultModel, resolvePersistentAgentBindModel } from "./ai-profile-models.js";
+import { refuseUnusableRoomFolder, requestGetsLocalPaths } from "./room-settings-routes.js";
+import { createRoomFromRoom } from "./room-from-room.js";
+import { offerCardId } from "./offer-card-id.js";
+import type { MakeRoom } from "./room-jobs/room-offer-tool.js";
+import { applyRoomEffortToSession, contextHealthForSession, effortDialOutdated, getWebChatModelRegistry, initialContextHealthForSession, modelContextWindow, modelStatusPayload, recordConversationEffortChoice, roomEffortStatusPayload, roomModelRefusal, webChatModelLabel } from "./ai-models.js";
+import { CONSULT_TRIGGER_PROMPT, noAiConnected, consultedRoomModel, consultModelWindow, resolveConsultModel, resolvePersistentAgentBindModel } from "./ai-profile-models.js";
 import { resolveLibrarySkillManifest, skillLibraryFingerprint } from "./skills-library.js";
 import { roomSkillEntries, roomSkillFolders } from "./skills-executable.js";
 import { logProviderCallFailed, recordSummaryUsage, recordUsage, recordWorkerUsage, safeConversationId } from "./usage-recording.js";
+import { roleNamesNow } from "./your-name.js";
 
 // Rooms that were written before the current constitution template keep the
 // words they were scaffolded with until something re-renders them, and the only
@@ -344,8 +438,8 @@ const AWAY_FAILURE_SENTENCE = "The response could not be finished after you left
 const DECLINED_FOR_MESSAGE_SENTENCE = "The person declined this step and sent a message instead.";
 // The most messages one answer holds for its next step: it bounds what one socket can hold. Past it a message is refused, and the page sends it as the next turn.
 const MAX_WAITING_STEERS = 20;
-// The messages the last turn of a conversation took while it answered, or
-// that the person took back out of it, are kept in its room's folder
+// The messages a conversation's answers took while they ran, and those the
+// person took back out of the last one, are kept in its room's folder
 // (turn-pieces-store.ts), so a window that comes back (a reload, a second
 // window, a restart) learns which of its messages are settled and keeps none
 // of them, and puts back in the box one it asked to edit. The newest
@@ -366,6 +460,10 @@ const NOT_YOUR_MESSAGE = "Only the person who sent this message can try it again
 const LINE_QUESTION_DECLINED = "the person this answer is for was not there to answer interactive UI requests.";
 // How long a message sent the moment an answer ended waits for that turn to close before the running-turn guard answers it.
 const TURN_WINDING_DOWN_WAIT_MS = 1500;
+/** How long a page that leaves its room to a task still answers what was on its way. */
+const GIVING_WAY_MS = 800;
+/** Added to the quiet a due task waits for while the last message was spoken: a call is under way, and nothing may end it. */
+const CALL_PAUSE_MS = 14 * 60_000;
 
 /** The reason a room opened on its old constitution, said once per room per process. */
 function noteConstitutionUpgradeSkippedOnOpen(agentId: string, reason: string): void {
@@ -524,7 +622,7 @@ function keyFreeInConversation(agentId: string, threadId: string, key: string, c
 /** What handling one frame leaves for its end: whether it asked for an answer, and whether it began a turn of its own. */
 // `letHeldGo`: the held messages a page's message is sent in place of leave the held list, once (handleSocketMessage);
 // `refused`: the room refused that message by its id, and whether its page keeps it waiting (`waits`) or shows it not sent.
-type HeldHandBack = { askedForAnswer?: boolean; began?: boolean; letHeldGo?: () => void; refused?: { waits: boolean } };
+type HeldHandBack = { askedForAnswer?: boolean; began?: boolean; letHeldGo?: () => void; refused?: { waits: boolean }; wayBackEnds?: () => void };
 /** A pick getting the chat ready (shortenForPick), and what ended it: a Stop, or its session ending (a reload, a Forget). */
 type PickUnderWay = { stopped: "stop" | "gone" | null; whenStopped: Promise<void>; stop(why: "stop" | "gone"): void };
 /**
@@ -584,6 +682,11 @@ const connectQuery = (req: FastifyRequest): string => String((req as any).url ??
 // record past the limit, which starts at a message (TurnRecord): it saves
 // nothing of such an answer and reads the landing at its end.
 const followsRecord = (params: URLSearchParams): boolean => params.get("reattach") === "1" && params.get("follow") === "1";
+// It only hands over what waited for this room, and goes (phone/send-left.ts): it shows nobody the answer.
+const handsOver = (params: URLSearchParams): boolean => params.get("handover") === "1";
+
+/** What a viewing-only device's page may say: it came into view, and whether its connection still stands. */
+const LOOKING_FRAMES: unknown[] = ["conversation_seen", "still_here"];
 
 // No HEAD route: Fastify adds one for every GET, and the websocket plugin
 // leaves it alone, so HEAD /ws would run this handler without a socket.
@@ -591,6 +694,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// When this connection's room was last active, or null while it is busy (server-hooks.ts, connectionOpened).
 	let quietSince = (): number | null => null;
 	serverHooks().connectionOpened?.(req, socket, () => quietSince());
+	// A page back from a phone's sleep asks whether its connection still stands: the page itself still calls a dead one open.
+	socket.on("message", (raw: Buffer) => { if (raw.length < 40 && raw.toString().includes('"still_here"')) try { socket.send('{"type":"still_here"}'); } catch {} });
 	const params = new URLSearchParams(connectQuery(req));
 	const conversationId = safeConversationId(params.get("conversationId") || "");
 	const persistentAgentIdRaw = String(params.get("persistentAgentId") ?? "").trim();
@@ -598,7 +703,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	if (!isPersistentAgentSession) {
 		const openedAt = Date.now();
 		quietSince = () => openedAt;
-		// The web UI is rooms-only. It still opens a bare socket from Home before
+		// The web UI is rooms-only. It still opens a bare socket from All rooms before
 		// a room is picked; keep that connection as an inert no-op session so the
 		// UI's connection indicator works, but never create an agent session.
 		socket.on("message", (raw: Buffer) => {
@@ -665,7 +770,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// message handler below additionally drops these frames silently, so
 		// the held-frame replay cannot act on them either.
 		socket.on("message", (raw: Buffer) => {
-			try { if (JSON.parse(raw.toString()).type === "conversation_seen") return; } catch {}
+			try { if (LOOKING_FRAMES.includes(JSON.parse(raw.toString()).type)) return; } catch {}
 			try { socket.send(JSON.stringify({ type: "error", message: "This device is set to viewing only. Change it on the computer to interact remotely.", code: "remote_read_only" })); } catch {}
 		});
 	}
@@ -728,6 +833,12 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// bind (a hidden tab's reconnect, an older bundle) leaves the "Response
 	// ready" mark, so "seen" means the person has looked.
 	const bindIsSeen = params.get("visible") === "1";
+	/** Whoever is connected only hands messages over, so an answer that ends now was seen by nobody. */
+	const onlyHandsOver = (): boolean => {
+		if (!isSharedServer()) return handsOver(params);
+		const host = roomHosts.get(persistentAgentIdForSession);
+		return !!host?.hasPage(() => true) && !host.hasPage((page) => !handsOver(new URLSearchParams(connectQuery(page.req))));
+	};
 	let unseenLandingAtBind: ReturnType<typeof getPersistentAgentUnseenLandedAnswer> = null;
 	// On a shared server a room has one live session, its host, which every page on it shares: a page of a room
 	// with a host on this conversation joins it and binds nothing of its own (room-live-sessions.ts, roomHosts).
@@ -773,6 +884,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	let endHostAfterAnswer = false;
 	// When a page last sent something or an answer last ended: a due schedule waits for a quiet spell after it.
 	let roomActiveAt = Date.now();
+	// Whether the last message was spoken in a call.
+	let spokeLast = false;
 	// Set once bound: roomActiveAt, or null while the room is busy (RoomHost.quietSince).
 	let roomQuietSince = (): number | null => null;
 	// A due schedule the host runs as its conversation's answer: what refused it, whether it began, what it spent and how it ended.
@@ -785,6 +898,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		/** The tools the session offered before the answer, put back at its end; and the declined questions noted before it. */
 		toolsBefore?: { session: unknown; names: string[] };
 		declinedBefore?: number;
+		/** It was told once that no step did what it said. */
+		toldNotDone?: true;
 	};
 	// The scheduled answer running now, from its turn's start to its end.
 	let scheduledTurn: ScheduledTurn | null = null;
@@ -793,7 +908,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// The answer running now as the forget tool reads it (persistent-room-forget-tool.ts): what the person typed for it,
 	// the page its message came from, whether it has read anything besides their words, and whether the tool ran.
 	// startsAfter: a Try again's failed message starts after this entry, so a forget in it keeps that message out of learning too.
-	let forgetTurn: { typed: string[]; startsAfter?: string | null; from: RoomPage | undefined; read: boolean; ran: boolean; sent?: { sessionFile: string | undefined; at: TurnAtSend } } = { typed: [], from: undefined, read: false, ran: false };
+	let forgetTurn: { typed: string[]; startsAfter?: string | null; from: RoomPage | undefined; read: boolean; /** The AI's company searched the web, which may leave no trace in the answer. */ searched?: true; ran: boolean; repeatsOff?: true; told?: true; /** Told so, it said once more that the note is gone. */ insisted?: true; turnedAway?: "now" | "told"; toldAnew?: true; toldUndone?: string[]; sent?: { sessionFile: string | undefined; at: TurnAtSend } } = { typed: [], from: undefined, read: false, ran: false };
 	// Set once bound: runs a due schedule through the prompt branch of this connection's handler.
 	let runScheduledAnswer: (ask: ScheduledAsk) => Promise<ScheduledAnswer> = async () => { throw Object.assign(new Error("The room's live session ended."), { code: ROOM_HOST_ENDED }); };
 	// Set once bound on a shared server: answers the waiting line's next message when the room is free. `again`: something
@@ -833,6 +948,14 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	let turnsBegun = 0;
 	// Who may join the host, asked of the edition once as it opens, with this page's request.
 	let joinAnswer: ((joinReq: typeof req) => LiveSessionJoin | Promise<LiveSessionJoin>) | undefined;
+	// An answer another window holds comes along to the one the person looks at now: a question left open at the computer
+	// is answered on the phone. The claim below then finds it as it finds any answer nobody watches. Not for a device
+	// that may only look: it would take the question from where it can be answered.
+	const elsewhere = bindIsSeen && clientSupportsReattach && remoteDeviceForSession?.capability !== "read-only" ? answeringBeside(persistentAgentIdForSession, persistentConversationId)?.session ?? persistentRoomLiveSessions.get(persistentAgentIdForSession) : undefined;
+	if (elsewhere?.conversationId === persistentConversationId) {
+		await elsewhere.handOver(!!remoteDeviceForSession);
+		if (pageSocket.readyState !== pageSocket.OPEN) return;
+	}
 	{
 		// A detached turn still cooking for THIS conversation no longer bounces
 		// the connection: the session claims it here and adopts it
@@ -868,8 +991,14 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			claimedCookingTurn = null;
 			const busyStatus = roomLockBusyStatus(acquired.heldBy);
 			const instruction = roomLockBusyInstruction(acquired.heldBy);
-			const since = acquired.heldBy ? new Date(acquired.heldBy.acquiredAt).toLocaleTimeString() : "";
-			try { socket.send(JSON.stringify({ type: "error", message: `This room is currently ${busyStatus}${since ? ` (since ${since})` : ""}. ${instruction}` })); } catch {}
+			// The page words the time, on the clock of whoever reads it.
+			const since = acquired.heldBy ? { since: acquired.heldBy.acquiredAt } : {};
+			// Its own task has the room: the page shows it at work and opens the room again after it, by this code.
+			const run = acquired.heldBy?.surface === "scheduler" && !isSharedServer() ? scheduledRunsNow().find((each) => each.roomId === persistentAgentIdForSession) : undefined;
+			const onTask = acquired.heldBy?.surface === "scheduler" ? { code: "room_on_task", ...(run ? { task: run.name, runId: run.runId } : {}) } : {};
+			// Another window never keeps this one out: a page takes the room over from a page. When that failed, the lock's file couldn't be written.
+			const message = acquired.heldBy?.surface === "scheduler" ? `This room is currently ${busyStatus}. ${instruction}` : diskIsFull() ? roomNotOpenedWords() : ROOM_FILE_HELD_SENTENCE;
+			try { socket.send(JSON.stringify({ type: "error", ...onTask, ...since, message })); } catch {}
 			try { socket.close(); } catch {}
 			return;
 		}
@@ -967,18 +1096,18 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// lock, no heartbeat and a pre-landing thread snapshot, so the only
 		// coherent outcome is the honest frame and a close; raw socket.send
 		// because the closure's `send` is declared later in this scope.
-		claimedCookingTurn?.claim(connectionId, releaseRoomLockNow, () => {
+		claimedCookingTurn?.claim(connectionId, releaseRoomLockNow, (onPhone) => {
 			claimedCookingTurn = null;
-			try { socket.send(JSON.stringify({ type: "error", code: "room_displaced", message: "This room is now open in another window." })); } catch {}
+			try { socket.send(JSON.stringify(displacedFrame(onPhone, !!remoteDeviceForSession))); } catch {}
 			try { socket.close(); } catch {}
-		});
+		}, !!remoteDeviceForSession);
 		roomLockHeartbeat = setInterval(() => roomLock.heartbeat(persistentAgentIdForSession, roomLockOwner), 30_000);
 		// A page in view is binding to this room: whatever landed unseen in THIS
 		// conversation is about to be seen in the transcript, so its marker's
 		// job is done (the away-notice clear). A badge
 		// for an answer waiting in another conversation of this room survives a
 		// bind that never opens it.
-		if (bindIsSeen) try { clearPersistentAgentUnseenLandedAnswerForBind(persistentAgentIdForSession, persistentConversationId); } catch {}
+		if (bindIsSeen) try { clearPersistentAgentUnseenLandedAnswerForBind(persistentAgentIdForSession, persistentConversationId); roomOpenedAfterJobs(persistentAgentIdForSession); } catch {}
 		// A hidden page loads what has landed as it binds: the landing it may
 		// clear later, when it comes into view (conversation_seen).
 		else try { unseenLandingAtBind = getPersistentAgentUnseenLandedAnswer(persistentAgentIdForSession); } catch {}
@@ -1022,6 +1151,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		promptSettled: boolean;
 		/** Set when a server stop ended the turn: its end events carry it, and a landing after its person left uses the cut answer's sentence. */
 		stoppedByServer?: true;
+		/** A server stop took a question away that waited for the person. */
+		askedAtStop?: true;
 		/** Set when the person's message cut the turn rather than their Stop. */
 		stoppedForNext?: true;
 		/** How many characters of the answer being written the page had shown at the cut or the Stop. */
@@ -1040,6 +1171,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// message the page sends the moment the answer ended (the next one after a
 	// cut) waits for that finish instead of being refused as a running turn.
 	let turnWindingDown: { turnId: string; done: Promise<void>; finish: () => void } | null = null;
+	// From such a finish until a failed message is back with its sender, or its turn's handling has ended without it.
+	let messageWayBack: Promise<void> | undefined;
 	const windingDownOfThisTurn = (): Promise<void> | undefined => (turnWindingDown && activePersistentWebTurn?.turnId === turnWindingDown.turnId ? turnWindingDown.done : undefined);
 	// What a message or consult sent the moment an answer ended waits for: that turn winding down. A turn this window adopted winds down in the closure that runs it.
 	const windingDownForThisWindow = (): Promise<void> | undefined => {
@@ -1086,7 +1219,9 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	let landedThroughItemId: string | undefined;
 	let adopterReleaseLock: (() => void) | null = null;
 	let adopterOnSettled: (() => void) | null = null;
-	let adopterOnDisplaced: (() => void) | null = null;
+	let adopterOnDisplaced: ((onPhone: boolean) => void) | null = null;
+	// Which of the person's screens shows this connection's answer: its own until another one claims it.
+	let answerOnPhone = !!remoteDeviceForSession;
 	// The last persisted thread item when the CURRENT turn began: the landing
 	// and a reattach supersede start after it (or after an earlier answer the
 	// page saved later, earlierTurnsAnchorItemId), so they can never delete a
@@ -1151,13 +1286,16 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// event and the local tools it runs now. Every event of the turn updates
 	// it, watched or not; the tools are forgotten when a turn begins, so a tool
 	// whose end an earlier turn never saw cannot hold the clock.
-	const turnProgress = { lastEventAt: 0, toolsRunning: new Set<string>() };
+	const turnProgress: { lastEventAt: number; toolsRunning: Set<string>; stepNow?: StepNow } = { lastEventAt: 0, toolsRunning: new Set() };
 	// Lets go of the running answer's questions in the rooms' registry (trackRoomQuestions): set as a turn starts, run as it settles.
 	let releaseRoomQuestions = (): void => {};
-	const noteTurnProgress = (event: { type?: string; toolCallId?: string; toolName?: string } | undefined): void => {
+	const noteTurnProgress = (event: { type?: string; toolCallId?: string; toolName?: string; args?: unknown; assistantMessageEvent?: { type?: string } } | undefined): void => {
 		turnProgress.lastEventAt = Date.now();
 		if (event?.type === "tool_execution_start" && event.toolCallId) turnProgress.toolsRunning.add(event.toolCallId);
 		else if (event?.type === "tool_execution_end" && event.toolCallId) turnProgress.toolsRunning.delete(event.toolCallId);
+		// The rooms list says it until the next step or the answer's words: between two steps the room still works on it.
+		if (event?.type === "tool_execution_start") turnProgress.stepNow = { name: String(event.toolName ?? ""), args: event.args };
+		else if (event?.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") turnProgress.stepNow = undefined;
 		// Any tool's result but the forget and learn now is text the person did not type: a forget after it asks first.
 		if (event?.type === "tool_execution_start" && event.toolName !== PERSISTENT_ROOM_FORGET_TOOL_NAME && event.toolName !== PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME) forgetTurn.read = true;
 	};
@@ -1291,6 +1429,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// built at bind time - a grant change rebinds before the next turn so what
 	// the model sees in its manifest matches what it may call.
 	let boundMcpGrantsFingerprint: string | null = null;
+	let boundBrowserPrint: string | null = null;
+	let boundWithBrowser = false;
 	// The room's connectors as the session read them, by a print of each one's
 	// saved entry and stored sign-in (connector-tool-choices.ts). A key or an
 	// address saved since rebuilds the session before the next answer, so that
@@ -1298,13 +1438,11 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	let boundConnectorReads: SessionConnectorReads = {};
 	// Reads the room's connector print now, in the same step as the other settings; loaded with the session.
 	let connectorPrintsNow: Awaited<ReturnType<typeof roomConnectorPrintsReader>> | null = null;
-	// And the same discipline for native provider search. Whether the room's own
-	// web_search tool is registered is decided when the session binds, because
-	// both providers' server-side search is itself called web_search and the two
-	// cannot both be on the request. So a change to the setting has to rebuild
-	// the session before the next turn, exactly like a workspace or grant
-	// change, or the room would keep whichever tool set it happened to bind.
-	let boundNativeProviderSearch: boolean | null = null;
+	// And the same discipline for who searches: whether the AI's company does, inside
+	// its answer or asked by the room's own web_search, is settled when the session
+	// binds. So a change to the setting has to rebuild the session before the next
+	// turn, exactly like a workspace or grant change.
+	let boundAiSearch: string | null = null;
 	/** The provider the live session bound against, so the check above compares the setting and not the model. */
 	let boundSessionProviderId: string | null = null;
 	// A gateway's address as the session bound it: its model keeps that address
@@ -1320,18 +1458,18 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	let linkedRebindOwed = false;
 	// When the room's Memory switch had last moved as this session bound: a move since owes a new start text (memory-switch.ts).
 	let boundMemorySwitchAt: number | null = null;
+	let boundNotesSensitive = false;
 	// The window of the model this session bound on, so a start text rebuilt before a message holds the notes that fit it.
 	let boundBootFit: PersistentAgentBootFit = {};
 	// A one-chat room's close at a turn's end and the rebind onto the new file after it, while they run: a message that
 	// arrives meanwhile, or a failed message going back, waits for both, so it is checked and written on the new file.
 	let closingAtTurnEnd: Promise<void> | null = null;
+	/** A failed message on its way back to its sender, from its turn's end on. */
+	let handingBack: Promise<unknown> | null = null;
 	// The closes this connection made itself, by number: their rebind is the closer's, not the close listener's.
 	const ownCloses = new Set<number>();
 	// A one-chat room's session settings as bound: a pick aims its shortening at the picked model's tail through them.
 	let boundRoomSettings: ReturnType<typeof roomSessionSettings> | null = null;
-	// A turn ended with the runtime about to ask again after its overflow shortening, on this session: the close at the
-	// turn's end waits for that run's end, so its answer is written before the conversation moves on.
-	let closeAfterRetry = false;
 	// Bound before the conversation had its record (a page saves a new conversation as its connection opens): the session
 	// then lives in memory only, and binds again on the conversation's file before a turn, once there is one.
 	let boundWithoutRecord = false;
@@ -1378,7 +1516,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// goes. Null after a turn without a key.
 	// `editLine`: the not-undone line of an edit, which the landing puts before its message.
 	// `author`: on a shared server, who sent its question, stamped on it when it lands.
-	type KeyedTurn = { key: string; continued: boolean; shown?: ShownPrompt; strippedText: string; startAnchorId: string | null | undefined; startedAt?: number; steps: ReturnType<typeof createTurnStepLog>; editLine?: NotUndoneLine; author?: MessageAuthor; connectorLines?: ThreadItem[] };
+	// `endedWhole`: its answer ended and nobody stopped it, so a kill before it lands loses none of it (tellEndedWhole).
+	type KeyedTurn = { key: string; continued: boolean; shown?: ShownPrompt; strippedText: string; startAnchorId: string | null | undefined; startedAt?: number; steps: ReturnType<typeof createTurnStepLog>; editLine?: NotUndoneLine; author?: MessageAuthor; connectorLines?: ThreadItem[]; endedWhole?: boolean };
 	let keyedTurn: KeyedTurn | null = null;
 	// Who sent the messages the running answer took, by the conversation's id of each, for a page that joins mid-answer.
 	let takenAuthors: Array<readonly [string, MessageAuthor | undefined]> = [];
@@ -1393,12 +1532,16 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	const persistentRoomSkillTelemetry = { reads: 0, bodyChars: 0 };
 	// The condense-failure notice is said once per turn (a turn may attempt twice).
 	let lastCompactionNoticeCause: string | undefined;
-	// The runtime's own overflow recovery (shorten, then ask again) ends after the turn does; true when it will ask again,
-	// or when the turn was left, stopped or waited too long while it ran: the message then stays where it is.
+	// The runtime's own overflow recovery (shorten, then ask again) is a part of the turn; true when it asked again, or when
+	// the turn was stopped or waited too long while it ran: the message then stays where it is.
 	let overflowRecovery: Promise<boolean> | undefined;
 	let endOverflowRecovery: ((askAgain: boolean) => void) | undefined;
 	// The person stopped or left during the shortening: its cancelled end says nothing.
 	let overflowRecoveryStopped = false;
+	// A step of this turn was refused because the chat had got too long, and the model has not been asked again since.
+	let overflowUnanswered = false;
+	// What that step's failure tells the page, kept until the model is asked again or turns out not to be.
+	let chatTooLong: { type: "event"; event: Record<string, unknown> } | undefined;
 	// Ends the wait and the runtime's shortening with it, so the runtime never asks the model again behind a freed conversation.
 	const stopOverflowRecovery = (quiet: boolean): void => {
 		if (!endOverflowRecovery) return;
@@ -1412,6 +1555,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	const resetTurnTrace = () => {
 		lastCompactionNoticeCause = undefined;
 		overflowRecovery = undefined;
+		overflowUnanswered = false;
+		chatTooLong = undefined;
 		stoppedForQuota = false;
 		if (persistentRoomSkillTelemetry.reads > 0) {
 			app.log.info({ agentId: persistentAgentIdForSession, skillReads: persistentRoomSkillTelemetry.reads, skillBodyChars: persistentRoomSkillTelemetry.bodyChars }, "persistent-room turn read skill bodies");
@@ -1489,6 +1634,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// The shortening a private conversation's message waits on before its turn exists (followLinkedRoomModel): a Stop
 	// or a cut ends it, and its message is then refused as stopped.
 	let shorteningBeforeMessage: { stopped: boolean } | null = null;
+	/** The one at the net, before a message: the context still has room, so it can wait where no AI can write its summary now. */
+	let shorteningAtNet = false;
 	// A pick getting the chat ready for its switch (shortenForPick): a Stop ends it, its learn left to run as after an answer.
 	let pickUnderWay: PickUnderWay | null = null;
 	const stopShorteningBeforeMessage = (): void => {
@@ -1576,15 +1723,23 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	const conversationClosed = (): boolean => getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.state === "closed";
 	const setAnswerNote = (note: AnswerNote | undefined): void => keepPiece("answer note", () => keepAnswerNoteFor(persistentAgentIdForSession, persistentConversationId, note && !conversationClosed() ? note : undefined));
 	const addTaken = (steer: TakenSteer): void => keepPiece("taken messages", () => addTakenSteer(persistentAgentIdForSession, persistentConversationId, steer, TAKEN_STEERS_KEPT));
-	// What the person saw of an answer their cut or Stop ended, for the next message; any other end leaves no note.
-	const keepAnswerNote = (turn: ActivePersistentWebTurn | null, answer?: { role?: string; stopReason?: string; content?: unknown }): void => {
+	// What stands on screen of an answer that did not reach its end, for the next message.
+	const keepAnswerNote = (turn: ActivePersistentWebTurn | null, answer?: { role?: string; stopReason?: string; content?: unknown; errorMessage?: string }): void => {
 		setAnswerNote(undefined);
-		// A Stop that names no count says nothing about what was on screen, so it tells the model nothing.
-		if (!turn || turn.terminalReason !== "cancelled" || turn.stoppedByServer || turn.shownAtStop === undefined || !session) return;
-		const last = answer ?? (session.agent.state.messages.at(-1) as { role?: string; stopReason?: string; content?: unknown } | undefined);
-		if (last?.role !== "assistant" || last.stopReason !== "aborted") return;
-		const shown = shownPart(revealedTextOf(last.content), turn.shownAtStop);
-		if (shown) setAnswerNote({ kind: turn.stoppedForNext ? "cut" : "stop", shown });
+		// After a server stop the note is made from the saved conversation, as the room opens again.
+		if (!turn || turn.stoppedByServer || !session) return;
+		const last = answer ?? (session.agent.state.messages.at(-1) as { role?: string; stopReason?: string; content?: unknown; errorMessage?: string } | undefined);
+		const stopped = turn.terminalReason === "cancelled";
+		const unfinished = last?.role === "assistant" && (last.stopReason === "aborted" || last.stopReason === "error");
+		// Stopped at a step: its result is the newest message.
+		if (!last || !(unfinished || (stopped && last.role === "toolResult"))) return;
+		// What a safety check refused is never quoted: the next message would be refused too.
+		if (contentRefused(last.errorMessage ?? "")) return;
+		// A plain Stop names no count: the page shows all that had come, and the conversation keeps all of it.
+		const shown = unfinished ? shownPart(revealedTextOf(last.content), stopped ? turn.shownAtStop : undefined) : "";
+		if (shown) setAnswerNote({ kind: !stopped ? "broke-off" : turn.stoppedForNext ? "cut" : "stop", shown });
+		// One stopped in the wait to ask again goes back to the person, and needs none.
+		else if (stopped && !turn.stoppedForNext && last.stopReason !== "error") setAnswerNote({ kind: "stop", shown: "" });
 	};
 	// Stop after the model finished, while the page still showed the rest: the landing that guards the answer
 	// against a lost save keeps only the words shown, and the next message tells the model what the person saw.
@@ -1610,6 +1765,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		if (!session || shownChars === undefined) return;
 		if (activePersistentWebTurn) {
 			revealCutAtSettle = shownChars;
+			tellEndedWhole(false);
 			return;
 		}
 		// A keyed last turn already landed: its last message's parts are cut where they lie.
@@ -1663,7 +1819,10 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// `transfers`: on the desktop, the rooms' answers waiting in the conversation it carries to the model, which leave the
 	// stored queue only once the session file holds it (settleCarriedTransfers).
 	// `memoryOff`: sent with Memory off, which a copy held for it keeps.
-	let pendingSteers: { id: string; text: string; page?: RoomPage; who?: RoomPerson; memoryOff: boolean; transfers?: string[] }[] = [];
+	// `device`: the paired phone it came from, which may lose its access before the answer takes it.
+	let pendingSteers: { id: string; text: string; page?: RoomPage; who?: RoomPerson; memoryOff: boolean; transfers?: string[]; device?: string }[] = [];
+	/** Whether a message may still go to the model for where it came from: a phone unpaired, set to viewing only, or no longer shown this room, sends nothing more. */
+	const deviceMayWrite = (device: string | undefined): boolean => device === undefined || (!remoteRoomExposure.isHidden(persistentAgentIdForSession) && remoteDevices.list().some((each) => each.id === device && each.capability === "full"));
 	// On the desktop, the rooms' answers the turn's messages carry (its own, and one taken into it), still in the stored
 	// queue until the session file holds the message (settleCarriedTransfers); the turn's end lets go of the rest, which
 	// wait for the next message.
@@ -1757,8 +1916,9 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// Into the runtime's queue, outside the order below: callers go through steerInOrder, or already hold its turn.
 	// `keep`: false while a caller queues again what `requeueing` already names in the running record.
 	const steerActiveTurn = async (steer: (typeof pendingSteers)[number], keep = true): Promise<boolean> => {
-		const { id, text, page, memoryOff } = steer;
+		const { id, text, page, memoryOff, device } = steer;
 		const who = steer.who ?? (page && pagePerson(page.req));
+		if (!deviceMayWrite(device)) return false;
 		if (!id || !text.trim() || !turnTakesSteers() || pendingSteers.length >= MAX_WAITING_STEERS) return false;
 		// On the desktop a message sent into the answer brings the rooms' answers waiting for the next message, as any
 		// message does: those no other waiting message carries. A message withdrawn, handed back or cut by a restart before
@@ -1770,16 +1930,16 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a message sent into an answer could not be kept out of learning");
 			return false;
 		}
-		const wire = composeOutgoingPromptWithHandoffs(transfers, withPickedSkill(text, who));
-		pendingSteers.push({ id, text, ...(page ? { page } : {}), ...(who ? { who } : {}), memoryOff, ...(transfers.length ? { transfers } : {}) });
+		const wire = composeOutgoingPromptWithHandoffs(transfers, withPickedSkill(withReplyQuotes(replyQuotesOf(persistentAgentIdForSession, id), text), who));
+		pendingSteers.push({ id, text, ...(page ? { page } : {}), ...(who ? { who } : {}), memoryOff, ...(transfers.length ? { transfers } : {}), ...(device ? { device } : {}) });
 		// On disk before the runtime queues it, or not queued at all: a kill hands back only what the record names.
 		if (keep && !keepUntaken()) {
 			pendingSteers = pendingSteers.filter((steer) => steer.id !== id);
 			return false;
 		}
 		try {
-			// prompt, not steer(): it carries the registry's options, so a shared server's "/" text reaches the model as written.
-			await session!.prompt(wire, { streamingBehavior: "steer", ...serverHooks().promptOptions?.() });
+			// prompt, not steer(): it carries the options with which "/" text reaches the model as written.
+			await session!.prompt(wire, { streamingBehavior: "steer", ...promptOptions() });
 			return true;
 		} catch (error) {
 			pendingSteers = pendingSteers.filter((steer) => steer.id !== id);
@@ -1854,7 +2014,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		}
 	};
 
-	// Messages of people who may not use the room, out of the running answer and not yet held: the hold the disk refused,
+	// Messages of people who may not use the room, or of a phone that lost its access, out of the running answer and not yet held: the hold the disk refused,
 	// and the line too. Their words are only here, so every later call tries again.
 	let steersAway: HeldMessage[] = [];
 	// A call met a message the runtime may have taken unheard of: the session's listener calls again once the counts agree.
@@ -1867,17 +2027,18 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	 * listener calls again once it has. A hold the disk refuses keeps them in the line, begun, for the next settle
 	 * (keepAwayInLine); where the line refuses too, in `steersAway`, out of the queue, for the next call, the answer's
 	 * end the last (returnUntakenSteers).
+	 * On the desktop, the same for the messages of a phone that may no longer write here: they are held in the chat, not
+	 * sent, for the person at the computer to send, edit or remove. There is no line there to fall back on.
 	 */
 	const holdSteersAway = (): Promise<void> => inQueueOrder(async () => {
-		if (!isSharedServer()) return;
 		steersHoldOwed = false;
 		if (session && turnTakesSteers() && pendingSteers.length) {
-			const may = sendersMayUseRoom(persistentAgentIdForSession);
-			const away = pendingSteers.filter((steer) => steer.who && !may(authorOfPerson(steer.who)!));
+			const may = isSharedServer() ? sendersMayUseRoom(persistentAgentIdForSession) : undefined;
+			const away = pendingSteers.filter((steer) => (may ? steer.who && !may(authorOfPerson(steer.who)!) : !deviceMayWrite(steer.device)));
 			if (away.length && steerIntake.runtime !== steerIntake.heard) steersHoldOwed = true;
 			else if (away.length) {
 				const sentAfter = keyedTurn?.key;
-				steersAway.push(...away.map(({ id, text, who, memoryOff }) => ({ id, text, author: authorOfPerson(who)!, ...(sentAfter ? { sentAfter } : {}), memoryOff })));
+				steersAway.push(...away.map(({ id, text, who, memoryOff }) => ({ id, text, ...(who ? { author: authorOfPerson(who)! } : {}), ...(sentAfter ? { sentAfter } : {}), memoryOff })));
 				const rest = pendingSteers.filter((steer) => !away.includes(steer));
 				requeueing = rest;
 				pendingSteers = [];
@@ -1899,11 +2060,13 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			const refused = holdMoved(persistentAgentIdForSession, persistentConversationId, steersAway);
 			const copies = steersAway.filter((message) => refused.includes(message.id)).map((message) => ({ ...message, id: heldIdFor(message.id) }));
 			if (copies.length && holdMoved(persistentAgentIdForSession, persistentConversationId, copies).length) throw new Error("a message of a person who may not use the room could not be held");
+			const held = steersAway;
 			steersAway = [];
+			if (!isSharedServer()) sendTurnFrame({ type: "steer_returned", messages: heldAsShown(held), held: true });
 		} catch (error) {
 			app.log.warn({ err: error }, "holding the messages of people who may not use the room failed");
 			// Kept in the line instead, begun: no page is shown them, none runs, and the next settle holds them.
-			try {
+			if (isSharedServer()) try {
 				keepAwayInLine(persistentAgentIdForSession, persistentConversationId, steersAway);
 				steersAway = [];
 			} catch {}
@@ -1924,6 +2087,22 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const held = heldMessageOf(persistentAgentIdForSession, persistentConversationId, id);
 		return !!held && heldIsTheirs(reader, persistentAgentIdForSession)(held);
 	};
+	// The held copies whose words went into an answer already, or are held in another message now (TakenCopy's `as`): a
+	// window that was away, or a moment behind another, may still list one and hold it again, and it would be sent a second
+	// time. The desktop's alone: on a shared server an id is its writer's.
+	const sentOnAlready = (): Set<string> => {
+		if (isSharedServer()) return new Set();
+		const copies = readTakenCopies(persistentAgentIdForSession, persistentConversationId).filter((copy) => copy.as);
+		if (!copies.length) return new Set();
+		let kept: Set<string>;
+		try { kept = new Set([...readHeldMessages(persistentAgentIdForSession, persistentConversationId).map((message) => message.id), ...recentTurnKeys(persistentAgentIdForSession, persistentConversationId), ...pendingSteers.map(({ id }) => id), ...waitingInAnswer(persistentAgentIdForSession, persistentConversationId), ...readTakenSteers(persistentAgentIdForSession, persistentConversationId).flatMap((steer) => (steer.withdrawn ? [] : [steer.id]))]); } catch { return new Set(); }
+		// Named oldest first: one held in place of another that was replaced itself is looked up from the newest back.
+		const gone = new Set<string>();
+		for (const copy of [...copies].reverse()) if (kept.has(copy.as!) || gone.has(copy.as!)) gone.add(copy.id);
+		return gone;
+	};
+	// The held copies the person removed, or took back to edit: a window that was away then lets go of its own copy too.
+	const removedCopies = (): string[] => (isSharedServer() ? [] : readTakenCopies(persistentAgentIdForSession, persistentConversationId).filter((copy) => !copy.as).map((copy) => copy.id));
 	// A page's messages held for its person (`writer`), none under someone else's id (`theirs`, held nowhere). On the
 	// desktop, a page the room left (another window opened a fresh conversation in it; a Delete conversation tells every
 	// window instead) holds into the conversation the room is in now (`into`), which its next open shows; the one it left
@@ -1933,9 +2112,12 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// `threw`: the write failed, so whatever it left on the disk is not the room's to stand behind. `replacing`: the held
 	// message one edit is held in place of, in the same write (holdEditOf).
 	const holdForPage = (reader: typeof req, writer: MessageAuthor | undefined, asked: readonly HeldMessage[], entered = false, replacing?: HeldMessage): { into: string; fresh: HeldMessage[]; theirs: HeldMessage[]; refused: string[]; threw: boolean } => {
-		const fresh = asked.filter((message) => !idTakenFrom(message.id, writer, heldTheirsAt(message.id, reader)));
+		const own = asked.filter((message) => !idTakenFrom(message.id, writer, heldTheirsAt(message.id, reader)));
 		let into = persistentConversationId;
 		if (!isSharedServer()) try { into = getPersistentAgentRuntimeState(persistentAgentIdForSession).activeThreadId || persistentConversationId; } catch {}
+		// One whose words an answer took already is left out: the list told next no longer names it.
+		const gone = entered || into !== persistentConversationId ? new Set<string>() : sentOnAlready();
+		const fresh = own.filter((message) => !gone.has(message.id));
 		// One that arrives after a Forget goes with it. Refused, its page would show it as not sent and hold it in the new conversation.
 		if (conversationForgotten(persistentAgentRootPath(persistentAgentIdForSession), into)) return { into, fresh: [], theirs: [], refused: [], threw: false };
 		let refused: string[];
@@ -1950,12 +2132,12 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			refused = fresh.map((message) => message.id);
 			threw = true;
 		}
-		return { into, fresh, theirs: asked.filter((message) => !fresh.includes(message)), refused, threw };
+		return { into, fresh, theirs: asked.filter((message) => !own.includes(message)), refused, threw };
 	};
 	// A page is listed only its own person's waiting messages on a shared server, as with held ones (heldIsTheirs): no
 	// other page learns a waiting message's id or words before the answer takes it, and none takes it into its own queue.
 	const waitingShownTo = (reader: typeof req, waiting: readonly WaitingMessage[]): Array<Omit<WaitingMessage, "author">> =>
-		(isSharedServer() ? waiting.filter(heldIsTheirs(reader, persistentAgentIdForSession)) : waiting).map(({ id, text, memoryOff }) => ({ id, text, memoryOff }));
+		(isSharedServer() ? waiting.filter(heldIsTheirs(reader, persistentAgentIdForSession)) : waiting).map(({ id, text, memoryOff }) => ({ id, text, memoryOff, ...quotesField(persistentAgentIdForSession, id) }));
 	// Messages handed back to the pages: on a room socket each page is sent its own person's alone, as the held list shows
 	// them (heldShownTo), and none is kept for a page that joins.
 	const handBackEach = (messages: readonly HeldMessage[], more: { held?: true }): void => {
@@ -2028,6 +2210,13 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		}
 		if (pageGone.length) sendSteersBack(pageGone, { held: true });
 		const back = returned.filter((steer) => !pageGone.includes(steer));
+		// One whose held copy went as it was sent into this answer gets the copy back first: its page sends the message on
+		// in that copy's place, which is refused for a copy that a send took.
+		const tookCopy = new Set(readTakenCopies(persistentAgentIdForSession, persistentConversationId).filter((copy) => copy.as === copy.id).map((copy) => copy.id));
+		const again = back.filter((steer) => tookCopy.has(steer.id));
+		if (again.length) {
+			try { holdMoved(persistentAgentIdForSession, persistentConversationId, steersAsHeld(again)); } catch (error) { app.log.warn({ err: error }, "giving untaken messages their held copies back failed"); }
+		}
 		if (back.length) sendSteersBack(back, {});
 	};
 	// Forget on a shared server takes the running answer's untaken messages with its conversation: held there before the
@@ -2064,7 +2253,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		roomCommandTools?.personSpoke();
 		roomAsks?.personSpoke();
 		const state = session.agent.state;
-		const phase = answerPhase({ questionOpen: uiContext.hasOpenQuestions(), pendingToolCalls: state.pendingToolCalls.size, retrying: ((session as any).retryAttempt ?? 0) > 0, providerTools: providerToolsRunning.size, streaming: state.streamingMessage as any, last: state.messages.at(-1) as any });
+		const phase = answerPhase({ questionOpen: uiContext.hasOpenQuestions(), pendingToolCalls: state.pendingToolCalls.size, retrying: ((session as any).retryAttempt ?? 0) > 0 || (session as any).isCompacting === true, providerTools: providerToolsRunning.size, streaming: state.streamingMessage as any, last: state.messages.at(-1) as any });
 		const way = steerWay(phase, request);
 		if (way === "cut" || way === "cut-quiet") {
 			markStop(true, way === "cut" ? request.shown : 0);
@@ -2084,8 +2273,11 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a message sent into an answer could not be kept out of learning");
 			return refused;
 		}
-		if (!(await steerInOrder({ id: request.id, text: request.text, ...(page ? { page } : {}), ...(who ? { who } : {}), memoryOff: request.memoryOff }))) return refused;
+		if (!(await steerInOrder({ id: request.id, text: request.text, ...(page ? { page } : {}), ...(who ? { who } : {}), memoryOff: request.memoryOff, ...(request.device ? { device: request.device } : {}) }))) return refused;
 		if (way === "steer-then-decline") uiContext.declineOpenQuestionsOnce(DECLINED_FOR_MESSAGE_SENTENCE);
+		// Begun before the question opened: other questions stay for that. A mail or an event is asked about again once the model read
+		// this, as it may be the very "no, without the offer" that a yes on the card would pass over.
+		else uiContext.declineEverydayChangesOnce(DECLINED_FOR_MESSAGE_SENTENCE);
 		// The model already finished its text: the message goes in right after it, not after a step.
 		return { type: "steer_waiting", id: request.id, ...(phase === "ending" ? { afterText: true as const } : {}) };
 	};
@@ -2094,7 +2286,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const u = msg.usage;
 		const toolsUsed = turnTrace.toolCalls.map((t) => t.name).filter(Boolean);
 		const turnProvider: string | undefined = model?.provider ?? msg.provider ?? undefined;
-		recordUsage({ ts: Date.now(), agent: activeOwner, persona, model: msg.model, modelLabel: model ? webChatModelLabel(model.provider, model) : undefined, provider: turnProvider, authType: resolveUsageAuthType(turnProvider, true), kind, input: u.input ?? 0, output: u.output ?? 0, cacheRead: u.cacheRead ?? 0, cacheWrite: u.cacheWrite ?? 0, ...(u.cacheWrite1h ? { cacheWrite1h: u.cacheWrite1h } : {}), cost: u.cost?.total ?? 0, tools: toolsUsed.length ? toolsUsed : undefined });
+		recordUsage({ ts: Date.now(), agent: activeOwner, persona, model: msg.model, modelLabel: model ? webChatModelLabel(model.provider, model) : undefined, provider: turnProvider, authType: resolveUsageAuthType(turnProvider, true), kind, ...rowUsageOf(callUsageOf(u)!), tools: toolsUsed.length ? toolsUsed : undefined, ...(keyedTurn && keyedTurn.steps === turnSteps ? { answer: keyedTurn.key } : {}) });
 	};
 	/**
 	 * The turn is ended by force: its session goes at once, and what it was
@@ -2115,7 +2307,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			turnTrace.finalAssistantText = landed.text;
 			turnTrace.retryFrom = landed.retryFrom;
 			keepAnswerNote(turn, answer);
-		}
+		} else keepAnswerNote(turn, { role: "toolResult" });
 		// A page that stepped back into the turn keeps its own connection, so it is told the turn ended; any other opens the room again.
 		if (detachedFromClient) {
 			const endedBy = turnEndedByOf(turn);
@@ -2302,7 +2494,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		landedThroughItemId = items.length > ownFrom ? String((items.at(-1) as any)?.id ?? "") || undefined : undefined;
 		if (watched) return;
 		// Slice 3: nobody was connected to see this landing — record the unseen
-		// marker (away-notice shape) so a fresh session's Home can still badge
+		// marker (away-notice shape) so the list of a fresh session can still badge
 		// the room. Cleared when a page in view shows this conversation. Best-effort:
 		// the landed answer above must never be lost to marker bookkeeping.
 		try {
@@ -2310,6 +2502,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 				threadId: persistentConversationId,
 				turnId: safeTurnId,
 				terminalReason: terminalReason === "completed" ? "completed" : "failed",
+				stoppedEarly: terminalReason !== "completed" && stopCut,
 			});
 		} catch (error) {
 			app.log.warn({ err: error }, "failed to record unseen landed-answer marker");
@@ -2322,7 +2515,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		if (turn.editLine) own.push({ kind: "system", id: turn.editLine.id, text: turn.editLine.text, level: "info" });
 		const question = turn.shown?.text ?? turn.strippedText;
 		const files = turn.shown?.files ?? [];
-		if (!turn.continued && (question.trim() || files.length > 0)) own.push({ kind: "user", id: turn.key, text: question, ...(files.length ? { attachments: files } : {}), ...(typeof turn.startedAt === "number" ? { ts: turn.startedAt } : {}), ...(turn.author ? { author: turn.author } : {}) });
+		if (!turn.continued && (question.trim() || files.length > 0)) own.push({ kind: "user", id: turn.key, text: question, ...(files.length ? { attachments: files } : {}), ...(typeof turn.startedAt === "number" ? { ts: turn.startedAt } : {}), ...(turn.shown?.call ? { call: turn.shown.call } : {}), ...(turn.author ? { author: turn.author } : {}) });
 		if (turn.connectorLines) own.push(...turn.connectorLines);
 		return own;
 	};
@@ -2341,10 +2534,18 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const taken: ThreadItem[] = turn.steps.keyedItems().filter((item) => item.kind === "user" && "author" in item).map((item) => ({ ...item }));
 		const waiting = [...pendingSteers, ...requeueing.filter((steer) => !pendingSteers.some((queued) => queued.id === steer.id))];
 		const untaken: UntakenMessage[] = isSharedServer() ? [...waiting.flatMap(({ id, text, who, memoryOff }) => (who ? [{ id, text, author: authorOfPerson(who)!, memoryOff }] : [])), ...steersAway.flatMap(({ id, text, author, memoryOff }) => (author ? [{ id, text, author, memoryOff }] : []))] : [];
-		return keepRunningTurn(persistentAgentIdForSession, persistentConversationId, { turnId, key: turn.key, startedAt, continued: turn.continued, ...(turn.startAnchorId ? { startAnchorId: turn.startAnchorId } : {}), own: [...keyedTurnFirstItems(turn), ...taken], ...(untaken.length ? { untaken } : {}) });
+		return keepRunningTurn(persistentAgentIdForSession, persistentConversationId, { turnId, key: turn.key, startedAt, continued: turn.continued, ...(turn.startAnchorId ? { startAnchorId: turn.startAnchorId } : {}), own: [...keyedTurnFirstItems(turn), ...taken], ...(turn.endedWhole ? { finished: keyedLandingItemsOf(turn, "completed", { watched: true, stopCut: false }).own } : {}), ...(untaken.length ? { untaken } : {}) });
+	};
+	/** The running record says the answer ended whole, or, once a Stop cuts it or the runtime goes on, that it did not. */
+	const tellEndedWhole = (ended: boolean): void => {
+		const turn = keyedTurn && keyedTurn.steps === turnSteps ? keyedTurn : null;
+		if (!turn || !activePersistentWebTurn || (turn.endedWhole ?? false) === ended) return;
+		turn.endedWhole = ended;
+		keepKeyedTurnRunning(turn, activePersistentWebTurn.turnId, activePersistentWebTurn.startedAt ?? turn.startedAt ?? Date.now());
 	};
 	/** On a shared server, the running keyed turn's record names what it has not taken yet; false when that write failed. */
 	const keepUntaken = (): boolean => {
+		if (!isSharedServer()) tellQueuedBeside(persistentAgentIdForSession, persistentConversationId, connectionId);
 		const turn = keyedTurn && keyedTurn.steps === turnSteps ? keyedTurn : null;
 		if (!isSharedServer() || !turn || !activePersistentWebTurn) return true;
 		return keepKeyedTurnRunning(turn, activePersistentWebTurn.turnId, activePersistentWebTurn.startedAt ?? turn.startedAt ?? Date.now());
@@ -2395,9 +2596,9 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		return { key, continued: turn.continued, ...(turn.startAnchorId ? { startAnchorId: turn.startAnchorId } : {}), own, gone };
 	};
 	/** `unseen`: nobody watched the turn end, so the conversation waits in standby and the room's badge names it. */
-	const landKeyed = (landing: KeyedLanding, unseen: { turnId: string; terminalReason: PersistentWebTurnTerminalReason } | null): void => {
+	const landKeyed = (landing: KeyedLanding, unseen: { turnId: string; terminalReason: PersistentWebTurnTerminalReason; stoppedEarly: boolean } | null): void => {
 		const { key, own, gone } = landing;
-		const current = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId);
+		const current = getPersistentAgentThreadOrThrow(persistentAgentIdForSession, persistentConversationId);
 		if (!current || current.state === "closed") return;
 		// A part Stop cut to nothing stays out of later saves too.
 		rememberRemovedIds(persistentAgentIdForSession, persistentConversationId, gone);
@@ -2418,16 +2619,41 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 				threadId: persistentConversationId,
 				turnId: unseen.turnId.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 96),
 				terminalReason: unseen.terminalReason === "completed" ? "completed" : "failed",
+				stoppedEarly: unseen.stoppedEarly,
 			});
 		} catch (error) {
 			app.log.warn({ err: error }, "failed to record unseen landed-answer marker");
 		}
 	};
 
+	/** An answer that couldn't be saved, as on a full disk: tried again until it is, and before this conversation's next message. */
+	let owedLanding: { land: () => void; timer: NodeJS.Timeout } | null = null;
+	const landOwed = (): void => {
+		const owed = owedLanding;
+		if (!owed) return;
+		// Whatever kept it from landing: its running record waits with it, and the next start lands it from there.
+		try { owed.land(); } catch { return; }
+		clearInterval(owed.timer);
+		owedLanding = null;
+	};
+	const oweLanding = (land: () => void): void => {
+		landOwed();
+		// A second one can only join a first still owed: they land in their order.
+		const before = owedLanding;
+		if (before) clearInterval(before.timer);
+		const timer = setInterval(landOwed, 5_000);
+		timer.unref();
+		let first = before?.land;
+		owedLanding = { timer, land: () => { first?.(); first = undefined; land(); } };
+	};
+
 	// Expose this live session to lifecycle endpoints (Memento force-close).
+	let handingOver: Promise<void> | undefined;
+	let givingWay: Promise<void> | undefined;
 	const liveSessionHandle: PersistentRoomLiveSession = {
 		connectionId,
 		conversationId: persistentConversationId,
+		handsOver: !isSharedServer() && handsOver(params),
 		// An adopted cooking turn runs in the DETACHING connection's
 		// closure; quiescing this session must stop that turn too, or Memento
 		// would dispose an idle session while the room keeps cooking.
@@ -2439,8 +2665,52 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			if (cooking && !cooking.settled) { try { await cooking.stop(connectionId); } catch {} }
 			await disposeSessionAfterAbortIfNeeded("cancelled");
 		},
+		holdSteersAway: () => holdSteersAway(),
 		notify: (message: string) => { try { socket.send(JSON.stringify({ type: "ui_request", kind: "notify", id: `memento_${Date.now().toString(36)}`, message, level: "info" })); } catch {} },
 		closeSocket: () => { try { socket.close(); } catch {} },
+		roomGone: async () => {
+			send({ type: "room_gone", how: "deleted" });
+			await liveSessionHandle.quiesceForBoundary().catch(() => undefined);
+			// A page that went away without a word answers no goodbye.
+			const gone = setTimeout(() => pageSocket.terminate(), 1_000);
+			socket.once("close", () => clearTimeout(gone));
+			socket.close();
+		},
+		quietSince: () => {
+			if (!session || givingWay || socket.readyState !== socket.OPEN || activePersistentWebTurn || turnWindingDown || workspaceRebindInFlight || closingAtTurnEnd || shorteningBeforeMessage || autoSummaryRunning) return null;
+			if ((claimedCookingTurn && !claimedCookingTurn.settled) || roomAnswerReserved(persistentAgentIdForSession) || consultRunningIn(persistentAgentIdForSession) || uiContext.hasOpenQuestions() || roomStillAnswers((session as any).sessionId)) return null;
+			// In a call the person thinks between two sentences, and the chat must not go from under them.
+			return spokeLast ? roomActiveAt + CALL_PAUSE_MS : roomActiveAt;
+		},
+		giveWay: (task) => {
+			givingWay ??= new Promise((gone) => {
+				let ended: NodeJS.Timeout | undefined;
+				socket.once("close", () => { clearTimeout(ended); gone(); });
+				app.log.info({ agentId: persistentAgentIdForSession }, "an open room gives way to its task");
+				send({ type: "error", code: "room_on_task", task: task.name, runId: task.runId, message: "A scheduled task is running in this room." });
+				// Open a moment longer, so a message sent just then is answered and waits on its page instead of being lost.
+				setTimeout(() => {
+					// A page that went away without a word answers no goodbye.
+					ended = setTimeout(() => pageSocket.terminate(), 1_000);
+					socket.close();
+				}, GIVING_WAY_MS);
+			});
+			return givingWay;
+		},
+		handOver: (onPhone) => {
+			// Asked twice while this window still leaves: the second page waits for the same moment.
+			if (handingOver) return handingOver;
+			// A window that has left holds nothing: its answer is claimed as it stands.
+			if (isSharedServer() || socket.readyState !== socket.OPEN || !turnKeepsCookingOnClose() || !(uiContext.hasOpenQuestions() || onPhone !== !!remoteDeviceForSession)) return undefined;
+			handingOver = new Promise((handedOver) => {
+				// A page that went away without a word answers no goodbye.
+				const gone = setTimeout(() => pageSocket.terminate(), 1_000);
+				socket.once("close", () => { clearTimeout(gone); handedOver(); });
+				send(displacedFrame(onPhone, !!remoteDeviceForSession));
+				socket.close();
+			});
+			return handingOver;
+		},
 		switchModel: async (lock, notice, change, shortenFirst) => {
 			if (workspaceRebindInFlight) { try { await workspaceRebindInFlight; } catch {} }
 			if (activePersistentWebTurn || autoSummaryRunning || (claimedCookingTurn && !claimedCookingTurn.settled)) {
@@ -2731,7 +3001,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		else try { socket.send(text); } catch {}
 	};
 	// Delivery-honest variant for frames whose "was the user told?" answer is
-	// persisted (away-notice stamping, the specialist sink's `noticed` signal):
+	// persisted (away-notice stamping):
 	// a closed/closing socket reports false instead of silently swallowing.
 	const sendChecked = (msg: unknown): boolean => {
 		if (socket.readyState !== socket.OPEN) return false;
@@ -2830,18 +3100,29 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	const cardAnswered = (id: string, closing: CardClosing) => {
 		try { keepAnsweredCard(persistentAgentIdForSession, persistentConversationId, id, closing); } catch {}
 	};
-	const uiContext = createWebUiContext(sendQuestionFrame, (question) => { if (!declinedByStop) autoDeclinedQuestions.note(question); }, remoteDeviceForSession ? "phone" : "computer", { closesAnsweredCards: isSharedServer(), cardsWaiting: cardsWaitingNow, ...(isSharedServer() ? { cardAnswered } : {}) });
+	// What a question left open when exxperts closes says at the next start (stopped-question.ts).
+	const openQuestions = new OpenQuestionKeeper(() => ({ roomId: persistentAgentIdForSession, conversationId: persistentConversationId }));
+	const uiContext = createWebUiContext(sendQuestionFrame, (question) => { if (!declinedByStop) autoDeclinedQuestions.note(question); }, remoteDeviceForSession ? "phone" : "computer", { closesAnsweredCards: isSharedServer(), cardsWaiting: cardsWaitingNow, cardsChanged: () => openQuestions.changed(uiContext.openCards()), ...(isSharedServer() ? { cardAnswered } : {}) });
 	// Whether the room's own folder ask is offered here, for the box and the file tools; each also checks that someone is there to answer it.
 	const folderAskOffered = () => roomAsks !== null && roomAsksOffered(!remoteDeviceForSession);
 	// The folders the running answer was given this time: a new holder as each answer starts, ended with it, Stop included. A message sent mid-answer joins the answer, and so keeps them; a page that leaves and comes back doesn't end the answer.
-	let answerFolders = new AnswerFolders();
+	let answerFolders = new AnswerFolders(persistentAgentIdForSession);
 	answerFolders.end();
 	const runningAnswerFolders = () => answerFolders;
+	/** Every window of the room reads its folder again, and the one the press was on says where the room works. */
+	const sendWorksThere = (now: WorksThere) => {
+		if (!remoteDeviceForSession) send({ type: "room_works_there", ...now });
+	};
+	const sayWorksThere = () => {
+		const { next } = roomShown(persistentAgentIdForSession);
+		tellRoomRenamed(persistentAgentIdForSession);
+		if (next) sendWorksThere(next);
+	};
 	// The sites the running answer was given, which its commands and its pages share, held and ended the same way.
 	let answerSites = new AnswerSites();
 	answerSites.end();
 	const runningAnswerSites = () => answerSites;
-	// Whether the running answer reaches public websites without asking (`roomReachesFreely`), read as it starts: its box, its pages and its lines hold it to the end.
+	// Whether the running answer opens public pages without asking (`roomReachesFreely`), read as it starts: its pages and its lines hold it to the end.
 	let answerFree = false;
 	const runningAnswerFree = () => answerFree;
 	// The turn's box lives with the connection, not the session: a rebind inside a turn keeps it. Never built where commands don't run in a box.
@@ -2849,20 +3130,20 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	/** What the room allows its boxed commands right now, read at each command: changing files, and its skills' folders (`roomSkillFolders`). */
 	const boxRights = () => {
 		const names = resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentIdForSession, persistentConversationId)?.allowedToolNames ?? [];
-		return { canChangeFiles: names.includes("write") || names.includes("edit"), skillFolders: roomSkillFolders(persistentAgentIdForSession).map((skill) => skill.skillDir) };
+		return { canChangeFiles: names.includes("write") || names.includes("edit"), skillFolders: [...roomSkillFolders(persistentAgentIdForSession).map((skill) => skill.skillDir), ...chatFilesForCommands(persistentAgentIdForSession)] };
 	};
 	// The app's own Python for the room's commands, boxed or not: its wait and its step per answer, on computers that get it.
 	const roomPython = new RoomPython((detail, message) => app.log.warn({ ...detail, roomId: persistentAgentIdForSession }, message));
-	const roomBox = roomBoxComputer() === "mac" ? new RoomBox({
+	const roomBox = roomBoxHoldsFiles() ? new RoomBox({
 		roomId: persistentAgentIdForSession,
 		conversationId: () => persistentConversationId,
 		questions: uiContext,
 		rights: boxRights,
 		warn: (detail, message) => app.log.warn(detail, message),
 		folderAsk: { offered: folderAskOffered },
+		computerWay: () => roomAsks?.computerWay() ?? null,
 		answer: runningAnswerFolders,
 		sites: runningAnswerSites,
-		free: runningAnswerFree,
 		python: () => roomPython.forCommand(),
 	}) : null;
 	let windowsBox: WindowsRoomBox | null = null;
@@ -2876,7 +3157,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			rights: boxRights,
 			answer: runningAnswerFolders,
 			warn: (detail, message) => app.log.warn(detail, message),
-			sites: windowsSiteDecision({ roomId: persistentAgentIdForSession, questions: uiContext, sites: runningAnswerSites, free: runningAnswerFree }),
+			sites: windowsSiteDecision({ roomId: persistentAgentIdForSession, questions: uiContext, sites: runningAnswerSites }),
 			asks: () => folderAskOffered() && uiContext.canAsk(),
 			python: () => roomPython.forCommand(),
 		});
@@ -2897,8 +3178,19 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			return false;
 		}
 	};
-	/** Whether the running answer's pages open without asking: the answer's own Auto, or the room's Auto without protection now. */
-	const pagesOpenFreely = () => runningAnswerFree() || unprotectedOnAutoNow();
+	/** The room was let open public websites while it answers, as from the question that is open: its next page doesn't ask again. The answer's box stays as it started. */
+	const autoSinceItStarted = (): boolean => {
+		try {
+			return roomReachesFreely(persistentAgentIdForSession, boundProtection, conversationFolderNow());
+		} catch {
+			return false;
+		}
+	};
+	/** Whether the running answer's pages open without asking: the answer's own yes, or the room's now. */
+	const pagesOpenFreely = () => runningAnswerFree() || autoSinceItStarted() || unprotectedOnAutoNow();
+	const whatPagesAreTold = roomCarries(persistentAgentIdForSession, unprotectedOnAutoNow, undefined, persistentConversationId);
+	/** Whether the AI's company may not search by itself in this chat: its search could take private words along, and nothing could ask before it. */
+	const closesCompanySearch = (branch: Parameters<typeof whatPagesAreTold.closesCompanySearch>[0]): boolean => searchAsksIn(persistentAgentIdForSession) && whatPagesAreTold.closesCompanySearch(branch);
 	/**
 	 * The Auto without protection, read where it lets a command run or a page open: with nobody attached who can stop
 	 * the answer and no limit counting, as after the room went on Auto under a viewing-only phone, the away limits start.
@@ -2921,8 +3213,9 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// A shared server offers no ask (roomAsksOffered), so it never judges the folder: the desktop's rule asks the system for its own folders.
 		const folder = live.policy && live.workspaceToolsEnabled && !isSharedServer() ? roomFence(live.policy, () => []).room?.path ?? null : null;
 		const commands = commandsAskState({ on: live.bashEnabled, atComputer: !remoteDeviceForSession, folder, fullAccess: live.workspaceAccessMode === "localFiles" && live.policy !== null && persistentRoomCommandsCanRun(live.policy), switchedOff: () => persistentRoomCommandsSwitchedOff(persistentAgentIdForSession, persistentConversationId) });
-		return { folder, canChangeFiles: live.allowedToolNames.includes("write") || live.allowedToolNames.includes("edit"), commands, boxed: boundBoxed(), unprotected: unprotectedByRoom(boundProtection) };
+		return { folder, canChangeFiles: live.allowedToolNames.includes("write") || live.allowedToolNames.includes("edit"), commands, boxed: boundBoxed(), unprotected: unprotectedByRoom(boundProtection), commandsFree: runsWithoutAsking() };
 	};
+	const runsWithoutAsking = (): boolean => { try { return commandRunsWithoutAsking(persistentAgentIdForSession, boundProtection, {}, conversationFolderNow()); } catch { return false; } };
 	/** What the bash tool answers while the room's commands are off, or null while they're on. */
 	const commandsOffLine = (): string | null => commandOffLine(roomAskView().commands);
 	const pickRoomFolder = (signal: AbortSignal, startAt?: string) => chooseLocalFolder({ prompt: folderPickerPrompt("room-asks"), timeoutMs: null, signal, startAt });
@@ -2936,9 +3229,12 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	const releaseLiveConnectionForStop = trackLiveConnection({
 		notify: () => {
 			send({ type: "server_stopping" });
+			openQuestions.serverStops();
 			if (turnRunsForStop()) {
 				// A person who came back is in the room: the stop declines their questions, not their absence.
 				if (!detachedFromClient || detachedCookingHandle?.adopterConnectionId) declinedByStop = true;
+				// Its answer may still end by itself, without what it asked: the person is told as of one that was cut.
+				if (activePersistentWebTurn && uiContext.hasOpenQuestions()) activePersistentWebTurn.askedAtStop = true;
 				uiContext.detach(STOP_QUESTIONS_SENTENCE);
 			}
 		},
@@ -3015,18 +3311,24 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const file = (session as any)?.sessionManager?.getSessionFile?.() as string | undefined;
 		let due = false;
 		let summary = false;
+		let keepRecentTokens: number | undefined;
 		try {
 			// At the net, or after a pause once the cut is learned (memory-pause.ts). A summary at the net that failed since the
 			// last pause is not paid for again before the next one: the message goes as the runtime's own check sends it.
-			const check = file ? shorteningDueForSession(session as any, file, { atPause: chatAtPause(persistentAgentIdForSession, persistentConversationId) }) : { due: false as const };
+			const check = file ? shorteningDueForSession(session as any, file, { atPause: chatAtPause(persistentAgentIdForSession, persistentConversationId), memory: memoryLearns(persistentAgentIdForSession) }) : { due: false as const };
 			summary = check.due && !check.cutLearned;
+			keepRecentTokens = check.due ? check.keepRecentTokens : undefined;
 			due = check.due && !(summary && netSummaryHeld(persistentAgentIdForSession, persistentConversationId));
 		} catch (error) {
 			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a one-chat room could not tell whether to shorten");
 		}
 		if (due) {
+			shorteningAtNet = true;
 			try {
-				await liveSessionHandle.shorten();
+				await withKeptTail(session as any, keepRecentTokens, () => liveSessionHandle.shorten());
+				if (summary && !memoryOn(persistentAgentIdForSession)) {
+					try { appendOlderPartLine(persistentAgentIdForSession, persistentConversationId); } catch (error) { app.log.warn({ err: error }, "failed to write that the chat's older part is summed up"); }
+				}
 			} catch (error) {
 				// A Stop is no failure: the next message may try again.
 				if (summary && (error as { code?: unknown } | null)?.code !== LINKED_ROOM_STOPPED.code) {
@@ -3034,6 +3336,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 				}
 				app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a one-chat room's shortening before a message failed; the message goes unshortened");
 				return;
+			} finally {
+				shorteningAtNet = false;
 			}
 		}
 		// This shortening, or one the runtime wrote after an earlier turn's end, owes its close: the file says which.
@@ -3165,7 +3469,22 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		return { type: "chat_went_on", conversationId: persistentConversationId, items: itemsShownTo(reader, persistentAgentIdForSession, thread?.items ?? []), editedAway: thread?.editedAway ?? [], deleted: deletedItemsOf(persistentAgentIdForSession, persistentConversationId), ...(before ? { before } : {}) };
 	};
 	// A shared server's room has one such window, its host, for all its pages; they see its answers as they run (tellLanded is the desktop's).
-	const stopWatchingLandings = watchLandings({ roomId: persistentAgentIdForSession, conversationId: persistentConversationId, connectionId, landed: () => { if (!activePersistentWebTurn) try { send(chatWentOnFrame(req)); } catch (error) { app.log.warn({ err: error }, "a window was not shown an answer that landed in another"); } }, takesMessages: (now) => send({ type: "room_takes_messages", now }), deleted: (removedFrom) => send({ type: "messages_deleted", conversationId: persistentConversationId, removedFrom }) });
+	// Stop pressed on another of the person's windows. The page that shows this answer stops it as its own press does, at the
+	// words it shows; one that is gone or does not answer leaves it to be stopped here.
+	const stopAskedBeside = (): void => {
+		const turn = activePersistentWebTurn;
+		if (!turn || turn.terminalReason) return;
+		const stopHere = () => {
+			if (activePersistentWebTurn !== turn || turn.terminalReason) return;
+			returnUntakenSteers(true);
+			markStop(false, undefined);
+			void abortActivePersistentWebTurn("cancelled");
+		};
+		if (detachedFromClient || socket.readyState !== socket.OPEN) return stopHere();
+		send({ type: "stop_asked" });
+		setTimeout(stopHere, 1_500);
+	};
+	const stopWatchingLandings = watchLandings({ roomId: persistentAgentIdForSession, conversationId: persistentConversationId, connectionId, landed: () => { if (!activePersistentWebTurn) try { send(chatWentOnFrame(req)); } catch (error) { app.log.warn({ err: error }, "a window was not shown an answer that landed in another"); } }, takesMessages: (now) => send({ type: "room_takes_messages", now }), answeringBeside: (answer) => { if (!activePersistentWebTurn && !claimedCookingTurn) send({ type: "answering_beside", beside: besideShown(answer, !!remoteDeviceForSession) }); }, deleted: (removedFrom) => send({ type: "messages_deleted", conversationId: persistentConversationId, removedFrom }), filesChanged: () => send({ type: "files_changed" }), renamed: () => send({ type: "room_renamed" }), heldChanged: () => { try { send({ type: "held_changed", held: heldShownTo(req, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)) }); } catch {} } });
 	socket.on("close", stopWatchingLandings);
 	// The page moves a closed segment's items to the chat's earlier parts, which no save carries.
 	// A close made elsewhere (another host of the conversation) moves this session to the new file too, when no turn runs.
@@ -3202,7 +3521,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 					persistentAgentThreadForSession = refreshed.thread;
 					app.log.info({ roomId: persistentAgentId, threadId: persistentConversationId, before: `${refreshed.moved.before.provider}/${refreshed.moved.before.model}`, after: `${refreshed.moved.after.provider}/${refreshed.moved.after.model}` }, "an empty conversation boots on the room's current conversation model");
 				}
-				if (!pick && persistentAgentThreadFollowsConversationPick(persistentAgentId, persistentConversationId)) waits = roomModelRefusal(resolved, "conversation", catalog);
+				if (!pick && persistentAgentThreadFollowsConversationPick(persistentAgentId, persistentConversationId)) waits = roomModelRefusal(resolved, "conversation", catalog) ?? noAiConnected();
 			} catch (error) {
 				app.log.warn({ err: (error as Error).message, roomId: persistentAgentId, threadId: persistentConversationId }, "empty conversation model refresh failed");
 			}
@@ -3236,6 +3555,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		promptDiagnosticsCurrentModel = persistentRoomModel;
 		// On Windows the check at start may still run: a bind waits for its answer, so no command runs without the box first.
 		await roomBoxSettled();
+		ownFolderForOlderRoom(persistentAgentId);
 		boundProtection = persistentRoomProtection(persistentAgentId, { folder: conversationFolderNow() });
 		boundCommandBox = commandBoxForBind();
 		const boundBox = boundBoxed() ? boundCommandBox : null;
@@ -3248,11 +3568,34 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// A folder on the list is opened through the room's own, so a room with none isn't offered the folder ask.
 		const asksOffered = roomAsksOffered(!remoteDeviceForSession) && asksAtBind.folder !== null;
 		const commandsAskOffered = asksAtBind.commands === "may-ask";
+		// Only where the room's protection holds its commands, and until it has one: how it stands is judged at each ask.
+		const computerAskOffered = asksOffered && roomBox !== null && boundBox === roomBox && (asksAtBind.commands === "on" || commandsAskOffered) && linuxComputerOffered() && linuxComputerFor(persistentAgentId) === null;
 		const bashOffered = persistentRoomEffectiveWorkspacePolicy?.bashEnabled === true || commandsAskOffered;
 		// Where the room learns, the chat model may ask for a learn.
 		const learnNowOffered = learnNowOfferedTo(persistentAgentId);
 		// With Learning on or off, and on a shared server, the room takes a "forget" in the person's message.
 		const forgetOffered = forgetOfferedTo(persistentAgentId);
+		// The room's own browser, where one runs and the person left it on.
+		const browserPrintAtBind = roomBrowserPrint(persistentAgentId);
+		const browserOffered = roomBrowserOn(persistentAgentId) && await roomBrowserRunsHere();
+		const browserTools = browserOffered ? [createRoomBrowserTool({ roomId: persistentAgentId, conversationId: persistentConversationId, questions: uiContext, answer: runningAnswerSites, free: () => pagesOpenFreely(), carries: whatPagesAreTold, atComputer: () => !remoteDeviceForSession && !answerOnPhone })] : [];
+		// A room the person asked for in words. On a shared server only their press makes one, asked as who they are there.
+		const makeRoom: MakeRoom | null = isSharedServer() ? null : async (offer, callId) => {
+			if (forgetTurn.searched) return "not made";
+			await roomBoxSettled();
+			const device = remoteDeviceForSession || answerOnPhone ? "phone" : "computer";
+			try {
+				return await createRoomFromRoom(persistentAgentId, { name: offer.name, firstJob: offer.job, requestId: offerCardId(callId) }, { device, viewer: "every room", exposure: remoteRoomExposure, checkFolder: refuseUnusableRoomFolder, refusedOnceWaited: () => deviceRefusedNow(req) });
+			} catch (error) {
+				return (error as { code?: unknown })?.code === "display_name_taken" ? "name taken" : "not made";
+			}
+		};
+		// Work that goes on beside the chat (room-jobs/jobs.ts), on the model the chat answers with when it starts.
+		const jobTools = roomJobsOffered() ? createChatJobTools({ roomId: persistentAgentId, conversationId: persistentConversationId, model: () => persistentRoomModel, commands: jobCommandsRoomFolder(persistentAgentId, persistentConversationId) !== null, sheets: jobFilesRoomFolder(persistentAgentId, persistentConversationId) !== null, makeRoom }) : [];
+		// One question for all the pages an answer needs; on a shared server a yes opens one call alone.
+		const guideTools = isSharedServer() ? [] : [createExxpertsGuideTool()];
+		const pictureTools = isSharedServer() ? [] : [createRoomPictureTool({ roomId: persistentAgentId, questions: uiContext, provider: () => persistentRoomModel.provider, sentBy: runningAnswerSites, kind: () => (scheduledTurn ? "scheduled" : "chat"), answer: () => (keyedTurn && keyedTurn.steps === turnSteps ? keyedTurn.key : undefined) })];
+		const askToOpenTools = isSharedServer() ? [] : [createChatAskToOpenTool({ roomId: persistentAgentId, questions: uiContext, answer: runningAnswerSites, free: () => pagesOpenFreely(), carries: whatPagesAreTold.address })];
 		const persistentRoomToolPolicy = getPersistentRoomToolPolicy(persistentAgentId, {
 			workspaceToolsEnabled: persistentRoomWorkspaceToolsEnabled,
 			workspaceToolNames: persistentRoomEffectiveWorkspacePolicy?.allowedToolNames ?? [],
@@ -3261,9 +3604,14 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			bashRuntimeAllowed: true,
 			// A live turn at the computer, where a box runs and commands are on: a phone's connection is never offered the way out.
 			outsideToolOffered: boundBox !== null && !remoteDeviceForSession && persistentRoomEffectiveWorkspacePolicy?.bashEnabled === true,
-			asks: { folder: asksOffered, commands: commandsAskOffered },
+			asks: { folder: asksOffered, commands: commandsAskOffered, computer: computerAskOffered },
 			learnNow: learnNowOffered,
 			forget: forgetOffered,
+			browser: browserOffered,
+			jobs: jobTools.length > 0,
+			asksForPages: askToOpenTools.length > 0,
+			guide: guideTools.length > 0,
+			pictures: pictureTools.length > 0,
 		});
 		// The tool that would run commands without protection in this bind: beside a box, the way out of it.
 		const plainToolName = boundBox ? RUN_OUTSIDE_BOX_TOOL_NAME : PERSISTENT_ROOM_BASH_TOOL_NAME;
@@ -3280,21 +3628,22 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 				return false;
 			}
 		};
+		const fileToolsOptions: PersistentRoomWorkspaceToolsOptions = {
+			...(roomBox ? { box: roomBox } : {}),
+			// On Windows the file tools run in the server, behind the fence, and wait for boxed commands on the same folders, another room's included. No shared server gets the wait.
+			folderWait: fileToolsWait(),
+			localFilesCwd: persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(persistentRoomEffectiveWorkspacePolicy, REPO_ROOT),
+			terminalOn: persistentRoomTerminalOn,
+			answer: runningAnswerFolders,
+			asks: () => folderAskOffered() && uiContext.canAsk(),
+			asksNothing: unprotectedAutoLetsThrough,
+			commandsTemp: () => windowsBox?.ownTemp(),
+		};
 		const persistentRoomCustomTools = persistentRoomWorkspaceToolsEnabled && persistentRoomCapabilityPolicy
 			// Full access file tools resolve paths against the same cwd the session
 			// itself binds with below. On a Mac each call reads and writes inside the
 			// connection's box, so a job a command left can't swap a path under it.
-			? createPersistentRoomWorkspaceTools(persistentRoomCapabilityPolicy, {
-				...(roomBox ? { box: roomBox } : {}),
-				// On Windows the file tools run in the server, behind the fence, and wait for boxed commands on the same folders, another room's included. No shared server gets the wait.
-				folderWait: fileToolsWait(),
-				localFilesCwd: persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(persistentRoomEffectiveWorkspacePolicy, REPO_ROOT),
-				terminalOn: persistentRoomTerminalOn,
-				answer: runningAnswerFolders,
-				asks: () => folderAskOffered() && uiContext.canAsk(),
-				asksNothing: unprotectedAutoLetsThrough,
-				commandsTemp: () => windowsBox?.ownTemp(),
-			})
+			? createPersistentRoomWorkspaceTools(persistentRoomCapabilityPolicy, fileToolsOptions)
 			: [];
 		if (persistentRoomWorkspaceToolsEnabled) {
 			const allowedToolNames = persistentRoomToolPolicy?.allowedToolNames ?? [];
@@ -3322,6 +3671,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const bootFit = { window: { contextWindow: webChatModel.contextWindow, maxOutputTokens: webChatModel.maxTokens } };
 		boundBootFit = bootFit;
 		boundMemorySwitchAt = memorySwitchChangedAt(persistentAgentId)?.getTime() ?? null;
+		boundNotesSensitive = notesSensitive(persistentAgentId);
 		if (persistentAgentThreadForSession?.runtime.kind === "pi-session-jsonl") {
 			try {
 				const spoken = threadHasUserVisibleTurns(persistentAgentThreadForSession.items);
@@ -3335,7 +3685,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 						try { appendFewerNotesLine(persistentAgentId, persistentConversationId, refresh.thread.model); } catch (error) { app.log.warn({ err: error }, "failed to write that the model reads fewer notes"); }
 					}
 					app.log.info({ roomId: persistentAgentId, threadId: persistentConversationId, l1bFingerprintBefore: refresh.rebuilt.before.value, l1bFingerprintAfter: refresh.rebuilt.after.value }, "rebuilt a conversation's boot snapshot on the current memory");
-					if (spoken && (isLinkedRoomId(persistentAgentId) || (afterForget?.rebuilt && afterForget.rebuilt.before.value !== afterForget.rebuilt.after.value))) {
+					// On the desktop who took the note out is who reads this: they know, and under their next words the line read as news of those.
+					if (spoken && (isLinkedRoomId(persistentAgentId) || (isSharedServer() && afterForget?.rebuilt && afterForget.rebuilt.before.value !== afterForget.rebuilt.after.value))) {
 						try { appendRoomChangeLine(persistentAgentId, { kind: "memory" }); } catch (error) { app.log.warn({ err: error }, "failed to write that the room's memory was taken afresh"); }
 					}
 				}
@@ -3387,8 +3738,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 				return "none";
 			}
 		};
-		// Only this live session at the room's tools builds this: background,
-		// scheduled and specialist sessions never register read_skill, so never
+		// Only this live session at the room's tools builds this: background
+		// and scheduled sessions never register read_skill, so never
 		// see a skill's folder. It must NOT be re-derived from
 		// EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT, which is set only while
 		// extensions install, so a read at call time would always find it unset.
@@ -3417,7 +3768,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// The shelf pair (files core slice): default-on for every room, fenced to
 		// the room's own files/ folder by the tools themselves — deliberately
 		// OUTSIDE the workspace grant plumbing and its mismatch check above.
-		const persistentRoomShelfTools = createPersistentRoomShelfTools({ roomId: persistentAgentId });
+		const persistentRoomShelfTools = createPersistentRoomShelfTools({ roomId: persistentAgentId, folder: folderSearchOf(persistentRoomCustomTools) });
 		// The room's own tools, said in one line each. A tool declares that line
 		// itself, as its promptSnippet; the runtime renders those snippets into
 		// the default system prompt's tool section, which a room never gets — a
@@ -3453,11 +3804,17 @@ ${lines.join("\n")}`;
 		const liveRoomStateExtForSession = async (pi: any) => {
 			let roomToolsSection = "";
 			try {
-				roomToolsSection = buildRoomToolsSection([...persistentRoomMemoryTools, ...persistentRoomShelfTools]);
+				// The desktop's tools say all of it in their own descriptions.
+				if (isSharedServer()) roomToolsSection = buildRoomToolsSection([...persistentRoomMemoryTools, ...persistentRoomShelfTools, ...browserTools, ...jobTools, ...askToOpenTools]);
 			} catch (error) {
 				app.log.warn({ err: (error as Error).message }, "room tools section build failed");
 			}
-			pi.on("before_agent_start", async (event: { systemPrompt: string }, ctx: { sessionManager: SessionManager }) => {
+			// Before the state, so a small attached file's words stand right after the message they came with. A scheduled run's message brings no file.
+			pi.on("before_agent_start", async (event: { prompt: string }) => {
+				const message = scheduledTurn ? undefined : await attachedWordsMessage(persistentAgentId, event.prompt);
+				return message ? { message } : undefined;
+			});
+			pi.on("before_agent_start", async (event: { prompt: string; systemPrompt: string }, ctx: { sessionManager: SessionManager }) => {
 				// The thread record carries the fingerprint it booted with (a legacy
 				// record without it falls back to the marker in the frozen prompt). A
 				// connection that built its own boot context at connect (no snapshot-
@@ -3468,11 +3825,12 @@ ${lines.join("\n")}`;
 				let workspace: string | null = null;
 				try {
 					const livePolicy = resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentId, persistentConversationId);
-					const free = runningAnswerFree();
 					const commandsHere = livePolicy.workspaceToolsEnabled && livePolicy.capability?.bashEnabled;
-					const boxLine = boundBox && commandsHere ? (windowsBoxed ? windowsBoxModelLine : boxModelLine)(readAlsoAllowed(persistentAgentId), asksOffered, free) : "";
+					const ownComputer = commandsHere && roomBox !== null && boundBox === roomBox && livePolicy.policy !== null && roomBox.hasOwnComputer(livePolicy.policy.roots[0]?.path ?? "");
+					const allowed = { ...readAlsoAllowed(persistentAgentId), folders: roomFolderPlaces(livePolicy.policy).alsoAllowed };
+					const boxLine = ownComputer ? linuxComputerModelLine(allowed, false) : boundBox && commandsHere ? (windowsBoxed ? windowsBoxModelLine : boxModelLine)(allowed, asksOffered, false, roomBoxComputer() === "linux" ? LINUX_FILE_HOMES_LINE : undefined) : "";
 					// Where the room's commands run on this computer and it gets the app's Python: ready, or why not yet.
-					const store = commandsHere && pythonOffered() ? storeView() : null;
+					const store = commandsHere && !ownComputer && pythonOffered() ? storeView() : null;
 					const pythonLine = store ? pythonModelLine(store.state === "ready" ? "ready" : store.state === "failed" ? store.reason : "preparing") : "";
 					const changedFiles = await changedSinceReadSection(ctx.sessionManager.getBranch(), {
 						attached: (name) => attachedFileVersion(persistentAgentId, name),
@@ -3481,7 +3839,7 @@ ${lines.join("\n")}`;
 						app.log.warn({ err: error.message }, "the files read earlier could not be compared");
 						return "";
 					});
-					workspace = `${buildPersistentRoomCurrentWorkspaceSection(livePolicy, { ...(asksOffered ? { asks: { commands: roomAskView().commands } } : {}), asksNothing: unprotectedOnAutoNow() })}${boxLine}${pythonLine}${pagesOpenFreely() ? FREE_READER_LINE : ""}${changedFiles}`;
+					workspace = `${buildPersistentRoomCurrentWorkspaceSection(livePolicy, { ...(asksOffered ? { asks: { commands: roomAskView().commands } } : {}), asksNothing: unprotectedOnAutoNow() })}${boxLine}${commandsHere ? chatFilesLine(persistentAgentId) : ""}${pythonLine}${pagesOpenFreely() ? (unprotectedOnAutoNow() ? UNASKED_READER_LINE : FREE_READER_LINE) : ""}${changedFiles}`;
 				} catch (error) {
 					app.log.warn({ err: (error as Error).message }, "current workspace section build failed");
 				}
@@ -3491,6 +3849,12 @@ ${lines.join("\n")}`;
 				} catch (error) {
 					app.log.warn({ err: (error as Error).message }, "shelf manifest build failed");
 				}
+				let taskCards = "";
+				try {
+					if (!scheduledTurn) taskCards = taskCardsSection(persistentAgentId, ctx.sessionManager.getBranch());
+				} catch (error) {
+					app.log.warn({ err: (error as Error).message }, "the chat's reminders could not be read");
+				}
 				const message = nextRoomStateMessage({
 					run: scheduledTurn ? "scheduled-in-open-room" : "chat",
 					identity: buildPersistentAgentCurrentIdentitySection(persistentAgentId),
@@ -3499,8 +3863,18 @@ ${lines.join("\n")}`;
 					workspace,
 					skills: buildEnabledSkillsIndexSection(resolvePersistentRoomEnabledSkillEntries()),
 					files,
+					jobs: roomJobsSection(persistentAgentId, persistentConversationId),
+					taskCards,
+					temporary: isTemporaryRoom(persistentAgentId) ? TEMPORARY_ROOM_SECTION : undefined,
+					earlier: scheduledTurn ? undefined : earlierInChatSection(persistentAgentId, persistentConversationId),
+					everyRoom: isSharedServer() ? undefined : allRoomsSection(personsOwnText(event.prompt), memoryOn(persistentAgentId)),
+					hadForgotten: await askedAboutForgettingSection(persistentAgentId, personsOwnText(event.prompt), () => readSessionPathMessages(ctx.sessionManager, { withMarked: true }), persistentRoomRuntimeCwd),
+					confidence: !scheduledTurn && memoryOn(persistentAgentId) ? confidenceSection(personsOwnText(event.prompt), () => readSessionPathMessages(ctx.sessionManager, { withMarked: true }), repliesIn(event.prompt)) ?? askedToNoteSection(personsOwnText(event.prompt)) : undefined,
+					learningAsk: scheduledTurn || isSharedServer() ? undefined : learningAskSection(personsOwnText(event.prompt), memoryOn(persistentAgentId)),
+					typed: personsOwnText(event.prompt),
 				}, ctx.sessionManager);
-				return { ...(roomToolsSection ? { systemPrompt: `${event.systemPrompt}${roomToolsSection}` } : {}), ...(message ? { message } : {}) };
+				const systemPrompt = `${roleNamesNow(event.systemPrompt, persistentAgentId)}${roomToolsSection}`;
+				return { ...(systemPrompt !== event.systemPrompt ? { systemPrompt } : {}), ...(message ? { message } : {}) };
 			});
 		};
 		const persistentRoomBootContext = persistentRoomThreadRuntime?.kind !== "pi-session-jsonl"
@@ -3578,11 +3952,12 @@ ${lines.join("\n")}`;
 				}
 			},
 		})];
-		if (learnNowOffered) persistentRoomMemoryTools.push(createPersistentRoomLearnNowTool({ roomId: persistentAgentId, conversationId: persistentConversationId, scheduled: () => scheduledTurn !== null, ask: () => { learnNowAsked = true; } }));
+		if (learnNowOffered) persistentRoomMemoryTools.push(createPersistentRoomLearnNowTool({ roomId: persistentAgentId, conversationId: persistentConversationId, scheduled: () => scheduledTurn !== null, typed: () => forgetTurn.typed, ask: () => { learnNowAsked = true; } }));
 		if (forgetOffered) {
 			persistentRoomMemoryTools.push(createPersistentRoomForgetTool({
 				roomId: persistentAgentId,
 				conversationId: persistentConversationId,
+				runtimeCwd: persistentRoomRuntimeCwd,
 				scheduled: () => scheduledTurn !== null,
 				typed: () => forgetTurn.typed,
 				// This answer's reads as they start, and every earlier answer's from the conversation's path; a path that
@@ -3605,8 +3980,10 @@ ${lines.join("\n")}`;
 				by: () => (isSharedServer() && forgetTurn.from ? authorOfPerson(pagePerson(forgetTurn.from.req)) : undefined),
 				// What the answer adds after her last message, the call and the result with the notes' words included, is kept out of
 				// learning, Remember and search from the moment it runs, so a kill before the answer ends keeps it out too. Her message stays.
+				turnedAway: () => { forgetTurn.turnedAway ??= "now"; },
 				ran: () => {
 					forgetTurn.ran = true;
+					if (forgetTurn.turnedAway === "now") forgetTurn.turnedAway = undefined;
 					const branch: Array<{ id?: unknown; type?: unknown; message?: { role?: unknown } }> = (session as any)?.sessionManager?.getBranch?.() ?? [];
 					const hers = [...branch].reverse().find((entry) => entry.type === "message" && entry.message?.role === "user")?.id;
 					if (!forgetTurn.sent) return;
@@ -3644,14 +4021,12 @@ ${lines.join("\n")}`;
 		let connectorsDescribedAtBind: string | null | undefined;
 		connectorPrintsNow ??= await roomConnectorPrintsReader();
 		// Read once here and used for both halves of the same decision: which
-		// search tool this session registers, and what the prompt path compares
-		// against to notice the setting changed under it. Two reads could
-		// disagree across a save landing between them, and the two halves
-		// disagreeing is exactly the state that sends both tools to a provider
-		// that will only accept one.
+		// search the session's requests declare, and what the prompt path compares
+		// against to notice the setting changed under it.
 		const nativeSearchDecisionAtBind = resolveNativeProviderSearchDecision(webChatModel.provider);
-		const registerClientWebSearchAtBind = shouldRegisterClientWebSearch(nativeSearchDecisionAtBind);
-		const nativeProviderSearchAtBind = nativeSearchDecisionAtBind.active;
+		const aiSearchAtBind = aiSearchPrint();
+		// The company's search with the words alone: for an AI that has no other, and where the one inside its answer stands down.
+		const companySearch = roomCompanySearch({ roomId: persistentAgentId, model: webChatModel, registry: webChatModelRegistry, kind: "chat", answer: () => (keyedTurn && keyedTurn.steps === turnSteps ? keyedTurn.key : undefined) });
 		const oneChatAtBind = oneChatOn(persistentAgentId);
 		// Whether the shortening starting now is the room's own cut, by what it would cut.
 		const roomCutAhead = (): boolean => {
@@ -3665,6 +4040,7 @@ ${lines.join("\n")}`;
 		const extensionFactories = [
 			// First, so no other extension, listener or save sees the room's reason on an ask.
 			reasonKeeper.extension as any,
+			createWordsOnlyExtension() as any,
 			createContentPolicyExtension({ asksNothing: unprotectedAutoLetsThrough }) as any,
 			permissionsExtForSession as any,
 			// Per-command bash approval (workspace reshape slice e): a live
@@ -3672,7 +4048,7 @@ ${lines.join("\n")}`;
 			// panel above the message box unless the room's auto-approve setting is on. Ordered
 			// after the permissions extension so a room that has no bash at all
 			// is refused before anyone is asked to approve anything. Built only
-			// here, in the live web bind: background, scheduled, and specialist
+			// here, in the live web bind: background and scheduled
 			// runs never construct the guard (they never get bash either).
 			createPersistentRoomBashApprovalExtension(createPersistentRoomBashApprovalGuard({
 				// Fresh read on every bash call (like the read_skill exposure
@@ -3682,11 +4058,7 @@ ${lines.join("\n")}`;
 					// Commands off: no card, the bash tool answers that nothing ran,
 					// unless the guard has already refused because nobody is there.
 					if (commandsOffLine() !== null) return true;
-					try {
-						return commandRunsWithoutAsking(persistentAgentId, boundProtection, {}, conversationFolderNow());
-					} catch {
-						return false;
-					}
+					return runsWithoutAsking();
 				},
 				boxed: () => boundBox !== null,
 				runsWhileAway: unprotectedAutoLetsThrough,
@@ -3703,22 +4075,27 @@ ${lines.join("\n")}`;
 				// Its library's start read happens in bindExtensions below; a later start of the same session reads again.
 				onStartedConnectors: (print) => { boundConnectorReads.started = print; },
 				asksNothing: unprotectedAutoLetsThrough,
+				...(roomJobsOffered() ? { keepWords: chatWords({ roomId: persistentAgentId, conversationId: persistentConversationId, model: () => persistentRoomModel }) } : {}),
 			}) as any,
 			// The room's own web search and the provider's own are the same name
-			// on the wire, so exactly one of them is offered per session. When the
-			// model searches for itself the local tool stands down; fetch_url is
-			// untouched either way, since opening a page you were handed is a
-			// different job from finding one.
-			...(registerClientWebSearchAtBind ? [webSearchExt as any] : []),
-			// Carries the decision this session bound with, so every round trip of
-			// every turn asks for the same thing the tool registry was built for.
-			createNativeProviderSearchExtension(nativeSearchDecisionAtBind) as any,
+			// on the wire, so each request offers one of them: the provider's while
+			// the chat holds nothing private, the room's own from then on, which asks.
+			createWebSearchExtension(companySearch) as any,
+			createNativeProviderSearchExtension(nativeSearchDecisionAtBind, webChatModel, closesCompanySearch) as any,
 			// Before the tool: an address the person didn't give asks first.
-			createRoomWebReaderExtension({ roomId: persistentAgentId, questions: uiContext, answer: runningAnswerSites, free: () => runningAnswerFree() || unprotectedAutoLetsThrough() }) as any,
+			createRoomWebReaderExtension({ roomId: persistentAgentId, questions: uiContext, answer: runningAnswerSites, free: () => runningAnswerFree() || autoSinceItStarted() || unprotectedAutoLetsThrough(), carries: whatPagesAreTold.address, ...(isSharedServer() ? {} : { refused: () => refusedInAnswer(runningAnswerSites()), askFirst: (branch) => askForAllFirst(runningAnswerSites(), branch), together: (pages) => refuseInAnswer(runningAnswerSites(), pages) }) }) as any,
+			// A search asks before it takes a private word along.
+			createSearchAsksExtension({ questions: uiContext, asks: () => searchAsksIn(persistentAgentId), carries: whatPagesAreTold.search, words: () => searchedWordsIn(runningAnswerSites()), inChat: true, company: companySearch?.sentTo, companyClosed: (branch) => aiSearchesItself(webChatModel) && closesCompanySearch(branch), allowInRoom: () => setSearchAsks(persistentAgentId, false) }) as any,
 			fetchUrlExt as any,
 			liveRoomStateExtForSession as any,
-			// A one-chat room's cut where it is learned, and never an empty summary sent (room-shortening.ts).
-			...(oneChatAtBind ? [roomShorteningExtension(persistentAgentId, persistentConversationId) as any] : []),
+			// A one-chat room's cut where it is learned, else a summary by whoever can write it, and never an empty one sent (room-shortening.ts).
+			roomShorteningExtension(persistentAgentId, oneChatAtBind ? persistentConversationId : null, {
+				next: () => { const aimed = boundRoomSettings?.aimedAt(); return aimed ? { provider: aimed.provider, model: aimed.id } : null; },
+				early: () => shorteningAtNet,
+				log: (fields, words) => app.log.warn({ agentId: persistentAgentIdForSession, ...fields }, words),
+			}) as any,
+			// Where in a file an answer's facts stand (answer-places.ts). Before the next, which takes old file words out whole. A shared server's panel can't open a file at a place.
+			...(isSharedServer() ? [] : [appPlacesExtension as any]),
 			// The cache each call asks for, and the room's own bulky tool results aged out of the replayed context.
 			// Ordered ahead of the diagnostics extension so what diagnostics
 			// measures is the message list the provider will actually receive.
@@ -3738,8 +4115,14 @@ ${lines.join("\n")}`;
 					if (persistentRoomToolPolicy?.allowedToolNames.includes(RUN_OUTSIDE_BOX_TOOL_NAME)) session?.setActiveToolsByName(offered ? [...others, RUN_OUTSIDE_BOX_TOOL_NAME] : others);
 				},
 				notNow: roomNotNow,
+				insideFirst: true,
+				computerWay: () => roomAsks?.computerWay() ?? null,
 			},
-		} : undefined, commandsOffLine, plain, (raw) => app.log.warn({ detail: raw }, "shell commands: Windows PowerShell could not be started"), { room: roomPython, plainSetup: path.join(persistentAgentRootPath(persistentAgentId), "runtime", SETUP_FOLDER) });
+		} : undefined, commandsOffLine, plain, (raw) => app.log.warn({ detail: raw }, "shell commands: Windows PowerShell could not be started"), { room: roomPython, plainSetup: path.join(persistentAgentRootPath(persistentAgentId), "runtime", SETUP_FOLDER) }, () => chatFilePaths(persistentAgentId), {
+			roomId: persistentAgentId,
+			otherFolders: () => (persistentRoomCapabilityPolicy ? otherFoldersToChange(persistentRoomCapabilityPolicy, runningAnswerFolders()) : []),
+			asksNothing: unprotectedAutoLetsThrough,
+		});
 		const asks = createRoomAsks({
 			roomId: persistentAgentId,
 			reasonOf: reasonKeeper.take,
@@ -3748,8 +4131,10 @@ ${lines.join("\n")}`;
 			room: roomAskView,
 			pickFolder: pickRoomFolder,
 			turnOnCommands: () => setRoomCommands(persistentAgentId, persistentConversationId, true),
+			...(computerAskOffered ? { linux: { stands: () => roomLinux(persistentAgentId), give: () => giveRoomLinux(persistentAgentId, (detail, message) => app.log.warn(detail, message)) } } : {}),
 			notNow: roomNotNow,
 			answer: runningAnswerFolders,
+			worksThere: sayWorksThere,
 			opensWithoutAsking: () => (persistentRoomWorkspaceToolsEnabled && persistentRoomCapabilityPolicy && unprotectedAutoLetsThrough() ? (folder, access) => openedWithoutAsking(persistentRoomCapabilityPolicy, folder, access, runningAnswerFolders()).real : null),
 		});
 		roomAsks = asks;
@@ -3779,6 +4164,7 @@ ${lines.join("\n")}`;
 			cacheRetention: callCacheRetention("chat", webChatModel),
 			// Whose calls these are: the person this room's chat rows name.
 			metadata: modelCallMetadata(persistentAgentIdForSession, "chat"),
+			shortenWhenFull: () => !session || worthShortening(session as any, oneChatAtBind),
 			...(persistentRoomRawSystemPrompt ? { rawSystemPrompt: persistentRoomRawSystemPrompt } : {}),
 			// read_skill rides beside the workspace tools: appended
 			// AFTER the workspace-policy mismatch check (they are not workspace
@@ -3791,10 +4177,19 @@ ${lines.join("\n")}`;
 			// (default-on lane).
 			// The room's bash replaces the built-in; the allowlist above keeps it
 			// out of a session whose policy has no bash.
-			customTools: [...persistentRoomCustomTools, ...persistentRoomSkillTools, ...persistentRoomShelfTools, ...persistentRoomMemoryTools, ...roomCommandTools.tools, ...asks.tools],
+			customTools: [...persistentRoomCustomTools, ...persistentRoomSkillTools, ...persistentRoomShelfTools, ...persistentRoomMemoryTools, ...roomCommandTools.tools, ...asks.tools, ...browserTools, ...jobTools, ...askToOpenTools, ...guideTools, ...pictureTools],
 		});
 		session = created.session;
 		roomSettings?.attach(session as any);
+		endBrokenOffAnswers(session);
+		stopRepeatingAnswers(session, () => {
+			// Once for each message, whatever else the room is told in between.
+			if (!activePersistentWebTurn || scheduledTurn !== null || autoSummaryRunning || forgetTurn.toldAnew) return false;
+			return (forgetTurn.toldAnew = true);
+		}, () => lastOwnWords((session as any)?.sessionManager?.getBranch?.() ?? []));
+		keepInnerTalkOut(session);
+		holdStepsToSpendingLimit(session, persistentAgentIdForSession);
+		if (!isSharedServer()) findPlacesInAnswers(session, { bytesOf: (file) => bytesToPlaceIn(persistentAgentIdForSession, resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentIdForSession, persistentConversationId), file), roomFilesInFolder: roomFilesAreTheFolder });
 		// The erase of a held message's record copy writes through this session's own writer while it holds the conversation.
 		if (isSharedServer() && !lentRecord) lentRecord = registerRecordHost(persistentAgentIdForSession, persistentConversationId, {
 			writer: () => (session ? (session as any).sessionManager : undefined),
@@ -3834,8 +4229,10 @@ ${lines.join("\n")}`;
 		// Prefer the fingerprint of the read the manifest description used; the
 		// fresh-read fallback only covers configs where no proxy tool registered.
 		boundMcpGrantsFingerprint = mcpGrantsFingerprintAtBind ?? persistentRoomMcpGrantsFingerprint(persistentAgentId);
+		boundBrowserPrint = browserPrintAtBind;
+		boundWithBrowser = browserOffered;
 		boundConnectorReads = { described: connectorsDescribedAtBind };
-		boundNativeProviderSearch = nativeProviderSearchAtBind;
+		boundAiSearch = aiSearchAtBind;
 		boundSessionProviderId = webChatModel.provider;
 		boundGatewayAddress = resolvedGatewayAddress;
 		await session.bindExtensions({ uiContext });
@@ -3884,21 +4281,18 @@ ${lines.join("\n")}`;
 				const written = summaryBegins(bound as any);
 				const tell = (now: boolean) => tellTakesMessages(persistentAgentIdForSession, persistentConversationId, now);
 				tell(false);
-				void written.then(() => tell(true));
+				const { sessionId } = bound as any;
+				void written.then(() => roomStillAnswers(sessionId)).then(() => tell(true));
 			}
-			// The runtime's ask-again after its overflow shortening has ended, past its turn: the close that turn owes.
-			if (event.type === "agent_end" && closeAfterRetry && !activePersistentWebTurn) {
-				closeAfterRetry = false;
-				void startCloseAtTurnEnd();
-			}
-			if (activePersistentWebTurn && !activePersistentWebTurn.promptSettled) noteTurnProgress(event as { type?: string; toolCallId?: string; toolName?: string });
+			if (event.type === "compaction_end" && (event as any).result && (event as any).willRetry) askAgainBegins(bound as any);
+			if (activePersistentWebTurn && !activePersistentWebTurn.promptSettled) noteTurnProgress(event as Parameters<typeof noteTurnProgress>[0]);
 			// A keyed turn's frames name the item each opens, and its step log keeps the answer by stretch.
 			const keyedSteps = keyedTurn && activePersistentWebTurn && keyedTurn.steps === turnSteps ? turnSteps : null;
 			const frameIds = keyedSteps ? keyedSteps.frame(event) : {};
 			const providerTool = event?.type === "message_update" ? (event as any).assistantMessageEvent : undefined;
 			if (providerTool?.type === "server_tool_start" && providerTool.id) providerToolsRunning.add(String(providerTool.id));
 			// The provider's own search reads pages too.
-			if (providerTool?.type === "server_tool_start" && activePersistentWebTurn && !activePersistentWebTurn.promptSettled) forgetTurn.read = true;
+			if (providerTool?.type === "server_tool_start" && activePersistentWebTurn && !activePersistentWebTurn.promptSettled) forgetTurn.read = forgetTurn.searched = true;
 			else if (providerTool?.type === "server_tool_end") providerToolsRunning.delete(String(providerTool.id));
 			else if (event?.type === "message_end" || event?.type === "agent_end") providerToolsRunning.clear();
 			if (event?.type === "message_start" && event.message?.role === "user") steerIntake.heard++;
@@ -3911,6 +4305,24 @@ ${lines.join("\n")}`;
 				queueMicrotask(() => {
 					const saved = ((session as any)?.sessionManager?.getBranch?.() ?? []).findLast((entry: { type?: string; message?: unknown }) => entry.type === "message" && entry.message === message);
 					if (saved) void learnAsTyped(persistentAgentIdForSession, owed.sessionFile, { id: saved.id, content: (message as { content?: unknown }).content }, owed.typed).catch((error) => app.log.warn({ err: error }, "a message that brought an answer learning keeps out could not be kept to learn as typed, so it stays out"));
+				});
+			}
+			// What it replies to was said with Memory off: the answer stays out of learning from here on, her new words don't. So
+			// does what replies to that answer later.
+			if (event?.type === "message_end" && event.message?.role === "user" && !isSharedServer() && repliesToKeptOut(textFromParts(event.message.content))) {
+				const message = event.message;
+				queueMicrotask(() => {
+					if (!forgetTurn.sent) return;
+					const saved = savedMessageEntryId(session as any, message);
+					const keptOutFrom = { ...forgetTurn.sent.at, ...(saved ? { leafBefore: saved, sentAt: Date.now() } : {}) };
+					forgetTurn.repeatsOff = true;
+					if (!forgetTurn.sent.at.memoryOff) forgetTurn.sent.at = keptOutFrom;
+					try {
+						noteAnswerOutOfLearning(forgetTurn.sent.sessionFile, keptOutFrom, (session as any)?.sessionManager?.getBranch?.() ?? []);
+						noteMessageAtSend(persistentAgentIdForSession, persistentConversationId, keyedTurn?.key, { ...keptOutFrom, memoryOff: true });
+					} catch (error) {
+						app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "an answer to words said with Memory off could not be noted as kept out of learning before its end");
+					}
 				});
 			}
 			// The session writes a message right after this listener, in the same step: the mark goes in just after it, where an edit reads it.
@@ -3948,6 +4360,7 @@ ${lines.join("\n")}`;
 				const taken = turnPromptMessageSeen ? pendingSteers.shift() : undefined;
 				// Taken while a take-back puts the others back: the running record names it as taken only.
 				if (taken) requeueing = requeueing.filter((steer) => steer.id !== taken.id);
+				if (taken && !isSharedServer()) tellQueuedBeside(persistentAgentIdForSession, persistentConversationId, connectionId);
 				// The turn's own prompt is the asker's; a taken message its sender's.
 				const sender = taken ? taken.who : turnPromptMessageSeen ? undefined : activePersistentWebTurn.asker?.kind === "person" ? activePersistentWebTurn.asker.who : undefined;
 				idToMark = taken ? taken.id : turnPromptMessageSeen ? undefined : keyedTurn?.key;
@@ -3961,7 +4374,7 @@ ${lines.join("\n")}`;
 					const { afterAnswer } = turnSteps.tookMessage(bubbleIdOf(taken.id), taken.text, author);
 					addTaken({ id: taken.id });
 					if (taken.transfers) promptTransfers = [...promptTransfers, ...taken.transfers];
-					sendTurnFrame({ type: "steer_taken", id: taken.id, text: taken.text, ...(afterAnswer ? { afterAnswer: true } : {}) });
+					sendTurnFrame({ type: "steer_taken", id: taken.id, text: taken.text, ...quotesField(persistentAgentIdForSession, taken.id), ...(afterAnswer ? { afterAnswer: true } : {}) });
 					takenAuthors.push([bubbleIdOf(taken.id), author]);
 					sendSenders([[bubbleIdOf(taken.id), author]]);
 					if (author && keyedSteps && keyedTurn && activePersistentWebTurn) keepKeyedTurnRunning(keyedTurn, activePersistentWebTurn.turnId, activePersistentWebTurn.startedAt ?? keyedTurn.startedAt ?? Date.now());
@@ -3985,7 +4398,12 @@ ${lines.join("\n")}`;
 				return;
 			}
 			// Every failed turn and every retry carries its cause, so the room says what happened in plain words.
-			const failure = ended && emptyAnswer(ended) ? "empty-answer" : ended?.stopReason === "error" ? turnFailureOf(String(ended.errorMessage ?? ""), ((session as any)?.retryAttempt ?? 0) > 0, String(ended.provider ?? ""), answerStarted(ended.content), codes) : event?.type === "auto_retry_start" ? retryFailureOf(String((event as any).errorMessage ?? ""), codes) : undefined;
+			const empty = event?.type === "message_end" && !!ended && emptyAnswer(ended);
+			const failure = empty && session?.retriesAfter((event as any).message) !== true ? "empty-answer" : ended?.stopReason === "error" ? turnFailureOf(String(ended.errorMessage ?? ""), ((session as any)?.retryAttempt ?? 0) > 0, String(ended.provider ?? ""), answerStarted(ended.content), codes) : event?.type === "auto_retry_start" ? retryFailureOf(String((event as any).errorMessage ?? ""), codes) : undefined;
+			// A shortening doesn't ask an AI whose account is at its limit (summary-writers.ts).
+			if (ended?.provider && failure === "quota") noteAtLimit({ provider: String(ended.provider), model: String(ended.model ?? "") }, String(ended.errorMessage ?? ""));
+			else if (ended?.provider && ended.stopReason !== "aborted" && ended.stopReason !== "error" && !empty) noteAnswered({ provider: String(ended.provider), model: String(ended.model ?? "") });
+			if (ended?.provider && (failure === "connection" || failure === "local-connection")) noteUnreached(String(ended.provider), failure);
 			if (ended?.stopReason === "error") logProviderCallFailed({ room: persistentAgentIdForSession, callKind: "chat", provider: String(ended.provider ?? ""), model: ended.model }, failedMessageError(String(ended.errorMessage ?? ""), codes));
 			// A gateway's bare "not found": its line is said at once, and worded again once the gateway's model list says why.
 			if (failure === "gateway-not-found" && ended) {
@@ -3996,8 +4414,10 @@ ${lines.join("\n")}`;
 			const retryModel = event?.type === "auto_retry_start" && (session as any)?.model ? { provider: String((session as any).model.provider ?? ""), model: String((session as any).model.id ?? "") } : undefined;
 			// A failed attempt the runtime asks again: its end draws no line and its run's end keeps Stop, since the retry announces itself just after.
 			// Only the attempt that ends the turn says why; a spent quota's retry is stopped above, so its line stays.
-			const lastAttempt = event?.type === "agent_end" ? [...event.messages].reverse().find((message) => message.role === "assistant") : event?.type === "message_end" && ended?.stopReason === "error" ? event.message : undefined;
-			const retrying = lastAttempt?.role === "assistant" && session?.retriesAfter(lastAttempt) === true && !(ended && quotaStopsRetry(String(ended.errorMessage ?? "")));
+			// So does one that found the chat too long, which is asked again once the chat is shortened: its line waits for that to fail.
+			const lastAttempt = event?.type === "agent_end" ? [...event.messages].reverse().find((message) => message.role === "assistant") : event?.type === "message_end" && (empty || ended?.stopReason === "error") ? event.message : undefined;
+			const shortens = lastAttempt?.role === "assistant" && session?.shortensAfter(lastAttempt) === true;
+			const retrying = shortens || (lastAttempt?.role === "assistant" && session?.retriesAfter(lastAttempt) === true && !(ended && quotaStopsRetry(String(ended.errorMessage ?? ""))));
 			// Why a turn ended early, in one field, so every page that watched it picks the same line. It rides the frame that ends the
 			// turn for the page: the run's end when nothing is asked again, or the end of a retry wait that Stop or a failure cut short.
 			const endsTurn = (event?.type === "agent_end" && !retrying) || (event?.type === "auto_retry_end" && !event.success);
@@ -4007,7 +4427,14 @@ ${lines.join("\n")}`;
 				const done = new Promise<void>((resolve) => { finish = resolve; });
 				turnWindingDown = { turnId: activePersistentWebTurn.turnId, done, finish };
 			}
+			if (event?.type === "agent_start") {
+				tellEndedWhole(false);
+				overflowUnanswered = false;
+				chatTooLong = undefined;
+			}
 			const keyedEnd = keyedSteps && event?.type === "message_end" && (event as any).message?.role === "assistant" ? keyedSteps.note((event as any).message, { retrying, shownAtStop: activePersistentWebTurn?.shownAtStop }) : {};
+			// Written before the page is told: what a person saw end is in the room's folder from then on.
+			if (event?.type === "agent_end" && endsTurn && !endedBy && lastAttempt?.role === "assistant" && (lastAttempt.stopReason === "stop" || lastAttempt.stopReason === "length")) tellEndedWhole(true);
 			const projectedEvent = withFrameIds(projectAgentEventForWebClient(event), frameIds, keyedEnd.echoOf);
 			// A shortening before her message cuts only what came before it: the page keeps her new message's pencil.
 			// The room's own cut makes no call: the page gets no start, so it shows no line, and an end marked roomCut, which
@@ -4016,7 +4443,17 @@ ${lines.join("\n")}`;
 			const quietStart = event.type === "compaction_start" && oneChatAtBind && roomCutAhead();
 			const roomCut = event.type === "compaction_end" && (event as any).result?.details?.roomCut === true;
 			const projected = event.type === "compaction_end" && ((shorteningBeforeMessage && oneChatAtBind) || roomCut) ? { ...projectedEvent, ...(shorteningBeforeMessage && oneChatAtBind ? { beforeMessage: true } : {}), ...(roomCut ? { roomCut: true } : {}) } : projectedEvent;
-			if (!quietStart) sendTurnFrame({ type: "event", event: credentialKey || failure || retryModel || retrying || endedBy ? { ...projected, ...(credentialKey ? { credentialKey } : {}), ...(failure ? { failure } : {}), ...(retryModel ? { model: retryModel } : {}), ...(failure === "quota" ? { quotaWay: quotaWayOf(String(ended?.provider ?? ""), String(ended?.errorMessage ?? "")) } : {}), ...(retrying ? { retrying: true } : {}), ...(endedBy ? { endedBy } : {}) } : projected });
+			// An empty answer asked for once more is told by nothing: the second one takes its place.
+			const quietAgain = event.type === "auto_retry_start" && event.quiet === true;
+			// The chat was too long and the model isn't asked again: that attempt ended the turn after all, and says why now.
+			if (chatTooLong && ((event.type === "compaction_end" && !(event as any).willRetry) || (event.type === "auto_retry_end" && !event.success))) {
+				const said = chatTooLong;
+				chatTooLong = undefined;
+				if (!activePersistentWebTurn?.terminalReason) sendTurnFrame(said);
+			}
+			const told = credentialKey || failure || retryModel || retrying || endedBy ? { ...projected, ...(credentialKey ? { credentialKey } : {}), ...(failure ? { failure } : {}), ...(retryModel ? { model: retryModel } : {}), ...(failure === "quota" ? { quotaWay: quotaWayOf(String(ended?.provider ?? ""), String(ended?.errorMessage ?? "")) } : {}), ...(retrying ? { retrying: true } : {}), ...(endedBy ? { endedBy } : {}) } : projected;
+			if (shortens && event.type === "message_end") chatTooLong = { type: "event", event: { ...told, retrying: undefined } };
+			if (!quietStart && !quietAgain) sendTurnFrame({ type: "event", event: told });
 			// A failed auto-compaction used to vanish here: the client ignores the
 			// event, nothing was logged, and the room quietly paid for the same
 			// summary again on every later turn. Say it once per attempt. This is
@@ -4026,6 +4463,7 @@ ${lines.join("\n")}`;
 			// would unlock the composer mid-turn.
 			if (event.type === "compaction_start" && (event as any).reason === "overflow") {
 				overflowRecoveryStopped = false;
+				overflowUnanswered = true;
 				overflowRecovery = new Promise((resolve) => {
 					const end = (askAgain: boolean) => resolve(askAgain);
 					endOverflowRecovery = end;
@@ -4076,9 +4514,43 @@ ${lines.join("\n")}`;
 				// A cut or Stop keeps only the words the page had shown of the message it stopped: a landing never brings back what Stop threw away.
 				const shownAtStop = msg.stopReason === "aborted" ? activePersistentWebTurn?.shownAtStop : undefined;
 				const text = shownAtStop !== undefined ? shownPart(revealedTextOf(msg.content), shownAtStop) : textFromParts(msg.content);
+				// Asked to forget, it ends its answer with the note still in memory: it is told so, once, and goes on. Once more where its
+				// call was turned away and it then told the person no.
+				if (persistentAgentId && forgetOfferedTo(persistentAgentId) && msg.stopReason === "stop" && activePersistentWebTurn && scheduledTurn === null && !autoSummaryRunning && (forgetTurn.turnedAway === "now" || (!forgetTurn.ran && (!forgetTurn.told || (!forgetTurn.insisted && saysForgotten(text))))) && mayChangeRoomMemory(persistentAgentId, forgetTurn.from?.req) && !msg.content?.some?.((part: any) => part?.type === "toolCall")) {
+					const unmet = forgetUnmet(persistentAgentId, forgetTurn.typed, text, messageWordsOfNotes, persistentConversationId ? { conversationId: persistentConversationId, branch: (session as any)?.sessionManager?.getBranch?.() ?? [] } : undefined, !forgetTurn.ran && forgetTurn.told) ?? (forgetTurn.told ? null : forgetUnmetSaid(persistentAgentId, forgetTurn.typed, text, () => readSessionPathMessages((session as any).sessionManager)));
+					if (unmet && !putsWordsRight((session as any)?.sessionManager?.getBranch?.() ?? [])) {
+						if (forgetTurn.told) forgetTurn.insisted = true;
+						forgetTurn.told = true;
+						if (forgetTurn.turnedAway) forgetTurn.turnedAway = "told";
+						void (session as any).sendCustomMessage(unmet, { deliverAs: "followUp" });
+					}
+				}
+				// An answer that went round in circles was stopped, and what the person asked for is still open: it is written once more.
+				if (msg[ASKED_AGAIN] === true && msg.stopReason === "length" && !turnWasStopped()) void (session as any).sendCustomMessage({ customType: ROOM_STATE_CUSTOM_TYPE, content: text.trim() ? WRITE_IT_ANEW : ANSWER_NOW, display: false, details: { aside: true } }, { deliverAs: "followUp" });
+				// Asked about a website or for a reminder, it ends its answer without a step: it is told so, once, and goes on. So is one
+				// that ends with a press held back and never made again.
+				if (persistentAgentId && msg.stopReason === "stop" && activePersistentWebTurn && scheduledTurn === null && !autoSummaryRunning && !forgetTurn.ran && !forgetTurn.told && (forgetTurn.toldUndone?.length ?? 0) < 3 && !msg.content?.some?.((part: any) => part?.type === "toolCall")) {
+					const branch = (session as any)?.sessionManager?.getBranch?.() ?? [];
+					const unopened = (text.trim() ? null : leftUndone(branch)) ?? heldPressForgotten(branch, text) ?? sentOtherwiseUntold(branch, text) ?? sentTwiceUntold(branch, text) ?? turnedDownUntold(branch, text) ?? pressNeverFound(branch, text) ?? filledNotSent(branch, text) ?? nothingOpened(branch, text, session?.getActiveToolNames() ?? [], forgetTurn.read) ?? formOnlyRead(branch, text, session?.getActiveToolNames() ?? []) ?? formOnlyOpened(branch, text) ?? cardNeverMade(branch, text) ?? mailNotRead(branch, text, ownApps(session)) ?? callWrittenOut(branch, text, connectorNames(session)) ?? notDoneTold(branch, text) ?? neverTried(branch, text, ownApps(session)) ?? toldWrong(text, lastOwnWords(branch));
+					// Three times at most, never after its words were to be put right, and never the same words again: after the first a small AI opened the page, touched nothing and said it was sent.
+					if (unopened && !putsWordsRight(branch) && !forgetTurn.toldUndone?.includes(unopened.content)) {
+						forgetTurn.toldUndone = [...forgetTurn.toldUndone ?? [], unopened.content];
+						void (session as any).sendCustomMessage(unopened, { deliverAs: "followUp" });
+					}
+				}
+				const saidBefore = turnTrace.retryFrom ?? turnTrace.finalAssistantText;
 				const landed = landedTextAfter({ text: turnTrace.finalAssistantText, retryFrom: turnTrace.retryFrom }, text, retrying);
 				turnTrace.finalAssistantText = landed.text;
 				turnTrace.retryFrom = landed.retryFrom;
+				// The same for a scheduled task's answer, which nobody watches: what it says once it is told stands in its place.
+				if (scheduledTurn && !scheduledTurn.toldNotDone && msg.stopReason === "stop" && !msg.content?.some?.((part: any) => part?.type === "toolCall")) {
+					const told = notDoneTold((session as any)?.sessionManager?.getBranch?.() ?? [], text, scheduledTurn.ask.prompt) ?? toldWrong(text, scheduledTurn.ask.prompt, true);
+					if (told) {
+						scheduledTurn.toldNotDone = true;
+						turnTrace.retryFrom = saidBefore;
+						void (session as any).sendCustomMessage(told, { deliverAs: "followUp" });
+					}
+				}
 				if (turnTrace.sawToolResult && text.trim()) turnTrace.sawAssistantAfterToolResult = turnTrace.answeredLastResult = true;
 				if (Array.isArray(msg.content)) {
 					for (const part of msg.content) {
@@ -4091,6 +4563,7 @@ ${lines.join("\n")}`;
 						turnTrace.toolCalls.push({ id: id ? String(id) : undefined, name, args });
 					}
 				}
+				if (session && effortDialOutdated(session)) send({ type: "effort", ...roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session) });
 				const u = msg.usage;
 				// A scheduled answer's spend goes on the run's own usage row, never a chat row.
 				if (scheduledTurn) scheduledTurn.usage = addMessageUsage(scheduledTurn.usage, msg);
@@ -4098,7 +4571,7 @@ ${lines.join("\n")}`;
 					const currentModel = (session as any)?.model;
 					const modelLabel = currentModel ? webChatModelLabel(currentModel.provider, currentModel) : undefined;
 					if (!scheduledTurn) recordAnswerUsage(msg, "chat", currentModel);
-					sendTurnFrame({ type: "usage_turn", agent: activeOwner, model: msg.model, modelProvider: msg.provider, modelLabel, input: u.input ?? 0, output: u.output ?? 0, cacheRead: u.cacheRead ?? 0, cacheWrite: u.cacheWrite ?? 0, cost: u.cost?.total ?? 0, totalTokens: u.totalTokens ?? 0, contextTokens: u.contextTokens ?? null, contextHealth: contextHealthForSession(session) });
+					sendTurnFrame({ type: "usage_turn", agent: activeOwner, model: msg.model, modelProvider: msg.provider, modelLabel, input: u.input ?? 0, output: u.output ?? 0, cacheRead: u.cacheRead ?? 0, cacheWrite: u.cacheWrite ?? 0, cost: u.cost?.total ?? 0, paid: paidPerUse(currentModel?.provider ?? msg.provider), totalTokens: u.totalTokens ?? 0, contextTokens: u.contextTokens ?? null, contextHealth: contextHealthForSession(session) });
 				}
 			}
 			if (event.type === "message_end" && (event as any).message?.role === "toolResult") {
@@ -4128,6 +4601,8 @@ ${lines.join("\n")}`;
 			app.log.info({ activeOwner, reason: "last_message_failed" }, "tool-turn recovery skipped");
 			return;
 		}
+		// Asked again, it would do what it was just kept from. Its first answer stands, with the page's line over it.
+		if (putsWordsRight((session as any).sessionManager?.getBranch?.() ?? [])) return;
 		if (!turnTrace.sawToolResult) {
 			app.log.info({ activeOwner, reason: "no_tool_result" }, "tool-turn recovery skipped");
 			return;
@@ -4202,6 +4677,7 @@ ${lines.join("\n")}`;
 				"- Summarise what happened and what it means for the user in 2–6 concise bullets.",
 				"- Cite source paths when relevant.",
 				"- If the result was just an inventory/listing, explain the inventory, not every raw line.",
+				...(leftUndone((session as any).sessionManager?.getBranch?.() ?? []) ? ["- The app knows that the last step in the browser sent nothing, so what it was for isn't done. Say so, whatever the results below seem to say."] : []),
 				"",
 				"Tools called:",
 				...calls.map((c, i) => `${i + 1}. ${c.name} ${argPreview(c.args)}`),
@@ -4220,7 +4696,7 @@ ${lines.join("\n")}`;
 			if (turnWasStopped() || activePersistentWebTurn?.abortPromise || serverStopping()) return;
 			// The request is the server's, not the person's: an edit after it goes to the person's message.
 			markAppPrompt(session as any);
-			await session!.prompt(lines.join("\n"), serverHooks().promptOptions?.());
+			await session!.prompt(lines.join("\n"), promptOptions());
 		} finally {
 			autoSummaryRunning = false;
 			try { keepAppTurnFailure(session as any); } catch {}
@@ -4269,7 +4745,7 @@ ${lines.join("\n")}`;
 		const taken = readTakenSteers(persistentAgentIdForSession, persistentConversationId);
 		const line = isSharedServer() ? readLine(persistentAgentIdForSession, persistentConversationId) : [];
 		const held = heldShownTo(reader, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId));
-		return { type: "ready", persona, agent: persistentAgentIdForSession, persistentAgentId: persistentAgentIdForSession, conversationId: persistentConversationId, model: modelStatusPayload((session as any)?.model), contextHealth: initialContextHealthForSession(session), effort: roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session), ...(open.notEditable ? { notEditable: open.notEditable } : {}), waiting: waitingShownTo(reader, open.waiting), taken: [...taken.map((steer) => steer.id), ...begunInLineOf(reader, line), ...turnKeysTaken(reader, [...(open.items ?? []), ...(open.running ?? [])], line, held)], withdrawn: taken.filter((steer) => steer.withdrawn).map((steer) => steer.id), reattaching: open.reattaching, held, takesMessages: !summaryUnderWay((session as any)?.sessionId), ...(open.consult ? { consult: consultSnapshot(open.consult) } : {}), pendingTransfers: readConsultHandoffQueue(open.pendingHandoffs), ...(open.joined?.length ? { joined: open.joined } : {}), ...(isSharedServer() ? { items: itemsShownTo(reader, persistentAgentIdForSession, withRunningMessages(open.items ?? [], open.running ?? [])), line: lineShownTo(reader, persistentAgentIdForSession, line), forgets: roomForgets ?? null, forgetNotice: forgetNoticeFor(persistentAgentIdForSession, authorOfPerson(pagePerson(reader))) ?? null } : {}) };
+		return { type: "ready", persona, agent: persistentAgentIdForSession, persistentAgentId: persistentAgentIdForSession, conversationId: persistentConversationId, model: modelStatusPayload((session as any)?.model), contextHealth: initialContextHealthForSession(session), effort: roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session), ...(open.notEditable ? { notEditable: open.notEditable } : {}), waiting: waitingShownTo(reader, open.waiting), taken: [...taken.map((steer) => steer.id), ...begunInLineOf(reader, line), ...turnKeysTaken(reader, [...(open.items ?? []), ...(open.running ?? [])], line, held), ...sentOnAlready(), ...removedCopies()], withdrawn: taken.filter((steer) => steer.withdrawn).map((steer) => steer.id), reattaching: open.reattaching, held, takesMessages: !roomStillAnswers((session as any)?.sessionId), ...(isSharedServer() || open.reattaching ? {} : { beside: besideShown(answeringBeside(persistentAgentIdForSession, persistentConversationId), !!remoteDeviceForSession) }), ...(open.consult ? { consult: consultSnapshot(open.consult) } : {}), pendingTransfers: readConsultHandoffQueue(open.pendingHandoffs), ...(open.joined?.length ? { joined: open.joined } : {}), ...(isSharedServer() ? { items: itemsShownTo(reader, persistentAgentIdForSession, withRunningMessages(open.items ?? [], open.running ?? [])), line: lineShownTo(reader, persistentAgentIdForSession, line), forgets: roomForgets ?? null, forgetNotice: forgetNoticeFor(persistentAgentIdForSession, authorOfPerson(pagePerson(reader))) ?? null } : {}) };
 	};
 	try {
 		await bindSession(true);
@@ -4470,31 +4946,32 @@ ${lines.join("\n")}`;
 					claimedCookingTurn = null;
 					try { scheduleAdoptedSessionRebind(); } catch (error) { app.log.warn({ err: error }, "adopted-turn session rebind failed to schedule"); }
 				},
-				onDisplaced: () => {
+				onDisplaced: (onPhone) => {
 					// A newer connection took the turn over: this session stops
 					// receiving frames, so it must not sit busy on a spinner that
 					// will never resolve. The error frame lands the partial and
 					// clears the client's busy state; Stop authority moved with
 					// the claim.
 					claimedCookingTurn = null;
-					send({ type: "error", code: "room_displaced", message: "This room is now open in another window." });
+					send(displacedFrame(onPhone, !!remoteDeviceForSession));
 				},
 			});
 			let reattachAnchorItemId = cooking.anchorItemId;
 			try { reattachAnchorItemId = earlierTurnsAnchorItemId(getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? [], cooking.anchorItemId, cooking.earlierPromptsAfterAnchor); } catch {}
-			send({ type: "turn_reattach", turnId: cooking.turnId, conversationId: persistentConversationId, settled: !adopted, ...(cooking.promptId !== undefined ? { promptId: cooking.promptId, promptFiles: cooking.promptFiles ?? [], userText: cooking.userText } : cooking.userText ? { userText: cooking.userText } : {}), ...(reattachAnchorItemId !== undefined ? { anchorItemId: reattachAnchorItemId } : {}), ...(typeof cooking.startedAt === "number" ? { startedAt: cooking.startedAt } : {}), ...(cooking.record() === "from-message" ? { fromMessage: true } : {}), now: Date.now(), waiting: adopted ? waitingShownTo(req, cooking.waiting(connectionId)) : [] });
+			send({ type: "turn_reattach", turnId: cooking.turnId, conversationId: persistentConversationId, settled: !adopted, ...(cooking.promptId !== undefined ? { promptId: cooking.promptId, promptFiles: cooking.promptFiles ?? [], promptCall: cooking.promptCall, userText: cooking.userText, ...quotesField(persistentAgentIdForSession, cooking.promptId) } : cooking.userText ? { userText: cooking.userText } : {}), ...(reattachAnchorItemId !== undefined ? { anchorItemId: reattachAnchorItemId } : {}), ...(typeof cooking.startedAt === "number" ? { startedAt: cooking.startedAt } : {}), ...(cooking.record() === "from-message" ? { fromMessage: true } : {}), now: Date.now(), waiting: adopted ? waitingShownTo(req, cooking.waiting(connectionId)) : [] });
 			for (const frame of cooking.bufferedTurnFrames()) sendSerialised(frame);
 			// Close the replay window before any live frame can follow (this
 			// whole block is synchronous, so the agent cannot interleave): the
 			// client renders everything between turn_reattach and this marker
 			// instantly instead of re-animating the caught-up text at reading
 			// pace, and only post-seam live tokens reveal paced.
-			send({ type: "turn_reattach_replay_done", turnId: cooking.turnId });
+			send({ type: "turn_reattach_replay_done", turnId: cooking.turnId, ...(adopted ? { questionsNext: true } : {}) });
 			const senders = sendersFrame(persistentAgentIdForSession, cooking.authors());
 			if (senders) send(senders(req));
 			if (adopted) {
 				// After the replay window, so a question asked again shows as a live card.
-				cooking.attachQuestions(connectionId, !remoteReadOnlySession, remoteDeviceForSession ? "phone" : "computer");
+				try { cooking.attachQuestions(connectionId, !remoteReadOnlySession, remoteDeviceForSession ? "phone" : "computer"); }
+				finally { send({ type: "turn_reattach_questions_done", turnId: cooking.turnId }); }
 				app.log.info({ agentId: persistentAgentIdForSession, turnId: cooking.turnId }, "session stepped back into a cooking turn; replayed the stream so far");
 			} else {
 				// The landing beat this bind: the frames above carried the whole
@@ -4542,13 +5019,6 @@ ${lines.join("\n")}`;
 		app.log.warn({ err: (e as Error).message }, "task ledger connect reconcile failed");
 	}
 
-	// Option 4: become the room's sink. Binding replays task_started + the
-	// accumulated tail for every surviving task through the normal event
-	// family — the client reducer receives exactly what it would have live,
-	// so the rail pulses and the run view fills with zero client changes.
-	// The checked sender makes the registry's `noticed` signal honest: a
-	// terminal frame sent while this socket is closing reports undelivered.
-	bindSpecialistSink(persistentAgentIdForSession, sendChecked);
 	// Every page on the room is shown the waiting line as it is now, each in its reader's words (lineShownTo).
 	const tellLine = () => {
 		if (!roomSocket) return;
@@ -4584,7 +5054,10 @@ ${lines.join("\n")}`;
 		try {
 			const held = readHeldMessages(persistentAgentIdForSession, persistentConversationId).filter((message) => !unkept.includes(message.id));
 			if (roomSocket) roomSocket.sendEach((page) => JSON.stringify({ type: "held_changed", held: heldShownTo(page.req, persistentAgentIdForSession, held) }));
-			else sendToWatcher({ type: "held_changed", held: heldShownTo(req, persistentAgentIdForSession, held) });
+			else {
+				sendToWatcher({ type: "held_changed", held: heldShownTo(req, persistentAgentIdForSession, held) });
+				tellHeldBeside(persistentAgentIdForSession, persistentConversationId, connectionId);
+			}
 		} catch {}
 	};
 
@@ -4597,7 +5070,13 @@ ${lines.join("\n")}`;
 	const handleSocketMessage = async (raw: Buffer, from: RoomPage | undefined, fromSchedule: ScheduledTurn | undefined, answerKey: string, held: HeldHandBack, fromLine?: LineTurn) => {
 		let msg: any;
 		try { msg = JSON.parse(raw.toString()); } catch { return; }
-		held.askedForAnswer = msg?.type === "prompt" || msg?.type === "continue";
+		// JSON that is no frame, a bare null for one, is nobody's message either.
+		if (!msg || typeof msg !== "object") return;
+		// A viewing-only device's socket is observe-only: every frame but what looking needs is dropped here, before anything
+		// of it is kept or handed on (the early listener attached at connection start already answered it with the refusal
+		// frame). A new frame type is dropped too until it is named as looking.
+		if (remoteReadOnlySession && !LOOKING_FRAMES.includes(msg.type)) return;
+		held.askedForAnswer = msg.type === "prompt" || msg.type === "continue";
 		// The held messages a page's message is sent in place of (`sendsOn`) go only once its words are kept elsewhere: in the
 		// turn's running record or the waiting line, or in the conversation once its turn has run; each as the page's own
 		// Remove of it would. Refused, its words are held under its own id in their place, in one write (keepRefusedInPlace).
@@ -4609,7 +5088,7 @@ ${lines.join("\n")}`;
 				if (gone) return;
 				gone = true;
 				if (held.refused && !held.began) return keepRefusedInPlace(held.refused.waits);
-				for (const id of sentInPlaceOf) void receiveSocketMessage(Buffer.from(JSON.stringify({ type: "held_drop", id })), from);
+				for (const id of sentInPlaceOf) void receiveSocketMessage(Buffer.from(JSON.stringify({ type: "held_drop", id, as: msg.id })), from);
 			};
 		}
 		streamTrace.frameIn(msg);
@@ -4714,7 +5193,12 @@ ${lines.join("\n")}`;
 		// sender's page ends its send without a word (HELD_SENT_ELSEWHERE_CODE). Never a refusal that holds its words.
 		const refuseSentElsewhere = (): void => {
 			reply({ type: "held_changed", held: heldShownTo(fromReq, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)) });
-			if (typeof msg.id === "string") replyFrame({ type: "error", code: HELD_SENT_ELSEWHERE_CODE, id: msg.id, ...(msg.sendOn === true ? { sentOn: true } : {}) });
+			if (typeof msg.id !== "string") return;
+			// A copy that went in another message, or that the person removed, is not the message this page shows under its id:
+			// kept, the words would stand in the conversation twice, or once with no answer.
+			const copy = readTakenCopies(persistentAgentIdForSession, persistentConversationId).find((known) => known.id === msg.id);
+			const itself = msg.sendOn === true && (isSharedServer() || !copy || copy.as === msg.id);
+			replyFrame({ type: "error", code: HELD_SENT_ELSEWHERE_CODE, id: msg.id, ...(itself ? { sentOn: true } : {}) });
 		};
 		// A held message sent on that is held no more went from another window first: it is never sent twice.
 		if (!fromLine && !heldOne && msg.sendOn === true && (msg.type === "prompt" || msg.type === "steer") && typeof msg.id === "string") {
@@ -4722,8 +5206,26 @@ ${lines.join("\n")}`;
 			else refuseSentElsewhere();
 			return;
 		}
+		// A page keeps a copy here of a message it still waits to send, and every window lists that copy: sent on from one of
+		// them, or removed there, the message goes no second time when its own page's turn to send it comes.
+		if (!fromLine && !heldOne && !isSharedServer() && msg.type === "steer" && typeof msg.id === "string" && (sentOnAlready().has(msg.id) || removedCopies().includes(msg.id))) {
+			reply({ type: "steer_refused", id: msg.id, reason: "sent" });
+			return;
+		}
+		// Answered on a full disk, a message and its answer would show here and be gone at the next look: it isn't taken,
+		// before anything of it is kept or its held copy goes. One already being answered lands once there is room (owedLanding).
+		if (!fromLine && (msg.type === "prompt" || msg.type === "steer" || msg.type === "continue")) {
+			landOwed();
+			if (noRoomForMessage()) {
+				reply(msg.type === "steer" ? { type: "steer_refused", id: msg.id, reason: DISK_FULL_CODE, message: messageNotSentWords() } : messageNotSentFrame(msg.id));
+				return;
+			}
+		}
 		// A new message enters under the held words' bound (newMessageRefusal), the held messages it goes in place of counted
 		// as gone; an edit under its length alone. Refused by its id: its page shows it not sent.
+		// Writing to the room gives it the browser back: "done", or a question about the page they opened. Not while they show it something, nor a page they took from it at work.
+		if (!fromLine && !fromSchedule && (msg.type === "prompt" || msg.type === "steer")) noteWritersZone(persistentAgentIdForSession, msg.timeZone);
+		if (!fromLine && !fromSchedule && (msg.type === "prompt" || msg.type === "steer")) openRoomBrowser(persistentAgentIdForSession)?.personWrote(Boolean(activePersistentWebTurn));
 		if (!fromLine && !fromSchedule && !heldOne && (msg.type === "prompt" || msg.type === "steer") && typeof msg.id === "string") {
 			const refusal = msg.edit === undefined ? newMessageRefusal(persistentAgentIdForSession, persistentConversationId, authorOfPerson(from ? pagePerson(from.req) : undefined), String(msg.text ?? ""), [...(replaced ? [replaced.id] : []), ...sentInPlaceOf]) : tooLongRefusal(String(msg.text ?? ""));
 			if (refusal) {
@@ -4731,6 +5233,8 @@ ${lines.join("\n")}`;
 				return;
 			}
 		}
+		// The turn that just ended may still be giving its failed message back: held once, by the way it is on.
+		if (!fromLine && msg.type === "prompt" && handingBack) await handingBack.catch(() => {});
 		// A failed message whose words are held nowhere yet (its hold failed) is held before any new turn: the turn's start
 		// would drop the step back its words are in. Still not held, the new message is refused, by its id.
 		if (!fromLine && msg.type === "prompt" && session && returnedPromptOf(session as any)) {
@@ -4748,6 +5252,10 @@ ${lines.join("\n")}`;
 			return;
 		}
 		idChecked = true;
+		// What the message replies to, by its id, wherever it goes from here. A message whose quotes can't be kept goes without
+		// them rather than not at all.
+		const replies = fromLine || fromSchedule ? [] : msg.type === "hold" && Array.isArray(msg.messages) ? msg.messages : msg.type === "prompt" || msg.type === "steer" ? [msg] : [];
+		for (const message of replies) try { keepReplyQuotes(persistentAgentIdForSession, persistentConversationId, message?.id, message?.quotes); } catch (error) { app.log.warn({ err: error }, "what a message replies to could not be kept"); }
 		// A held message sent on leaves the held list once the room takes it (its turn starts, the answer or the line takes it),
 		// and so does the one an edit of it replaces (`replacesHeld`). Refused, it stays held: its words never go back into
 		// a box, and a page shows it held as before.
@@ -4762,7 +5270,7 @@ ${lines.join("\n")}`;
 					if (heldOne) markResending(persistentAgentIdForSession, persistentConversationId, heldOne.id);
 					if (replaced) markResending(persistentAgentIdForSession, persistentConversationId, replaced.id, { id: String(msg.id), text: shown ? shown.text : String(msg.text ?? ""), ...(shown?.files.length ? { files: shown.files.map((file) => file.name) } : {}) });
 				} catch (error) { app.log.warn({ err: error }, "a held message sent again could not be marked; it stays held"); }
-			} else try { takeHeldMessages(persistentAgentIdForSession, persistentConversationId, gone); } catch {}
+			} else try { takeHeldMessages(persistentAgentIdForSession, persistentConversationId, gone, typeof msg.id === "string" ? msg.id : undefined); } catch {}
 			// Sent on under its own id, a message its page once took out of the conversation (shown not sent) lands again.
 			if (heldOne) try { markSentOn(persistentAgentIdForSession, persistentConversationId, [heldOne.id]); } catch (error) { app.log.warn({ err: error }, "a message sent again could not be let back into the conversation"); }
 			// The failure line that said where the message was is no longer true: it leaves the conversation, by the held id
@@ -4828,19 +5336,24 @@ ${lines.join("\n")}`;
 			resumeLine(true);
 		};
 		// What a page sends starts the room's quiet spell again; an open page that sends nothing does not.
-		if (from && (msg.type === "prompt" || msg.type === "continue" || msg.type === "steer")) roomActiveAt = Date.now();
+		if ((from || !isSharedServer()) && (msg.type === "prompt" || msg.type === "continue" || msg.type === "steer")) {
+			roomActiveAt = Date.now();
+			spokeLast = msg.voice === true;
+		}
 		// The page showed the notice that a Forget took words of its person's (room-held-words.ts): told, unless a newer
 		// Forget is noted since.
 		if (msg.type === "forget_notice_seen") {
 			if (typeof msg.forget === "string") try { forgetNoticeSeen(persistentAgentIdForSession, authorOfPerson(pagePerson(fromReq)), msg.forget); } catch (error) { app.log.warn({ err: error }, "a Forget notice could not be marked shown"); }
 			return;
 		}
+		if (msg.type === "still_here") return;
 		// The page came into view on this conversation: it clears the "Response
 		// ready" mark it loaded as it bound, for this conversation only; a
 		// landing after the bind came from another window, which this page never
 		// showed. Looking is no interaction, so a viewing-only device says it too.
 		if (msg.type === "conversation_seen") {
 			serverHooks().conversationSeen?.(fromReq, persistentAgentIdForSession, msg.upTo);
+			try { roomOpenedAfterJobs(persistentAgentIdForSession); } catch {}
 			if (unseenLandingAtBind) try { clearPersistentAgentUnseenLandedAnswerLoaded(persistentAgentIdForSession, persistentConversationId, unseenLandingAtBind); } catch {}
 			// On a room's one session every landing in its conversation reached every page, so a page in view has seen it.
 			if (roomSocket) try {
@@ -4849,12 +5362,12 @@ ${lines.join("\n")}`;
 			} catch {}
 			return;
 		}
-		// A read-only device's socket is observe-only: EVERY inbound frame is
-		// dropped here (the early listener attached at connection start
-		// already answered it with the refusal frame). A capability check,
-		// not a frame-type allowlist, so a future frame type cannot slip
-		// through it.
-		if (remoteReadOnlySession) return;
+		// Stop, pressed on a window that only shows another one's answer.
+		if (msg.type === "stop_beside") {
+			const running = isSharedServer() ? null : answeringBeside(persistentAgentIdForSession, persistentConversationId);
+			if (running && running.connectionId !== connectionId) running.stop();
+			return;
+		}
 		// A message's start anchor is the file's last item as it arrives,
 		// before any rebind is awaited: the page saves the message itself about
 		// half a second later, and a save that landed first would make the
@@ -4863,8 +5376,9 @@ ${lines.join("\n")}`;
 		// the page saved meanwhile.
 		let lastItemIdAtArrival: string | null | undefined;
 		let earlierPromptsAtArrival = 0;
-		// The runtime asks again after this turn's end, once its overflow shortening is done.
-		let askedAgainPastTurn = false;
+		// What this message asks of Learning, and where the switch went for it.
+		let learningAsked: LearningAsk | undefined;
+		let learningMoved: LearningAsk["turn"] | undefined;
 		// The note after a server stop comes from the file too, before the page saves this message after the cut answer.
 		let serverStopNoteAtArrival: AnswerNote | null = null;
 		if (msg.type === "prompt") {
@@ -5044,7 +5558,7 @@ ${lines.join("\n")}`;
 							}
 						}
 						if (isSharedServer()) endHeldCopies(persistentAgentIdForSession, persistentConversationId, [msg.id], true, true);
-						else takeHeldMessages(persistentAgentIdForSession, persistentConversationId, [msg.id]);
+						else takeHeldMessages(persistentAgentIdForSession, persistentConversationId, [msg.id], typeof msg.as === "string" ? msg.as : undefined);
 					} else if (!dropped && writer && isSharedServer()) {
 						// Not held, only named by an ended answer's record (a Stop whose hold failed): it is noted for a restore and comes
 						// out of the record (endUntakenOf), or goes back to this page alone as not sent, so a later settle never holds
@@ -5148,6 +5662,11 @@ ${lines.join("\n")}`;
 			// What the model is sent: the frame's text, with the transfers it carries once the turn takes them.
 			let promptText = String(msg.text ?? "");
 			const closedMeanwhile = (): boolean => (socket.readyState !== socket.OPEN && !roomSocket?.joining()) || sessionDisposed;
+			// Its own task takes the room now: the message waits on its page and goes once the task is done.
+			if (givingWay && !continuing && !fromSchedule && !fromLine) {
+				reply({ type: "error", code: "turn_running", message: ANSWER_RUNNING, ...(typeof msg.id === "string" ? { id: msg.id } : {}), next: true });
+				return;
+			}
 			const windingDown = windingDownForThisWindow();
 			if (windingDown) {
 				await withinLimit(windingDown, TURN_WINDING_DOWN_WAIT_MS, () => undefined);
@@ -5163,7 +5682,7 @@ ${lines.join("\n")}`;
 			// take minutes, so the page keeps its message as its next one, on disk, and hears when the room takes it. A Try again,
 			// the line's message and a schedule's hold no words of a page: they wait here.
 			const roomBusy = windingDown && (autoSummaryRunning || overflowRecovery) ? windingDown
-				: getPersistentAgentActiveTurnState(persistentAgentIdForSession, persistentConversationId).state === "idle" ? summaryUnderWay((session as any)?.sessionId) : undefined;
+				: getPersistentAgentActiveTurnState(persistentAgentIdForSession, persistentConversationId).state === "idle" ? roomStillAnswers((session as any)?.sessionId) : undefined;
 			if (roomBusy && !continuing && !fromSchedule && !fromLine) {
 				void roomBusy.then(() => reply({ type: "room_takes_messages", now: true }));
 				reply({ type: "error", code: "turn_running", message: ANSWER_RUNNING, ...(typeof msg.id === "string" ? { id: msg.id } : {}), next: true });
@@ -5221,20 +5740,16 @@ ${lines.join("\n")}`;
 			// room's memory moved, and its session rebound on it below; and on the
 			// model that room picks now (room-thread-routes.ts, followLinkedRoomModel).
 			// Any of them failing refuses the message.
-			// A conversation in which a forget took notes out takes its start text afresh before its next message, with the
-			// same quiet line; the rebind below follows, as its start text moved.
+			// A conversation in which a forget took notes out takes its start text afresh before its next message, on a
+			// shared server with the same quiet line; the rebind below follows, as its start text moved.
 			if (!activePersistentWebTurn && !autoSummaryRunning && !isLinkedRoomId(persistentAgentIdForSession)) {
 				try {
 					const refreshed = refreshPersistentAgentThreadAfterForget(persistentAgentIdForSession, persistentConversationId, boundBootFit);
 					if (refreshed?.rebuilt) {
 						persistentAgentThreadForSession = refreshed.thread;
-						if (refreshed.rebuilt.before.value !== refreshed.rebuilt.after.value) {
+						if (isSharedServer() && refreshed.rebuilt.before.value !== refreshed.rebuilt.after.value) {
 							try {
-								const at = Date.now();
-								const line = roomChangeLineItem({ kind: "memory" }, at);
-								appendRoomChangeLine(persistentAgentIdForSession, { kind: "memory" }, at, String(line.id));
-								// A shared server's host is told as it is written; the desktop's page here.
-								if (!isSharedServer()) tellRoomOfLinesAfter(persistentAgentIdForSession, persistentConversationId, [line]);
+								appendRoomChangeLine(persistentAgentIdForSession, { kind: "memory" });
 							} catch (error) {
 								app.log.warn({ err: error }, "failed to write that the room's memory was taken afresh");
 							}
@@ -5286,6 +5801,9 @@ ${lines.join("\n")}`;
 			// failed): no settle before the turn's start holds it, and the turn's record replaces it.
 			const sender = isSharedServer() ? authorOfPerson(from ? pagePerson(from.req) : undefined) : undefined;
 			const resent = sender && typeof msg.id === "string" ? { conversationId: persistentConversationId, id: msg.id, author: sender } : undefined;
+			// Asked before anything of the message is paid for, and again once the session runs on the model that will answer.
+			const overSpendingLimit = () => spendingStop(persistentAgentIdForSession, (session as any)?.model?.provider);
+			const limitHolds = (await overSpendingLimit()) !== null;
 			let deleteWaitsNow = false;
 			if (!activePersistentWebTurn && !autoSummaryRunning) {
 				try { settleRoom(persistentAgentIdForSession, resent); } catch { /* the turn's own start settles again and refuses */ }
@@ -5297,13 +5815,27 @@ ${lines.join("\n")}`;
 			// a turn's end, or by a scheduled run) is bound to the new one below first: the check waits for the next message,
 			// so it never shortens a closed part. Nor while the runtime asks again after its overflow shortening: the message
 			// then meets the session's own refusal, as without the switch, and the part closes once that answer has landed.
-			if (!activePersistentWebTurn && !autoSummaryRunning && !deleteWaitsNow && !continuing && !closeAfterRetry && session && !session.isStreaming && oneChatOn(persistentAgentIdForSession) && !boundOnClosedFile() && !chatWentOn()) {
+			if (!activePersistentWebTurn && !autoSummaryRunning && !deleteWaitsNow && !continuing && session && !session.isStreaming && oneChatOn(persistentAgentIdForSession) && !boundOnClosedFile() && !chatWentOn() && !limitHolds) {
 				await shortenOneChatBeforeMessage();
 				if (refusedNow()) {
 					heldForSenderAway();
 					endSessionLeftDuringRebind();
 					return;
 				}
+			}
+			// "Stop remembering things" moves the switch before the session is bound again below, so this message is kept out
+			// and its answer follows the rules and tools of the switch as it now stands (learning-ask.ts).
+			if (!activePersistentWebTurn && !autoSummaryRunning && !continuing && !fromSchedule && !msg.again && !limitHolds && !isSharedServer() && !isTemporaryRoom(persistentAgentIdForSession)) {
+				const ask = learningAskOf(userAuthoredPromptText(String(msg.text ?? "")));
+				if (ask) try {
+					if (memoryOn(persistentAgentIdForSession) !== (ask.turn === "on")) {
+						setMemoryOn(persistentAgentIdForSession, ask.turn === "on");
+						noteMemorySwitched(persistentAgentIdForSession, persistentConversationId, ask.turn === "on");
+						learningMoved = ask.turn;
+						tellMemoryChanged(persistentAgentIdForSession);
+					}
+					learningAsked = ask;
+				} catch (error) { app.log.warn({ err: error, roomId: persistentAgentIdForSession }, "Learning could not be turned as the message asked: the room is told nothing of it"); }
 			}
 			// Workspace settings apply from the next message: when the room's
 			// effective workspace policy changed since this session was built
@@ -5324,18 +5856,15 @@ ${lines.join("\n")}`;
 					// A connector's saved key, address or sign-in rides along too: the session's connector library connects
 					// from its start's read until the session ends. Compared with both of the session's reads, so a save
 					// landing between them, and then taken back, still rebuilds. A print that can't be read is no change.
+					await openWhatWasClosed();
+					// One downloaded since, or a Chrome installed: the room has it from this message on.
+					const browserCame = !boundWithBrowser && roomBrowserOn(persistentAgentIdForSession) && await roomBrowserRunsHere();
 					const connectorsChanged = connectorsChangedSince(connectorPrintsNow?.(persistentAgentIdForSession)?.room ?? null, boundConnectorReads);
 					// Native provider search rides along for the same reason: the
 					// choice of which web_search this room offers is made at bind,
 					// so switching it in settings has to rebuild the session before
 					// the next message rather than at the next reconnect.
-					// A decision the resolver could not actually make is not a change:
-					// rebuilding the session on a momentary failure to read a
-					// credential store would cost the room its warm cache for a
-					// reason that has nothing to do with the setting. Keep what the
-					// session bound with until something readable says otherwise.
-					const liveNativeSearchDecision = resolveNativeProviderSearchDecision(boundSessionProviderId ?? undefined);
-					const liveNativeProviderSearch = liveNativeSearchDecision.indeterminate ? boundNativeProviderSearch : liveNativeSearchDecision.active;
+					const liveAiSearch = aiSearchPrint();
 					// An empty conversation follows the room's conversation pick until
 					// its first message: a pick made after it was bound (Room settings,
 					// Model) rebinds it before that message, and bindSession moves it.
@@ -5386,8 +5915,8 @@ ${lines.join("\n")}`;
 					const bound = promptDiagnosticsCurrentModel;
 					const registryNow = getWebChatModelRegistry();
 					const boundModelGone = sharedServerConversationModelRefusal(bound) !== null || (!!bound && !registryNow.getError() && !registryNow.find(bound.provider, bound.model));
-					const memorySwitchMoved = (memorySwitchChangedAt(persistentAgentIdForSession)?.getTime() ?? null) !== boundMemorySwitchAt;
-					if (!session || linkedRebindOwed || memorySwitchMoved || startTextMoved || boundOnClosedFile() || wentOn || recordSinceBind || emptyConversationMoves || boundModelGone || liveWorkspacePolicy.fingerprint.value !== boundWorkspaceFingerprint || liveMcpGrantsFingerprint !== boundMcpGrantsFingerprint || connectorsChanged || liveNativeProviderSearch !== boundNativeProviderSearch || liveGatewayAddress !== boundGatewayAddress) {
+					const memorySwitchMoved = (memorySwitchChangedAt(persistentAgentIdForSession)?.getTime() ?? null) !== boundMemorySwitchAt || notesSensitive(persistentAgentIdForSession) !== boundNotesSensitive;
+					if (!session || linkedRebindOwed || memorySwitchMoved || startTextMoved || boundOnClosedFile() || wentOn || recordSinceBind || emptyConversationMoves || boundModelGone || liveWorkspacePolicy.fingerprint.value !== boundWorkspaceFingerprint || liveMcpGrantsFingerprint !== boundMcpGrantsFingerprint || roomBrowserPrint(persistentAgentIdForSession) !== boundBrowserPrint || browserCame || connectorsChanged || liveAiSearch !== boundAiSearch || liveGatewayAddress !== boundGatewayAddress) {
 						void startSessionRebind().catch(() => {});
 						messageWaitsOnRebind = true;
 						try {
@@ -5428,6 +5957,18 @@ ${lines.join("\n")}`;
 					return;
 				}
 			}
+			const overLimit = await overSpendingLimit();
+			if (overLimit) {
+				reply({ type: "error", code: SPENDING_LIMIT_CODE, message: spendingStopSentence(overLimit), ...(typeof msg.id === "string" ? { id: msg.id } : {}) });
+				endSessionLeftDuringRebind();
+				return;
+			}
+			// One of the waiting line, or a disk that filled up during the rebind.
+			if (noRoomForMessage()) {
+				reply(messageNotSentFrame(msg.id));
+				endSessionLeftDuringRebind();
+				return;
+			}
 			if (!session) return;
 			// The rebind awaits, and a stop can begin meanwhile.
 			if (serverStopping()) {
@@ -5437,6 +5978,8 @@ ${lines.join("\n")}`;
 			}
 			// The conversation moved on from the failed answer (another window, or a step back this page never showed): the page sends the message again instead.
 			if (continuing && !session.canContinueAfterFailure()) {
+				// A failed message still on its way back: the page hears first where it is, or it would send it once more beside its not-sent copy.
+				await messageWayBack;
 				reply({ type: "error", code: "nothing_to_continue" });
 				endSessionLeftDuringRebind();
 				return;
@@ -5499,6 +6042,7 @@ ${lines.join("\n")}`;
 					return;
 				}
 				editTaken = true;
+				reminderEditedAway(persistentAgentIdForSession, stepped.entryId);
 				// A message a learn read: that part's notes go back before the new answer starts, and the part is learned again
 				// from what is left behind it (memory-learn.ts). A message no learn read finds no save and waits for nothing.
 				await learnAgainAfterEdit(persistentAgentIdForSession, persistentConversationId, stepped.entryId).catch((error) => app.log.warn({ err: error }, "an edited message's learned part was not taken back"));
@@ -5531,6 +6075,8 @@ ${lines.join("\n")}`;
 				promptText = left;
 				msg.text = left;
 				if (shown) msg.shown = { ...msg.shown, text: left };
+				// Its page drew them all, and saves its chat as it shows it.
+				reply({ type: "prompt_words", id: msg.id, text: left });
 				// The ones gone are another window's to settle: this message lets go only of those it still stands for.
 				sentInPlaceOf.splice(0, sentInPlaceOf.length, ...sentInPlaceOf.filter((id) => !goneMeanwhile.includes(id)));
 			}
@@ -5594,21 +6140,24 @@ ${lines.join("\n")}`;
 					try { removeEditedAwayItems(persistentAgentIdForSession, persistentConversationId, editedAwayIds); } catch {}
 				}
 				activePersistentWebTurn = { turnId: persistentTurnId, stopLimit, promptSettled: false, ...(typeof startedTurn.startedAt === "number" ? { startedAt: startedTurn.startedAt } : {}), ...(asker ? { asker } : {}), ...(fromSchedule ? { account: fromSchedule.ask.account } : {}) };
+				if (!isSharedServer()) tellAnswering(persistentAgentIdForSession, persistentConversationId, connectionId, { onPhone: () => answerOnPhone, session: liveSessionHandle, queued: () => pendingSteers.map(({ id, text }) => ({ id, text })), stopping: () => !!activePersistentWebTurn?.terminalReason, stop: stopAskedBeside });
 				// What the forget tool reads for this answer: only a message a person typed asks it (a Try again's is the failed
 				// answer's), and a waiting message's sender is read from a page of theirs in the room now.
 				let askerPage: RoomPage | undefined = fromSchedule ? undefined : from;
 				if (fromLine) roomHosts.get(persistentAgentIdForSession)?.hasPage((page) => (answersFor(page, fromLine.asker) ? ((askerPage = page), true) : false));
 				forgetTurn = { ...(fromSchedule ? { typed: [] } : continuing ? typedSinceLastAnswer((session as any)?.sessionManager) : { typed: [userAuthoredPromptText(String(msg.text ?? ""))] }), from: askerPage, read: false, ran: false };
 				// For the rooms list and the room's status, which say whose answer a card waits for, and for the asker's removal.
-				releaseRoomQuestions = trackRoomQuestions(persistentAgentIdForSession, { asker, waiting: () => uiContext.hasOpenQuestions(), pagesChanged: reviewAskerAway, accountLooked: declineGoneAccountCards, nobodyCanAnswer: (sentence) => {
+				releaseRoomQuestions = trackRoomQuestions(persistentAgentIdForSession, { asker, waiting: () => uiContext.hasOpenQuestions(), cards: () => ({ cards: uiContext.openCards(), watched: uiContext.watcher() !== "none" }), stepNow: () => turnProgress.stepNow, pagesChanged: reviewAskerAway, accountLooked: declineGoneAccountCards, nobodyCanAnswer: (sentence) => {
 					// Its asker was removed: nobody may answer this answer's questions, and nobody who may stop it is left, so the away limits count from here.
 					uiContext.detach(sentence, true);
 					if (!awayLimits?.everyone && !serverStopping()) armAwayLimits();
 				} });
 				turnProgress.toolsRunning.clear();
+				turnProgress.stepNow = undefined;
+				openQuestions.answerBegins(fromSchedule ? null : { message: continuing ? undefined : readTurnKey(msg.id) });
 				// The last turn's Stop answered its questions; this turn asks again.
 				uiContext.reopen();
-				answerFolders = new AnswerFolders();
+				answerFolders = new AnswerFolders(persistentAgentIdForSession);
 				answerSites = new AnswerSites();
 				roomPython.newAnswer();
 				// A room whose Commands are on starts getting the app's Python ready now, so the answer's thinking covers the download.
@@ -5618,7 +6167,7 @@ ${lines.join("\n")}`;
 					// An unreadable policy runs no command, so nothing to prepare.
 				}
 				try {
-					answerFree = boundBoxed() && roomReachesFreely(persistentAgentIdForSession, persistentConversationId, boundProtection, conversationFolderNow());
+					answerFree = roomReachesFreely(persistentAgentIdForSession, boundProtection, conversationFolderNow());
 				} catch {
 					answerFree = false;
 				}
@@ -5637,8 +6186,8 @@ ${lines.join("\n")}`;
 				pendingSteers = [];
 				requeueing = [];
 				takenAuthors = [];
-				// The last turn's pieces end here: its taken messages, and a landing the page never answered for.
-				keepPiece("taken messages", () => dropTakenSteers(persistentAgentIdForSession, persistentConversationId));
+				// The last turn's pieces end here: the messages taken back out of it, and a landing the page never answered for.
+				keepPiece("taken messages", () => endTakenSteers(persistentAgentIdForSession, persistentConversationId, readHeldMessages(persistentAgentIdForSession, persistentConversationId).map((message) => message.id)));
 				keepPiece("kept landing", () => dropKeptLanding(persistentAgentIdForSession, persistentConversationId));
 				// A continued turn sends no message of its own: its first user message is already a steer.
 				turnPromptMessageSeen = continuing;
@@ -5678,14 +6227,14 @@ ${lines.join("\n")}`;
 					: null;
 				// Try again follows the switch as its message first reached the assistant: carrying on the failed turn, the turn's
 				// own; sending it again whole (`again`, the page's id for it), that message's decision as it was kept, whatever was
-				// said since. One the room can't find stays out.
+				// said since. One the room can't find stays out, and so does an answer to what was said with Memory off.
 				const sentAgain = msg.type === "prompt" && (msg.again === true || typeof msg.again === "string");
 				// A message whose note tells the assistant of an answer learning keeps out (what an edit's replaced answer did, what
 				// was seen of an answer a Stop or a cut ended) is sent as while off: that note is lost, never the answer let in.
-				const tellsOfKeptOut = (): boolean => !continuing && (editNoteKeptOut(session as any) || (!!answerNoteFor(session!.agent.state.messages.at(-1)) && answersKeptOut()));
-				const decideAtSend = (leaf: string | null, sessionFile: string | undefined, branch: readonly any[]): TurnAtSend => continuing ? carriedOnTurn(leaf, sessionFile ? answersMessageSentOff(sessionFile, branch) : answersOldMessageSentOff(persistentAgentIdForSession, persistentConversationId))
+				const tellsOfKeptOut = (): boolean => !continuing && (editNoteKeptOut(session as any) || (!!answerNoteFor(session!.agent.state.messages.at(-1))?.shown && answersKeptOut()));
+				const decideAtSend = (leaf: string | null, sessionFile: string | undefined, branch: readonly any[]): TurnAtSend => continuing ? carriedOnTurn(leaf, sessionFile ? answersMessageSentOff(sessionFile, branch) || repliesToKeptOut(textFromParts([...branch].reverse().find((entry) => entry.message?.role === "user")?.message.content)) : answersOldMessageSentOff(persistentAgentIdForSession, persistentConversationId))
 					: sentAgain ? carriedOnTurn(leaf, messageSentOff(persistentAgentIdForSession, persistentConversationId, readTurnKey(msg.again)) || tellsOfKeptOut())
-					: turnAtSend(persistentAgentIdForSession, leaf, msg.memoryOff === true || tellsOfKeptOut());
+					: turnAtSend(persistentAgentIdForSession, leaf, (learningAsked ? learningAsked.alone : msg.memoryOff === true) || tellsOfKeptOut());
 				// A conversation of the old format has no session file: its turn's items are marked by their ids, before the
 				// running record keeps its question, which a restart lands.
 				const oldAtSend = !(session as any).sessionManager?.getSessionFile?.() && !session!.isStreaming ? decideAtSend(null, undefined, []) : undefined;
@@ -5702,7 +6251,7 @@ ${lines.join("\n")}`;
 				// frame, marked as a new answer's start, not a catch-up into one it already shows.
 				if (roomSocket) {
 					const question = continuing ? "" : keyedTurn ? keyedTurn.shown?.text ?? keyedTurn.strippedText : userAuthoredPromptText(String(msg.text ?? ""));
-					roomSocket.sendToOthers(JSON.stringify({ type: "turn_reattach", turnId: persistentTurnId, conversationId: persistentConversationId, settled: false, startsAnswer: true, ...(keyedTurn && !continuing ? { promptId: keyedTurn.key, promptFiles: keyedTurn.shown?.files ?? [] } : {}), ...(fromSchedule && keyedTurn ? { notEditable: keyedTurn.key } : {}), ...(question ? { userText: question } : {}), ...(turnStartAnchorItemId !== undefined ? { anchorItemId: turnStartAnchorItemId } : {}), ...(typeof startedTurn.startedAt === "number" ? { startedAt: startedTurn.startedAt } : {}), now: Date.now(), waiting: [] }), from);
+					roomSocket.sendToOthers(JSON.stringify({ type: "turn_reattach", turnId: persistentTurnId, conversationId: persistentConversationId, settled: false, startsAnswer: true, ...(keyedTurn && !continuing ? { promptId: keyedTurn.key, promptFiles: keyedTurn.shown?.files ?? [], promptCall: keyedTurn.shown?.call, ...quotesField(persistentAgentIdForSession, keyedTurn.key) } : {}), ...(fromSchedule && keyedTurn ? { notEditable: keyedTurn.key } : {}), ...(question ? { userText: question } : {}), ...(turnStartAnchorItemId !== undefined ? { anchorItemId: turnStartAnchorItemId } : {}), ...(typeof startedTurn.startedAt === "number" ? { startedAt: startedTurn.startedAt } : {}), now: Date.now(), waiting: [] }), from);
 					roomSocket.sendToOthers(JSON.stringify({ type: "turn_reattach_replay_done", turnId: persistentTurnId }), from);
 				}
 				if (keyedTurn && !continuing) sendSenders([[keyedTurn.key, keyedTurn.author]]);
@@ -5729,7 +6278,10 @@ ${lines.join("\n")}`;
 				} else {
 					const turnEffortChoice = settleConversationEffortChoice(persistentAgentIdForSession, persistentConversationId, session.thinkingLevel);
 					if (turnEffortChoice) applyRoomEffortToSession(session, turnEffortChoice);
+					// Someone waiting for a voice hears silence while the model thinks. Only this turn: the next typed one takes the stored level again.
+					if (msg.voice === true && turnEffortChoice && thinksLongerThanTalk(turnEffortChoice)) applyRoomEffortToSession(session, SPOKEN_TURN_EFFORT);
 				}
+				if (session.agent) withoutThinkingSummary(session.agent, msg.voice === true);
 				// A continued turn has no new text: no prompt to land, nothing to hand back.
 				// On a shared server the page lists its transfers beside its text (`transfers`), and the server puts them in
 				// front, from the stored queue and the page's own not yet saved, in the same step that takes them: a
@@ -5751,6 +6303,8 @@ ${lines.join("\n")}`;
 				if (oldDecided?.memoryOff && !oldAtSend?.memoryOff) noteOldTurnAtSend(persistentAgentIdForSession, persistentConversationId, keyedTurn?.key, turnStartAnchorItemId, "", oldDecided);
 				if (oldDecided) noteOldTransfersAtSend(persistentAgentIdForSession, persistentConversationId, promptTransfers, oldDecided);
 				const userText = continuing ? "" : promptText;
+				// What the message replies to goes in front of it on the way to the model alone: the consent text and the bubble keep the person's words.
+				const quotes = continuing || fromSchedule ? [] : replyQuotesOf(persistentAgentIdForSession, msg.id, heldOne?.from);
 				// Only what the person typed lands: never the model-written handoff
 				// blocks or app-written attachment notes the client prepends.
 				currentTurnUserTextForLanding = userAuthoredPromptText(userText);
@@ -5826,20 +6380,19 @@ ${lines.join("\n")}`;
 					// Before the answer's first frame: the page takes the replaced message and answer out, and says what was not undone.
 					if (edit && editTaken) sendTurnFrame({ type: "edit_applied", replaces: edit.replaces, ...(editLine ? { line: editLine } : {}) });
 					// A scheduled run's prompt and steps are the app's, never learned as hers (memory-off-marks.ts).
-					if (fromSchedule && !continuing) markScheduledPrompt(session!.sessionManager);
+					if (fromSchedule && !continuing) markScheduledPrompt(session!.sessionManager, fromSchedule.ask.byAi === true);
 					// What an edit's step back left done, for the edited message and for the same text sent again after a failed attempt.
 					// A scheduled prompt is the app's text, not the person's: a "/name" at its start is never read for a pick.
-					await stopLimit.race(withStopKeptBeforeStart(answerKey, session!.prompt(withPersistentRoomRestoredLiveThreadContext(withMemoryChanged({ back: memoryBack, byHand: memoryByHand, changedByHand: memoryChangedByHand, ...(memorySwitched === undefined ? {} : { switched: memorySwitched }) }, withRoomNotes(roomNotes?.notes ?? [], withAnswerNote(sentNote, withEditNote(continuing ? [] : keptBeforeNextMessage(session as any), fromSchedule ? userText : withPickedSkill(userText, asker?.kind === "person" ? asker.who : undefined)))))), serverHooks().promptOptions?.())));
+					await stopLimit.race(withStopKeptBeforeStart(answerKey, session!.prompt(withPersistentRoomRestoredLiveThreadContext(withMemoryChanged({ back: memoryBack, byHand: memoryByHand, changedByHand: memoryChangedByHand, ...(memorySwitched === undefined ? {} : { switched: memorySwitched }) }, (continuing || msg.onCall === true ? withSpokenConversationHint : withHowItCame)(withRoomNotes(roomNotes?.notes ?? [], withAnswerNote(sentNote, withEditNote(continuing ? [] : keptBeforeNextMessage(session as any), fromSchedule ? userText : withPickedSkill(withReplyQuotes(quotes, userText), asker?.kind === "person" ? asker.who : undefined)))), msg.voice === true && !fromSchedule && !isSharedServer(), session!.agent.state.messages))), promptOptions())));
 				}
 				if (!activePersistentWebTurn?.terminalReason) setActivePersistentWebTurnTerminalReason("completed");
 				await flushSessionEvents();
 				returnUntakenSteers();
 				if (session === sessionAtPromptStart) keepAnswerNote(activePersistentWebTurn?.turnId === persistentTurnId ? activePersistentWebTurn : null);
 				// A message the model could not answer goes back to the person (failed-prompt-step-back.ts); after Stop, only one no attempt answered.
-				// A message the runtime is about to ask again, once it shortened the conversation, stays where it is.
+				// A message the runtime asked again, once it shortened the conversation, stays where it is.
 				const askedAgain = overflowRecovery ? await stopLimit.race(overflowRecovery) : false;
 				overflowRecovery = undefined;
-				askedAgainPastTurn = askedAgain;
 				// A turn an away limit stopped, even in a wait to ask again, keeps its message above under the stop's line.
 				// A scheduled prompt was the app's: it is never handed to anyone.
 				if (!fromSchedule && session === sessionAtPromptStart && !askedAgain && !activePersistentWebTurn?.awayLimit) {
@@ -5853,15 +6406,14 @@ ${lines.join("\n")}`;
 				// A message handed back to the box got no answer, and a turn whose last attempt failed did not finish, whatever stayed above:
 				// either ends failed, never as a finished response.
 				const lastMessage = sessionAtPromptStart?.agent.state.messages.at(-1);
-				const endedFailed = stoppedForQuota || (lastMessage?.role === "assistant" && lastMessage.stopReason === "error");
+				const endedFailed = stoppedForQuota || overflowUnanswered || (lastMessage?.role === "assistant" && lastMessage.stopReason === "error");
 				if ((returnedPrompt || endedFailed) && activePersistentWebTurn?.turnId === persistentTurnId && activePersistentWebTurn.terminalReason === "completed") activePersistentWebTurn.terminalReason = "failed";
 				// A detached turn skips the auto-summarize recovery prompt: it is a
 				// rescue for a user watching an answer that never came, and nobody is watching.
 				// A turn that did not finish cleanly skips it too: after Stop, the
 				// tool-only shape IS the cancellation, not a missing answer, and the
-				// recovery would start a fresh paid turn the user just declined. So
-				// does one the runtime asks again itself, which would race it.
-				if (!detachedFromClient && !askedAgain && session === sessionAtPromptStart && activePersistentWebTurn?.terminalReason === "completed") {
+				// recovery would start a fresh paid turn the user just declined.
+				if (!detachedFromClient && session === sessionAtPromptStart && activePersistentWebTurn?.terminalReason === "completed") {
 					await stopLimit.race(maybeAutoSummarizeToolTurn());
 				}
 				// Every answer's end, also one that failed or was stopped and so sent no usage: after the step back, which takes a message handed back out of the conversation.
@@ -5918,7 +6470,10 @@ ${lines.join("\n")}`;
 				sendContextReading();
 			} finally {
 				// Refused before its turn began: no settle comes to end a session bound for it.
-				if (!persistentTurnId) endSessionLeftDuringRebind();
+				if (!persistentTurnId) {
+					if (editTaken) editedAnswerEnded(persistentAgentIdForSession, [], "handed-back");
+					endSessionLeftDuringRebind();
+				}
 				if (persistentTurnId) {
 					returnUntakenSteers();
 					const turn = activePersistentWebTurn?.turnId === persistentTurnId ? activePersistentWebTurn : null;
@@ -5933,12 +6488,21 @@ ${lines.join("\n")}`;
 						if (fromSchedule.toolsBefore && session === fromSchedule.toolsBefore.session) session?.setActiveToolsByName(fromSchedule.toolsBefore.names);
 						fromSchedule.ended = { turnId: persistentTurnId, reason: turn?.terminalReason ?? "failed", stoppedByServer: turn?.stoppedByServer === true, text: turnTrace.finalAssistantText ?? "", declined: autoDeclinedQuestions.titles().slice(fromSchedule.declinedBefore ?? 0) };
 					}
-					try { finishPersistentAgentTurn(persistentAgentIdForSession, persistentConversationId, { turnId: persistentTurnId, terminalReason: turn?.terminalReason ?? "failed" }); } catch {}
+					// A stop that sees the turn over still waits until its page has the message back.
+					const handedBack = returnedPrompt && !fromLine ? holdStopForLastWords() : undefined;
+					const landsAfterFinish = keyedTurn?.steps === turnSteps && keyedTurn.endedWhole === true;
+					const endedTurnId = persistentTurnId;
+					const dropLanded = () => { if (landsAfterFinish) dropRunningRecord(persistentAgentIdForSession, persistentConversationId, endedTurnId); };
+					let owesLanding = false;
+					try { finishPersistentAgentTurn(persistentAgentIdForSession, persistentConversationId, { turnId: persistentTurnId, terminalReason: turn?.terminalReason ?? "failed", keepsRecord: landsAfterFinish }); } catch {}
+					try { editedAnswerEnded(persistentAgentIdForSession, session?.sessionManager.getBranch() ?? [], returnedPrompt ? "handed-back" : turn?.terminalReason === "completed" ? "whole" : "cut"); } catch (error) { app.log.warn({ err: error }, "the reminder an edited message had set was not taken back"); }
 					answerFolders.end();
 					answerSites.end();
+					openRoomBrowser(persistentAgentIdForSession)?.rests();
 					answerFree = false;
 					void roomBox?.endTurn();
 					void windowsBox?.endTurn();
+					if (returnedPrompt && !fromLine) messageWayBack = new Promise((resolve) => { held.wayBackEnds = resolve; });
 					if (turnWindingDown?.turnId === persistentTurnId) { turnWindingDown.finish(); turnWindingDown = null; }
 					if (endHostAfterAnswer) {
 						endHostAfterAnswer = false;
@@ -5968,8 +6532,10 @@ ${lines.join("\n")}`;
 					// which decides only how the answer lands (no parking, no unseen
 					// marker for a conversation somebody is inside), or a person who
 					// watched the answer end before the stop closed the connection.
+					// A connection that only hands messages over watches nothing.
 					const adoptedByLiveSession = !!(cookingHandle && cookingHandle.adopterConnectionId);
-					const watchedByAdopter = adoptedByLiveSession || newerSessionWatchesThisConversation() || leftAfterAnswerEndedInStop;
+					const nobodyLooks = onlyHandsOver();
+					const watchedByAdopter = (adoptedByLiveSession && !adopterOnlyHandsOver(cookingHandle)) || newerSessionWatchesThisConversation() || leftAfterAnswerEndedInStop;
 					if (cookingHandle) {
 						// Settle the handle FIRST, synchronously with the landing:
 						// a connection consulting the registry after this line binds
@@ -5993,18 +6559,33 @@ ${lines.join("\n")}`;
 							// Kept in the room's folder, so the window that answers may be another one, after a restart too.
 							if (returnedPrompt?.id !== undefined) {
 								if (!conversationClosed()) writeKeptLanding(persistentAgentIdForSession, persistentConversationId, keyedLandingItemsOf(keyedSettle, turn?.terminalReason ?? "failed", { watched: true, stopCut: false }));
+								// The message waits in the room as not sent, which nobody was there to see. On a shared server that is its writer's alone, and the mark would be everyone's.
+								const missed = detachedFromClient ? !watchedByAdopter : nobodyLooks;
+								if (missed && turn?.terminalReason === "failed" && !turn.stoppedByServer && !isSharedServer()) recordPersistentAgentUnseenLandedAnswer(persistentAgentIdForSession, { threadId: persistentConversationId, turnId: persistentTurnId, terminalReason: "failed" });
 							} else if (returnedPrompt === undefined) {
 								// A server stop's cut says so in the file, as the close-time landing of an old-style turn does: the page's own line may never be saved.
 								const stopCut = turn?.stoppedByServer === true;
-								const watched = (!detachedFromClient && !stopCut) || watchedByAdopter;
+								const watched = (!detachedFromClient && !stopCut && !nobodyLooks) || watchedByAdopter;
 								const terminalReason = turn?.terminalReason ?? "failed";
 								const stopped = terminalReason === "cancelled" || terminalReason === "disconnect_cancelled";
-								const cutUntold = endedByForce && stopped && !stopCut && !stoppedBy && cutLeftUntold(keyedSettle.key, turn?.linesAtStop, detachedFromClient ? watchedByAdopter : socket.readyState === socket.OPEN);
-								landKeyed(keyedLandingItemsOf(keyedSettle, terminalReason, { watched, stopCut, awayLimit: turn?.awayLimit, cutUntold }), watched ? null : { turnId: persistentTurnId, terminalReason });
+								const cutUntold = endedByForce && stopped && !stopCut && !stoppedBy && cutLeftUntold(keyedSettle.key, turn?.linesAtStop, detachedFromClient ? watchedByAdopter : socket.readyState === socket.OPEN && !nobodyLooks);
+								const landing = keyedLandingItemsOf(keyedSettle, terminalReason, { watched, stopCut, awayLimit: turn?.awayLimit, cutUntold });
+								const unseen = watched && !turn?.askedAtStop ? null : { turnId: persistentTurnId, terminalReason, stoppedEarly: turn?.askedAtStop === true || (stopCut && terminalReason !== "completed") };
+								try {
+									landKeyed(landing, unseen);
+								} catch (error) {
+									// The answer stands on the page and nowhere else: kept as soon as it can be, and said there where the person can help.
+									app.log.warn({ err: error }, "an answer waits to be kept");
+									// Somebody may be in the conversation again by then.
+									owesLanding = true;
+									oweLanding(() => { landKeyed(landing, newerSessionWatchesThisConversation() ? null : unseen); dropLanded(); });
+									if (isDiskFullError(error)) sendToWatcher({ type: "error", code: DISK_FULL_CODE, message: answerNotKeptWords() });
+								}
 							}
 						} catch (error) {
 							app.log.warn({ err: error }, "failed to land keyed persistent-room turn");
 						}
+						if (!owesLanding) dropLanded();
 					} else if (detachedFromClient) {
 						// A message the step back handed back says its own line on the way in.
 						try { landDetachedTurnOutcome(persistentTurnId, turn?.terminalReason ?? "failed", { watchedByAdopter, handedBack: returnedPrompt?.id !== undefined }); } catch (error) { app.log.warn({ err: error }, "failed to land detached persistent-room turn outcome"); }
@@ -6040,32 +6621,31 @@ ${lines.join("\n")}`;
 						activePersistentWebTurn = null;
 					}
 					releaseRoomQuestions();
-					// Sent with Memory off: what the turn added is marked before any close carries the marks to a new file. One the
-					// runtime asks again keeps its note, which holds the answer still to come until the close or the next message.
+					turnProgress.stepNow = undefined;
+					// Sent with Memory off: what the turn added is marked before any close carries the marks to a new file.
 					// An answer that took a "forget" is marked the same way from right after her message, whatever it did, so no learn
 					// saves a note about the request from its steps; her message stays to be learned.
-					const markedOff = sentForMarks && (sentForMarks.memoryOff || (forgetTurn.ran && !isSharedServer())) ? { ...(forgetTurn.ran && forgetTurn.sent ? forgetTurn.sent.at : sentForMarks), memoryOff: true } : null;
-					if (markedOff && session && !askedAgainPastTurn) {
+					const markedOff = sentForMarks && (sentForMarks.memoryOff || ((forgetTurn.ran || forgetTurn.repeatsOff) && !isSharedServer())) ? { ...((forgetTurn.ran || forgetTurn.repeatsOff) && forgetTurn.sent ? forgetTurn.sent.at : sentForMarks), memoryOff: true } : null;
+					if (markedOff && session) {
 						try {
 							await markTurnSentWhileOff(persistentAgentIdForSession, (session as any).sessionManager?.getSessionFile?.(), markedOff, (session as any).sessionManager?.getBranch?.() ?? []);
 						} catch (error) {
 							app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a turn sent with Memory off could not be marked");
 						}
 					}
-					// A one-chat room's close waits for the runtime's ask-again, which runs on this session past the turn.
-					const closesAtEnd = oneChatOn(persistentAgentIdForSession);
-					closeAfterRetry = closesAtEnd && askedAgainPastTurn;
-					const closing = closesAtEnd && !askedAgainPastTurn ? startCloseAtTurnEnd() : Promise.resolve();
+					const closing = oneChatOn(persistentAgentIdForSession) ? startCloseAtTurnEnd() : Promise.resolve();
 					// A failed message goes back once that close is done, so its offer settles in the file the conversation goes on in.
 					if (returnedPrompt && !fromLine) {
-						await closing;
-						await giveBack(returnedPrompt, sender);
+						const failed = returnedPrompt;
+						handingBack = closing.then(() => giveBack(failed, sender)).finally(() => { handingBack = null; handedBack?.(); });
+						await handingBack;
 					}
 					// Said in a line after the answer, in each reader's words; a line that can't be written changes nothing else.
 					if (stoppedBy) try { appendRoomChangeLine(persistentAgentIdForSession, { kind: "stopped", by: stoppedBy }); } catch (error) { app.log.warn({ err: error }, "failed to write who stopped the answer"); }
 					serverHooks().answerLanded?.(persistentAgentIdForSession);
 					// A window that stepped back into the answer (its claimant) was shown it whole, as this connection was.
 					if (!isSharedServer()) tellLanded(persistentAgentIdForSession, persistentConversationId, [connectionId, ...(cookingHandle?.claimantConnectionId ? [cookingHandle.claimantConnectionId] : [])]);
+					tellAnswering(persistentAgentIdForSession, persistentConversationId, connectionId, null);
 					// The message is done, so a session bound for it after every page left ends with it.
 					if (!detachedFromClient) endSessionLeftDuringRebind();
 					// The answer is over, and with it any away limit a removal or an absent asker armed while others stayed in the room.
@@ -6117,12 +6697,21 @@ ${lines.join("\n")}`;
 						uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE);
 						if (!detachedFromClient && !endingForBoundary) retireConnection();
 					}
+					if (learningMoved) try { memorySwitchLineAfterAnswer(persistentAgentIdForSession, persistentConversationId, learningMoved === "on"); } catch (error) { app.log.warn({ err: error }, "the chat's line for Learning could not be written"); }
+					// Another folder was chosen in it: saved before the next message is taken. Every page reads Files again.
+					try {
+						const now = worksThereNow(persistentAgentIdForSession);
+						if (now) tellRoomRenamed(persistentAgentIdForSession);
+						if (now?.stays) sendWorksThere(now);
+					} catch (error) { app.log.warn({ err: error }, "the room goes on in the folder it had"); }
 					// The answer has landed: the room learns behind it (memory-learn.ts), never in front of her next message. Only
 					// a turn that ended with an answer: a message offered back to the box, or one left above with no answer, is
 					// never learned, and a learn's line must not land between it and its failure line.
-					if (returnedPrompt === undefined && turn?.terminalReason !== "failed") requestLearn(persistentAgentIdForSession, persistentConversationId, learnNowAsked && !fromSchedule ? "now" : "mark");
+					if (returnedPrompt === undefined && turn?.terminalReason !== "failed") requestLearn(persistentAgentIdForSession, persistentConversationId, !fromSchedule && (learnNowAsked || meansTheOneBefore(userAuthoredPromptText(String(msg.text ?? "")))) ? "now" : "mark");
 					// The room's old summaries become notes behind a message of hers that was answered, never behind a schedule's.
 					if (returnedPrompt === undefined && !fromSchedule && answeredOn && turn?.terminalReason === "completed") convertSummariesAfterAnswer(persistentAgentIdForSession, persistentConversationId, { provider: answeredOn.provider, model: answeredOn.id });
+					// A room nobody named gets its name from what the person just wrote.
+					if (returnedPrompt === undefined && !fromSchedule && answeredOn && turn?.terminalReason === "completed") nameRoomAfterAnswer(persistentAgentIdForSession, userAuthoredPromptText(String(msg.text ?? "")), { provider: answeredOn.provider, model: answeredOn.id });
 					// Her next pause begins with this answer, whatever becomes of this connection.
 					armPauseLearn(persistentAgentIdForSession, persistentConversationId);
 					learnNowAsked = false;
@@ -6160,7 +6749,7 @@ ${lines.join("\n")}`;
 				reply({ type: "steer_refused", id: read.id, answering: askedByOf(asker) });
 				return;
 			}
-			const request = read;
+			const request = remoteDeviceForSession ? { ...read, device: remoteDeviceForSession.id } : read;
 			const routed = cooking && !cooking.settled && cooking.claimantConnectionId === connectionId
 				? await cooking.steerTurn(connectionId, request, from && pagePerson(from.req), from)
 				: await routeSteer(request, from);
@@ -6210,6 +6799,10 @@ ${lines.join("\n")}`;
 				await withinLimit(windingDown, TURN_WINDING_DOWN_WAIT_MS, () => undefined);
 				if (socket.readyState !== socket.OPEN || sessionDisposed || refusedNow()) return;
 			}
+			// Several rooms asked at once, on the desktop only (round-table-run.ts).
+			const severalAsked = roundTableRooms(msg.targetRoomId);
+			const notTogether = severalAsked && roundTableRefusal(severalAsked, persistentAgentIdForSession);
+			if (notTogether) return consultError(notTogether);
 			// Asked after the wait, so a person whose access to it ended meanwhile is refused: once the consult is registered below,
 			// the end of their access ends it. Awaited only when it answers later, so that a Stop read with its consult still finds it.
 			const answer = serverHooks().roomRefusal?.(fromReq, String(msg.targetRoomId ?? "").trim());
@@ -6280,11 +6873,12 @@ ${lines.join("\n")}`;
 			// The whole answer joins the conversation (joinConsultAnswer), and every page of its asker shows it from the frame.
 			// One the conversation already holds joins nothing more; one that cannot join ends failed, saying why, and nothing
 			// of it is written.
-			const joinConsult = (end: { text: string; l1bFingerprint: unknown; generatedAt: unknown }) => {
+			const joinConsult = (end: { text: string; l1bFingerprint: unknown; generatedAt: unknown; table?: RoundTable }) => {
 				const fingerprint = end.l1bFingerprint as { algorithm?: unknown; value?: unknown } | undefined;
 				// What keeps it here, as its block tells the room: noteConsultAtJoin's own rule, read once for both.
 				const keptOut = askedOff || consult.readKeptOut === true || turnAtSend(persistentAgentIdForSession, null).memoryOff;
-				const { item, block } = consultJoinOf({
+				const keeping = isSharedServer() ? "remember" : keptOut ? "out" : "learns";
+				const { item, block } = end.table ? roundTableJoinOf({ consultId, table: end.table, question: consult.question, requestedAt: consult.card.requestedAt, now: new Date(), keeping }) : consultJoinOf({
 					consultId,
 					targetRoomId: consult.targetRoomId,
 					displayName: consult.started?.targetDisplayName ?? consult.targetRoomId,
@@ -6297,7 +6891,7 @@ ${lines.join("\n")}`;
 						requestedAt: consult.card.requestedAt,
 					}],
 					now: new Date(),
-					keeping: isSharedServer() ? "remember" : keptOut ? "out" : "learns",
+					keeping,
 				});
 				let joined: ReturnType<typeof joinConsultAnswer>;
 				// Read from a chat holding a message learning never reads, its item is marked kept out too (refeedsKeptOutAnswer).
@@ -6315,8 +6909,55 @@ ${lines.join("\n")}`;
 				const shown = stored?.items.find((each) => String((each as { id?: unknown } | null)?.id ?? "") === item.id) ?? item;
 				sendConsultFrame(consult, { type: "consult_joined", consultId, item: shown, pendingTransfers: readConsultHandoffQueue(stored?.pendingHandoffs) });
 			};
+			// The asked room reads this chat too, on the desktop, with the rooms' answers that joined it: those the person's
+			// next message will bring come from the conversation's stored queue, as answer blocks only. On a shared server the
+			// asked room's members may not be in this chat: it stays here. When the chat held what learning keeps out, the answer,
+			// which can repeat it, joins kept out too, and so does a follow-up's, which re-feeds an answer that joined kept out.
+			// A part closed since this window bound (a delete's, say) leaves its session on the old file, which may still hold
+			// what the close left out: the chat is read from the file the conversation names now, as a message's turn is.
+			const chatForAsked = async () => {
+				if (!isSharedServer() && (workspaceRebindInFlight || boundOnClosedFile())) await startSessionRebind().catch(() => {});
+				const chatSession = (session as any)?.sessionManager;
+				const waiting = storedTransfers();
+				const read = isSharedServer() ? undefined : consultChatOf(chatSession, waiting);
+				const refed = Array.isArray(msg.priorExchanges) ? msg.priorExchanges.map((exchange: { answerMarkdown?: unknown } | null) => String(exchange?.answerMarkdown ?? "")) : [];
+				if (read && (chatHeldKeptOut(persistentAgentIdForSession, persistentConversationId, read, waiting, !!chatSession && !chatSession.getSessionFile?.()) || refeedsKeptOutAnswer(persistentAgentIdForSession, persistentConversationId, refed))) consult.readKeptOut = true;
+				return read?.chat;
+			};
 			let consulted: { room: string; model: PersistentAgentModelLock } | undefined;
 			try {
+				if (severalAsked) {
+					// This room's own model compares: it reads the answers with the person's next message anyway.
+					const here = getPersistentAgentStatusForMaintenance(persistentAgentIdForSession);
+					const model = consultedRoomModel(here.id, here.displayName || here.id);
+					const remote = !!(fromReq as any).exxRemoteDevice;
+					const chat = await chatForAsked();
+					const table = await runRoundTable({
+						id: consultId,
+						question,
+						roomIds: severalAsked,
+						fromRoomId: persistentAgentIdForSession,
+						...(chat ? { chat } : {}),
+						compareOn: model,
+						bill: { agent: persistentAgentIdForSession, kind: "consult" },
+						...(remote ? { hidden: (roomId: string) => remoteRoomExposure.isHidden(roomId) } : {}),
+						signal: consult.abort.signal,
+						onTable: (now) => {
+							consult.table = now;
+							if (!consult.started) {
+								consult.started = { targetDisplayName: namesTogether(now.seats.map((seat) => seat.name)), model };
+								sendConsultFrame(consult, { type: "consult_started", consultId, targetRoomId, targetDisplayName: consult.started.targetDisplayName, model });
+							}
+							sendConsultFrame(consult, { type: "consult_table", consultId, table: now });
+						},
+					});
+					if (consult.abort.signal.aborted) return consultStopped();
+					if (!table.seats.some((seat) => seat.state === "answered")) return consultEnded(NOBODY_ANSWERED);
+					const end = { text: roundTableText(table), l1bFingerprint: null, generatedAt: new Date().toISOString(), table, warnings: [] };
+					consult.outcome = { phase: "done", end };
+					sendConsultFrame(consult, { type: "consult_end", consultId, ...end });
+					return joinConsult(end);
+				}
 				// A room hidden from the paired device that asks ends as a missing room does, before anything of it is read.
 				if ((fromReq as any).exxRemoteDevice) {
 					const targetId = validatePersistentAgentId(targetRoomId);
@@ -6329,18 +6970,7 @@ ${lines.join("\n")}`;
 				consulted = { room: label, model };
 				consult.started = { targetDisplayName: label, model };
 				sendConsultFrame(consult, { type: "consult_started", consultId, targetRoomId: targetStatus.id, targetDisplayName: label, model });
-				// The asked room reads this chat too, on the desktop, with the rooms' answers that joined it: those the person's
-				// next message will bring come from the conversation's stored queue, as answer blocks only. On a shared server the
-				// asked room's members may not be in this chat: it stays here. When the chat held what learning keeps out, the answer,
-				// which can repeat it, joins kept out too, and so does a follow-up's, which re-feeds an answer that joined kept out.
-				// A part closed since this window bound (a delete's, say) leaves its session on the old file, which may still hold
-				// what the close left out: the chat is read from the file the conversation names now, as a message's turn is.
-				if (!isSharedServer() && (workspaceRebindInFlight || boundOnClosedFile())) await startSessionRebind().catch(() => {});
-				const chatSession = (session as any)?.sessionManager;
-				const waiting = storedTransfers();
-				const read = isSharedServer() ? undefined : consultChatOf(chatSession, waiting);
-				const refed = Array.isArray(msg.priorExchanges) ? msg.priorExchanges.map((exchange: { answerMarkdown?: unknown } | null) => String(exchange?.answerMarkdown ?? "")) : [];
-				if (read && (chatHeldKeptOut(persistentAgentIdForSession, persistentConversationId, read, waiting, !!chatSession && !chatSession.getSessionFile?.()) || refeedsKeptOutAnswer(persistentAgentIdForSession, persistentConversationId, refed))) consult.readKeptOut = true;
+				const chat = await chatForAsked();
 				const response = await buildConsultAnswer(
 					// §8.1: the client holds the conversation; `priorExchanges` re-feeds
 					// B's own earlier Q/A. buildConsultAnswer validates the wire shape
@@ -6389,7 +7019,7 @@ ${lines.join("\n")}`;
 						recordWorkerUsage(persistentAgentIdForSession, "consult", modelLock, workerResult.usage, undefined, billedTo);
 						return workerResult;
 					},
-					{ resolveModelWindow: consultModelWindow, ...(read ? { chat: read.chat } : {}) },
+					{ resolveModelWindow: consultModelWindow, ...(chat ? { chat } : {}) },
 				);
 				if (consult.abort.signal.aborted) {
 					consultStopped();
@@ -6439,6 +7069,11 @@ ${lines.join("\n")}`;
 				return;
 			}
 			if (held.outcome.phase !== "streaming") return;
+			// Several rooms asked: going on without one of them, or without the comparison, stops nothing else.
+			if (typeof msg.skip === "string") {
+				skipAtRoundTable(consultId, msg.skip);
+				return;
+			}
 			held.stoppedBy ??= "you";
 			held.abort.abort();
 		} else if (msg.type === "consult_done") {
@@ -6459,21 +7094,6 @@ ${lines.join("\n")}`;
 			const onTheirWay = [...claimedTransfers(), ...(cooking && !cooking.settled && cooking.conversationId === persistentConversationId ? cooking.claimedTransfers() : [])];
 			try { removed = removeJoinedConsult(persistentAgentIdForSession, persistentConversationId, consultId, onTheirWay, unsavedSessionEntries()); } catch (error) { app.log.warn({ err: error }, "an answer that joined the conversation could not be taken out"); }
 			if (removed) reply({ type: "consult_removed", consultId, pendingTransfers: removed.pendingHandoffs });
-		} else if (msg.type === "task_abort") {
-			// Same stale-id discipline. Artifacts already on disk are kept — only
-			// the running worker dies. Registry-resolved (option 4): this
-			// connection can stop a task an EARLIER connection launched.
-			const taskId = String(msg.taskId ?? "").trim();
-			if (!taskId) return;
-			abortSpecialistTask(persistentAgentIdForSession, taskId);
-		} else if (msg.type === "task_iterate") {
-			if (serverStopping()) {
-				reply({ type: "task_iterate_result", ok: false, reason: SERVER_STOPPING_SENTENCE, code: SERVER_STOPPING_CODE });
-				return;
-			}
-			// Specialists are switched off: a page from before still sending a
-			// change request is told so, after the stop's own refusal above.
-			reply({ type: "task_iterate_result", ok: false, reason: SPECIALISTS_OFF_SENTENCE });
 		}
 	};
 	// Each frame's handling has its own key for who an answer it begins is for (room-answer-asker.ts). A message's
@@ -6488,6 +7108,7 @@ ${lines.join("\n")}`;
 		} finally {
 			// Its turn ran, so its words are the conversation's; or it was refused, and its words are held in their place.
 			if (held.began || held.refused) held.letHeldGo?.();
+			held.wayBackEnds?.();
 			// A turn or a message to it may have ended a resend: landed, back, or taken back.
 			settleResendingNow();
 			stopsBeforeStart.delete(answerKey);
@@ -6613,8 +7234,10 @@ ${lines.join("\n")}`;
 	// connection that silently ate some of its frames is worse than one that
 	// says it could not keep them.
 	pageSocket.off("message", holdFrameUntilListener);
-	if (roomSocket) roomSocket.on("message", receiveSocketMessage);
-	else socket.on("message", (raw: Buffer) => receiveSocketMessage(raw));
+	// A frame whose handling fails is that frame's fault alone: left to itself, the rejection would end the server with every other room's answer.
+	const frameFailed = (error: unknown) => { app.log.error({ err: error }, "a frame of a room's connection failed"); };
+	if (roomSocket) roomSocket.on("message", (raw: Buffer, from: RoomPage) => { receiveSocketMessage(raw, from).catch(frameFailed); });
+	else socket.on("message", (raw: Buffer) => { receiveSocketMessage(raw).catch(frameFailed); });
 	const replayHeldFrames = (frames: Buffer[], overflowed: boolean, from: RoomPage | undefined, to: (frame: unknown) => void) => {
 		if (overflowed) {
 			to({ type: "error", message: "too many messages arrived before the room finished opening; reload the room and send that again" });
@@ -6734,7 +7357,7 @@ ${lines.join("\n")}`;
 				const keyedPrompt = keyedTurn && keyedTurn.steps === turnSteps && !keyedTurn.continued ? keyedTurn : null;
 				const turnId = cooking?.turnId ?? activePersistentWebTurn?.turnId ?? "";
 				const userText = cooking ? cooking.userText : keyedPrompt ? keyedPrompt.shown?.text ?? keyedPrompt.strippedText : currentTurnUserTextForLanding;
-				const prompt = cooking ? (cooking.promptId !== undefined ? { promptId: cooking.promptId, promptFiles: cooking.promptFiles ?? [] } : {}) : keyedPrompt ? { promptId: keyedPrompt.key, promptFiles: keyedPrompt.shown?.files ?? [] } : {};
+				const prompt = cooking ? (cooking.promptId !== undefined ? { promptId: cooking.promptId, promptFiles: cooking.promptFiles ?? [], promptCall: cooking.promptCall, ...quotesField(persistentAgentIdForSession, cooking.promptId) } : {}) : keyedPrompt ? { promptId: keyedPrompt.key, promptFiles: keyedPrompt.shown?.files ?? [], promptCall: keyedPrompt.shown?.call, ...quotesField(persistentAgentIdForSession, keyedPrompt.key) } : {};
 				let anchorItemId = cooking ? cooking.anchorItemId : turnStartAnchorItemId;
 				try { anchorItemId = earlierTurnsAnchorItemId(items ?? [], anchorItemId, cooking ? cooking.earlierPromptsAfterAnchor : turnStartEarlierPrompts); } catch {}
 				const startedAt = cooking ? cooking.startedAt : activePersistentWebTurn?.startedAt;
@@ -6743,17 +7366,19 @@ ${lines.join("\n")}`;
 				for (const frame of cooking ? cooking.bufferedTurnFrames() : turnFrameBuffer) {
 					try { page.socket.send(frame); } catch {}
 				}
-				toPage({ type: "turn_reattach_replay_done", turnId });
+				toPage({ type: "turn_reattach_replay_done", turnId, questionsNext: true });
 				const senders = sendersFrame(persistentAgentIdForSession, cooking ? cooking.authors() : runningTurnAuthors());
 				if (senders) toPage(senders(page.req));
 				const sendText = (text: string) => { try { page.socket.send(text); } catch {} };
 				const asker = activePersistentWebTurn?.asker;
 				const account = activePersistentWebTurn?.account;
-				if (cooking) cooking.catchUpQuestions(connectionId, page, sendText);
-				else {
-					declineGoneAccountCards();
-					uiContext.catchUp((frame) => sendText(questionFor(page, frame, asker, persistentAgentIdForSession, account)));
-				}
+				try {
+					if (cooking) cooking.catchUpQuestions(connectionId, page, sendText);
+					else {
+						declineGoneAccountCards();
+						uiContext.catchUp((frame) => sendText(questionFor(page, frame, asker, persistentAgentIdForSession, account)));
+					}
+				} finally { toPage({ type: "turn_reattach_questions_done", turnId }); }
 			}
 			held.stopHolding();
 			// The room was closed while this page joined (its conversation moved, it went, its session ended): the page opens
@@ -6857,7 +7482,12 @@ ${lines.join("\n")}`;
 	// the unseen marker like any landing nobody watched.
 	const newerSessionWatchesThisConversation = (): boolean => {
 		const otherLiveSession = persistentRoomLiveSessions.get(persistentAgentIdForSession);
-		return !!otherLiveSession && otherLiveSession !== liveSessionHandle && otherLiveSession.conversationId === persistentConversationId;
+		return !!otherLiveSession && otherLiveSession !== liveSessionHandle && !otherLiveSession.handsOver && otherLiveSession.conversationId === persistentConversationId;
+	};
+	/** The connection that took this answer on came only to hand messages over. */
+	const adopterOnlyHandsOver = (cooking: DetachedCookingTurnHandle | null): boolean => {
+		const live = persistentRoomLiveSessions.get(persistentAgentIdForSession);
+		return !!live?.handsOver && live.connectionId === cooking?.adopterConnectionId;
 	};
 
 	// Lands the settled answer the client never persisted: from the close
@@ -6879,7 +7509,7 @@ ${lines.join("\n")}`;
 			if (persisted && persisted.state !== "closed" && unsaved) {
 				// A partial the stop cut lands as cut: the stop's line, parked, marked unseen. Only a newer session inside the conversation watches it.
 				const stopCut = closeLandingSnapshot.stoppedByServer === true;
-				landDetachedTurnOutcome(closeLandingSnapshot.turnId, stopCut ? "failed" : "completed", { snapshot: closeLandingSnapshot, watchedByAdopter: (!stopCut && serverStopping()) || newerSessionWatchesThisConversation() });
+				landDetachedTurnOutcome(closeLandingSnapshot.turnId, stopCut ? "failed" : "completed", { snapshot: closeLandingSnapshot, watchedByAdopter: (!stopCut && serverStopping() && !liveSessionHandle.handsOver) || newerSessionWatchesThisConversation() });
 			}
 		} catch (error) {
 			app.log.warn({ err: error }, "failed to land the settled turn answer on close");
@@ -6888,11 +7518,6 @@ ${lines.join("\n")}`;
 
 	socket.on("close", () => {
 		app.log.info("ws client disconnected");
-		// A specialist task started before they were switched off survives the
-		// connection (it belongs to the room, not to the tab). This connection merely stops being the room's sink;
-		// endings nobody hears finalize with noticed:false and arrive as
-		// away-notices on the next connect.
-		unbindSpecialistSink(persistentAgentIdForSession, sendChecked);
 		// The record's writer goes back with the host; a turn that cooks on keeps lending it until its session ends (then
 		// the erase opens the record itself), or a host that opens next lends its own.
 		if (!turnKeepsCookingOnClose()) lentRecord?.();
@@ -6904,7 +7529,7 @@ ${lines.join("\n")}`;
 		if (turnKeepsCookingOnClose()) {
 			detachedFromClient = true;
 			// Still detached, so the lock, the stop's wait and the landing stay with the turn; it lands as watched, as a settled answer closed by the stop does.
-			leftAfterAnswerEndedInStop = serverStopping() && answerAlreadyEnded((session as any)?.agent?.state?.messages);
+			leftAfterAnswerEndedInStop = serverStopping() && !liveSessionHandle.handsOver && answerAlreadyEnded((session as any)?.agent?.state?.messages);
 			detachedCookingRooms.add(persistentAgentIdForSession);
 			declinedByStop = false;
 			// The questions wait for the person, unless only the page that left could answer them.
@@ -6921,7 +7546,7 @@ ${lines.join("\n")}`;
 				// The turn's own prompt, which a landing restores: the consent text follows the newest taken message.
 				// A keyed question goes back as its bubble showed it, by id.
 				userText: keyedPrompt ? keyedPrompt.shown?.text ?? keyedPrompt.strippedText : currentTurnUserTextForLanding,
-				...(keyedPrompt ? { promptId: keyedPrompt.key, promptFiles: keyedPrompt.shown?.files ?? [] } : {}),
+				...(keyedPrompt ? { promptId: keyedPrompt.key, promptFiles: keyedPrompt.shown?.files ?? [], promptCall: keyedPrompt.shown?.call } : {}),
 				anchorItemId: turnStartAnchorItemId,
 				earlierPromptsAfterAnchor: turnStartEarlierPrompts,
 				...(typeof activePersistentWebTurn?.startedAt === "number" ? { startedAt: activePersistentWebTurn.startedAt } : {}),
@@ -6934,7 +7559,7 @@ ${lines.join("\n")}`;
 				bufferedTurnFrames: () => [...turnFrameBuffer],
 				record: () => turnRecord,
 				releaseReplayBuffer: () => releaseTurnFrameBuffer(),
-				claim: (claimant, releaseLock, onDisplaced) => {
+				claim: (claimant, releaseLock, onDisplaced, onPhone) => {
 					if (handle.claimantConnectionId !== claimant) {
 						// A previous claimant's lock record was just taken over; its
 						// release is owner-checked, so invoking it only stops that
@@ -6953,7 +7578,10 @@ ${lines.join("\n")}`;
 						cookingTurnSink = null;
 						adopterOnSettled = null;
 						adopterOnDisplaced = null;
-						try { displaced?.(); } catch {}
+						// The windows that only follow the answer name the screen it is on now.
+						answerOnPhone = onPhone;
+						tellQueuedBeside(persistentAgentIdForSession, persistentConversationId, connectionId);
+						try { displaced?.(onPhone); } catch {}
 					}
 					handle.claimantConnectionId = claimant;
 					adopterReleaseLock = releaseLock;
@@ -7071,5 +7699,9 @@ ${lines.join("\n")}`;
 			}
 		});
 	});
+	// Every page left while the first bind started the session's extensions: that close came before the handler above, so
+	// nothing would end this session, and it stayed in memory with its whole chat for as long as the app ran.
+	// A message that came first keeps it, and ends it once it is done.
+	if (socket.readyState !== socket.OPEN && !roomSocket?.joining() && stopsBeforeStart.size === 0) await disposeSessionAfterAbortIfNeeded();
 });
 

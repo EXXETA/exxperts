@@ -139,6 +139,14 @@ registerPermissions({
 assert.ok(toolCallHandler, "permissions registered local-files background bash marker handler");
 const localFilesBackgroundBashResult = await toolCallHandler!({ toolName: "bash", input: {} }, ctx);
 assert.equal(localFilesBackgroundBashResult?.block, true, "background persistent room should block bash even when room default has bash enabled");
+process.env.EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT = "job";
+registerPermissions({
+	on(name: string, handler: any) {
+		if (name === "tool_call") toolCallHandler = handler;
+	},
+} as any);
+for (const toolName of ["bash", "hand_over_file"]) assert.equal(await toolCallHandler!({ toolName, input: {} }, ctx), undefined, `a long job with commands can use ${toolName}`);
+assert.equal((await toolCallHandler!({ toolName: "run_outside_box", input: {} }, ctx))?.block, true, "a long job never runs a command outside its box");
 process.env.EXXETA_PERSISTENT_ROOM_WORKSPACE_ACCESS_MODE = "bounded";
 process.env.EXXETA_PERSISTENT_ROOM_EXECUTION_CONTEXT = "manual";
 toolCallHandler = undefined;

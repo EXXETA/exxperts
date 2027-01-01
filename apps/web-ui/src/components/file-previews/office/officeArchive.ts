@@ -6,6 +6,7 @@ import { columnDigitWidth } from "./sheet-sizing";
 
 import {
   OFFICE_PREVIEW_MAX_BYTES,
+  CHART_VALUES_MAX,
   OFFICE_PREVIEW_MAX_COLUMNS,
   OFFICE_PREVIEW_MAX_ROWS,
   type OfficeWorkerRequest,
@@ -282,6 +283,8 @@ function boundedWorksheet(
   let dataEnd = 0;
   let emptyData = false;
   let depth = 0;
+  // A button's or an embedded file's place has a row in a namespace of its own.
+  let sheetNames = "";
   let row = 0;
   let explicitRow = false;
   let rowTag = "";
@@ -316,9 +319,10 @@ function boundedWorksheet(
   parser.on("opentag", (tag) => {
     depth++;
     if (depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
+    if (depth === 1) sheetNames = tag.uri;
     if (
-      (tag.local === "row" && depth !== 3) ||
-      (tag.local === "c" && depth !== 4) ||
+      (tag.local === "row" && depth !== 3 && tag.uri === sheetNames) ||
+      (tag.local === "c" && depth !== 4 && tag.uri === sheetNames) ||
       ((tag.local === "dimension" || tag.local === "sheetData") && depth !== 2)
     )
       throw new PreviewError({ code: "workbook-structure" });
@@ -350,7 +354,6 @@ function boundedWorksheet(
         .replace(/\/>$/, ">");
       column = 0;
       cells = rows.get(row) ?? new Map<number, string>();
-      if (row > OFFICE_PREVIEW_MAX_ROWS) throw new PreviewError({ code: "workbook-too-many-rows" });
     } else if (depth === 4 && tag.local === "c") {
       const ref = attribute("r");
       const position = ref ? coordinate(ref) : { col: column + 1, line: row };
@@ -359,8 +362,8 @@ function boundedWorksheet(
       if (row < 1 || position.line !== row)
         throw new PreviewError({ code: "workbook-inconsistent-rows" });
       if (row > OFFICE_PREVIEW_MAX_ROWS || column > OFFICE_PREVIEW_MAX_COLUMNS) {
-        truncated = true;
-        budget.partial = true;
+        // One that has only a look loses nothing.
+        if (!tag.isSelfClosing) truncated = budget.partial = true;
         return;
       }
       maxRow = Math.max(maxRow, row);
@@ -550,7 +553,7 @@ function boundedWorksheet(
   };
 }
 
-function workbookColumnDigitWidth(xml: string) {
+export function workbookColumnDigitWidth(xml: string) {
   const blocks = new Set<string>();
   const fonts: { family?: string; points?: number }[] = [];
   let fontId: number | undefined;
@@ -592,6 +595,79 @@ function workbookColumnDigitWidth(xml: string) {
   parser.write(xml).close();
   const font = fonts[fontId ?? 0] ?? fonts[0];
   return columnDigitWidth(font?.family, font?.points);
+}
+
+/** A chart with nothing in it: the engine keeps its place on the sheet, and the sheet says there that it can't be shown. */
+const EMPTY_CHART = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>';
+/** Past this a chart's file is not read at all. One with as many values as are drawn has a tenth of it. */
+const CHART_BYTES = 4 * 1024 * 1024;
+const CHARTS_READ_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Python's openpyxl says a chart's names are numbers, whatever the cells hold. Excel looks at the cells and shows them;
+ * the engine would count 1, 2, 3. As words it shows months, dates and per cents as the cells do.
+ */
+const namesAsWords = (xml: string) =>
+  xml.replace(/<((?:\w+:)?)cat>\s*<\1numRef>\s*(<\1f>[^<]*<\/\1f>)\s*<\/\1numRef>\s*<\/\1cat>/g, "<$1cat><$1strRef>$2</$1strRef></$1cat>");
+
+/** Python's openpyxl gives a chart that fills a sheet of its own no size, as Excel fits it to the window: here it gets one, 1,000 by 640 points of the screen. */
+const NO_SIZE = /(<(?:\w+:)?absoluteAnchor>\s*<(?:\w+:)?pos\b[^<>]*>\s*<(?:\w+:)?ext\s+)cx="0"\s+cy="0"/g;
+const SHEET_CHART = { cx: 9_525_000, cy: 6_096_000 };
+
+/**
+ * Finds the charts that hold a copy of all their values, and empties those with more than can be drawn or with broken
+ * markup, which the engine would leave out without a trace.
+ */
+export async function boundCharts(archive: JSZip): Promise<[part: string, values: number][]> {
+  const own: [part: string, values: number][] = [];
+  let read = 0;
+  for (const file of archive.file(/(?:^|\/)drawings\/[^/]+\.xml$/i)) {
+    const xml = await file.async("string");
+    const sized = xml.replace(NO_SIZE, `$1cx="${SHEET_CHART.cx}" cy="${SHEET_CHART.cy}"`);
+    if (sized !== xml) archive.file(file.name, sized);
+  }
+  for (const file of Object.values(archive.files)) {
+    if (file.dir || !/(?:^|\/)charts\/[^/]+\.xml$/i.test(file.name)) continue;
+    const xml = await file.async("string");
+    read += xml.length;
+    let references = 0, copies = 0, values = 0, root = "";
+    let bounded = xml.length <= CHART_BYTES && read <= CHARTS_READ_BYTES;
+    if (bounded)
+      try {
+        const parser = xmlParser();
+        parser.on("opentag", ({ local }) => {
+          root ||= local;
+          if (local === "numRef" || local === "strRef" || local === "multiLvlStrRef") references++;
+          else if (local === "numCache" || local === "strCache" || local === "multiLvlStrCache") copies++;
+          else if (local === "pt") values++;
+        });
+        parser.on("error", (error) => {
+          throw error;
+        });
+        parser.write(xml).close();
+        bounded = values <= CHART_VALUES_MAX;
+      } catch {
+        bounded = false;
+      }
+    // Its colours and styles stand beside a chart.
+    if (root && root !== "chartSpace") continue;
+    if (!bounded) archive.file(file.name, EMPTY_CHART);
+    else if (copies >= references) own.push([file.name, values]);
+    else archive.file(file.name, namesAsWords(xml));
+  }
+  return own;
+}
+
+/** The preview changes nothing in the file, and a protected sheet would refuse its charts their values. */
+const unprotected = (xml: string) =>
+  xml.replace(/<((?:\w+:)?sheetProtection)\b[^<>]*>(?:\s*<\/\1\s*>)?/g, "");
+
+export function workbookThemeFonts(theme: string) {
+  const typeface = (font: string, fallback: string) =>
+    new RegExp(
+      `<(?:[\\w.-]+:)?${font}\\b[^>]*>\\s*<(?:[\\w.-]+:)?latin\\b[^>]*\\btypeface\\s*=\\s*["']([^"']+)["']`,
+    ).exec(theme)?.[1] ?? fallback;
+  return { major: typeface("majorFont", "Calibri Light"), minor: typeface("minorFont", "Calibri") };
 }
 
 async function boundWorkbook(archive: JSZip) {
@@ -640,15 +716,7 @@ async function boundWorkbook(archive: JSZip) {
     sheetPaths.push(path);
   });
   workbook.write((await archive.file("xl/workbook.xml")?.async("string")) ?? "").close();
-  const theme = (await archive.file(themePath)?.async("string")) ?? "";
-  const typeface = (font: string, fallback: string) =>
-    new RegExp(
-      `<(?:[\\w.-]+:)?${font}\\b[^>]*>\\s*<(?:[\\w.-]+:)?latin\\b[^>]*\\btypeface\\s*=\\s*["']([^"']+)["']`,
-    ).exec(theme)?.[1] ?? fallback;
-  const themeFonts = {
-    major: typeface("majorFont", "Calibri Light"),
-    minor: typeface("minorFont", "Calibri"),
-  };
+  const themeFonts = workbookThemeFonts((await archive.file(themePath)?.async("string")) ?? "");
   const styles = await archive.file(stylesPath)?.async("string");
   const digitWidth = styles ? workbookColumnDigitWidth(styles) : columnDigitWidth();
   const strings: string[] = [];
@@ -680,13 +748,14 @@ async function boundWorkbook(archive: JSZip) {
     if (!file) throw new PreviewError({ code: "workbook-missing-sheet" });
     const sheet = boundedWorksheet(await file.async("string"), strings, budget, fullCalculation);
     if (sheet.calculated) sheets.set(path, sheet.xml);
-    else archive.file(path, sheet.xml());
+    else archive.file(path, unprotected(sheet.xml()));
     truncated ||= sheet.truncated;
   }
-  for (const [path, xml] of sheets) archive.file(path, xml());
+  for (const [path, xml] of sheets) archive.file(path, unprotected(xml()));
+  const own = await boundCharts(archive);
   return {
     truncated,
-    view: { themeFonts, digitWidth },
+    view: { themeFonts, digitWidth, charts: { own, recalculates: fullCalculation } },
   };
 }
 
@@ -1057,7 +1126,7 @@ async function wordExpansion(
         if (target) headers.add(target);
       }
       if (tag.local === "altChunk") cost.bytes = Infinity;
-      if (tag.local !== "blip" && tag.local !== "imagedata") return;
+      if (tag.local !== "blip" && tag.local !== "imagedata" && tag.local !== "svgBlip") return;
       // VML imagedata also carries an unprefixed shape `id`; only `r:id` names the relationship.
       const relId =
         attr("embed") ||
@@ -1065,7 +1134,11 @@ async function wordExpansion(
           (a) => a.local === "id" && a.uri === WORD_RELATIONSHIP.slice(0, -1),
         )?.value;
       const target = parts.relationships.get(path)?.get(relId ?? "");
-      if (target) {
+      // The drawing behind a small picture (sharp-pictures.ts) stays with it. It costs nothing more: the engine doesn't
+      // take it, and it is read once however often it is named.
+      if (target && tag.local === "svgBlip") {
+        if (mediaSizes.has(target)) cost.images.add(target);
+      } else if (target) {
         cost.media += mediaSizes.get(target) ?? OFFICE_PREVIEW_MAX_BYTES + 1;
         cost.images.add(target);
       }

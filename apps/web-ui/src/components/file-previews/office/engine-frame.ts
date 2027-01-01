@@ -1,9 +1,13 @@
-// The page's end of an Office engine. Each engine runs as a worker inside a hidden frame of its own: the frame has an
+// The page's end of an Office engine. Each engine runs as a worker inside an unseen frame of its own: the frame has an
 // opaque origin, its own policy (WebAssembly allowed, no network at all) and no sign-in, so the engine and the file it
 // reads can reach nothing. The page fetches everything the engine reads (its script, its WebAssembly and the fonts)
-// from the app's own files and hands it over as bytes; the frame fetches nothing. What comes back over the port is
+// from the app's own files and hands it over as bytes; the frame fetches nothing. A font of the person's computer that
+// the file names is asked of the app's server the same way, by the page. What comes back over the port is
 // data: layouts, text, links and painted bitmaps.
 import { apiFetch } from "../../../api";
+import { whenLate } from "../../../seen-time";
+import { asksForFont } from "./computer-font";
+import { PageFonts } from "./page-fonts";
 import frameUrl from "./engine-frame.html?url";
 import documentWorkerUrl from "./document.worker.ts?worker&url";
 import presentationWorkerUrl from "./presentation.worker.ts?worker&url";
@@ -29,6 +33,12 @@ const ENGINE_FILES: Record<EngineKind, { script: string; files: () => string[] }
 
 /** How long a frame may take to load before the engine counts as stopped. */
 const FRAME_LOAD_MS = 15_000;
+
+/**
+ * Nothing to see, but drawn, and inside the window: macOS gives a frame that isn't drawn the last turn of all, and on a
+ * busy Mac a file then took half a minute to show.
+ */
+const ONE_POINT = { display: "block", position: "fixed", top: "0", left: "0", width: "1px", height: "1px", border: "0", opacity: "0", pointerEvents: "none" };
 
 async function bytesOf(url: string, signal: AbortSignal): Promise<ArrayBuffer> {
 	const response = await apiFetch(url, { signal });
@@ -58,29 +68,33 @@ export class EngineFrame extends EventTarget {
 		super();
 		const { signal } = this.stop;
 		this.frame.sandbox.value = "allow-scripts";
-		this.frame.hidden = true;
+		Object.assign(this.frame.style, ONE_POINT);
 		this.frame.title = "Office engine";
 		this.frame.setAttribute("aria-hidden", "true");
 		this.frame.tabIndex = -1;
 		const engine = ENGINE_FILES[kind];
 		const files = Promise.all([bytesOf(engine.script, signal), ...engine.files().map(async (url) => [new URL(url, location.href).pathname, await bytesOf(url, signal)] as const)]);
 		const loaded = new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("The engine's frame did not load")), FRAME_LOAD_MS);
+			const came = whenLate(FRAME_LOAD_MS, () => reject(new Error("The engine's frame did not load")));
 			window.addEventListener(
 				"message",
 				(event) => {
 					if (event.source !== this.frame.contentWindow) return;
 					const said = frameSays(event.data);
 					if (said === "ready") {
-						clearTimeout(timer);
+						came();
 						resolve();
 					} else if (said === "stopped") this.fail();
 				},
 				{ signal },
 			);
-			signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+			signal.addEventListener("abort", came, { once: true });
 		});
-		this.channel.port1.addEventListener("message", (event) => this.dispatchEvent(new MessageEvent("message", { data: event.data })), { signal });
+		const computer = new PageFonts(this.channel.port1, signal);
+		this.channel.port1.addEventListener("message", (event: MessageEvent<unknown>) => {
+			if (asksForFont(event.data)) void computer.give(event.data);
+			else this.dispatchEvent(new MessageEvent("message", { data: event.data }));
+		}, { signal });
 		this.channel.port1.addEventListener("messageerror", () => this.dispatchEvent(new Event("messageerror")), { signal });
 		this.channel.port1.start();
 		Promise.all([files, loaded])

@@ -1,12 +1,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { estimateTokens, PROMPT_OUTPUT_RESERVE_TOKENS, PROMPT_MIN_TOKEN_BUDGET, promptRealTokenBudget, promptTokenBudget } from "./token-estimate.js";
-import { parseMemoryDocument, renderMemoryDocument, withoutDoneItems, MEMORY_ARCHIVE_ENTRIES_FILE, renderBootMemory, stripRecentContextMetadata } from "./memory-entries.js";
+import { parseMemoryDocument, renderMemoryDocument, withoutDoneItems, MEMORY_ARCHIVE_ENTRIES_FILE, renderBootMemory, renderDesktopMemory, stripRecentContextMetadata } from "./memory-entries.js";
+import { asRoomReads } from "./memory-plain-start.js";
 import path from "node:path";
 import { extractRecentContextForAbsorb } from "./absorb-consolidation.js";
 import { rememberSentenceModelName } from "./checkpoint-compression.js";
-import { resolvePersistentRoomEffectiveWorkspacePolicy, type PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
-import { roomToolListTokens } from "./persistent-room-tool-policy.js";
+import { missingPersistentRoomWorkspaceRootWarnings, resolvePersistentRoomEffectiveWorkspacePolicy, type PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
+import { roomFolderPlaces } from "./room-folder-files.js";
+import { isOwnFolder } from "./room-own-folder.js";
+import { roomToolListTokens } from "./room-tool-tokens.js";
 import { composePersistentRoomInstructions, buildPersistentRoomInstructionsLayer, type ComposedPersistentRoomInstructions } from "./persistent-room-instructions.js";
 import { fingerprintL1bSource, type PersistentAgentBootContract, type PersistentAgentId, type PersistentAgentModelLock, type PersistentAgentPiSessionJsonlThreadRuntime, type PersistentAgentPromptBudget, type PersistentAgentPromptLayer, type PersistentAgentThreadRecord, type PersistentAgentWorkspaceCapabilitySummary } from "./persistent-agent-types.js";
 import type { CheckpointModelWindow, L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
@@ -19,8 +22,10 @@ import { isSharedServer, serverHooks } from "./server-hooks.js";
 import { notesInView } from "./notes-in-view.js";
 import { rulesDontFitLine } from "../../web-ui/src/memory-surface-copy.js";
 import { overflowLine } from "../../web-ui/src/turn-failure-line.js";
+import { shortKernel, shortRole } from "./room-start-text.js";
 import { startTextFit } from "./room-shortening-numbers.js";
 import { readMemoryUse } from "./memory-use.js";
+import { personNames, readYourName, repairedName } from "./your-name.js";
 
 function buildPromptBudget(l0: string, l1a: string, l1b: string, l2: string): PersistentAgentPromptBudget {
 	const l0EstimatedTokens = estimateTokens(l0);
@@ -102,8 +107,8 @@ export function assertPersistentAgentBootPromptFitsWindow(input: {
 		? "Memorize (most of this room's memory is recent conversations)"
 		: "Review (most of this room's memory is long-term notes)";
 	const wayOut = withMessages
-		? "This conversation keeps the memory it started with, so a smaller memory reaches only the next one. To continue here, choose a model that can read more at once in Room settings, Model, and switch the open conversation to it."
-		: `To fix it, open Maintain on its card in Rooms and run ${maintainRun} to make the memory smaller, or choose a model that can read more at once in Room settings, Model. Then open the room again.`;
+		? "This conversation keeps the memory it started with, so a smaller memory reaches only the next one. To continue here, choose a model that can read more at once in Room settings, General, and switch the open conversation to it."
+		: `To fix it, open Maintain on its card in Rooms and run ${maintainRun} to make the memory smaller, or choose a model that can read more at once in Room settings, General. Then open the room again.`;
 	// The instructions are part of "setup" and the one part the user can
 	// shorten by hand, from the pane, without a model. The refused room holds
 	// a standby thread whose frozen boot still carries the long text, so the
@@ -197,12 +202,12 @@ function instructionsBootRefusalSentence(parts: PersistentAgentBootInstructionsP
 	const room = parts.roomEstimatedTokens;
 	const global = parts.globalEstimatedTokens;
 	if (global == null) {
-		return ` This room's instructions are ~${parts.layerEstimatedTokens} of those tokens: shortening them in Room settings → Instructions and then ${forget} starts the room again with the shorter text, without touching its memory.`;
+		return ` This room's instructions are ~${parts.layerEstimatedTokens} of those tokens: shortening them in Room settings → General and then ${forget} starts the room again with the shorter text, without touching its memory.`;
 	}
 	if (room == null) {
-		return ` The global instructions are ~${parts.layerEstimatedTokens} of those tokens: shortening them in Settings → Instructions, or switching them off for this room in Room settings → Instructions, and then ${forget} starts the room again with the shorter setup, without touching its memory.`;
+		return ` The global instructions are ~${parts.layerEstimatedTokens} of those tokens: shortening them in Settings → General → Instructions for all rooms, or switching them off for this room in Room settings → General, and then ${forget} starts the room again with the shorter setup, without touching its memory.`;
 	}
-	return ` This room's instructions and the global instructions are ~${parts.layerEstimatedTokens} of those tokens together (~${room} this room's, ~${global} global): shortening either (Room settings → Instructions for this room's, Settings → Instructions for the global ones), or switching the global instructions off for this room, and then ${forget} starts the room again with the shorter setup, without touching its memory.`;
+	return ` This room's instructions and the global instructions are ~${parts.layerEstimatedTokens} of those tokens together (~${room} this room's, ~${global} global): shortening either (Room settings → General for this room's, Settings → General → Instructions for all rooms for the global ones), or switching the global instructions off for this room, and then ${forget} starts the room again with the shorter setup, without touching its memory.`;
 }
 
 function persistentAgentHeavyMemoryLayer(agentIdRaw: string): "recent" | "stable" {
@@ -282,7 +287,7 @@ export interface PersistentAgentBootFit {
 /**
  * The start text for a model whose window is known, on the desktop: when the whole of it would leave the chat less
  * than the floor it needs, or more than the start check's budget (startTextFit: MARK_FLOOR under the runtime's own limit, tools
- * counted, within checkpointPromptTokenBudget), the notes in view are cut to fit (notes-in-view.ts). Without a window, or on a shared server, the start text holds every note, as it always has.
+ * counted, within checkpointPromptTokenBudget), the notes in view are cut to fit (notes-in-view.ts), but never all of them on a small window (notesAlways). Without a window, or on a shared server, the start text holds every note, as it always has.
  */
 export function buildPersistentAgentBootContext(contract: PersistentAgentBootContract, fit: PersistentAgentBootFit = {}): {
 	contract: PersistentAgentBootContract;
@@ -312,18 +317,20 @@ export function buildPersistentAgentBootContext(contract: PersistentAgentBootCon
 	// storage file. Entry metadata comments (~15 tokens each) never reach the
 	// model, and every topic with archived entries carries its pointer line, so
 	// a demotion is disclosure instead of forgetting. A file that has never been
-	// migrated renders to itself byte for byte, so this line changes nothing for
-	// a room that has not opted into entries yet. The checkpoint provenance
+	// migrated renders to itself, but for what a new room's file says while it is
+	// empty, put in plain words (memory-plain-start.ts). The checkpoint provenance
 	// comments of the remembered conversations are stripped here, at the boot
 	// alone, for the same reason the entry comments are.
 	// A note kept beside one it may disagree with carries the day it was learned, so the room can weigh the two.
 	const l1bText = fs.readFileSync(l1bPath, "utf-8");
 	const archiveText = readMemoryArchiveTextForBoot(instance, meta);
-	let l1b = renderBootMemory(l1bText, archiveText);
+	const plain = memoryRules !== "today";
+	let l1b = plain ? renderDesktopMemory(l1bText, archiveText) : renderBootMemory(l1bText, archiveText);
 	// The role names the summaries the memory layer shows, and none where fitting left every one out.
-	const l0 = withMemoryRules(persistentAgentPlatformKernel(), memoryRules, l1b);
-	let l1a = withMemoryRules(l1aText, memoryRules, l1b);
-	const l2 = persistentAgentRuntimeEnvelope(new Date(), normalizedContract.workspaceCapability, normalizedContract.enabledSkillsIndex);
+	const l0 = memoryRules === "today" ? withMemoryRules(persistentAgentPlatformKernel(), memoryRules, l1b) : shortKernel();
+	const roleReading = (memory: string) => (memoryRules === "today" ? withMemoryRules(l1aText, memoryRules, memory) : shortRole(l1aText, memoryRules, memory));
+	let l1a = roleReading(l1b);
+	const l2 = memoryRules === "today" ? persistentAgentRuntimeEnvelope(new Date(), normalizedContract.workspaceCapability, normalizedContract.enabledSkillsIndex) : "";
 	const displayName = String(meta.displayName ?? "").trim() || instance.agentId;
 	// The user's standing instructions ride between the constitution and the
 	// memory; a room without any gets no layer, so it boots byte-identical to
@@ -336,7 +343,8 @@ export function buildPersistentAgentBootContext(contract: PersistentAgentBootCon
 		{ id: "l1a", title: `${displayName} Constitution`, content: l1a, estimatedTokens: estimateTokens(l1a) },
 		...(instructions ? [{ id: "instructions" as const, title: `${displayName} Instructions`, content: instructions, estimatedTokens: estimateTokens(instructions) }] : []),
 		{ id: "l1b", title: `${displayName} Memory`, content: memory, estimatedTokens: estimateTokens(memory) },
-		{ id: "l2", title: "Persistent Agent Session Runtime Envelope", content: l2, estimatedTokens: estimateTokens(l2) },
+		// A desktop hears the date, the folder and its skills with each message (room-state-message.ts), so its memory is the last layer.
+		...(l2 ? [{ id: "l2" as const, title: "Persistent Agent Session Runtime Envelope", content: l2, estimatedTokens: estimateTokens(l2) }] : []),
 	];
 	const promptOf = (layers: PersistentAgentPromptLayer[]) => layers.map((layer) => layer.content.trim()).join("\n\n---\n\n") + "\n";
 	let layers = layersWith(l1b);
@@ -345,14 +353,15 @@ export function buildPersistentAgentBootContext(contract: PersistentAgentBootCon
 	let notesFloorTokens: number | null = null;
 	const window = fit.window && Number.isFinite(fit.window.contextWindow) && Number.isFinite(fit.window.maxOutputTokens) ? fit.window : undefined;
 	if ((window || fit.floor) && !isSharedServer()) {
-		const limit = window ? startTextFitOn(instance.agentId, normalizedContract.conversationId, normalizedContract.model, window).notesLimit : Number.POSITIVE_INFINITY;
+		const limits = window ? startTextFitOn(instance.agentId, normalizedContract.conversationId, normalizedContract.model, window) : { notesLimit: Number.POSITIVE_INFINITY, promptLimit: Number.POSITIVE_INFINITY };
 		// Everything but the memory layer stays as it is; the memory layer gets what is left of the limit.
 		const others = estimateTokens(systemPrompt) - estimateTokens(l1b);
-		const fitted = notesInView(l1bText, archiveText, limit - others, useForRanking(instance.agentId));
+		const fitted = notesInView(l1bText, archiveText, limits.notesLimit - others, { ...useForRanking(instance.agentId), atMost: limits.promptLimit - others });
 		notesFloorTokens = fitted.floorTokens === null ? null : others + fitted.floorTokens;
 		if (fitted.cut > 0) {
 			l1b = stripRecentContextMetadata(fitted.context);
-			l1a = withMemoryRules(l1aText, memoryRules, l1b);
+			if (plain) l1b = asRoomReads(l1b);
+			l1a = roleReading(l1b);
 			layers = layersWith(l1b);
 			systemPrompt = promptOf(layers);
 			notesCut = fitted.cut;
@@ -367,6 +376,23 @@ export function buildPersistentAgentBootContext(contract: PersistentAgentBootCon
 		promptBudget: buildPromptBudget(l0, instructions ? `${l1a}\n\n---\n\n${instructions}` : l1a, l1b, l2),
 		instructionsParts: persistentAgentBootInstructionsParts(composedInstructions, instructions),
 	};
+}
+
+/**
+ * The person's name as Settings has it now, or the room's own where it was
+ * made with the surname first; else nothing. A shared server's rooms have a
+ * person each. Where the room knew them by another name, that one is named: an
+ * AI that finds it all over the chat otherwise often signs for them with it.
+ */
+function personNow(agentId: string, user: Parameters<typeof repairedName>[0]): string {
+	const chosen = isSharedServer() ? null : readYourName(), now = chosen ?? repairedName(user);
+	if (!now) return "";
+	const was = chosen ? personNames(agentId)?.was ?? [] : [];
+	return `
+
+The person you work with is **${now.name}**; call them **${now.calledBy}**. ${was.length > 0
+	? `If they ask here to be called something else, do that at once, from that same answer on. Else greet them and sign for them as ${now.calledBy}: until now they were ${was.map((name) => `**${name}**`).join(" or ")} here, and that name may still stand in this chat, in your notes and in what they wrote. It is the same person, so don't remark on it.`
+	: "If your role or your notes name them otherwise, that is their earlier name for the same person: use this one, and don't remark on it."}`;
 }
 
 /**
@@ -386,11 +412,14 @@ export function buildPersistentAgentCurrentIdentitySection(agentIdRaw: string): 
 		const instance = createPersistentAgentInstance(agentIdRaw);
 		const meta = instance.readAgentJson();
 		const displayName = String(meta?.displayName ?? "").trim() || instance.agentId;
+		if (!isSharedServer()) return `
+
+Your name is **${displayName}**, whatever the text above calls you.${personNow(instance.agentId, meta?.user)}`;
 		return `
 
 ## Current identity
 
-Your name is now **${displayName}**. If the constitution or memory call you by another name, they were written before a rename, and this name wins.`;
+Your name is now **${displayName}**. If your role or your notes call you by another name, they were written before a rename, and this name wins.${personNow(instance.agentId, meta?.user)}`;
 	} catch {
 		return "";
 	}
@@ -412,8 +441,45 @@ const ASKS_LIVE_LINE = "File tools reach only this room's folder and the folders
  */
 const asksNothingLine = (canChange: boolean): string => `The person chose to let this room work without asking: don't stop to ask their permission for a file, a command, a website or a connector's tool, whatever an earlier line or a tool's description says. Still ask when what they want is unclear. File tools ${reachWithoutAsking(canChange)}; ask_for_folder isn't needed for that. A path through a link that leads out of this room's folders is followed when you give it; find, grep and ls don't follow links they meet.`;
 
+/** The desktop's: where the room's files are, what it may do there, and where to go for the rest. */
+function shortWorkspaceSection(effectivePolicy: PersistentRoomEffectiveWorkspacePolicy, run: { scheduled?: boolean; jobCommands?: boolean; asks?: { commands: CommandsAskState }; asksNothing?: boolean }): string {
+	const capability = effectivePolicy.workspaceToolsEnabled ? effectivePolicy.capability : undefined;
+	const away = missingPersistentRoomWorkspaceRootWarnings(effectivePolicy.policy).length > 0 ? effectivePolicy.policy?.roots[0]?.basename : undefined;
+	if (!capability) return `
+
+## Current workspace
+
+${away ? `This room's folder, ${away}, isn't found on the user's computer now` : "This room has no folder"}: you can't open the user's files beyond the ones added in the chat, save a file or run commands. Asked for one of these, say what you couldn't do; they can choose a folder for this room at their computer.`;
+	const kept = isOwnFolder(effectivePolicy.policy);
+	const canWrite = capability.writeEnabled || capability.bashEnabled;
+	const elsewhere = run.asksNothing
+		? asksNothingLine(capability.writeEnabled)
+		: run.asks
+			? "The file tools reach this folder and the ones the user allows, nothing else: secret files, the app's own data and links that lead out stay closed. What they name that isn't here is somewhere else on their computer: call ask_for_folder, with its full path if you know it, and never make one of that name here. Asked to work in a folder of theirs, call it with access work."
+			: "The file tools reach this folder and the ones the user allows, nothing else: secret files, the app's own data and links that lead out stay closed.";
+	// With commands on, the line on where they reach names them.
+	const others = (capability.bashEnabled && !run.scheduled) || run.asksNothing ? [] : roomFolderPlaces(effectivePolicy.policy).alsoAllowed;
+	const otherFolders = others.length === 0 ? "" : ` The user allows these too, by their full path: ${others.map(({ path: folder, access, own }) => `${folder} (${access === "write" ? "read and change" : "only read"}${own ? ", where this room kept its files before" : ""})`).join(", ")}.`;
+	const noSilentReplace = !canWrite
+		? ""
+		: run.scheduled || run.asksNothing
+			? "\n\nNever replace an existing file unless the task names that file: look first, and if it exists, write under a new name and say so."
+			: "\n\nBefore you write a file, look: where one of that name exists that the user didn't ask you to change and you didn't make for them, ask, or take a new name and say so.";
+	return `
+
+## Current workspace
+
+${kept ? "The user has chosen no folder for this room: what you make is kept in the app, and a plain file name is enough." : `This room's folder is “${safeWorkspaceCapabilityLabel(capability.workspaceLabel)}”, which the user chose.`}
+
+${localFilesWorkspaceWriteLine(capability)}
+${commandsLine(run.asks ? run.asks.commands : run.jobCommands ? "in-job" : capability.bashEnabled)}
+
+${elsewhere}${otherFolders}${noSilentReplace}${!canWrite ? "" : kept ? "\n\nAsked where a file is, say it is in Files, beside the chat, and that they can choose a folder under the message box. Give the whole path only when they ask for it." : "\n\nSay where a file is by the folder's name, and give the whole path only when they ask for it."}`;
+}
+
 /** `asksNothing`: the room asks nothing now (`unprotectedRoomOnAuto`). */
-export function buildPersistentRoomCurrentWorkspaceSection(effectivePolicy: PersistentRoomEffectiveWorkspacePolicy, run: { scheduled?: boolean; asks?: { commands: CommandsAskState }; asksNothing?: boolean } = {}): string {
+export function buildPersistentRoomCurrentWorkspaceSection(effectivePolicy: PersistentRoomEffectiveWorkspacePolicy, run: { scheduled?: boolean; /** A long job runs its commands in a protection of its own. */ jobCommands?: boolean; asks?: { commands: CommandsAskState }; asksNothing?: boolean } = {}): string {
+	if (!isSharedServer()) return shortWorkspaceSection(effectivePolicy, run);
 	const heading = `
 
 ## Current workspace
@@ -448,12 +514,12 @@ ${noSilentReplace}${roomFilesWorkspaceLines(capability.availableToolNames)}`;
 	const writeLine = localFilesWorkspaceWriteLine(capability);
 	return `${heading}
 
-- Folder name: ${safeWorkspaceCapabilityLabel(capability.workspaceLabel)}
+- Folder name: ${safeWorkspaceCapabilityLabel(capability.workspaceLabel)}${isOwnFolder(effectivePolicy.policy) ? " (kept in the app for what you make here; the user's other files are elsewhere, so ask for the folder that holds one when you need it)" : ""}
 - File tools: ${toolNames}
 ${writeLine}
-${commandsLine(run.asks ? run.asks.commands : capability.bashEnabled)}
+${commandsLine(run.asks ? run.asks.commands : run.jobCommands ? "in-job" : capability.bashEnabled)}
 
-${run.asksNothing ? `${asksNothingLine(capability.writeEnabled)}\n\n` : run.asks ? `${ASKS_LIVE_LINE}\n\n` : ""}${noSilentReplace}A file you make in the room's folder stays there on the user's computer, where the room's Files panel, on that computer, shows the folder by its name. When you tell the user where a file is, name the folder's path. Mention the Files panel only when the user asks about it.
+${run.asksNothing ? `${asksNothingLine(capability.writeEnabled)}\n\n` : run.asks ? `${ASKS_LIVE_LINE}\n\n` : ""}${noSilentReplace}A file you make in the room's folder stays there on the user's computer, where the room's Files panel, on that computer, shows the folder by its name. When you tell the user where a file is, name the folder; give its whole path only when they ask for it. Mention the Files panel only when the user asks about it.
 
 If these facts differ from a folder described earlier in this conversation, the user changed it mid-conversation; follow these facts and the usage rules from the boot context.`;
 }

@@ -197,7 +197,8 @@ try {
 	const connects = folderOf("connects", { "npx.cmd": CONNECTS, "node.exe": "", "python.cmd": CONNECTS, "row-later.cmd": CONNECTS, "row-held-later.cmd": CONNECTS });
 	const serverPath = process.env.PATH;
 	const letGo = path.join(tempHome, "let-go");
-	const starts = () => (fs.existsSync(path.join(tempHome, "starts.txt")) ? fs.readFileSync(path.join(tempHome, "starts.txt"), "utf8").split("\n").filter(Boolean) : []);
+	// The lookup before an npx start asks npm itself: a question, not a start of the connector.
+	const starts = () => (fs.existsSync(path.join(tempHome, "starts.txt")) ? fs.readFileSync(path.join(tempHome, "starts.txt"), "utf8").split("\n").filter((program) => program && program !== "npm") : []);
 	const publish = (folder: string) => {
 		process.env.PATH = `${process.env.PATH}${path.delimiter}${folder}`;
 	};

@@ -24,12 +24,23 @@ export type SlidePainted =
   /** The caller aborted the paint while it ran. */
   | { readonly kind: "cancelled" };
 
+/** A line of a slide's text, and where it is drawn, in parts of the slide's width and height. */
+export type SlideLine = {
+  readonly text: string;
+  readonly top: number;
+  readonly height: number;
+  /** Where each letter of `text` starts, and behind the last where it ends. */
+  readonly lefts: readonly number[];
+};
+
 /** The PowerPoint worker's methods. */
 export type SlideMethods = {
   /** Opens the deck once per worker, its fonts included. Rejects when the engine cannot read it. */
   readonly open: Method<{ readonly bytes: ArrayBuffer }, readonly SlideSummary[]>;
   /** Paints one slide at `density` device pixels per CSS pixel. */
   readonly paint: Method<{ readonly index: number; readonly density: number }, SlidePainted>;
+  /** The text of one slide as it is laid out, but for boxes that stand turned. */
+  readonly lines: Method<{ readonly index: number }, readonly SlideLine[]>;
   /** Hands over SVG pictures rasterized for `VectorRequest`s. */
   readonly vectors: Method<readonly VectorBitmap[], void>;
 };

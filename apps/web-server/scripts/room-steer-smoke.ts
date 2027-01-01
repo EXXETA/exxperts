@@ -729,8 +729,8 @@ try {
 		const sent = calls[before]?.userTexts.at(-1) ?? "";
 		assert(sent.startsWith(STOP_OPEN) && sent.includes("\n---\nThe schedule has three lines.\n---\n") && sent.endsWith("Which line runs first?"), `sent again, it carries Stop's note, got ${JSON.stringify(sent)}`);
 		await roomIdle();
-		// A Stop with no count from the page: nobody knows what was on screen, so the model is told nothing.
-		legs = [{ held: true, lead: "A long answer the page may not have shown yet." }];
+		// The page's Stop button names no count: all that had come stands on the page, so the model is told all of it.
+		legs = [{ held: true, lead: "A long answer that stays on the page." }];
 		holdNextLeg();
 		const bare = frames.length;
 		socket.send(JSON.stringify({ type: "prompt", text: "Write a long answer." }));
@@ -744,8 +744,9 @@ try {
 		legs = [{ text: "Sure." }];
 		socket.send(JSON.stringify({ type: "prompt", text: "Something else." }));
 		await waitUntil(() => turnEnded(next), "the next turn ended");
-		assert(calls[after]?.userTexts.at(-1) === "Something else.", `a Stop with no count carries no note, got ${JSON.stringify(calls[after]?.userTexts.at(-1))}`);
-		console.log("ok 13c a failed message after a Stop is held as typed and keeps its note when sent on; a Stop with no count adds none");
+		const told = String(calls[after]?.userTexts.at(-1));
+		assert(told.startsWith(STOP_OPEN) && told.includes("\n---\nA long answer that stays on the page.\n---\n") && told.endsWith("Something else."), `a Stop with no count tells all that had come, got ${JSON.stringify(told)}`);
+		console.log("ok 13c a failed message after a Stop is held as typed and keeps its note when sent on; a Stop with no count tells all that had come");
 	});
 
 	// --- 13d. Cmd/Ctrl+Enter while a question is open: the question is declined by the message, not by Stop.
@@ -895,7 +896,51 @@ try {
 		await waitUntil(() => turnEnded(second), "the turn ended in the second window");
 		first.close();
 		await roomIdle();
-		console.log("ok 15b a reload during a step is told the waiting messages, and a second window which ones the room took");
+		// A window away over a whole answer more must still learn it, or it holds them and they are sent a second time.
+		legs = [{ text: "Nothing else is due." }];
+		const next = frames.length;
+		socket.send(JSON.stringify({ type: "prompt", text: "Is anything else due?" }));
+		await waitUntil(() => turnEnded(next), "the next answer ended");
+		await roomIdle();
+		const later = frames.length;
+		const watching = socket;
+		socket = await connect();
+		const laterReady = since(later).find((frame) => frame.type === "ready");
+		assert(both.every((message) => laterReady?.taken?.includes(message.id)), `a window back after the next answer is still told both were taken, got ${JSON.stringify(laterReady?.taken)}`);
+		watching.close();
+		await roomIdle();
+		console.log("ok 15b a reload during a step is told the waiting messages, and a second window which ones the room took, also after the next answer");
+	});
+
+	// --- 15c. A window that stepped back into a running turn sends its waiting messages on before the ready reaches it, then reads them as held there and holds them again: each goes to the room once.
+	await scene("15c", async () => {
+		const step = gatedStep("15c");
+		const text = "Only the late ones.";
+		await runSlowStep("Run the evening check.", step.command, [{ text: "The evening check passed." }]);
+		const held = { id: "s-again", text, memoryOff: false };
+		socket.send(JSON.stringify({ type: "hold", messages: [held] }));
+		socket.close();
+		await roomDetached();
+		const back = frames.length;
+		socket = await connect();
+		await waitUntil(() => has(back, (frame) => frame.type === "turn_reattach_replay_done"), "the window stepped back in");
+		assert(since(back).find((frame) => frame.type === "ready")?.held?.some((message: any) => message.id === held.id), "the message is held at first");
+		socket.send(JSON.stringify({ type: "held_drop", id: held.id, as: held.id }));
+		steer(held.id, text);
+		await waitUntil(() => !!routed(back, held.id), "the server routed it");
+		socket.send(JSON.stringify({ type: "hold", messages: [held] }));
+		steer(held.id, text);
+		await waitUntil(() => has(back, (frame) => frame.type === "steer_refused" && frame.id === held.id), "the same message sent again is refused");
+		assert(routed(back, held.id).type === "steer_waiting", `the message waits for the step, got ${JSON.stringify(routed(back, held.id))}`);
+		const listed = since(back).filter((frame) => frame.type === "held_changed").at(-1);
+		assert(listed && !listed.held.some((message: any) => message.id === held.id), `the room holds no second copy, got ${JSON.stringify(listed?.held)}`);
+		step.open();
+		await waitUntil(() => turnEnded(back), "the turn ended");
+		await roomIdle();
+		assert(since(back).filter((frame) => frame.type === "steer_taken" && frame.id === held.id).length === 1, "the room took it once");
+		const seen = calls.at(-1)?.userTexts.filter((each) => each === text).length;
+		assert(seen === 1, `the model reads it once, got ${seen}`);
+		console.log("ok 15c a message a window sends on as it steps back into a turn goes once, though the window holds it again");
 	});
 
 	// --- 15e. A second window opened beside the window that answers, which stays: the running answer is not the new window's, so its ready lists nothing waiting and no reattach follows; the answering window's messages still go in after the step.
@@ -1457,6 +1502,127 @@ try {
 		socket = await connect(model, heldConversation);
 		assert((readyHeld(mark) ?? []).length === 0 && noWordsHeld(), `sent on, it is held no longer, got ${JSON.stringify(readyHeld(mark))}`);
 		console.log("ok H4 a held message sent on is held no longer after a reload");
+	});
+
+	// --- H4b. Another window still lists a held message that was sent on: its hold, which comes late, brings it back to no
+	// list, whether it went under its own id or in another message, and its next ready names it as taken, so it is never sent a
+	// second time. [control] one the same window holds beside them, sent by nobody yet, is held.
+	await scene("H4b", async () => {
+		const held = [{ id: "h4own", text: "Send me as I am." }, { id: "h4other", text: "Send me in another." }];
+		socket.send(JSON.stringify({ type: "hold", messages: held }));
+		await waitUntilAsync(async () => heldOnDisk().length === 2, "both are held");
+		await runKeyed("h4own", "Send me as I am.", [{ text: "Sent." }]);
+		await runKeyed("h4standin", "Send me in another.", [{ text: "Sent too." }], { sendsOn: ["h4other"] });
+		await waitUntilAsync(async () => noWordsHeld(), "both have gone");
+		// Sent on once more from that window, neither is asked again; only the one that went as itself stays on its page.
+		for (const { id, text } of held) {
+			const asked = frames.length;
+			sendKeyed(id, text, { sendOn: true });
+			await waitUntil(() => has(asked, (frame) => frame.type === "error" && frame.id === id), "it is refused");
+			const refusal = since(asked).find((frame) => frame.type === "error" && frame.id === id);
+			assert(refusal.code === "held_sent_elsewhere" && refusal.sentOn === (id === "h4own" ? true : undefined), `${id} went already, got ${JSON.stringify(refusal)}`);
+		}
+		socket.send(JSON.stringify({ type: "hold", messages: [...held, { id: "h4late", text: "Nobody sent me." }] }));
+		await waitUntilAsync(async () => heldOnDisk().some((message) => message.id === "h4late"), "the late hold was read");
+		assert(JSON.stringify(heldOnDisk().map((message) => message.id)) === JSON.stringify(["h4late"]), `messages sent on already are held no more, got ${JSON.stringify(heldOnDisk())}`);
+		const mark = frames.length;
+		const watching = socket;
+		socket = await connect(model, heldConversation);
+		const taken = since(mark).find((frame) => frame.type === "ready")?.taken ?? [];
+		assert(taken.includes("h4own") && taken.includes("h4other") && !taken.includes("h4late"), `a window that comes back is told which went, got ${JSON.stringify(taken)}`);
+		watching.close();
+		socket.send(JSON.stringify({ type: "held_drop", id: "h4late" }));
+		await waitUntilAsync(async () => noWordsHeld(), "the last one dropped");
+		await roomIdle();
+		console.log("ok H4b a message sent on already is not held again by a window that still lists it");
+	});
+
+	// --- H4c. An edit held in place of a held message: another window's late hold of the old words brings them back to no list.
+	await scene("H4c", async () => {
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h4was", text: "Meet at two." }] }));
+		await waitUntilAsync(async () => heldOnDisk().length === 1, "it is held");
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h4now", text: "Meet at three." }], replacesHeld: "h4was" }));
+		await waitUntilAsync(async () => heldOnDisk()[0]?.id === "h4now", "the edit is held in its place");
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h4was", text: "Meet at two." }, { id: "h4more", text: "And bring the plan." }] }));
+		await waitUntilAsync(async () => heldOnDisk().some((message) => message.id === "h4more"), "the late hold was read");
+		assert(JSON.stringify(heldOnDisk().map((message) => message.id)) === JSON.stringify(["h4now", "h4more"]), `the old words are not held beside the edit, got ${JSON.stringify(heldOnDisk())}`);
+		for (const id of ["h4now", "h4more"]) socket.send(JSON.stringify({ type: "held_drop", id }));
+		await waitUntilAsync(async () => noWordsHeld(), "both dropped");
+		console.log("ok H4c a message an edit was held in place of is not held again beside it");
+	});
+
+	// --- H4d. A held message removed in one window: another one that still lists it is told so as it opens the room again.
+	await scene("H4d", async () => {
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h4gone", text: "Never mind." }, { id: "h4kept", text: "Mind this." }] }));
+		await waitUntilAsync(async () => heldOnDisk().length === 2, "both are held");
+		socket.send(JSON.stringify({ type: "held_drop", id: "h4gone" }));
+		await waitUntilAsync(async () => heldOnDisk().length === 1, "one is removed");
+		socket.close();
+		await roomIdle();
+		const again = frames.length;
+		socket = await connect(model, heldConversation);
+		const taken = frames.slice(again).find((frame) => frame.type === "ready").taken as string[];
+		assert(taken.includes("h4gone") && !taken.includes("h4kept"), `the removed one is named as gone, the held one is not, got ${JSON.stringify(taken)}`);
+		socket.send(JSON.stringify({ type: "held_drop", id: "h4kept" }));
+		await waitUntilAsync(async () => noWordsHeld(), "the other is dropped");
+		console.log("ok H4d a removed message is named as gone to a window that opens the room again");
+	});
+
+	// --- H4e. A page keeps a copy in the room of what it still waits to send. Sent on or removed in another window
+	// meanwhile, the message is not sent a second time by its own page. [control] one nobody touched goes in.
+	await scene("H4e", async () => {
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h4eSent", text: "Send me once." }, { id: "h4eRemoved", text: "Leave me out." }, { id: "h4eMine", text: "Take me in." }] }));
+		await waitUntilAsync(async () => heldOnDisk().length === 3, "the three are held");
+		legs = [{ held: true, text: "Answering the one sent on." }, { text: "And the one taken in." }];
+		holdNextLeg();
+		const before = calls.length, mark = frames.length;
+		socket.send(JSON.stringify({ type: "prompt", id: "h4eSent", text: "Send me once.", sendOn: true }));
+		await waitUntil(() => calls.length === before + 1, "the other window's send is answered");
+		socket.send(JSON.stringify({ type: "held_drop", id: "h4eRemoved" }));
+		await waitUntilAsync(async () => heldOnDisk().length === 1, "the other window removed one");
+		for (const [id, text] of [["h4eSent", "Send me once."], ["h4eRemoved", "Leave me out."], ["h4eMine", "Take me in."]]) {
+			socket.send(JSON.stringify({ type: "held_drop", id, as: id }));
+			socket.send(JSON.stringify({ type: "steer", id, text }));
+		}
+		await waitUntil(() => has(mark, (frame) => frame.type === "steer_waiting" && frame.id === "h4eMine"), "the untouched one waits for the answer");
+		for (const id of ["h4eSent", "h4eRemoved"]) assert(has(mark, (frame) => frame.type === "steer_refused" && frame.id === id && frame.reason === "sent"), `${id} is refused, as gone already`);
+		release();
+		await waitUntil(() => calls.length === before + 2, "the untouched one is answered");
+		await roomIdle();
+		const read = calls.at(-1)!.userTexts;
+		assert(read.filter((text) => text.includes("Send me once.")).length === 1 && !read.some((text) => text.includes("Leave me out.")) && read.some((text) => text.includes("Take me in.")), `the model reads each once, and nothing removed, got ${JSON.stringify(read.slice(-4))}`);
+		console.log("ok H4e a waiting message sent on or removed in another window is not sent again by its own page");
+	});
+
+	// --- H4f. A waiting message is held a second time while it waits in the answer: by a window that opens the room just
+	// then, or by its own page as Send now stops the answer for it. No copy is held beside it, which would be sent again
+	// once the answer took it; and handed back by the Stop, it goes next, once, never refused as one sent already.
+	await scene("H4f", async () => {
+		const again = { type: "hold", messages: [{ id: "h4fNow", text: "Send me now." }] };
+		socket.send(JSON.stringify(again));
+		await waitUntilAsync(async () => heldOnDisk().length === 1, "it is held");
+		legs = [{ held: true, text: "Answering for long." }, { text: "And now the other." }];
+		holdNextLeg();
+		const before = calls.length, mark = frames.length;
+		socket.send(JSON.stringify({ type: "prompt", id: "h4fFirst", text: "Answer for long." }));
+		await waitUntil(() => calls.length === before + 1, "an answer runs");
+		socket.send(JSON.stringify({ type: "held_drop", id: "h4fNow", as: "h4fNow" }));
+		socket.send(JSON.stringify({ type: "steer", id: "h4fNow", text: "Send me now." }));
+		await waitUntil(() => has(mark, (frame) => frame.type === "steer_waiting" && frame.id === "h4fNow"), "it waits in the answer");
+		const listed = frames.length;
+		socket.send(JSON.stringify(again));
+		await waitUntil(() => has(listed, (frame) => frame.type === "held_changed"), "the second hold is answered");
+		assert(heldOnDisk().length === 0, `no copy is held beside the waiting one, got ${JSON.stringify(heldOnDisk())}`);
+		socket.send(JSON.stringify({ type: "abort", shown: 0, forNext: true }));
+		await waitUntil(() => has(mark, (frame) => frame.type === "steer_returned" && frame.held !== true && frame.messages.some((message: { id: string }) => message.id === "h4fNow")), "the Stop hands it back");
+		await waitUntil(() => turnEnded(mark), "the answer stopped");
+		socket.send(JSON.stringify({ type: "prompt", id: "h4fSent", text: "Send me now.", sendsOn: ["h4fNow"] }));
+		await waitUntil(() => calls.length === before + 2 || has(mark, (frame) => frame.type === "error"), "it goes next");
+		assert(!has(mark, (frame) => frame.type === "error"), `it is not refused, got ${JSON.stringify(since(mark).filter((frame) => frame.type === "error"))}`);
+		await roomIdle();
+		assert(calls.at(-1)!.userTexts.filter((text) => text.includes("Send me now.")).length === 1 && calls.length === before + 2, "the model reads it once");
+		assert(noWordsHeld(), "and its held copy went with it");
+		console.log("ok H4f a waiting message held again while it waits is held once, and sent now it goes, once");
 	});
 
 	// --- H5. A held message sent on while an answer runs is refused by its id and stays held, once: its words never go

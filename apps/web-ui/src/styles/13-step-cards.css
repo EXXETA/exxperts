@@ -14,7 +14,7 @@
 	margin: 6px 0 0;
 	padding: 8px 10px;
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	white-space: pre-wrap;
 	word-break: break-word;
 	border: 1px solid var(--border-soft);

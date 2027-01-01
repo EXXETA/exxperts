@@ -26,9 +26,11 @@ import { isSignInFailure } from "../../web-ui/src/sign-in-failure.js";
 import { GATEWAY_REFUSED_CAUSE, gatewayNotFoundLine, gatewayRefusedWayOn, namedContextLimit, quotaCause, quotaWayOn, REGION_OR_PLAN_CAUSE, unreachedCause, unreachedWayOn, type GatewayFind, type QuotaWay, type RetryFailure, type TurnFailure, type Unreached } from "../../web-ui/src/turn-failure-line.js";
 import { readOpenAiCompatibleGateways } from "./openai-compatible-gateways.js";
 import { gatewayModelFind } from "./gateway-model-find.js";
-import { tooBigRefusal } from "@exxeta/exxperts-ai";
+import { accountLimitReached, SENT_NOTHING, tooBigRefusal } from "@exxeta/exxperts-ai";
 import { statusAskedAgainByProvider } from "@exxeta/exxperts-runtime";
 import { isSharedServer } from "./server-hooks.js";
+import { SIGN_INS_CLOSED_CODE, signInsClosedSentence } from "./saved-sign-ins/closed-words.js";
+import { SPENDING_LIMIT_CODE } from "./spending-limit-words.js";
 import { anthropicKeyNeedsWorkspace, credentialGoneOf, credentialGoneWhy, credentialGoneWords, modelNotOffered, signInFailed, type CredentialKey } from "./model-not-offered.js";
 import { providerOnThisComputer } from "./openai-compatible-gateway-catalog.js";
 import { IsolatedPersistentAgentWorkerTurnError } from "./persistent-agent-worker-runtime.js";
@@ -36,7 +38,7 @@ import { catalogModelNames, createRoomModelCatalog, providerSignsIn, roomModelUn
 
 export type OutageClass = "rate-limit" | "quota" | "too-many-requests" | "overload";
 export type BusyDetail = "rate-limit" | "too-many-requests" | "overload" | "server-error" | "connection" | "stalled" | "timed-out";
-export type UnreachableDetail = "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "not-answering" | "still-busy";
+export type UnreachableDetail = "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "not-answering" | "still-busy" | "spending-limit";
 
 export type ModelFailure =
 	| { cause: "busy"; detail: BusyDetail; waitMs?: number }
@@ -56,6 +58,7 @@ export type ModelFailure =
  * is not a 429.
  */
 export function outageClassOf(message: string): OutageClass | undefined {
+	if (freeDaySpent(message) || ownLimitReached(message)) return "quota";
 	// "RateLimitError" (LiteLLM, the gateway's class name), "ThrottlingException"
 	// (Bedrock) and "Request was throttled" (Azure) are rate limits too.
 	if (/\brate[ _-]?limit\w*|\bthrottl\w*/i.test(message)) return "rate-limit";
@@ -66,9 +69,17 @@ export function outageClassOf(message: string): OutageClass | undefined {
 	return undefined;
 }
 
+/** A limit the account's owner set, reached: Anthropic's "specified API usage limits", OpenRouter's "Key limit exceeded" and xAI's credits or monthly spending limit. */
+const ownLimitReached = (message: string): boolean => /\bspecified (?:workspace )?API usage limits\b|\bkey limit exceeded\b|\bused all available credits\b|\breached its monthly spending limit\b/i.test(message);
+
+/** OpenRouter's daily limit on free models ("Rate limit exceeded: free-models-per-day"): it calls it a rate limit, but only the next day brings more. */
+function freeDaySpent(message: string): boolean {
+	return /\bfree-models-per-day\b/i.test(message);
+}
+
 /** A plan, credit or budget that is spent, in each provider's own words (OpenAI's spend limits, Workers AI's daily allocation): waiting does not bring it back. */
 function spentCredit(message: string): boolean {
-	return /\binsufficient_quota\b|\bplan and billing\b|\busage[ _]limit|\bcredit balance is too low\b|\bbudget\b[^.!]{0,60}\bexceeded\b|\bexceeded[ _]?budget\b|\bbudget_exceeded\b|\bcredit balance (?:is )?exhausted\b|\bspend limit reached\b|\bdaily free allocation\b/i.test(message);
+	return freeDaySpent(message) || ownLimitReached(message) || /\binsufficient_quota\b|\bplan and billing\b|\busage[ _]limit|\bcredit balance is too low\b|\bbudget\b[^.!]{0,60}\bexceeded\b|\bexceeded[ _]?budget\b|\bbudget_exceeded\b|\bcredit balance (?:is )?exhausted\b|\bspend limit reached\b|\bdaily free allocation\b/i.test(message);
 }
 
 /**
@@ -110,6 +121,10 @@ export function connectionNeverOpened(message: string): boolean {
 export const BLIP_PAUSE_MS = 30_000;
 
 /** The long pause before a rate-limited call is asked again: what the provider asks for, within these bounds, else the default. */
+/** A 429 in its own words: this account asked for too much, and the model itself is not busy. */
+const askedTooOften = (outage: OutageClass | undefined): boolean => outage === "rate-limit" || outage === "too-many-requests";
+/** A wait longer than this ends a chat's message at once (the runtime's LONGEST_RETRY_WAIT_MS). */
+const CHAT_WAIT_MS = 60_000;
 /** A quota whose named wait is longer than this is spent, not a per-minute limit. */
 const QUOTA_SPENT_WAIT_MS = 10 * 60_000;
 export const RATE_LIMIT_PAUSE_MIN_MS = 20_000;
@@ -243,6 +258,8 @@ function bare403(words: string): boolean {
  */
 function statusFailure(status: number | undefined, words: string, provider: string | undefined, named: number | undefined): ModelFailure | undefined {
 	switch (status) {
+		// LiteLLM's answer for a model it doesn't have, or no longer.
+		case 400: return provider && gatewayProvider(provider) && /\binvalid model name\b/i.test(words) ? { cause: "unreachable", detail: "gateway-not-found" } : undefined;
 		case 401: return { cause: "unreachable", detail: "signed-out" };
 		case 402: return { cause: "unreachable", detail: "quota" };
 		case 403: return { cause: "unreachable", detail: provider && bare403(words) && gatewayProvider(provider) ? "gateway-refused" : "region-or-plan" };
@@ -253,6 +270,12 @@ function statusFailure(status: number | undefined, words: string, provider: stri
 		case 529: return { cause: "busy", detail: "overload" };
 		default: return undefined;
 	}
+}
+
+/** The person's own words for a call that wasn't made because their saved sign-ins are closed; undefined for any other failure. */
+export function signInsClosedWords(error: unknown): string | undefined {
+	const closed = (error as { code?: unknown } | null)?.code === SIGN_INS_CLOSED_CODE || failureCodesOf(error).errorType === SIGN_INS_CLOSED_CODE;
+	return closed ? signInsClosedSentence(process.platform) : undefined;
 }
 
 /**
@@ -268,6 +291,10 @@ export function classifyModelFailure(error: unknown, options: { signal?: AbortSi
 	if (error instanceof ModelUnreachableError) return { cause: "unreachable", detail: error.details.detail };
 	if (code === "provider_signed_out") return { cause: "unreachable", detail: "signed-out" };
 	if (code === "room_model_unavailable") return { cause: "unreachable", detail: "not-offered" };
+	// The person's own monthly limit: never asked, so nothing was paid.
+	if (code === SPENDING_LIMIT_CODE) return { cause: "unreachable", detail: "spending-limit" };
+	// The computer's key store is locked for now: the call was never made and works again later, as after a lost connection.
+	if (signInsClosedWords(error)) return { cause: "busy", detail: "connection" };
 	if (error instanceof IsolatedPersistentAgentWorkerTurnError) {
 		if (error.reason === "timed-out") return { cause: "busy", detail: "timed-out" };
 		if (error.reason === "stalled") return { cause: "busy", detail: "stalled" };
@@ -279,6 +306,8 @@ export function classifyModelFailure(error: unknown, options: { signal?: AbortSi
 	if (contentRefused(words)) return { cause: "refused" };
 	const outage = outageClassOf(words);
 	const named = providerNamedWaitMs(words);
+	// An account at its own limit is not a busy model: asked again in a minute, it refuses again.
+	if (accountLimitReached(words) || ownLimitReached(words) || (askedTooOften(outage) && named !== undefined && named > QUOTA_SPENT_WAIT_MS)) return { cause: "unreachable", detail: "quota" };
 	if (outage && outage !== "quota") return named === undefined ? { cause: "busy", detail: outage } : { cause: "busy", detail: outage, waitMs: named };
 	// The provider refusing the model for this account (its plan, its admin) is not a sign-in either.
 	if (modelNotOnAccount(words)) return { cause: "unreachable", detail: "not-on-account" };
@@ -305,7 +334,7 @@ export function classifyModelFailure(error: unknown, options: { signal?: AbortSi
 /**
  * The plain line for a failed call that is the provider refusing the model
  * for this account, or undefined for any other failure. For the paths that
- * show a line, not the notice: a consult, a specialist task, HiveMind.
+ * show a line, not the notice: a consult, HiveMind.
  */
 export function notOnAccountLine(error: unknown, model: ModelNoticeModel, where?: NotOnAccountWayOut): string | undefined {
 	return modelNotOnAccount(failureWords(error)) ? modelNotOnAccountSentence(rememberSentenceModelName(model), model.provider, where, isSharedServer()) : undefined;
@@ -397,6 +426,10 @@ export function answerStarted(content: unknown): boolean {
  * failed message's status, error type and API, read where the words name nothing.
  */
 export function turnFailureOf(words: string, retried: boolean, provider: string, answerStarted = false, codes: FailureCodes = {}): TurnFailure {
+	// The person's own monthly limit, reached between two steps (spending-limit-steps.ts): the call was never made.
+	if (codes.errorType === SPENDING_LIMIT_CODE) return "spending-limit";
+	if (codes.errorType === SIGN_INS_CLOSED_CODE) return "sign-ins-closed";
+	if (codes.errorType === SENT_NOTHING && !answerStarted) return "silent";
 	// Found refused for its bytes once a shortening did not help: its words may still speak of the context.
 	if (codes.refusedForSize && !answerStarted) return "request-size";
 	// More than the model reads at once (the providers' phrases, or a limit they name) is a size problem whatever else the words say, so it is read first.
@@ -415,6 +448,8 @@ export function turnFailureOf(words: string, retried: boolean, provider: string,
 	// A 429 the provider's own client already asked again was tried several times too, though the runtime does not ask it again.
 	const askedAgain = retried || (codes.errorStatus === 429 && statusAskedAgainByProvider(codes.api, 429));
 	if (askedAgain && failure.cause === "busy" && BUSY_MODEL.has(failure.detail)) return "still-busy";
+	// A wait of minutes isn't waited for: the line names the limit, and when it ends.
+	if (failure.cause === "busy" && BUSY_MODEL.has(failure.detail) && (failure.waitMs ?? 0) > CHAT_WAIT_MS) return failure.detail === "overload" ? "still-busy" : "quota";
 	// The page reads a sign-in and a model no longer offered from the words; one only the status said is named for it.
 	if (failure.cause === "unreachable" && (failure.detail === "signed-out" || failure.detail === "not-offered") && codes.errorStatus !== undefined && classifyModelFailure(new Error(words), { provider }).cause === "other") return failure.detail;
 	// Refused for its bytes, read as the runtime reads it: the same request is refused again, whatever is tried.
@@ -443,6 +478,7 @@ export function compactionFailureOf(errorMessage: string, provider: string): { f
 
 /** Why the runtime is asking again, for the note it shows meanwhile; never "busy" for a spent quota. */
 export function retryFailureOf(words: string, codes: FailureCodes = {}): RetryFailure {
+	if (codes.errorType === SENT_NOTHING) return "silent";
 	const failure = classifyModelFailure(failedMessageError(words, codes));
 	if (failure.cause === "busy" && BUSY_MODEL.has(failure.detail)) return "busy";
 	if (failure.cause === "busy" && failure.detail === "connection") return "connection";
@@ -502,18 +538,42 @@ const keySavedAt = new Map<string, number>();
  * made, is about the credential before, and is not kept.
  */
 export function noteKeyOutcome(provider: string, outcome: CredentialKey | "signed-out" | "answered" | undefined, callStartedAt?: number): void {
+	// Whatever it said, it was reached.
+	if (outcome !== undefined) unreachedProviders.delete(provider);
 	if (outcome === "answered") keyRefusals.delete(provider);
 	else if ((outcome === "refused" || outcome === "no-workspace" || outcome === "signed-out") && (callStartedAt ?? Infinity) >= (keySavedAt.get(provider) ?? 0)) keyRefusals.set(provider, outcome);
+}
+
+/** Providers the last call could not reach, and how: AI setup says so instead of calling them ready. Forgotten like a key's refusal, and with the first answer. */
+const unreachedProviders = new Map<string, Unreached>();
+
+export function noteUnreached(provider: string, unreached: Unreached): void {
+	unreachedProviders.set(provider, unreached);
+}
+
+/** It answered something, if only its list of models. */
+export function noteReached(provider: string): void {
+	unreachedProviders.delete(provider);
+}
+
+export function unreachedOf(provider: string): Unreached | undefined {
+	return unreachedProviders.get(provider);
 }
 
 /** A key saved again or removed, or a sign-in made or ended: the last refusal was about the credential before. */
 export function forgetKeyRefusal(provider: string): void {
 	keyRefusals.delete(provider);
+	unreachedProviders.delete(provider);
 	keySavedAt.set(provider, Date.now());
 }
 
 export function keyRefusalOf(provider: string): KeyRefusal | undefined {
 	return keyRefusals.get(provider);
+}
+
+/** Saved again, or signed in again, since the last refusal: a notice about the credential before is past. */
+export function credentialRenewed(provider: string): boolean {
+	return keySavedAt.has(provider) && !keyRefusals.has(provider);
 }
 
 /** The profile's words for a refused key or a sign-in gone, with the room's own cause: only ours, never the provider's text, which can hold part of the key. */
@@ -540,7 +600,7 @@ export function modelUnreachableSentence(detail: UnreachableDetail, model: Model
 		case "quota": {
 			const way = quotaWay ?? quotaWayOf(model.provider);
 			// A plan's reset ahead is a time of day: the page words it from the details' quotaWay, in the person's own zone and clock, never the server's.
-			const wayOn = quotaWayOn(way.kind === "sign-in" && Date.parse(way.resetsAt ?? "") > Date.now() ? { kind: "sign-in", provider: way.provider } : way);
+			const wayOn = quotaWayOn(way.kind === "sign-in" && Date.parse(way.resetsAt ?? "") > Date.now() ? { kind: "sign-in", provider: way.provider, ...(way.byKey ? { byKey: true } : {}) } : way);
 			return `${name} ${quotaCause(way)}. Nothing was lost.${wayOn ? ` ${wayOn}` : ""}`;
 		}
 		case "not-offered": return `${name} is no longer offered. Nothing was lost.`;
@@ -553,6 +613,7 @@ export function modelUnreachableSentence(detail: UnreachableDetail, model: Model
 		}
 		case "still-busy": return `${name} is still busy after several tries. Nothing was lost.`;
 		case "not-answering": return `${name} isn't answering right now. Nothing was lost.`;
+		case "spending-limit": return `${name} costs money, and the monthly limit is reached. Nothing was lost. Raise the limit on the Usage page.`;
 	}
 }
 
@@ -572,7 +633,8 @@ export class ModelUnreachableError extends Error {
 		const key = credentialKeyOf(detail, model.provider, last);
 		const unreached = detail !== "not-answering" ? undefined : providerOnThisComputer(model.provider) ? "local-connection" : last !== undefined && connectionNeverOpened(failureWords(last)) ? "connection" : undefined;
 		const quotaWay = detail === "quota" ? quotaWayOf(model.provider, last === undefined ? undefined : failureWords(last)) : undefined;
-		super(modelUnreachableSentence(detail, model, key, unreached, quotaWay, gatewayFind));
+		// The limit's own sentence names it: which limit, how much, and until when.
+		super(detail === "spending-limit" && last instanceof Error ? last.message : modelUnreachableSentence(detail, model, key, unreached, quotaWay, gatewayFind));
 		this.name = "ModelUnreachableError";
 		this.details = { cause: "unreachable", detail, provider: model.provider, model: model.model, ...(model.label ? { label: model.label } : {}), ...(busy ? { busy } : {}), ...(key ? { key } : {}), ...(unreached ? { unreached } : {}) , ...(quotaWay ? { quotaWay } : {}), ...(gatewayFind ? { gatewayFind } : {}) };
 		this.last = last;
@@ -609,17 +671,26 @@ export interface PatienceWait {
 	provider?: string;
 }
 
+/** Words for an account with nothing left on it, as Anthropic, OpenRouter and DeepSeek write them; "quota" alone may be a limit that ends. */
+const NO_CREDIT_WORDS = /\bcredit balance is too low\b|\binsufficient (?:credits?|balance|funds)\b|\bout of credits?\b|\brequires (?:more|at least \S+) credits?\b/i;
+
 /** Who can lift a provider's spent usage limit or credit, for the lines' way on; a sign-in's plan with its reset, when the provider's words name it. */
 export function quotaWayOf(provider: string, words?: string): QuotaWay {
 	if (isSharedServer()) return { kind: "shared" };
-	if (provider === "anthropic-api-key") return { kind: "claude-key" };
+	const noCredit = words !== undefined && NO_CREDIT_WORDS.test(words) ? { noCredit: true as const } : {};
 	const name = providerNameOf(provider);
-	if (providerSignsIn(provider)) {
+	const signsIn = providerSignsIn(provider);
+	// The words name a rate, not credit: the key's account has room again after a while.
+	const limitOnly = !signsIn && words !== undefined && !freeDaySpent(words) && !("noCredit" in noCredit) && (accountLimitReached(words) || askedTooOften(outageClassOf(words)));
+	const byKey = limitOnly && !gatewayProvider(provider);
+	if (provider === "anthropic-api-key" && !byKey) return { kind: "claude-key", ...noCredit };
+	if (words && freeDaySpent(words)) return { kind: "free-day" };
+	if (signsIn || byKey) {
 		const resetMs = words ? providerNamedWaitMs(words) : undefined;
 		// "~0 min" is a reset already behind, not an unknown one.
-		return { kind: "sign-in", provider: name, ...(resetMs !== undefined ? { resetsAt: new Date(Date.now() + resetMs).toISOString() } : {}) };
+		return { kind: "sign-in", provider: name, ...(resetMs !== undefined ? { resetsAt: new Date(Date.now() + resetMs).toISOString() } : {}), ...(byKey ? { byKey } : {}) };
 	}
-	return { kind: gatewayProvider(provider) ? "gateway" : "key", provider: name };
+	return { kind: gatewayProvider(provider) ? "gateway" : "key", provider: name, ...noCredit, ...(limitOnly ? { limitOnly } : {}) };
 }
 
 /** A company gateway the person saved in AI setup. */
@@ -778,6 +849,13 @@ export async function unreachableError(detail: UnreachableDetail, model: ModelNo
 	return new ModelUnreachableError(detail, model, last, undefined, detail === "gateway-not-found" ? await gatewayModelFind(model.provider, model.model) : undefined);
 }
 
+/** No answer from the provider at all, kept for AI setup as well. */
+function notAnswering(model: ModelNoticeModel & { provider: string }, error: unknown, last: BusyDetail): ModelUnreachableError {
+	const unreachable = new ModelUnreachableError("not-answering", model, error, last);
+	if (unreachable.details.unreached) noteUnreached(model.provider, unreachable.details.unreached);
+	return unreachable;
+}
+
 /**
  * Runs one call to the Memory model with the shared patience:
  *   - busy is waited out: five more tries in all for a rate limit, too many
@@ -853,7 +931,7 @@ export async function callWithPatience<T>(call: () => Promise<T>, options: Patie
 					}
 					// Only a probe the provider answered, busy (a rate limit, too many requests, an overload, a server error), reached the model:
 					// waited out as busy. One that timed out, went silent or dropped did not answer.
-					if (probeFailure.cause !== "busy" || !PROVIDER_ANSWERED_BUSY.has(probeFailure.detail) || connectionNeverOpened(failureWords(probeError))) throw new ModelUnreachableError("not-answering", options.model, error, failure.detail);
+					if (probeFailure.cause !== "busy" || !PROVIDER_ANSWERED_BUSY.has(probeFailure.detail) || connectionNeverOpened(failureWords(probeError))) throw notAnswering(options.model, error, failure.detail);
 				}
 				if (options.signal?.aborted) {
 					options.onWait?.(null);
@@ -900,7 +978,7 @@ export async function callWithPatience<T>(call: () => Promise<T>, options: Patie
 				}
 				answered = false;
 			}
-			if (!answered) throw new ModelUnreachableError("not-answering", options.model, error, failure.detail);
+			if (!answered) throw notAnswering(options.model, error, failure.detail);
 			throw markSpent(error);
 		}
 	}

@@ -1,5 +1,8 @@
-// The daily and weekly patterns a scheduled task is stored in, read and written, and how one reads as a sentence.
+// The daily, weekly and monthly patterns a scheduled task is stored in, read and written, and how one reads as a sentence.
+import { clockOf } from "./clock";
+import { cronOfMonthDay, type MonthDay, monthDayOfCron, monthDayWords } from "../../../pi-package/extensions/schedule-prompt/month-day";
 import type { PersistentRoomScheduleJob, PersistentRoomScheduleType } from "./types";
+import { capital, listOf, said, t } from "./words";
 
 function parseTime(value: string): { hour: number; minute: number } | null {
 	const match = /^(\d{2}):(\d{2})$/.exec(value.trim());
@@ -58,9 +61,22 @@ export function detectWeeklyCronSchedule(type: PersistentRoomScheduleType, sched
 	return { days, time: timeOf(hour, minute) };
 }
 
-/** Whether the server runs this schedule: every cron pattern it runs is one Daily or Weekly can show. */
+export function generateMonthlyCronSchedule(on: MonthDay, time: string): string | null {
+	const parsed = parseTime(time);
+	return parsed && `0 ${parsed.minute} ${parsed.hour} ${cronOfMonthDay(on)}`;
+}
+
+/** The day of the month a monthly cron pattern runs on and its time. */
+export function detectMonthlyCronSchedule(type: PersistentRoomScheduleType, schedule: string): { on: MonthDay; time: string } | null {
+	const [seconds, minute, hour, dayOfMonth = "", month, dayOfWeek = "", more] = schedule.trim().split(/\s+/);
+	if (type !== "cron" || seconds !== "0" || month !== "*" || more !== undefined || !/^\d+$/.test(minute ?? "") || !/^\d+$/.test(hour ?? "") || Number(hour) > 23 || Number(minute) > 59) return null;
+	const on = monthDayOfCron(dayOfMonth, dayOfWeek);
+	return on && { on, time: timeOf(Number(hour), Number(minute)) };
+}
+
+/** Whether the server runs this schedule: every cron pattern it runs is one Daily, Weekly or Monthly can show. */
 export function scheduleCanRun(job: Pick<PersistentRoomScheduleJob, "type" | "schedule">): boolean {
-	return job.type !== "cron" || detectSimpleDailyCronSchedule(job.type, job.schedule) !== null || detectWeeklyCronSchedule(job.type, job.schedule) !== null;
+	return job.type !== "cron" || detectSimpleDailyCronSchedule(job.type, job.schedule) !== null || detectWeeklyCronSchedule(job.type, job.schedule) !== null || detectMonthlyCronSchedule(job.type, job.schedule) !== null;
 }
 
 function normalizeWeeklyDays(days: number[]): number[] | null {
@@ -74,11 +90,11 @@ const CRON_DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", 
 
 // The one day-list reading behind every weekly sentence:
 // full weeks, weekdays and weekends collapse to their names.
-function describeDaySelection(days: number[]): string {
-	if (days.length === 7) return "every day";
-	if (days.length === 5 && days.every((day) => day >= 1 && day <= 5)) return "every weekday";
-	if (days.length === 2 && days[0] === 0 && days[1] === 6) return "every weekend";
-	return `every ${formatDayList(days.map((day) => CRON_DAY_NAMES[day]))}`;
+function describeDaySelection(days: number[], time: string): string {
+	if (days.length === 7) return `Every day at ${time}`;
+	if (days.length === 5 && days.every((day) => day >= 1 && day <= 5)) return `Every weekday at ${time}`;
+	if (days.length === 2 && days[0] === 0 && days[1] === 6) return `Every weekend at ${time}`;
+	return `Every ${listOf(days.map((day) => CRON_DAY_NAMES[day]))} at ${time}`;
 }
 
 function parseCronDayOfWeekList(field: string): number[] | null {
@@ -101,22 +117,6 @@ function parseCronDayOfWeekList(field: string): number[] | null {
 	return days.size > 0 ? [...days].sort((a, b) => a - b) : null;
 }
 
-function formatDayList(names: string[]): string {
-	if (names.length === 1) return names[0];
-	return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
-function ordinal(day: number): string {
-	const tail = day % 100;
-	if (tail >= 11 && tail <= 13) return `${day}th`;
-	switch (day % 10) {
-		case 1: return `${day}st`;
-		case 2: return `${day}nd`;
-		case 3: return `${day}rd`;
-		default: return `${day}th`;
-	}
-}
-
 // Weekly and monthly cron shapes get a sentence too, so the raw expression is
 // left only for schedules that genuinely have no friendly reading.
 function describeCronSchedule(type: PersistentRoomScheduleType, schedule: string): string | null {
@@ -133,19 +133,14 @@ function describeCronSchedule(type: PersistentRoomScheduleType, schedule: string
 	if (dayOfMonth === "*" && dayOfWeek !== "*") {
 		const days = parseCronDayOfWeekList(dayOfWeek);
 		if (!days) return null;
-		const phrase = describeDaySelection(days);
-		return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} at ${time}`;
+		return describeDaySelection(days, clockOf(time));
 	}
-	if (dayOfWeek === "*" && /^\d+$/.test(dayOfMonth)) {
-		const day = Number(dayOfMonth);
-		if (day < 1 || day > 31) return null;
-		return `On the ${ordinal(day)} of each month at ${time}`;
-	}
-	return null;
+	const monthly = detectMonthlyCronSchedule(type, schedule);
+	return monthly && capital(monthDayWords(monthly.on) === "last day" ? t("On the last day of each month at {time}", { time: clockOf(time) }) : t("On the {day} of each month at {time}", { day: said(monthDayWords(monthly.on)), time: clockOf(time) }));
 }
 
 /** "Every day at 09:00", "Every Monday and Friday at 08:30"; a pattern with no sentence shows as it is stored. */
 export function patternWords({ type, schedule }: Pick<PersistentRoomScheduleJob, "type" | "schedule">): string {
 	const daily = detectSimpleDailyCronSchedule(type, schedule);
-	return (daily ? `Every day at ${daily}` : describeCronSchedule(type, schedule)) ?? `Custom schedule: ${type} ${schedule.trim()}`;
+	return (daily ? `Every day at ${clockOf(daily)}` : describeCronSchedule(type, schedule)) ?? `Custom schedule: ${type} ${schedule.trim()}`;
 }

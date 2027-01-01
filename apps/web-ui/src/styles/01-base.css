@@ -1,7 +1,6 @@
 /*
  * Exxeta brand — black/white anchors adapted into calm neutral app surfaces.
- * Every word: Sen. Exxeta's display face, Bandeins Strange, only in Home's
- * headline (--exx-font-display, 43-home.css); the logo is a picture.
+ * Every word: Sen. The logo is a picture.
  *
  * Font files in /public/fonts/, logo in /public/brand/.
  */
@@ -27,36 +26,21 @@
 	font-display: swap;
 	src: url("/fonts/Sen-Bold.ttf") format("truetype");
 }
-@font-face {
-	font-family: "Bandeins Strange";
-	font-style: normal;
-	font-weight: 700;
-	font-display: swap;
-	src: url("/fonts/BandeinsStrange-Bold.otf") format("opentype");
-}
-@font-face {
-	font-family: "Bandeins Strange Variable";
-	font-style: normal;
-	font-weight: 100 900;
-	font-display: swap;
-	src: url("/fonts/BandeinsStrangeVariable.ttf") format("truetype-variations");
-}
 
 :root,
 :root[data-theme="dark"] {
-	/* Canvas and surfaces, plain greys: the chat is the darkest, the sidebar a step lighter with a line between them
+	/* Canvas and surfaces, plain greys, no tint in any of them: the chat is the darkest, the sidebar a step lighter with a line between them
 	   (the chosen row in the sidebar takes the line's grey), then cards, your messages and the message box. */
 	--exx-canvas: #161616;
-	--exx-surface: #202020;
-	--exx-surface-raised: #2a2a2a;
-	--exx-surface-hover: #353535;
+	--exx-surface: #1f1f1f;
+	--exx-surface-raised: #292929;
+	--exx-surface-hover: #343434;
 	--exx-surface-inset: #111111;
-	--exx-surface-box: #2d2d2d;
+	--exx-surface-box: #272727;
 
 	/* Brand/high-contrast anchors */
 	--exx-ink: #0f0f0f;
 	--exx-paper: #f1f1f1;
-	--exx-paper-soft: #e2e2e2;
 
 	/* Text */
 	--exx-text: #f0f0f0;
@@ -66,12 +50,12 @@
 
 	/* Borders/dividers */
 	--exx-border: #404040;
-	--exx-border-soft: #303030;
-	--exx-divider: #2a292a;
+	--exx-border-soft: #2f2f2f;
+	--exx-divider: #292929;
 
-	/* Neutral action system */
-	--exx-action-primary-bg: var(--exx-paper);
-	--exx-action-primary-fg: var(--exx-ink);
+	/* What a button does: the main one is black on light and near white on dark, everywhere. The lila is not for buttons: it says what is on, new or running. */
+	--exx-action-primary-bg: #f1f1f1;
+	--exx-action-primary-fg: #0f0f0f;
 	--exx-action-primary-hover-bg: #ffffff;
 	--exx-action-secondary-bg: transparent;
 	--exx-action-secondary-fg: var(--exx-text-soft);
@@ -82,9 +66,7 @@
 
 	/* Focus/active */
 	--exx-focus: #d3d3d3;
-	--exx-active-bg: var(--exx-paper);
-	--exx-active-fg: var(--exx-ink);
-	--exx-active-muted-bg: #2a292a;
+	--exx-active-muted-bg: #292929;
 
 	/* Semantic status */
 	--exx-success: #6bc77a;
@@ -93,13 +75,11 @@
 	--exx-input-needed: #f0923a;
 	--exx-unseen: #8ca5ff;
 	/* All rooms: a room's door, and the room behind it. */
-	--exx-door: #202020;
-	--exx-door-room: #464646;
 	--exx-danger: #e85858;
 	--exx-danger-strong: #ff5555;
-	/* The "thinker" blue — a live task working.
+	/* The lila of what runs: a live task working.
 	   Only a genuinely running task may pulse in it; green stays for done. */
-	--exx-working: #7da7e8;
+	--exx-working: #8ca5ff;
 	/* Brand lila: what is chosen or on. */
 	--exx-plan: #8ca5ff;
 	/* Ink that keeps contrast on --exx-plan surfaces; themed with it. */
@@ -107,8 +87,11 @@
 	/* Brand lila for shapes (the model picker's dial, needle and tick): the
 	   same in both themes, the state also being in words beside it. */
 	--exx-plan-shape: #8ca5ff;
-	/* Ink on that lila, the same in both themes as it is. */
-	--exx-plan-shape-ink: #101014;
+	/* What is on: a switch, a chosen dot, a slider's part, and Stop while an answer runs. Its edge is what keeps the pale lila 3:1 off a light page. */
+	--exx-on: #8ca5ff;
+	--exx-on-edge: #8ca5ff;
+	--exx-on-ink: #101014;
+	--exx-link: var(--exx-plan);
 	/* The effort dial: its lila at the lowest level and at the highest, and its unlit ticks. */
 	--ring-low: #626c8f;
 	--ring-high: #8ca5ff;
@@ -118,14 +101,24 @@
 	--exx-pill-update: #7aa7ff;
 	--exx-pill-reorganize: #c99cff;
 
-	/* Typography */
+	/* Typography: five sizes and no others. --type-* is a whole font: a page's name, what is read, a row's first
+	   line, its second line and labels, times and counts. A window's name takes --size-window. */
+	--size-title: 20px;
+	--size-window: 16px;
+	--size-body: 14px;
+	--size-small: 13px;
+	--size-meta: 12px;
+	--type-title: 700 var(--size-title)/28px var(--exx-font-sans);
+	--type-body: 400 var(--size-body)/22px var(--exx-font-sans);
+	--type-row: 500 var(--size-body)/20px var(--exx-font-sans);
+	--type-small: 400 var(--size-small)/18px var(--exx-font-sans);
+	--type-meta: 400 var(--size-meta)/16px var(--exx-font-sans);
 	--exx-font-sans: "Sen", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-	--exx-font-display: "Bandeins Strange Variable", "Bandeins Strange", "Sen", sans-serif;
-	--exx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-	--exx-font-size-base: 15px;
-	--exx-font-size-small: 13px;
-	--exx-font-size-xs: 11px;
-	--exx-line-height: 1.55;
+	--exx-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, "Cascadia Code", "Cascadia Mono", Consolas, "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", monospace;
+	--exx-font-size-base: var(--size-body);
+	--exx-font-size-small: var(--size-small);
+	--exx-font-size-xs: var(--size-meta);
+	--exx-line-height: 1.57;
 
 	/* Spacing */
 	--exx-sp-1: 4px;
@@ -147,22 +140,23 @@
 	--exx-tick: #4c9a5c;
 	/* Every small menu's surface (ONE MENU, below) and what opens like one. */
 	--exx-menu-bg: #272727;
-	--exx-menu-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 8px 24px rgba(0, 0, 0, 0.28);
+	--exx-menu-line: color-mix(in srgb, var(--exx-text) 11%, transparent);
+	--exx-menu-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), 0 14px 36px rgba(0, 0, 0, 0.4);
 	/* The edge of a dialog that dims the page (no shadow): the standard
 	   border in both themes, which the light block's --exx-border sets. */
 	--exx-edge-dialog: var(--exx-border);
 	/* The settings windows' new look (44-settings-look.css): a card one step
 	   lighter than the page with an 8 % edge, the sidebar one step darker.
-	   Light's sidebars, Home's and a room's, take --exx-surface-side too, and
+	   Light's sidebars, All rooms' and a room's, take --exx-surface-side too, and
 	   the windows' page is the canvas there. */
 	--exx-surface-card: var(--exx-surface-raised);
-	--exx-surface-side: #171717;
+	--exx-card-lift: 0 0 #0000;
+	--exx-surface-side: #1a1a1a;
 	--exx-surface-page: var(--exx-surface);
 	/* Its page and its cards are the light order's (above), then their edge, the line between two rows, and a row under the pointer. */
 	--exx-settings-page: var(--exx-surface-page);
 	--exx-settings-card: var(--exx-surface-card);
 	--exx-settings-line: color-mix(in srgb, var(--exx-text) 8%, transparent);
-	--exx-settings-hair: color-mix(in srgb, var(--exx-text) 7%, transparent);
 	--exx-settings-hover: color-mix(in srgb, var(--exx-text) 5%, transparent);
 	--exx-border-card: color-mix(in srgb, var(--exx-text) 8%, transparent);
 	--exx-hairline: color-mix(in srgb, var(--exx-text) 11%, transparent);
@@ -217,6 +211,7 @@
 	   stays for marks, borders and fills). */
 	--warning-text: var(--warning);
 	--error-text: #ff8080;
+	/* What the person wrote stands on a grey, what a room answers on the page. */
 	--user-bubble: var(--exx-surface-raised);
 	--user-fg: var(--exx-text);
 	/* Chart series and a diagram's pie slices: a calm blue first, then our own hues. */
@@ -227,7 +222,7 @@
 	--chart-5: var(--exx-pill-drop);
 	--chart-6: var(--exx-text-muted);
 	--code-bg: var(--exx-surface-inset);
-	--code-fg: var(--exx-text);
+	--code-fg: var(--exx-text-soft);
 	/* Colours in code (code-highlight.ts): calm hues from our own tokens, each at least 4.5:1 on the code background. */
 	--code-foreground: var(--code-fg);
 	--code-token-keyword: var(--exx-pill-reorganize);
@@ -245,46 +240,52 @@
 	--overlay-bg: color-mix(in srgb, var(--bg) 72%, transparent);
 	--contrast-bg: var(--exx-ink);
 	--contrast-fg: var(--exx-paper);
-	--chat-rail-width: 768px;
+	--chat-rail-width: 720px;
 	/* Every page beside the sidebar is this wide at most. */
 	--page-width: 1080px;
+}
+
+/* A phone is read from further away than its size says. */
+@media (max-width: 760px) {
+	:root, :root[data-theme] { --size-body: 15px; }
 }
 
 /* Wide chat width (Settings, Appearance): the rail grows to 960 px, and what
    is sized a little past the rail (the answer bubble, the notice above the
    composer, the consult and task docks, the top bar's right edge) keeps that
    same 12 px step instead of its fixed 780 px. */
+/* A step larger, for whoever chose it: what is said in a room. A phone has that size already. */
+@media (min-width: 761px) { :root:root[data-text-size="larger"] .messages { --size-body: 15px; } }
 :root[data-chat-width="wide"] {
 	--chat-rail-width: 960px;
 }
-:root[data-chat-width="wide"] :is(.bubble, .room-workspace-nudge, .consult-dock, .task-dock, .approval-card.delegate, .consult-item > *, .task-item > *) {
+:root[data-chat-width="wide"] :is(.bubble, .consult-dock, .consult-item > *, .task-item > *) {
 	max-width: calc(var(--chat-rail-width) + 12px);
 }
 
 :root[data-theme="light"] {
-	--exx-canvas: #f7f7f7;
+	--exx-canvas: #fafafa;
 	--exx-surface: #ffffff;
-	--exx-surface-raised: #ebebeb;
-	--exx-surface-hover: #e2e2e2;
-	--exx-surface-inset: #f2f2f2;
+	--exx-surface-raised: #eeeeee;
+	--exx-surface-hover: #e4e4e4;
+	--exx-surface-inset: #f4f4f4;
 	--exx-surface-box: var(--exx-surface);
 
 	--exx-ink: #111111;
 	--exx-paper: #ffffff;
-	--exx-paper-soft: var(--exx-surface);
 
 	--exx-text: #171717;
-	--exx-text-soft: #313131;
-	--exx-text-muted: #646464;
-	--exx-text-disabled: #8c8c8c;
+	--exx-text-soft: #333333;
+	--exx-text-muted: #636363;
+	--exx-text-disabled: #8b8b8b;
 
-	--exx-border: #c1c1c1;
-	--exx-border-soft: #dddddd;
-	--exx-divider: #d6d5d6;
+	--exx-border: #c5c5c5;
+	--exx-border-soft: #e2e2e2;
+	--exx-divider: #e2e2e2;
 
 	--exx-action-primary-bg: #111111;
 	--exx-action-primary-fg: #ffffff;
-	--exx-action-primary-hover-bg: #000000;
+	--exx-action-primary-hover-bg: #333333;
 	--exx-action-secondary-bg: transparent;
 	--exx-action-secondary-fg: var(--exx-text-soft);
 	--exx-action-secondary-border: var(--exx-border-soft);
@@ -292,26 +293,23 @@
 	--exx-action-danger-fg: #ffffff;
 
 	--exx-focus: #111111;
-	--exx-active-bg: #111111;
-	--exx-active-fg: #ffffff;
 	/* The chosen row: red words on it still read at 4.5:1. */
-	--exx-active-muted-bg: #d8d8d8;
+	--exx-active-muted-bg: #e1e1e1;
 
 	--exx-success: #357a42;
 	--exx-warning: #9a650f;
-	--exx-input-needed: #c25e00;
+	--exx-input-needed: #b05500;
 	/* The lila one step darker, so the Answer ready dot stands 3:1 on the sidebar. */
-	--exx-unseen: #687ed5;
-	--exx-door: #ededed;
-	--exx-door-room: #d3d3d3;
+	--exx-unseen: #6680e8;
 	--exx-danger: #c93535;
 	--exx-danger-strong: #b42323;
-	/* The thinker blue, darkened for contrast on the light canvas. */
-	--exx-working: #4a72c4;
+	/* The lila of what runs, darkened for contrast on the light canvas. */
+	--exx-working: #4a5fc4;
 	/* Brand lila, darkened for contrast on the light canvas. */
-	--exx-plan: #4a63c4;
+	--exx-plan: #4a5fc4;
 	--exx-plan-ink: #ffffff;
 	--exx-plan-shape: #8ca5ff;
+	--exx-on-edge: #6680e8;
 	--ring-low: #c0ccfa;
 	--ring-high: #7c97ff;
 	--exx-pill-drop: #a84e2e;
@@ -319,11 +317,11 @@
 	--exx-pill-reorganize: #7a4fb0;
 
 	--exx-font-sans: "Sen", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-	--exx-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-	--exx-font-size-base: 15px;
-	--exx-font-size-small: 13px;
-	--exx-font-size-xs: 11px;
-	--exx-line-height: 1.55;
+	--exx-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, "Cascadia Code", "Cascadia Mono", Consolas, "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", monospace;
+	--exx-font-size-base: var(--size-body);
+	--exx-font-size-small: var(--size-small);
+	--exx-font-size-xs: var(--size-meta);
+	--exx-line-height: 1.57;
 
 	--exx-sp-1: 4px;
 	--exx-sp-2: 8px;
@@ -340,9 +338,11 @@
 	--exx-shadow-hover: 0 2px 8px rgba(17, 17, 17, 0.12);
 	--exx-shadow-popover: 0 8px 28px rgba(17, 17, 17, 0.18);
 	--exx-menu-bg: var(--exx-surface);
-	--exx-menu-shadow: 0 1px 2px rgba(17, 17, 17, 0.05), 0 8px 24px rgba(17, 17, 17, 0.1);
+	--exx-menu-shadow: 0 2px 6px rgba(17, 17, 17, 0.05), 0 14px 36px rgba(17, 17, 17, 0.13);
 	--exx-surface-card: #ffffff;
-	--exx-surface-side: #e6e5e6;
+	/* White on near white: a card lies a hair above the page. In the dark its lighter fill does that. */
+	--exx-card-lift: 0 1px 2px rgba(17, 17, 17, 0.05), 0 3px 10px rgba(17, 17, 17, 0.035);
+	--exx-surface-side: #f2f2f2;
 	--exx-surface-page: var(--exx-canvas);
 	--exx-border-card: var(--exx-border-soft);
 	--exx-hairline: var(--exx-divider);
@@ -394,7 +394,7 @@
 	--chart-5: var(--exx-pill-drop);
 	--chart-6: var(--exx-text-muted);
 	--code-bg: var(--exx-surface-inset);
-	--code-fg: var(--exx-text);
+	--code-fg: var(--exx-text-soft);
 	/* Colours in code (code-highlight.ts): calm hues from our own tokens, each at least 4.5:1 on the code background. */
 	--code-foreground: var(--code-fg);
 	--code-token-keyword: var(--exx-pill-reorganize);
@@ -418,9 +418,26 @@
 /* One scrollbar for the whole app: thin, a muted grey a step stronger than
    the border colour, on a clear track. Only the standard properties, so the
    system keeps its own overlay bars where it has them. */
+:root { --bar-thumb: color-mix(in srgb, var(--border) 70%, var(--muted)); }
 * {
-	scrollbar-width: thin;
-	scrollbar-color: color-mix(in srgb, var(--border) 70%, var(--muted)) transparent;
+	scrollbar-width: var(--bar-width, thin);
+	scrollbar-color: var(--bar-color, var(--bar-thumb) transparent);
+}
+/* Windows' own has an arrow at each end and never goes. There the app draws its own (main.tsx), which shows while the
+   pointer is there; it keeps its room, so nothing moves. The browser takes :hover beside the bar's own name for the bar's,
+   so the element around it is asked. */
+html.draws-bars {
+	--bar-width: auto;
+	--bar-color: auto;
+	& ::-webkit-scrollbar { width: 10px; height: 10px; }
+	& ::-webkit-scrollbar-track, & ::-webkit-scrollbar-corner { background: transparent; }
+	& ::-webkit-scrollbar-thumb { min-height: 32px; border: 2px solid transparent; border-radius: 5px; background: var(--bar-thumb) padding-box; }
+	/* What stands in the panel beside the chat keeps its width when it gets a bar. */
+	@media (min-width: 761px) { & .workbench :is(.att-grid, .memory-panel-body, .browser-rest) { padding-right: calc(var(--panel-edge) - 10px); scrollbar-gutter: stable; } }
+	@media (hover: hover) {
+		& ::-webkit-scrollbar-thumb { background-color: transparent; }
+		& :hover > ::-webkit-scrollbar-thumb, & ::-webkit-scrollbar-thumb:active { background-color: var(--bar-thumb); }
+	}
 }
 html, body, #root { height: 100%; margin: 0; }
 body {
@@ -439,9 +456,12 @@ strong, b { font-weight: 700; }
 
 :root {
 	--focus-ring: 2px solid var(--exx-focus);
+	/* The blue of a kind of file, Word or a picture: the same in every room. */
+	--exx-kind-blue: var(--exx-working);
 	/* how long and how things move: what moves is in 54-motion.css */
-	--move-small: 120ms;
-	--move-large: 180ms;
+	--move-menu: 60ms;
+	--move-small: 150ms;
+	--move-large: 200ms;
 	--move-ease: cubic-bezier(.2, .7, .2, 1);
 }
 /* THE FOCUS RING: for the keyboard only, one ring everywhere. A menu's row lights up instead, and a text field has its own edge.
@@ -450,23 +470,27 @@ strong, b { font-weight: 700; }
 	outline: var(--focus-ring);
 	outline-offset: 2px;
 }
-:root :is(button, a, summary, label, [role="button"], [role="tab"], [role="switch"], [role="group"], input:is([type="checkbox"], [type="radio"], [type="range"])):not([role^="menuitem"], [role="option"], .sr-only):focus-visible,
+/* Esc closes what a mouse has opened: the button gets the focus back, but nobody goes about by keys yet (open-close.ts). */
+:where(html[data-by-press]) :focus-visible { outline: none; }
+:root:where(:not([data-by-press])) :is(button, a, summary, label, [role="button"], [role="tab"], [role="switch"], [role="group"], input:is([type="checkbox"], [type="radio"], [type="range"])):not([role^="menuitem"], [role="option"], .sr-only):focus-visible,
 :root .settings-segment:has(> :focus-visible) { outline: var(--focus-ring) !important; box-shadow: none !important; }
 :root .settings-segment:has(> :focus-visible) { outline-offset: 2px !important; }
+/* What Tab scrolls to stops short of the edge, so its ring is whole. */
+:focus-visible { scroll-margin: 6px; }
 /* words that are a button have no corners of their own */
 :where(button, a, summary):focus-visible { border-radius: 6px; }
 
 /* Buttons: the one family, and the only place a button's look is set.
-   Kinds: .rs-btn ordinary, + .rs-btn-primary main (ink), + .rs-btn-quiet,
+   Kinds: .rs-btn ordinary, + .rs-btn-primary main (black, near white on dark), + .rs-btn-quiet,
    + .rs-btn-danger red words, + .rs-btn-danger.rs-btn-danger-soft red words
    on a soft red fill, + .rs-btn-primary.rs-btn-danger red fill,
-   + .rs-btn-icon a square mark; .rs-btn-sm is the small size for cards,
-   rows and headers. A rule in another style file that names a family button
+   + .rs-btn-icon a square mark, + .rs-btn-mark a mark alone on the kind's own fill; .rs-btn-sm is the small size for cards,
+   rows and headers, .rs-btn-wraps one whose words may take a second line. A rule in another style file that names a family button
    sets only where it sits (margin, flex, grid, order, position, width,
-   visibility, z-index): buttons-look-ui-smoke.ts holds that list and fails
+   visibility, z-index): scripts/look-rules.test.mjs holds that list and fails
    any other property. Inline-block rather than flex, so a label too long
    for its place ends in "…" instead of pushing the page wider. The edge is
-   transparent so forced colours can draw it. --exx-btn-h is the ordinary
+   transparent so forced colours can draw it, and seen in high contrast (--btn-edge). --exx-btn-h is the ordinary
    button's height, page-wide so a pinned row of buttons can size its room.
    --exx-btn-inset and --exx-btn-inset-sm are how far an ordinary and a small
    button's words sit inside its box: a row that starts or ends a line with a
@@ -476,7 +500,7 @@ strong, b { font-weight: 700; }
    button's fill when pointed at, shared with the model picker
    (41-room-model.css), which draws the quiet look without the family.
    A page that needs another size sets --btn-h, --btn-pad, --btn-radius and
-   --btn-font on its buttons, never the properties they feed. */
+   --btn-font on its buttons, and --btn-edge-pressed for the edge of a pressed one, never the properties they feed. */
 :root {
 	--exx-btn-h: 32px;
 	--exx-btn-inset: 15px;
@@ -487,7 +511,7 @@ strong, b { font-weight: 700; }
 	--btn-h: var(--exx-btn-h);
 	--btn-pad: calc(var(--exx-btn-inset) - 1px);
 	--btn-radius: var(--exx-radius-control);
-	--btn-font: 13px;
+	--btn-font: var(--size-small);
 	--btn-bg: color-mix(in srgb, var(--fg) 8%, transparent);
 	--btn-bg-hover: color-mix(in srgb, var(--fg) 12%, transparent);
 	--btn-bg-press: color-mix(in srgb, var(--fg) 16%, transparent);
@@ -501,7 +525,7 @@ strong, b { font-weight: 700; }
 	margin: 0;
 	padding: 0 var(--btn-pad);
 	overflow: hidden;
-	border: 1px solid transparent;
+	border: 1px solid var(--btn-edge, transparent);
 	border-radius: var(--btn-radius);
 	background: var(--btn-bg);
 	color: var(--btn-fg);
@@ -541,20 +565,26 @@ strong, b { font-weight: 700; }
 }
 /* A button that is one of a pair of choices and is the one in place (aria-pressed) draws its edge. */
 .rs-btn[aria-pressed="true"] {
-	border-color: currentColor;
+	border-color: var(--btn-edge-pressed, currentColor);
 }
 .rs-btn:active:not(:disabled) {
 	background: var(--btn-bg-press);
 	color: var(--btn-fg-hover);
 }
-.rs-btn:disabled {
+/* A question's answers in its first second, when a press meant for what was there before lands on nothing (ask-panel.tsx):
+   they look as they will, since pale ones read as switched off. */
+.ask-actions .rs-btn[aria-disabled="true"]:not(:disabled) { opacity: 1; cursor: default; }
+.rs-btn:disabled,
+.rs-btn[aria-disabled="true"] {
 	opacity: 0.45;
 	cursor: default;
 }
-/* A page shown as it was last time while it reads again (kept-state.ts): its controls look as disabled ones do. */
+/* A page shown as it was last time while it reads again (kept-state.ts): its controls look as disabled ones do, but only once it
+   takes long enough to be noticed: dimmed for a moment and bright again, the page blinked at every visit. */
 [data-kept-reading] :is(.rs-btn, input, select, textarea, [role="switch"], .settings-segment) {
-	opacity: 0.45;
+	animation: kept-reading 120ms 500ms both;
 }
+@keyframes kept-reading { from { opacity: 1; } to { opacity: 0.45; } }
 .kept-reading-wrap {
 	display: contents;
 }
@@ -625,6 +655,11 @@ strong, b { font-weight: 700; }
 	--btn-h: 28px;
 	--btn-pad: calc(var(--exx-btn-inset-sm) - 1px);
 }
+/* Its mark alone, on the fill of its kind. */
+.rs-btn.rs-btn-mark { --btn-pad: 0px; display: inline-grid; place-content: center; width: var(--btn-h); }
+.rs-btn.rs-btn-mark > svg { margin: 0; }
+/* Words that must be read whole where there is little room go onto a second line, and the button grows with them. */
+.rs-btn.rs-btn-wraps { height: auto; min-height: var(--btn-h); padding-block: 4px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
 /* A finger's size where nothing hovers or the page is a phone's width. */
 @media (hover: none), (max-width: 760px) {
 	:root {
@@ -636,42 +671,69 @@ strong, b { font-weight: 700; }
 	.rs-btn.rs-btn-sm {
 		--btn-h: var(--exx-btn-h);
 	}
+	/* Its words stand on the panel's edge, which leaves the ring one pixel less than it takes. */
+	.memory-panel .rs-btn.rs-btn-quiet:focus-visible { outline-offset: 1px; }
+	/* A finger's 44 px fill the room's bar, so the ring lies close around them. */
+	.app .topbar .topbar-actions .rs-btn:focus-visible { outline-offset: 0; }
 }
 
-/* ONE MENU: every small menu has the same surface, corners, row height, text and edge. The words start 16px from the edge
-   everywhere (5 inside the menu, 10 inside the row, 1 the line), a divider runs from where the words start to where the shortcut ends. */
-:root:root :is(.room-menu, .att-menu, .ff-menu, .topic-pick-menu, .sidebar-config-menu, .menu-sub, .rooms-sidebar-sort-menu, .room-sort-menu) {
-	display: flex; flex-direction: column; gap: 0; padding: 5px; box-sizing: border-box;
-	border: 1px solid var(--border); border-radius: 12px; background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow);
+/* The room's name in its bar is a button of its menu (room-menu.tsx): name and arrow in one line. */
+/* Its letters sit a hair high in their line: one pixel above brings them onto the row of the door and the buttons. */
+.rs-btn.room-name-button { --btn-h: 32px; --btn-pad: 7px; display: inline-flex; align-items: center; gap: 4px; padding-top: 1px; line-height: 24px; }
+.rs-btn.room-name-button > svg { flex: none; margin: 0; color: var(--exx-text-muted); }
+/* Its press reaches the door beside it (60-calm.css). */
+.topbar button.room-name-button::before { content: ""; position: absolute; inset: 0; }
+@media (max-width: 760px) {
+	.rs-btn.room-name-button { --btn-h: 44px; }
+	/* What the room does stands under its name: the button is lower and keeps a finger's reach. */
+	.title-row:has(> .room-now.is-waits) .rs-btn.room-name-button { --btn-h: 24px; }
+	.title-row:has(> .room-now.is-waits) .room-name-button::after { content: ""; position: absolute; inset: -8px 0 -16px; }
+	/* The room's places above the panel close it and switch it: its own cross would say it twice. */
+	.main:has(> .room-places) ~ .attachments-panel .att-head :is(.artifact-viewer-close, .browser-full) { display: none; }
+	/* A phone's head keeps its room for the report's name: Copy and Open are their icons, their names stay for a screen reader. */
+	:root:root .report-pane .artifact-viewer-actions > .rs-btn-quiet:has(svg) { gap: 0; padding-inline: 12px; font-size: 0; }
 }
-:root:root :is(.room-menu, .att-menu, .ff-menu, .topic-pick-menu, .rooms-sidebar-sort-menu, .room-sort-menu) > :is(button, a),
-:root:root .sidebar-config-menu .menu-item {
-	display: flex; align-items: center; justify-content: space-between; gap: 28px; width: 100%; box-sizing: border-box;
-	min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 13.5px; line-height: 20px; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer;
+
+/* ONE MENU: every small menu has the same surface, rows, marks and lines, from the edge inwards: 1 the line, 6 inside the menu,
+   10 inside the row. A mark is grey, what can't be taken back is red with its mark, a check or a number stands at the row's end.
+   The panels with a list in them, such as the AIs', have the surface alone. */
+:root:root :is(.room-menu, .att-menu, .ff-menu, .topic-pick-menu, .room-sort-menu, .ai-profile-menu, .skill-add-menu, .browser-menu), .model-pick-panel, .room-model-menu, .mention-pop {
+	border: 1px solid var(--exx-menu-line); border-radius: 14px; background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow);
 }
-:root:root :is(.room-menu, .att-menu, .ff-menu, .topic-pick-menu, .rooms-sidebar-sort-menu, .room-sort-menu) > :is(button, a):is(:hover, :focus-visible),
-:root:root .sidebar-config-menu .menu-item:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); outline: none; }
+:root:root :is(.room-menu, .att-menu, .ff-menu, .topic-pick-menu, .room-sort-menu, .ai-profile-menu, .skill-add-menu, .browser-menu) {
+	display: flex; flex-direction: column; box-sizing: border-box; min-width: 200px; padding: 6px; font: 400 var(--size-body)/20px var(--exx-font-sans);
+	& > :is(button, a) {
+		display: flex; flex: none; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 9px;
+		background: none; color: var(--exx-text); font: inherit; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer;
+		& > svg { flex: none; color: var(--exx-text-muted); }
+		& > :is(svg, small):last-child:not(:first-child) { margin-left: auto; }
+	}
+	/* A switch at a row's end, as small as the row's words. */
+	& .workspaces-tool-switch { width: 30px; height: 18px; margin-left: auto; }
+	& .workspaces-tool-switch::before { width: 14px; height: 14px; }
+	& .workspaces-tool-switch.is-on::before { transform: translateX(12px); }
+	/* On, but stopped by what the line under its name says: neither working nor off. */
+	& > :has(small) > .workspaces-tool-switch.is-on { background: var(--warning); box-shadow: none; }
+	& > :is(button, a).danger, & > .danger > svg { color: var(--error-text); }
+	& > button:disabled { opacity: .45; cursor: default; }
+	& > :is(button, a):not(:disabled):hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+	/* The first row has the keyboard as soon as the menu is open. Opened by a press, nothing says so until a key is used (open-close.ts). */
+	& > :is(button, a):focus-visible { outline: none; }
+	html:not([data-by-press]) & > :is(button, a):focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; background: color-mix(in srgb, currentColor 8%, transparent); }
+	& > :is(button, a):not(:disabled):active { background: color-mix(in srgb, currentColor 12%, transparent); }
+	/* A thin line between two groups, and before what is red. */
+	& > hr { flex: none; height: 1px; margin: 6px 10px; border: 0; background: var(--exx-menu-line); }
+	& > .room-menu-apart, & > :is(button, a):not(.danger) + .danger {
+		position: relative; margin-top: 13px;
+		&::before { content: ""; position: absolute; inset: -7px 10px auto; height: 1px; background: var(--exx-menu-line); }
+	}
+}
 /* A finger's height on touch and on a phone. */
 @media (hover: none), (max-width: 760px) {
-	:root:root :is(.room-menu, .att-menu, .ff-menu, .topic-pick-menu, .rooms-sidebar-sort-menu, .room-sort-menu) > :is(button, a) { min-height: var(--exx-btn-h); }
-	/* As tall as the Theme switch beside them, with its edge. */
-	:root:root .sidebar-config-menu .menu-item { min-height: calc(var(--exx-btn-h) + 2px); }
+	:root:root :is(.room-menu, .att-menu, .ff-menu, .topic-pick-menu, .room-sort-menu, .ai-profile-menu, .skill-add-menu, .browser-menu) > :is(button, a) { min-height: var(--exx-btn-h); }
 }
-:root:root .room-menu { top: calc(100% + 13px); min-width: 232px; }
-:root:root :is(.topic-pick-menu, .att-menu, .ff-menu) { min-width: 168px; }
-.room-menu-apart { position: relative; margin-top: 11px; }
-.room-menu-apart::before { content: ""; position: absolute; top: -6px; left: 10px; right: 10px; border-top: 1px solid var(--border); }
-:root:root .att-menu-rule { margin: 5px 10px; border-top: 1px solid var(--border); }
-:root:root :is(.room-menu-hint, .sidebar-config-menu .menu-item-kbd) { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; font-size: 12px; letter-spacing: .06em; margin-right: -.06em; color: var(--exx-text-muted); }
-:root:root .sidebar-config-menu .menu-row-label { font-size: 13.5px; }
-/* the order menu: words left, the tick at the right end */
-:root:root .rooms-sidebar-sort-menu > .rooms-sidebar-sort-item { flex-direction: row-reverse; justify-content: space-between; }
-/* HELP on a phone opens inside the gear's menu: plain rows under it, the arrow turned down */
-@media (hover: none), (max-width: 760px) {
-	:root:root:root .sidebar-config-menu .menu-sub { min-width: 0; padding: 0 0 4px 12px; border: 0; border-radius: 0; background: none; box-shadow: none; }
-}
-
-/* EVERY DIALOG: the page behind is dimmed evenly, and the box has a thin border and no shadow. */
+:root:root .room-menu { top: calc(100% + 13px); }
+/* EVERY WINDOW: the page behind is dimmed evenly, and the box has a thin border and no shadow. */
 :root:root:root :is(.settings-dialog-backdrop, .room-settings-overlay, .checkpoint-preview-backdrop, .help-overlay, .skill-upload-overlay, .whats-new-backdrop) {
 	background: var(--exx-veil);
 	backdrop-filter: none;
@@ -684,19 +746,26 @@ strong, b { font-weight: 700; }
 	display: block; box-sizing: border-box; width: min(400px, 100%); max-width: none; padding: 24px; border: 1px solid var(--exx-border-card); border-radius: 16px; background: var(--exx-surface-card); text-align: start; overflow-wrap: anywhere;
 	&.task-store-gc-card { width: min(460px, 100%); }
 	& .checkpoint-input-heading { max-width: none; margin: 0; text-align: start; }
-	& h2 { margin: 0; font: 700 18px/24px var(--exx-font-sans); letter-spacing: normal; text-align: start; }
-	& p { margin: 8px 0 0; color: var(--fg-soft); font-size: 14px; line-height: 20px; text-align: start; text-wrap: pretty; }
+	& h2 { margin: 0; font: 700 var(--size-window)/24px var(--exx-font-sans); letter-spacing: normal; text-align: start; }
+	& p { margin: 8px 0 0; color: var(--fg-soft); font-size: 14px; line-height: 20px; text-align: start; text-wrap: pretty; white-space: pre-line; }
+	& .confirm-check { margin-top: 16px; line-height: 20px; }
 	& .checkpoint-preview-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 24px 0 0; }
 	& .proposal-approve-blocked-reason { flex: 1 0 100%; max-width: none; margin: 0 0 4px; padding: 0; color: var(--exx-text-muted); font-size: 13px; line-height: 18px; text-align: start; }
 	& .save-as-input { box-sizing: border-box; width: 100%; height: 40px; margin: 16px 0 0; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--exx-text) 12%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--exx-text) 4%, transparent); box-shadow: none; outline: 0; font: inherit; font-size: 14px; }
 	& .save-as-input:focus { border-color: color-mix(in srgb, var(--exx-text) 45%, transparent); }
-	& input[type="checkbox"] { accent-color: var(--exx-plan-shape); }
+	& input[type="checkbox"] { accent-color: var(--exx-on-edge); }
 }
 @media (max-width: 760px) {
 	:root:root:root .maintain-confirm-card .checkpoint-preview-actions > .rs-btn { --btn-h: 44px; flex: 1 1 auto; }
-	:root:root:root .create-room-modal { box-sizing: border-box; width: calc(100vw - 32px); max-width: none; margin-inline: auto; }
 }
 
 /* "Loading…" shows only when reading takes longer than a moment, so a page never flashes it. */
 .loads-late { animation: loads-late 1ms .6s both; }
 @keyframes loads-late { from { visibility: hidden; } to { visibility: visible; } }
+
+/* A phone that may only look is offered nothing that would be refused (43-phone-app.css). */
+html.looks-only :is(.home-new-room, .phone-new-room, .home-first-room, .card-gear-btn) { display: none; }
+
+/* The message box's buttons are a finger wide, and closer together, so the row stays one line. */
+html.phone-app .composer-box-bottom :is(.icon-btn, .send-btn, .stop-btn, .ask-menu-btn, .composer-attach-btn) { min-width: 44px; min-height: 44px; -webkit-tap-highlight-color: transparent; }
+html.phone-app .composer-box-bottom :is(.send-btn, .stop-btn) { border-radius: 12px; }

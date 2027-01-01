@@ -13,18 +13,26 @@
  * sent the whole chat, and a request stays small however long the chat grows.
  */
 
+import type { RoundTable } from "./round-table.js";
+
 /** The rooms a question was asked of: every room the person sees, or these ids. */
 export type AskRooms = "all" | string[];
 
-export type ExchangeBase = { id: string; question: string; askedAt: number };
+/** Where in an answer's text a room was named as the source: the room's id, and how many characters stand before it. */
+export interface AskMark { at: number; room: string }
+
+/** `sideBySide`: each room answers by itself (round-table.ts); its answer is the comparison, and `table` has it all. */
+export type ExchangeBase = { id: string; question: string; askedAt: number; sideBySide?: true };
 export type AskExchange =
 	| (ExchangeBase & { state: "asking" })
-	| (ExchangeBase & { state: "answered"; answer: string; sources: string[]; provider: string; note?: string })
+	| (ExchangeBase & { state: "answered"; answer: string; sources: string[]; provider: string; note?: string; table?: RoundTable; /** Where the answer names a room it took something from. */ marks?: AskMark[]; /** Stopped before it named the room its last words are from: every room whose notes were read for it. No page shows them. */ mayBeOf?: string[] })
 	| (ExchangeBase & { state: "failed"; message: string })
-	/** Stopped by the person: the answer as far as it had come, maybe nothing. */
-	| (ExchangeBase & { state: "stopped"; answer: string; sources: string[]; provider: string })
 	/** Still asking long after any answer could have come: the server that ran it stopped. */
 	| (ExchangeBase & { state: "cut" });
+
+/** Under a question that was stopped: alone where nothing was written yet, else as the last words of the answer's note. */
+export const ASK_STOPPED = "Stopped.";
+export const askWasStopped = (e: AskExchange): boolean => e.state === "answered" && e.note?.endsWith(ASK_STOPPED) === true;
 
 export type AskChat = { chatId: string; version: number; rooms: AskRooms; exchanges: AskExchange[] };
 
@@ -32,6 +40,9 @@ export const ASK_HISTORY_MESSAGES = 6;
 export const ASK_HISTORY_MESSAGE_CHARS = 1500;
 /** The most a question can hold: the box takes no more, and the server keeps no more. */
 export const ASK_QUESTION_CHARS = 2000;
+
+/** How long a model has for its answer: longer where it is set to think hard. */
+export const askAnswerMs = (effort: string | undefined): number => (effort && ["high", "xhigh", "max"].includes(effort) ? 180_000 : 60_000);
 
 /** One message of the chat as the page sends it: a question, or an answer with the provider that gave it. */
 export type AskHistoryMessage = { role: "user" | "assistant"; content: string; provider?: string };

@@ -14,5 +14,11 @@ export function readTurnEndedBy(value: unknown): TurnEndedBy | null {
 export const STOP_CUT_ANSWER_FIRST = "exxperts stopped before this answer finished.";
 export const STOP_CUT_ANSWER_SENTENCE = `${STOP_CUT_ANSWER_FIRST} Send your message again if something is missing.`;
 
+/** How the note on a question begins that nobody was there to answer. */
+export const QUESTION_LEFT_NOTE = "While you were away, a question came up and was answered with a safe default";
+
 /** What the model is told about a question the person's Stop closed: it starts every such step's result. */
 export const STOPPED_BEFORE_ANSWER_SENTENCE = "The person pressed Stop before answering, so this was not done.";
+
+/** How a browser step's result begins when the answer was stopped while the step was under way: it didn't fail. */
+export const STOPPED_BEFORE_FINISHED_SENTENCE = "The answer was stopped before this step finished.";

@@ -68,7 +68,7 @@ describe("AgentSession retry", () => {
 		}
 	});
 
-	function createSession(options?: { failCount?: number; maxRetries?: number; delayAssistantMessageEndMs?: number }) {
+	function createSession(options?: { failure?: Partial<AssistantMessage>; failCount?: number; maxRetries?: number; delayAssistantMessageEndMs?: number }) {
 		const failCount = options?.failCount ?? 1;
 		const maxRetries = options?.maxRetries ?? 3;
 		const delayAssistantMessageEndMs = options?.delayAssistantMessageEndMs ?? 0;
@@ -86,6 +86,7 @@ describe("AgentSession retry", () => {
 						const msg = createAssistantMessage("", {
 							stopReason: "error",
 							errorMessage: "overloaded_error",
+							...options?.failure,
 						});
 						stream.push({ type: "start", partial: msg });
 						stream.push({ type: "error", reason: "error", error: msg });
@@ -161,6 +162,27 @@ describe("AgentSession retry", () => {
 		expect(created.session.isRetrying).toBe(false);
 	});
 
+	it.each([
+		["an account at its own limit", { errorStatus: 429, errorMessage: "This request would exceed your account's rate limit. Please try again later." }],
+		["a wait of more than a minute", { errorStatus: 429, errorMessage: "Too many requests.", errorRetryAfterMs: 61_000 }],
+	])("never asks again after %s", async (_name, failure) => {
+		const created = createSession({ failure, failCount: 99 });
+		await created.session.prompt("Test");
+		expect(created.getCallCount()).toBe(1);
+		expect(created.session.isRetrying).toBe(false);
+	});
+
+	it("asks a busy model again no sooner than it said", async () => {
+		const created = createSession({ failure: { errorStatus: 429, errorMessage: "Too many requests.", errorRetryAfterMs: 120 }, failCount: 1 });
+		const delays: number[] = [];
+		created.session.subscribe((event) => {
+			if (event.type === "auto_retry_start") delays.push(event.delayMs);
+		});
+		await created.session.prompt("Test");
+		expect(created.getCallCount()).toBe(2);
+		expect(delays).toEqual([120]);
+	});
+
 	it("prompt waits for retry completion even when assistant message_end handling is delayed", async () => {
 		const created = createSession({ failCount: 1, delayAssistantMessageEndMs: 40 });
 
@@ -226,6 +248,73 @@ describe("AgentSession retry", () => {
 
 		expect(callCount).toBe(2);
 		expect(events).toEqual(["start:1", "end:success=true"]);
+	});
+
+	/** The scripted answers one by one, the last one again and again; a call of "note" is a step the room took. */
+	async function askedWith(answers: Array<Partial<AssistantMessage>>, riding?: string) {
+		let calls = 0;
+		const note: AgentTool = { name: "note", label: "Note", description: "Note", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text", text: "noted" }], details: {} }) };
+		const agent = new Agent({
+			getApiKey: () => "test-key",
+			initialState: { model: getModel("anthropic", "claude-sonnet-4-5")!, systemPrompt: "Test", tools: [note] },
+			streamFn: () => {
+				const message = createAssistantMessage("", { content: [], ...answers[Math.min(calls++, answers.length - 1)] });
+				const stream = new MockAssistantStream();
+				queueMicrotask(() => {
+					stream.push({ type: "start", partial: message });
+					if (message.stopReason === "error") stream.push({ type: "error", reason: "error", error: message });
+					else stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
+				});
+				return stream;
+			},
+		});
+		const settingsManager = SettingsManager.create(tempDir, tempDir);
+		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
+		authStorage.setRuntimeApiKey("anthropic", "test-key");
+		settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } });
+		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settingsManager, cwd: tempDir, modelRegistry: ModelRegistry.create(authStorage, tempDir), resourceLoader: createTestResourceLoader(), baseToolsOverride: { note } });
+		const starts: Array<true | undefined> = [];
+		session.subscribe((event) => {
+			if (event.type === "auto_retry_start") starts.push(event.quiet);
+		});
+		if (riding) await session.sendCustomMessage({ customType: riding, content: "note.txt: buy milk", display: false, details: undefined }, { deliverAs: "nextTurn" });
+		await session.prompt("Test");
+		const last = session.messages.at(-1) as AssistantMessage;
+		return { calls, starts, answered: last.content.some((part) => part.type === "text" && part.text === "Here it is."), kept: session.messages.length };
+	}
+
+	const EMPTY: Partial<AssistantMessage> = { stopReason: "stop" };
+	const ANSWER: Partial<AssistantMessage> = { content: [{ type: "text", text: "Here it is." }] };
+	const STEP: Partial<AssistantMessage> = { content: [{ type: "toolCall", id: "call-1", name: "note", arguments: {} }], stopReason: "toolUse" };
+	// llama.cpp's and Ollama's own words, inside a stream that had begun.
+	const UNREAD: Partial<AssistantMessage> = { stopReason: "error", errorMessage: "The model produced output that does not match the expected peg-native format", errorType: "server_error" };
+	const UNREAD_OLLAMA: Partial<AssistantMessage> = { stopReason: "error", errorMessage: "error parsing tool call: raw='{\"path\":', err=unexpected end of JSON input" };
+
+	it.each([
+		["an empty answer", EMPTY],
+		["a tool call its server could not read", UNREAD],
+		["the same with only words to tell it by", UNREAD_OLLAMA],
+	])("asks once more, quietly, after %s", async (_what, first) => {
+		expect(await askedWith([first, ANSWER])).toEqual({ calls: 2, starts: [true], answered: true, kept: 2 });
+	});
+
+	it.each(["room-state", "attached-words"])("asks once more too where %s went with the message", async (riding) => {
+		expect(await askedWith([EMPTY, ANSWER], riding)).toEqual({ calls: 2, starts: [true], answered: true, kept: 3 });
+	});
+
+	it("asks only once more: a second empty answer ends the turn", async () => {
+		expect(await askedWith([EMPTY])).toMatchObject({ calls: 2, starts: [true], answered: false });
+		expect(await askedWith([UNREAD])).toMatchObject({ calls: 2, starts: [true], answered: false });
+	});
+
+	it.each([
+		["a step was taken", [STEP, EMPTY, ANSWER], 2],
+		["some words came", [{ ...UNREAD, content: [{ type: "text", text: "Half a" }] }, ANSWER], 1],
+		["the AI turned the request down", [{ stopReason: "error", errorMessage: "Provider finish_reason: content_filter" }, ANSWER], 1],
+		["the account is at its limit, said inside the stream", [{ stopReason: "error", errorType: "api_error", errorMessage: "This request would exceed your account's rate limit. Please try again later." }, ANSWER], 1],
+		["a status says what is wrong", [{ stopReason: "error", errorStatus: 400, errorType: "api_error", errorMessage: "Bad request" }, ANSWER], 1],
+	] as Array<[string, Array<Partial<AssistantMessage>>, number]>)("does not ask again where %s", async (_what, answers, calls) => {
+		expect(await askedWith(answers)).toMatchObject({ calls, starts: [] });
 	});
 
 	it("prompt waits for full agent loop when retry produces tool calls", async () => {

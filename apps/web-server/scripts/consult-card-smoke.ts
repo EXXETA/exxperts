@@ -373,6 +373,8 @@ try {
 		(globalThis as any).React = pageRequire("react");
 		const { JSDOM } = await import("jsdom");
 		const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://page.test/" });
+		// JSDOM has no media queries, and the page's modules read them on load.
+		dom.window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as any;
 		const globals = globalThis as any;
 		globals.window = dom.window;
 		globals.document = dom.window.document;

@@ -73,6 +73,10 @@ interface AgentJson {
 	archivedAt?: number;
 	archivedBy?: string;
 	archivedReason?: string;
+	/** The chat that was open as the room was archived: a restore opens it again. */
+	archivedChatId?: string;
+	/** A temporary chat (temporary-room.ts): it notes nothing and goes for good once it ends. */
+	temporary?: true;
 	createdAt: number;
 	updatedAt: number;
 	l1aPath: string;
@@ -447,13 +451,17 @@ function normalizeRuntimeModel(raw: any): PersistentAgentModelLock | null {
 	return label ? { provider, model, label } : { provider, model };
 }
 
+/** Stands where a conversation's model goes while its room has none that can run: its first bind after that takes the room's model instead. */
+export const NO_MODEL_YET: Readonly<PersistentAgentModelLock> = { provider: "none", model: "none" };
+export const hasNoModelYet = (model: PersistentAgentModelLock): boolean => model.provider === NO_MODEL_YET.provider && model.model === NO_MODEL_YET.model;
+
 // A new conversation's lock must be a model some provider offers rooms. Only
 // the list is checked here, not the sign-in: storage runs where nothing may be
 // signed in (tests, a first run), and the bind checks the sign-in before any
 // turn. Which model a new conversation gets is decided by the server
 // (resolveRoomModel); this is the floor under every writer.
 function assertOfferedRoomModel(model: PersistentAgentModelLock, processLabel: string): void {
-	if (isRoomModelOffered(model, "conversation")) return;
+	if (isRoomModelOffered(model, "conversation") || hasNoModelYet(model)) return;
 	throw new Error(`model is not offered to rooms by any provider for ${processLabel}: ${model.provider}/${model.model}`);
 }
 
@@ -493,6 +501,11 @@ function normalizeRuntimeState(raw: any, agentId: PersistentAgentId): Persistent
 		model: state === "idle" ? null : model,
 		updatedAt,
 	};
+}
+
+/** Whether a room's state says what every writer of it says: idle, or an open chat by its id and its model. */
+export function isWholeRuntimeState(raw: any): boolean {
+	return raw?.state === "idle" || ((raw?.state === "active" || raw?.state === "standby") && !!safeRuntimeThreadId(raw.activeThreadId) && !!normalizeRuntimeModel(raw.model));
 }
 
 export function getPersistentAgentRuntimeState(agentIdRaw: string): PersistentAgentRuntimeState {

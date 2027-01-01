@@ -24,6 +24,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as esbuild from "esbuild";
+import { licenceFiles, licenceText, packageFolder, readPackage } from "./licences.mjs";
 
 export const LICENCES_FILE = "LICENSES.txt";
 
@@ -46,32 +47,10 @@ function nativeFiles(dir) {
 	return found;
 }
 
-// The licence rules below are scripts/bundle-server.mjs's: change them together.
-// The folder of every package with code in a built file: the last
-// node_modules segment of an input path. esbuild writes input paths with
-// forward slashes on every platform.
+// Every package with code in a built file.
 function inlinedPackages(root, metafile) {
-	const dirs = new Set();
-	for (const input of Object.keys(metafile.inputs)) {
-		const match = input.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//);
-		if (match) dirs.add(path.join(root, ...match[1].split("/")));
-	}
-	return [...dirs].map((dir) => {
-		const { name, version, license } = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-		const licenceFiles = fs.readdirSync(dir).filter((file) => /^(licen[cs]e|notice|copying)/i.test(file)).sort();
-		return { name, version, license, dir, licenceFiles };
-	}).sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
-}
-
-function licenceText(name, packages) {
-	const rule = "=".repeat(72);
-	const parts = [`Software inlined into ${name}'s index.js, with the licence and notice files each package ships.`];
-	for (const pkg of packages) {
-		parts.push("", rule, `${pkg.name} ${pkg.version} (${pkg.license ?? "no license field"})`, rule);
-		if (pkg.licenceFiles.length === 0) parts.push("", "This package ships no licence file.");
-		for (const file of pkg.licenceFiles) parts.push("", `--- ${file}`, "", fs.readFileSync(path.join(pkg.dir, file), "utf8").trimEnd());
-	}
-	return `${parts.join("\n")}\n`;
+	const dirs = new Set(Object.keys(metafile.inputs).map(packageFolder).filter(Boolean));
+	return [...dirs].map((dir) => readPackage(path.join(root, ...dir.split("/"))));
 }
 
 // Builds every package of the list at root, which holds its package.json and
@@ -104,11 +83,11 @@ export async function bundleInstalled(root, outDir) {
 			logLevel: "silent",
 		});
 		const packages = inlinedPackages(root, result.metafile);
-		const unlicensed = packages.filter((pkg) => pkg.licenceFiles.length === 0 && !pkg.license);
+		const unlicensed = packages.filter((pkg) => !pkg.license && licenceFiles(pkg.dir).length === 0);
 		if (unlicensed.length > 0) {
 			throw new Error(`${name} inlines packages with neither a licence file nor a license field: ${unlicensed.map((pkg) => `${pkg.name} ${pkg.version}`).join(", ")}`);
 		}
-		fs.writeFileSync(path.join(dir, LICENCES_FILE), licenceText(name, packages));
+		fs.writeFileSync(path.join(dir, LICENCES_FILE), licenceText([`Software inlined into ${name}'s index.js, with the licence and notice files each package ships.`], packages));
 		rows.push({ name, bytes: fs.statSync(outfile).size, licenceBytes: fs.statSync(path.join(dir, LICENCES_FILE)).size, packages: packages.length });
 	}
 	return rows;

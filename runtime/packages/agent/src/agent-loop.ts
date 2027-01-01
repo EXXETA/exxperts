@@ -381,6 +381,7 @@ async function failToolCallsFromTruncatedMessage(
 			toolCall,
 			result: createErrorToolResult(
 				`Tool call "${toolCall.name}" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.`,
+				true,
 			),
 			isError: true,
 		};
@@ -601,7 +602,7 @@ async function prepareToolCall(
 	if (!tool) {
 		return {
 			kind: "immediate",
-			result: createErrorToolResult(`Tool ${toolCall.name} not found`),
+			result: createErrorToolResult(`Tool ${toolCall.name} not found`, true),
 			isError: true,
 		};
 	}
@@ -622,7 +623,7 @@ async function prepareToolCall(
 			if (beforeResult?.block) {
 				return {
 					kind: "immediate",
-					result: createErrorToolResult(beforeResult.reason || "Tool execution was blocked"),
+					result: createErrorToolResult(beforeResult.reason || "Tool execution was blocked", true),
 					isError: true,
 				};
 			}
@@ -636,7 +637,7 @@ async function prepareToolCall(
 	} catch (error) {
 		return {
 			kind: "immediate",
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
+			result: createErrorToolResult(error instanceof Error ? error.message : String(error), true),
 			isError: true,
 		};
 	}
@@ -678,7 +679,7 @@ async function executePreparedToolCall(
 		acceptingUpdates = false;
 		await Promise.all(updateEvents);
 		return {
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
+			result: createErrorToolResult(error instanceof Error ? error.message : String(error), (error as { refused?: unknown } | null)?.refused === true),
 			isError: true,
 		};
 	} finally {
@@ -715,6 +716,7 @@ async function finalizeExecutedToolCall(
 					content: afterResult.content ?? result.content,
 					details: afterResult.details ?? result.details,
 					terminate: afterResult.terminate ?? result.terminate,
+					...(result.refused ? { refused: true as const } : {}),
 				};
 				isError = afterResult.isError ?? isError;
 			}
@@ -739,15 +741,17 @@ async function finalizeExecutedToolCall(
 function createStoppedToolCallOutcome(toolCall: AgentToolCall): FinalizedToolCallOutcome {
 	return {
 		toolCall,
-		result: createErrorToolResult(`Tool call "${toolCall.name}" was not executed: the turn was stopped before it ran.`),
+		result: createErrorToolResult(`Tool call "${toolCall.name}" was not executed: the turn was stopped before it ran.`, true),
 		isError: true,
 	};
 }
 
-function createErrorToolResult(message: string): AgentToolResult<any> {
+/** `refused`: the tool never ran, or says itself that it did nothing, so the message brings nothing from outside. */
+function createErrorToolResult(message: string, refused = false): AgentToolResult<any> {
 	return {
 		content: [{ type: "text", text: message }],
 		details: {},
+		...(refused ? { refused: true as const } : {}),
 	};
 }
 
@@ -769,6 +773,7 @@ function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResul
 		content: finalized.result.content,
 		details: finalized.result.details,
 		isError: finalized.isError,
+		...(finalized.result.refused ? { refused: true as const } : {}),
 		timestamp: Date.now(),
 	};
 }

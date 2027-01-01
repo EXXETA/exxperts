@@ -2,13 +2,15 @@
  * Assets panel projection (assets contract §2, rung 3 — mockup v2).
  *
  * Pure logic for a room's Attachments: the room's ledger rows
- * (rows survive Memento/checkpoint) + the
- * live task state + the thread's transferred task ids → compact row view-models.
- * The subline is the SINGLE status channel (no state badges); running shows
- * as a pulsing icon, orphaned as a dashed icon + muted title. Kept free of
+ * (rows survive Memento/checkpoint) +
+ * the thread's transferred task ids → compact row view-models.
+ * The subline is the SINGLE status channel (no state badges); orphaned
+ * shows as a dashed icon + muted title. Kept free of
  * React so the smoke suite can pin every state and the precedence order.
  */
 import type { ShelfUnreadable } from "../../web-server/src/shelf-file-unreadable";
+import { clockTime } from "./clock";
+import { language, languageTag, plural, t } from "./words";
 
 export interface AssetLedgerRowInput {
 	taskId: string;
@@ -35,6 +37,8 @@ export interface ShelfFileRowInput {
 	bytes: number;
 	mtimeMs: number;
 	origin: "room" | "user";
+	/** It came out of a mail or is a job's report: the person didn't add it themselves. */
+	from?: "mail" | "folder" | "job" | "app";
 	madeAt?: string;
 	extension: string;
 	unreadable?: ShelfUnreadable;
@@ -44,10 +48,11 @@ export interface AssetRowView {
 	taskId: string;
 	/** Set on user-added rows (files UI slice): the shelf filename the viewer serves via the room-files route. Task rows leave it unset. */
 	userFileName?: string;
+	/** That file came out of a mail, or is a job's report. */
+	from?: "mail" | "folder" | "job" | "app";
 	title: string;
-	/** Icon-box label, e.g. "SVG" / "HTML" — empty while running (the pulse is the icon). */
+	/** Icon-box label, e.g. "SVG" / "HTML". */
 	iconLabel: string;
-	running: boolean;
 	orphan: boolean;
 	/** The single status channel: a status word alone, or the time on plain done rows. */
 	subline: string;
@@ -78,16 +83,6 @@ export interface AssetRowView {
 }
 
 export interface ProjectAssetRowsInput {
-	/**
-	 * The live connection's running task, overlaid on (or prepended to) the
-	 * ledger rows. `reviseTargetNames` (taste pass) names the shelf files a
-	 * revise run is rewriting IN PLACE: those rows carry the working state
-	 * themselves and no separate row is added, because an Ask-for-changes
-	 * produces no new file and a second row said otherwise for as long as the
-	 * run lived. A run that makes new files leaves it empty and keeps the
-	 * working row.
-	 */
-	liveTask?: { taskId: string; title: string; templateId: string; reviseTargetNames?: readonly string[] } | null;
 	/** taskIds of kind:"task" items already in the thread — the "in conversation" fact. */
 	threadTaskIds: ReadonlySet<string>;
 	/** The live conversation — rows born elsewhere get the viewer origin line. */
@@ -104,7 +99,7 @@ export interface ProjectAssetRowsInput {
 	/**
 	 * On a shared server the room's AI writes and edits these files too, and a
 	 * file's time is its last change, so a person's file reads "updated"; the
-	 * desktop keeps "attached".
+	 * desktop says "added": a report saved to Files was never attached.
 	 */
 	sharedServer?: boolean;
 	now: Date;
@@ -151,15 +146,13 @@ function iconLabelForRow(artifacts: AssetLedgerRowInput["artifacts"]): string {
 	return cleaned.slice(0, 4) || "TXT";
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 function shortTime(iso: string | undefined, now: Date): string {
 	if (!iso) return "";
 	const when = new Date(iso);
 	if (Number.isNaN(when.getTime())) return "";
 	const sameDay = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
-	if (sameDay) return `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
-	return `${MONTHS[when.getMonth()]} ${when.getDate()}`;
+	if (sameDay) return clockTime(when);
+	return when.toLocaleDateString(language() === "en" ? "en-US" : languageTag(), { month: "short", day: "numeric" });
 }
 
 /**
@@ -192,26 +185,25 @@ function sublineForRow(row: AssetLedgerRowInput, input: ProjectAssetRowsInput): 
 	// Status words stand alone. "in workspace" is
 	// GONE entirely (files-management slice): snapshot destinations are not
 	// file state — an export changes nothing about the file on the shelf.
-	if (input.threadTaskIds.has(row.taskId)) return withTime("in conversation", row, input);
+	if (input.threadTaskIds.has(row.taskId)) return withTime(t("in conversation"), row, input);
 	// Plain "stopped": under option 4 the only way a task aborts is the user
 	// pressing Stop — leaving a room no longer kills tasks, so the old
 	// "stopped when you left" claim would be wrong for the normal case.
-	if (row.outcome === "aborted") return "stopped";
-	if (row.outcome === "orphaned") {
+	if (row.outcome === "aborted") return t("stopped");
+	if (row.outcome === "orphaned" || row.outcome === "running") {
 		const dated = shortTime(row.endedAt ?? row.startedAt, input.now);
-		return dated ? `${dated} · past session` : "past session";
+		return dated ? `${dated} · ${t("past session")}` : t("past session");
 	}
-	if (row.outcome === "error") return "didn't finish";
-	const when = shortTime(row.endedAt ?? row.startedAt, input.now);
+	if (row.outcome === "error") return t("didn't finish");
 	// Unread rows lead with the ready word: the
 	// green dot says "news", the subline says what kind. Decays on first open.
-	if (isUnreadRow(row, input)) return when ? `ready · ${when}` : "ready";
+	if (isUnreadRow(row, input)) return withTime(t("ready"), row, input);
 	// Resting rows read verb + moment, one grammar for the whole list (taste
 	// pass): "created · Jul 23" beside "attached · 17:14". The bare date the
 	// row grammar used to rest on made room-made files the only rows whose
 	// subline named no act at all — two formats in one list, and the quieter
 	// one belonged to the files the room itself wrote.
-	return when ? `created · ${when}` : "created";
+	return withTime(t("created"), row, input);
 }
 
 /**
@@ -253,7 +245,7 @@ function reviseStoryForRow(row: AssetLedgerRowInput, rowsById: ReadonlyMap<strin
 	const created = shortTime(cursor.endedAt ?? cursor.startedAt, input.now);
 	const revised = shortTime(row.endedAt ?? row.startedAt, input.now);
 	if (!created || !revised) return revised ? `Revised ${revised}` : "";
-	return revisions > 1 ? `Created ${created} · revised ${revisions} times, last ${revised}` : `Created ${created} · revised ${revised}`;
+	return revisions > 1 ? plural(revisions, "Created {created} · revised {n} time, last {revised}|Created {created} · revised {n} times, last {revised}", { created, revised }) : t("Created {created} · revised {revised}", { created, revised });
 }
 
 function shortDate(ms: number, now: Date): string {
@@ -266,23 +258,23 @@ function shortDate(ms: number, now: Date): string {
  * synthetic taskId (`file:<name>`) keys the list and the viewer selection;
  * `userFileName` routes the viewer to the room-files endpoint.
  */
-function projectUserFileRows(shelfFiles: ShelfFileRowInput[], input: ProjectAssetRowsInput, revisingNames: ReadonlySet<string>): AssetRowView[] {
-	const resting = input.sharedServer ? "updated" : "attached";
+function projectUserFileRows(shelfFiles: ShelfFileRowInput[], input: ProjectAssetRowsInput): AssetRowView[] {
+	const rests = input.sharedServer ? t("updated") : t("added");
 	return shelfFiles
 		.filter((file) => file.origin === "user")
 		.map((file) => {
 			const stem = file.name.includes(".") ? file.name.slice(0, file.name.lastIndexOf(".")) : file.name;
 			const when = shortDate(file.mtimeMs, input.now);
-			const updating = revisingNames.has(file.name);
+			const resting = file.from === "mail" ? "from a mail" : file.from === "folder" ? "from a folder" : file.from === "app" ? "from an app" : file.from === "job" ? "made by the room" : rests;
 			return {
 				taskId: `file:${file.name}`,
 				userFileName: file.name,
+				...(file.from ? { from: file.from } : {}),
 				title: stem.replace(/[-_]+/g, " ").trim() || file.name,
 				iconLabel: file.extension.replace(/^\./, "").toUpperCase().slice(0, 4) || "TXT",
-				running: updating,
 				orphan: false,
-				when: updating ? "" : when,
-				subline: updating ? "updating…" : when ? `${resting} · ${when}` : resting,
+				when,
+				subline: when ? `${resting} · ${when}` : resting,
 				unread: false,
 				failed: false,
 				inConversation: false,
@@ -297,64 +289,22 @@ function projectUserFileRows(shelfFiles: ShelfFileRowInput[], input: ProjectAsse
 		});
 }
 
-/** Newest-first row view-models. The live running task always leads; task rows and user-added files interleave by recency. */
+/** Newest-first row view-models. Task rows and user-added files interleave by recency. */
 export function projectAssetRows(rows: AssetLedgerRowInput[], input: ProjectAssetRowsInput, shelfFiles: ShelfFileRowInput[] = []): AssetRowView[] {
-	const liveTaskId = input.liveTask?.taskId ?? null;
 	const out: AssetRowView[] = [];
-	// A revise run rewrites files that already have rows, so it gets no row of
-	// its own: the targets carry "updating…" until it lands (taste pass). Only
-	// names that actually match a row count — if a target's row is gone (deleted
-	// mid-run), the run would otherwise become invisible, so the working row
-	// stands in.
-	const reviseTargets = new Set(input.liveTask?.reviseTargetNames ?? []);
-	const revisingNames = reviseTargets.size > 0
-		? new Set(
-			[
-				...rows.flatMap((row) => (row.artifacts ?? []).map((artifact) => artifact.relativePath)),
-				...shelfFiles.map((file) => `files/${file.name}`),
-			]
-				.filter((relativePath) => relativePath.startsWith("files/"))
-				.map((relativePath) => relativePath.slice("files/".length))
-				.filter((name) => reviseTargets.has(name)),
-		)
-		: new Set<string>();
-	const revising = revisingNames.size > 0;
-	/** The row stands for a file this live revise run is rewriting. */
-	const isReviseTargetRow = (artifacts: { relativePath: string }[]): boolean =>
-		revising && artifacts.some((artifact) => artifact.relativePath.startsWith("files/") && revisingNames.has(artifact.relativePath.slice("files/".length)));
-	if (input.liveTask && !revising) {
-		out.push({
-			taskId: input.liveTask.taskId,
-			title: input.liveTask.title || "Specialist task",
-			iconLabel: "",
-			running: true,
-			orphan: false,
-			subline: "working…",
-			unread: false,
-			failed: false,
-			inConversation: false,
-			originLine: "",
-			templateId: input.liveTask.templateId,
-			templateVersion: 1,
-			summary: "",
-			generatedAt: "",
-			artifacts: [],
-		});
-	}
 	const sorted = [...rows].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
 	const rowsById = new Map(rows.map((row) => [row.taskId, row]));
 	// Rows are files (revise-in-place): a shelf file shows exactly one row —
 	// the newest run that owns it. Walking newest-first, each files/ path is
 	// claimed once; an older run whose files are ALL claimed by newer runs
 	// folds into their origin story instead of piling up as a near-identical
-	// row. Runs with tasks/ paths (legacy, in-flight) or any unclaimed file
+	// row. Runs with tasks/ paths (legacy) or any unclaimed file
 	// keep their row — folding never hides work that has no other row.
 	const claimedShelfPaths = new Set<string>();
 	for (const row of sorted) {
-		if (row.taskId === liveTaskId) continue;
 		// Shelf truth first: a deleted file's artifact drops, and a row that
 		// listed only deleted files drops with it (rows are files; the file is
-		// gone). Rows that never had artifacts (errors, running) are untouched.
+		// gone). Rows that never had artifacts (errors) are untouched.
 		let rowArtifacts = row.artifacts ?? [];
 		if (input.shelfTruth && rowArtifacts.length > 0) {
 			const kept = rowArtifacts.filter((artifact) => !artifact.relativePath.startsWith("files/") || input.shelfTruth!.has(artifact.relativePath.slice("files/".length)));
@@ -365,26 +315,17 @@ export function projectAssetRows(rows: AssetLedgerRowInput[], input: ProjectAsse
 		const folded = shelfPaths.length > 0 && shelfPaths.length === rowArtifacts.length && shelfPaths.every((relativePath) => claimedShelfPaths.has(relativePath));
 		if (folded) continue;
 		for (const relativePath of shelfPaths) claimedShelfPaths.add(relativePath);
-		// Option 4: a `running` ledger row that is not this connection's live
-		// task is a surviving background delegation whose replay hasn't bound
-		// yet (the REST fetch can resolve before the WS replay) — show it
-		// running. Workers that died with the process are marked orphaned by
-		// the boot sweep, never guessed at here.
-		const updating = isReviseTargetRow(rowArtifacts);
-		const running = row.outcome === "running" || updating;
-		const orphan = !updating && row.outcome === "orphaned";
+		// A row still `running` belongs to an app that died with its task: the boot
+		// sweep marks it, and one it couldn't mark reads the same.
+		const orphan = row.outcome === "orphaned" || row.outcome === "running";
 		out.push({
 			taskId: row.taskId,
 			title: assetDisplayTitle(row.title || "Specialist task", rowArtifacts),
 			iconLabel: iconLabelForRow(rowArtifacts),
-			running,
 			orphan,
-			// "updating…" and not "working…": the file already exists and is being
-			// changed in place, which is a different promise than a run that will
-			// leave something new behind.
-			subline: updating ? "updating…" : running ? "working…" : sublineForRow(row, input),
-			when: running ? "" : restingWhen(row, input),
-			unread: !orphan && !running && isUnreadRow(row, input),
+			subline: sublineForRow(row, input),
+			when: restingWhen(row, input),
+			unread: !orphan && isUnreadRow(row, input),
 			failed: row.outcome === "error",
 			inConversation: input.threadTaskIds.has(row.taskId),
 			// The revise origin story wins the one viewer line when present (a
@@ -398,14 +339,10 @@ export function projectAssetRows(rows: AssetLedgerRowInput[], input: ProjectAsse
 			artifacts: rowArtifacts,
 		});
 	}
-	const userRows = projectUserFileRows(shelfFiles, input, revisingNames);
+	const userRows = projectUserFileRows(shelfFiles, input);
 	if (userRows.length === 0) return out;
-	// Interleave by recency below the live row: one list, ordered by when each
-	// file arrived on the shelf, whoever put it there.
-	const lead = input.liveTask ? out.slice(0, 1) : [];
-	const rest = input.liveTask ? out.slice(1) : out;
-	const merged = [...rest, ...userRows].sort((a, b) => (a.generatedAt < b.generatedAt ? 1 : a.generatedAt > b.generatedAt ? -1 : 0));
-	return [...lead, ...merged];
+	// One list, ordered by when each file arrived on the shelf, whoever put it there.
+	return [...out, ...userRows].sort((a, b) => (a.generatedAt < b.generatedAt ? 1 : a.generatedAt > b.generatedAt ? -1 : 0));
 }
 
 /**
@@ -417,7 +354,7 @@ export function projectAssetRows(rows: AssetLedgerRowInput[], input: ProjectAsse
  */
 export function rowShelfFileName(row: AssetRowView): string | null {
 	if (row.userFileName) return row.userFileName;
-	if (row.running || row.orphan) return null;
+	if (row.orphan) return null;
 	if (row.artifacts.length !== 1) return null;
 	const relativePath = row.artifacts[0]!.relativePath;
 	return relativePath.startsWith("files/") ? relativePath.slice("files/".length) : null;

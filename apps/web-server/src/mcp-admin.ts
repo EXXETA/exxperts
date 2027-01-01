@@ -16,14 +16,20 @@ import { CONNECTOR_COMMAND_LINES, readConnectorCommand, SETTING_LINES, SETTING_N
 import { declareRoomAbilities } from "./connector-abilities.js";
 import { endConnectorQuestions } from "../../../pi-package/extensions/mcp/room-scope.js";
 import { closeConnectorConnections, closeConnectorEverywhere } from "./connector-close-all.js";
+import { knowConnectorSecrets, knowConnectorSignIns, withoutConnectorSecrets } from "./connector-secrets.js";
 import { connectorSearchPath } from "./connector-search-path.js";
 import { installConnectorStartCheck, programFile, programMissingOnWindows, startRefusalOf, type ConnectorStartRefusal } from "./connector-start-check.js";
 import { CONNECTOR_FORM_LINES, CONNECTOR_REQUEST_LINES, MAX_CONNECTOR_NAME_LENGTH, connectorDisplayName, connectorFixedName, connectorShownName, importAppName, isPassingStatus, readConnectorAddress, sameConnectorSite } from "./connector-form.js";
 import { connectorKeyOf, hasOwnSignInApp, isCredentialHeaderName, mcpServersKeyOf, movesToAnotherSite, programAnswerLimitMs, programBehindCmd, PYTHON_NAMES, pythonNameOf, runtimeOf, savedToolReadOnly, writeMcpConnectorCheck, type ConnectorReach, type ProgramStartFailure } from "./mcp-status.js";
 import { forgetMcpConnectorToolsInAllRooms, forgetMcpConnectorToolYesesInAllRooms, type McpConnectorRevokeSweepResult, revokeMcpConnectorFromAllRooms } from "./persistent-room-mcp-settings.js";
+import { markConnectorSignIn } from "./connector-sign-ins.js";
 import { connectorPin, type ConnectorToolChoices, forgetConnectorToolChoices, isConnectorToolChoice, isToolChoiceName, readConnectorToolChoices, setConnectorToolChoices, setUnreadableToolChoicesAside, type StoredToolChoice, toolChoicesShown, ToolChoicesUnreadableError } from "./connector-tool-choices.js";
 import type { ConnectorToolChoice } from "./room-approval-titles.js";
 import { rereadWindowsSearchPath } from "./room-box/windows/windows-search-path.js";
+import { CONNECTOR_KEY_GONE_CODE, SIGN_INS_CLOSED_CODE } from "./saved-sign-ins/closed-words.js";
+import { boxIn, isBox, withoutBoxes } from "./saved-sign-ins/keys.js";
+import { openWhatWasClosed, readyToSignIn } from "./saved-sign-ins/start.js";
+import { closedPlaces, entryIsClosed, openConnectorFile, openEntry, sealConnectorFile } from "./saved-sign-ins/texts.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
 import { connectorAddressGone, openedConnectorEntry, sealedConnectorEntry } from "./stored-values.js";
 import { withinLimit } from "./time-limit.js";
@@ -60,7 +66,7 @@ function entryNamed<S extends Record<string, unknown>>(servers: S | null | undef
 	return servers && Object.hasOwn(servers, name) ? (servers[name] as S[string]) : undefined;
 }
 
-function ensureAgentDirEnv(): void {
+export function ensureAgentDirEnv(): void {
 	if (!process.env.PI_CODING_AGENT_DIR) {
 		process.env.PI_CODING_AGENT_DIR = path.join(stateHome(), ".exxperts", "agent");
 	}
@@ -81,6 +87,8 @@ export interface AddMcpServerInput {
 	/** A program as it is, with args beside it: the shape before commandLine. */
 	command?: string;
 	args?: string[];
+	/** The folder a program starts in, from setup instructions or a plugin. */
+	cwd?: string;
 	/** Settings a program needs, by name. */
 	env?: Record<string, string>;
 	bearerToken?: string;
@@ -95,6 +103,7 @@ interface ServerEntryShape {
 	url?: string;
 	command?: string;
 	args?: string[];
+	cwd?: string;
 	env?: Record<string, string>;
 	auth?: "bearer" | "oauth" | false;
 	bearerToken?: string;
@@ -178,6 +187,16 @@ function validateSettings(raw: unknown, fromLine: Record<string, string>): Recor
 	return Object.fromEntries(settings);
 }
 
+/** The folder a program starts in, as a whole path: exxperts' own folder, which a short one would be seen from, says nothing to a person. */
+function startFolder(raw: unknown): string | undefined {
+	const typed = typeof raw === "string" ? raw.trim() : "";
+	if (!typed || typed === "." || typed === "./") return undefined;
+	const folder = typed.replace(/^~(?=$|[\\/])/, () => os.homedir());
+	if (!path.isAbsolute(folder)) throw new McpAdminError(`The folder it starts in must be a whole path, not "${typed.slice(0, 200)}".`);
+	if (!fs.existsSync(folder)) throw new McpAdminError(`The folder it starts in, "${typed.slice(0, 200)}", isn't on this computer. Check the path.`);
+	return folder;
+}
+
 /** A program entry from the pasted line, or from command and args as they were sent before. */
 function programEntry(input: AddMcpServerInput): ServerEntryShape | null {
 	const line = String(input.commandLine ?? "");
@@ -190,12 +209,14 @@ function programEntry(input: AddMcpServerInput): ServerEntryShape | null {
 	}
 	const command = String(input.command ?? "").trim();
 	if (!command) return null;
-	const args = Array.isArray(input.args) ? input.args.map((a) => String(a)).filter((a) => a.trim() !== "") : [];
+	const args = Array.isArray(input.args) ? input.args.map((a) => String(a).replace(/^~(?=$|[\\/])/, () => os.homedir())).filter((a) => a.trim() !== "") : [];
 	const env = validateSettings(input.env, {});
-	return { command, ...(args.length > 0 ? { args } : {}), ...(env ? { env } : {}) };
+	const cwd = startFolder(input.cwd);
+	return { command, ...(args.length > 0 ? { args } : {}), ...(env ? { env } : {}), ...(cwd ? { cwd } : {}) };
 }
 
-function validateAddInput(input: AddMcpServerInput): { name: string; entry: ServerEntryShape } {
+/** What was sent, checked, as the entry it becomes; a plugin's connectors pass here too (plugins/plugin-add.ts). */
+export function validateAddInput(input: AddMcpServerInput): { name: string; entry: ServerEntryShape } {
 	const name = connectorDisplayName(String(input.name ?? ""));
 	if (!name) throw new McpAdminError(CONNECTOR_FORM_LINES.nameMissing);
 	if (name.length > MAX_CONNECTOR_NAME_LENGTH) throw new McpAdminError(CONNECTOR_FORM_LINES.nameTooLong);
@@ -248,9 +269,14 @@ function validateAddInput(input: AddMcpServerInput): { name: string; entry: Serv
  * differ, so an entry named as before reads exactly as before.
  */
 export async function addMcpServer(input: AddMcpServerInput): Promise<{ name: string; path: string }> {
+	const { name, entry } = validateAddInput(input);
+	return addConnectorEntry(name, entry);
+}
+
+/** Adds an entry that has been checked already: one from the form, or one exxperts makes itself (everyday-apps/everyday-connect.ts). */
+export async function addConnectorEntry(displayName: string, entry: object): Promise<{ name: string; path: string }> {
 	ensureAgentDirEnv();
 	const configMod = await import(ADAPTER_CONFIG);
-	const { name: displayName, entry } = validateAddInput(input);
 	const servers: Record<string, { displayName?: unknown }> = configMod.loadMcpConfig().mcpServers ?? {};
 	const name = connectorFixedName(displayName, new Set(Object.keys(servers)));
 	// Unique as people see them: the new one's shown name may be the directory's, not the typed one.
@@ -260,7 +286,7 @@ export async function addMcpServer(input: AddMcpServerInput): Promise<{ name: st
 		.map(([existing, existingEntry]) => connectorShownName(existing, typeof existingEntry?.displayName === "string" ? existingEntry.displayName : undefined))
 		.find((existingShown) => existingShown.toLowerCase() === shown);
 	if (holder !== undefined) throw new McpAdminError(CONNECTOR_FORM_LINES.nameTaken(holder), 409);
-	const refusal = serverHooks().connectorEntryRefusal?.(entry, name);
+	const refusal = serverHooks().connectorEntryRefusal?.(entry as ServerEntryShape, name);
 	if (refusal) throw new McpAdminError(refusal);
 	// A new one starts with no last check: a removal that couldn't forget the
 	// old one's leaves it, and one that can't be forgotten now stops the add.
@@ -268,6 +294,39 @@ export async function addMcpServer(input: AddMcpServerInput): Promise<{ name: st
 	const target: string = configMod.getPiGlobalConfigPath();
 	writeOwnConnectorEntry(target, name, sealedConnectorEntry(name, name === displayName ? entry : { displayName, ...entry }));
 	return { name, path: target };
+}
+
+/** A connector file, parsed, with the keys of exxperts' own opened. */
+const readConnectorFile = (file: string) => openConnectorFile(file, fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
+
+/** The connectors in exxperts' own file, by name; none when there is no file or it can't be read. */
+export async function ownConnectorEntries(): Promise<Record<string, unknown>> {
+	ensureAgentDirEnv();
+	const configMod = await import(ADAPTER_CONFIG);
+	try {
+		const parsed = readConnectorFile(configMod.getPiGlobalConfigPath());
+		const key = mcpServersKeyOf(parsed);
+		return key ? (parsed[key] as Record<string, unknown>) : {};
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * Writes a connector's changed entry under its name, so its rooms keep it. As
+ * after a new address, what waits or runs with the old entry ends; `quietly`
+ * leaves that out, for the server's start, when nothing runs yet.
+ */
+export async function replaceConnectorEntry(name: string, entry: object, options: { quietly?: boolean } = {}): Promise<void> {
+	ensureAgentDirEnv();
+	const configMod = await import(ADAPTER_CONFIG);
+	if (!entryNamed(await ownConnectorEntries(), name)) throw new McpAdminError(CONNECTOR_REQUEST_LINES.noLongerExists, 404);
+	writeOwnConnectorEntry(configMod.getPiGlobalConfigPath(), name, entry);
+	if (options.quietly) return;
+	endConnectorQuestions(name);
+	await closeConnectorConnections(name);
+	await dropMetadataCacheEntry(name);
+	writeMcpConnectorCheck(name, null);
 }
 
 /**
@@ -304,7 +363,7 @@ function writeOwnConnectorEntry(filePath: string, name: string, entry: object): 
 	if (text !== null) {
 		let parsed: unknown;
 		try {
-			parsed = JSON.parse(text);
+			parsed = openConnectorFile(filePath, text);
 		} catch {
 			throw new McpAdminError(CONNECTOR_REQUEST_LINES.loadFailed, 409);
 		}
@@ -317,14 +376,14 @@ function writeOwnConnectorEntry(filePath: string, name: string, entry: object): 
 	delete raw["mcp-servers"];
 	raw.mcpServers = { ...servers, [name]: entry };
 	fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-	writeFileAtomic(filePath, `${JSON.stringify(raw, null, 2)}\n`, { mode: ownConnectorFileMode(filePath) });
+	writeFileAtomic(filePath, `${JSON.stringify(sealConnectorFile(filePath, raw), null, 2)}\n`, { mode: ownConnectorFileMode(filePath) });
 }
 
 /** A config file's connectors, parsed, when the file defines `name` itself. */
 function fileDefining(filePath: string, name: string): { parsed: Record<string, unknown>; servers: Record<string, unknown> } | null {
 	let parsed: Record<string, unknown>;
 	try {
-		parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+		parsed = readConnectorFile(filePath);
 	} catch {
 		return null;
 	}
@@ -350,7 +409,7 @@ function removeEntryFromFile(filePath: string, name: string, own: boolean): bool
 	const file = fileDefining(filePath, name);
 	if (!file) return false;
 	delete file.servers[name];
-	writeFileAtomic(filePath, `${JSON.stringify(file.parsed, null, 2)}\n`, { mode: own ? ownConnectorFileMode(filePath) : fs.statSync(filePath).mode & 0o777 });
+	writeFileAtomic(filePath, `${JSON.stringify(sealConnectorFile(filePath, file.parsed), null, 2)}\n`, { mode: own ? ownConnectorFileMode(filePath) : fs.statSync(filePath).mode & 0o777 });
 	return true;
 }
 
@@ -367,10 +426,11 @@ function removeEntryFromFile(filePath: string, name: string, own: boolean): bool
  * a grant left for a namesake. Once its files are written it is removed, and
  * the answer says so: a clean-up that fails after that is only logged.
  */
-export async function removeMcpServer(name: string): Promise<{ name: string; removedFrom: string[]; revokedFromRooms: string[] }> {
+export async function removeMcpServer(name: string): Promise<{ name: string; removedFrom: string[]; revokedFromRooms: string[]; secretLeft?: string }> {
 	ensureAgentDirEnv();
 	const configMod = await import(ADAPTER_CONFIG);
-	if (!entryNamed(configMod.loadMcpConfig().mcpServers, name)) {
+	const removed = entryNamed(configMod.loadMcpConfig().mcpServers, name);
+	if (!removed) {
 		throw new McpAdminError(CONNECTOR_REQUEST_LINES.noLongerExists, 404);
 	}
 	// Delete from every config file that literally defines the name. Provenance
@@ -441,13 +501,18 @@ export async function removeMcpServer(name: string): Promise<{ name: string; rem
 	await tidy("ending its sign-in", () => cancelMcpServerLogin(name));
 	pendingLogins.delete(name);
 	await tidy("dropping its stored sign-in", async () => (await import(ADAPTER_AUTH_FLOW)).removeAuth(name));
+	// A mail or calendar account keeps its password in the computer's key store: it goes with the account.
+	let secretLeft: string | undefined;
+	await tidy("forgetting its password", async () => { secretLeft = await (await import("./everyday-apps/everyday-connect.js")).forgetEverydaySecret(removed); });
+	// One that came as a file has a folder of its own.
+	await tidy("removing its program", async () => (await import("./connector-file.js")).forgetConnectorFile(removed));
 	// Drop the cached tool list too: if the server is re-added later under the
 	// same name, a surviving cache entry with no stored tokens would make the
 	// UI claim "no login needed" until a test disproves it.
 	await dropMetadataCacheEntry(name);
 	// One added later by the name forgets it too (addMcpServer), should this fail.
 	await tidy("forgetting its last check", () => writeMcpConnectorCheck(name, null));
-	return { name, removedFrom, revokedFromRooms: revoke.revokedFrom };
+	return { name, removedFrom, revokedFromRooms: revoke.revokedFrom, ...(secretLeft ? { secretLeft } : {}) };
 }
 
 // One login may be in flight per server; the UI polls /api/mcp/status for the
@@ -560,6 +625,9 @@ export async function startMcpServerLogin(name: string): Promise<{ started: bool
 	if (!entry.url) throw new McpAdminError("Only remote (URL) connectors use OAuth login.");
 	if (!authFlow.supportsOAuth(entry)) throw new McpAdminError("This connector has authentication disabled in its config.");
 
+	// A saved address or sign-in app that stays locked is sent nowhere: the person hears why at once.
+	const ready = await readyToSignIn(name, entry).catch((error: Error) => { throw new McpAdminError(error.message, 409); });
+
 	const pending = pendingLogins.get(name);
 	if (pending && !pending.done) {
 		// A previous attempt is stuck (e.g. the browser window was closed):
@@ -569,12 +637,13 @@ export async function startMcpServerLogin(name: string): Promise<{ started: bool
 			throw new McpAdminError(CONNECTOR_REQUEST_LINES.signInStillClosing, 409);
 		}
 	}
+	markConnectorSignIn(name);
 	const record: { startedAt: number; done: boolean; cause?: McpLoginFailure; detail?: string } = { startedAt: Date.now(), done: false };
 	pendingLogins.set(name, record);
 	// Runs the adapter's real flow: prints + opens the authorization URL in the
 	// local browser and completes via the loopback callback server.
 	void authFlow
-		.authenticate(name, entry.url, entry)
+		.authenticate(name, ready.url, ready)
 		.then(() => {
 			record.done = true;
 			// What the last check said about signing in is out of date now.
@@ -584,7 +653,7 @@ export async function startMcpServerLogin(name: string): Promise<{ started: bool
 			const failure = loginFailureOf(e);
 			// Where a service publishes no sign-in, the flow guesses its addresses and fails as any
 			// other; asked directly, the service says it has none, which a key may stand in for.
-			const cause = failure.cause === "other" && (await publishesNoSignIn(entry.url)) ? "no-sign-in" : failure.cause;
+			const cause = failure.cause === "other" && (await publishesNoSignIn(ready.url)) ? "no-sign-in" : failure.cause;
 			record.cause = cause;
 			record.detail = failure.detail;
 			record.done = true;
@@ -649,7 +718,9 @@ async function dropMetadataCacheEntry(name: string): Promise<void> {
 
 export async function logoutMcpServer(name: string): Promise<void> {
 	ensureAgentDirEnv();
-	const authFlow = await import(ADAPTER_AUTH_FLOW);
+	const [configMod, authFlow] = await Promise.all([import(ADAPTER_CONFIG), import(ADAPTER_AUTH_FLOW)]);
+	// A name no connector has leaves no mark: one that gets it later is marked as it signs in.
+	if (entryNamed(configMod.loadMcpConfig().mcpServers, name)) markConnectorSignIn(name);
 	await authFlow.removeAuth(name);
 	// A connection signed in before closes, so its conversation's end saves no entry again.
 	await closeConnectorConnections(name);
@@ -775,7 +846,7 @@ function programFailureOf(error: unknown, start: { command: string; args: readon
 	const e = error as { code?: unknown; syscall?: unknown; path?: unknown; message?: unknown; connectorProgram?: ProgramWatch } | null;
 	const watch = e?.connectorProgram;
 	const message = typeof e?.message === "string" ? e.message : String(error);
-	const details = [message, ...(watch?.output ?? [])].join("\n");
+	const details = withoutConnectorSecrets([message, ...(watch?.output ?? [])].join("\n"));
 	const shown = details.length > PROGRAM_DETAILS_LENGTH ? `…${details.slice(-PROGRAM_DETAILS_LENGTH)}` : details;
 	const notFound = e?.code === "ENOENT" && typeof e.syscall === "string" && e.syscall.startsWith("spawn") && typeof e.path === "string";
 	const startPath = start.path ?? connectorSearchPath(start.serverPath) ?? start.serverPath ?? "";
@@ -822,10 +893,21 @@ export async function testMcpServer(name: string, signal?: AbortSignal, platform
 	return checkMcpServer(name, signal, platform, platform === "win32" ? rereadSearchPath : null);
 }
 
+/** Why nothing was sent or started, where a saved key of the connector is locked; undefined for any other failure. "key-gone": Change key alone mends it. */
+function lockedReachOf(error: unknown, name: string, entry: ServerEntryShape): ConnectorReach | undefined {
+	const code = (error as { code?: unknown } | null)?.code;
+	if (code === SIGN_INS_CLOSED_CODE) return "sign-ins-locked";
+	if (code !== CONNECTOR_KEY_GONE_CODE) return undefined;
+	const closed = closedPlaces(name, openEntry(name, entry));
+	const onlyItsKey = closed.length === 1 && (closed[0]![0] === "bearerToken" || (closed[0]![0] === "headers" && isCredentialHeaderName(closed[0]![1]!)));
+	return onlyItsKey && connectorKeyOf(entry) === "replaceable" ? "key-gone" : "saved-gone";
+}
+
 /** One try, or two where `rereadSearchPath` is given: the first keeps nothing when a second follows. */
 async function checkMcpServer(name: string, signal: AbortSignal | undefined, platform: NodeJS.Platform, rereadSearchPath: (() => Promise<void>) | null): Promise<McpServerTestResult> {
 	ensureAgentDirEnv();
 	installConnectorStartCheck();
+	await openWhatWasClosed();
 	const [configMod, managerMod, cacheMod, utilsMod] = await Promise.all([
 		import(ADAPTER_CONFIG),
 		import(ADAPTER_SERVER_MANAGER),
@@ -837,6 +919,10 @@ async function checkMcpServer(name: string, signal: AbortSignal | undefined, pla
 	if (!entry) throw new McpAdminError(CONNECTOR_REQUEST_LINES.noLongerExists, 404);
 	// A check describes the entry it ran against. One the person changed meanwhile keeps nothing of it.
 	const unchanged = () => JSON.stringify(entryNamed(configMod.loadMcpConfig().mcpServers, name)) === JSON.stringify(entry);
+
+	// What went wrong is kept and shown, also on a phone and to others on a shared server: never with the key the service was given.
+	knowConnectorSecrets({ [name]: entry }, utilsMod.interpolateEnvVars);
+	knowConnectorSignIns((await import(ADAPTER_AUTH_STORE)).getAuthEntry);
 
 	const manager = new managerMod.McpServerManager();
 	// A connector lists here what it lists to a room.
@@ -864,13 +950,14 @@ async function checkMcpServer(name: string, signal: AbortSignal | undefined, pla
 		// Refresh the metadata cache so the Connectors page lists the tools, each with its title and marks.
 		try {
 			const cache = cacheMod.loadMetadataCache() ?? { version: 1, servers: {} };
-			// The connector's own instructions, cut at 4,096 characters as Claude Code cuts them.
+			// The connector's own instructions, cut at 4,096 characters.
 			const instructions = connection.client?.getInstructions?.();
 			cache.servers[name] = {
 				configHash: cacheMod.computeServerHash(entry),
 				tools: cacheMod.serializeTools(connection.tools ?? []),
 				resources: cacheMod.serializeResources(connection.resources ?? []),
 				...(typeof instructions === "string" && instructions ? { instructions: instructions.slice(0, 4096) } : {}),
+				...(managerMod.listWasCut(connection.tools) ? { toolsCut: true } : {}),
 				cachedAt: Date.now(),
 			};
 			cacheMod.saveMetadataCache(cache);
@@ -883,6 +970,13 @@ async function checkMcpServer(name: string, signal: AbortSignal | undefined, pla
 		const startRefused = startRefusalOf(e);
 		if (startRefused) return { ok: false, error: (e as Error).message, startRefused, ...(unchanged() ? {} : { superseded: true as const }) };
 		if (signal?.aborted) return { ok: false, cancelled: true };
+		const locked = lockedReachOf(e, name, entry);
+		if (locked) {
+			const error = (e as Error).message;
+			if (!unchanged()) return { ok: false, error, needsAuth: false, reach: locked, superseded: true };
+			writeMcpConnectorCheck(name, { at: Date.now(), ok: false, error, reach: locked });
+			return { ok: false, error, needsAuth: false, reach: locked };
+		}
 		if (program) {
 			const { failure, details } = programFailureOf(e, { command: entry.command, args: entry.args ?? [], path: startedWith.own, serverPath: startedWith.server, cwd: utilsMod.resolveConfigPath(entry.cwd) }, platform);
 			if (rereadSearchPath && failure && PROGRAM_NOT_THERE.has(failure.cause) && unchanged()) {
@@ -908,8 +1002,10 @@ async function checkMcpServer(name: string, signal: AbortSignal | undefined, pla
 		// and a refused sign-in can end with no words at all. Ask the server
 		// directly what it thinks of a plain streamable POST and report that
 		// answer instead, unless it already had the whole 20 s to answer.
-		if (!outOfTime && typeof entry.url === "string") {
-			const explained = await explainSseFallback(openedConnectorEntry(name, entry));
+		// What was locked when the entry was read may have opened for the connection; what is still locked is never sent.
+		const opened = openEntry(name, entry) as typeof entry;
+		if (!outOfTime && typeof opened.url === "string" && !entryIsClosed(name, opened)) {
+			const explained = await explainSseFallback(openedConnectorEntry(name, opened));
 			// The direct request carries no sign-in, so for a connector signed in, the connection's own answer wins
 			// when it is one that isn't about the sign-in. A 405 is the older transport's, after a refused sign-in.
 			const code = (e as { code?: unknown } | null)?.code;
@@ -922,7 +1018,7 @@ async function checkMcpServer(name: string, signal: AbortSignal | undefined, pla
 				needsAuth = false;
 			} else if (explained && !refusedUnsigned) ({ message, needsAuth, httpStatus } = explained);
 		}
-		const error = trimTransportError(message);
+		const error = trimTransportError(withoutConnectorSecrets(message));
 		const answered = { ...(httpStatus === undefined ? {} : { httpStatus }), ...(reach ? { reach } : {}) };
 		if (!unchanged()) return { ok: false, error, needsAuth, ...answered, superseded: true };
 		if (needsAuth) {
@@ -950,8 +1046,8 @@ export interface ChangeMcpServerAddressInput {
 /**
  * The new key as the header it replaces carries it: an Authorization header's
  * scheme word ("Bearer ") stays in front, unless the typed key brings its own.
- * One a lost storage key emptied lost its scheme word with its value, so it
- * gets the usual one, Bearer. Any other header takes the key as typed.
+ * One a lost storage key emptied, or one that stays locked, shows no scheme
+ * word, so it gets the usual one, Bearer. Any other header takes the key as typed.
  */
 function keyAsHeaderValue(header: string, old: string, typed: string, emptied: boolean): string {
 	if (header.toLowerCase() !== "authorization") return typed;
@@ -978,7 +1074,7 @@ export async function changeMcpServerAddress(name: string, input: ChangeMcpServe
 	const file: string = configMod.getPiGlobalConfigPath();
 	let raw: Record<string, unknown> = {};
 	try {
-		raw = JSON.parse(fs.readFileSync(file, "utf-8"));
+		raw = readConnectorFile(file);
 	} catch {
 		// no file of our own: the connector comes from another app's file
 	}
@@ -995,7 +1091,9 @@ export async function changeMcpServerAddress(name: string, input: ChangeMcpServe
 	const sameSite = typeof own.url === "string" && sameConnectorSite(own.url, address.url);
 	const keyPlace = connectorKeyOf(own);
 	const keyHeaders = Object.keys(own.headers ?? {}).filter(isCredentialHeaderName);
-	const next: ServerEntryShape & { bearerTokenEnv?: string } = { ...own, url: address.url };
+	// A locked address shows as its site only: left as shown, it stays as it is saved.
+	const url = typeof own.url === "string" && boxIn(own.url) && new URL(address.url).href === new URL(withoutBoxes(own.url)).href ? own.url : address.url;
+	const next: ServerEntryShape & { bearerTokenEnv?: string } = { ...own, url };
 	if (!sameSite && !movesToAnotherSite(own)) throw new McpAdminError(CONNECTOR_FORM_LINES.cantMoveSite);
 	// A first key, for one added without, as Add would take it: on this computer only, never beside its own sign-in app.
 	// A shared server refuses one as before; what a first key means there for who may use it is not decided here.
@@ -1015,7 +1113,7 @@ export async function changeMcpServerAddress(name: string, input: ChangeMcpServe
 		// The key goes where the connector kept it: its one key header, else the bearer token, where Add puts a key.
 		if (keyHeaders.length === 1) {
 			const header = keyHeaders[0];
-			next.headers = validateHeaders({ ...(next.headers ?? {}), [header]: keyAsHeaderValue(header, own.headers?.[header] ?? "", newKey, emptied) }, false);
+			next.headers = validateHeaders({ ...(next.headers ?? {}), [header]: keyAsHeaderValue(header, own.headers?.[header] ?? "", newKey, emptied || isBox(own.headers?.[header])) }, false);
 			// A new key in the same header changes nothing else: the sign-in stays as the connector had it.
 			if (own.auth === undefined) delete next.auth;
 			else next.auth = own.auth;
@@ -1025,12 +1123,12 @@ export async function changeMcpServerAddress(name: string, input: ChangeMcpServe
 			delete next.bearerTokenEnv;
 		}
 	}
-	const refusal = serverHooks().connectorEntryRefusal?.(next, address.url === own.url ? undefined : name);
+	const refusal = serverHooks().connectorEntryRefusal?.(next, url === own.url ? undefined : name);
 	if (refusal) throw new McpAdminError(refusal);
 	// Before the new address is written, so a failure between the two leaves rooms asking, never a yes for the new address;
 	// and before the sign-in goes, so a rooms folder that can't be listed stops the change with nothing dropped.
 	// A shared server keeps no yes, so it reads no room's file here.
-	if (address.url !== own.url && !isSharedServer()) {
+	if (url !== own.url && !isSharedServer()) {
 		for (const failure of forgetMcpConnectorToolsInAllRooms(name).failures) console.warn(`connector address change: taking back the room's yeses failed in ${failure.agentId}: ${failure.error}`);
 		// Its Always allows were given for the old address; the gate stops honouring them there anyway, by their pin.
 		try {
@@ -1053,7 +1151,7 @@ export async function changeMcpServerAddress(name: string, input: ChangeMcpServe
 		// ignores it once the address differs, so the kept sign-in moves along.
 		const authStore = await import(ADAPTER_AUTH_STORE);
 		const saved = authStore.getAuthEntry(name);
-		if (saved?.serverUrl === own.url) authStore.saveAuthEntry(name, saved, address.url);
+		if (saved?.serverUrl === own.url) authStore.saveAuthEntry(name, saved, url);
 	}
 	// A question asked of the old address closes at once: its yes would be refused as moved anyway.
 	endConnectorQuestions(name);

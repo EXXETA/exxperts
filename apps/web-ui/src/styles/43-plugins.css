@@ -1,0 +1,109 @@
+/* Plugins (plugin-review.tsx, plugin-list.tsx): each part with its switch, and what it says when opened. */
+.plugin-part {
+	min-width: 0;
+	padding: 10px 0;
+}
+.plugin-part-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+}
+.plugin-part-row > .workspaces-tool-switch {
+	flex: none;
+}
+.plugin-part-open {
+	display: flex;
+	flex: 1;
+	gap: 10px;
+	align-items: baseline;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.plugin-part-open:disabled {
+	cursor: default;
+}
+.plugin-part-open:focus-visible {
+	outline: 2px solid var(--exx-focus);
+	outline-offset: 4px;
+	border-radius: 4px;
+}
+.plugin-part-open > .disclosure-chevron {
+	flex: none;
+}
+.plugin-part-text {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+	min-width: 0;
+}
+.plugin-part-text > .connector-setup-where {
+	margin: 0;
+}
+.plugin-part-name {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	color: var(--fg);
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+.plugin-part-line {
+	margin: 0;
+	color: var(--muted);
+	font-size: var(--size-small);
+}
+/* A long description says enough in two lines; the whole of it is in the text below. */
+.plugin-part-open[aria-expanded="false"] .plugin-part-line,
+.plugin-page .settings-row-sub.plugin-part-line {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+.plugin-part-warning {
+	color: var(--fg);
+}
+.plugin-part-body {
+	display: grid;
+	gap: 14px;
+	min-width: 0;
+	padding: 12px 0 6px;
+}
+.plugin-part-body > * {
+	min-width: 0;
+}
+.plugin-trust {
+	display: grid;
+	gap: 8px;
+}
+.plugin-trust > p {
+	margin: 0;
+}
+.plugin-filter {
+	box-sizing: border-box;
+	width: 100%;
+	margin-bottom: 10px;
+}
+/* The skills' own name, once plugins stand above them: close to its list. */
+.plugin-skills-head {
+	margin: 12px 0 -14px;
+}
+/* What was just added is said under the plugin's name, not against it. */
+.settings-dialog.settings-look-next .plugin-page > .pane-top:has(+ .skill-message) {
+	padding-bottom: 16px;
+}
+/* A room that has only some of a plugin's parts on. */
+.room-part {
+	flex: none;
+	color: var(--muted);
+	font-size: var(--size-small);
+	white-space: nowrap;
+}

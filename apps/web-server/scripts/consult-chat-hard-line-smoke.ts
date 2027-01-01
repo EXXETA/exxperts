@@ -105,7 +105,7 @@
 //     out gets "can't run" from memory_learn_now, never "nothing is left"
 //
 // Run: npm run smokes -- consult-chat-hard-line   (or tsx this file)
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -114,7 +114,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { SECRET_MASK } from "../src/memory-learn-mask.js";
-import { authedFetch, freePort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { factsReply, LEARN_TASK, promptTextOf } from "./smoke-learn-model.js";
@@ -404,7 +405,7 @@ const pages: Page[] = [];
 async function startServer(shared: boolean): Promise<ChildProcessWithoutNullStreams> {
 	const env: Record<string, string | undefined> = { ...smokeHomeEnv(tempHome), ...SMOKE_SERVER_AUTH_ENV, PORT: String(port), EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: roomsRoot, EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_INTERVAL_MS: "1000", EXXPERTS_SCHEDULER_EXECUTION_LOOP_INTERVAL_MS: "1000" };
 	for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "OPENAI_API_KEY", "AZURE_OPENAI_API_KEY", "EXXETA_AI_API_KEY", "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GEMINI_API_KEY", "GOOGLE_CLOUD_API_KEY", "OPENROUTER_API_KEY"]) delete env[key];
-	const started = spawn("npx", ["tsx", ...(shared ? ["--import", teamEntry] : []), "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: env as NodeJS.ProcessEnv });
+	const started = startSmokeServer({ env: env as NodeJS.ProcessEnv }, { imports: shared ? [teamEntry] : [] });
 	started.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	started.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(started, baseUrl, 20_000);
@@ -721,7 +722,7 @@ try {
 		assert(handoffsIn(after) === 2 && after.includes("CODE-KILLED-1801"), `CH18: after the restart the next message brings the answer the lost one carried, got ${handoffsIn(after)}`);
 		assert(after.indexOf("CODE-KILLED-1801") < after.indexOf("CODE-LATER-1802"), "CH18: the answer the lost message carried goes ahead of one that joined after it");
 		assert(handoffsIn(wholeRequestWith("NEXT-CH18-AFTER")) === 2, `CH18: this chat's model has each answer once, got ${handoffsIn(wholeRequestWith("NEXT-CH18-AFTER"))}`);
-	} else console.log("CH18 skipped: a file mode can't refuse a write on Windows or as root");
+	} else console.log("SKIPPED: CH18: a file mode can't refuse a write on Windows or as root");
 
 	// CH19: killed once the message that carried the answer is kept, while the model writes: the model has it, it no
 	// longer waits for a message, and it never goes a second time.
@@ -953,7 +954,7 @@ try {
 		assert(joinedItems(await storedThread(askingId, conversationId)).some((item) => String(item.answer).includes("CODE-UNSETTLED-2501")), "CH25: the conversation still shows the answer its model has");
 		const whole = wholeRequestWith("NEXT-CH25-AFTER");
 		assert(handoffsIn(chatRequestWith("NEXT-CH25-AFTER")) === 0 && handoffsIn(whole) === 1 && whole.includes("CODE-UNSETTLED-2501"), `CH25: the next message brings it no second time, and the model has it once, got ${handoffsIn(whole)}`);
-	} else console.log("CH25 skipped: a file mode can't refuse a write on Windows or as root");
+	} else console.log("SKIPPED: CH25: a file mode can't refuse a write on Windows or as root");
 
 	// CH26: a forgotten message stays out of the chat the asked room is sent; the chat's model still had it. A message sent
 	// with Memory off goes along: the chat still works with Memory off. The answer read from that chat may repeat it, so it

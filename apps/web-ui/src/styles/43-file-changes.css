@@ -1,0 +1,45 @@
+/* All files an answer touched, told together: one line under the answer (components/changes-line.tsx), and beside the chat
+   what changed in each with its way back (components/changes-panel.tsx). */
+
+.changes-line { margin-top: 12px; color: var(--exx-text-muted); font: var(--type-small); }
+.made-files + .changes-line { margin-top: 10px; }
+.changes-line-open { max-width: 100%; margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.changes-line > .learned-act { margin-inline-start: 14px; padding: 4px 0; line-height: inherit; }
+.changes-line-open:hover { color: var(--exx-text); }
+.changes-line-open:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+@media (pointer: coarse) { .changes-line-open { min-height: 44px; } }
+.changes-names ul { display: grid; gap: 8px; margin: 2px 0 10px; padding: 0; list-style: none; }
+.changes-names li { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.changes-names li > :first-child { color: var(--exx-text); font-size: var(--size-body); line-height: 20px; }
+.changes-names p { margin: 0; }
+.job-made > .changes-line { margin: 4px 0 0; }
+
+.ch-body { flex: 1; min-height: 0; padding: 18px 16px 40px; overflow-y: auto; outline: none; overscroll-behavior: contain; }
+.ch-body > * { box-sizing: border-box; max-width: 728px; margin-inline: auto; }
+.ch-body > .fv-head { min-height: 32px; margin-bottom: 18px; }
+.ch-said { margin: 0 auto 18px; padding: 0 4px; color: var(--exx-text); font-size: var(--size-body); line-height: 22px; }
+
+.ch-file + .ch-file { margin-top: 24px; }
+.ch-head { display: flex; align-items: center; gap: 12px; }
+.ch-head > .rs-btn { flex: none; }
+.ch-name { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding: 4px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ch-name:disabled { cursor: default; }
+.ch-name:hover:not(:disabled) { background: color-mix(in srgb, var(--exx-text) 5%, transparent); }
+.ch-name:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.ch-name > .file-thumb, .ch-name > .file-thumb > .file-mark { width: 28px; height: 34px; }
+.ch-words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.ch-title { overflow: hidden; font-size: var(--size-body); font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.ch-what { overflow: hidden; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.ch-note { margin: 4px 0 0; padding: 0 4px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.ch-file > .fv-lines { margin-top: 8px; }
+.ch-file .fv-line { font-size: var(--size-small); line-height: 20px; }
+.ch-waits { height: 40px; }
+.ch-all { align-self: flex-start; margin: 2px 6px 0; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--exx-text-muted); font: var(--type-small); cursor: pointer; }
+.ch-all:hover { color: var(--exx-text); }
+.ch-all:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.ch-file.is-undone :is(.ch-title, .file-mark) { opacity: 0.6; }
+
+/* Undo would take away what somebody changed since: asked where it stands. */
+.ch-ask { margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--exx-input-needed) 12%, transparent); font-size: var(--size-body); line-height: 20px; }
+.ch-ask > p { margin: 0 0 10px; }
+.ch-ask > div { display: flex; flex-wrap: wrap; gap: 8px; }

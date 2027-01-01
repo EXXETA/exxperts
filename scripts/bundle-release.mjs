@@ -43,6 +43,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { dropTargetPackages, findPrunedTypeScriptImports, pruneNodeModules } from "./bundle-release-prune.mjs";
+import { packWebUi } from "./pack-web-ui.mjs";
 import { checkPayloadAgainstLock } from "./payload-lock-check.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -85,8 +86,10 @@ const NODE_VERSION = NODE_PIN.version;
 // after it with Microsoft's sandbox kit, and 13,827 without it
 // (ARCHIVE_TARGET_DROP), as linux-x64 ships. win-x64 keeps the kit, so it is
 // estimated at about 14,300, as an earlier release's zip held 51 files more
-// than the darwin-arm64 archive. The ceiling sits about 5 percent above that.
-const MAX_ARCHIVE_FILES = 15_000;
+// than the darwin-arm64 archive. Measured on 23 Dec 2026, with the everyday
+// apps, voice and the newer screens in it: 15,249 for win-x64. The ceiling sits
+// about 5 percent above that.
+const MAX_ARCHIVE_FILES = 16_000;
 
 // ---------------------------------------------------------------------------
 // CLI parsing. The contract here is consumed by the release workflow; keep
@@ -360,6 +363,10 @@ try {
 	console.error(`[bundle-release] ${err.message}`);
 	process.exit(1);
 }
+
+// The web interface's files, stored the way the browser takes them.
+const packedUi = await packWebUi(path.join(appDir, "apps", "web-ui", "dist", "assets"));
+log(`web interface: ${packedUi.files} files packed, ${(packedUi.before / 1048576).toFixed(1)} -> ${(packedUi.after / 1048576).toFixed(1)} MB`);
 
 // Supply-chain guard: the npm files allowlist ships every page in docs/
 // and all of scripts/, so an archive built from the INTERNAL tree would stage

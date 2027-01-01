@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	addMcpServer,
 	cancelMcpServerLogin,
@@ -11,7 +11,7 @@ import {
 	type McpConnectorStatus,
 	type McpConnectorsStatusResponse,
 } from "../mcp-api";
-import { keptConnectorList, readConnectorList } from "../connectors-list-kept";
+import { accountOfConnector, keptConnectorList, readConnectorList } from "../connectors-list-kept";
 import { CONNECTOR_DIRECTORY, type ConnectorDirectoryEntry } from "../connector-catalog";
 import {
 	addedNotice,
@@ -23,11 +23,13 @@ import {
 	connectsBySignIn,
 	isSignedIn,
 	lineText,
+	namesInLine,
 	removableHere,
 	removeConsequence,
 	rowFix,
 	rowLook,
 	rowNote,
+	nameBesideAccount,
 	shownName,
 	waitsForSignIn,
 	type DotLook,
@@ -38,16 +40,22 @@ import {
 import { SETTING_LINES } from "../../../web-server/src/connector-command";
 import { CONNECTOR_FORM_LINES, CONNECTOR_REQUEST_LINES, connectorDisplayName, connectorShownName, MAX_CONNECTOR_NAME_LENGTH } from "../../../web-server/src/connector-form";
 import { fetchRemoteClientContext, SHARED_SERVER_ADMIN_LINE, useRemoteClientContext } from "../remote-client-context";
-import { AiProfileRowMenu } from "./ai-profile-switcher";
 import { confirmDialog } from "./confirm-dialog";
-import { ConnectorAvatar, ConnectorPage, connectorTag, FixButton, menuKeys, refusedAs, type ConnectorButton, type ConnectorEdit, type ConnectorFailure, type ConnectorWork } from "./connector-page";
-import { CloseIcon, PlusIcon } from "./icons";
-import { useEscapeKey } from "./use-escape-key";
+import { ConnectorFromSetup } from "./connector-from-setup";
+import { ConnectorAvatar, ConnectorPage, connectorTag, markOf, FixButton, refusedAs, type ConnectorButton, type ConnectorEdit, type ConnectorFailure, type ConnectorWork } from "./connector-page";
+import { CloseIcon } from "./icons";
+import { everydayAppOf, onEverydayAppsChanged, runsAnothersProgram } from "../everyday-apps/connect-store";
+import { notYetLine } from "../connector-not-yet";
+import { EverydayApps, everydayAdded, everydayFound, everydayLeft, EverydayRow, moreAppsLine, MoreAppsRow, OtherWays, standsOnTop } from "../everyday-apps/everyday-section";
+import { APPS } from "../everyday-apps/words";
+import { everydayRemoval } from "../everyday-apps/removal";
 import { useUnsavedForm } from "./unsaved-form";
 import { GroupHeader, PaneBack, PaneHeader } from "./pane-header";
 import { isServiceUnreachableLine } from "../api";
-import { useSettingsLookNext } from "../settings-look";
 import { useNeededFields } from "./settings-dialog";
+import { AddsToRoomContext, FOR_ALL_ROOMS } from "../in-room-adding";
+import { withParts } from "../words-with-parts";
+import { said } from "../words";
 
 const WORDS = CONNECTOR_WORDS;
 /** A check the person asked for stays on screen at least this long, so "Checking…" is read rather than flashed. */
@@ -75,7 +83,7 @@ const IDLE: Work = { activity: null, busy: null, failure: null };
  * or reloading ends the page's waiting, not the sign-in: the next opening asks
  * the server which sign-ins are still waiting for the browser and waits again.
  */
-function useConnectorWork({ status, refresh, readOnly, onRemoved, onNotice }: { status: McpConnectorsStatusResponse | null; /** Reads the list again; null when it couldn't. */ refresh: () => Promise<McpConnectorsStatusResponse | null>; readOnly: boolean; onRemoved: (name: string, stillListed: boolean) => void; onNotice: (text: string) => void }): ConnectorWork & { signIn: (name: string, pressed: ConnectorButton | null) => Promise<void>; checkAdded: (name: string) => Promise<boolean> } {
+function useConnectorWork({ status, refresh, readOnly, onRemoved, onNotice }: { status: McpConnectorsStatusResponse | null; /** Reads the list again; null when it couldn't. */ refresh: () => Promise<McpConnectorsStatusResponse | null>; readOnly: boolean; onRemoved: (name: string, stillListed: boolean) => void; onNotice: (text: string, /** The page it was said for has closed: it is brought into view. */ inView?: boolean) => void }): ConnectorWork & { signIn: (name: string, pressed: ConnectorButton | null) => Promise<void>; checkAdded: (name: string) => Promise<boolean> } {
 	const [works, setWorks] = useState<Record<string, Work>>({});
 	// The checks this page ran, newer than what the server kept.
 	const [checks, setChecks] = useState<Record<string, McpConnectorCheck | null>>({});
@@ -284,19 +292,22 @@ function useConnectorWork({ status, refresh, readOnly, onRemoved, onNotice }: { 
 		const name = server.name;
 		// While the choices can't be read the server refuses a removal: the line says so at once, with no question, and offers the reset where it helps.
 		if (server.choicesUnreadable) {
-			set(name, { failure: { text: CONNECTOR_REQUEST_LINES.removeChoicesUnreadable[server.choicesUnreadable], retry: server.choicesUnreadable === "cannot-read" ? "reset" : null } });
+			set(name, { failure: { text: said(CONNECTOR_REQUEST_LINES.removeChoicesUnreadable[server.choicesUnreadable]), retry: server.choicesUnreadable === "cannot-read" ? "reset" : null } });
 			return;
 		}
+		const everyday = server.everyday && !runsAnothersProgram(server) ? await everydayRemoval(server) : null;
 		if (!asked) {
-			const ok = await confirmDialog({ title: WORDS.removeQuestion(shownName(server)), body: removeConsequence(server, server.usedIn) ?? undefined, confirmLabel: WORDS.button.remove, cancelLabel: WORDS.button.keep, danger: true });
+			const ok = await confirmDialog({ title: WORDS.removeQuestion(shownName(server)), body: everyday?.body ?? removeConsequence(server, server.usedIn) ?? undefined, confirmLabel: WORDS.button.remove, cancelLabel: WORDS.button.keep, danger: true });
 			if (!ok) return;
 		}
 		set(name, { busy: "remove", failure: null });
 		try {
-			await removeMcpServer(name);
+			const { secretLeft } = await removeMcpServer(name);
 			forget(name);
 			const after = await refresh();
-			onRemoved(name, Boolean(after?.servers.some((one) => one.name === name)));
+			const stillListed = Boolean(after?.servers.some((one) => one.name === name));
+			onRemoved(name, stillListed);
+			if (everyday && !stillListed) onNotice(everyday.done(secretLeft), true);
 		} catch (e) {
 			set(name, { busy: null });
 			if (refusedAs(e, 404)) {
@@ -308,13 +319,13 @@ function useConnectorWork({ status, refresh, readOnly, onRemoved, onNotice }: { 
 			// Or the choices turned unreadable since the list was read: the list read again says so, and the line offers what it offers on the page.
 			if (refusedAs(e, 409)) {
 				const why = (await readAgain(name))?.servers.find((one) => one.name === name)?.choicesUnreadable;
-				return set(name, { failure: why ? { text: CONNECTOR_REQUEST_LINES.removeChoicesUnreadable[why], retry: why === "cannot-read" ? "reset" : null } : { text: (e as Error).message, retry: null } });
+				return set(name, { failure: why ? { text: said(CONNECTOR_REQUEST_LINES.removeChoicesUnreadable[why]), retry: why === "cannot-read" ? "reset" : null } : { text: (e as Error).message, retry: null } });
 			}
 			// Any other failure the server answers leaves the connector here and every room as it was, so the same Remove again tries again; the list read again settles a lost answer.
 			set(name, { failure: { text: WORDS.remove.failed, retry: "remove" } });
 			await refresh();
 		}
-	}, [set, refresh, readAgain, onRemoved, forget]);
+	}, [set, refresh, readAgain, onRemoved, onNotice, forget]);
 
 	return {
 		state: (server) => connectorRowState(server, checkOfServer(server), works[server.name]?.activity ?? null),
@@ -362,41 +373,39 @@ function useConnectorWork({ status, refresh, readOnly, onRemoved, onNotice }: { 
 	};
 }
 
-/** Under way and stoppable: in the settings look its Cancel and its sentence wait in the pane's foot, not on its row. */
+/** Under way and stoppable: its Cancel and its sentence wait in the pane's foot, not on its row. */
 const waitsInFoot = (state: RowState) => state.kind === "signing-in" || state.kind === "getting-ready";
 
 /**
- * The settings look's second line of a row, its one line under the name: what
- * a press failed with; else a broken row's reason in its status's place;
- * else the status. How
- * many rooms have it on ends the line, but never a press's failure.
+ * Second line of a row, its one line under the name: what
+ * a press failed with; else a broken row's reason; else its status. One that
+ * works says only whose it is or what it is for, with no mark: a dot is for what needs a look.
  */
-function lookLine(look: ReturnType<typeof rowLook>, state: RowState, failure: string | null, reason: string | null, rooms: number | null): { text: string; dot: DotLook; broken: boolean } {
+function lookLine(look: ReturnType<typeof rowLook>, state: RowState, failure: string | null, reason: string | null, account: string | null, about: string | null): { text: string; dot: DotLook | null; broken: boolean } {
 	if (failure) return { text: failure, dot: "err", broken: true };
-	const withRooms = (text: string) => (rooms === null ? text : `${text.replace(/\.$/, "")} · ${WORDS.roomsInLine(rooms)}`);
-	if (look.broken && reason) return { text: withRooms(reason), dot: look.dot, broken: true };
-	return { text: withRooms(look.status), dot: look.dot, broken: look.broken };
+	if (look.broken && reason) return { text: reason, dot: look.dot, broken: true };
+	if (state.kind === "connected") return { text: account ?? about ?? look.status, dot: null, broken: false };
+	return { text: look.status, dot: look.dot, broken: look.broken };
 }
 
 /**
  * A connector in the list: its name, its status, and the one line every row
  * keeps room for, so no row grows or shifts in any state. The row opens the
  * connector's page; the one button beside it is its state's step or its fix.
- * In the settings look a row has two lines and one height in every state.
+ * A row has two lines and one height in every state.
  */
 export function ConnectorRow({ server, work, readOnly, onOpen }: { server: McpConnectorStatus; work: ConnectorWork; readOnly: boolean; onOpen: (edit?: ConnectorEdit) => void }) {
-	const next = useSettingsLookNext();
 	const state = work.state(server);
 	const look = rowLook(state);
 	const name = shownName(server);
-	const tag = next && connectorTag(server) === WORDS.tagCustom ? null : connectorTag(server);
+	const tag = connectorTag(server) === WORDS.tagCustom ? null : connectorTag(server);
 	const failure = work.failure(server.name);
 	const reason = rowNote(server, state, readOnly);
-	const note = failure?.text ?? reason;
-	const line = next ? lookLine(look, state, failure?.text ?? null, reason, server.usedIn ? server.usedIn.length : null) : { text: look.status, dot: look.dot, broken: look.broken };
+	const account = accountOfConnector(server.name);
+	const line = lookLine(look, state, failure?.text ?? null, reason, account, aboutOf(server) ?? (server.transport === "http" ? null : readOnly ? WORDS.status.programRemote : WORDS.status.program));
 	// While a check it started runs, the pressed button stays in its place, busy, and keeps the focus.
 	const pressed = work.busy(server.name);
-	const fix = next && waitsInFoot(state) ? null : rowFix(server, state, readOnly) ?? (!readOnly && (pressed === "connect" || pressed === "reconnect" || pressed === "tryAgain" || pressed === "checkConnection") ? pressed : null);
+	const fix = waitsInFoot(state) ? null : rowFix(server, state, readOnly) ?? (!readOnly && (pressed === "connect" || pressed === "reconnect" || pressed === "tryAgain" || pressed === "checkConnection") ? pressed : null);
 	// The name line runs up to the button, as wide as its words make it (the phone's layout reads it).
 	const itemRef = useRef<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
@@ -412,29 +421,28 @@ export function ConnectorRow({ server, work, readOnly, onOpen }: { server: McpCo
 	});
 
 	return (
-		<div className="connector-item" ref={itemRef}>
+		<div className="connector-item" data-app={everydayAppOf(server)} ref={itemRef}>
 			<div className="connector-item-row">
 				<button type="button" className="connector-item-hit" onClick={() => onOpen()}>
-					<ConnectorAvatar id={catalogEntryOf(server)?.id ?? server.name} name={name} size={32} letters={next ? 2 : 1} />
+					<ConnectorAvatar id={markOf(server)} name={name} size={28} plug />
 					<span className="connector-item-text">
 						<span className="connector-item-name">
-							<span className="connector-item-name-text">{name}</span>
-							{tag && <span className="connector-dir-kind" title={next ? tag : undefined}>{tag}</span>}
+							<span className="connector-item-name-text">{nameBesideAccount(name, line.text === account ? account : null)}</span>
+							{tag && <span className="connector-dir-kind" title={tag}>{tag}</span>}
 						</span>
-						<span key={statusKey} className={`connector-item-state${line.broken ? " is-broken" : ""}${fadeIn ? " is-new" : ""}`} role={next && failure ? "alert" : undefined} title={next ? line.text : undefined}>
-							<span className={`connector-dot connector-dot-${line.dot}`} aria-hidden="true" />
-							<span className="connector-item-status">{next ? line.text.split(" · ").map((part, at, parts) => <span className="connector-item-part" key={at}>{part}{at < parts.length - 1 && " ·"}</span>).flatMap((part, at) => (at ? [" ", part] : [part])) : line.text}</span>
+						<span key={statusKey} className={`connector-item-state${line.broken ? " is-broken" : ""}${fadeIn ? " is-new" : ""}`} role={failure ? "alert" : undefined} title={line.text}>
+							{line.dot && <span className={`connector-dot connector-dot-${line.dot}`} aria-hidden="true" />}
+							<span className="connector-item-status">{line.text}</span>
 						</span>
 					</span>
-					{/* In the settings look the rooms are in the status line, and a row's button stands in the chevron's place. */}
+					{/* The row ends with one thing: how many rooms have it on, or its button. */}
 					<span className="connector-rooms-link">
-						{server.usedIn && !next && <span className="connector-rooms-words">{WORDS.roomsLink(server.usedIn.length)}</span>}
-						{!(next && fix) && <span className="disclosure-chevron" aria-hidden="true" />}
+						{!fix && state.kind === "connected" && server.usedIn && <span className="connector-rooms-word" title={WORDS.roomsLink(server.usedIn.length)}>{WORDS.roomsWord(server.usedIn.length)}</span>}
+						{!fix && <span className="disclosure-chevron" aria-hidden="true" />}
 					</span>
-					{!next && <span className={`connector-item-note${failure ? " is-error" : ""}`} role={failure ? "alert" : state.kind === "signing-in" || state.kind === "getting-ready" ? "status" : undefined} title={note ?? undefined}>{note}</span>}
 				</button>
 				<div className="connector-item-side">
-					<span className="connector-item-slot">{fix && <FixButton server={server} button={fix} work={work} onEdit={onOpen} small={next} onRow />}</span>
+					<span className="connector-item-slot">{fix && <FixButton server={server} button={fix} work={work} onEdit={onOpen} small onRow />}</span>
 				</div>
 			</div>
 		</div>
@@ -442,10 +450,19 @@ export function ConnectorRow({ server, work, readOnly, onOpen }: { server: McpCo
 }
 
 /** An app's card in two or three words; the whole sentence is its tip. */
-const APP_IS_FOR: Record<string, string> = {
+export const APP_IS_FOR: Readonly<Record<string, string>> = {
 	github: "Code and issues",
 	notion: "Pages and databases",
-	atlassian: "Jira and Confluence",
+	atlassian: "Atlassian's issues and pages",
+	trello: "Boards and cards",
+	todoist: "Tasks",
+	calendly: "Meetings and free times",
+	monday: "Boards and projects",
+	clickup: "Tasks and documents",
+	airtable: "Tables",
+	miro: "Whiteboards",
+	granola: "Meeting notes",
+	fireflies: "Meeting transcripts",
 	linear: "Issues and projects",
 	context7: "Guides for code",
 	huggingface: "AI models and papers",
@@ -456,48 +473,10 @@ const APP_IS_FOR: Record<string, string> = {
 	"cloudflare-docs": "Cloudflare's guides",
 };
 
-type AddWay = keyof typeof WORDS.addWays;
-const ADD_WAYS: AddWay[] = ["directory", "web", "program"];
-
-/** The title row's Add connector: a menu of the three ways to add one. */
-function AddConnectorMenu({ onChoose }: { onChoose: (way: AddWay) => void }) {
-	// In the settings look it is the page's one ink button, with a caret.
-	const next = useSettingsLookNext();
-	const [open, setOpen] = useState(false);
-	const buttonRef = useRef<HTMLButtonElement | null>(null);
-	const firstRef = useRef<HTMLButtonElement | null>(null);
-	// The menu stays hidden until it has measured where it fits, and a hidden item can't take the focus, so it moves on the next frame.
-	useEffect(() => {
-		if (!open) return;
-		const frame = requestAnimationFrame(() => firstRef.current?.focus());
-		return () => cancelAnimationFrame(frame);
-	}, [open]);
-	const close = (returnFocus = true) => {
-		setOpen(false);
-		if (returnFocus) buttonRef.current?.focus();
-	};
-	// Escape closes the menu only, never the Settings window around it, even before the focus has moved into it.
-	useEscapeKey(() => close(), open);
-	return (
-		<span className="ai-profile-menu-anchor">
-			<button type="button" ref={buttonRef} className={`rs-btn${next ? " rs-btn-sm" : ""} connector-add-btn`} aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
-				{next && <PlusIcon size={14} />}
-				{WORDS.addConnector}
-			</button>
-			{open && (
-				<span onKeyDown={(e) => menuKeys(e, () => close())}>
-					<AiProfileRowMenu anchorRef={buttonRef} onDismiss={() => close()}>
-						{ADD_WAYS.map((way, index) => (
-							<button key={way} type="button" role="menuitem" ref={index === 0 ? firstRef : undefined} className="ai-profile-menu-item connector-menu-item" onClick={() => {
-								close(false);
-								onChoose(way);
-							}}>{next && way === "directory" ? WORDS.appsToAdd : WORDS.addWays[way]}</button>
-						))}
-					</AiProfileRowMenu>
-				</span>
-			)}
-		</span>
-	);
+/** What an app is for, where that is known. Mail and calendars say whose they are instead. */
+export function aboutOf(server: McpConnectorStatus): string | null {
+	const app = everydayAppOf(server);
+	return app === "mail" || app === "calendar" ? null : app ? APPS[app].line : APP_IS_FOR[catalogEntryOf(server)?.id ?? ""] ?? null;
 }
 
 type NameValueRow = { name: string; value: string };
@@ -513,8 +492,8 @@ interface RowLines {
 	exactValue: boolean;
 }
 
-const HEADER_ROW_LINES: RowLines = { unnamed: CONNECTOR_FORM_LINES.headerUnnamed, noValue: WORDS.form.headerNoValue, twice: WORDS.form.headerTwice, anyCase: true, exactValue: false };
-const SETTING_ROW_LINES: RowLines = { ...SETTING_LINES, anyCase: false, exactValue: true };
+const HEADER_ROW_LINES: RowLines = { unnamed: said(CONNECTOR_FORM_LINES.headerUnnamed), noValue: WORDS.form.headerNoValue, twice: WORDS.form.headerTwice, anyCase: true, exactValue: false };
+const SETTING_ROW_LINES: RowLines = { unnamed: said(SETTING_LINES.unnamed), noValue: (name) => said(SETTING_LINES.noValue(name)), twice: (name) => said(SETTING_LINES.twice(name)), anyCase: false, exactValue: true };
 
 /** The filled rows as names and values; a half-filled row or a name twice is an error in words. */
 function valuesFromRows(rows: NameValueRow[], lines: RowLines): Record<string, string> | undefined {
@@ -601,20 +580,18 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 	const commandNeeded = needed.field("command", command, "connector-command-hint");
 	const web = kind === "web";
 	const title = web ? form.webTitle : form.programTitle;
-	// The settings look opens the form as a page of its own, in the list's place, with its way back first.
-	const next = useSettingsLookNext();
 
 	// The form opens under the title row; scroll only as far as it takes to
 	// show it whole, and start in its first field. As a page of its own it
 	// opens at its beginning, though the list was scrolled down.
 	useEffect(() => {
-		const pane = next ? blockRef.current?.closest(".settings-dialog-pane") : null;
+		const pane = blockRef.current?.closest(".settings-dialog-pane");
 		if (pane) pane.scrollTop = 0;
 		else blockRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 		nameRef.current?.focus({ preventScroll: true });
 	}, []);
 
-	// The settings look's Add stays pressable: pressed too early, it marks what is missing.
+	// Add stays pressable: pressed too early, it marks what is missing.
 	function press() {
 		if (needed.filled([[name, nameRef.current], web ? [url, urlRef.current] : [command, commandRef.current]])) void save();
 	}
@@ -642,10 +619,7 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 
 	return (
 		<div className="ai-setup-block connector-custom-form" aria-label={title} ref={blockRef}>
-			{next
-				// The way back waits while Add saves, as Cancel does: its answer would close a page opened since.
-				? <PaneHeader back={<PaneBack className="connector-page-back" aria-label={WORDS.details.backName} disabled={saving} onClick={onCancel} />} title={title} />
-				: <p className="settings-group-kicker">{title}</p>}
+			<PaneHeader back={<PaneBack className="connector-page-back" aria-label={WORDS.details.backName} disabled={saving} onClick={onCancel} />} title={title} />
 			<div className="connector-form">
 				<label className="connector-form-field">
 					<span>{form.name}</span>
@@ -670,7 +644,7 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 									<input type="password" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />
 								</label>
 								<p className="connector-form-sub">{form.signInApp}</p>
-								<p className="cli-note">{form.signInAppHint.before}<code>http://localhost:19876/callback</code>{form.signInAppHint.after}</p>
+								<p className="cli-note">{withParts(form.signInAppHint, { address: <code>{"http://localhost:19876/callback"}</code> })}</p>
 								<label className="connector-form-field">
 									<span>{form.clientId}</span>
 									<input type="text" value={oauthClientId} onChange={(e) => setOauthClientId(e.target.value)} />
@@ -684,7 +658,7 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 									<input type="text" value={oauthScope} placeholder="crm.objects.contacts.read" onChange={(e) => setOauthScope(e.target.value)} />
 								</label>
 								<p className="connector-form-sub">{form.headers}</p>
-								<p className="cli-note">{form.headersHint.before}<code>{form.headersHint.example}</code>{form.headersHint.after}</p>
+								<p className="cli-note">{withParts(form.headersHint, { example: <code>{"X-Api-Key"}</code> })}</p>
 								<NameValueRows rows={headerRows} onChange={setHeaderRows} namePlaceholder="X-Api-Key" nameLabel={form.headerName} valueLabel={form.headerValue} removeLabel={form.removeHeader} addLabel={form.addHeader} />
 							</div>
 						)}
@@ -697,7 +671,7 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 							<span>{form.command}</span>
 							<input ref={commandRef} type="text" className="connector-command-input" value={command} {...commandNeeded.props} placeholder="npx -y @modelcontextprotocol/server-filesystem /path/to/root" onChange={(e) => setCommand(e.target.value)} />
 							{commandNeeded.line}
-							<span className="connector-form-hint" id="connector-command-hint">{form.commandHint}</span>
+							<span className="connector-form-hint" id="connector-command-hint">{/^\s*[{["]\s*[{"\n]/.test(command) ? form.commandIsBlock : form.commandHint}</span>
 						</label>
 						<div className="connector-form-field" role="group" aria-labelledby="connector-settings-label">
 							<span id="connector-settings-label">{form.settings}</span>
@@ -709,12 +683,11 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 				)}
 				{error && <div className="checkpoint-proposal-error" role="alert">{error}</div>}
 				<div className="settings-form-foot">
-					{/* The settings look puts Add first, then a quiet Cancel. */}
-					{!next && <button className="rs-btn" disabled={saving} onClick={onCancel}>{form.cancel}</button>}
-					<button className="rs-btn rs-btn-primary" disabled={saving || (!next && (!name.trim() || (web ? !url.trim() : !command.trim())))} onClick={next ? press : () => void save()}>
+					{/* Add first, then a quiet Cancel. */}
+					<button className="rs-btn rs-btn-primary" disabled={saving} onClick={press}>
 						{saving ? form.adding : form.add}
 					</button>
-					{next && <button type="button" className="rs-btn rs-btn-quiet" disabled={saving} onClick={onCancel}>{form.cancel}</button>}
+					<button type="button" className="rs-btn rs-btn-quiet" disabled={saving} onClick={onCancel}>{form.cancel}</button>
 				</div>
 			</div>
 		</div>
@@ -722,9 +695,8 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 }
 
 function DirectoryCard({ entry, installed, onAdd, tokenOpen, onTokenOpen }: { entry: ConnectorDirectoryEntry; installed: boolean; onAdd: (entry: ConnectorDirectoryEntry, token?: string) => Promise<void>; tokenOpen: boolean; onTokenOpen: (open: boolean) => void }) {
-	// In the settings look a row's buttons are the small ones, and the key row's Add is not ink: Add connector is the page's one.
-	const next = useSettingsLookNext();
-	const rowButton = next ? "rs-btn rs-btn-sm" : "rs-btn";
+	// A row's buttons are the small ones, and the key row's Add is not ink: Add connector is the page's one.
+	const rowButton = "rs-btn rs-btn-sm";
 	const [token, setToken] = useState("");
 	const [adding, setAdding] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -744,17 +716,16 @@ function DirectoryCard({ entry, installed, onAdd, tokenOpen, onTokenOpen }: { en
 	}
 
 	// One Add carries every kind: open and oauth entries add directly, token
-	// entries open the key row under this one. The tag beside the name says
-	// which flow Add opens.
+	// entries open the key row under this one.
 	const addLabel = WORDS.directoryAdd(entry);
 
 	return (
 		<div className="connector-dir-row-group">
 			<div className="settings-row connector-dir-row">
-				<ConnectorAvatar id={entry.id} name={entry.name} size={32} />
+				<ConnectorAvatar id={entry.id} name={entry.name} size={28} />
 				<div className="settings-row-main">
-					<span className="settings-row-label">{entry.name}{(!next || entry.kind === "token") && <span className="connector-dir-kind">{WORDS.directoryTags[entry.kind]}</span>}</span>
-					<span className="settings-row-sub settings-row-clamp" title={entry.description}>{next ? APP_IS_FOR[entry.id] ?? entry.description : entry.description}</span>
+					<span className="settings-row-label">{entry.name}</span>
+					<span className="settings-row-sub settings-row-clamp" title={said(entry.description)}>{APP_IS_FOR[entry.id] ?? said(entry.description)}</span>
 				</div>
 				{installed ? (
 					<span className="settings-row-value" aria-label={`${entry.name} is added`}>Added</span>
@@ -772,7 +743,7 @@ function DirectoryCard({ entry, installed, onAdd, tokenOpen, onTokenOpen }: { en
 							else void add();
 						}}
 					>
-						{adding ? "Adding…" : "Add"}
+						{adding ? "Adding…" : "Connect"}
 					</button>
 				)}
 			</div>
@@ -781,14 +752,14 @@ function DirectoryCard({ entry, installed, onAdd, tokenOpen, onTokenOpen }: { en
 					<input
 						type="password"
 						className="launcher-path-input connector-dir-token-input"
-						placeholder={entry.tokenHint ?? WORDS.directoryKeyPlaceholder}
+						placeholder={entry.tokenHint ? said(entry.tokenHint) : WORDS.directoryKeyPlaceholder}
 						value={token}
 						autoFocus
 						onChange={(e) => setToken(e.target.value)}
 						onKeyDown={(e) => { if (e.key === "Enter" && token.trim()) void add(token.trim()); }}
 					/>
-					<button className={next ? rowButton : "rs-btn rs-btn-primary"} disabled={adding || !token.trim()} onClick={() => void add(token.trim())}>
-						{adding ? "Adding…" : "Add"}
+					<button className={rowButton} disabled={adding || !token.trim()} onClick={() => void add(token.trim())}>
+						{adding ? "Adding…" : "Connect"}
 					</button>
 					{entry.docsUrl && (
 						<a className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet" href={entry.docsUrl} target="_blank" rel="noreferrer">Where do I get one? ↗</a>
@@ -800,67 +771,81 @@ function DirectoryCard({ entry, installed, onAdd, tokenOpen, onTokenOpen }: { en
 	);
 }
 
-// One form open at a time: a key row opened under its entry closes an add form.
-function ConnectorDirectory({ status, onAdd, onCloseForm, searchRef, onOtherWay }: { /** While the page has no Add connector: the ways to add what the list hasn't got. */ onOtherWay?: (way: "web" | "program") => void; status: McpConnectorsStatusResponse | null; onAdd: (entry: ConnectorDirectoryEntry, token?: string) => Promise<void>; onCloseForm: () => void; searchRef: RefObject<HTMLInputElement> }) {
-	const next = useSettingsLookNext();
+/** What can be added: the everyday apps first, the rest behind More apps, and only what isn't there yet. A search looks through
+ * all of them. One form is open at a time: a key asked for under its app closes an add form. */
+function ConnectorDirectory({ status, onAdd, onCloseForm, whole }: { /** Every app at once, on a page of its own. */ whole: boolean; status: McpConnectorsStatusResponse | null; onAdd: (entry: ConnectorDirectoryEntry, token?: string) => Promise<void>; onCloseForm: () => void }) {
 	const [query, setQuery] = useState("");
 	const [tokenOpenId, setTokenOpenId] = useState<string | null>(null);
 
 	const configured = status?.servers ?? [];
-	const isInstalled = (entry: ConnectorDirectoryEntry) =>
-		configured.some((server) => server.name === entry.id || server.target === entry.url);
+	const isInstalled = (entry: ConnectorDirectoryEntry) => {
+		const app = everydayAppOf({ target: entry.url });
+		return app ? everydayAdded(configured).includes(app) : configured.some((server) => server.name === entry.id || server.target === entry.url);
+	};
 
 	const q = query.trim().toLowerCase();
-	const entries = CONNECTOR_DIRECTORY.filter(
-		(entry) => !q || entry.name.toLowerCase().includes(q) || entry.description.toLowerCase().includes(q),
-	);
+	const everyday = q ? everydayFound(q) : everydayLeft(configured);
+	const others = CONNECTOR_DIRECTORY.filter((entry) => !standsOnTop(entry.url) && (q ? [entry.name, entry.description, said(entry.description)].some((words) => words.toLowerCase().includes(q)) : !isInstalled(entry)));
+	const notYet = notYetLine(q);
+	const [more, setMore] = useState(whole);
+	const pressed = useRef(false);
+	const folded = !q && !more && everyday.length > 0 && others.length > 0;
+	const entries = folded ? [] : others;
+	const rowsRef = useRef<HTMLDivElement>(null);
+	// More apps goes as it is pressed: the focus moves on to the first app it brought.
+	useEffect(() => {
+		if (more && pressed.current) rowsRef.current?.querySelector<HTMLElement>(".connector-dir-row-group button")?.focus();
+	}, [more]);
 
 	return (
-		<section className={`ai-setup-section settings-group${next ? " connector-directory" : ""}`} aria-label="Connector directory">
+		<section className="ai-setup-section settings-group connector-directory" aria-label="Connector directory">
 			<GroupHeader
-				kicker={next ? WORDS.appsToAdd : "Directory"}
-				line={next ? undefined : "Apps you can add. Each one says what it needs to connect."}
+				kicker={WORDS.appsToAdd}
 				actions={(
 					<input
-						ref={searchRef}
 						type="search"
 						className="launcher-path-input connector-dir-search"
-						placeholder="Search connectors…"
+						placeholder="Search apps…"
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 						aria-label="Search connectors"
 					/>
 				)}
 			/>
-			{onOtherWay && (
-				<p className="connector-other-ways">
-					Not in the list? Add it <button type="button" className="connector-text-btn" onClick={() => onOtherWay("web")}>by web address</button> or as a <button type="button" className="connector-text-btn" onClick={() => onOtherWay("program")}>program on this computer</button>.
-				</p>
-			)}
-			{entries.length > 0 && (
-				<div className="settings-rows">
-					{entries.map((entry) => (
-						<DirectoryCard
-							key={entry.id}
-							entry={entry}
-							installed={isInstalled(entry)}
-							onAdd={onAdd}
-							tokenOpen={tokenOpenId === entry.id}
-							onTokenOpen={(open) => {
-								setTokenOpenId(open ? entry.id : null);
-								if (open) onCloseForm();
-							}}
-						/>
-					))}
+			{everyday.length + entries.length > 0 ? (
+				<div className="settings-rows" ref={rowsRef}>
+					{everyday.map((app) => <EverydayRow key={app} app={app} />)}
+					{entries.map((entry) => {
+						const app = everydayAppOf({ target: entry.url });
+						return app ? <EverydayRow key={entry.id} app={app} /> : (
+							<DirectoryCard
+								key={entry.id}
+								entry={entry}
+								installed={isInstalled(entry)}
+								onAdd={onAdd}
+								tokenOpen={tokenOpenId === entry.id}
+								onTokenOpen={(open) => {
+									setTokenOpenId(open ? entry.id : null);
+									if (open) onCloseForm();
+								}}
+							/>
+						);
+					})}
+					{folded && (
+						<MoreAppsRow className="connector-more-apps" line={`${others.slice(0, 3).map((entry) => entry.name).join(", ")} and others`} onOpen={() => {
+							pressed.current = true;
+							setMore(true);
+						}} opens="below" />
+					)}
 				</div>
-			)}
-			{entries.length === 0 && <p className="cli-note">{onOtherWay ? "No matches." : WORDS.directoryNoMatch}</p>}
+			) : null}
+			{notYet ? <p className="cli-note">{notYet}</p> : q && everyday.length + entries.length === 0 && <p className="cli-note">{WORDS.directoryNoMatch}</p>}
 		</section>
 	);
 }
 
 /** Which add form is open, under the title row. */
-type FormAt = { at: "web" | "program" };
+type FormAt = { at: "web" | "program" | "setup" };
 
 /** The fewest milliseconds between two reads when a window comes back: switching windows back and forth reads once. */
 const READ_AGAIN_GAP_MS = 5_000;
@@ -898,7 +883,10 @@ export function useReadAgainWhenBack(read: () => void): void {
 	}, []);
 }
 
-export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts the page's reconnects after an outage. */ serviceBack?: number; /** A connector to open on and check, as Check connection does: from a failed step in a room. A new object each time. */ focus?: { name: string } | null; /** Leaves Settings for a room named on a connector's page. */ onOpenRoom?: (agentId: string) => void }) {
+/** What a room's own settings open this page on: adding one, or one's own page. */
+export type ConnectorsPageStart = "add" | { name: string };
+
+export function ConnectorsPage({ serviceBack, focus, toList = 0, onOpenRoom, start }: { /** In a room's settings (in-room-adding.ts): what to show in place of the list. */ start?: ConnectorsPageStart; /** Counts the presses on this page's name while it is open: from a connector's own page they lead back to the list. */ toList?: number; /** Counts the page's reconnects after an outage. */ serviceBack?: number; /** A connector to open on and check, as Check connection does: from a failed step in a room. A new object each time. */ focus?: { name: string } | null; /** Leaves Settings for a room named on a connector's page. */ onOpenRoom?: (agentId: string) => void }) {
 	// What this opening read, over the list as it was last read before: a connector's page opens on that one, but nothing is checked or started on it alone.
 	const [read, setRead] = useState<McpConnectorsStatusResponse | null>(null);
 	const [kept] = useState(keptConnectorList);
@@ -909,14 +897,36 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 	const [loading, setLoading] = useState(true);
 	const [formAt, setFormAt] = useState<FormAt | null>(null);
 	// The connector whose own page is open, and what its fix opened there; null shows the list.
-	const [opened, setOpened] = useState<{ name: string; edit: ConnectorEdit | null } | null>(null);
-	const [notice, setNotice] = useState<string | null>(null);
-	const searchRef = useRef<HTMLInputElement>(null);
-	// The directory's title goes to the top of the pane, so its search and first entries show, even under a phone's keyboard.
-	const goToDirectory = () => {
-		searchRef.current?.closest("section")?.scrollIntoView({ behavior: "smooth", block: "start" });
-		searchRef.current?.focus({ preventScroll: true });
+	const [opened, setOpened] = useState<{ name: string; edit: ConnectorEdit | null } | null>(start && start !== "add" ? { name: start.name, edit: null } : null);
+	const toRoom = useContext(AddsToRoomContext);
+	// The ones added since a room opened this page, whose rows say how each went; the rest stand in the room's own list.
+	const [addedHere, setAddedHere] = useState<readonly string[]>([]);
+	// Every app to add, on a page in the list's place: from a room always, as its own list stands in its settings.
+	const [adding, setAdding] = useState(false);
+	const addPage = toRoom !== null || adding;
+	// Back to the list: to the room's own, where the page was opened on one connector.
+	const leaveOpened = () => {
+		if (toRoom && start !== "add") toRoom.leave();
+		else setOpened(null);
 	};
+	const [notice, setNotice] = useState<string | null>(null);
+	const listShown = useRef(toList);
+	useEffect(() => {
+		if (listShown.current === toList) return;
+		listShown.current = toList;
+		// What is being typed there stays.
+		setOpened((current) => (current?.edit ? current : null));
+		setAdding(false);
+	}, [toList]);
+	const noticeRef = useRef<HTMLParagraphElement>(null);
+	const [noticeInView, setNoticeInView] = useState(0);
+	useEffect(() => {
+		if (noticeInView > 0) noticeRef.current?.scrollIntoView({ block: "center" });
+	}, [noticeInView]);
+	// From a room the list comes back where it was, and how the adding went stands above it.
+	useEffect(() => {
+		if (toRoom && notice) noticeRef.current?.scrollIntoView({ block: "center" });
+	}, [notice]);
 	// Remote devices may read connector status, but the server's remote route
 	// policy keeps add, remove, sign-in, sign-out, checks and address changes
 	// local-only, so the section renders read-only over the tunnel. On a shared
@@ -925,7 +935,6 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 	// connectors up, and each room still chooses its own in room settings.
 	const remoteClient = useRemoteClientContext();
 	const readOnly = remoteClient.remote;
-	const next = useSettingsLookNext();
 
 	// The newest read started: an older one that answers after it, such as one from before a removal, draws nothing
 	// and doesn't end the loading the newer one is still doing.
@@ -959,6 +968,11 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 
 	useEffect(() => {
 		void refresh();
+		return onEverydayAppsChanged(() => {
+			// Connected in the window over this page: the list has it now.
+			setAdding(false);
+			void refresh();
+		});
 	}, [refresh]);
 	// With nothing read yet (the first read failed), the reread shows it is loading, as Try again does, not an empty list.
 	useReadAgainWhenBack(() => {
@@ -976,17 +990,23 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 		status: read,
 		refresh,
 		readOnly,
-		onNotice: setNotice,
+		onNotice: (text, inView = false) => {
+			setNotice(text);
+			if (inView) setNoticeInView((count) => count + 1);
+		},
 		// One brought in from another app under the same name stays, with where to remove it; otherwise the list.
-		onRemoved: (name, stillListed) => setOpened((current) => (current?.name === name && !stillListed ? null : current)),
+		onRemoved: (name, stillListed) => {
+			if (opened?.name === name && !stillListed) leaveOpened();
+		},
 	});
 
 	const servers = status?.servers ?? [];
+	const listed = toRoom ? servers.filter((server) => addedHere.includes(server.name)) : adding ? [] : servers;
 	const sharedSource = status?.configSources.find((source) => !source.path.includes(".exxperts"));
 	const openedServer = useMemo(() => (opened ? servers.find((server) => server.name === opened.name) ?? null : null), [opened, servers]);
 	// A connector gone from the list, removed elsewhere included, closes its page: a later one of the same name never opens by itself.
 	useEffect(() => {
-		if (opened && status && !openedServer) setOpened(null);
+		if (opened && status && !openedServer) leaveOpened();
 	}, [opened, status, openedServer]);
 
 	// A room's failed step asked for this connector: its page opens and checks it, as Check connection does (for a program, that starts it, as the failed call already tried), so the page says why.
@@ -1009,7 +1029,7 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 	}, [focusWaits, read]);
 	// A page opened on the list read before goes back to the list, and its failure line, where this opening's read failed.
 	useEffect(() => {
-		if (opened && !read && error) setOpened(null);
+		if (opened && !read && error) leaveOpened();
 	}, [opened, read, error]);
 
 	// While the list isn't up to date, a button waits for the read under way, reads again where it failed, and acts on
@@ -1055,9 +1075,9 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 		remove: (server, asked) => void pressOnceRead(server.name, "remove", (now) => workNow.current.remove(now, asked), removableHere),
 	};
 
-	// The settings look's foot: each connector signing in or getting ready, in the order each began, newest last.
+	// Foot: each connector signing in or getting ready, in the order each began, newest last.
 	// Drawn from the rows' states, so a sign-in the page waits for again after a reload is there too. None over remote access.
-	const nowWaiting = next && !readOnly ? servers.filter((server) => waitsInFoot(work.state(server))).map((server) => server.name) : [];
+	const nowWaiting = !readOnly ? listed.filter((server) => waitsInFoot(work.state(server))).map((server) => server.name) : [];
 	const waitingOrder = useRef<string[]>([]);
 	waitingOrder.current = [...waitingOrder.current.filter((name) => nowWaiting.includes(name)), ...nowWaiting.filter((name) => !waitingOrder.current.includes(name))];
 	const waiting = waitingOrder.current;
@@ -1073,7 +1093,7 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 		const gone = footFocus.current;
 		if (gone !== null && !waiting.includes(gone)) {
 			footFocus.current = null;
-			const row = listRef.current?.children[servers.findIndex((server) => server.name === gone)];
+			const row = listRef.current?.children[listed.findIndex((server) => server.name === gone)];
 			if (lost && row) return void (row.querySelector<HTMLElement>(".connector-item-side :is(button, a)") ?? row.querySelector<HTMLElement>(".connector-item-hit"))?.focus();
 		}
 		const newest = waiting.reduce((last, name, at) => (before.includes(name) ? last : at), -1);
@@ -1082,10 +1102,22 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 		footRef.current?.children[newest]?.querySelector<HTMLElement>("button")?.focus();
 	});
 
+	// The page of apps starts at its top, and the list comes back where it was, the keys on what led there.
+	const sectionRef = useRef<HTMLElement>(null);
+	const listTop = useRef(0);
+	const wasAdding = useRef(false);
+	useLayoutEffect(() => {
+		if (adding === wasAdding.current || opened || formAt) return;
+		wasAdding.current = adding;
+		const pane = sectionRef.current?.closest<HTMLElement>(".settings-dialog-pane");
+		if (pane) pane.scrollTop = adding ? 0 : listTop.current;
+		pane?.querySelector<HTMLElement>(adding ? ".pane-head-back" : ".connector-more-apps")?.focus({ preventScroll: true });
+	}, [adding, opened, formAt]);
+
 	if (remoteClient.sharedServer) {
 		return (
 			<>
-				<PaneHeader title={WORDS.title} line={WORDS.sharedServerSubtitle} />
+				<PaneHeader title={WORDS.title} />
 				<section className="ai-setup-section" aria-label={WORDS.title}>
 					<p className="cli-note">{SHARED_SERVER_ADMIN_LINE}</p>
 					<p className="cli-note">Rooms choose their connectors in room settings.</p>
@@ -1119,69 +1151,87 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 				}}
 				onBack={() => {
 					setNotice(null);
-					setOpened(null);
+					leaveOpened();
 					// Left before its check began: the answer doesn't open it again.
 					if (focusWaits) setFocusDone(focusWaits);
 				}}
 				onOpenRoom={onOpenRoom}
 				notice={notice}
+				beside={toRoom ? FOR_ALL_ROOMS : undefined}
 			/>
 		);
 	}
 
+	/** From a room, what is added is switched on there: the line that says how that went, or null in Settings. */
+	async function switchOnInRoom(...added: string[]): Promise<string | null> {
+		if (!toRoom) return null;
+		setAddedHere((names) => [...names, ...added]);
+		return toRoom.added(...added);
+	}
+
 	async function addFromDirectory(entry: ConnectorDirectoryEntry, token?: string) {
 		const added = await addMcpServer({ name: entry.id, url: entry.url, bearerToken: token });
+		const onInRoom = await switchOnInRoom(added.name);
 		await refresh();
-		setNotice(null);
+		setAdding(false);
+		setNotice(onInRoom);
 		// One that signs in through its service goes on to its sign-in page at once: its row waits for it.
 		if (entry.kind === "oauth") await work.signIn(added.name, null);
 		// The rest are checked at once, their row reading "Checking…"; the notice follows once it connected.
-		else if (await work.checkAdded(added.name)) setNotice(addedNotice(entry));
+		else if (await work.checkAdded(added.name) && !toRoom) setNotice(addedNotice(entry));
 	}
 
 	const closeForm = () => setFormAt(null);
-	const formFor = (at: FormAt) => (
+	/** Several came with one paste: each is switched on and checked, and the line names them all. */
+	const addedSeveral = (added: ReadonlyArray<{ name: string; typed: string }>) => {
+		setFormAt(null);
+		setAdding(false);
+		setNotice(null);
+		void switchOnInRoom(...added.map(({ name }) => name)).then((line) => { if (line !== null) setNotice(line); });
+		void Promise.all(added.map(({ name }) => work.checkAdded(name))).then((connected) => {
+			const works = added.filter((_, at) => connected[at]).map(({ name, typed }) => connectorShownName(name, connectorDisplayName(typed)));
+			if (works.length > 0 && !toRoom) setNotice(works.length === 1 ? WORDS.addedCustom(works[0]!) : WORDS.addedSeveral(works.length > 3 ? WORDS.connectors(works.length) : namesInLine(works)));
+		});
+	};
+	const formFor = (at: FormAt) => at.at === "setup" ? <ConnectorFromSetup key="setup" onAdded={addedSeveral} onCancel={closeForm} /> : (
 		<AddConnectorForm
 			key={at.at}
 			kind={at.at}
 			onAdded={(name, typedName) => {
 				setFormAt(null);
+				setAdding(false);
 				const added = WORDS.addedCustom(connectorShownName(name, connectorDisplayName(typedName)));
 				// Its row says how its check went; the notice follows only once it connected.
 				setNotice(null);
+				void switchOnInRoom(name).then(setNotice);
 				void work.checkAdded(name).then((connected) => {
-					if (connected) setNotice(added);
+					if (connected && !toRoom) setNotice(added);
 				});
 			}}
 			onCancel={closeForm}
 		/>
 	);
-	// The settings look opens an add form as a page of its own, in the list's place.
-	if (next && formAt) return formFor(formAt);
-	// With none yet, the page itself offers every way to add one.
-	const firstOne = next && !readOnly && !error && status !== null && servers.length === 0;
+	// An add form opens as a page of its own, in the list's place.
+	if (formAt) return formFor(formAt);
+
+	const moreApps = <MoreAppsRow className="connector-more-apps" line={moreAppsLine(status?.servers ?? null)} onOpen={() => {
+		listTop.current = sectionRef.current?.closest(".settings-dialog-pane")?.scrollTop ?? 0;
+		setNotice(null);
+		setAdding(true);
+	}} opens="page" />;
 
 	return (
 		<>
 			<PaneHeader
-				title={WORDS.title}
-				line={lineText(WORDS.subtitle, readOnly)}
-				actions={readOnly || firstOne ? undefined : (
-					<AddConnectorMenu onChoose={(way) => {
-						if (way === "directory") {
-							setFormAt(null);
-							goToDirectory();
-						} else setFormAt({ at: way });
-					}} />
-				)}
+				back={addPage && <PaneBack aria-label={WORDS.details.backName} onClick={() => (toRoom ? toRoom.leave() : setAdding(false))} />}
+				title={addPage ? WORDS.addConnector : WORDS.title}
 			/>
-			<section className="ai-setup-section settings-group connector-list-section" aria-label={WORDS.listTitle}>
-				{(!next || readOnly || servers.length > 0) && <GroupHeader kicker={WORDS.listTitle} />}
-				{notice && <p className="cli-note connector-notice" role="status">{notice}</p>}
+			<section className="ai-setup-section settings-group connector-list-section" aria-label={WORDS.listTitle} ref={sectionRef}>
+				{notice && <p ref={noticeRef} className={toRoom ? "added-in-room" : "cli-note connector-notice"} role="status">{notice}</p>}
 				{error && (
 					<div className="checkpoint-proposal-error connector-load-error">
 						<span>{error}</span>
-						<button type="button" className={next ? "rs-btn rs-btn-sm" : "rs-btn"} onClick={() => {
+						<button type="button" className="rs-btn rs-btn-sm" onClick={() => {
 							setLoading(true);
 							void refresh();
 						}}>{WORDS.loadAgain}</button>
@@ -1189,39 +1239,27 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 				)}
 				{formAt && formFor(formAt)}
 				{!error && loading && !status && <p className="ai-setup-copy loads-late">Loading connectors…</p>}
-				{servers.length > 0 && (
-					<div className="connector-list" ref={listRef}>
-						{servers.map((server) => (
-							<ConnectorRow key={server.name} server={server} work={rowWork} readOnly={readOnly} onOpen={(edit) => openRow(server.name, edit ?? null)} />
-						))}
+				{listed.length > 0 && (
+					<div className={!readOnly && !addPage ? "connector-card" : undefined}>
+						<div className="connector-list" ref={listRef}>
+							{listed.map((server) => (
+								<ConnectorRow key={server.name} server={server} work={rowWork} readOnly={readOnly} onOpen={(edit) => openRow(server.name, edit ?? null)} />
+							))}
+						</div>
+						{!readOnly && !addPage && moreApps}
 					</div>
 				)}
-				{!error && status && servers.length === 0 && (!next || readOnly) && (
-					readOnly ? (
-						<p className="cli-note">{WORDS.setUpOnComputer}</p>
-					) : (
-						<p className="settings-empty">
-							{WORDS.noneYet} {WORDS.empty.before}
-							<button type="button" className="connector-text-btn" onClick={goToDirectory}>{WORDS.empty.link}</button>
-							{WORDS.empty.after}
-						</p>
-					)
-				)}
+				{!error && status && !toRoom && servers.length === 0 && readOnly && <EverydayApps elsewhere />}
+				{listed.length > 0 && !addPage && <p className="connector-foot-line">{lineText(WORDS.subtitle, readOnly)}</p>}
 				{readOnly && servers.length > 0 && <p className="cli-note">{WORDS.setUpOnComputer}</p>}
 			</section>
-			{!readOnly && (
-				<ConnectorDirectory
-					status={status}
-					onAdd={addFromDirectory}
-					searchRef={searchRef}
-					onCloseForm={closeForm}
-					onOtherWay={firstOne ? (way) => setFormAt({ at: way }) : undefined}
-				/>
-			)}
-			{status && (
-				<section className="ai-setup-section connector-config-note" aria-label={WORDS.title}>
-					<p className="cli-note">All product names and logos are trademarks of their respective owners, used for identification only.</p>
-				</section>
+			{/* Not before the list is known: an app that is there already would show for a moment as one to add. */}
+			{!readOnly && (status || error) && (!addPage
+				? servers.length === 0 && <EverydayApps more={moreApps} foot={lineText(WORDS.subtitle, readOnly)} />
+				: <>
+					<ConnectorDirectory status={status} onAdd={addFromDirectory} onCloseForm={closeForm} whole={addPage} />
+					<OtherWays servers={servers} onForm={(at) => setFormAt({ at })} />
+				</>
 			)}
 			{waiting.length > 0 && (
 				<div className="connector-waiting-foot" role="status" ref={footRef}>

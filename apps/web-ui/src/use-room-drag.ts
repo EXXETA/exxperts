@@ -4,7 +4,7 @@ import type { PersistentAgentStatus } from "./types";
 
 /**
  * A room moved in a list of the person's own rooms, the sidebar's or All rooms':
- * dragged with a mouse, or by Alt and an arrow on it. It moves at once; let go,
+ * dragged with a mouse, or by Alt, Shift and an arrow on it (Alt and an arrow go to the room above or below). Where several stand beside each other, an arrow up or down goes a row far. It moves at once; let go,
  * the order is saved as the person's own. A touch screen has Arrange….
  */
 export function useRoomDrag(rooms: readonly PersistentAgentStatus[], canMove: boolean, onChooseOrder: (choice: RoomOrderChoice) => Promise<boolean>): {
@@ -33,9 +33,13 @@ export function useRoomDrag(rooms: readonly PersistentAgentStatus[], canMove: bo
 	};
 	// The room keeps the focus.
 	const byKey = (event: KeyboardEvent<HTMLElement>, id: string) => {
-		if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+		// In a text on the door the same keys mark words.
+		if (!event.altKey || !event.shiftKey || event.target instanceof HTMLTextAreaElement) return;
+		const item = event.currentTarget as HTMLElement, all = [...item.parentElement!.children] as HTMLElement[], across = all.filter((one) => one.offsetTop === all[0]!.offsetTop).length;
+		const by = { ArrowUp: -across, ArrowDown: across, ArrowLeft: across > 1 ? -1 : 0, ArrowRight: across > 1 ? 1 : 0 }[event.key];
+		if (!by) return;
 		event.preventDefault();
-		const ids = rooms.map((room) => room.id), to = ids.indexOf(id) + (event.key === "ArrowUp" ? -1 : 1);
+		const ids = rooms.map((room) => room.id), to = ids.indexOf(id) + by;
 		if (to < 0 || to >= ids.length) return;
 		const link = event.currentTarget.querySelector("a");
 		save(movedTo(ids, id, to));

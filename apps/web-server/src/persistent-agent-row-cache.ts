@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import { clearedScreenPath } from "./cleared-screen.js";
 import { oneChatSwitchPath } from "./one-chat-switch.js";
-import { segmentsDir } from "./room-segments.js";
+import { lastMessageFiles } from "./room-last-message.js";
+import { conversationRecord, segmentsDir } from "./room-segments.js";
 import { persistentRoomScheduleStorePath } from "../../../pi-package/extensions/schedule-prompt/index.js";
 import { createPersistentAgentInstance, getPersistentAgentActiveTurnState, getPersistentAgentRuntimeState, readJson, type PersistentAgentInstance } from "./persistent-agent-store.js";
 import type { PersistentAgentListRow } from "./persistent-agent-status.js";
@@ -18,6 +19,9 @@ import { persistentRoomMaintenanceSettingsPath, readPersistentRoomMaintenanceSet
 
 /** The parts of a row that move with no room file changing: the clock (an interval job's next time) and the last-used estimate another holder keeps. */
 export type ListRowReadTimeParts = Pick<PersistentAgentListRow, "scheduleSummary" | "lastUsedAt">;
+
+/** A room's error when its notes are there and can't be read. */
+export const NOTES_NOT_READ = "L1b/current.md can't be read";
 
 export const LIST_ROW_CACHE_LIMIT = 10_000;
 
@@ -82,8 +86,12 @@ function fingerprintOf(instance: PersistentAgentInstance): Fingerprint | null {
 			// Its closed parts count as turns it has had, so a close changes the row.
 			const segments = segmentsDir(instance.rootDir, activeThreadId);
 			if (segments) stamp(segments);
-			transcript = instance.runtimePiSessionPath(activeThreadId);
+			// Once a part of the chat was closed its session goes on in a file of another name, which its record says.
+			const goesOnIn = conversationRecord(instance.rootDir, activeThreadId)?.runtime?.sessionFileRelPath;
+			transcript = typeof goesOnIn === "string" ? instance.resolveRootRelativePath(goesOnIn) : instance.runtimePiSessionPath(activeThreadId);
 			stamp(transcript);
+			// Its last message: what a delete took, and the earlier parts it is read from while the open one has none.
+			for (const file of lastMessageFiles(instance.agentId, instance.rootDir, activeThreadId)) stamp(file);
 		}
 		if (marker !== "absent") {
 			const unseen = getPersistentAgentUnseenLandedAnswer(instance.agentId);
@@ -114,9 +122,11 @@ function sameRunningState(agentId: string, row: PersistentAgentListRow): boolean
  * Whether a freshly described row may be kept. A describe repairs two things
  * as it reads, and both must be done: the unseen-answer marker absent or still
  * reachable (shown in the row), and the memory budget settled (or nothing to
- * settle: an archived room, or one without L1b).
+ * settle: an archived room, or one without L1b). A room whose notes couldn't be
+ * read is read again: what held them may let go without a change to the file.
  */
 function mayKeep(instance: PersistentAgentInstance, row: PersistentAgentListRow, { stamps, l1b, transcript }: Fingerprint): boolean {
+	if (row.errors.includes(NOTES_NOT_READ)) return false;
 	if (stamps.get(instance.runtimeUnseenLandedAnswerPath()) !== "absent" && !row.unseenLandedAnswer) return false;
 	if (!row.archivedAt && stamps.get(l1b) !== "absent" && !readPersistentRoomMaintenanceSettings(instance.agentId).memoryBudgetSettled) return false;
 	const runtime = row.activeThread?.runtime;

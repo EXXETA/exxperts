@@ -1,7 +1,7 @@
 // A room held open through several due times, a free room beside it, and runs of a deleted and a switched-off task:
 // the scheduler's tick runs each task once, never lets one held room hold up another, and clears ended tasks at once.
 // A run left waiting from before its task was given a new time, or switched off and on, never runs.
-// A run whose card waits is set aside: it holds its own room, and only its own room, until it ends.
+// A run whose card waits is set aside: it holds its own room, and only its own room, until it ends. So is one that takes long.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -77,7 +77,7 @@ try {
 	}
 	// What the Scheduled page says a task's row last did.
 	function rowSays(roomId: string, job: any): string | null {
-		const task = { room: { status: { id: roomId } }, job: { enabled: true, type: "interval", schedule: "15m", ...job }, run: runOf(job, paneRuns(roomId).latestRuns) } as any;
+		const task = { room: { status: { id: roomId } }, job: { enabled: true, type: "interval", schedule: "15m", prompt: "Check the inbox.", ...job }, run: runOf(job, paneRuns(roomId).latestRuns) } as any;
 		return lastWords(task)?.text ?? null;
 	}
 
@@ -245,9 +245,28 @@ try {
 	// Ticks on the wall clock, as the lease's heartbeat writes it, with a lease shorter than the wait below.
 	const tickNow = () => processScheduledPromptBackgroundRunExecutionOnce({ workerId: "scheduler-execution:smoke:held-room", now: new Date(), limit: 1, leaseMs: 1_500, heartbeatMs: 500, executePrompt: fakeExecute as any });
 	const dueNowIn = (roomId: string, name: string) => {
-		const job = addPersistentRoomScheduleJob(roomId, { name, type: "interval", schedule: "1h", prompt: `${name}.`, now: new Date() });
-		return createScheduledPromptBackgroundRunPreflight({ roomId, scheduleJobId: job.id, dueAt: new Date().toISOString(), now: new Date() }).run;
+		const job = addPersistentRoomScheduleJob(roomId, { name, type: "interval", schedule: "1h", prompt: `${name}.`, now: new Date(Date.now() - 60 * 60_000) });
+		return createScheduledPromptBackgroundRunPreflight({ roomId, scheduleJobId: job.id, dueAt: job.nextRunAt!, now: new Date() }).run;
 	};
+
+	// A run that takes long is set aside too: it may last for hours, and the other rooms' tasks are due meanwhile.
+	{
+		const slowRoom = createRoom("Slow Room"), quickRoom = createRoom("Quick Room");
+		let done = () => {};
+		const slow = async (input: any) => {
+			if (input.roomId === slowRoom) await new Promise<void>((resolve) => { done = resolve; });
+			return { roomId: input.roomId, threadId: `slow_${input.executionId.slice(3, 15)}`, targetKind: input.target.kind, model: input.target.model, assistantText: "ok" };
+		};
+		const tickSlow = () => processScheduledPromptBackgroundRunExecutionOnce({ workerId: "scheduler-execution:smoke:slow-room", now: new Date(), limit: 1, leaseMs: 1_500, heartbeatMs: 500, setAsideMs: 300, executePrompt: slow as any });
+		const slowRun = dueNowIn(slowRoom, "Takes long");
+		const aside = await tickEnded(tickSlow(), "the tick ends while the long run goes on");
+		assert(aside.parked.length === 1 && aside.parked[0].runId === slowRun.runId, `the long run is set aside, got ${JSON.stringify(aside.counts)}`);
+		const quickRun = dueNowIn(quickRoom, "Quick");
+		await tickEnded(tickSlow(), "the other room's task runs");
+		assert(readBackgroundRun(quickRun.runId).status === "succeeded" && readBackgroundRun(slowRun.runId).status === "running", "another room's task doesn't wait for it");
+		done();
+		await waitUntil(() => readBackgroundRun(slowRun.runId).status === "succeeded", "the long run ends as any other");
+	}
 
 	// Row 3: a run whose card waits is set aside past its lease's length. It keeps its lease, so no tick runs it again, and
 	// its room's lock, so the room's next task is put off as room in use; another room's task runs meanwhile. Once the run

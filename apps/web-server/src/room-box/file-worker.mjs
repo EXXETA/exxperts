@@ -55,6 +55,16 @@ function isDeckFile(target) {
 	}
 }
 
+/** What a search in words needs to know of a file before it is read: its size and times, null where they can't be seen. */
+function timesOf(target) {
+	try {
+		const stat = fs.lstatSync(target);
+		return { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+	} catch {
+		return null;
+	}
+}
+
 const deckNamed = (name, decks) => decks.some((suffix) => fold(name).endsWith(suffix));
 
 function kindOf(entry) {
@@ -91,6 +101,33 @@ const ops = {
 		});
 	},
 
+	/**
+	 * Several files' bytes, one after the other, each opened as `read` opens one.
+	 * `sizes` says how long each is, null for one that didn't open or no longer fits.
+	 */
+	readSeveral({ paths, maxBytes, maxTotalBytes }) {
+		const sizes = [];
+		const parts = [];
+		let total = 0;
+		for (const target of paths) {
+			let bytes = null;
+			try {
+				bytes = withOpen(target, O_RDONLY | O_NOFOLLOW, (fd) => {
+					const stat = fs.fstatSync(fd);
+					return stat.isFile() && stat.size <= maxBytes && total + stat.size <= maxTotalBytes ? readAll(fd, stat.size) : null;
+				});
+			} catch {
+				// Closed by the box, or gone: the others still come back.
+			}
+			sizes.push(bytes ? bytes.length : null);
+			if (bytes) {
+				parts.push(bytes);
+				total += bytes.length;
+			}
+		}
+		return { header: { sizes }, bytes: Buffer.concat(parts) };
+	},
+
 	/** One folder's entries, with which deck names hold a deck. */
 	list({ path: target, decks }) {
 		const entries = fs.readdirSync(target, { withFileTypes: true }).map((entry) => {
@@ -104,9 +141,9 @@ const ops = {
 	 * Files and folders below a folder, depth first, each folder's entries by name
 	 * as the server's own walk orders them. Links aren't followed; folders named in
 	 * `skips` aren't entered. A folder the rules close can't be read, so nothing
-	 * below it comes back.
+	 * below it comes back. With `times`, each file comes with its size and times.
 	 */
-	walk({ path: start, skips, maxFolders, decks }) {
+	walk({ path: start, skips, maxFolders, decks, times }) {
 		const entries = [];
 		let folders = 0;
 		let folderLimit = false;
@@ -127,7 +164,7 @@ const ops = {
 				if (entries.length >= WALK_ENTRIES_LIMIT) return;
 				const kind = kindOf(entry);
 				const rel = below ? `${below}/${entry.name}` : entry.name;
-				if (kind === "file") entries.push({ rel, kind, ...(deckNamed(entry.name, decks) ? { deck: isDeckFile(path.join(folder, entry.name)) } : {}) });
+				if (kind === "file") entries.push({ rel, kind, ...(deckNamed(entry.name, decks) ? { deck: isDeckFile(path.join(folder, entry.name)) } : {}), ...(times ? timesOf(path.join(folder, entry.name)) : {}) });
 				if (kind !== "dir") continue;
 				entries.push({ rel, kind });
 				if (skips.includes(fold(entry.name))) skipped = true;
@@ -245,8 +282,8 @@ const ops = {
 	 * deck's name changes only an existing deck. No link at the last part is followed;
 	 * folders are made only when one is missing.
 	 */
-	write({ path: target, content, overwrite, requireZip }) {
-		const bytes = Buffer.from(content, "utf8");
+	write({ path: target, content, encoding, overwrite, requireZip }) {
+		const bytes = Buffer.from(content, encoding === "base64" ? "base64" : "utf8");
 		if (!requireZip) {
 			try {
 				const fd = withFolders(target, () => fs.openSync(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | NO_WAIT, 0o644));
@@ -286,11 +323,12 @@ function fitsOnDisk(target, size) {
 	return disk.bavail * disk.bsize >= size + SPACE_MARGIN_BYTES;
 }
 
+/** The end is cut only once the new bytes stand there, so at no moment the file is empty. */
 function replaceAllAndClose(fd, bytes) {
 	try {
-		fs.ftruncateSync(fd, 0);
 		let at = 0;
 		while (at < bytes.length) at += fs.writeSync(fd, bytes, at, bytes.length - at, at);
+		fs.ftruncateSync(fd, bytes.length);
 	} finally {
 		fs.closeSync(fd);
 	}

@@ -4,6 +4,7 @@ import { getModel } from "../src/models.js";
 import { streamBedrock } from "../src/providers/amazon-bedrock.js";
 import { streamAnthropic } from "../src/providers/anthropic.js";
 import type { AssistantMessage, Context, Message, Model } from "../src/types.js";
+import { CLAUDE_CODE_CREDENTIAL } from "../src/utils/claude-code-credential.js";
 
 // The host's hidden room-state copy reaches the provider as a user message
 // marked roomState. On the Claude API key route, the models Anthropic lists for
@@ -72,8 +73,13 @@ vi.mock("@anthropic-ai/sdk", () => {
 	return { default: FakeAnthropic };
 });
 
+// A turn on a Claude plan asks Claude Code; what it is asked is read the same way.
+vi.mock("../src/providers/claude-code.js", async () => {
+	const { default: FakeAnthropic } = await import("@anthropic-ai/sdk");
+	return { createClaudeCodeClient: () => new FakeAnthropic() };
+});
+
 const API_KEY = "sk-ant-api03-test-key";
-const OAUTH_KEY = "sk-ant-oat01-test-token";
 const STATE_TEXT = "Room state (replaces any earlier copy): files: notes.md";
 const T = 1_700_000_000_000;
 
@@ -146,11 +152,11 @@ const LISTED_MODELS = [
 	"claude-mythos-preview",
 	"claude-opus-5",
 	"claude-opus-5-5",
+	"claude-opus-5-6",
 	"claude-opus-4-8",
 	"claude-sonnet-5-5",
-	"claude-haiku-5-5",
-	"claude-opus-5-6",
 	"claude-sonnet-5-6",
+	"claude-haiku-5-5",
 ];
 
 describe("a final room-state message on the listed models (API key)", () => {
@@ -203,8 +209,8 @@ function expectUserText(messages: WireMessage[]) {
 }
 
 describe("everywhere else it stays plain user text", () => {
-	it.each(["claude-opus-5-5", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"])("the Claude sign-in (subscription token) on a listed model, %s", async (id) => {
-		const { messages } = await wireParams(anthropicModel(id), [user("Hello"), roomState()], OAUTH_KEY);
+	it.each(["claude-opus-5-5", "claude-fable-5-2"])("a Claude plan, through Claude Code, on a listed model, %s", async (id) => {
+		const { messages } = await wireParams(anthropicModel(id), [user("Hello"), roomState()], CLAUDE_CODE_CREDENTIAL);
 		expectUserText(messages);
 	});
 

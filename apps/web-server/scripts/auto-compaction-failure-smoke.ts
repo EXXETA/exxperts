@@ -9,25 +9,23 @@ import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 
-// A failed auto-compaction reaches the room, end to end against a real spawned
+// A summary that fails when a room's chat is full, end to end against a real spawned
 // server and a synthetic OpenAI-compatible gateway.
 //
 // The runtime condenses a room's history on its own once the context passes
 // the model's window minus the reserve, and refuses a summary the model cut
 // off at its output limit (stopReason "length") rather than keeping a
-// half-summary as if it were whole. That refusal arrives on the session as a
-// compaction_end event carrying errorMessage. The server used to forward the
-// event and nothing else: the client ignores the type, no log line was
-// written, and the room paid for the same doomed summary again on every later
-// turn without anyone knowing why. Proves:
-//   1. the turn itself still lands (agent_end, then usage);
-//   2. the client receives a red notify line AFTER the turn ended, in the
-//      house wording, and no error frame (the turn did not fail: the answer
-//      is on the screen and only the condensing did not happen);
-//   3. a page that leaves, or Stop, while the runtime shortens a conversation
-//      that overflowed leaves it free: the next message is answered, not
-//      refused as still running, and the shortening stops without asking the
-//      model again or showing a failure;
+// half-summary as if it were whole. The chat used to stay full then, and every
+// later message paid for the same doomed summary again. Now the app shortens it
+// itself (summary-writers.ts). Proves:
+//   1. the turn itself still lands (agent_end, then usage), and the chat is
+//      shortened with one summary asked for, without a failure shown;
+//   2. the next messages are answered, and no summary is asked for again;
+//   3. a page that leaves while the runtime shortens a conversation that
+//      overflowed ends nothing: the model is asked once more, and where the
+//      conversation is still too long, coming back says so. Stop there ends
+//      the turn, and the shortening stops without asking the model again or
+//      showing a failure. Either way the next message is answered;
 //   4. Stop while the runtime shortens a full conversation before it asks the
 //      model ends the turn: the model is not asked, and no failure shows.
 
@@ -44,6 +42,7 @@ process.env.USERPROFILE = tempHome;
 // The runtime condenses a conversation outside one chat (a shared server's, or a desktop room's before its update): in one
 // chat the room's own shortening cuts it, with no summary call.
 const { setOneChat } = await import("../src/one-chat-switch.js");
+const { BRIEF_HEADING } = await import("../src/summary-writers.js");
 
 // The runtime's threshold is contextWindow - reserveTokens (16384 by default),
 // so one answer reported at this size trips auto-compaction right after it.
@@ -52,7 +51,8 @@ const PROMPT_TOKENS = 60_000;
 const COMPLETION_TOKENS = 40;
 const ANSWER_CHUNKS = ["Short ", "answer."];
 const CUT_SUMMARY_CHUNKS = ["# Goal\n", "The user asked for"];
-const RUNTIME_REASON = "generation hit the token cap and the summary is incomplete";
+/** Long enough that shortening it makes the chat noticeably shorter (room-shortening.ts worthShortening). */
+const LONG_MESSAGE = `Say something short. ${"The supplier sends the terms on Monday and Ines reads them. ".repeat(900)}`;
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -67,6 +67,8 @@ let summaryCalls = 0;
 // Row 4: a message marked OVERFLOW is refused as too long; a summary asked for while a scene holds it waits for the scene to answer it.
 let overflowMode = false;
 let holdNextSummary = false;
+// What an answer reports as read.
+let reads = PROMPT_TOKENS;
 const heldSummaries: http.ServerResponse[] = [];
 // The chat requests made while overflowMode is on, a refused one included.
 let overflowChats = 0;
@@ -115,7 +117,7 @@ const gateway = http.createServer((req, res) => {
 function answer(res: http.ServerResponse, model: string, isSummary: boolean): void {
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
 		// The first answer reads little; the second reads enough to trip threshold compaction.
-		const promptTokens = overflowMode || (!isSummary && chatCalls === 1) ? 100 : PROMPT_TOKENS;
+		const promptTokens = overflowMode || (!isSummary && chatCalls === 1) ? 100 : reads;
 		const base = { id: `cmpl_${chatCalls + summaryCalls}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model };
 		res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] }));
 		for (const chunk of isSummary ? (overflowMode ? ["# Goal\n", "Short answers."] : CUT_SUMMARY_CHUNKS) : ANSWER_CHUNKS) {
@@ -309,49 +311,70 @@ try {
 	ws = await WsHarness.connect(roomId, conversationId, "narrow-model");
 	await ws.waitFor((frame) => frame.type === "ready", "ready frame");
 
-	// --- 1. Two turns land; the runtime then tries to condense the first and is refused --
-	ws.send({ type: "prompt", text: "Say something short." });
+	const settledRoom = async (id: string, label: string) => {
+		for (const deadline = Date.now() + 15_000; (await requestJson(`/api/persistent-agents/${id}/status`)).body?.activeThread?.inFlight !== false;) {
+			assert(Date.now() < deadline, label);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+	};
+	const failuresFrom = (from: number) => ws!.frames.slice(from).filter((frame) => (frame.type === "ui_request" && frame.kind === "notify" && frame.level === "error") || (frame.event?.failure && frame.event.retrying !== true) || frame.type === "error");
+
+	// --- 1. Two turns land; the runtime then condenses the first, and the summary comes back cut off --
+	ws.send({ type: "prompt", text: LONG_MESSAGE });
 	const firstEndIndex = await ws.waitFor((row) => row.type === "event" && row.event?.type === "agent_end", "the first agent_end");
-	for (const deadline = Date.now() + 15_000; (await requestJson(`/api/persistent-agents/${roomId}/status`)).body?.activeThread?.inFlight !== false;) {
-		assert(Date.now() < deadline, "the first turn should settle");
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
+	await settledRoom(roomId, "the first turn should settle");
 	ws.send({ type: "prompt", text: "Say something short again." });
 	const agentEndIndex = await ws.waitFor((row) => row.type === "event" && row.event?.type === "agent_end", "agent_end", firstEndIndex + 1);
 	await ws.waitFor((row) => row.type === "usage_turn", "usage_turn frame", firstEndIndex + 1);
 	const compactionEndIndex = await ws.waitFor((row) => row.type === "event" && row.event?.type === "compaction_end", "compaction_end event");
 	const compactionEnd = ws.frames[compactionEndIndex].event;
-	assert(compactionEnd.reason === "threshold", `the oversized reading should trip threshold compaction, got ${JSON.stringify(compactionEnd)}`);
-	assert(typeof compactionEnd.errorMessage === "string" && compactionEnd.errorMessage.includes(RUNTIME_REASON), `the cut summary should be refused by the runtime, got ${JSON.stringify(compactionEnd)}`);
+	assert(compactionEndIndex > agentEndIndex, "the shortening follows the turn's end, and doesn't interrupt it");
+	assert(compactionEnd.reason === "threshold" && !compactionEnd.errorMessage && !compactionEnd.aborted, `the full chat is shortened though the summary was cut off, got ${JSON.stringify(compactionEnd)}`);
+	assert(String(compactionEnd.result?.summary ?? "").includes(BRIEF_HEADING) && String(compactionEnd.result?.summary).includes("The supplier sends the terms on Monday"), `the app's own shortening stands for the summary, got ${JSON.stringify(compactionEnd.result).slice(0, 400)}`);
 	assert(summaryCalls === 1, `the gateway should have seen exactly one summary request, got ${summaryCalls}`);
 	assert(chatCalls === 2, `the gateway should have seen exactly two chat requests, got ${chatCalls}`);
-	pass("the turn lands and the runtime refuses the summary the gateway cut off");
+	pass("the turn lands, and a summary cut off at the output limit still leaves a shorter chat");
 
 	// --- 1b. The summary step is told what a room's chat is and what to keep ---
 	const summaryWords = summaryRequests[0]!.map(messageText).join("\n");
 	assert(!summaryWords.includes("coding assistant") && summaryWords.includes("Your task is to read a chat between a person and their assistant, then produce a structured summary following the exact format specified."), `the summary step is told it reads a person's chat with their assistant, got ${summaryWords.slice(0, 300)}`);
-	assert(!summaryWords.includes("function names") && summaryWords.includes("Keep each section concise. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were."), "the summary step is told what a room's chat must keep");
+	assert(!summaryWords.includes("function names") && summaryWords.includes("Keep each section concise.") && summaryWords.includes("Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were."), "the summary step is told what a room's chat must keep");
 	pass("the summary step reads a room's chat and keeps what the person needs");
 
-	// --- 2. The room is told, after the turn, without the turn failing -------
-	const noticeIndex = await ws.waitFor((row) => row.type === "ui_request" && row.kind === "notify" && row.level === "error", "the compaction notice", 0, 10_000);
-	const notice = ws.frames[noticeIndex];
-	// The runtime's words never reach the room's line. The page words the line from
-	// the notice's fields: a summary cut at the model's output limit, whose way on is a model that writes longer answers.
-	assert(notice.failure === "could-not-shorten" && notice.summaryCut === true && notice.reason === "threshold" && notice.model?.model === "narrow-model", `the notice carries what the page words its line from, got ${JSON.stringify(notice)}`);
-	assert(notice.message === undefined && notice.words === undefined, `the notice carries no words of its own, got ${JSON.stringify(notice)}`);
-	assert(noticeIndex > agentEndIndex, "the notice should follow the turn's end, not interrupt it");
-	assert(!ws.frames.some((frame) => frame.type === "error"), `a failed compaction must not fail the turn, saw ${JSON.stringify(ws.frames.filter((frame) => frame.type === "error"))}`);
-	assert(ws.frames.filter((frame) => frame.type === "ui_request" && frame.kind === "notify" && frame.level === "error").length === 1, "one attempt, one notice");
-	pass("the client receives one red notice line after the turn, and no error frame");
+	// --- 2. Nothing failed for the person, and the summary is never paid for again --
+	reads = 100;
+	for (const text of ["And what else?", "Anything more?"]) {
+		await settledRoom(roomId, "the shortening should settle");
+		const from = ws.frames.length;
+		ws.send({ type: "prompt", text });
+		await ws.waitFor((row) => row.type === "event" && row.event?.type === "agent_end", `the answer to "${text}"`, from);
+	}
+	assert(summaryCalls === 1 && Number(chatCalls) === 4, `the next messages take one request each, got ${summaryCalls} summaries and ${chatCalls} chat requests`);
+	assert(failuresFrom(0).length === 0, `no failure shows, saw ${JSON.stringify(failuresFrom(0))}`);
+	pass("the next messages ask for no summary again, and no failure shows");
 
-	// --- 4. Stop while the runtime shortens a full conversation before it asks: the failed shortening above left it full --
+	// --- 4. Stop while the runtime shortens a full conversation before it asks: a shortening stopped after the answer left it full --
 	{
+		await settledRoom(roomId, "the turns before should settle");
+		const long = ws.frames.length;
+		ws.send({ type: "prompt", text: LONG_MESSAGE });
+		await ws.waitFor((row) => row.type === "event" && row.event?.type === "agent_end", "the answer to a long message", long);
+		await settledRoom(roomId, "the long message's turn should settle");
+		reads = PROMPT_TOKENS;
+		holdNextSummary = true;
+		ws.send({ type: "prompt", text: "Say something short." });
+		for (const deadline = Date.now() + 15_000; heldSummaries.length === 0;) {
+			assert(Date.now() < deadline, "the runtime should shorten the full chat after the answer");
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		ws.send({ type: "abort" });
+		await settledRoom(roomId, "Stop during the shortening should end it");
+		const held = heldSummaries.length;
 		const from = ws.frames.length;
 		const asked = chatCalls;
 		holdNextSummary = true;
 		ws.send({ type: "prompt", text: "And what else?" });
-		for (const deadline = Date.now() + 15_000; heldSummaries.length === 0;) {
+		for (const deadline = Date.now() + 15_000; heldSummaries.length === held;) {
 			assert(Date.now() < deadline, "the runtime should shorten before it asks the model");
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		}
@@ -373,7 +396,7 @@ try {
 		pass("Stop while the runtime shortens before it asks ends the turn, and the model is not asked");
 	}
 
-	// --- 3. Leaving or Stop while the runtime shortens an overflowing conversation frees it, and the shortening stops quietly --
+	// --- 3. While the runtime shortens an overflowing conversation, leaving lets the answer go on and Stop ends it quietly --
 	ws.close();
 	overflowMode = true;
 	const settled = async (roomId: string, label: string) => {
@@ -401,7 +424,7 @@ try {
 		}
 		return { roomId, conversationId };
 	};
-	const failureFramesFrom = (from: number) => ws!.frames.slice(from).filter((frame) => (frame.type === "ui_request" && frame.kind === "notify" && frame.level === "error") || frame.event?.failure || frame.type === "error");
+	const failureFramesFrom = (from: number) => ws!.frames.slice(from).filter((frame) => (frame.type === "ui_request" && frame.kind === "notify" && frame.level === "error") || (frame.event?.failure && frame.event.retrying !== true) || frame.type === "error");
 	const answeredFrom = async (from: number, label: string) => {
 		ws!.send({ type: "prompt", text: "Say something short." });
 		const outcome = await ws!.waitFor((row) => (row.type === "error" && row.code === "turn_running") || (row.type === "event" && row.event?.type === "agent_end"), label, from);
@@ -413,14 +436,16 @@ try {
 	await new Promise((resolve) => setTimeout(resolve, 500));
 	ws = await WsHarness.connect(left.roomId, left.conversationId, "narrow-model");
 	const back = await ws.waitFor((frame) => frame.type === "ready", "the ready frame after coming back");
-	await answeredFrom(back + 1, "the answer after coming back");
-	await settled(left.roomId, "the answer after coming back should settle");
-	const chatsAfterBack = overflowChats;
+	const chatsBefore = overflowChats;
 	answerHeldSummary();
-	await new Promise((resolve) => setTimeout(resolve, 1200));
-	assert(overflowChats === chatsAfterBack, `the left session's shortening never asks the model again, got ${overflowChats - chatsAfterBack} chat requests`);
-	assert(failureFramesFrom(back + 1).length === 0, `coming back shows no failure, got ${JSON.stringify(failureFramesFrom(back + 1))}`);
-	pass("leaving while the runtime shortens an overflowing conversation frees it, and the shortening never asks again behind it");
+	await ws.waitFor((row) => row.type === "event" && row.event?.type === "agent_end" && row.event.retrying !== true, "the end of the answer asked again after the shortening", back + 1);
+	await settled(left.roomId, "the answer that went on should settle");
+	assert(overflowChats === chatsBefore + 1, `the model is asked once more after the shortening, got ${overflowChats - chatsBefore} chat requests`);
+	// The gateway refuses that message as too long however short the chat before it is.
+	assert(failureFramesFrom(back + 1).some((frame) => frame.event?.failure === "overflow"), `coming back shows why the answer ended, got ${JSON.stringify(failureFramesFrom(back + 1))}`);
+	await answeredFrom(ws.frames.length, "the next message after coming back");
+	await settled(left.roomId, "the next answer should settle");
+	pass("leaving while the runtime shortens an overflowing conversation ends nothing: the model is asked once more, its failure is told, and the next message is answered");
 
 	ws.close();
 	const stopped = await overflowing("Overflow Stop Room");

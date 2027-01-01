@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AnthropicMessagesCompat, Api, Context, Model, OpenAICompletionsCompat } from "@exxeta/exxperts-ai";
-import { getApiProvider } from "@exxeta/exxperts-ai";
+import { getApiProvider, readServiceModels } from "@exxeta/exxperts-ai";
 import { getOAuthProvider } from "@exxeta/exxperts-ai/oauth";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -646,6 +646,19 @@ describe("ModelRegistry", () => {
 	});
 
 	describe("modelOverrides (per-model customization)", () => {
+		test("a guessed price stays a guess until its input and output are both given", () => {
+			const told = readServiceModels("anthropic-api-key", [{ id: "claude-opus-5-6" }, { id: "claude-opus-9" }]);
+			writeFileSync(join(tempDir, "service-models.json"), JSON.stringify({ "anthropic-api-key": { ...told, at: 1 } }));
+			const costWith = (cost: object) => {
+				writeRawModelsJson({ "anthropic-api-key": { modelOverrides: { "claude-opus-9": { cost } } } });
+				return ModelRegistry.create(authStorage, modelsJsonPath).find("anthropic-api-key", "claude-opus-9")?.cost;
+			};
+			const guess = costWith({})!;
+			expect(guess.likeDearest).toBe("Claude Opus");
+			expect(costWith({ input: 6 })).toEqual({ ...guess, input: 6 });
+			expect(costWith({ input: 6, output: 30 })).toEqual({ input: 6, output: 30, cacheRead: guess.cacheRead, cacheWrite: guess.cacheWrite });
+		});
+
 		test("model override applies to a single built-in model", () => {
 			writeRawModelsJson({
 				openrouter: {

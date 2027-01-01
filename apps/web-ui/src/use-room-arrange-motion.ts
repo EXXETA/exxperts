@@ -79,7 +79,7 @@ export function useRoomArrangeMotion(gridRef: RefObject<HTMLElement | null>, act
 		if (sliding.length === 0) return;
 		void grid.offsetWidth; // the start places are laid out before the slide begins
 		for (const slot of sliding) {
-			slot.style.transition = `transform ${ROOM_ARRANGE_MOTION_MS}ms ease-out`;
+			slot.style.transition = `transform ${ROOM_ARRANGE_MOTION_MS}ms ease-out`; // not shown
 			slot.style.transform = "";
 		}
 	});

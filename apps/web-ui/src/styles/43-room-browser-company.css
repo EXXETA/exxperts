@@ -1,0 +1,11 @@
+/* Pages in the person's own network (room-browser-company.tsx). */
+.browser-company { display: grid; gap: var(--exx-sp-3); margin: 0; padding: var(--exx-sp-4) 16px; border-block-end: 1px solid var(--exx-border-soft); background: var(--exx-surface-card); color: var(--exx-text);
+	& h2 { margin: 0; font-size: var(--size-body); font-weight: 600; overflow-wrap: anywhere; }
+	& p { margin: 0; max-width: 60ch; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 1.5; }
+	& > div:first-of-type { display: grid; gap: 4px; }
+}
+/* It has the keys only so that it is read out: nothing on it is pressed by Enter. */
+.browser-company:focus-visible { --focus-ring: none; }
+.browser-own { flex: none; padding: 1px 6px; border: 1px solid var(--exx-border-soft); border-radius: 999px; color: var(--exx-text-muted); font-size: var(--size-meta); white-space: nowrap; }
+.browser-where { container-type: inline-size; }
+@container (max-width: 240px) { .browser-own { display: none; } }

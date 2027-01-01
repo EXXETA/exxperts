@@ -17,13 +17,13 @@
 // its first control, and Back by keyboard puts the focus on Name again;
 // while Connect runs, the address and key can't change. A gateway with a key
 // saved here offers Sign out, which drops its key and keeps the gateway; its
-// Remove gateway… still asks first, and Keep it keeps both.
-// Edit gateway's Save renames a gateway and leaves its models as another
+// Remove account… still asks first, and Keep it keeps both.
+// Edit address or key's Save renames a gateway and leaves its models as another
 // window saved them since it opened: web search off, a model removed. A
 // save's late answer, after its window was closed and opened again, leaves
-// the new window and what was typed in it alone (Edit gateway and Models).
+// the new window and what was typed in it alone (Edit address or key and Models).
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -32,7 +32,8 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
 import { waitEvery } from "./smoke-wait.js";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { assert, closeWindow, desktop, goToPage, LIGHT, lookPages, same } from "./settings-look-smoke-parts.js";
 
 {
@@ -92,10 +93,7 @@ try {
 	fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "custom-fake-claude" }), { mode: 0o600 });
 	const agents = await import("../src/persistent-agents.js");
 	agents.createPersistentAgentFromScaffoldInput({ displayName: ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, FAKE_CLAUDE_KEY: "synthetic-claude" }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
@@ -103,7 +101,7 @@ try {
 
 	const browser = await chromium.launch();
 	try {
-		const page = await look.openPage(browser, desktop(1440, 900, LIGHT), "on");
+		const page = await look.openPage(browser, desktop(1440, 900, LIGHT));
 		await look.openWindow(page, "settings");
 		await goToPage(page, "AI models");
 		const trigger = page.getByRole("button", { name: "Manage Fake Claude", exact: true });
@@ -122,7 +120,7 @@ try {
 		await page.keyboard.press("Enter");
 		await waitUntil(async () => (await focused()).startsWith("menuitem: "), "the menu opens by keyboard for Remove");
 		await page.keyboard.press("End");
-		same(await focused(), "menuitem: Remove provider…", "End reaches Remove provider…");
+		same(await focused(), "menuitem: Remove account…", "End reaches Remove account…");
 		await page.keyboard.press("Enter");
 		await page.locator(".ai-profile-menu-confirm").waitFor({ timeout: 5000 });
 		await waitUntil(async () => (await focused()) === "menuitem: Keep it", "the question puts focus on Keep it");
@@ -173,8 +171,8 @@ try {
 		});
 		await look.openWindow(page, "settings");
 		await goToPage(page, "AI models");
-		await page.locator(".settings-dialog-pane").getByRole("button", { name: "Add provider", exact: true }).click();
-		await page.locator(".settings-dialog-pane").getByRole("button", { name: "Add gateway", exact: true }).filter({ visible: true }).first().click();
+		await page.locator(".settings-dialog-pane").getByRole("button", { name: "Connect AI", exact: true }).click();
+		await page.locator(".settings-dialog-pane").getByRole("button", { name: "Add address", exact: true }).filter({ visible: true }).first().click();
 		const gateway = page.locator(".provider-window");
 		// Inside Settings, the window keeps Tab and Shift+Tab, and opens with the keyboard in it.
 		await gateway.waitFor();
@@ -186,7 +184,7 @@ try {
 			}
 		}
 		const connectTo = async (address: string, key: string) => {
-			await gateway.getByPlaceholder("https://litellm.example.com/v1").fill(address);
+			await gateway.getByPlaceholder("The address you were given").fill(address);
 			await gateway.locator("input[type=password]").fill(key);
 			await gateway.getByRole("button", { name: "Connect", exact: true }).click();
 			await gateway.locator(".model-tick-name").first().waitFor({ timeout: 10000 });
@@ -194,7 +192,7 @@ try {
 		const ticks = async () => (await gateway.locator(".model-tick-name").allInnerTexts()).filter((name) => name !== "All models");
 		// By keyboard: Enter from Name connects, the models step takes the focus on its first control, and Back puts it on Name again.
 		const newNameField = gateway.getByRole("textbox", { name: "Name", exact: true });
-		await gateway.getByPlaceholder("https://litellm.example.com/v1").fill("https://first.example.com/v1");
+		await gateway.getByPlaceholder("The address you were given").fill("https://first.example.com/v1");
 		await gateway.locator("input[type=password]").fill("first-key");
 		await newNameField.press("Enter");
 		await gateway.locator(".model-tick-name").first().waitFor({ timeout: 10000 });
@@ -214,16 +212,16 @@ try {
 		same(await ticks(), ["Both Gateways", "Second Only"], "after Back, another gateway: its models only");
 		// Back, a third gateway that doesn't answer: adding its models by hand starts from none of the second's.
 		await gateway.getByRole("button", { name: "Back", exact: true }).click();
-		await gateway.getByPlaceholder("https://litellm.example.com/v1").fill("https://third.example.com/v1");
+		await gateway.getByPlaceholder("The address you were given").fill("https://third.example.com/v1");
 		await gateway.locator("input[type=password]").fill("third-key");
 		await gateway.getByRole("button", { name: "Connect", exact: true }).click();
 		await gateway.getByRole("button", { name: "Add its models yourself", exact: true }).click();
 		await gateway.getByRole("button", { name: "Back", exact: true }).waitFor({ timeout: 5000 });
 		same(await ticks(), [], "a failed read leaves none of the last gateway's models");
-		assert(await gateway.getByRole("button", { name: "Add gateway", exact: true }).isDisabled(), "with no model, nothing to add");
+		assert(await gateway.getByRole("button", { name: "Add AI", exact: true }).isDisabled(), "with no model, nothing to add");
 		await gateway.getByRole("button", { name: "Back", exact: true }).click();
 		// A fourth gateway whose answer is held: its address and key stay as sent until it answers, and its models are its own.
-		const addressField = gateway.getByPlaceholder("https://litellm.example.com/v1");
+		const addressField = gateway.getByPlaceholder("The address you were given");
 		const keyField = gateway.locator("input[type=password]");
 		await addressField.fill("https://fourth.example.com/v1");
 		await keyField.fill("fourth-key");
@@ -255,9 +253,9 @@ try {
 		await gateway.getByRole("button", { name: "Back", exact: true }).click();
 		await connectTo("https://second.example.com/v1", "second-key");
 		same(await ticks(), ["Both Gateways", "Second Only"], "the second gateway again: its models only");
-		await gateway.getByRole("button", { name: "Add gateway", exact: true }).click();
-		await waitUntil(async () => added !== null, "Add gateway sent");
-		same((added!.roomModels ?? []).map((model) => model.modelId).sort(), ["both-gateways", "second-only"], "Add gateway sends the second gateway's models, all ticked");
+		await gateway.getByRole("button", { name: "Add AI", exact: true }).click();
+		await waitUntil(async () => added !== null, "Add AI sent");
+		same((added!.roomModels ?? []).map((model) => model.modelId).sort(), ["both-gateways", "second-only"], "Add AI sends the second gateway's models, all ticked");
 		// The refused gateway's address and key are still words nobody saved: Escape asks before they go.
 		await page.keyboard.press("Escape");
 		await page.locator(".confirm-dialog-backdrop").getByRole("button", { name: "Close without saving", exact: true }).click();
@@ -277,19 +275,19 @@ try {
 		await look.openWindow(page, "settings");
 		await goToPage(page, "AI models");
 		await page.getByRole("button", { name: "Manage Kept gateway", exact: true }).click();
-		await page.getByRole("menuitem", { name: "Remove gateway…", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Remove account…", exact: true }).click();
 		await page.locator(".ai-profile-menu-confirm").waitFor({ timeout: 5000 });
 		await page.getByRole("menuitem", { name: "Keep it", exact: true }).click();
 		await page.locator(".ai-profile-menu-confirm").waitFor({ state: "detached", timeout: 5000 });
-		same([keyStored(), await gatewayListed()], [true, true], "gateway control: Remove gateway… asks first, and Keep it keeps the gateway and its key");
+		same([keyStored(), await gatewayListed()], [true, true], "gateway control: Remove account… asks first, and Keep it keeps the gateway and its key");
 		const gatewayItems = await page.locator(".ai-profile-menu [role=menuitem]").allInnerTexts();
-		assert(gatewayItems.includes("Sign out"), `a gateway with a key saved here: its row's menu offers no Sign out (${gatewayItems.join(" | ")})`);
-		await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+		assert(gatewayItems.includes("Remove key"), `a gateway with a key saved here: its row's menu offers no Remove key (${gatewayItems.join(" | ")})`);
+		await page.getByRole("menuitem", { name: "Remove key", exact: true }).click();
 		await waitUntil(() => !keyStored(), "Sign out drops the gateway's saved key");
 		same(await gatewayListed(), true, "Sign out keeps the gateway");
 		assert(Boolean(storedKeys()["fake-claude"]), "Sign out on the gateway keeps the key saved for another provider");
 		await closeWindow(page);
-		// Edit gateway shows the address, key and name only, so its Save leaves the models alone:
+		// Edit address or key shows the address, key and name only, so its Save leaves the models alone:
 		// web search switched off and a model removed in another window since it opened stay so.
 		const gatewaysApi = `${baseUrl}/api/persistent-agent-ai-profiles/gateways`;
 		const editedMade = await authedFetch(gatewaysApi, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "Edited gateway", baseUrl: "http://127.0.0.1:9/v1", key: "edited-gateway-key", roomModels: [{ modelId: "edit-one", webSearch: true }, { modelId: "edit-two", webSearch: true }], maintenanceModel: "edit-one" }) });
@@ -300,22 +298,22 @@ try {
 		await look.openWindow(page, "settings");
 		await goToPage(page, "AI models");
 		await page.getByRole("button", { name: "Manage Edited gateway", exact: true }).click();
-		await page.getByRole("menuitem", { name: "Edit gateway", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Edit address or key", exact: true }).click();
 		const editWindow = page.locator(".provider-window");
 		const nameField = editWindow.getByRole("textbox", { name: "Name", exact: true });
-		await waitUntil(async () => (await nameField.inputValue()) === "Edited gateway", "Edit gateway shows the saved name");
+		await waitUntil(async () => (await nameField.inputValue()) === "Edited gateway", "Edit address or key shows the saved name");
 		const otherWindow = await authedFetch(`${gatewaysApi}/${edited.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "Edited gateway", roomModels: [{ modelId: "edit-one", webSearch: false }], maintenanceModel: "edit-one" }) });
 		assert(otherWindow.ok, `[setup] another window switches web search off and removes a model: ${otherWindow.status}`);
 		await nameField.fill("Renamed gateway");
 		await editWindow.getByRole("button", { name: "Save", exact: true }).click();
 		await editWindow.waitFor({ state: "detached", timeout: 5000 });
 		const afterEdit = await readEdited();
-		same([afterEdit.label, afterEdit.roomModels.map((model) => `${model.modelId}:${model.webSearch}`)], ["Renamed gateway", ["edit-one:false"]], "Edit gateway's Save renames it and leaves the models as another window saved them");
+		same([afterEdit.label, afterEdit.roomModels.map((model) => `${model.modelId}:${model.webSearch}`)], ["Renamed gateway", ["edit-one:false"]], "Edit address or key's Save renames it and leaves the models as another window saved them");
 		// A save whose answer is held while its window is closed and the window opened again: the late answer
-		// leaves the new window and what was typed in it alone, for Edit gateway and for the Models window.
+		// leaves the new window and what was typed in it alone, for Edit address or key and for the Models window.
 		// The held rename lands in the end, so the gateway's row takes its name.
 		let rowName = "Renamed gateway";
-		for (const item of ["Edit gateway", "Models"]) {
+		for (const item of ["Edit address or key", "Models"]) {
 			let held = false;
 			let releaseSave = () => {};
 			const saveReleased = new Promise<void>((done) => { releaseSave = done; });
@@ -333,7 +331,7 @@ try {
 			};
 			const saveButton = editWindow.locator(".provider-window-foot").getByRole("button", { name: "Save", exact: true });
 			await openItem();
-			if (item === "Edit gateway") {
+			if (item === "Edit address or key") {
 				await waitUntil(async () => (await nameField.inputValue()) === "Renamed gateway", `${item}: the window shows the saved name`);
 				await nameField.fill("Renamed in the first window");
 			}
@@ -341,11 +339,11 @@ try {
 			await saveButton.click();
 			await waitUntil(async () => held, `${item}: the save is held`);
 			await page.keyboard.press("Escape");
-			// A name typed in Edit gateway is words until its save answers: Escape asks first.
-			if (item === "Edit gateway") await page.locator(".confirm-dialog-backdrop").getByRole("button", { name: "Close without saving", exact: true }).click();
+			// A name typed in Edit address or key is words until its save answers: Escape asks first.
+			if (item === "Edit address or key") await page.locator(".confirm-dialog-backdrop").getByRole("button", { name: "Close without saving", exact: true }).click();
 			await editWindow.waitFor({ state: "detached", timeout: 5000 });
 			await openItem();
-			if (item === "Edit gateway") {
+			if (item === "Edit address or key") {
 				await waitUntil(async () => (await nameField.inputValue()) !== "", `${item}: the window opened again shows a name`);
 				await nameField.fill("Typed in the second window");
 			} else {
@@ -356,11 +354,11 @@ try {
 			await answered;
 			await page.waitForLoadState("networkidle");
 			same(await editWindow.count(), 1, `${item}: the first window's late answer leaves the window opened again open`);
-			if (item === "Edit gateway") same(await nameField.inputValue(), "Typed in the second window", `${item}: the first window's late answer leaves what was typed in the second`);
+			if (item === "Edit address or key") same(await nameField.inputValue(), "Typed in the second window", `${item}: the first window's late answer leaves what was typed in the second`);
 			await page.unroute(`**/api/persistent-agent-ai-profiles/gateways/${edited.id}`, holdSave);
 			await editWindow.locator(".provider-window-foot").getByRole("button", { name: "Cancel", exact: true }).click();
 			await editWindow.waitFor({ state: "detached", timeout: 5000 });
-			if (item === "Edit gateway") {
+			if (item === "Edit address or key") {
 				rowName = "Renamed in the first window";
 				await page.getByRole("button", { name: `Manage ${rowName}`, exact: true }).waitFor({ timeout: 5000 });
 			}
@@ -369,7 +367,7 @@ try {
 	} finally {
 		await browser.close();
 	}
-	console.log("  ok  Edit gateway's Save renames it and leaves the models another window saved since; a save's late answer leaves the window opened again and what was typed there alone; a gateway with a key saved here offers Sign out, which drops its key and keeps it; Remove provider in a provider's Models window asks first; it says it signs out only while a key saved here goes with it, not for a key from the environment, and Keep it removes nothing; the row's menu by keyboard: Enter to its first item, the arrows to Models, Tab out to its button, the Remove question's focus on Keep it and back in the menu after it; a new gateway after Back to another lists and adds that one's models only, and a failed one leaves none of them; all models' Images and Thinking go off, on and off again on a list where one model can't; Enter from Name puts the focus on the models step's first control, and Back puts it on Name again");
+	console.log("  ok  Edit address or key's Save renames it and leaves the models another window saved since; a save's late answer leaves the window opened again and what was typed there alone; a gateway with a key saved here offers Sign out, which drops its key and keeps it; Remove provider in a provider's Models window asks first; it says it signs out only while a key saved here goes with it, not for a key from the environment, and Keep it removes nothing; the row's menu by keyboard: Enter to its first item, the arrows to Models, Tab out to its button, the Remove question's focus on Keep it and back in the menu after it; a new gateway after Back to another lists and adds that one's models only, and a failed one leaves none of them; all models' Images and Thinking go off, on and off again on a list where one model can't; Enter from Name puts the focus on the models step's first control, and Back puts it on Name again");
 	console.log("provider remove question ui smoke passed");
 } finally {
 	provider.close();

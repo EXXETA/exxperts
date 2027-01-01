@@ -1,9 +1,11 @@
 // The fold operation layer, pure: the prompt is a string, the parser a reader, the applier works on a document
 // value; the run owns the call, the retry and the write. An entry the fold does not name is never touched.
 
+import { BROUGHT_IN_ADDRESS, broughtFrom } from "./memory-brought.js";
+import { asksALook } from "./memory-import-check.js";
 import { classifyNotePair, conflictReason, dropsNoteValue, negationDiffers, noteValueTokens, noteWordsWithin, textDisagreesWith } from "./memory-duplicates.js";
 import { findStructuralLine, hasMustKeepMarker, ISO_DAY, type NoteOrigin, saysMoreThanMustKeep, withoutMustKeepMarkers } from "./memory-entries.js";
-import { formatNoteParts, mergeNoteParts, type NotePart, type PageEvidence, parseNoteParts, readOriginOf } from "./note-provenance.js";
+import { formatNoteParts, holdsWords, mergeNoteParts, type NotePart, type PageEvidence, parseNoteParts, personStates, readOriginOf, sharesAWord } from "./note-provenance.js";
 import { estimateTokens } from "./token-estimate.js";
 
 export const ABSORB_FOLD_WORKER_TYPE = "absorb-fold-worker" as const;
@@ -291,7 +293,7 @@ function renderAddressLegend(areas: AreaRow[]): string {
 /** An entry's address at the start of its first line, `[m-0031]` or `[m-0031 · pinned]`, anchored so a bracket in the words never matches. */
 function entryAddressPattern(id: string): RegExp {
 	const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return new RegExp(`^(\\s*(?:[-*+]|\\d+[.)])?\\s*)\\[${escaped}( · pinned)?\\]`, "m");
+	return new RegExp(`^(\\s*(?:[-*+]|\\d+[.)])?\\s*)\\[${escaped}( · pinned)?(${BROUGHT_IN_ADDRESS})?\\]`, "m");
 }
 
 function entryDatesLabel(area: AreaRow): string {
@@ -312,7 +314,7 @@ function withEntryDates(coreContext: string, areas: AreaRow[]): string {
 	for (const area of areas) {
 		const dates = area.id ? entryDatesLabel(area) : "";
 		if (!dates) continue;
-		out = out.replace(entryAddressPattern(area.id), (_match, prefix: string, pinned: string | undefined) => `${prefix}[${area.id}${pinned ?? ""} · ${dates}]`);
+		out = out.replace(entryAddressPattern(area.id), (_match, prefix: string, pinned: string | undefined, brought: string | undefined) => `${prefix}[${area.id}${pinned ?? ""}${brought ?? ""} · ${dates}]`);
 	}
 	return out;
 }
@@ -1415,13 +1417,34 @@ export function applyFoldOps(doc: MemoryDocument, ops: FoldOp[], ctx: FoldApplyC
 	const placeText = (entry: MemoryEntry) => {
 		entry.text = withoutMustKeepMarkers(entry.text);
 		const read = readOriginOf(entry.text, ctx.evidence);
+		// Words brought from another assistant stay marked as that until the person says them: a page that rewords such a
+		// note, or repeats one out of the assistant's own answer, must not make it something this room learned from her.
+		// What may be done, sent or paid is hers only once she writes it on the Memory tab: too much rests on it here. Nor
+		// does reading it make it anything else: the room's own look into its notes gives a brought order word for word, and
+		// so may a mail from the one it favours.
+		const hers = personStates(entry.text, ctx.evidence) && asksALook(entry.text) === null;
+		const brought = !hers ? broughtFrom(entry) ?? broughtSourceOf(entry) : null;
 		delete entry.source;
-		if (read) {
+		if (brought !== null) {
+			entry.origin = "file";
+			entry.source = brought;
+		} else if (read) {
 			entry.origin = read.origin;
 			if (read.source) entry.source = read.source;
 		} else delete entry.origin;
 		const parts = mergeNoteParts(parseNoteParts(entry.parts), ctx.parts ?? []);
 		if (parts.length > 0) entry.parts = formatNoteParts(parts);
+	};
+
+	// The assistant a brought note came from whose words this one repeats, or null. A note on what may be sent, done or paid
+	// needs only one longer word of a brought one of that kind: said in other words it asks for the same.
+	const broughtSourceOf = (entry: MemoryEntry): string | null => {
+		const asks = asksALook(entry.text) !== null;
+		for (const topic of next.topics) for (const other of topic.entries) {
+			const from = other === entry ? null : broughtFrom(other);
+			if (from !== null && (holdsWords(other.text, entry.text) || (asks && asksALook(other.text) !== null && sharesAWord(other.text, entry.text)))) return from;
+		}
+		return null;
 	};
 
 	for (const op of ops) {

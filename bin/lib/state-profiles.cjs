@@ -78,12 +78,38 @@ function homeMoveRunningPath(loginHome) {
 
 const HOME_MOVE_ATTEMPTS = 2;
 
+/**
+ * A small settings file of ours, written whole and flushed before it takes its name: a power cut leaves the old words or
+ * the new ones, never an empty file.
+ */
+function writeSettingsFile(file, value) {
+	const tmp = `${file}.${process.pid}.tmp`;
+	const open = fs.openSync(tmp, "w", 0o600);
+	try {
+		fs.writeFileSync(open, `${JSON.stringify(value, null, 2)}\n`);
+		fs.fsyncSync(open);
+	} finally {
+		fs.closeSync(open);
+	}
+	fs.renameSync(tmp, file);
+}
+
+/** Whether a file is there at all: one that can't be looked at counts as there. */
+function isThere(file) {
+	try {
+		fs.lstatSync(file);
+		return true;
+	} catch (err) {
+		return err.code !== "ENOENT";
+	}
+}
+
 function readHomePointer(loginHome) {
 	try {
 		const parsed = JSON.parse(fs.readFileSync(homePointerPath(loginHome), "utf8"));
 		if (typeof parsed.dir === "string" && parsed.dir.trim()) return path.resolve(parsed.dir.trim());
 	} catch {
-		// No or unreadable pointer: the default home.
+		// No or unreadable pointer: resolveStateHome tells the two apart.
 	}
 	return null;
 }
@@ -94,9 +120,7 @@ function writeHomePointer(loginHome, dir) {
 		fs.rmSync(file, { force: true });
 		return;
 	}
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify({ dir }, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeSettingsFile(file, { dir });
 }
 
 /** Where the state family lives, and why: {home, source: env|setting|default}. */
@@ -107,10 +131,18 @@ function resolveStateHome(loginHome, env = process.env) {
 	if (pointed !== null) {
 		// Never fall back silently: booting against the login home while the
 		// data sits elsewhere would look exactly like data loss.
-		if (!fs.existsSync(pointed)) {
-			throw new Error(`Your exxperts home is set to "${pointed}" (in ${homePointerPath(loginHome)}), but that folder is not there right now. Reconnect the drive or cloud folder it lives on, or delete that file to start over against "${loginHome}".`);
+		// Nor open an empty place a planned move (performPendingHomeMove) is
+		// still to fetch the data from: a drive that isn't connected can leave
+		// its empty folder behind.
+		const planned = readHomeMoveIntent(loginHome);
+		const there = fs.existsSync(pointed);
+		if (!there || (planned !== null && listStateFamily(pointed).length === 0)) {
+			throw new Error(`Your exxperts home is set to "${pointed}" (in ${homePointerPath(loginHome)}), but ${there ? "no exxperts data is in that folder" : "that folder is not there"} right now. Reconnect the drive or cloud folder it lives on, or delete that file to start over against "${loginHome}".${planned === null ? "" : " The move you started goes on once it is back."}`);
 		}
 		return { home: pointed, source: "setting" };
+	}
+	if (isThere(homePointerPath(loginHome))) {
+		throw new Error(`Exxperts can't read where it keeps its data: "${homePointerPath(loginHome)}" is damaged. If you moved the data folder, put {"dir": "<that folder>"} into the file. If you never did, delete the file; exxperts then uses "${loginHome}".`);
 	}
 	return { home: loginHome, source: "default" };
 }
@@ -294,30 +326,116 @@ function planHomeMove(currentHome, target) {
 	return { dir, mode, moving };
 }
 
+// The rooms' Linux computers stay behind: each disk is 16 GB of mostly holes, which a copy would fill, and Settings fetches them again.
+const LINUX_COMPUTER = path.join("app", "linux-computer");
+
+/** Where they are in a member of the family: a profile holds its state tree inside its own folder, or is still a bare copy of one. */
+function linuxComputersIn(tree) {
+	const profile = isProfileEntryName(path.basename(tree));
+	return [LINUX_COMPUTER, ...(profile ? [path.join(".exxperts", LINUX_COMPUTER)] : [])].map((inside) => path.join(tree, inside));
+}
+
+/** Every file and link under a tree, by its path in it, with its size and time: cheap to take, and different once anything in the tree is written. */
+function treeStamps(tree) {
+	const stamps = new Map();
+	const left = linuxComputersIn(tree);
+	const walk = (inside) => {
+		if (left.includes(path.join(tree, inside))) return;
+		for (const entry of fs.readdirSync(path.join(tree, inside), { withFileTypes: true })) {
+			const at = path.join(inside, entry.name);
+			if (entry.isDirectory()) walk(at);
+			else {
+				const { size, mtimeMs } = fs.lstatSync(path.join(tree, at));
+				stamps.set(at, `${size} ${mtimeMs}`);
+			}
+		}
+	};
+	walk("");
+	return stamps;
+}
+
+const sameStamps = (one, other) => one.size === other.size && [...one].every(([at, stamp]) => other.get(at) === stamp);
+
+/** Whether a file or link reads the same in both places. A piece at a time: a room's files can be larger than memory. */
+function sameFile(one, other) {
+	const [a, b] = [fs.lstatSync(one), fs.lstatSync(other, { throwIfNoEntry: false })];
+	if (!b || a.isSymbolicLink() !== b.isSymbolicLink()) return false;
+	if (a.isSymbolicLink()) return fs.readlinkSync(one) === fs.readlinkSync(other);
+	if (!a.isFile() || !b.isFile()) return a.isFile() === b.isFile();
+	if (a.size !== b.size) return false;
+	const PIECE = 1024 * 1024;
+	const [mine, theirs] = [Buffer.alloc(PIECE), Buffer.alloc(PIECE)];
+	const files = [];
+	try {
+		files.push(fs.openSync(one, "r"), fs.openSync(other, "r"));
+		for (;;) {
+			const read = fs.readSync(files[0], mine, 0, PIECE, null);
+			if (read !== fs.readSync(files[1], theirs, 0, PIECE, null) || mine.compare(theirs, 0, read, 0, read) !== 0) return false;
+			if (read === 0) return true;
+		}
+	} finally {
+		for (const file of files) fs.closeSync(file);
+	}
+}
+
+/** Whether everything in the source stands in the copy too, word for word. A place that can't be read is no proof. */
+function copyHoldsAll(source, copy, stamps) {
+	try {
+		return [...stamps.keys()].every((at) => sameFile(path.join(source, at), path.join(copy, at)));
+	} catch {
+		return false;
+	}
+}
+
+/** Where an earlier copy goes that is no longer what the source holds: beside the new one, under a name a person can read and no start takes for data. */
+function earlierCopyPlace(toDir, name) {
+	const base = path.join(toDir, `Earlier copy of ${name.replace(/^\./, "")}`);
+	let place = base;
+	for (let n = 2; fs.existsSync(place); n++) place = `${base} ${n}`;
+	return place;
+}
+
 // The copy phase of a move: every family member lands at the target, and
 // NOTHING at the source is touched. Returns the names the destination now
-// holds, which is what the delete phase is allowed to remove.
+// holds, each with what its source held as it was copied (the delete phase
+// removes only a source that still holds just that), and the earlier copies
+// it moved aside.
 //
 // Per entry the copy goes into a dotted staging dir and is renamed into its
 // final name only when complete, so a half-copied tree can never be mistaken
 // for a finished one. That makes the phase idempotent, which is what a resume
-// rides on: an entry already sitting under its FINAL name is a finished copy
-// and is kept exactly as it is (rebuilding it from a source that a stopped
-// delete phase left half-eaten would be the data loss, not the repair), while
-// staging debris is swept and copied again. A failure removes only what THIS
-// run created and throws; the old home was never touched.
-function copyStateFamily(fromHome, toDir) {
+// rides on: staging debris is swept and copied again, and an entry already
+// under its FINAL name is a finished copy. Whether it is still a true one,
+// `sourceRules` decides. Until the pointer names the target, the old home is
+// the person's data, and something may have written there since the move was
+// cut off (another copy of the app, a synced folder): an earlier copy that
+// lacks any of it is moved aside, never deleted, and the source copied again.
+// Once the pointer names the target, the copy there is the data and stays as
+// it is. A failure removes only what THIS run created and throws; the old
+// home was never touched.
+function copyStateFamily(fromHome, toDir, sourceRules = false) {
 	const names = listStateFamily(fromHome);
 	for (const entry of fs.readdirSync(toDir)) {
 		if (entry.startsWith(".exxperts.copying-")) fs.rmSync(path.join(toDir, entry), { recursive: true, force: true });
 	}
 	const copied = [];
+	const aside = [];
+	const stamps = new Map();
 	try {
 		for (const name of names) {
+			const source = path.join(fromHome, name);
 			const dest = path.join(toDir, name);
-			if (fs.existsSync(dest)) continue;
+			const held = treeStamps(source);
+			stamps.set(name, held);
+			if (fs.existsSync(dest)) {
+				if (!sourceRules || copyHoldsAll(source, dest, held)) continue;
+				const place = earlierCopyPlace(toDir, name);
+				fs.renameSync(dest, place);
+				aside.push({ dest, place });
+			}
 			const staging = path.join(toDir, `.exxperts.copying-${process.pid}-${name.replace(/[^\w.-]+/g, "_")}`);
-			fs.cpSync(path.join(fromHome, name), staging, { recursive: true, verbatimSymlinks: true });
+			const left = linuxComputersIn(source);
+			fs.cpSync(source, staging, { recursive: true, verbatimSymlinks: true, filter: (from) => !left.includes(from) });
 			fs.renameSync(staging, dest);
 			copied.push(name);
 		}
@@ -329,9 +447,16 @@ function copyStateFamily(fromHome, toDir) {
 				// Best effort; the sources were never touched.
 			}
 		}
+		for (const { dest, place } of aside) {
+			try {
+				if (!fs.existsSync(dest)) fs.renameSync(place, dest);
+			} catch {
+				// It stays under its other name.
+			}
+		}
 		throw err;
 	}
-	return names;
+	return { names, stamps, copied, aside: aside.map(({ place }) => place) };
 }
 
 // The delete phase, run ONLY once the move is already authoritative. A source
@@ -347,6 +472,20 @@ function removeStateFamilySources(fromHome, names) {
 	}
 }
 
+/** Of these copied sources, the ones that hold something their copy lacks: written while the copy ran, or since. They are never deleted. */
+function sourcesWithMore(fromHome, toDir, { names, stamps, copied }) {
+	return names.filter((name) => {
+		const source = path.join(fromHome, name);
+		try {
+			const now = treeStamps(source);
+			// Unchanged since it was copied by this very run needs no second reading; anything else is read and compared.
+			return !(copied.includes(name) && sameStamps(stamps.get(name), now)) && !copyHoldsAll(source, path.join(toDir, name), now);
+		} catch {
+			return true;
+		}
+	});
+}
+
 // Move every family member from one home to another, by COPYING everything
 // first and deleting the sources only after every copy landed. Never a
 // rename: the old home stays complete until the very last step, so a crash,
@@ -354,22 +493,23 @@ function removeStateFamilySources(fromHome, names) {
 // the data, and re-running finishes the job. In a real move the supervisor
 // runs the two phases itself, with the pointer flip in between.
 function migrateStateFamily(fromHome, toDir) {
-	removeStateFamilySources(fromHome, copyStateFamily(fromHome, toDir));
+	removeStateFamilySources(fromHome, copyStateFamily(fromHome, toDir).names);
 }
 
 // Server side of a move, BEFORE the exit (mirrors prepareSwitch): validate,
 // record the intent for the supervisor, hand back the sign-in token the
 // restarted leg will honor. For a migrate the token travels with the tree
 // (same value); for an adopt it is the target's own token, minted now if
-// that home never ran.
-function prepareHomeMove(loginHome, currentHome, target) {
+// that home never ran. `agreed` is the mode the person was asked about: a
+// synced folder can fill up after that, and its data brings connectors and
+// sign-ins that can start programs, so it is used only on a yes to that.
+function prepareHomeMove(loginHome, currentHome, target, agreed) {
 	const plan = planHomeMove(currentHome, target);
+	if (agreed !== undefined && plan.mode !== agreed) throw new Error("What is in this folder has changed. Choose it again.");
 	const tokenHome = plan.mode === "adopt" ? plan.dir : currentHome;
 	const token = ensureProfileToken(tokenHome, readActiveProfile(tokenHome));
 	const file = homeMoveIntentPath(loginHome);
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify({ from: currentHome, to: plan.dir, mode: plan.mode }, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeSettingsFile(file, { from: currentHome, to: plan.dir, mode: plan.mode });
 	// A fresh decision starts its attempts over, so an abandoned running file
 	// from an older one cannot count against it.
 	fs.rmSync(homeMoveRunningPath(loginHome), { force: true });
@@ -398,10 +538,7 @@ function clearHomeMoveIntent(loginHome) {
 // Written BEFORE the copy starts, so the attempt is on disk even if the copy
 // takes the whole process down with it.
 function markHomeMoveRunning(loginHome, record) {
-	const file = homeMoveRunningPath(loginHome);
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeSettingsFile(homeMoveRunningPath(loginHome), record);
 	fs.rmSync(homeMoveIntentPath(loginHome), { force: true });
 }
 
@@ -412,10 +549,16 @@ function markHomeMoveRunning(loginHome, record) {
 // The order is the whole point. The copy phase runs first and touches nothing
 // at the source; then the move becomes AUTHORITATIVE (pointer written,
 // intent gone), and only then do the sources go. A stop in the copy phase
-// leaves the old home whole and the pointer still naming it; a stop in the
-// delete phase leaves the new home whole, and the next start reads finished
-// destination entries as finished instead of rebuilding them from sources it
-// was halfway through deleting.
+// leaves the old home whole and the pointer still naming it, so the next start
+// copies again whatever changed there; a stop after that leaves the new home
+// whole, and the next start leaves the copies there as they are. A source that
+// holds anything its copy lacks is never deleted.
+//
+// The data itself can be away, on a drive that isn't connected right now. Then
+// nothing moves and the pointer stays: a home that holds no data must never
+// take its place. If the pointer names the place that is away, the intent
+// waits for it, at no cost of an attempt, and resolveStateHome says what is
+// missing.
 //
 // A recorded intent is data, not a decision to trust: the target is judged
 // again here, because the disk can have changed since the decision and the
@@ -434,6 +577,18 @@ function performPendingHomeMove(loginHome) {
 		return null;
 	}
 	const mode = intent.mode === "adopt" ? "adopt" : "migrate";
+	const current = readHomePointer(loginHome) ?? loginHome;
+	// The pointer is the mark of a move that went whole: only once it names the target is the copy there the data.
+	const moved = sameDir(current, to);
+	const holder = mode === "adopt" || moved ? to : fromHome;
+	const away = () => listStateFamily(holder).length === 0;
+	const notThere = `The exxperts data in "${holder}" is not there right now. Reconnect the drive or cloud folder it lives on.`;
+	if (away()) {
+		if (sameDir(current, holder)) return null;
+		// Exxperts keeps its data elsewhere by now: a later start must not leave that behind because a drive came back.
+		clearHomeMoveIntent(loginHome);
+		throw new Error(`${notThere} Then choose the folder again in Settings.`);
+	}
 	const migrating = mode !== "adopt" && fs.existsSync(fromHome) && !sameDir(fromHome, to);
 	if (migrating) {
 		const knot = homeMoveContainment(fromHome, to);
@@ -448,18 +603,24 @@ function performPendingHomeMove(loginHome) {
 		throw new Error(`Moving the exxperts data to "${to}" was tried ${HOME_MOVE_ATTEMPTS} times and did not finish. The data is still in "${fromHome}"; start the move again from Settings.`);
 	}
 	markHomeMoveRunning(loginHome, { from: fromHome, to, mode, attempt });
-	let names = [];
+	let copy = { names: [], stamps: new Map(), copied: [], aside: [] };
 	try {
 		fs.mkdirSync(to, { recursive: true, mode: 0o700 });
-		if (migrating) names = copyStateFamily(fromHome, to);
+		if (migrating) copy = copyStateFamily(fromHome, to, !moved);
+		// The drive can go between the look above and the copy's own, or that one look fails: it then finds nothing to copy.
+		if (away() || (migrating && !moved && copy.names.length === 0)) throw new Error(notThere);
 	} catch (err) {
-		clearHomeMoveIntent(loginHome);
+		// A drive that went while the copy ran: the copy starts anew once it is back.
+		if (!away()) clearHomeMoveIntent(loginHome);
 		throw err;
 	}
 	writeHomePointer(loginHome, sameDir(to, loginHome) ? null : to);
 	clearHomeMoveIntent(loginHome);
-	removeStateFamilySources(fromHome, names);
-	return { to, mode };
+	const kept = sourcesWithMore(fromHome, to, copy);
+	removeStateFamilySources(fromHome, copy.names.filter((name) => !kept.includes(name)));
+	for (const place of copy.aside) console.warn(`The exxperts data in "${fromHome}" had changed since the move was cut off, so it was copied again. The earlier copy is in "${place}"; delete it once nothing is missing.`);
+	for (const name of kept) console.warn(`"${path.join(fromHome, name)}" holds files that are not in "${path.join(to, name)}", so it was not deleted. Exxperts uses the copy in "${to}".`);
+	return { to, mode, aside: copy.aside, kept: kept.map((name) => path.join(fromHome, name)) };
 }
 
 function standardTree(home) {
@@ -505,9 +666,31 @@ function readActiveProfile(home) {
 		const parsed = JSON.parse(fs.readFileSync(activePointerPath(home), "utf8"));
 		if (isSwitchableName(parsed.name) && fs.existsSync(profileDir(home, parsed.name))) return parsed.name;
 	} catch {
-		// No pointer: the standard profile.
+		// No pointer: the standard profile. profileProblem tells a damaged one apart.
 	}
 	return null;
+}
+
+/**
+ * Why it can't be told which profile was open, or null when it can. A supervisor asks before it starts a server: the
+ * standard profile opened in place of another would show other rooms and run its own scheduled tasks. {message, profiles}
+ */
+function profileProblem(home) {
+	const file = activePointerPath(home);
+	if (readActiveProfile(home) !== null || !isThere(file)) return null;
+	let name = null;
+	try {
+		const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+		if (isSwitchableName(parsed.name)) name = parsed.name;
+	} catch {
+		// Damaged.
+	}
+	const profiles = listProfiles(home).map((profile) => profile.name);
+	const what = name === null
+		? "Exxperts can't tell which profile was open: its note of it is damaged."
+		: `The profile "${name}" was open, but its folder "${profileDir(home, name)}" is not there.`;
+	const others = profiles.length ? ` To open ${profiles.map((each) => `"${each}"`).join(" or ")}, put {"name": "<the profile>"} into it.` : "";
+	return { message: `${what} Nothing was started, so no other profile's tasks run. To open the standard profile, delete "${file}".${others}`, what, profiles };
 }
 
 /** Point the app at a profile (name) or back at the standard tree (null). */
@@ -518,9 +701,7 @@ function writeActiveProfile(home, name) {
 		return;
 	}
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify({ name }, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeSettingsFile(file, { name });
 }
 
 // The env a supervisor gives the server for the active profile. For the
@@ -688,6 +869,7 @@ module.exports = {
 	adoptStateHome,
 	listStateFamily,
 	planHomeMove,
+	linuxComputersIn,
 	migrateStateFamily,
 	prepareHomeMove,
 	performPendingHomeMove,
@@ -699,6 +881,7 @@ module.exports = {
 	validateNewProfileName,
 	isSwitchableName,
 	readActiveProfile,
+	profileProblem,
 	writeActiveProfile,
 	serverEnvForProfile,
 	listProfiles,

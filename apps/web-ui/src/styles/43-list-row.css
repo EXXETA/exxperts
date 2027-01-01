@@ -1,0 +1,53 @@
+/* ONE LIST, ONE ROW (list-row.tsx): no frame and no ground. The row under the pointer reaches 8 px past the words on both
+   sides, so the words stand on the page's own edge. */
+.list { min-width: 0; }
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; margin-bottom: 4px; }
+.list > .list-head > h2 { margin: 0; color: var(--exx-text-muted); font: var(--type-small); letter-spacing: normal; }
+.list-rows { margin: 0; padding: 0; list-style: none; }
+.list-row { position: relative; margin-inline: -8px; border-radius: var(--exx-radius-control); }
+.list-row-line { position: relative; display: flex; align-items: center; gap: 12px; min-height: 36px; padding-inline: 8px; }
+.list-row.has-second > .list-row-line { min-height: 52px; }
+.list-row.is-whole > .list-row-line { padding-block: 6px; }
+/* Only under a pointer: after a tap a finger leaves the shade behind. */
+@media (hover: hover) { .list-row.is-pressed-whole:hover { background: var(--exx-row-hover); } }
+.list-row.is-pressed-whole:active:not(:has(button:not(.list-row-words):active)) { background: var(--exx-row-press); }
+/* A hairline only between two rows of two lines, from the words on. */
+.list-row-lead { display: grid; flex: none; place-items: center; color: var(--exx-text-muted); }
+.list-row-words { display: grid; flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: var(--exx-text); text-align: left; text-decoration: none; }
+:is(a, button).list-row-words { cursor: pointer; }
+/* The whole row is the press; its own buttons stand over it. */
+:is(a, button).list-row-words::after { content: ""; position: absolute; inset: 0; border-radius: var(--exx-radius-control); }
+/* One ring, around the whole row: the common one (01-base.css) would stand inside it. */
+:root:root:root .list-row-words:focus-visible { outline: none !important; }
+:is(a, button).list-row-words:focus-visible::after { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.list-row-line > :not(.list-row-words, .list-row-lead, .list-row-end) { position: relative; z-index: 1; }
+.list-row-title { font: var(--type-row); }
+.list-row-second { color: var(--exx-text-muted); font: var(--type-small); }
+.list-row:not(.is-whole) :is(.list-row-title, .list-row-second) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-row.is-whole :is(.list-row-title, .list-row-second) { overflow-wrap: anywhere; }
+.list-row-end { flex: none; color: var(--exx-text-muted); font: var(--type-meta); font-variant-numeric: tabular-nums; }
+.list-row-control { display: flex; flex: none; align-items: center; }
+.list-row-under { padding: 0 8px 8px 48px; }
+/* The marks take the time's place under the pointer and by Tab; where nothing hovers, ⋯ stands for all of them. */
+.list-row-marks { display: none; flex: none; gap: 2px; margin-right: -4px; }
+.list-row-menu { display: none; }
+@media (hover: hover) {
+	.list-row-marks { position: absolute !important; right: 8px; display: flex; opacity: 0; pointer-events: none; }
+	.list-row.has-marks:is(:hover, :focus-within) { & .list-row-marks { position: relative !important; right: auto; opacity: 1; pointer-events: auto; } & .list-row-end { display: none; } }
+}
+@media (hover: none) { .list-row-menu { display: inline-flex; margin-right: -6px; } }
+
+/* What waits for the person: a list as every other. Its heading and the mark on the door say it. */
+.list.is-asking .list-row.has-second > .list-row-line { min-height: 56px; }
+
+@media (pointer: coarse) {
+	.list-row-line { min-height: 44px; }
+	.list-row.has-second > .list-row-line { min-height: 56px; }
+}
+
+/* What couldn't be read, on a page and in a panel (unread-line.tsx): one line and its button. */
+.unread-line, .landing .unread-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: none; margin: 0; color: var(--exx-text-muted); font: var(--type-body); }
+.unread-line.is-late { animation: shows-late 1ms 4s both; }
+/* Until the rooms are read it isn't known whether this page stays: it may be the first page, or lead into the only room. */
+.landing-hero h1.is-late { animation: shows-late 1ms 1s both; }
+:is(.memory-notes, .att-grid) .unread-line { margin-top: 12px; }

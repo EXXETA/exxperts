@@ -156,6 +156,15 @@ function libraryKey(source: SkillSource, folderName: string, writtenName?: strin
 	return { key: fitted, exact: false };
 }
 
+/**
+ * The name a SKILL.md gives its skill in the library. One whose head begins with the invisible mark of some Windows
+ * editors, or with blanks behind its fence, was named by its folder as long as such a head couldn't be read: rooms
+ * have it on, and it is changed and deleted, by that name, so it keeps it.
+ */
+function nameInHead(manifest: string, name: string | undefined): string | undefined {
+	return /^---\r?\n/.test(manifest) ? name : undefined;
+}
+
 /** A skills folder's entries in the order the library reads them: by name, so which of two skills takes a name never hangs on how the disk lists them. */
 function inReadingOrder(entries: fs.Dirent[]): fs.Dirent[] {
 	return [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -253,7 +262,7 @@ function readLibrary(): LibraryLookup {
 			}
 			const manifest = read.text;
 			const { fm, body } = parseFrontmatter(manifest);
-			const { key: skillName, exact } = libraryKey(source, entry.name, fm.name);
+			const { key: skillName, exact } = libraryKey(source, entry.name, nameInHead(manifest, fm.name));
 			claimFormer(skillName, exact, source);
 			const claim = claimKey(claims, skillName, exact, source);
 			if (claim === "contest") byName.delete(skillName);
@@ -514,4 +523,4 @@ function roomSkillInRoom(roomId: string, name: string): string | undefined {
 	return roomSkillPlaces(roomId).inRoom.find((skill) => skill.name === name)?.place;
 }
 
-export { claimKey, frontmatterFlagTrue, skillManifestReader, wholeLibraryManifest, type LibrarySkill, inReadingOrder, libraryKey, librarySkillFolderView, readLibrary, readLibrarySkill, resolveLibrarySkillManifest, roomSkillEntries, roomSkillFolders, roomSkillInRoom, sharedPlaceKept, skillPathFitsText, type NameClaim, type RoomSkillFolder, skillDirs, type SharedFilesView, type SkillFilesKept, type SkillSource };
+export { claimKey, frontmatterFlagTrue, skillManifestReader, wholeLibraryManifest, type LibrarySkill, inReadingOrder, libraryKey, nameInHead, librarySkillFolderView, readLibrary, readLibrarySkill, resolveLibrarySkillManifest, roomSkillEntries, roomSkillFolders, roomSkillInRoom, sharedPlaceKept, skillPathFitsText, type NameClaim, type RoomSkillFolder, skillDirs, type SharedFilesView, type SkillFilesKept, type SkillSource };

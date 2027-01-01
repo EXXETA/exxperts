@@ -276,7 +276,7 @@ export function createReadToolDefinition(
 								const displayPath = formatPathRelativeToCwdOrAbsolute(absolutePath, cwd);
 								let preview: { text: string; details: Record<string, unknown> };
 								try {
-									preview = renderSpreadsheetPreview(buffer, basename(displayPath), {
+									preview = await renderSpreadsheetPreview(buffer, basename(displayPath), {
 										sheet,
 										startRow: offset,
 										maxRows: limit,

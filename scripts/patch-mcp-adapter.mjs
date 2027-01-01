@@ -3,7 +3,7 @@
 //
 // Patches against the exactly-pinned 2.10.0 sources. The cosmetic ones warn
 // instead of failing if a future version changes the surrounding code, so
-// installs never break; patches 6, 7, 9 to 22, 26, 27 and 29 (a room's
+// installs never break; patches 6, 7, 9 to 22, 26, 27, 29 to 36 (a room's
 // startup config read, the sign-in binding, a shared server's connectors,
 // its connector values, the AI library copy's sign-in test, the gate before
 // a connector call, a connector program's start and where it is looked for,
@@ -12,14 +12,18 @@
 // values, no sign-in helper without a stored sign-in, sign-ins kept across a
 // room's start and end, the managers' registry, calls kept by connector, a
 // conversation's end ending its connectors' starts, the links the adapter
-// opens, and no model offered to a connector) fail the install instead,
-// because rooms, sign-ins, a shared server, the room box, connector programs,
-// the Connectors page and what the person's model costs depend on them:
+// opens, no model offered to a connector, connector keys locked on the disk,
+// connector lists read from ordinary files alone, a conversation starting its
+// room's connectors alone, lists that end, connectors' pages kept to
+// themselves, a connector's whole answer, and connectors of the newest protocol) fail the install instead, because rooms, sign-ins, a shared
+// server, the room box, connector programs, the Connectors page and what the
+// person's model costs depend on them:
 //
 // 1. Rebrand the OAuth callback pages. The adapter serves hard-coded
 //    Pi-branded pages from its OAuth loopback server with no customization
-//    hook. The page design mirrors the provider-login page in
-//    runtime/packages/ai/src/utils/oauth/oauth-page.ts — keep them in sync.
+//    hook. The page design mirrors the web server's own small pages
+//    (apps/web-server/src/plain-page.ts) and the provider-login page in
+//    runtime/packages/ai/src/utils/oauth/oauth-page.ts: keep them in sync.
 //    A sign-in the service refused also carries the service's code on its
 //    error, as `signInRefusal`, so the Connectors page can tell a person's own
 //    No from a refusal; the error's words and the page stay as they were.
@@ -59,23 +63,31 @@ if (adapterDirFlag !== -1) {
 }
 const target = path.join(adapterDir, "mcp-callback-server.ts");
 
-// Inline the exxperts wordmark (negative variant — the page is dark) when
-// available (repo clone or packaged install). Text fallback otherwise.
-let logoBase64 = null;
-for (const candidate of [
-	path.join(root, "apps/web-ui/public/brand/exxperts-logo-negative.png"),
-	path.join(root, "apps/web-ui/dist/brand/exxperts-logo-negative.png"),
-]) {
-	try {
-		logoBase64 = fs.readFileSync(candidate).toString("base64");
-		break;
-	} catch {}
+// The app's word mark and font, inline, when available (repo clone or packaged
+// install). The word in the system's font otherwise.
+function carried(file) {
+	for (const folder of ["public", "dist"]) {
+		try {
+			return fs.readFileSync(path.join(root, "apps/web-ui", folder, file)).toString("base64");
+		} catch {}
+	}
+	return null;
 }
+const logoBase64 = carried("brand/exxperts-logo-negative.png");
+// White, turned to black on the light ground.
 const brand = logoBase64
-	? `<img class="brand-logo" src="data:image/png;base64,${logoBase64}" alt="exxperts" />`
-	: `<div class="brand-text">exxperts</div>`;
+	? `<img class="mark" src="data:image/png;base64,${logoBase64}" alt="exxperts" />`
+	: `<div class="mark">exxperts</div>`;
+const fontFaces = [[400, "Regular"], [500, "Medium"]].map(([weight, name]) => {
+	const font = carried(`fonts/Sen-${name}.ttf`);
+	return font ? `@font-face { font-family: Sen; font-weight: ${weight}; src: url(data:font/ttf;base64,${font}); }\n    ` : "";
+}).join("");
 
-function page({ title, heading, ok, body, extra = "" }) {
+// Both pages take their font and mark from these two lines, so that the
+// adapter's file holds each once.
+const partsLines = `const EXXPERTS_PAGE_FONTS = \`${fontFaces}\`;\nconst EXXPERTS_PAGE_MARK = \`${brand}\`;\n`;
+
+function page({ title, heading, body, extra = "" }) {
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -83,26 +95,23 @@ function page({ title, heading, ok, body, extra = "" }) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${title}</title>
   <style>
+    \${EXXPERTS_PAGE_FONTS}:root { color-scheme: light dark; --ground: #fff; --card: #f4f4f4; --edge: rgba(0, 0, 0, .06); --text: #171717; --muted: #636363; --mark: invert(1); }
+    @media (prefers-color-scheme: dark) { :root { --ground: #121212; --card: #1c1c1c; --edge: rgba(255, 255, 255, .06); --text: #f0f0f0; --muted: #a4a4a4; --mark: none; } }
     * { box-sizing: border-box; }
-    html { color-scheme: dark; }
-    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(680px 340px at 50% 0%, rgba(140, 165, 255, 0.12), transparent 70%), #1e1e1e; color: #fafafa; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; text-align: center; }
-    main { width: 100%; max-width: 460px; display: flex; flex-direction: column; align-items: center; }
-    .brand-logo { height: 36px; width: auto; display: block; margin-bottom: 40px; }
-    .brand-text { font-size: 30px; font-weight: 700; letter-spacing: 1px; margin-bottom: 40px; }
-    .badge { width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; margin-bottom: 24px; ${
-			ok
-				? "background: #8ca5ff; color: #1c1c1c; box-shadow: 0 8px 44px rgba(140, 165, 255, 0.35);"
-				: "background: #e85858; color: #fff; box-shadow: 0 8px 44px rgba(232, 88, 88, 0.35);"
-		} }
-    h1 { margin: 0 0 10px; font-size: 24px; line-height: 1.15; font-weight: 650; }
-    p { margin: 0; line-height: 1.7; color: #a9a9a9; font-size: 15px; }
-    .details { margin-top: 18px; padding: 12px 14px; border: 1px solid rgba(232, 88, 88, 0.4); border-radius: 8px; background: rgba(232, 88, 88, 0.08); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: #d4a0a0; white-space: pre-wrap; word-break: break-word; max-width: 100%; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; min-height: 100vh; min-height: 100dvh; margin: 0; padding: 32px 20px 72px; background: var(--ground); color: var(--text); font: 400 15px/23px Sen, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center; -webkit-font-smoothing: antialiased; }
+    .mark { display: block; height: 30px; font-size: 24px; line-height: 30px; font-weight: 500; }
+    img.mark { filter: var(--mark); }
+    main { width: 100%; max-width: 440px; padding: 32px; border-radius: 20px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); }
+    h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 500; text-wrap: balance; }
+    p { margin: 10px 0 0; color: var(--muted); text-wrap: balance; }
+    .details { margin-top: 18px; padding: 12px 14px; border-radius: 12px; background: var(--ground); color: var(--muted); font: 13px/20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 480px) { main { padding: 28px 22px; } }
   </style>
 </head>
 <body>
+  \${EXXPERTS_PAGE_MARK}
   <main>
-    ${brand}
-    <div class="badge">${ok ? "✓" : "✕"}</div>
     <h1>${heading}</h1>
     ${body}
   </main>
@@ -113,7 +122,6 @@ ${extra}</body>
 const successHtml = page({
 	title: "Signed in · exxperts",
 	heading: "Signed in",
-	ok: true,
 	body: "<p>You can close this tab and go back to exxperts.</p>",
 	extra: "  <script>setTimeout(() => window.close(), 3000);</script>\n",
 });
@@ -124,7 +132,6 @@ const successHtml = page({
 const errorHtml = page({
 	title: "Sign-in didn't finish · exxperts",
 	heading: "Sign-in didn't finish",
-	ok: false,
 	// eslint-disable-next-line no-template-curly-in-string
 	body: '<p>Go back to exxperts to see why.</p>\n    <div class="details">${escapeHtml(error)}</div>',
 });
@@ -138,17 +145,17 @@ try {
 	// Exact-containment check: any change to the templates above (or an older
 	// patched design still in place) re-applies, since the patterns below also
 	// match previously-patched output.
-	if (original.includes(successHtml) && original.includes(errorHtml)) {
+	if (original.includes(partsLines) && original.includes(successHtml) && original.includes(errorHtml)) {
 		console.log("patch-mcp-adapter: callback pages already patched");
 	} else {
-		const successPattern = /const HTML_SUCCESS = `<!DOCTYPE html>[\s\S]*?<\/html>`/;
+		const successPattern = /(?:const EXXPERTS_PAGE_FONTS = `[^`]*`;\nconst EXXPERTS_PAGE_MARK = `[^`]*`;\n)?const HTML_SUCCESS = `<!DOCTYPE html>[\s\S]*?<\/html>`/;
 		const errorPattern = /const HTML_ERROR = \(error: string\) => `<!DOCTYPE html>[\s\S]*?<\/html>`/;
 		if (!successPattern.test(original) || !errorPattern.test(original)) {
 			console.warn("patch-mcp-adapter: templates not found (adapter changed?) — skipping rebrand");
 		} else {
 			const patched = original
-				.replace(successPattern, `const HTML_SUCCESS = \`${successHtml}\``)
-				.replace(errorPattern, `const HTML_ERROR = (error: string) => \`${errorHtml}\``);
+				.replace(successPattern, () => `${partsLines}const HTML_SUCCESS = \`${successHtml}\``)
+				.replace(errorPattern, () => `const HTML_ERROR = (error: string) => \`${errorHtml}\``);
 			fs.writeFileSync(target, patched);
 			console.log(`patch-mcp-adapter: rebranded OAuth callback pages${logoBase64 ? "" : " (wordmark image not found — using text fallback)"}`);
 		}
@@ -740,7 +747,9 @@ if (aiCopy === null) {
 // on its card counts as in flight, so idling out does not close its connection.
 // Each registered tool says it has the gate: a room does not take one that
 // doesn't, so an install that skipped this script offers no connectors. The mcp
-// tool also hands the turn's signal on to its call, for patch 15.
+// tool also hands the turn's signal on to its call, for patch 15. With
+// `askConnector` the gate can ask the same connection something first: the
+// programs of ours look whether a change fits before the person is asked.
 const GATE_CONSEQUENCE = "a room's connector calls would run without asking";
 const gateCall = (indent, server, toolName, resourceUri, args) => [
 	`await beforeConnectorCall({`,
@@ -749,6 +758,7 @@ const gateCall = (indent, server, toolName, resourceUri, args) => [
 	`  liveTool: connection.tools?.find((tool) => tool.name === ${toolName}),`,
 	`  resourceRead: Boolean(${resourceUri}),`,
 	`  args: ${args},`,
+	`  askConnector: (name, input, ms) => connection.client.callTool({ name, arguments: input }, undefined, { timeout: ms }),`,
 	`});`,
 ].map((line, at) => (at === 0 ? line : `${indent}${line}`)).join("\n");
 applyRequiredPatch(
@@ -1149,6 +1159,31 @@ applyRequiredPatch(
 	],
 	START_CONSEQUENCE,
 	"the npx lookup and its first-run install run with the connector's environment, for up to a few minutes",
+);
+
+// --- Patch 30: the npx lookup and its first-run install work on Windows --------
+// npm is npm.cmd there, which Node's own spawn doesn't find: the lookup never
+// learned npm's cache folder and never installed, so a first download ran
+// inside the time a start has. cross-spawn, which the MCP library starts every
+// connector with, finds it and quotes for cmd.exe; elsewhere it is Node's spawn.
+// And .bin holds shell scripts there, not links, so the package's own file is
+// what starts. A block of its own, so an adapter patched before it is not read
+// as partly patched by patch 14.
+applyRequiredPatch(
+	"patch 30 (the npx lookup on Windows)",
+	path.join(adapterDir, "npx-resolver.ts"),
+	[
+		[
+			'import { spawn, spawnSync } from "node:child_process";\n',
+			'// Finds npm.cmd on Windows (scripts/patch-mcp-adapter.mjs, patch 30).\n// @ts-ignore: it comes without types.\nimport crossSpawn from "cross-spawn";\n\nconst { spawn, sync: spawnSync } = crossSpawn as unknown as { spawn: typeof import("node:child_process").spawn; sync: typeof import("node:child_process").spawnSync };\n',
+		],
+		[
+			'  const binLink = chosenBinName ? join(nodeModulesDir, ".bin", chosenBinName) : null;\n',
+			'  // On Windows .bin holds shell scripts, not links to the package\'s file.\n  const binLink = chosenBinName && process.platform !== "win32" ? join(nodeModulesDir, ".bin", chosenBinName) : null;\n',
+		],
+	],
+	"on Windows a connector that downloads itself would run out of time at its first start",
+	"the npx lookup and its first-run install work on Windows",
 );
 
 // --- Patch 15: a connector's call ends when the answer stops, and not at 60 s --
@@ -1558,7 +1593,7 @@ applyRequiredPatch(
 // a connector that sends notices in a loop is listed at most twice a second,
 // and one connection's listings never overlap), and the session takes the new list
 // into its tools and the saved list, as after a reconnect. A listing that fails
-// keeps the old list, as Claude Code does. A new tool passes the room's gate
+// keeps the old list. A new tool passes the room's gate
 // like any other: the gate reads the live tool at each call. Rooms work without
 // it, as before, so it warns instead of failing the install.
 const LIST_CONSEQUENCE = "a tool a connector adds mid-conversation would stay unknown";
@@ -2059,4 +2094,504 @@ applyRequiredPatch(
 	],
 	"a connector could run texts on the person's model, on their account",
 	"no connector is offered the person's model",
+);
+
+// --- Patch 30: saved connector keys and sign-ins are locked on the disk --------
+// The app locks the keys in its own mcp.json and the sign-ins in mcp-oauth/
+// with a key from the computer's key store (apps/web-server/src/saved-sign-ins/).
+// The adapter reads and writes both files itself, so each of these places goes
+// through globalThis.exxpertsSavedConnectors, which the server's start sets:
+// what is read comes back open, what is written goes out locked, and before a
+// connection or a sign-in the key store is asked once more for what is still closed.
+// Without it, as in a tool of its own, the files are read and written as they
+// are. A sign-in is also written whole or not at all now, and an own file the
+// adapter writes is the person's alone. This one must apply: when it cannot,
+// the install fails, or connectors would send locked keys.
+const SAVED = "(globalThis as any).exxpertsSavedConnectors";
+const LOCKED_CONSEQUENCE = "connectors would send their locked keys, and lose their sign-ins";
+applyRequiredPatch(
+	"patch 30 (locked connector keys, the settings file)",
+	path.join(adapterDir, "config.ts"),
+	[
+		[
+			"    return validateConfig(JSON.parse(readFileSync(path, \"utf-8\")));\n",
+			`    const text = readFileSync(path, "utf-8");\n    return validateConfig(${SAVED}?.openFile(path, text) ?? JSON.parse(text));\n`,
+		],
+		[
+			"    const raw = JSON.parse(readFileSync(filePath, \"utf-8\"));\n    return raw && typeof raw",
+			`    const text = readFileSync(filePath, "utf-8");\n    const raw = ${SAVED}?.openFile(filePath, text) ?? JSON.parse(text);\n    return raw && typeof raw`,
+		],
+		[
+			"  writeFileSync(tmpPath, `${JSON.stringify(raw, null, 2)}\\n`, \"utf-8\");\n  renameSync(tmpPath, filePath);\n}\n\nfunction getServersObject",
+			`  writeFileSync(tmpPath, \`\${JSON.stringify(${SAVED}?.sealFile(filePath, raw) ?? raw, null, 2)}\\n\`, { encoding: "utf-8", mode: 0o600 });\n  renameSync(tmpPath, filePath);\n}\n\nfunction getServersObject`,
+		],
+	],
+	LOCKED_CONSEQUENCE,
+	"a connector's saved keys are locked on the disk",
+);
+applyRequiredPatch(
+	"patch 30 (locked connector sign-ins)",
+	path.join(adapterDir, "mcp-auth.ts"),
+	[
+		[
+			"import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'fs';\n",
+			"import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'fs';\n",
+		],
+		[
+			"    return JSON.parse(data) as AuthEntry;\n",
+			`    return (${SAVED}?.openSignIn(serverName, data) ?? JSON.parse(data)) as AuthEntry;\n`,
+		],
+		[
+			"  writeFileSync(filePath, JSON.stringify(entry, null, 2), { mode: 0o600 });\n",
+			`  const before = existsSync(filePath) ? readFileSync(filePath, 'utf-8') : undefined;\n  const temporary = \`\${filePath}.tmp-\${process.pid}-\${Date.now()}\`;\n  writeFileSync(temporary, ${SAVED}?.sealSignIn(serverName, entry, before) ?? JSON.stringify(entry, null, 2), { mode: 0o600 });\n  renameSync(temporary, filePath);\n`,
+		],
+	],
+	LOCKED_CONSEQUENCE,
+	"a connector's saved sign-in is locked on the disk",
+);
+applyRequiredPatch(
+	"patch 30 (locked connector keys, the connection)",
+	path.join(adapterDir, "server-manager.ts"),
+	[
+		[
+			"\n    if (definition.command) {\n",
+			`\n    // What the computer's key store had closed is asked for once more, or this start ends with why (scripts/patch-mcp-adapter.mjs, patch 30).\n    definition = (await ${SAVED}?.ready(name, definition)) ?? definition;\n    start.signal?.throwIfAborted();\n    if (definition.command) {\n`,
+		],
+	],
+	LOCKED_CONSEQUENCE,
+	"a connector whose keys are closed asks the key store once more before it connects",
+);
+applyRequiredPatch(
+	"patch 30 (locked connector keys, the sign-in)",
+	path.join(adapterDir, "mcp-auth-flow.ts"),
+	[
+		[
+			"\n\n  if (config.grantType === \"client_credentials\") {\n    const storedAuth",
+			`\n  // A locked address or sign-in app is asked for once more, or the sign-in ends here with why (scripts/patch-mcp-adapter.mjs, patch 30).\n  const ready: ServerEntry | undefined = definition && (await ${SAVED}?.readyToSignIn(serverName, definition))\n  if (ready) {\n    serverUrl = ready.url ?? serverUrl\n    Object.assign(config, extractOAuthConfig(ready))\n  }\n\n  if (config.grantType === "client_credentials") {\n    const storedAuth`,
+		],
+	],
+	LOCKED_CONSEQUENCE,
+	"a sign-in sends no locked address and no locked sign-in app",
+);
+
+// --- Patch 31: a connector list is read from an ordinary file alone ----------
+// The adapter looks for .mcp.json and the like in a room's folder, which
+// another person may have filled. Read as it comes, a link there to a device
+// without end fills the memory of the whole app, and a named pipe stops it. So
+// its config files are read only when they are ordinary files of at most 1 MB,
+// opened without waiting; anything else reads as a broken list does, which is
+// left out. This one must apply: when it cannot, the install fails.
+applyRequiredPatch(
+	"patch 31 (connector lists from ordinary files)",
+	path.join(adapterDir, "config.ts"),
+	[
+		[
+			'import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";\n',
+			'import { closeSync, constants, existsSync, fstatSync, openSync, readSync, writeFileSync, mkdirSync, renameSync } from "node:fs";\n',
+		],
+		[
+			'const PROJECT_CONFIG_NAME = ".mcp.json";\n',
+			`const PROJECT_CONFIG_NAME = ".mcp.json";
+const MOST_CONFIG_BYTES = 1024 * 1024;
+
+// Every config file is read here: an ordinary file of at most 1 MB, opened without waiting on a pipe (exxperts' scripts/patch-mcp-adapter.mjs, patch 31).
+function readFileSync(path: string, encoding: BufferEncoding): string {
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) throw new Error(\`\${path} is not an ordinary file\`);
+    if (stats.size > MOST_CONFIG_BYTES) throw new Error(\`\${path} is larger than 1 MB\`);
+    const bytes = Buffer.alloc(MOST_CONFIG_BYTES);
+    let length = 0;
+    for (let got = -1; got !== 0 && length < MOST_CONFIG_BYTES; length += got) got = readSync(fd, bytes, length, MOST_CONFIG_BYTES - length, null);
+    return bytes.toString(encoding, 0, length);
+  } finally {
+    closeSync(fd);
+  }
+}
+`,
+		],
+	],
+	"a file in a room's folder could stop the whole app",
+	"a connector list is read from an ordinary file alone",
+);
+
+// --- Patch 32: a conversation starts its room's connectors alone -------------
+// A connector entry can ask to start by itself ("eager", "keep-alive", tools
+// of its own not known yet), and the adapter started every such entry with
+// every conversation. An entry can be a program, so one that no room was given
+// ran all the same. The room's session names the connectors its room was given
+// (pi-package/extensions/mcp/index.ts), and only those start by themselves.
+// This one must apply: when it cannot, the install fails.
+applyRequiredPatch(
+	"patch 32 (a conversation starts its room's connectors alone)",
+	path.join(adapterDir, "init.ts"),
+	[
+		[
+			"  let bootstrapAll = false;\n",
+			"  let bootstrapAll = false;\n  // Of the entries that start by themselves, only the room's own do (exxperts' scripts/patch-mcp-adapter.mjs, patch 32).\n  const roomConnectors = (ctx as { exxpertsRoomConnectors?: ReadonlySet<string> }).exxpertsRoomConnectors;\n  const startsHere = (name: string): boolean => !roomConnectors || roomConnectors.has(name);\n",
+		],
+		[
+			'    if (lifecycleMode === "keep-alive") {\n',
+			'    if (lifecycleMode === "keep-alive" && startsHere(name)) {\n',
+		],
+		[
+			"  const startupServers = bootstrapAll\n    ? serverEntries\n",
+			"  const startupServers = (bootstrapAll\n    ? serverEntries\n",
+		],
+		[
+			'        return mode === "keep-alive" || mode === "eager";\n      });\n',
+			'        return mode === "keep-alive" || mode === "eager";\n      })).filter(([name]) => startsHere(name));\n',
+		],
+		[
+			"    const missingCacheServers = getMissingConfiguredDirectToolServers(config, currentCache);\n",
+			"    const missingCacheServers = getMissingConfiguredDirectToolServers(config, currentCache).filter(startsHere);\n",
+		],
+	],
+	"a connector no room was given would start with every conversation",
+	"a conversation starts its room's connectors alone",
+);
+
+// --- Patch 33: a connector's list of tools ends ------------------------------
+// The adapter asked for page after page of a connector's tools and documents
+// for as long as the connector named a next one, and kept them all, so a list
+// without end filled the memory of the whole app. A list now ends at 2,000
+// entries, 4 million characters, 200 pages or, once a page has come, half a
+// minute, whichever is first; what came before that stays, and the saved list
+// says that a tool list was cut, for the connector's page to say so. This one
+// must apply: when it cannot, the install fails.
+const LIST_END_CONSEQUENCE = "a connector's list of tools without end could stop the whole app";
+applyRequiredPatch(
+	"patch 33 (a connector's list ends)",
+	path.join(adapterDir, "server-manager.ts"),
+	[
+		[
+			'import { interpolateEnvRecord, resolveBearerToken, resolveConfigPath } from "./utils.ts";\n',
+			`import { interpolateEnvRecord, resolveBearerToken, resolveConfigPath } from "./utils.ts";
+
+// Where a connector's list of tools or documents is cut (exxperts' scripts/patch-mcp-adapter.mjs, patch 33).
+const MOST_LISTED = { entries: 2_000, characters: 4_000_000, pages: 200, ms: 30_000 };
+const cutLists = new WeakSet<object>();
+/** Whether a list the connector gave was cut, by the list itself. */
+export const listWasCut = (list: object | undefined): boolean => list !== undefined && cutLists.has(list);
+
+async function listToItsEnd<T>(page: (cursor: string | undefined) => Promise<{ entries: T[] | undefined; next: string | undefined }>): Promise<T[]> {
+  const all: T[] = [];
+  const startedAt = Date.now();
+  let cursor: string | undefined;
+  let characters = 0;
+  for (let pages = 1; ; pages += 1) {
+    const { entries, next } = await page(cursor);
+    for (const entry of entries ?? []) {
+      characters += JSON.stringify(entry).length;
+      if (all.length === MOST_LISTED.entries || characters > MOST_LISTED.characters) {
+        cutLists.add(all);
+        return all;
+      }
+      all.push(entry);
+    }
+    if (!next) return all;
+    if (pages === MOST_LISTED.pages || Date.now() - startedAt > MOST_LISTED.ms) {
+      cutLists.add(all);
+      return all;
+    }
+    cursor = next;
+  }
+}
+`,
+		],
+		[
+			`    const allTools: McpTool[] = [];
+    let cursor: string | undefined;
+
+    do {
+      const result = await client.listTools(cursor ? { cursor } : undefined);
+      allTools.push(...(result.tools ?? []));
+      cursor = result.nextCursor;
+    } while (cursor);
+
+    return allTools;
+`,
+			`    return listToItsEnd<McpTool>(async (cursor) => {
+      const result = await client.listTools(cursor ? { cursor } : undefined);
+      return { entries: result.tools, next: result.nextCursor };
+    });
+`,
+		],
+		[
+			`      const allResources: McpResource[] = [];
+      let cursor: string | undefined;
+
+      do {
+        const result = await client.listResources(cursor ? { cursor } : undefined);
+        allResources.push(...(result.resources ?? []));
+        cursor = result.nextCursor;
+      } while (cursor);
+
+      return allResources;
+`,
+			`      return await listToItsEnd<McpResource>(async (cursor) => {
+        const result = await client.listResources(cursor ? { cursor } : undefined);
+        return { entries: result.resources, next: result.nextCursor };
+      });
+`,
+		],
+	],
+	LIST_END_CONSEQUENCE,
+	"a connector's list of tools or documents ends at a limit",
+);
+applyRequiredPatch(
+	"patch 33 (the saved list says it was cut)",
+	path.join(adapterDir, "metadata-cache.ts"),
+	[
+		[
+			"export interface ServerCacheEntry {\n  configHash: string;\n  tools: CachedTool[];\n",
+			"export interface ServerCacheEntry {\n  configHash: string;\n  tools: CachedTool[];\n  /** The connector listed more tools than are taken (exxperts' scripts/patch-mcp-adapter.mjs, patch 33). */\n  toolsCut?: true;\n",
+		],
+	],
+	LIST_END_CONSEQUENCE,
+	"the saved list says that a connector's tools were cut",
+);
+applyRequiredPatch(
+	"patch 33 (a session saves that a list was cut)",
+	path.join(adapterDir, "init.ts"),
+	[
+		[
+			'import { McpServerManager } from "./server-manager.ts";\n',
+			'import { listWasCut, McpServerManager } from "./server-manager.ts";\n',
+		],
+		[
+			"  saveMetadataCache({ version: 1, servers: { [serverName]: entry } });\n",
+			"  if (listWasCut(connection.tools)) entry.toolsCut = true;\n  saveMetadataCache({ version: 1, servers: { [serverName]: entry } });\n",
+		],
+	],
+	LIST_END_CONSEQUENCE,
+	"a session saves that a connector's tools were cut",
+);
+
+// --- Patch 34: a connector's page stands apart from the page around it --------
+// The page a tool brings lay in a frame of the same address as the adapter's
+// own page around it, its session key in the frame's address, so it could read
+// that page, press its buttons and call its routes itself. It is served now at
+// 127.0.0.1, with the page around it at localhost: to the browser two sites, so
+// neither reads the other and no localhost cookie goes with its requests. It
+// has a key of its own, good for nothing but itself, and is served at no other
+// name, a window it opens included. The frame can't take the tab elsewhere. An
+// address of its own, rather than none, keeps the browser's storage, which such
+// pages use. This one must apply: when it cannot, the install fails.
+const PAGE_APART_CONSEQUENCE = "a connector's page could use the page around it";
+applyRequiredPatch(
+	"patch 34 (a connector's page at an address of its own)",
+	path.join(adapterDir, "ui-server.ts"),
+	[
+		[
+			"  const sessionToken = options.sessionToken ?? randomUUID();\n",
+			"  const sessionToken = options.sessionToken ?? randomUUID();\n  // Opens the connector's page alone (exxperts' scripts/patch-mcp-adapter.mjs, patch 34).\n  const pageKey = randomUUID();\n",
+		],
+		[
+			"          cacheToolConsent: options.consentManager.shouldCacheConsent(),\n          hostContext,\n",
+			"          cacheToolConsent: options.consentManager.shouldCacheConsent(),\n          hostContext,\n          appUrl: `http://127.0.0.1:${req.socket.localPort}/ui-app?page=${pageKey}`,\n",
+		],
+		[
+			'      if (method === "GET" && url.pathname === "/ui-app") {\n        if (!validateTokenQuery(url, sessionToken, res)) return;\n',
+			'      if (method === "GET" && url.pathname === "/ui-app") {\n        // At any other name it would stand at the address of the page around it.\n        if (url.hostname !== "127.0.0.1" || url.searchParams.get("page") !== pageKey) {\n          sendJson(res, 403, { ok: false, error: "Invalid session" });\n          return;\n        }\n',
+		],
+	],
+	PAGE_APART_CONSEQUENCE,
+	"a connector's page is served at an address of its own",
+);
+applyRequiredPatch(
+	"patch 34 (the frame around a connector's page)",
+	path.join(adapterDir, "host-html-template.ts"),
+	[
+		[
+			"  hostContext?: UiHostContext;\n  appBridgeModuleUrl?: string;\n",
+			"  hostContext?: UiHostContext;\n  /** Where the connector's page is served, apart from this one (exxperts' scripts/patch-mcp-adapter.mjs, patch 34). */\n  appUrl: string;\n  appBridgeModuleUrl?: string;\n",
+		],
+		[
+			"  const moduleUrl = safeInlineJSON(",
+			"  const appUrl = safeInlineJSON(input.appUrl);\n  const moduleUrl = safeInlineJSON(",
+		],
+		[
+			'<iframe id="mcp-app" referrerpolicy="no-referrer"></iframe>',
+			'<iframe id="mcp-app" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>',
+		],
+		[
+			'    iframe.src = "/ui-app?session=" + encodeURIComponent(SESSION_TOKEN);\n',
+			"    iframe.src = ${appUrl};\n",
+		],
+	],
+	PAGE_APART_CONSEQUENCE,
+	"a connector's page stands in a frame that reaches nothing around it",
+);
+
+// --- Patch 35: files, sound and data a connector sends arrive -----------------
+// The adapter hands on what a tool says and turns the rest into text: a file
+// sent whole came as its base64 in the chat, a sound as the word "audio", and
+// data without words as "(empty result)". The room reads the answer as it came
+// instead (apps/web-server/src/connector-answer.ts), so each place that ends a
+// call hands it on as `mcpResult`, a direct tool's and a document's too, and
+// the text beside it never holds a file's base64. A link to something the
+// connector itself holds (file://, or a scheme of its own) can't be opened from
+// a room, so up to five are read from the same connection at once; a web
+// address stays a link. A link that can't be read stays one as well.
+const ANSWER_CONSEQUENCE = "files a connector sends would be lost, or fill the chat with unreadable text";
+applyRequiredPatch(
+	"patch 35 (a file's text form)",
+	path.join(adapterDir, "tool-registrar.ts"),
+	[
+		[
+			"      const resourceContent = c.resource?.text ?? (c.resource ? JSON.stringify(c.resource) : \"(no content)\");\n",
+			"      // Never a file's base64 (exxperts' scripts/patch-mcp-adapter.mjs, patch 35).\n      const { blob, ...told } = c.resource ?? {};\n      const resourceContent = c.resource?.text ?? (blob !== undefined ? \"(a file)\" : c.resource ? JSON.stringify(told) : \"(no content)\");\n",
+		],
+		[
+			"/**\n * Transform MCP content types to Pi content blocks.\n */\n",
+			`const MOST_LINKS_READ = 5;
+
+/**
+ * The answer with what it links to inside the connector read at once: nothing
+ * else in a room can open such a link. A web address stays a link, and so does
+ * one that can't be read (exxperts' scripts/patch-mcp-adapter.mjs, patch 35).
+ */
+export async function withLinkedDocuments<T>(
+  client: { readResource(params: { uri: string }, options?: { timeout?: number; signal?: AbortSignal }): Promise<{ contents?: unknown[] }> },
+  result: T,
+  signal?: AbortSignal,
+): Promise<T> {
+  const answer = result as { content?: McpContent[]; isError?: boolean };
+  const links = (answer.content ?? []).filter((part) => part.type === "resource_link" && part.uri && !/^https?:/i.test(part.uri)).slice(0, MOST_LINKS_READ);
+  if (links.length === 0 || answer.isError) return result;
+  const read = new Map(await Promise.all(links.map(async (link): Promise<[McpContent, McpContent[]]> => {
+    try {
+      const { contents } = await client.readResource({ uri: link.uri! }, { timeout: 30_000, signal });
+      const parts = (contents ?? []).map((resource) => ({ type: "resource" as const, name: link.name, resource: resource as McpContent["resource"] }));
+      return [link, parts.length > 0 ? parts : [link]];
+    } catch {
+      return [link, [link]];
+    }
+  })));
+  return { ...result, content: (answer.content ?? []).flatMap((part) => read.get(part) ?? [part]) };
+}
+
+/**
+ * Transform MCP content types to Pi content blocks.
+ */
+`,
+		],
+	],
+	ANSWER_CONSEQUENCE,
+	"a connector's file never stands in the chat as its bytes",
+);
+applyRequiredPatch(
+	"patch 35 (a proxied call's whole answer)",
+	path.join(adapterDir, "proxy-modes.ts"),
+	[
+		[
+			'import { transformMcpContent } from "./tool-registrar.ts";\n',
+			'import { transformMcpContent, withLinkedDocuments } from "./tool-registrar.ts";\n',
+		],
+		[
+			"        details: { mode: \"call\", resourceUri: toolMeta.resourceUri, server: serverName },\n",
+			"        details: { mode: \"call\", resourceUri: toolMeta.resourceUri, server: serverName, mcpResult: result },\n",
+		],
+		[
+			"    const result = await resultPromise;\n\n    const mcpContent",
+			"    const result = await withLinkedDocuments(connection.client, await resultPromise, signal);\n\n    const mcpContent",
+		],
+	],
+	ANSWER_CONSEQUENCE,
+	"the mcp tool hands on a connector's whole answer",
+);
+applyRequiredPatch(
+	"patch 35 (a direct tool's whole answer)",
+	path.join(adapterDir, "direct-tools.ts"),
+	[
+		[
+			'import { transformMcpContent } from "./tool-registrar.ts";\n',
+			'import { transformMcpContent, withLinkedDocuments } from "./tool-registrar.ts";\n',
+		],
+		[
+			"          details: { server: spec.serverName, resourceUri: spec.resourceUri },\n",
+			"          details: { server: spec.serverName, resourceUri: spec.resourceUri, mcpResult: result },\n",
+		],
+		[
+			"      const result = await resultPromise;\n",
+			"      const result = await withLinkedDocuments(connection.client, await resultPromise, _signal);\n",
+		],
+		[
+			"          details: { server: spec.serverName, tool: spec.originalName, uiOpen: true },\n",
+			"          details: { server: spec.serverName, tool: spec.originalName, uiOpen: true, mcpResult: result },\n",
+		],
+		[
+			"        details: { server: spec.serverName, tool: spec.originalName },\n      };\n    } catch",
+			"        details: { server: spec.serverName, tool: spec.originalName, mcpResult: result },\n      };\n    } catch",
+		],
+	],
+	ANSWER_CONSEQUENCE,
+	"a direct connector tool hands on its whole answer",
+);
+
+// --- Patch 36: connectors of the newest protocol, and answers a little off -----
+// The library the adapter uses speaks the protocol up to 2025-11-25. A
+// connector that takes only the one of 2026-07-28, which opens with no
+// handshake, couldn't be connected at all. And the library turns away a whole
+// list over one tool that isn't quite right, and a whole answer over one
+// picture. connector-protocol.ts stands between the two (its own words say
+// how); it lives with the app's sources, where it is checked with them, and is
+// copied into the adapter here, so that both use the same library. Each
+// connection goes through it: a web address, a program and the old SSE way.
+const PROTOCOL_CONSEQUENCE = "a connector that speaks only the newest protocol couldn't be connected";
+try {
+	const from = path.join(root, "apps/web-server/src/connector-protocol.ts");
+	const to = path.join(adapterDir, "connector-protocol.ts");
+	const text = `// Copied by scripts/patch-mcp-adapter.mjs, patch 36, from apps/web-server/src/connector-protocol.ts: change it there.\n${fs.readFileSync(from, "utf-8")}`;
+	if (fs.existsSync(to) && fs.readFileSync(to, "utf-8") === text) {
+		console.log("patch-mcp-adapter: patch 36 (both versions of the protocol) already patched");
+	} else {
+		fs.writeFileSync(to, text);
+		console.log("patch-mcp-adapter: the adapter has what speaks both versions of the protocol");
+	}
+} catch (e) {
+	console.error(`patch-mcp-adapter: ERROR patch 36 (both versions of the protocol) failed (${e.message}); ${PROTOCOL_CONSEQUENCE}`);
+	process.exitCode = 1;
+}
+applyRequiredPatch(
+	"patch 36 (connections of either version)",
+	path.join(adapterDir, "server-manager.ts"),
+	[
+		[
+			'import { Client } from "@modelcontextprotocol/sdk/client/index.js";\n',
+			'import { ConnectorClient as Client, webTransport } from "./connector-protocol.ts";\n',
+		],
+		[
+			"    const streamableTransport = new StreamableHTTPClientTransport(url, {\n",
+			"    const streamableTransport = webTransport(url, {\n",
+		],
+		[
+			"      return new StreamableHTTPClientTransport(url, { requestInit, authProvider });\n",
+			"      return webTransport(url, { requestInit, authProvider });\n",
+		],
+	],
+	PROTOCOL_CONSEQUENCE,
+	"a connector may speak either version of the protocol",
+);
+
+// --- Patch 37: a connector that ended is connected anew --------------------------
+// A connector's program that ended by itself, or a web address that was started
+// anew and no longer knew the connection, stood as "connected" with this
+// adapter: each later call of the conversation failed ("Not connected"), until
+// the connector had lain unused for ten minutes. Such a connection is let go
+// as soon as it ends, and the next call connects anew, as after those ten
+// minutes, and reads the tools again.
+applyRequiredPatch(
+	"patch 37 (a connector that ended is connected anew)",
+	path.join(adapterDir, "server-manager.ts"),
+	[
+		[
+			"      this.connections.set(name, connection);\n      connectorManagers().add(this);\n",
+			"      this.connections.set(name, connection);\n      connectorManagers().add(this);\n      // One that ends by itself is let go, so that the next call connects anew (exxperts' scripts/patch-mcp-adapter.mjs, patch 37).\n      const letGo = () => {\n        if (this.connections.get(name) !== connection) return;\n        connection.status = \"closed\";\n        this.connections.delete(name);\n        this.acceptedUrlElicitations.delete(name);\n      };\n      connection.client.onclose = letGo;\n      if (connection.status === \"connected\" && !connection.client.transport) letGo();\n",
+		],
+	],
+	"a connector that ended stays unusable for the rest of the conversation",
+	"a connector that ended is connected anew by the next call",
 );

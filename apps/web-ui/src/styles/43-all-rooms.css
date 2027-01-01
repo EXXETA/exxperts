@@ -1,0 +1,60 @@
+/* ALL ROOMS (landing.tsx): the rooms as doors in a hall, four beside each other and fewer where there is less room (room-row.tsx). */
+.landing.home-page { --page-width: 1120px; }
+.landing.home-page:not(.is-first) { --page-width: 760px; }
+.landing > .room-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 28px 8px; width: min(var(--page-width), 100%); margin-inline: auto; }
+.room-rows > * { min-width: 0; }
+/* As high as a door with two lines of a name, so no row changes its height while a door is carried past. */
+:is(.room-row, .home-new-room) { position: relative; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 184px; border-radius: var(--calm-card); text-align: center; }
+.room-row .door-link { position: absolute; z-index: 1; inset: -4px 0; border-radius: inherit; outline: none; }
+.room-row .door-link[aria-disabled] { cursor: default; }
+.room-row > .room-mark { transition: translate var(--move-small); }
+@media (hover: hover) { .room-row:not(.cant-open, .arranging):hover > .room-mark { translate: 0 -3px; } }
+.room-row:has(> .door-link:not([aria-disabled]):active) > .room-mark { translate: 0 1px; }
+.landing .room-row-name { display: -webkit-box; max-width: 100%; margin: 12px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--exx-text); font: 500 var(--size-body)/20px var(--exx-font-sans); letter-spacing: normal; overflow-wrap: anywhere; text-wrap: balance; }
+.room-row-name > .persistent-agent-badge { display: inline-block; margin-right: 6px; padding: 3px 7px; vertical-align: 1px; }
+.landing .room-row-line { position: relative; display: flex; justify-content: center; max-width: 100%; margin: 0; color: var(--exx-text-muted); font: var(--type-small); white-space: nowrap; }
+.room-row-line > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.room-row-line > .is-waits { color: var(--exx-input-needed); }
+.room-row-line > .is-news { color: var(--exx-text); }
+.room-row-line > .is-bad { color: var(--exx-danger); }
+.room-row.is-answer-ready > .room-row-name { font-weight: 700; }
+/* What is open there: pressed, it unfolds under the door, each with its circle. */
+.room-row-open { flex: none; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.room-row-open::before { content: "·"; display: inline-block; margin-inline: 5px; }
+button.room-row-open { position: relative; z-index: 2; cursor: pointer; }
+button.room-row-open:is(:hover, [aria-expanded="true"]) { color: var(--exx-text); }
+button.room-row-open:focus-visible { border-radius: 4px; }
+.room-row:has(.room-row-items) { z-index: 4; }
+.room-row-items { position: absolute; z-index: 3; top: calc(100% + 8px); left: 50%; box-sizing: border-box; width: 300px; max-height: 320px; padding: 8px 12px; overflow-y: auto; translate: -50% 0; border: 1px solid var(--exx-menu-line); border-radius: var(--calm-card); background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow); text-align: left; white-space: normal; --exx-surface-tile: var(--exx-menu-bg); }
+/* The settings of a room that can't be opened. */
+.room-row > .card-gear-btn { position: absolute; z-index: 2; top: -4px; right: 4px; }
+.room-row > .door-memory { position: relative; z-index: 2; box-sizing: border-box; margin: 0; padding: 8px 12px 0; pointer-events: none; & > button { pointer-events: auto; } }
+/* A room still to come: an empty doorway after the last door. */
+.home-new-room { margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.home-new-room > svg { width: 112px; height: 112px; fill: none; stroke: var(--exx-text-muted); stroke-width: 1.5; stroke-linecap: round; }
+.home-new-room > .room-row-name { color: var(--exx-text-muted); font-weight: 400; }
+.home-new-room:hover { & > svg { stroke: var(--exx-text); } & > .room-row-name { color: var(--exx-text); } }
+.home-new-room:focus-visible { outline-offset: 4px; }
+@media (max-width: 600px) {
+	.landing > .room-rows { grid-template-columns: repeat(auto-fill, minmax(102px, 1fr)); gap: 20px 6px; }
+	:is(.room-row, .home-new-room) { min-height: 172px; }
+	.room-row > .room-mark { --room-mark: 88px !important; }
+	.home-new-room > svg { width: 88px; height: 88px; }
+	.landing .room-row-name { margin-top: 10px; font-size: var(--size-small); line-height: 18px; }
+	.landing .room-row-line { flex-direction: column; align-items: center; }
+	.room-row-line > :first-child { max-width: 100%; }
+	.room-row-open::before { content: none; }
+	.room-row-items { width: min(300px, 80vw); }
+}
+.landing-section-title { margin-top: 32px; }
+.landing.home-page .landing-section-title { margin-bottom: 4px; color: var(--exx-text-muted); font: var(--type-small); }
+/* Ideas for another room: the same rows, quieter, under the rooms. */
+.landing.home-page .room-ideas { margin-top: 32px;
+	& > header { min-height: 24px; }
+	& h2 { color: var(--exx-text-muted); font: var(--type-small); }
+	& > ul { grid-template-columns: minmax(0, 1fr); gap: 0; }
+	& .room-idea { gap: 12px; min-height: 48px; padding: 4px 8px; }
+	& .room-mark { --room-mark: 28px !important; }
+	& .room-idea strong { font: var(--type-row); }
+	& .room-idea small { font: var(--type-small); }
+}

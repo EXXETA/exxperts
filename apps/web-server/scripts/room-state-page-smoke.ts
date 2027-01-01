@@ -18,7 +18,7 @@ import { sendFromBox } from "./smoke-wait.js";
 	}
 }
 
-const COPY_WORDS = ["Room state", "Live runtime state", "Your name is now", "Files in this room", "Current workspace", "replaces every earlier"];
+const COPY_WORDS = ["Room state", "From the app, not the user", "whatever the text above calls you", "Files in this room", "Current workspace", "in place of every earlier"];
 let passes = 0;
 const pass = (label: string) => { passes++; console.log(`  ok ${label}`); };
 
@@ -32,7 +32,7 @@ try {
 	const enter = async () => {
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Page Room" }).getByRole("link").click();
-		await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn), .stop-btn').first().waitFor({ timeout: 15_000 });
 	};
 	const composer = page.locator("textarea").first();
 	const send = async (text: string) => {

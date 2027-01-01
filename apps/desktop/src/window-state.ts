@@ -25,6 +25,31 @@ export function loadWindowState(): SavedState {
   }
 }
 
+/** The size of a first window: roomy, and never larger than the screen it opens on. */
+export function defaultWindowSize(): { width: number; height: number } {
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  return { width: Math.min(1440, width), height: Math.min(920, height) };
+}
+
+/** What a window was asked to be, and what Windows made of it. */
+const placed = new WeakMap<BrowserWindow, { asked: Rectangle; made: Rectangle }>();
+/**
+ * Gives a window made at a kept place that size. At 125 or 150 percent Windows makes it a point or more wider or higher
+ * than asked, whatever is asked, and that was kept in turn, so the window grew a little with every start.
+ */
+export function exactly(win: BrowserWindow, bounds: Rectangle | undefined): void {
+  if (!bounds || process.platform !== "win32") return;
+  win.setBounds(bounds);
+  placed.set(win, { asked: bounds, made: win.getBounds() });
+}
+/** The place to keep: where the person hasn't changed a side of it, what was asked, not what Windows made of it. One point more or less is Windows' own, as it counts anew when the window is moved or was maximized. */
+export function toKeep(win: BrowserWindow, now: Rectangle): Rectangle {
+  const was = placed.get(win);
+  if (!was) return now;
+  const side = (one: keyof Rectangle): number => (Math.abs(now[one] - was.made[one]) <= 1 ? was.asked[one] : now[one]);
+  return { x: side("x"), y: side("y"), width: side("width"), height: side("height") };
+}
+
 export function trackWindowState(win: BrowserWindow): void {
   let timer: NodeJS.Timeout | null = null;
   const save = () => {
@@ -32,7 +57,7 @@ export function trackWindowState(win: BrowserWindow): void {
     const state: SavedState = {
       // Normal (unmaximized) bounds, so unmaximizing after a restart goes
       // back to the remembered size.
-      bounds: win.isMaximized() || win.isFullScreen() ? win.getNormalBounds() : win.getBounds(),
+      bounds: toKeep(win, win.isMaximized() || win.isFullScreen() ? win.getNormalBounds() : win.getBounds()),
       maximized: win.isMaximized(),
     };
     try {

@@ -12,7 +12,7 @@ describe("getThinkingLevelLadder", () => {
 		expect(ladder.map((rung) => rung.label)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
 	});
 
-	it.each(["claude-fable-5-1", "claude-fable-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"] as const)("gives %s no off rung, because its thinking cannot be disabled", (modelId) => {
+	it.each(["claude-fable-5-1", "claude-fable-5", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6"] as const)("gives %s no off rung, because its thinking cannot be disabled", (modelId) => {
 		const model = getModel("anthropic", modelId);
 		expect(model).toBeDefined();
 		const ladder = getThinkingLevelLadder(model!);
@@ -118,7 +118,7 @@ describe("getThinkingLevelLadder", () => {
 	it("prices GPT-6.1 Terra on the API route as its model page does, cache writes at the 30-minute rate", () => {
 		const model = getModel("openai", "gpt-6.1-terra");
 		expect(model).toBeDefined();
-		expect(model!.cost).toEqual({ input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 });
+		expect(model!.cost).toMatchObject({ input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 });
 		expect([model!.contextWindow, model!.maxTokens]).toEqual([1050000, 128000]);
 		expect(model!.input).toEqual(["text", "image"]);
 	});

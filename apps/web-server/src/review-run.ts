@@ -67,6 +67,7 @@ import { roomChangeCountAtStart, roomChangeCountMoved } from "./room-change-coun
 import { MEMORY_RUN_FORGOTTEN_SENTENCE } from "./forget-note-words.js";
 import { applyNoteChangesLocked, heldChangesOfRun, runChangeRowsOf, type ApplyEventRecordInput, type HeldChange } from "./memory-apply.js";
 import { noteNow, type NoteChangeRow } from "./memory-changes.js";
+import { whenRoomIsDeleted } from "./room-deleted.js";
 import { isSharedServer } from "./server-hooks.js";
 import { conflictPromptLine, findLookAlikeTopics, findNotePairs, type DuplicateNotePair } from "./memory-duplicates.js";
 import {
@@ -182,7 +183,7 @@ export interface ReviewRun {
 	 */
 	/** `key`: a signed-out key connection's key is missing, or saved and refused. `unreached`: not answering because no connection opened, or because the model runs on this computer. `gateway`: the company gateway the model runs through, as AI setup names it. */
 	/** `failing`: the Memory model answered with the same failure twice in a row, so the run stopped asking. */
-	stop?: { kind: "outage" | "restart" | "failing"; model: { provider: string; model: string }; cause: "not-answering" | "busy" | "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "restarted" | "repeated"; key?: CredentialKey; unreached?: Unreached ; quotaWay?: QuotaWay; gateway?: string; gatewayFind?: GatewayFind };
+	stop?: { kind: "outage" | "restart" | "failing"; model: { provider: string; model: string }; cause: "not-answering" | "busy" | "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "spending-limit" | "gateway-refused" | "gateway-not-found" | "restarted" | "repeated"; key?: CredentialKey; unreached?: Unreached ; quotaWay?: QuotaWay; gateway?: string; gatewayFind?: GatewayFind };
 	/** A busy Memory model being waited out: the card says when the next try is. */
 	wait?: PatienceWait;
 	/** A Forget erased words this run may have read: it was discarded whole, and `error` says so. */
@@ -434,6 +435,12 @@ interface RunSlot {
 }
 
 const RUNS = new Map<string, RunSlot>();
+
+// Its journal went with the folder. A run RUNS no longer holds writes none (writeJournal), and a room made again under the name shows none.
+whenRoomIsDeleted((agentId) => {
+	RUNS.get(agentId)?.controller.abort();
+	RUNS.delete(agentId);
+});
 
 function isActive(state: ReviewRunState): boolean {
 	return state !== "saved" && state !== "cancelled" && state !== "failed";
@@ -798,7 +805,7 @@ async function tidyGroups(slot: RunSlot, titles: readonly string[], nowFn: () =>
 				model: slot.model,
 				promptEstimatedTokens: assembly.telemetry.promptEstimatedTokens,
 				window: slot.input.resolveModelWindow?.(slot.model),
-				guidance: "Choose a Memory model that can read more at once in Room settings, Model, then review again.",
+				guidance: "Choose a Memory model that can read more at once in Room settings, General, then review again.",
 			});
 		} catch (error) {
 			leftOrSplit(group, endsAsSentence((error as Error).message));
@@ -1633,7 +1640,3 @@ export function resetReviewRunsForTests(): void {
 	RUNS.clear();
 }
 
-/** Ends once the work of the run a Forget discarded in this room has ended, whatever it did. */
-export function stoppedReviewWorkForTests(agentIdRaw: string): Promise<void> {
-	return (RUNS.get(createPersistentAgentInstance(agentIdRaw).agentId)?.stoppedWork ?? Promise.resolve()).catch(() => {});
-}

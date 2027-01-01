@@ -84,7 +84,7 @@ try {
 	assert(htmlMessage === `The gateway answered 502 for ${root}/html/models.`, `an HTML page is not a reason, got: ${htmlMessage}`);
 
 	const keyMessage = await refusal("/key");
-	assert(keyMessage === "The gateway rejected the API key.", `a rejected key keeps its own sentence, got: ${keyMessage}`);
+	assert(keyMessage === "The key was refused. Check it with whoever gave it to you.", `a rejected key keeps its own sentence, got: ${keyMessage}`);
 
 	const frameworkMessage = await refusal("/framework");
 	assert(frameworkMessage === "The gateway refused: Budget exceeded for team member", `a status phrase in error does not hide the message, got: ${frameworkMessage}`);

@@ -30,22 +30,19 @@
 	margin: 0.6em 0;
 	padding: 9px 11px;
 	font-family: var(--exx-font-mono);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	border: 1px solid var(--border-soft);
 	border-radius: 6px;
 	overflow-x: auto;
 }
 .md pre code { padding: 0; border: none; font-size: inherit; }
-/* Fenced code block (Markdown.tsx `pre`): a figure strip above the block
-   carries the language label and Copy, so nothing sits on top of the code and
-   a long line scrolling sideways never carries them away. The strip shares
-   the block's border and background and reads as its top edge. */
-.code-block { margin: 0.6em 0; }
-.code-block > pre { margin: 0; border-top-left-radius: 0; border-top-right-radius: 0; border-top: none; }
-.code-block-tools {
-	border: 1px solid var(--border-soft);
-	border-radius: 6px 6px 0 0;
-}
+/* Fenced code block (CodeBlock.tsx): one card. The strip above the code carries the
+   language and Copy, so nothing sits on top of the code and a long line scrolling
+   sideways never carries them away; the card holds the frame, so it stays whole
+   where the code fades out. It doesn't clip: Copy's tap area reaches past it. */
+.code-block { margin: 0.6em 0; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--code-bg); }
+.code-block > pre { margin: 0; border: 0; border-radius: 0 0 8px 8px; }
+.figure-strip.code-block-tools { border-bottom: 0; }
 .md blockquote {
 	margin: 0.6em 0;
 	padding: 2px 12px;
@@ -53,18 +50,20 @@
 	color: var(--fg-soft);
 }
 /* A wide table scrolls inside its frame instead of pushing the conversation
-   sideways; a band above the table marks the side that hides columns, in both
-   themes, since a table's own background would cover a shadow (Markdown.tsx). */
-.md .md-table-frame { position: relative; margin: 0.6em 0; }
+   sideways. On a side that hides columns a narrow shade falls on it (Markdown.tsx):
+   a shade, not a fade, so the last words in sight are as dark as the rest. */
+/* Its layers stay in it: a menu of the message box opens over a table, not under its first column. */
+.md .md-table-frame { --table-shade: rgba(20, 20, 20, 0.1); position: relative; isolation: isolate; margin: 0.6em 0; }
+:root:not([data-theme="light"]) .md .md-table-frame { --table-shade: rgba(0, 0, 0, 0.5); }
 .md .md-table-scroll { max-width: 100%; overflow-x: auto; }
-.md .md-table-frame::before,
-.md .md-table-frame::after { content: ""; position: absolute; top: 0; bottom: 0; width: 24px; pointer-events: none; opacity: 0; }
-.md .md-table-frame::before { left: 0; background: linear-gradient(to right, color-mix(in srgb, var(--fg) 36%, transparent), transparent); }
-.md .md-table-frame::after { right: 0; background: linear-gradient(to left, color-mix(in srgb, var(--fg) 36%, transparent), transparent); }
-.md .md-table-frame[data-more-left]::before,
+.md .md-table-frame::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 18px; pointer-events: none; opacity: 0; background: linear-gradient(to left, var(--table-shade), transparent); }
 .md .md-table-frame[data-more-right]::after { opacity: 1; }
+/* A first column too wide to stay leaves with the rest, so the left edge has its shade too. */
+.md .md-table-frame[data-more-left]:not([data-holds-first])::before { content: ""; position: absolute; z-index: 1; top: 0; bottom: 0; left: 0; width: 18px; pointer-events: none; background: linear-gradient(to right, var(--table-shade), transparent); }
 .md table { border-collapse: collapse; margin: 0; }
 .md th, .md td { border: 1px solid var(--border-soft); padding: 4px 8px; }
+/* On a phone no column gets so narrow that its words stack: one out of sight would make its whole row tall. */
+@media (max-width: 760px) { .md th, .md td { min-width: 7.5em; box-sizing: border-box; } }
 .md th { background: transparent; font-weight: 700; }
 .md hr { border: 0; border-top: 1px solid var(--border-soft); margin: 1em 0; }
 /* An inline image (a data: URI or a room-served file) stays inside its
@@ -174,8 +173,6 @@
 	padding: 4px 8px 4px 14px;
 	border-bottom: 1px solid var(--border-soft);
 }
-/* Code's strip has a border on top that takes a pixel of the 4. */
-.figure-strip.code-block-tools { padding-block: 3px; }
 /* A table's and a formula's strip: only the Copy icon, with no rule, as a
    chart's title row, so they keep their own look. They have no card, so the
    margin stands for the card's border and Copy lines up with the others. */
@@ -188,8 +185,7 @@
 	text-box: trim-both cap alphabetic;
 	font-family: var(--exx-font-sans);
 	font-variant-numeric: tabular-nums;
-	font-size: 10.5px;
-	letter-spacing: .04em;
+	font-size: var(--size-meta);
 	color: var(--muted);
 	user-select: none;
 }
@@ -205,12 +201,14 @@
 	background: transparent;
 	color: var(--fg-soft);
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1;
 	cursor: pointer;
 }
-.figure-icon { width: 26px; height: 26px; border-radius: 7px; }
+.figure-icon { width: 26px; height: 26px; border-radius: 6px; }
 .figure-icon svg { display: block; }
+/* Copy of a table and of code stays quiet until one points at it, or at what it copies. */
+@media (hover: hover) { :is(.figure-table, .code-block):not(:hover) > .figure-strip .figure-icon:not(:focus-visible, .is-copied) { color: color-mix(in srgb, var(--exx-text-muted) 62%, transparent); } }
 .figure-icon:hover,
 .figure-icon:focus-visible,
 .figure-icon.is-copied { color: var(--fg); background-color: var(--panel-2); }
@@ -236,7 +234,7 @@
 		background: var(--panel-3);
 		color: var(--fg);
 		font-family: var(--exx-font-sans);
-		font-size: 11.5px;
+		font-size: var(--size-meta);
 		line-height: 1.2;
 		white-space: nowrap;
 		pointer-events: none;
@@ -252,7 +250,7 @@
    so the icon stays where it stands on a desktop. The radius is the tile's
    7px once the side padding is taken off it. */
 @media (hover: none) {
-	.figure-icon { box-sizing: border-box; width: 44px; height: 28px; padding: 0 9px; border-radius: 16px / 7px; background-clip: content-box; }
+	.figure-icon { box-sizing: border-box; width: 44px; height: 28px; padding: 0 9px; border-radius: 12px / 6px; background-clip: content-box; }
 	.figure-icon::after { content: ""; position: absolute; inset: -8px 0; }
 	.figure-switch-option { height: 24px; min-width: 44px; }
 	.figure-switch-option::after { content: ""; position: absolute; inset: -10px 0; }
@@ -262,7 +260,7 @@
 }
 /* "Drawing diagram…": a light sweeps across the words while the code arrives. */
 .figure-sweep {
-	font-size: 13px;
+	font-size: var(--size-small);
 	font-weight: 700;
 	color: transparent;
 	background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--fg) 50%, var(--muted) 60%, var(--muted) 100%) 100% 0 / 300% 100%;
@@ -281,7 +279,7 @@
 	background: transparent;
 	color: var(--fg-soft);
 	font-family: var(--exx-font-mono);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.7;
 	overflow-x: auto;
 	counter-reset: figure-line;
@@ -308,23 +306,24 @@
 @media (hover: none) { .answer-chart-head { padding-right: 0; } }
 .answer-chart-head .figure-tools { float: right; margin: 0 0 4px 10px; }
 .answer-chart-heading { padding-top: 3px; }
-.answer-chart-title { font-weight: 700; font-size: 14.5px; color: var(--fg); }
-.answer-chart-note { font-size: 12.5px; color: var(--muted); }
-.answer-chart-legend-row { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px 0; font-size: 12.5px; color: var(--fg-soft); }
+.answer-chart-title { font-weight: 700; font-size: var(--size-body); color: var(--fg); }
+.answer-chart-note { font-size: var(--size-meta); color: var(--muted); }
+.answer-chart-legend-row { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px 0; font-size: var(--size-meta); color: var(--fg-soft); }
 .answer-chart-legend-row span { display: inline-flex; align-items: center; gap: 6px; }
 .answer-chart-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
 .answer-chart-body { position: relative; padding: 6px 10px 10px; }
 .answer-chart-svg { display: block; max-width: 100%; height: auto; overflow: visible; }
 /* The picture Copy image takes, drawn off screen for the moment of the copy. */
 .answer-chart-copy { position: absolute; left: -100000px; top: 0; }
-.answer-chart-copy-title { fill: var(--fg); font-family: var(--exx-font-sans); font-size: 14.5px; font-weight: 700; }
-.answer-chart-copy-note { fill: var(--muted); font-family: var(--exx-font-sans); font-size: 12.5px; }
+.answer-chart-copy-title { fill: var(--fg); font-family: var(--exx-font-sans); font-size: var(--size-body); font-weight: 700; }
+.answer-chart-copy-note { fill: var(--muted); font-family: var(--exx-font-sans); font-size: var(--size-meta); }
 .answer-chart-svg:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; border-radius: 4px; }
 .answer-chart-grid { stroke: var(--exx-divider); stroke-width: 1; }
 .answer-chart-base { stroke: var(--border); stroke-width: 1; }
 .answer-chart-guide { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3; }
-.answer-chart-tick { fill: var(--muted); font-family: var(--exx-font-sans); font-size: 11px; }
-.answer-chart-total { fill: var(--fg); font-family: var(--exx-font-sans); font-size: 15px; font-weight: 700; }
+.answer-chart-tick { fill: var(--muted); font-family: var(--exx-font-sans); font-size: var(--size-meta); }
+.answer-chart-number { fill: var(--fg); font-family: var(--exx-font-sans); font-size: var(--size-meta); }
+.answer-chart-total { fill: var(--fg); font-family: var(--exx-font-sans); font-size: var(--size-body); font-weight: 700; }
 .answer-chart-bar, .answer-chart-slice { transition: opacity 150ms ease; }
 .answer-chart-slice { stroke: var(--panel); stroke-width: 2; }
 .answer-chart-svg.focus .answer-chart-bar:not(.on),
@@ -351,7 +350,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	background: var(--panel);
 	box-shadow: var(--exx-shadow-popover);
 	color: var(--fg-soft);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	white-space: nowrap;
 	pointer-events: none;
 	z-index: 3;
@@ -360,7 +359,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 .answer-chart-tip b { color: var(--fg); }
 .answer-chart-tip strong { color: var(--fg); font-variant-numeric: tabular-nums; }
 .answer-chart-tip-row { display: flex; align-items: center; gap: 6px; }
-.md .answer-chart-table.md-table-frame { margin: 10px 14px 14px; }
+.md .answer-chart-table.md-table-frame { width: auto; margin: 10px 14px 14px; }
 .answer-chart-table td:not(:first-child),
 .answer-chart-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .answer-chart-writing { min-height: 260px; display: flex; align-items: center; justify-content: center; }
@@ -435,7 +434,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	color: var(--muted);
 }
 .mermaid-diagram-loading-text {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 }
 /* A diagram still being written: the loading box, with its code behind a toggle. */
@@ -445,7 +444,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	background: none;
 	color: var(--muted);
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	text-decoration: underline;
 	cursor: pointer;
 }
@@ -471,7 +470,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	height: min(900px, 92vh);
 	background: var(--bg);
 	border: 1px solid var(--fg);
-	border-radius: 14px;
+	border-radius: 12px;
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
@@ -486,7 +485,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 }
 .mermaid-viewer-head h2 {
 	margin: 0;
-	font-size: 22px;
+	font-size: var(--size-title);
 	font-weight: 700;
 	letter-spacing: 0;
 }
@@ -530,7 +529,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	justify-content: center;
 	gap: 6px;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 	text-align: center;
 }
@@ -553,7 +552,7 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	.mermaid-viewer-modal {
 		width: 100%;
 		height: 94vh;
-		border-radius: 10px;
+		border-radius: 8px;
 	}
 	.mermaid-viewer-head {
 		align-items: flex-start;
@@ -575,56 +574,85 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 .assistant-markdown {
 	max-width: 100%;
 	color: var(--fg);
-	font-size: 15px;
-	line-height: 1.6;
+	font-size: var(--size-body);
+	line-height: round(1.6em, 1px); /* whole pixels: a chat whose older messages are drawn above moves by none */
 	overflow-wrap: break-word;
 	word-break: normal;
 }
-.assistant-markdown > *:first-child { margin-top: 0; }
-.assistant-markdown > *:last-child { margin-bottom: 0; }
-.assistant-markdown p { margin: 0.62em 0; }
-.assistant-markdown h1,
-.assistant-markdown h2,
-.assistant-markdown h3,
-.assistant-markdown h4 {
-	margin: 1.15em 0 0.35em;
+.assistant-markdown p { margin: 12px 0; }
+/* A heading belongs to what follows it: more room above than below, and each level a clear step. */
+.assistant-markdown :is(h1, h2, h3, h4, h5, h6) {
+	margin: 18px 0 8px;
 	color: var(--fg);
 	font-weight: 700;
 	letter-spacing: -0.01em;
-	line-height: 1.28;
+	text-wrap: balance;
 }
-.assistant-markdown h1 { font-size: 19px; }
-.assistant-markdown h2 { font-size: 17px; }
-.assistant-markdown h3 { font-size: 15.5px; }
-.assistant-markdown h4 { font-size: 15px; }
+.assistant-markdown h1 { margin-top: 20px; font-size: var(--size-title); line-height: 28px; }
+.assistant-markdown h2 { margin-top: 18px; font-size: var(--size-window); line-height: 24px; }
+.assistant-markdown h3 { font-size: var(--size-window); line-height: 24px; }
+.assistant-markdown :is(h4, h5, h6) { margin-top: 16px; font-size: var(--size-body); line-height: 22px; }
+/* Every heading carries its anchor (Markdown.tsx). It is named here, heading by heading, so that the browser looks at what
+   follows one only when a heading is added: with ":is(h1, h2) + *", each turn added to a chat had the whole chat styled anew. */
+:where(.assistant-markdown) h1[data-anchor] + :is(h1, h2, h3, h4, h5, h6), :where(.assistant-markdown) h2[data-anchor] + :is(h1, h2, h3, h4, h5, h6), :where(.assistant-markdown) h3[data-anchor] + :is(h1, h2, h3, h4, h5, h6), :where(.assistant-markdown) h4[data-anchor] + :is(h1, h2, h3, h4, h5, h6), :where(.assistant-markdown) h5[data-anchor] + :is(h1, h2, h3, h4, h5, h6), :where(.assistant-markdown) h6[data-anchor] + :is(h1, h2, h3, h4, h5, h6) { margin-top: 12px; }
+:where(.assistant-markdown) h1[data-anchor] + *, :where(.assistant-markdown) h2[data-anchor] + *, :where(.assistant-markdown) h3[data-anchor] + *, :where(.assistant-markdown) h4[data-anchor] + *, :where(.assistant-markdown) h5[data-anchor] + *, :where(.assistant-markdown) h6[data-anchor] + * { margin-top: 0; }
 .assistant-markdown ul,
 .assistant-markdown ol {
-	margin: 0.62em 0;
-	padding-left: 1.45em;
+	margin: 12px 0;
+	padding-left: 24px;
 }
-.assistant-markdown li { margin: 0.22em 0; }
-.assistant-markdown li > p { margin: 0.28em 0; }
-.assistant-markdown li > ul,
-.assistant-markdown li > ol { margin: 0.22em 0 0.28em; }
+.assistant-markdown p + :is(ul, ol) { margin-top: -4px; }
+.assistant-markdown li { margin: 6px 0; padding-left: 2px; }
+.assistant-markdown li::marker { color: var(--exx-text-muted); font-variant-numeric: tabular-nums; }
+.assistant-markdown li > p { margin: 8px 0; }
+.assistant-markdown li > :is(ul, ol) { margin: 6px 0; }
+/* A box that only says what is done: the marker of its line, not a control. */
+.assistant-markdown .task-list-item input[type="checkbox"] {
+	appearance: none;
+	box-sizing: border-box;
+	width: 16px;
+	height: 16px;
+	margin-top: -3px;
+	border: 1.5px solid color-mix(in srgb, var(--exx-text) 34%, transparent);
+	border-radius: 5px;
+	background: center / 12px no-repeat;
+	opacity: 1;
+}
+.assistant-markdown .task-list-item input[type="checkbox"]:checked {
+	border-color: var(--exx-tick);
+	background-color: var(--exx-tick);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.4 2.3 2.3 4.7-5'/%3E%3C/svg%3E");
+}
+/* Its words stand where those of a line with a dot do: a space comes between the box and them by itself. */
+.assistant-markdown ul > .task-list-item input[type="checkbox"] { margin-left: -26px; margin-right: 6px; }
 .assistant-markdown a {
-	color: var(--fg);
+	color: var(--exx-link);
 	text-decoration: underline;
-	text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+	text-decoration-color: color-mix(in srgb, currentColor 32%, transparent);
 	text-underline-offset: 3px;
 	overflow-wrap: anywhere;
 }
+.assistant-markdown a[role="link"] { cursor: pointer; }
 .assistant-markdown a:hover,
 .assistant-markdown a:focus-visible { text-decoration-color: currentColor; }
 .assistant-markdown :not(pre) > code {
-	padding: 0.08em 0.3em;
-	border: 1px solid var(--border-soft);
-	border-radius: 4px;
-	background: color-mix(in srgb, var(--code-bg) 86%, var(--fg) 5%);
+	padding: 0.14em 0.38em;
+	border: 0;
+	border-radius: 5px;
+	background: color-mix(in srgb, var(--exx-text) 7%, transparent);
 	color: var(--code-fg);
 	font-size: 0.88em;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
 	white-space: break-spaces;
 	overflow-wrap: anywhere;
 }
+/* What a number in the text points at, at the end and quieter than the answer. */
+.assistant-markdown sup { font-size: 0.75em; line-height: 0; }
+.assistant-markdown sup a { padding: 0 2px; text-decoration: none; }
+.assistant-markdown .footnotes { margin-top: 20px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.assistant-markdown .footnotes ol { padding-left: 20px; }
+.assistant-markdown .data-footnote-backref { text-decoration: none; }
 .assistant-markdown pre {
 	max-width: 100%;
 	margin: 0.8em 0;
@@ -633,8 +661,8 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	border-radius: 8px;
 	background: var(--code-bg);
 	color: var(--code-fg);
-	font-size: 13px;
-	line-height: 1.5;
+	font-size: var(--size-small);
+	line-height: round(1.5em, 1px);
 	overflow-x: auto;
 	-webkit-overflow-scrolling: touch;
 }
@@ -648,75 +676,148 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	white-space: pre;
 	overflow-wrap: normal;
 }
-/* The wrapper carries the block's vertical margin (see .code-block). */
-.assistant-markdown .code-block { margin: 0.8em 0; }
-.assistant-markdown .code-block-tools { border-radius: 8px 8px 0 0; background: var(--code-bg); }
-/* Same specificity as `.assistant-markdown pre` above, stated after it, so the
-   block joins its header strip here too. */
-.assistant-markdown .code-block > pre { margin: 0; border-top: none; border-top-left-radius: 0; border-top-right-radius: 0; }
+.assistant-markdown .code-block { margin: 16px 0; }
+.assistant-markdown .code-block > pre { margin: 0; padding: 4px 14px 14px; border: 0; border-radius: 0 0 8px 8px; }
+/* With no language to name, Copy stands in the corner: a row of its own for it was an empty one. */
+.assistant-markdown .code-block:not(:has(> .code-block-tools > .figure-strip-label)) { position: relative; & > .code-block-tools { position: absolute; z-index: 1; top: 0; right: 0; } & > pre { padding: 12px 52px 12px 14px; } }
+/* A line longer than the block fades at the end, until it is scrolled there. A browser without scroll timelines shows it cut, as before. */
+@property --code-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll(self inline)) {
+	.assistant-markdown .code-block > pre { mask-image: linear-gradient(to left, transparent, #000 var(--code-fade)); animation: code-fade linear; animation-timeline: scroll(self inline); }
+	@keyframes code-fade { from, 90% { --code-fade: 24px; } to { --code-fade: 0px; } }
+}
+/* Code reads letter by letter: no arrow drawn for a hyphen and a sign. */
+.assistant-markdown :is(code, pre) { font-variant-ligatures: none; }
 /* A diagram's code (.figure-code) sits on its card: it outranks an answer's
    code blocks above and their light theme (20-approvals.css). */
-.assistant-markdown .mermaid-diagram.figure-card .figure-code pre { margin: 0; padding: 14px 14px 16px; border: 0; border-radius: 0; background: transparent; font-size: 12.5px; line-height: 1.7; }
+.assistant-markdown .mermaid-diagram.figure-card .figure-code pre { margin: 0; padding: 14px 14px 16px; border: 0; border-radius: 0; background: transparent; font-size: var(--size-meta); line-height: 1.7; }
 .assistant-markdown .mermaid-diagram .mermaid-viewer-body .figure-code pre { padding-top: 16px; }
-.assistant-markdown .md-table-frame { margin: 0.8em 0; }
-.assistant-markdown .figure-table { margin: 0.8em 0; }
-.figure-table .md-table-frame,
+/* THE TABLE. A card with one frame: the table's own, or with Copy the figure's around both. The frame holds the
+   border and the round corners, and what scrolls lies inside it. */
+.assistant-markdown :is(.figure-table, .md-table-frame) { margin: 16px 0; }
+.assistant-markdown :is(.figure-table, :not(.figure-table) > .md-table-frame) { position: relative; box-sizing: border-box; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); overflow: clip; }
+/* An answer's bubble is as wide as its content, and a frame that measures itself has none to give: it asks for the whole column. */
+.assistant-markdown .md-table-frame { container-type: inline-size; width: 100vw; max-width: 100%; }
+.assistant-markdown .figure-table > .md-table-frame,
 .figure-maths .maths-display { margin: 0; }
+/* Copy stands in the head's own line, at the end of the last column, so nothing floats above the table. */
+.assistant-markdown .figure-table > .figure-strip { position: absolute; z-index: 3; top: 5px; right: 8px; margin: 0; padding: 0; }
+/* In a table wider than the chat the head's end is another column: Copy gets a line of its own on the card, as code has. */
+.assistant-markdown .figure-table:has(> .md-table-frame:is([data-more-left], [data-more-right])) {
+	& > .figure-strip { position: relative; top: 0; right: 0; justify-content: flex-end; min-height: 34px; padding: 4px 8px 0 14px; }
+}
 .assistant-markdown table {
 	width: 100%;
 	margin: 0;
-	border: 1px solid var(--border-soft);
-	border-radius: 8px;
 	border-collapse: separate;
 	border-spacing: 0;
 	table-layout: auto;
 }
-/* While the answer is written its tables keep equal, fixed columns (the
-   renderer marks them), so each new letter of a row never re-balances them;
-   they take their own widths once, when the answer ends. */
-.assistant-markdown table[data-streaming] { table-layout: fixed; }
-.assistant-markdown thead { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+/* A name, a number or a heading stays on its line, and only prose wraps (Markdown.tsx marks it), at words, in a column
+   wide enough to read. A table that needs more room than it has scrolls. The rules are the same from the first row
+   written to the last, so nothing moves when the answer ends. */
 .assistant-markdown th,
 .assistant-markdown td {
-	padding: 7px 10px;
+	min-width: 0;
+	padding: 9px 14px;
 	border: 0;
-	border-right: 1px solid var(--border-soft);
-	border-bottom: 1px solid var(--border-soft);
+	border-bottom: 1px solid var(--exx-border-card);
 	vertical-align: top;
 	text-align: left;
-	line-height: 1.44;
+	line-height: 22px;
+	white-space: nowrap;
 	overflow-wrap: break-word;
 	word-break: normal;
 }
-.assistant-markdown th {
-	color: var(--fg);
-	font-size: 0.92em;
-	font-weight: 700;
+.assistant-markdown :is(th, td).md-cell-prose { min-width: 13.5em; white-space: normal; }
+/* The columns that take the room the others leave, and share it evenly. */
+.assistant-markdown th[data-rest],
+.assistant-markdown table:not([data-even]) td:last-child:not([style*="right"]) { width: 100%; }
+.assistant-markdown th[data-rest="2"] { width: 50%; }
+.assistant-markdown th[data-rest="3"] { width: 33%; }
+.assistant-markdown th[data-rest="4"] { width: 25%; }
+.assistant-markdown th[data-rest="5"] { width: 20%; }
+/* Too wide for its answer: every column gives way by what it can, and only then does the table scroll (markTableFrame). A number and a row's own short name stay on their line. */
+.assistant-markdown [data-tight] {
+	& :is(th, td:last-child:not([style*="right"])) { width: auto; }
+	& :is(th, td:not(:first-child, [style*="right"], .md-cell-amount)) { white-space: normal; overflow-wrap: normal; }
+	& :is(th, td).md-cell-prose { min-width: 10.5em; }
+	& td .answer-place { white-space: normal; overflow-wrap: anywhere; }
+	& th { vertical-align: bottom; }
 }
-.assistant-markdown td { color: var(--fg-soft); }
-.assistant-markdown td a,
-.assistant-markdown td code { overflow-wrap: anywhere; }
+.assistant-markdown th {
+	color: var(--exx-text-muted);
+	font-size: var(--size-small);
+	font-weight: 500;
+}
+/* Numbers line up under each other, the head's too: under Copy the whole column keeps clear, not only its head. */
+.assistant-markdown td { font-variant-numeric: tabular-nums; }
+.assistant-markdown .figure-table th:last-child,
+.assistant-markdown .figure-table td:last-child[style*="right"] { padding-right: 44px; }
+/* What a row is about, which stays in place while the rest scrolls under it. */
+.assistant-markdown [data-holds-first] tr > :first-child { position: sticky; z-index: 1; left: 0; background: var(--exx-surface-card); }
+/* A table that fits has nothing to scroll sideways, so it need not scroll by itself: its head then stays at the chat's top
+   edge while its rows pass under it, and none shows in the chat's margin above it. */
+.assistant-markdown .md-table-frame:not([data-more-left], [data-more-right], [data-cards]) > .md-table-scroll { overflow-x: visible; }
+.assistant-markdown .md-table-frame:not([data-more-left], [data-more-right], [data-cards]) thead th { position: sticky; z-index: 2; top: 0; background: var(--exx-surface-card); box-shadow: 0 -24px var(--exx-surface-card); }
+/* The last row passes over the head and takes it along, so it never stands over the text below by itself. */
+.assistant-markdown .md-table-frame:not([data-more-left], [data-more-right], [data-cards]) tbody > tr:last-child > td { position: relative; z-index: 3; background: var(--exx-surface-card); }
+.assistant-markdown td:first-child { font-weight: 500; }
+.assistant-markdown [data-holds-first][data-more-left] tr > :first-child { border-right: 1px solid var(--exx-border-card); }
+.assistant-markdown [data-holds-first][data-more-left] tr > :first-child::after { content: ""; position: absolute; top: 0; bottom: -1px; left: 100%; width: 14px; background: linear-gradient(to right, var(--table-shade), transparent); pointer-events: none; }
+.assistant-markdown td a { overflow-wrap: anywhere; }
 /* Code in a cell breaks like the cell's text; a path also at the <wbr> after its separators (Markdown.tsx). */
-.assistant-markdown :is(td, th) code.md-cell-code { overflow-wrap: break-word; }
-.assistant-markdown tr > :last-child { border-right: 0; }
+.assistant-markdown :is(td, th) code.md-cell-code { white-space: inherit; overflow-wrap: break-word; }
 .assistant-markdown tbody tr:last-child > * { border-bottom: 0; }
+@container (min-width: 640px) {
+	.assistant-markdown :is(th, td):not(:last-child) { padding-right: 18px; }
+	.assistant-markdown :is(th, td):not(:first-child) { padding-left: 18px; }
+}
+/* Beside the browser and on a phone: tighter, and heads, long names and short phrases take a second line where that keeps
+   every column in sight. A number and a row's own short name never do. */
+@container (max-width: 480px) {
+	.assistant-markdown :is(th, td) { font-size: var(--size-small); line-height: 18px; }
+	.assistant-markdown :is(th, td):not(:last-child) { padding-right: 8px; }
+	.assistant-markdown :is(th, td):not(:first-child) { padding-left: 8px; }
+	.assistant-markdown :is(th, td:not(:first-child, [style*="right"], .md-cell-prose, .md-cell-amount)) { white-space: normal; overflow-wrap: normal; }
+	.assistant-markdown th { vertical-align: bottom; }
+	/* A short last column takes no more than its share here: with all the room it would squeeze a name beside it onto three lines. */
+	.assistant-markdown :is(th, td:last-child:not([style*="right"], .md-cell-prose)) { width: auto; }
+	/* Copy's place takes a third of a narrow last column: its head keeps room for two words. */
+	.assistant-markdown .figure-table th:last-child:not([style*="right"]) { min-width: 6.5em; }
+	.assistant-markdown table[data-long-names] td:first-child { min-width: 8em; white-space: normal; }
+	.assistant-markdown :is(th, td).md-cell-prose:first-child { min-width: 9.5em; }
+}
+/* Beside the browser in a window 1440 wide: a table of six short columns missed by 30 px. */
+@container (max-width: 440px) {
+	.assistant-markdown :is(th, td) { padding-right: 10px; padding-left: 10px; font-size: var(--size-meta); }
+	.assistant-markdown :is(th, td):not(:last-child) { padding-right: 6px; }
+	.assistant-markdown :is(th, td):not(:first-child) { padding-left: 6px; }
+	/* Six short columns on a phone, where the last one was cut. */
+	.assistant-markdown tr:has(> :nth-child(6)) > :is(th, td):not(:last-child) { padding-right: 4px; }
+	.assistant-markdown tr:has(> :nth-child(6)) > :is(th, td):not(:first-child) { padding-left: 4px; }
+	.assistant-markdown .figure-table tr > th:nth-child(n + 6):last-child:not([style*="right"]) { min-width: 0; }
+}
 .assistant-markdown blockquote {
-	margin: 0.75em 0;
-	padding: 0.35em 0 0.35em 1em;
-	border-left: 2px solid var(--border);
+	margin: 16px 0;
+	padding: 2px 0 2px 16px;
+	border-left: 3px solid var(--border);
 	color: var(--fg-soft);
 }
 .assistant-markdown blockquote > *:first-child { margin-top: 0; }
 .assistant-markdown blockquote > *:last-child { margin-bottom: 0; }
 .assistant-markdown hr {
-	margin: 1.15em 0;
-	border-color: var(--border-soft);
+	margin: 24px 0;
+	border-color: var(--exx-border-card);
 }
+.assistant-markdown :is(img, .md-image-button) { border-radius: 8px; }
+.assistant-markdown > *:first-child { margin-top: 0; }
+.assistant-markdown > *:last-child { margin-bottom: 0; }
 
 .system-line {
 	width: min(var(--chat-rail-width), 100%);
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	text-align: center;
 }
 
@@ -724,52 +825,29 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 .learned-line {
 	display: flex;
 	flex-direction: column;
-	align-items: center;
 	width: min(var(--chat-rail-width), 100%);
 	color: var(--exx-text-muted);
-	font-size: 13px;
-	line-height: 20px;
-	text-align: center;
+	font-size: var(--size-small);
+	line-height: 18px;
 }
-/* The next message stands as far from it as from an answer. */
-.transcript-turn > .learned-line:last-child { margin-bottom: 18px; }
 .learned-line > p { margin: 2px 0 0; }
-.learned-line-head {
-	min-height: 28px;
-	padding: 0 10px;
-	border: 0;
-	border-radius: 8px;
-	background: none;
-	color: inherit;
-	font: inherit;
-}
-button.learned-line-head { cursor: pointer; }
-button.learned-line-head:is(:hover, [aria-expanded="true"]) { color: var(--exx-text); }
 .learned-line button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
 .learned-notes {
-	width: fit-content;
-	min-width: min(300px, 100%);
-	max-width: min(560px, 100%);
-	box-sizing: border-box;
-	margin: 4px 0 2px;
-	padding: 12px 14px 8px;
-	border: 1px solid var(--border);
-	border-radius: 12px;
-	text-align: left;
+	max-width: 100%;
+	margin: 2px 0;
 }
 .learned-notes ul {
 	display: grid;
 	gap: 8px;
 	margin: 0;
-	padding: 0 0 8px;
+	padding: 0 0 4px;
 	list-style: none;
 }
 .learned-notes li {
 	color: var(--exx-text-soft);
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	white-space: pre-line;
 }
-.learned-notes li.is-out { text-decoration: line-through; opacity: 0.7; }
 .learned-notes-foot {
 	display: flex;
 	flex-wrap: wrap;
@@ -781,7 +859,7 @@ button.learned-line-head:is(:hover, [aria-expanded="true"]) { color: var(--exx-t
 	min-height: 28px;
 	padding: 0 8px;
 	border: 0;
-	border-radius: 7px;
+	border-radius: 6px;
 	background: none;
 	color: var(--exx-text);
 	font: inherit;
@@ -792,25 +870,20 @@ button.learned-line-head:is(:hover, [aria-expanded="true"]) { color: var(--exx-t
 .learned-notes-foot span {
 	margin-left: auto;
 	padding: 0 8px;
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 @media (hover: hover) {
 	.learned-notes-foot button:hover:enabled { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
 }
 @media (hover: none) {
-	button.learned-line-head,
 	.learned-notes-foot button { min-height: 44px; }
 }
-/* Every memory action's line, closed, is one line, cut at its width (memory-line.tsx). */
+/* Every memory action's line says all its words: where they don't fit, they take a second line (memory-line.tsx). */
 .memory-line .learned-line-head { max-width: 100%; box-sizing: border-box; }
-/* The arrow after the words on a line that opens in place, as on the steps above: right while closed, down while open.
-   A line that leads elsewhere has none. */
-.memory-line .learned-line-head { display: inline-flex; align-items: center; gap: 4px; }
+/* No arrow: that a line opens shows as the pointer or the keyboard comes to it, as on the steps above. */
+.memory-line .learned-line-head { display: inline-flex; align-items: center; }
 .memory-line .learned-line-head .memory-line-words { min-width: 0; }
-.memory-line-caret { flex: none; }
-div.learned-line-head .memory-line-caret { visibility: hidden; }
-.memory-line button.learned-line-head:not([aria-expanded="true"]) .memory-line-caret { transform: rotate(0deg); }
-.memory-line-words { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.memory-line-words { display: block; overflow-wrap: anywhere; }
 .learned-line-problem { color: var(--danger); }
 
 /* The files an answer made, one quiet card each, between its words and its Copy. */
@@ -824,11 +897,11 @@ div.learned-line-head .memory-line-caret { visibility: hidden; }
 	min-height: 44px;
 	padding: 0 14px 0 12px;
 	border: 1px solid var(--border);
-	border-radius: 10px;
+	border-radius: 8px;
 	background: var(--exx-surface);
 	color: var(--exx-text);
 	font: inherit;
-	font-size: 14px;
+	font-size: var(--size-body);
 	text-align: left;
 	cursor: pointer;
 }
@@ -838,8 +911,15 @@ div.learned-line-head .memory-line-caret { visibility: hidden; }
 .made-file:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
 .made-file .file-glyph { width: 18px; height: 18px; }
 .made-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.made-file-what { color: var(--exx-text-muted); font-size: 12.5px; }
-.made-files-line { width: 100%; margin: 0; color: var(--exx-text-muted); font-size: 13px; }
+.made-file-what { color: var(--exx-text-muted); font-size: var(--size-meta); }
+.made-files-line { width: 100%; margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); }
+
+/* What an answer didn't save, though its words may say so: louder than a step's own line, with the ways on. */
+.not-saved-files { display: grid; gap: 8px; margin-top: 16px; }
+.not-saved-file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 12px 10px 14px; border-radius: 8px; background: color-mix(in srgb, var(--warning) 10%, var(--exx-surface)); color: var(--exx-text); font-size: var(--size-body); line-height: 20px; }
+.not-saved-file p { flex: 1 1 280px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.not-saved-file strong { display: block; font-weight: 500; }
+.not-saved-ways { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* "New", above the first answer that came while the person was away. */
 .new-since {
@@ -848,28 +928,21 @@ div.learned-line-head .memory-line-caret { visibility: hidden; }
 	gap: 14px;
 	width: min(var(--chat-rail-width), 100%);
 	margin: 10px 0 6px;
-	color: color-mix(in srgb, var(--exx-unseen) 72%, var(--exx-text));
-	font-size: 12.5px;
-	font-weight: 500;
+	color: var(--exx-text-muted);
+	font-size: var(--size-meta);
 	line-height: 16px;
 }
 .new-since::before,
-.new-since::after {
-	content: "";
-	flex: 1;
-	height: 1.5px;
-	border-radius: 1px;
-	background: linear-gradient(to left, var(--exx-unseen), color-mix(in srgb, var(--exx-unseen) 22%, transparent) 55%, transparent);
-}
-.new-since::after { background: linear-gradient(to right, var(--exx-unseen), color-mix(in srgb, var(--exx-unseen) 22%, transparent) 55%, transparent); }
+.new-since::after { content: ""; flex: 1; height: 1px; background: var(--exx-border-card); }
 
 /* A shared server's row under an answer that took notes out of memory: the notes' words, then Undo and Delete as words in the line. */
+.forgotten-row { text-align: left; font-size: var(--size-small); }
 .forgotten-row-notes { margin: 4px 0 0; padding: 0; list-style: none; color: var(--fg-soft); overflow-wrap: anywhere; }
-.forgotten-row-notes li + li { margin-top: 2px; }
-.forgotten-row-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin-top: 6px; }
+.forgotten-row-notes li:where(:not(:first-child)) { margin-top: 2px; }
+.forgotten-row-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
 .forgotten-row-actions:empty { display: none; }
 /* The Delete question in an opened forget line, or in a shared server's row (forgotten-notes-row.tsx). */
 /* Clear of the chat's fade at its bottom edge (.jump-to-latest-fade) when it scrolls into view. */
-.forgotten-row-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; margin-top: 8px; color: var(--fg-soft); scroll-margin-bottom: 64px; }
+.forgotten-row-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; color: var(--fg-soft); scroll-margin-bottom: 64px; }
 .forgotten-row-confirm span { flex-basis: 100%; }
 

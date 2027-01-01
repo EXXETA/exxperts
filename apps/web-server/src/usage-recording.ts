@@ -1,6 +1,8 @@
 import { type UsageRow, appendUsage, type UsageKind, resolveUsageAuthType, usageMovedNothing } from "./usage-log.js";
+import { type CallUsage, callUsageOf, rowUsageOf } from "./call-usage.js";
 import type { MemoryCallKind } from "./memory-call-cache.js";
-import { providerFailureLogFields } from "./model-call-causes.js";
+import { classifyModelFailure, providerFailureLogFields } from "./model-call-causes.js";
+import { notePlanReached } from "./plan-use.js";
 import { app } from "./server-app.js";
 import { getWebChatModelRegistry, webChatModelLabel, webChatProviderLabel } from "./ai-models.js";
 
@@ -16,13 +18,15 @@ import { getWebChatModelRegistry, webChatModelLabel, webChatProviderLabel } from
 
 /** Ledger write with the server log attached for append failures. */
 function recordUsage(row: UsageRow): void {
-	appendUsage(row, (message) => app.log.warn(message));
+	appendUsage(row, (message) => app.log.error(message));
 }
 
 /** One log line per failed provider call, codes only (providerFailureLogFields); none for a cancelled one. */
 function logProviderCallFailed(call: { room?: string; callKind?: string; provider: string; model?: string }, error: unknown): void {
 	const fields = providerFailureLogFields(error, call.provider);
 	if (fields) app.log.warn({ ...call, ...fields }, "provider call failed");
+	const failure = classifyModelFailure(error, { provider: call.provider });
+	if (failure.cause === "unreachable" && failure.detail === "quota") notePlanReached(call.provider);
 }
 
 /**
@@ -34,10 +38,11 @@ function recordWorkerUsage(
 	agent: string,
 	kind: UsageKind,
 	modelLock: { provider: string; model: string },
-	usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number } | undefined,
+	usage: CallUsage | undefined,
 	callKind?: MemoryCallKind,
 	// A call that names no room passes who asked, and one whose room may be gone by its end who it bills to; a room's row is otherwise stamped as it is written (usage-log.ts).
 	who?: { person: string; space: string },
+	more?: Pick<UsageRow, "search" | "picture" | "answer">,
 ): void {
 	if (!usage) return;
 	let modelLabel: string | undefined;
@@ -56,13 +61,10 @@ function recordWorkerUsage(
 		provider: modelLock.provider,
 		authType: resolveUsageAuthType(modelLock.provider, true),
 		kind,
-		input: usage.input ?? 0,
-		output: usage.output ?? 0,
-		cacheRead: usage.cacheRead ?? 0,
-		cacheWrite: usage.cacheWrite ?? 0,
-		cost: usage.cost ?? 0,
+		...rowUsageOf(usage),
 		...(callKind ? { callKind } : {}),
 		...(who ? { person: who.person, space: who.space } : {}),
+		...more,
 	});
 }
 
@@ -72,8 +74,18 @@ function recordWorkerUsage(
  * room runs, a chat's or a scheduled run's, records through here.
  */
 function recordSummaryUsage(agent: string, event: { usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } }; model: { provider: string; id: string } }): void {
-	const usage = { ...event.usage, cost: event.usage.cost?.total ?? 0 };
+	const usage = callUsageOf(event.usage)!;
 	if (!usageMovedNothing(usage)) recordWorkerUsage(agent, "upkeep", { provider: String(event.model.provider), model: String(event.model.id) }, usage, "summary");
+}
+
+/** A web search in a request of its own (company-search.ts), on the row of the answer, the job or the task it was for. */
+function recordSearchUsage(agent: string, kind: UsageKind, modelLock: { provider: string; model: string }, usage: CallUsage, answer?: string): void {
+	if (!usageMovedNothing(usage)) recordWorkerUsage(agent, kind, modelLock, usage, undefined, undefined, { search: true, ...(answer ? { answer } : {}) });
+}
+
+/** A picture in a request of its own (pictures/ask-maker.ts), on the row of the answer it was for. */
+function recordPictureUsage(agent: string, kind: UsageKind, modelLock: { provider: string; model: string }, usage: CallUsage, answer?: string): void {
+	if (!usageMovedNothing(usage)) recordWorkerUsage(agent, kind, modelLock, usage, undefined, undefined, { picture: true, ...(answer ? { answer } : {}) });
 }
 
 function safeConversationId(raw: string): string | null {
@@ -81,4 +93,4 @@ function safeConversationId(raw: string): string | null {
 	return /^[a-zA-Z0-9_-]{8,80}$/.test(id) ? id : null;
 }
 
-export { logProviderCallFailed, recordSummaryUsage, recordUsage, recordWorkerUsage, safeConversationId };
+export { logProviderCallFailed, recordPictureUsage, recordSearchUsage, recordSummaryUsage, recordUsage, recordWorkerUsage, safeConversationId };

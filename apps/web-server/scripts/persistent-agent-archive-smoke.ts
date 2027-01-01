@@ -214,10 +214,9 @@ try {
 	const renameL1aPath = path.join(renameRoot, "L1a.md");
 	const renameL1bPath = path.join(renameRoot, "L1b", "current.md");
 	const renameArchiveDir = path.join(renameRoot, "L1b", "archive");
-	// The scaffolded L1b mentions the display name twice (Chronos + Deep Memory).
-	// Add one more whole-phrase mention plus two inside-longer-word decoys that
-	// the boundary matcher must ignore.
-	const boundaryLine = "Boundary check: Archive Smoke Rooms and xArchive Smoke Room stay as-is; (Archive Smoke Room) counts.";
+	// The scaffolded L1b says the display name twice (Chronos + Deep Memory), and
+	// those two lines follow a rename. A fact that says it stays as it was told.
+	const boundaryLine = "The Archive Smoke Room is the shed behind the house, 14 to 18 March; its sign says Agent display name: Archive Smoke Room.";
 	fs.writeFileSync(renameL1bPath, readText(renameL1bPath).trimEnd() + "\n\n" + boundaryLine + "\n", { mode: 0o600 });
 	const l1bBeforeRename = readText(renameL1bPath);
 	const l1aBeforeRename = readText(renameL1aPath);
@@ -241,16 +240,13 @@ try {
 	});
 	assert(renameArchived.status === 409, `archived room rename should return 409, got ${renameArchived.status}: ${JSON.stringify(renameArchived.body)}`);
 
-	// Preview (dryRun): reports the mention lines and writes nothing.
+	// Preview (dryRun): writes nothing.
 	const renamePreview = await requestJson(`/api/persistent-agents/${encodeURIComponent(recreatedId)}/rename`, {
 		method: "POST",
 		body: JSON.stringify({ displayName: "Renamed Smoke Room", dryRun: true }),
 	});
 	assert(renamePreview.status === 200, `rename preview should succeed, got ${renamePreview.status}: ${JSON.stringify(renamePreview.body)}`);
 	assert(renamePreview.body?.dryRun === true, "preview should report dryRun");
-	assert(renamePreview.body?.memoryMentions?.count === 3, `preview should find 3 whole-word mentions, got ${JSON.stringify(renamePreview.body?.memoryMentions)}`);
-	assert(Array.isArray(renamePreview.body?.memoryMentions?.lines) && renamePreview.body.memoryMentions.lines.length === 3, "preview should list one line per mention");
-	assert(renamePreview.body.memoryMentions.lines.every((entry: any) => String(entry.text).includes("Archive Smoke Room")), "preview lines should contain the old name");
 	assert(renamePreview.body?.memoryUpdated === false, "preview must not report a memory write");
 	assertNoPathLeak(renamePreview.body, "rename preview", [tempHome, tempAgentsRoot, repoRoot, renameRoot]);
 	assert(readText(renameL1bPath) === l1bBeforeRename, "preview must not touch L1b");
@@ -267,8 +263,7 @@ try {
 	assert(renamed.body?.displayName === "Renamed Smoke Room", "rename should collapse whitespace like creation");
 	assert(renamed.body?.previousDisplayName === "Archive Smoke Room", "rename response should carry the previous name");
 	assert(renamed.body?.constitutionUpdated === true, "pristine constitution anchors should both update");
-	assert(renamed.body?.memoryMentions?.count === 3, "apply should report the same 3 mentions");
-	assert(renamed.body?.memoryUpdated === true, "apply should rewrite the learned memory");
+	assert(renamed.body?.memoryUpdated === true, "apply should rewrite the app's own lines in the learned memory");
 	assertNoPathLeak(renamed.body, "rename", [tempHome, tempAgentsRoot, repoRoot, renameRoot]);
 	const renamedMeta = readJson(renameAgentJsonPath);
 	assert(renamedMeta.id === recreatedId, "rename must never change the id");
@@ -280,8 +275,8 @@ try {
 	assert(!l1aAfterRename.includes("Archive Smoke Room"), "L1a should no longer mention the old name at the anchors");
 	const l1bAfterRename = readText(renameL1bPath);
 	assert(l1bAfterRename.includes("Agent display name: Renamed Smoke Room"), "L1b Chronos mention should carry the new name");
-	assert(l1bAfterRename.includes("(Renamed Smoke Room)"), "L1b parenthesized whole-phrase mention should carry the new name");
-	assert(l1bAfterRename.includes("Archive Smoke Rooms and xArchive Smoke Room stay as-is"), "inside-longer-word decoys must stay untouched");
+	assert(l1bAfterRename.includes("scaffolded identity: **Renamed Smoke Room** works with"), "the paragraph a new room starts from should carry the new name");
+	assert(l1bAfterRename.includes(`\n\n${boundaryLine}\n`), "a fact that says the old name must keep every word");
 	assert(readText(path.join(renameRoot, String(renamed.body.archivedL1b))) === l1bBeforeRename, "the archived L1b must be the exact pre-rename content");
 	assert(copiesIn(renameArchiveDir).length === 1, "apply should create exactly one archive entry");
 
@@ -299,10 +294,10 @@ try {
 	assert(l1aAfterPartial.startsWith("# My Custom Charter\n"), "customized heading must be left untouched");
 	assert(l1aAfterPartial.includes("You are **Partial Anchor Room**"), "identity anchor should carry the newest name");
 	assert(readJson(renameAgentJsonPath).displayName === "Partial Anchor Room", "agent.json should carry the newest name after partial rename");
-	assert(renamedPartial.body?.memoryUpdated === true, "partial rename should still rewrite memory mentions");
+	assert(renamedPartial.body?.memoryUpdated === true, "partial rename should still rewrite the app's own lines");
 	assert(copiesIn(renameArchiveDir).length === 2, "each memory rewrite should add one archive entry");
 
-	// Unicode boundary: a diacritic name must match whole phrases only.
+	// A name with other letters follows in the same two lines, and nowhere else.
 	const accented = await requestJson("/api/persistent-agents", {
 		method: "POST",
 		body: JSON.stringify({ displayName: "Café Räume", userName: "Synthetic User" }),
@@ -310,22 +305,20 @@ try {
 	assert(accented.status === 201, `diacritic room creation should succeed, got ${accented.status}: ${JSON.stringify(accented.body)}`);
 	const accentedId = String(accented.body?.agent?.agentId ?? "");
 	const accentedL1bPath = path.join(tempAgentsRoot, accentedId, "L1b", "current.md");
-	fs.writeFileSync(accentedL1bPath, readText(accentedL1bPath).trimEnd() + "\n\nDecoy: Café Räumen must stay; Café Räume! counts.\n", { mode: 0o600 });
+	fs.writeFileSync(accentedL1bPath, readText(accentedL1bPath).trimEnd() + "\n\nCafé Räume! is what the sign says.\n", { mode: 0o600 });
 	const accentedPreview = await requestJson(`/api/persistent-agents/${encodeURIComponent(accentedId)}/rename`, {
 		method: "POST",
 		body: JSON.stringify({ displayName: "Salon Ost", dryRun: true }),
 	});
 	assert(accentedPreview.status === 200, `diacritic preview should succeed, got ${accentedPreview.status}: ${JSON.stringify(accentedPreview.body)}`);
-	assert(accentedPreview.body?.memoryMentions?.count === 3, `diacritic preview should find 3 mentions (2 scaffold + 1 punctuation-bounded), got ${JSON.stringify(accentedPreview.body?.memoryMentions)}`);
 	const accentedRename = await requestJson(`/api/persistent-agents/${encodeURIComponent(accentedId)}/rename`, {
 		method: "POST",
 		body: JSON.stringify({ displayName: "Salon Ost" }),
 	});
 	assert(accentedRename.status === 200, `diacritic rename should succeed, got ${accentedRename.status}: ${JSON.stringify(accentedRename.body)}`);
 	const accentedL1bAfter = readText(accentedL1bPath);
-	assert(accentedL1bAfter.includes("Café Räumen must stay"), "diacritic inside-longer-word decoy must stay untouched");
-	assert(accentedL1bAfter.includes("Salon Ost! counts."), "punctuation-bounded diacritic mention should be replaced");
-	assert(!accentedL1bAfter.includes("Café Räume!"), "no boundary-exact old-name mention should survive in L1b");
+	assert(accentedL1bAfter.includes("Café Räume! is what the sign says."), "the fact keeps its words");
+	assert(accentedL1bAfter.includes("Agent display name: Salon Ost\n") && accentedL1bAfter.split("Café Räume").length === 2, "and only the app's own lines follow");
 
 	// A busy surface: a scheduled run may be mid-write in this room;
 	// rename must refuse instead of interleaving with it.
@@ -352,23 +345,21 @@ try {
 	assert(readJson(path.join(tempAgentsRoot, accentedId, "agent.json")).archivedAt == null, "locked archives must not write archive metadata");
 	assert(readJson(path.join(tempAgentsRoot, accentedId, "agent.json")).displayName === "Salon Ost", "locked renames must not change the stored name");
 
-	// A memory write landing between the preview scan and the apply must be renamed too, never
-	// clobbered by stale content — and the archive must capture it.
+	// A memory write landing between the preview and the apply must never be clobbered by
+	// stale content, and the archive must capture it.
 	const stalePreview = await requestJson(`/api/persistent-agents/${encodeURIComponent(accentedId)}/rename`, {
 		method: "POST",
 		body: JSON.stringify({ displayName: "Studio West", dryRun: true }),
 	});
 	assert(stalePreview.status === 200, `race preview should succeed, got ${stalePreview.status}: ${JSON.stringify(stalePreview.body)}`);
-	const previewCount = Number(stalePreview.body?.memoryMentions?.count ?? 0);
 	fs.writeFileSync(accentedL1bPath, readText(accentedL1bPath).trimEnd() + "\n\nFreshly learned fact about Salon Ost.\n", { mode: 0o600 });
 	const raceRename = await requestJson(`/api/persistent-agents/${encodeURIComponent(accentedId)}/rename`, {
 		method: "POST",
 		body: JSON.stringify({ displayName: "Studio West" }),
 	});
 	assert(raceRename.status === 200, `race rename should succeed, got ${raceRename.status}: ${JSON.stringify(raceRename.body)}`);
-	assert(raceRename.body?.memoryMentions?.count === previewCount + 1, `apply should re-scan and pick up the just-learned mention, got ${JSON.stringify(raceRename.body?.memoryMentions)}`);
 	const raceL1b = readText(accentedL1bPath);
-	assert(raceL1b.includes("Freshly learned fact about Studio West."), "just-learned memory must be renamed, not clobbered");
+	assert(raceL1b.includes("Freshly learned fact about Salon Ost."), "just-learned memory must stay as it was learned");
 	assert(readText(path.join(tempAgentsRoot, accentedId, String(raceRename.body.archivedL1b))).includes("Freshly learned fact about Salon Ost."), "the rename archive must capture the just-learned memory");
 
 	// A partially-applied rename (crash before the agent.json write) must report truthfully on
@@ -382,7 +373,7 @@ try {
 	});
 	assert(retryRename.status === 200, `retry rename should succeed, got ${retryRename.status}: ${JSON.stringify(retryRename.body)}`);
 	assert(retryRename.body?.constitutionUpdated === true, "retry after partial apply should report the constitution as current, not 'not updated'");
-	assert(retryRename.body?.memoryMentions?.count === 0 && retryRename.body?.memoryUpdated === false, "retry should truthfully report no remaining memory mentions");
+	assert(retryRename.body?.memoryUpdated === false, "retry should truthfully report that memory had the new name already");
 	assert(readJson(accentedAgentJsonPath).displayName === "Studio West", "retry should complete the partially-applied rename");
 
 	// ── In-process busy guards: archive shares purge's refusals ──────────────

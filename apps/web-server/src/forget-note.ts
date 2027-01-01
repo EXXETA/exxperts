@@ -17,15 +17,17 @@ import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 
 import { DELETE_CHANGED_SENTENCE, DELETE_EARLIER_CONVERSATION_SENTENCE, DELETE_NOT_FINISHED_SENTENCE, FORGET_EARLIER_CONVERSATION_SENTENCE, FORGET_NOT_FINISHED_SENTENCE } from "./forget-note-words.js";
 import { comparableNoteText, pagesOf } from "./memory-changes.js";
+import { forgottenInArchive, keepPlacesForgotten } from "./forgotten-by-hand.js";
 import { clearCommitIntent, refuseWhileForgetWaits, registerCommitSettler, withRoomSaveLock, writeCommitIntent } from "./memory-commit.js";
 import { tellMemoryChanged } from "./memory-changed-frame.js";
-import { applyUserEdit, entryBaseId, findEntryLocation, findStructuralLine, formatEntryId, localDay, type MemoryDocument, type MemoryEntry } from "./memory-entries.js";
+import { applyUserEdit, entryBaseId, findEntryLocation, formatEntryId, localDay, type MemoryDocument, type MemoryEntry, withoutMustKeepMarkers } from "./memory-entries.js";
 import { assertMemoryWriteAllowed, findMemoryEditRecord, loadMemoryDocument, memoryBudgetState, readMemoryDocument, recordForgottenNotesLocked, shortRandomId, slugTimestamp, writeMemoryDocumentInSave, type MemoryEditEventRecord } from "./memory-entries-store.js";
 import { keepAnswersSoFarOutOfLearningLocked } from "./memory-learn.js";
-import { codeSorter } from "./memory-placement.js";
+import { codeSorter, namedByWhatWent } from "./memory-placement.js";
 import { createPersistentAgentInstance } from "./persistent-agent-store.js";
 import { raiseRoomChangeCountLocked } from "./room-change-count.js";
 import { settleRoom } from "./room-settle.js";
+import { wordsTakenOut } from "./words-taken-out.js";
 import { holdsValue, isNoteId, noteValuesLocked, notesOfStoredScope, ROOM_WORD_PLACES, startTextsForgetCantChange, storedEraseScopeLocked, type StoredEraseScope, wordingsOfNoteLocked, wordingsOfNotesLocked, wordingsOfPagesLocked } from "./room-word-places.js";
 
 /** Every wording the note ever had: by id first, by exact wording for rows from before ids. */
@@ -220,20 +222,20 @@ interface ShortenedNote {
 /**
  * The notes kept shortened, added to a copy of `doc` as new notes, each in its old topic with its old kind, pin and where
  * it came from. Answers the copy and the ids added. Run on the memory before the erase too, so a note its save would
- * refuse is refused before anything is erased (deleteNotesAskedInChat).
+ * refuse is refused before anything is erased (deleteNotesAskedInChat). `taken`: the wordings the erase took.
  */
-function withShortenedNotes(doc: MemoryDocument, shortened: readonly ShortenedNote[]): { doc: MemoryDocument; ids: string[] } {
+function withShortenedNotes(doc: MemoryDocument, shortened: readonly ShortenedNote[], taken: readonly string[] = []): { doc: MemoryDocument; ids: string[] } {
 	const today = localDay();
 	const ids: string[] = [];
 	// Words already in memory are not added twice: a cut inside this save may have left it landed but not yet recorded.
 	const inMemory = new Set(doc.topics.flatMap((topic) => topic.entries.map((entry) => comparableNoteText(entry.text))));
-	// A topic the erase took was named after the old note's words, which may be the ones taken out: the kept words are
-	// filed as a new note is, never under that name again.
+	// The erase takes a topic it empties. One whose name tells what was taken out doesn't come back for the kept words:
+	// they are filed as a new note is. Any other is theirs again.
 	const place = codeSorter();
 	for (const { topic, entry } of shortened) {
 		if (inMemory.has(comparableNoteText(entry.text))) continue;
 		const id = formatEntryId(doc.nextEntryNumber);
-		const home = doc.topics.some((each) => each.title === topic) ? topic : place(doc, entry.text);
+		const home = doc.topics.some((each) => each.title === topic) || !namedByWhatWent(topic, taken, entry.text) ? topic : place(doc, entry.text);
 		doc = applyUserEdit(doc, { op: "add", topic: home, kind: entry.kind, text: entry.text, saved: entry.saved }).doc;
 		const added = findEntryLocation(doc, id)?.entry;
 		if (!added) continue;
@@ -253,54 +255,9 @@ function saveShortenedLocked(agentId: string, intent: ForgetNoteIntent): void {
 	const key = intent.requestId;
 	if (!intent.shortened?.length || !key) return;
 	if (findMemoryEditRecord(agentId, (record) => record.requestId === key && record.entryOperation === "shorten")) return;
-	const { doc, ids } = withShortenedNotes(readMemoryDocument(agentId), intent.shortened);
+	const { doc, ids } = withShortenedNotes(readMemoryDocument(agentId), intent.shortened, intent.scope.notes.flatMap((note) => note.wordings));
 	if (ids.length === 0) return;
 	writeMemoryDocumentInSave(agentId, doc, { why: "user_edit", snapshotLabel: "edit", operation: "shorten", requestId: key, made: ids, ...(ids.length === 1 ? { entryId: ids[0] } : {}), ...(intent.by ? { by: intent.by } : {}) }, { withinForget: true });
-}
-
-/** Which of the note's words the kept words are, each matched at the first place it can be; null when one is not there. */
-function staysOf(note: readonly string[], left: readonly string[]): boolean[] | null {
-	const stays = note.map(() => false);
-	let at = 0;
-	for (const word of left) {
-		while (at < note.length && note[at] !== word) at++;
-		if (at === note.length) return null;
-		stays[at++] = true;
-	}
-	return stays;
-}
-
-/** A text's words for the shortening check: letters and digits, case aside, each with where it sits in the text. */
-function wordsAt(text: string): Array<{ word: string; start: number; end: number }> {
-	return [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((found) => ({ word: found[0].toLocaleLowerCase(), start: found.index!, end: found.index! + found[0].length }));
-}
-
-/**
- * Whether `kept` is the note's `text` with words taken out and nothing else: every word of it is in the note, in the
- * same order, case and punctuation aside; some word is gone and some stays. Answers the words taken out as the note
- * wrote them, runs apart joined by " … ", or null when it is not. A word the note says twice can be matched either
- * way: of the earliest and the latest match, the one that takes out fewer runs is shown. Words a note can't hold (a
- * heading or a comment opener on a line) are null too, as the save of the shortened note would refuse them.
- */
-export function wordsTakenOut(text: string, kept: string): string | null {
-	if (findStructuralLine(kept) !== null) return null;
-	const note = wordsAt(text);
-	const left = wordsAt(kept);
-	if (left.length === 0 || left.length >= note.length) return null;
-	const earliest = staysOf(note.map((at) => at.word), left.map((at) => at.word));
-	if (!earliest) return null;
-	const latest = staysOf(note.map((at) => at.word).reverse(), left.map((at) => at.word).reverse())!.reverse();
-	const runsOf = (stays: boolean[]) => stays.filter((stay, at) => !stay && (at === 0 || stays[at - 1])).length;
-	const stays = runsOf(latest) <= runsOf(earliest) ? latest : earliest;
-	const runs: string[] = [];
-	for (let first = 0; first < note.length; first++) {
-		if (stays[first]) continue;
-		let last = first;
-		while (last + 1 < note.length && !stays[last + 1]) last++;
-		runs.push(text.slice(note[first].start, note[last].end));
-		first = last;
-	}
-	return runs.join(" … ");
 }
 
 registerCommitSettler("forget-note", (agentId, roomDir, intent: ForgetNoteIntent) => {
@@ -320,7 +277,7 @@ function notFinished(room: string, error: unknown, deleting = false): Error {
  * "forget-note" intent holding it, the erase, the history row and the intent cleared. Answers the ids erased and the
  * save's id.
  */
-function eraseAsOneSave(room: string, found: readonly NoteToErase[], request: { requestId?: string; by?: ForgetBy; archiveDelete?: ForgetNoteIntent["archiveDelete"]; askedInChat?: ForgetNoteIntent["askedInChat"]; shortened?: ShortenedNote[]; afterErase?: () => void; conversationIds?: readonly string[] }): { ids: string[]; writeId: string } {
+function eraseAsOneSave(room: string, found: readonly NoteToErase[], request: { requestId?: string; by?: ForgetBy; archiveDelete?: ForgetNoteIntent["archiveDelete"]; askedInChat?: ForgetNoteIntent["askedInChat"]; shortened?: ShortenedNote[]; beforeIntent?: () => void; afterErase?: () => void; conversationIds?: readonly string[] }): { ids: string[]; writeId: string } {
 	const deleting = request.archiveDelete === true;
 	let scope: StoredEraseScope;
 	let unreachable: number;
@@ -351,6 +308,7 @@ function eraseAsOneSave(room: string, found: readonly NoteToErase[], request: { 
 	// Before the erase, so the notes are never learned back from what the chat said before.
 	try {
 		keepAnswersSoFarOutOfLearningLocked(room, request.conversationIds ?? []);
+		request.beforeIntent?.();
 	} catch (error) {
 		throw notFinished(room, error, deleting);
 	}
@@ -382,10 +340,12 @@ function eraseAsOneSave(room: string, found: readonly NoteToErase[], request: { 
  *
  * `alsoIds` are the repeats the person ticked: listed again here under the lock, so only those that still repeat one
  * of the note's values go. A request sent again with the same `requestId` answers as the first and erases nothing more.
+ * `stillAllowed` throws where the asker lost the right to change the room while this waited for the lock.
  */
-export async function forgetNotes(agentId: string, request: { noteIds: readonly string[]; alsoIds?: readonly string[]; requestId?: string; by?: { person: string; space: string } }): Promise<NoteEraseResult> {
+export async function forgetNotes(agentId: string, request: { noteIds: readonly string[]; alsoIds?: readonly string[]; requestId?: string; by?: { person: string; space: string }; stillAllowed?: () => void }): Promise<NoteEraseResult> {
 	const room = createPersistentAgentInstance(agentId).agentId;
 	const result = await withRoomSaveLock(room, () => {
+		request.stillAllowed?.();
 		settleRoom(room);
 		// A Forget the settle could not finish keeps the scope it gathered: one gathered now, from what it already erased,
 		// would be smaller, so this one waits until that one is done.
@@ -420,6 +380,7 @@ export async function forgetNotes(agentId: string, request: { noteIds: readonly 
 		}
 		const missing = ids.filter((id) => !found.some((note) => note.id === id));
 		if (found.length === 0) return { erased: [], missing };
+		keepPlacesForgotten(room, [{ texts: found.flatMap((note) => note.wordings), at: Date.now() }]);
 		return { erased: eraseAsOneSave(room, found, request).ids, missing };
 	});
 	if (result.erased.length > 0) tellMemoryChanged(room);
@@ -446,6 +407,23 @@ export function refuseDeleteAskedOtherwise(agentId: string, noteIds: readonly st
 	const archived = new Set(load.archive.map((entry) => entry.id));
 	if (noteIds.some((id) => archived.has(id) && noteInUseHas(load.doc, id) !== askedInUse.has(id))) {
 		throw Object.assign(new Error(DELETE_CHANGED_SENTENCE), { statusCode: 409, code: "memory_delete_changed" });
+	}
+}
+
+/**
+ * Inside the caller's save lock, before a Delete for good: `shown` is each note with the words its question stood under.
+ * One brought back since, changed and archived again keeps its id, and the yes was never to its new words: nothing is
+ * deleted then. An id that is gone is no reason to refuse, nor a page that sends no words.
+ */
+export function refuseDeleteOfOtherWords(agentId: string, shown: readonly unknown[]): void {
+	const asked = shown.filter((note): note is { id: string; text: string } => typeof (note as any)?.id === "string" && typeof (note as any).text === "string");
+	if (asked.length === 0) return;
+	const load = loadMemoryDocument(createPersistentAgentInstance(agentId).agentId);
+	const words = (note: string) => comparableNoteText(withoutMustKeepMarkers(note));
+	const now = [...load.archive, ...load.doc.topics.flatMap((topic) => topic.entries)];
+	for (const { id, text } of asked) {
+		const under = now.filter((entry) => entry.id === id);
+		if (under.length > 0 && !under.some((entry) => words(entry.text) === words(text))) throw Object.assign(new Error(DELETE_CHANGED_SENTENCE), { statusCode: 409, code: "memory_delete_changed" });
 	}
 }
 
@@ -483,6 +461,9 @@ export function deleteForGoodLocked(agentId: string, noteIds: readonly string[])
 		return { id: note.id, wordings: note.wordings.filter((text) => !used.has(comparableNoteText(text))), exact: true };
 	});
 	if (found.length === 0) return [];
+	// What they had forgotten stays out of the room's search of its chat, also once its words are gone from here.
+	const forgotten = new Map(forgottenInArchive(room).map(({ id, at }) => [id, at]));
+	keepPlacesForgotten(room, found.flatMap((note) => (forgotten.has(note.id) ? [{ texts: note.wordings, at: forgotten.get(note.id)! }] : [])));
 	return eraseAsOneSave(room, found, { archiveDelete: true }).ids;
 }
 
@@ -492,6 +473,17 @@ export interface DeletedNote {
 	topic: string;
 	kind: MemoryEntry["kind"];
 	pinned?: true;
+	/** Where its words came from, and its mark as a way of working (ways-of-working.ts), so it comes back as what it was. */
+	origin?: MemoryEntry["origin"];
+	source?: string;
+	way?: string;
+	/** Its days, whether it was ticked, whether the person changed it, and the messages it came from. */
+	saved?: string;
+	status?: MemoryEntry["status"];
+	updated?: string;
+	learned?: string;
+	edited?: true;
+	parts?: string;
 	/** A note kept shortened: the words that stay, saved as a new note, which Undo takes out again. */
 	kept?: string;
 	/** And the words taken out, as the note wrote them (wordsTakenOut), which the row shows. */
@@ -509,7 +501,7 @@ export const CHAT_DELETE_MOST_BYTES = 768 * 1024;
 export const chatDeleteBytes = (notes: unknown): number => Buffer.byteLength(JSON.stringify(notes), "utf8");
 
 /** What a delete asked for in the chat did: the notes it took and its save, or refused before anything went. */
-export type ChatDelete = { notes: DeletedNote[]; saveId: string | null } | "not-allowed" | "too-long";
+export type ChatDelete = { notes: DeletedNote[]; saveId: string | null; /** Named notes left as they are: they say something else by now than the step read. */ changed?: Array<{ id: string; text: string }> } | "not-allowed" | "too-long";
 
 /**
  * A delete the person asked for in the chat (persistent-room-forget-tool.ts), on the desktop: the notes, by id, go at
@@ -518,11 +510,13 @@ export type ChatDelete = { notes: DeletedNote[]; saveId: string | null } | "not-
  * forgottenRowKey) is the save's request id: the same step run again answers what the first took and takes nothing more.
  * Answers each note's words, topic, kind and pin, which the step's result keeps for its Undo. `shorten` names, by id,
  * the words that stay of a note kept shortened: checked again here (wordsTakenOut), it is erased whole as the others
- * are and saved again shortened in the same save's span; one that no longer passes is left as it is. `allowed` is read
- * again under the lock; `beforeErase` runs right before the erase, after every refusal; `afterErase` is where a cut
+ * are and saved again shortened in the same save's span; one that no longer passes is left as it is. So is a note that
+ * says something else by now than in `read`: a correction made while the step waited was never meant. `allowed` is read
+ * again under the lock; `keepForUndo` keeps the notes for an answer a kill ends before its step's result is saved
+ * (turn-pieces-store.ts `forgot`), and where it throws nothing goes; `beforeErase` runs right before the erase, after every refusal; `afterErase` is where a cut
  * between the erase and the shortened notes' save lands, which the smokes use.
  */
-export async function deleteNotesAskedInChat(agentId: string, request: { noteIds: readonly string[]; shorten?: Readonly<Record<string, string>>; key: string; by?: ForgetBy; allowed: () => boolean; conversationIds?: readonly string[]; beforeErase?: () => void; afterErase?: () => void }): Promise<ChatDelete> {
+export async function deleteNotesAskedInChat(agentId: string, request: { noteIds: readonly string[]; /** What each said as the step read it. */ read?: Readonly<Record<string, string>>; shorten?: Readonly<Record<string, string>>; key: string; by?: ForgetBy; allowed: () => boolean; conversationIds?: readonly string[]; keepForUndo?: (notes: readonly DeletedNote[]) => void; beforeErase?: () => void; afterErase?: () => void }): Promise<ChatDelete> {
 	const room = createPersistentAgentInstance(agentId).agentId;
 	const done = await withRoomSaveLock(room, (): ChatDelete => {
 		if (!request.allowed()) return "not-allowed";
@@ -536,23 +530,25 @@ export async function deleteNotesAskedInChat(agentId: string, request: { noteIds
 		let ids = [...new Set(request.noteIds)].filter((id) => id && inMemory.has(id));
 		const notes: DeletedNote[] = [];
 		const shortened: ShortenedNote[] = [];
-		// A note changed since the step read it, so that its words that stay no longer come from it alone, is left as it is.
-		const changedSince: string[] = [];
+		// A note changed since the step read it is left as it is.
+		const changedSince: Array<{ id: string; text: string }> = [];
 		for (const topic of load.doc.topics) {
 			for (const entry of topic.entries) {
 				if (!ids.includes(entry.id)) continue;
 				const kept = Object.hasOwn(request.shorten ?? {}, entry.id) ? request.shorten![entry.id]!.trim() : undefined;
 				const removed = kept === undefined ? null : wordsTakenOut(entry.text, kept);
-				if (kept !== undefined && removed === null) {
-					changedSince.push(entry.id);
+				const was = Object.hasOwn(request.read ?? {}, entry.id) ? request.read![entry.id] : undefined;
+				if ((kept !== undefined && removed === null) || (was !== undefined && was !== entry.text)) {
+					changedSince.push({ id: entry.id, text: entry.text });
 					continue;
 				}
-				notes.push({ text: entry.text, topic: topic.title, kind: entry.kind, ...(entry.pinned ? { pinned: true as const } : {}), ...(kept !== undefined && removed !== null ? { kept, removed } : {}) });
+				notes.push({ text: entry.text, topic: topic.title, kind: entry.kind, ...(entry.pinned ? { pinned: true as const } : {}), ...(entry.origin ? { origin: entry.origin } : {}), ...(entry.source ? { source: entry.source } : {}), ...(entry.way ? { way: entry.way } : {}), saved: entry.saved, ...(entry.status ? { status: entry.status } : {}), ...(entry.updated ? { updated: entry.updated } : {}), ...(entry.learned ? { learned: entry.learned } : {}), ...(entry.edited ? { edited: true as const } : {}), ...(entry.parts ? { parts: entry.parts } : {}), ...(kept !== undefined && removed !== null ? { kept, removed } : {}) });
 				if (kept !== undefined) shortened.push({ topic: topic.title, entry: { ...entry, text: kept } });
 			}
 		}
-		ids = ids.filter((id) => !changedSince.includes(id));
-		if (notes.length === 0) return { notes: [], saveId: null };
+		ids = ids.filter((id) => !changedSince.some((note) => note.id === id));
+		const changed = changedSince.length > 0 ? { changed: changedSince } : {};
+		if (notes.length === 0) return { notes: [], saveId: null, ...changed };
 		// Before anything goes: an Undo that could not be sent would leave them gone.
 		if (chatDeleteBytes(notes) > CHAT_DELETE_MOST_BYTES) return "too-long";
 		let found: NoteToErase[];
@@ -565,8 +561,8 @@ export async function deleteNotesAskedInChat(agentId: string, request: { noteIds
 		// the note erased and its save waiting, refusing every later change to memory.
 		withShortenedNotes(load.doc, shortened);
 		request.beforeErase?.();
-		const erased = eraseAsOneSave(room, found, { requestId: request.key, askedInChat: true, shortened, ...(request.afterErase ? { afterErase: request.afterErase } : {}), ...(request.by ? { by: request.by } : {}), ...(request.conversationIds ? { conversationIds: request.conversationIds } : {}) });
-		return { notes, saveId: erased.writeId };
+		const erased = eraseAsOneSave(room, found, { requestId: request.key, askedInChat: true, shortened, beforeIntent: () => request.keepForUndo?.(notes), ...(request.afterErase ? { afterErase: request.afterErase } : {}), ...(request.by ? { by: request.by } : {}), ...(request.conversationIds ? { conversationIds: request.conversationIds } : {}) });
+		return { notes, saveId: erased.writeId, ...changed };
 	});
 	if (typeof done === "object" && done.notes.length > 0) tellMemoryChanged(room);
 	return done;

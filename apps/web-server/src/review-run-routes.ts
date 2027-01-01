@@ -29,6 +29,7 @@ import {
 	startReviewRun,
 } from "./review-run.js";
 import { withRoomSaveLock } from "./memory-commit.js";
+import { throwIfRefusedOnceWaited } from "./room-thread-routes.js";
 import { registerStartupResume, startedModelCanRun } from "./memory-resume.js";
 import { saveWithOpenConversationCheck } from "./persistent-agents.js";
 import { roomCallWait } from "./model-call-causes.js";
@@ -167,6 +168,7 @@ export function registerReviewRunRoutes(app: FastifyInstance, deps: ReviewRunRou
 			const id = roomId(req);
 			return await withRoomSaveLock(id, async () => {
 				await waitForMemoryRoomTurn(id);
+				throwIfRefusedOnceWaited(req, id);
 				return saveWithOpenConversationCheck(id, () => approveReviewRun(id, runIdOf(req)));
 			});
 		} catch (e) {

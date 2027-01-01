@@ -42,6 +42,7 @@ import { scanInvisibleUnicode, skillFileList, SkillTooBigError, type InvisibleUn
 import { fetchRepoCheckout, getCheckout, scriptFiles, listRemoteRefs, parseSkillFrontmatter, refCommit, registerCheckout, removeCheckout, repoFailureOf, repoSkillFiles, resolveRepoSource, scanRepoSkills, shownRepositoryAddress, skillKeptUnder, skillVersion, vendorRepoSkill, type RepoAskOptions, type RepoCheckout, type RepoReachReason, type SkillScripts } from "./skills-repo-fetch.js";
 import { agentSkillsDir, installedSkillFilesSha256, isSkillId, isSystemFile, listSkillFiles, readSkillFileText, readSkillIdentity, readSkillProvenance, replaceSkillDir, sha256, skillFilesSha256, writeSkillProvenance, type SkillProvenance, type SkillRefKind, type SkillRepository } from "./skills-store.js";
 import { SKILL_UPDATE_FAILED_LINE, SKILL_UPDATE_NOT_FETCHED, type SkillTooBig } from "../../web-ui/src/skill-source-copy.js";
+import { changeKept } from "./skill-versions.js";
 import { isSharedServer } from "./server-hooks.js";
 
 /**
@@ -700,13 +701,13 @@ function swapIn(id: string, request: SkillUpdateRequest, options: UpdateOptions)
 	if (next.tooBig) return { ok: false, status: 413, refusal: next.tooBig };
 	const repository: SkillRepository = { ...record.repository, path: candidate.path, commit: candidate.commit, filesSha256: candidate.filesSha256 };
 	try {
-		replaceSkillDir(id, (fresh) => {
+		changeKept(id, "update", { files: true }, () => replaceSkillDir(id, (fresh) => {
 			const vendored = vendorRepoSkill(checkout.dir, candidate.path, fresh);
 			// The held checkout is the one the check measured; what landed is checked all the same.
 			if (skillFilesSha256(fresh, next.files) !== candidate.filesSha256) throw new UpdateUnreadable();
 			const manifest = readSkillFileText(fresh, "SKILL.md");
 			writeSkillProvenance(fresh, { ...record, license: vendored.license ?? record.license, sha256: sha256(manifest), repository, ...(identity ? { identity } : {}) });
-		});
+		}));
 	} catch (error) {
 		if (error instanceof SkillTooBigError) return { ok: false, status: 413, refusal: error.refusal };
 		if (error instanceof UpdateUnreadable || (error instanceof Error && error.message === "skill not found in checkout")) return unreadable();

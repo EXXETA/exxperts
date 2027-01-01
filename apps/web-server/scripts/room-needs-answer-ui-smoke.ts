@@ -4,19 +4,25 @@
 // so nothing is fetched.
 //
 // On this computer, with two windows open:
-// - the room's card on Rooms shows "Input needed" in place of Answering, and
+// - the room's card on Rooms says "Waits for you" in place of Working, and
 //   Resume steps back in to the card;
 // - inside another room the sidebar's row for the room carries the orange dot named "Needs your input";
-// - inside another room one notice names the room, for a screen reader alone; it
-//   leaves on its own after a while, and does not come back for that wait;
+// - inside another room nothing lies over the chat where the list of rooms stands
+//   beside it, open or folded: its row says it, and a screen reader hears which room
+//   asks what. In a window too narrow for the list one note names the room and what
+//   it asks, and takes no focus; Open goes to the card, and it answers nothing
+//   itself; closed, or gone on its own after a while, it does not come back for that
+//   question;
 //   each window raises one system notification per wait under one tag for the
 //   room, whatever number of reads follows: the room's own window as the card
 //   comes, with the card's question as on main, any other window naming only
 //   the room; a new wait raises them again;
+// - the other window's All rooms, its pointer resting on what waits, says within seconds that the card was answered in the
+//   room, and the row there turns into Answered in its place;
 // - the mark goes once the card is answered, once the answer is stopped, and
 //   once exxperts restarts, with no notice showing after the restart.
-// On a shared server, the person whose answer asks sees "Input needed", and
-// another person in the room sees Answering alone, with no notice and no
+// On a shared server, the person whose answer asks sees "Waits for you", and
+// another person in the room sees Working alone, with no notice and no
 // notification.
 //
 // Every row runs and reports, so a run against an older page shows each one
@@ -30,14 +36,16 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { withoutNotOpenedYet } from "./not-opened-yet.js";
+import { stateOf } from "./smoke-all-rooms.js";
 import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
 import { smokeServerArgs, startSmokeServer } from "./smoke-server-start.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { allRoomsLink, openAppHome } from "./smoke-open-app.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { NOT_NOW, pageCardQuestion, roomNeedsAnswer } from "../src/room-box/card-text.js";
-import { INPUT_NEEDED_DOT, INPUT_NEEDED_MARK, OPEN_TO_ANSWER_LINE } from "../../web-ui/src/turn-running-words.js";
+import { OPEN_TO_ANSWER_LINE, YOUR_TURN_MARK } from "../../web-ui/src/turn-running-words.js";
 
 const waitUntil = waitEvery(100, 30_000);
 
@@ -71,7 +79,7 @@ const gateway = http.createServer((req, res) => {
 	req.on("data", (chunk) => { body += chunk; });
 	req.on("end", () => {
 		const parsed = JSON.parse(body || "{}");
-		const messages: any[] = Array.isArray(parsed.messages) ? parsed.messages : [];
+		const messages: any[] = withoutNotOpenedYet(Array.isArray(parsed.messages) ? parsed.messages : []);
 		// The person's newest asking message, and how often the model has spoken since.
 		const asking = messages.map((message) => message?.role === "user" && JSON.stringify(message?.content ?? "").includes(ASK_WORD)).lastIndexOf(true);
 		const spoken = asking < 0 ? 0 : messages.slice(asking + 1).filter((message) => message?.role === "assistant").length;
@@ -111,8 +119,7 @@ function startServer(home: string, env: Record<string, string>, port: number, sh
 	const fullEnv = smokeHomeEnv(home, { ...env, PORT: String(port) }) as NodeJS.ProcessEnv;
 	let child: ChildProcessWithoutNullStreams;
 	if (shared) {
-		const args = smokeServerArgs(repoRoot, fullEnv);
-		args.splice(args.length - 1, 0, "--import", teamEntry);
+		const args = smokeServerArgs(repoRoot, fullEnv, { imports: [teamEntry] });
 		child = spawn(process.execPath, args, { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: fullEnv }) as ChildProcessWithoutNullStreams;
 	} else {
 		child = startSmokeServer({ env: fullEnv });
@@ -186,17 +193,22 @@ async function openWindow(context: BrowserContext, baseUrl: string): Promise<Win
 }
 
 const cardOf = (page: Page, room: string) => page.locator(".persistent-agent-card").filter({ has: page.getByRole("heading", { name: room, exact: true }) });
-// What its door says it is doing: the words of its handle's light.
-const badgesOf = (page: Page, room: string) => cardOf(page, room).locator(".door-handle .sr-only").allTextContents();
+// What its door says it is doing: the words under its name.
+const badgesOf = (page: Page, room: string) => stateOf(cardOf(page, room));
 const notified = (page: Page) => page.evaluate(() => (window as any).__notified as { title: string; body: string; tag: string }[]);
-/** The notice a screen reader hears; the eye has the dot beside the room's name. */
-const noticeOf = (page: Page, room: string) => page.locator('p.sr-only[role="status"]').filter({ hasText: `${roomNeedsAnswer(room)}.` });
+/** The note that the room asks something: its words are a live region, so a screen reader hears them too. */
+const noticeOf = (page: Page, room: string) => page.locator(".room-asks-note").filter({ has: page.locator('p[role="status"]', { hasText: `${room} asks:` }) }).filter({ visible: true });
+/** The same words where they are only heard, or seen too. */
+const heardOf = (page: Page, room: string) => page.locator('.room-asks-note p[role="status"]', { hasText: `${room} asks:` });
+/** Too narrow for the list of rooms, or as wide as before. */
+const narrow = (page: Page) => page.setViewportSize({ width: 700, height: 900 });
+const wide = (page: Page) => page.setViewportSize({ width: 1440, height: 900 });
 const askPanel = (page: Page) => page.locator(".ask-panel");
 
 async function toRooms(page: Page): Promise<void> {
 	const back = page.getByRole("button", { name: "Back to rooms" });
 	if (await back.count()) await back.first().click();
-	else await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
+	else await allRoomsLink(page).click();
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 }
 async function enter(page: Page, room: string): Promise<void> {
@@ -227,16 +239,16 @@ async function twoMoreReads(window: Window): Promise<void> {
 }
 /** Null when the room's card shows the mark alone, else what it shows. */
 async function showsMark(page: Page, room: string): Promise<RowResult> {
-	await waitUntil(async () => (await badgesOf(page, room)).includes(INPUT_NEEDED_MARK), `${room}'s card shows the mark`).catch(() => undefined);
+	await waitUntil(async () => (await badgesOf(page, room)).includes(YOUR_TURN_MARK), `${room}'s card shows the mark`).catch(() => undefined);
 	const badges = await badgesOf(page, room);
-	if (JSON.stringify(badges) !== JSON.stringify([INPUT_NEEDED_MARK])) return `the card's badges read ${JSON.stringify(badges)}`;
+	if (JSON.stringify(badges) !== JSON.stringify([YOUR_TURN_MARK])) return `the card's badges read ${JSON.stringify(badges)}`;
 	return null;
 }
 /** Null once the room's card has no mark, else what it still shows. */
 async function markGone(page: Page, room: string): Promise<RowResult> {
-	await waitUntil(async () => !(await badgesOf(page, room)).includes(INPUT_NEEDED_MARK), `${room}'s mark goes`).catch(() => undefined);
+	await waitUntil(async () => !(await badgesOf(page, room)).includes(YOUR_TURN_MARK), `${room}'s mark goes`).catch(() => undefined);
 	const badges = await badgesOf(page, room);
-	return badges.includes(INPUT_NEEDED_MARK) ? `the card still reads ${JSON.stringify(badges)}` : null;
+	return badges.includes(YOUR_TURN_MARK) ? `the card still reads ${JSON.stringify(badges)}` : null;
 }
 
 const servers: ChildProcessWithoutNullStreams[] = [];
@@ -301,45 +313,94 @@ try {
 		await toRooms(a.page);
 		const b = await openWindow(context, desk.baseUrl);
 
-		await row("the room's card shows Input needed in place of Answering, in both windows", async () => {
+		await row("the room's card says it waits for an answer in place of Working, in both windows", async () => {
 			return (await showsMark(a.page, WAITING)) ?? (await showsMark(b.page, WAITING));
 		});
 		await row("another room's card shows no mark", async () => {
 			const badges = await badgesOf(a.page, OTHER);
-			return badges.includes(INPUT_NEEDED_MARK) ? `it reads ${JSON.stringify(badges)}` : null;
+			return badges.includes(YOUR_TURN_MARK) ? `it reads ${JSON.stringify(badges)}` : null;
 		});
 		await enter(a.page, OTHER);
 		// Read at once: the notice leaves on its own a few seconds after it shows.
-		await row("inside another room one notice names the room for a screen reader, with no card", async () => {
+		const wanted = `${WAITING} asks: ${pageCardQuestion(new URL(askedSite(1)).host)}`;
+		await row("beside the list of rooms, open or folded, nothing lies over the chat, and a screen reader hears which room asks what", async () => {
+			await heardOf(a.page, WAITING).waitFor({ state: "attached", timeout: 15_000 });
+			const over = async () => {
+				const { width, height } = (await heardOf(a.page, WAITING).boundingBox()) ?? { width: 0, height: 0 };
+				return width > 1 || height > 1 || (await a.page.locator(".room-asks-note :is(button, svg)").count()) > 0;
+			};
+			const heard = ((await heardOf(a.page, WAITING).textContent()) ?? "").trim();
+			if (heard !== wanted) return `a screen reader hears ${JSON.stringify(heard)}`;
+			if (await over()) return "it lies over the chat";
+			await a.page.getByRole("button", { name: "Hide sidebar" }).click();
+			const folded = await over();
+			await a.page.getByRole("button", { name: /^Show sidebar/ }).click();
+			return folded ? "it lies over the chat beside the folded list" : null;
+		});
+		await row("in a window too narrow for the list one note names the room and what it asks, and leaves the keys in the box", async () => {
+			await a.page.locator(".composer-box textarea").first().focus();
+			await narrow(a.page);
 			await noticeOf(a.page, WAITING).waitFor({ timeout: 15_000 });
 			const count = await noticeOf(a.page, WAITING).count();
-			if (count !== 1) return `${count} notices`;
-			const cards = await a.page.locator(".room-toast").count();
-			return cards === 0 ? null : `${cards} cards show`;
+			if (count !== 1) return `${count} notes`;
+			const said = (await noticeOf(a.page, WAITING).locator("p").innerText()).trim();
+			if (said !== wanted) return `it reads ${JSON.stringify(said)}, not ${JSON.stringify(wanted)}`;
+			const buttons = await noticeOf(a.page, WAITING).getByRole("button").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
+			if (JSON.stringify(buttons) !== JSON.stringify([`Open ${WAITING}`, "Close"])) return `its buttons are ${JSON.stringify(buttons)}`;
+			const covers = await a.page.evaluate(() => {
+				const note = document.querySelector(".room-asks-note.is-shown")!.getBoundingClientRect();
+				return [...document.querySelectorAll(".topbar :is(button, a)")].map((one) => ({ is: one.textContent || one.getAttribute("aria-label"), at: one.getBoundingClientRect() }))
+					.filter(({ at }) => at.width > 0 && at.left < note.right && at.right > note.left && at.top < note.bottom && at.bottom > note.top).map(({ is }) => is);
+			});
+			if (covers.length > 0) return `it covers ${covers.join(", ")}`;
+			return (await a.page.evaluate(() => document.activeElement?.tagName)) === "TEXTAREA" ? null : "the keys left the message box";
 		});
-		await row("inside another room, the sidebar's row for the waiting room carries the dot named Needs your input, and the open room's row says nothing", async () => {
-			const markOf = (room: string) => a.page.locator("aside.rooms-sidebar a.rooms-sidebar-row").filter({ has: a.page.locator(".rooms-sidebar-name", { hasText: new RegExp(`^${room}$`) }) }).locator(".rooms-sidebar-mark").evaluateAll((marks) => marks.map((mark) => mark.getAttribute("aria-label") ?? mark.textContent ?? ""));
-			await waitUntil(async () => JSON.stringify(await markOf(WAITING)) === JSON.stringify([INPUT_NEEDED_DOT]), "the waiting room's row is marked").catch(() => undefined);
+		await wide(a.page);
+		await row("inside another room, the waiting room's row in the sidebar says that it waits, and the open room's row doesn't", async () => {
+			const markOf = (room: string) => a.page.locator("aside.rooms-sidebar a.rooms-sidebar-row").filter({ has: a.page.locator(".rooms-sidebar-name", { hasText: new RegExp(`^${room}$`) }) }).locator(".rooms-sidebar-line").evaluateAll((lines) => lines.map((line) => (line as HTMLElement).dataset.words ?? ""));
+			await waitUntil(async () => JSON.stringify(await markOf(WAITING)) === JSON.stringify(["Waits for you"]), "the waiting room's row is marked").catch(() => undefined);
 			const marks = { waiting: await markOf(WAITING), open: await markOf(OTHER) };
-			return JSON.stringify(marks) === JSON.stringify({ waiting: [INPUT_NEEDED_DOT], open: [] }) ? null : `the rows read ${JSON.stringify(marks)}`;
+			// The open room's row holds the first words of its last answer, where it has one, and no wait.
+			return JSON.stringify(marks.waiting) === JSON.stringify(["Waits for you"]) && !/waits/i.test(marks.open.join(" ")) && marks.open.length <= 1 ? null : `the rows read ${JSON.stringify(marks)}`;
 		});
-		await row("its row in the sidebar steps back in to the card, and the notice goes", async () => {
+		await row("its row in the sidebar steps back in to the card, saying all along that it waits, and the notice goes", async () => {
+			// A page that never had the room open knows from the list alone that it waits.
+			await a.page.reload();
+			await a.page.locator("aside.rooms-sidebar a.rooms-sidebar-row", { hasText: WAITING }).locator("[data-words='Waits for you']").waitFor();
+			await a.page.waitForTimeout(1_000);
+			// Its chat is read a moment later, as on a busy computer. What the row says in every picture the browser draws until then:
+			const CHAT_READ = "**/api/persistent-agents/*/threads/*";
+			await a.page.route(CHAT_READ, (route) => setTimeout(() => void route.continue(), 400));
+			await a.page.evaluate((name) => {
+				const said: string[] = (window as unknown as { rowSaid: string[] }).rowSaid = [];
+				const film = { look() {
+					const line = [...document.querySelectorAll("aside.rooms-sidebar a.rooms-sidebar-row")].find((one) => one.querySelector(".rooms-sidebar-name")?.textContent === name)?.querySelector<HTMLElement>(".rooms-sidebar-line")?.dataset.words ?? "";
+					if (said.at(-1) !== line) said.push(line);
+					requestAnimationFrame(film.look);
+				} };
+				film.look();
+			}, WAITING);
 			await a.page.locator("aside.rooms-sidebar a.rooms-sidebar-row").filter({ has: a.page.locator(".rooms-sidebar-name", { hasText: new RegExp(`^${WAITING}$`) }) }).click();
 			await askPanel(a.page).waitFor({ timeout: 20_000 });
-			return (await noticeOf(a.page, WAITING).count()) === 0 ? null : "the notice stays in the room";
+			await a.page.waitForTimeout(500);
+			await a.page.unroute(CHAT_READ);
+			const said = await a.page.evaluate(() => (window as unknown as { rowSaid: string[] }).rowSaid);
+			if (said.length !== 1) return `its row read ${JSON.stringify(said)}`;
+			return (await heardOf(a.page, WAITING).count()) === 0 ? null : "the notice stays in the room";
 		});
-		await row("each window raises one notification for the wait, under the room's tag: the room's own window as the card came, the other with fixed words", async () => {
+		await row("each window raises one notification for the wait, under the room's tag and in fixed words", async () => {
 			await twoMoreReads(b);
 			const [fromA, fromB] = [await notified(a.page), await notified(b.page)];
 			const titled = [...fromA, ...fromB].every((note) => note.title === roomNeedsAnswer(WAITING) && note.tag === tagOf(WAITING));
-			// The room's own window names the card's question, as on main; the other names only the room.
-			return fromA.length === 1 && fromB.length === 1 && titled && fromA[0]!.body === pageCardQuestion(new URL(askedSite(1)).host) && fromB[0]!.body === OPEN_TO_ANSWER_LINE ? null : `the windows raised ${JSON.stringify({ a: fromA, b: fromB })}`;
+			// A question can name words from the person's files: none of it stands on the screen outside the app.
+			return fromA.length === 1 && fromB.length === 1 && titled && fromA[0]!.body === OPEN_TO_ANSWER_LINE && fromB[0]!.body === OPEN_TO_ANSWER_LINE ? null : `the windows raised ${JSON.stringify({ a: fromA, b: fromB })}`;
 		});
 		// The first card answered in the room, the second comes there; the person leaves with it waiting.
 		const aBeforeSecond = (await notified(a.page)).length;
 		await notNow(a.page, askedSite(2));
 		await toRooms(a.page);
 		await enter(a.page, OTHER);
+		await narrow(a.page);
 		await row("a second question in the same answer gets its own notice once the person has left, and its own notification", async () => {
 			await noticeOf(a.page, WAITING).waitFor({ timeout: 15_000 }).catch(() => undefined);
 			const notices = await noticeOf(a.page, WAITING).count();
@@ -353,9 +414,20 @@ try {
 			const notices = await noticeOf(a.page, WAITING).count();
 			return notices === 0 ? null : `${notices} notices came back`;
 		});
+		await wide(a.page);
 		await toRooms(a.page);
+		await toRooms(b.page);
+		const asked = cardOf(b.page, WAITING);
+		await asked.getByText(YOUR_TURN_MARK).waitFor({ timeout: 15_000 });
 		await cardOf(a.page, WAITING).getByRole("link").click();
+		await askPanel(a.page).waitFor({ timeout: 20_000 });
+		await asked.hover();
 		await notNow(a.page);
+		await row("the other window's All rooms follows an answer given in the room within seconds, its pointer still on the door", async () => {
+			await waitUntil(async () => !(await badgesOf(b.page, WAITING)).includes(YOUR_TURN_MARK), "the door follows", 3_000);
+			return null;
+		});
+		await toRooms(b.page);
 		await desk.settled(WAITING);
 		await toRooms(a.page);
 		await row("once the card is answered, the mark goes in both windows", async () => (await markGone(a.page, WAITING)) ?? (await markGone(b.page, WAITING)));
@@ -380,6 +452,18 @@ try {
 			await askPanel(a.page).waitFor({ timeout: 20_000 });
 			return null;
 		});
+		// The other window, in another room: the note leads to the card, and a closed one stays closed.
+		await enter(b.page, OTHER);
+		await narrow(b.page);
+		await row("the note closes, and later reads do not bring it back", async () => {
+			await noticeOf(b.page, WAITING).waitFor({ timeout: 15_000 });
+			await noticeOf(b.page, WAITING).getByRole("button", { name: "Close" }).click();
+			if ((await noticeOf(b.page, WAITING).count()) !== 0) return "it stays";
+			await twoMoreReads(b);
+			return (await noticeOf(b.page, WAITING).count()) === 0 ? null : "it came back";
+		});
+		await wide(b.page);
+		await toRooms(b.page);
 		await a.page.locator(".composer-box .stop-btn").click();
 		await askPanel(a.page).waitFor({ state: "detached", timeout: 15_000 });
 		await desk.settled(WAITING);
@@ -391,6 +475,7 @@ try {
 		await ask(a.page);
 		await toRooms(a.page);
 		await enter(a.page, OTHER);
+		await narrow(a.page);
 		await noticeOf(a.page, WAITING).waitFor({ timeout: 15_000 });
 		await showsMark(b.page, WAITING);
 		await desk.restart();
@@ -400,6 +485,7 @@ try {
 			await waitUntil(async () => (await noticeOf(a.page, WAITING).count()) === 0, "the notice goes").catch(() => undefined);
 			return (await noticeOf(a.page, WAITING).count()) === 0 ? null : "a notice shows after the restart";
 		});
+		await wide(a.page);
 		await toRooms(a.page);
 
 		// A question that came while the window was in front: once the person has left the room and the window has gone to the background, its notification comes.
@@ -409,6 +495,15 @@ try {
 		await ask(a.page);
 		await toRooms(a.page);
 		await a.page.evaluate(() => { (window as any).__focused = false; });
+		await enter(a.page, OTHER);
+		await narrow(a.page);
+		await row("Open on the note goes to the room, its card still waiting for the answer", async () => {
+			await noticeOf(a.page, WAITING).getByRole("button", { name: `Open ${WAITING}` }).click({ timeout: 15_000 });
+			await askPanel(a.page).waitFor({ timeout: 20_000 });
+			return (await noticeOf(a.page, WAITING).count()) === 0 ? null : "the note stays in the room";
+		});
+		await wide(a.page);
+		await toRooms(a.page);
 		await row("a question seen with the window in front notifies once the window has gone to the background", async () => {
 			await twoMoreReads(a);
 			const shown = await notifiedSince(a, aBeforeFront);
@@ -427,6 +522,7 @@ try {
 		}
 		const c = await openWindow(context, desk.baseUrl);
 		await enter(c.page, OTHER);
+		await narrow(c.page);
 		const anyNotice = noticeOf(c.page, WAITING).or(noticeOf(c.page, SECOND));
 		await anyNotice.first().waitFor({ timeout: 15_000 });
 		const firstTold = (await noticeOf(c.page, WAITING).count()) === 1 ? WAITING : SECOND;
@@ -439,6 +535,7 @@ try {
 			await noticeOf(c.page, secondTold).waitFor({ timeout: 20_000 }).catch(() => undefined);
 			return (await noticeOf(c.page, secondTold).count()) === 1 ? null : `the window shows ${JSON.stringify(await anyNotice.allInnerTexts())}`;
 		});
+		await wide(c.page);
 		await toRooms(c.page);
 		await cardOf(a.page, secondTold).getByRole("link").click();
 		await notNow(a.page);
@@ -460,7 +557,7 @@ try {
 		await row("a read begun on Rooms that ends after Resume raises no notice inside the room", async () => {
 			await waitUntil(() => late.listReads() > readsBefore, "the held read has ended");
 			await late.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-			const notices = await noticeOf(late.page, WAITING).count();
+			const notices = await heardOf(late.page, WAITING).count();
 			return notices === 0 ? null : "the room's own notice shows inside it";
 		});
 		await notNow(late.page);
@@ -487,19 +584,19 @@ try {
 		await enter(lena.page, TEAM);
 		await ask(lena.page);
 		await toRooms(lena.page);
-		await row("shared server: the person whose answer asks sees Input needed in place of Answering", () => showsMark(lena.page, TEAM));
+		await row("shared server: the person whose answer asks sees that it waits for their answer in place of Working", () => showsMark(lena.page, TEAM));
 		// Ben's window, open on Rooms since before the answer began, reads the rooms again when he comes back to it.
 		await ben.page.evaluate(() => window.dispatchEvent(new Event("focus")));
-		await row("shared server: another person sees Answering alone", async () => {
-			await waitUntil(async () => (await badgesOf(ben.page, TEAM)).includes("Answering"), "Ben's card says Answering").catch(() => undefined);
+		await row("shared server: another person sees Working alone", async () => {
+			await waitUntil(async () => (await badgesOf(ben.page, TEAM)).includes("Working"), "Ben's card says Working").catch(() => undefined);
 			await twoMoreReads(ben);
 			const badges = await badgesOf(ben.page, TEAM);
-			return JSON.stringify(badges) === JSON.stringify(["Answering"]) ? null : `Ben's card reads ${JSON.stringify(badges)}`;
+			return JSON.stringify(badges) === JSON.stringify(["Working"]) ? null : `Ben's card reads ${JSON.stringify(badges)}`;
 		});
 		await row("shared server: another person gets no notice and no notification", async () => {
 			await enter(ben.page, BENS);
 			await twoMoreReads(ben);
-			const notices = await noticeOf(ben.page, TEAM).count();
+			const notices = await heardOf(ben.page, TEAM).count();
 			const shown = await notified(ben.page);
 			return notices === 0 && shown.length === 0 ? null : `Ben has ${notices} notices and ${JSON.stringify(shown)}`;
 		});

@@ -7,13 +7,18 @@
 // text files that aren't UTF-8. Row 5: a deck in a folder, and one in the
 // old format. Row 6: a long read names the line it goes on from, and loses none.
 // Row 7: a file that changed since the room read it is named before the next
-// message, until it is read again.
+// message, until it is read again. Row 8: in a table of a PDF, Word file or
+// deck, a figure stands under the head of its column. Row 9: raised
+// figures and struck-out words of a Word file.
 // Run: npm run smokes -- read-whole-document
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import JSZip from "jszip";
 import * as XLSX from "xlsx";
+
+import { lettersOf } from "../../web-ui/src/components/file-previews/text-letters.js";
+import { pdf } from "./pdf-stand-ins.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -169,7 +174,7 @@ try {
 		for (const [where, text] of await bothReads("sales.xlsx", bytes)) has(where, text, "1. Customers (2 rows × 1 columns)", "2. Sales 2026 (252 rows × 2 columns)", "| Quellwerk |", "Comments on cells, charts and pictures are not read.");
 		for (const [where, text] of await bothReads("sales.xlsx", bytes, { sheet: "Sales 2026", offset: 201, limit: 100 })) has(where, text, "| 200 | 2000 |", "| 250 | 2500 |", "|  | 313750 |");
 		for (const [where, text] of await bothReads("sales.xlsx", bytes, { sheet: 2 })) has(where, text, "| 1 | 10 |", "Use offset=31 to continue.");
-		has("search", await call("search_file", { query: "2500" }), "sales.xlsx", "only the first sheet's opening rows were searched");
+		has("search", await call("search_file", { query: "2500" }), "sales.xlsx:", "[sheet Sales 2026]", "250 | 2500");
 	});
 
 	await row("4. text files that aren't UTF-8 keep their letters", async () => {
@@ -178,7 +183,11 @@ try {
 		const windows = Buffer.from(Array.from(umlauts, (letter) => ({ "€": 0x80, "„": 0x84, "“": 0x93 })[letter] ?? letter.charCodeAt(0)));
 		for (const [name, bytes] of [["utf8.txt", Buffer.from(umlauts)], ["windows.csv", windows], ["utf16le.txt", utf16], ["utf16be.txt", Buffer.from(utf16).swap16()]] as const) {
 			for (const [where, text] of await bothReads(name, bytes)) has(`${name} ${where}`, text, umlauts.trim());
+			// And the page beside the chat shows the same.
+			assert(lettersOf(bytes) === umlauts, `${name} beside the chat: ${JSON.stringify(lettersOf(bytes))}`);
 		}
+		for (const [bytes, wanted] of [[Buffer.from("Möller, ö").subarray(0, 10), "Möller, "], [Buffer.from("Plain").subarray(0, 4), "Plai"], [Buffer.from("abc ö").subarray(0, 5), "abc "]] as const) assert(lettersOf(bytes, true) === wanted, `a file's first bytes, cut in a letter: ${JSON.stringify(lettersOf(bytes, true))}`);
+		assert(lettersOf(Buffer.concat([Buffer.from("Möller, Süd, "), Buffer.from([0xc3])])).startsWith("Möller, Süd, "), "one broken letter spoils no other");
 		// Bytes that only start as marked text stay what they were: a file the room can't read.
 		fs.writeFileSync(path.join(shelf, "blob.dat"), Buffer.from([0xff, 0xfe, 0, 0, 1, 0, 0, 0]));
 		const blob = await call("read_file", { name: "blob.dat" }).catch((error: Error) => error.message);
@@ -285,6 +294,48 @@ try {
 		await call("read", { path: "talk.key" });
 		fs.writeFileSync(deck, "-----BEGIN PRIVATE KEY-----");
 		assert(!/now \d+ bytes/.test(await named()), `a key's size is given: ${await named()}`);
+	});
+	await row("8. in a table with empty cells each figure keeps its column", async () => {
+		const HEAD = ["Text", "Out", "In"], PAID = ["Rent", "150.00", ""], CAME = ["Rent", "", "150.00"];
+		/** Where the figure stands: under which of the heads its last letter is. */
+		const statement = (cells: string[]) => pdf([HEAD, cells].flatMap((row, line) => row.map((text, at) => (text ? `BT /F1 10 Tf ${[20, 160, 260][at]} ${150 - line * 20} Td (${text}) Tj ET` : ""))).join(" ") + " BT /F1 10 Tf 20 90 Td (A line of plain words) Tj ET", "/Font << /F1 5 0 R >>", ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]);
+		for (const [cells, under] of [[PAID, "Out"], [CAME, "In"]] as const) for (const [where, text] of await bothReads(`statement ${under}.pdf`, statement([...cells]))) {
+			const [head, line] = ["Text", "Rent"].map((first) => text.split("\n").find((each) => each.startsWith(first)) ?? "") as [string, string];
+			assert(head.indexOf(under) === line.indexOf("150.00") && line.includes("150.00"), `${where}: 150.00 stands under ${under}, got\n${head}\n${line}`);
+			has(where, text, "\nA line of plain words");
+		}
+		const words = pdf([[20, 150, "1."], [60, 150, "First point"], [20, 130, "2."], [60, 130, "Second point"], [20, 100, "WIDE"], [90, 100, "TITLE"], [20, 80, "Plain words below"]].map(([x, y, text]) => `BT /F1 10 Tf ${x} ${y} Td (${text}) Tj ET`).join(" "), "/Font << /F1 5 0 R >>", ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]);
+		for (const [where, text] of await bothReads("list.pdf", words)) has(where, text, "1. First point\n2. Second point\nWIDE TITLE\nPlain words below");
+		// As an earlier version read it: one that lost the columns isn't given again.
+		const cache = persistentRoomReadingCacheDirPath(ROOM_ID), record = path.join(cache, fs.readdirSync(cache).find((name) => name.endsWith(".json") && fs.readFileSync(path.join(cache, name), "utf-8").includes("statement In.pdf"))!);
+		fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf-8")), reader: 2 }));
+		fs.writeFileSync(record.replace(".json", ".txt"), "[page 1]\nText Out In\nRent 150.00");
+		assert(!(await call("read_file", { name: "statement In.pdf" })).includes("Text Out In"), "a PDF read before is read again");
+		const cell = (text: string, more = "") => `<w:tc><w:tcPr>${more}</w:tcPr>${paragraph(text ? run(text) : "")}</w:tc>`;
+		const word = async (cells: string) => {
+			const zip = await JSZip.loadAsync(await wordFile());
+			zip.file("word/document.xml", `<w:document ${W}><w:body>${paragraph(run("Costs"))}<w:tbl><w:tr>${HEAD.map((text) => cell(text)).join("")}</w:tr><w:tr>${cells}</w:tr></w:tbl>${paragraph(run("Below"))}</w:body></w:document>`);
+			return zip.generateAsync({ type: "nodebuffer" });
+		};
+		for (const [name, cells, line] of [["paid", PAID.map((text) => cell(text)).join(""), "Rent\t150.00"], ["came", CAME.map((text) => cell(text)).join(""), "Rent\t\t150.00"], ["joined", cell("Rent and heat", '<w:gridSpan w:val="2"/>') + cell("150.00"), "Rent and heat\t\t150.00"]] as const) for (const [where, text] of await bothReads(`${name}.docx`, await word(cells))) has(`${name}, ${where}`, text, `Costs\nText\tOut\tIn\n${line}\nBelow`);
+		const slide = async (cells: readonly string[]) => {
+			const zip = await JSZip.loadAsync(await deckFile());
+			zip.file("ppt/slides/slide1.xml", `<p:sld xmlns:a="a" xmlns:p="p"><p:graphicFrame><a:tbl>${[HEAD, cells].map((row) => `<a:tr>${row.map((text) => `<a:tc><a:txBody><a:p>${text ? `<a:r><a:t>${text}</a:t></a:r>` : ""}</a:p></a:txBody></a:tc>`).join("")}</a:tr>`).join("")}</a:tbl></p:graphicFrame></p:sld>`);
+			return zip.generateAsync({ type: "nodebuffer" });
+		};
+		for (const [name, cells, line] of [["paid", PAID, "Rent\t150.00"], ["came", CAME, "Rent\t\t150.00"]] as const) for (const [where, text] of await bothReads(`${name}.pptx`, await slide(cells))) has(`${name}, ${where}`, text, `Text\tOut\tIn\n${line}\n`);
+	});
+	await row("9. a raised figure is no part of the number before it, and words struck out by hand are marked", async () => {
+		const looks = (look: string, text: string) => `<w:r><w:rPr>${look}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`, raised = '<w:vertAlign w:val="superscript"/>';
+		const zip = await JSZip.loadAsync(await wordFile());
+		zip.file("word/document.xml", `<w:document ${W}><w:body>${[
+			`${run("Makes 10")}${looks(raised, "6")}${run(" parts, within 10")}${looks(raised, "-3")}${run(" mm on 20 m")}${looks(raised, "2")}${run(", the 1")}${looks(raised, "st")}${run(" and H")}${looks('<w:vertAlign w:val="subscript"/>', "2")}${run("O.")}`,
+			`${run("Price ")}${looks("<w:strike/>", "50 ")}${looks("<w:dstrike/><w:b/>", "net")}${run(" 60")}${looks('<w:strike w:val="0"/>', " Euro")}${looks(`<w:rPrChange w:id="1"><w:rPr><w:strike/>${raised}</w:rPr></w:rPrChange>`, " 7")}`,
+		].map(paragraph).join("")}</w:body></w:document>`);
+		for (const [where, text] of await bothReads("signs.docx", await zip.generateAsync({ type: "nodebuffer" }))) {
+			has(where, text, "Makes 10⁶ parts, within 10⁻³ mm on 20 m², the 1st and H2O.\nPrice [struck out: 50 net] 60 Euro 7\n");
+			assert(!text.includes("tracked changes"), `${where}: words struck out by hand are no tracked change`);
+		}
 	});
 } finally {
 	fs.rmSync(tempRoot, { recursive: true, force: true });

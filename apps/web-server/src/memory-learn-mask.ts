@@ -1,5 +1,5 @@
 // What a learn never passes on: anything shaped like a secret. Keys, tokens,
-// passwords, card numbers and account numbers are masked in the chat before a
+// passwords, card numbers, account numbers and the codes of doors and alarms are masked in the chat before a
 // learn's request is built, and a note a learn would write that still holds
 // one is refused. Her own Add a note is not checked here: it is hers.
 //
@@ -32,8 +32,16 @@ const hasLetterAndDigit = (word: string) => /[A-Za-z]/.test(word) && /\d/.test(w
  * one, so text masked once is the same masked again.
  */
 const SECRET_VALUE = `(?:"([^"\\n]{1,200})"|'([^'\\n]{1,200})'|(?!${SECRET_MASK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})([^\\s"']+))`;
-const NAMED_SECRET = new RegExp(`\\b(password|passwort|passcode|kennwort)(\\s*(?:is|ist|:|=)\\s*)${SECRET_VALUE}`, "gi");
+const NAMES_SECRET = "password|passwort|passcode|kennwort|mot de passe|contraseña|parola d['’]ordine|palavra-passe|wachtwoord";
+/** "Le mot de passe est dans le tiroir", "La contraseña es la misma": the next word says where or how, no secret. */
+const SAYS_WHERE = "(?:dans|sur|sous|chez|trop|la|le|les|el|un|une|una|mi|mon|très|muy|en|nel|nella|sul|sulla|da|troppo|lo|sempre|a|o|na|no|uma|op|het|de|te|bij|hetzelfde|igual|demasiado|toujours|correct|incorrect|expiré|périmé|sbagliata|scaduta|incorrecta|caducada)(?![\\p{L}\\p{N}_-])";
+const NAMED_SECRET = new RegExp(`(?<![\\p{L}\\p{N}])(${NAMES_SECRET})(\\s*(?:(?<!\\p{L})(?:(?:ist|is|lautet)(?!\\p{L})|(?:est|es|è|é)(?!\\p{L})(?!\\s+${SAYS_WHERE}))(?:\\s*:|(?!\\s*:))|:|=)\\s*)${SECRET_VALUE}`, "giu");
 const LABELLED_SECRET = new RegExp(`\\b(pwd|pin|secret|api[ _-]?key|access[ _-]?key|client[ _-]?secret)(\\s*[:=]\\s*)${SECRET_VALUE}`, "gi");
+/**
+ * "The wifi password at the cabin is …", "PIN für die Haustür: …": up to six words say what it is for. Words follow such a
+ * sentence as often ("the password for the printer is missing"), so only what holds a digit is taken for the secret.
+ */
+const SECRET_FOR = /(?<![\p{L}\p{N}])((?:password|passwort|passcode|kennwort|mot de passe|contraseña|clave|parola d['’]ordine|palavra-passe|senha|wachtwoord|pwd|pin)(?:\s+(?!(?:is|ist|est|es|è|é|lautet)\s)[\p{L}\p{N}'’-]{1,30}){0,6}\s*(?:\s(?:is|ist|est|es|è|é|lautet)\s|:|=)\s*)(?=[^\s]{4})(?=[^\s\d]*\d)(\S{1,200})/giu;
 
 /**
  * A whole run of 13 or more digits, single spaces or dashes between groups allowed: a card may sit anywhere in it, behind
@@ -46,6 +54,14 @@ const IBAN_CANDIDATE = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,}\b/gi;
 
 /** "account number 12345678", "my account number is …", "Kontonummer: …": the words that name an account, then its number. */
 const NAMED_ACCOUNT = /\b(account(?:\s+(?:no\.?|number|nr\.?))?|acct|kontonummer|konto(?:nr\.?)?)(\s*(?:[:#]\s*)?(?:(?:is|ist)\s+)?)(\d[\d -]{5,}\d)/gi;
+
+/**
+ * "the door code is 4821", "gate combination 1-2-3-4", "Türcode: 4821", "code de la porte 4821", "my PIN is 4821": what
+ * opens a door, a safe or an alarm, then three digits or more. Only the note AI's own rule kept these out before.
+ */
+const OPENS_WHAT = "(?:front |back |main )?(?:door|gate|alarm|entry|entrance|garage|safe|lock|padlock|lockbox|key ?box|keypad|access)";
+const OPENS_WHAT_AFTER = "(?:porte|portail|portillon|alarme|coffre|puerta|portal|alarma|caja fuerte|porta|portone|cancello|allarme|cassaforte|portão|cofre|deur|poort|kluis|tür|haustür|tor|safe|alarmanlage|door|gate|alarm|garage|lockbox|padlock)";
+const NAMED_CODE = new RegExp(`(?<![\\p{L}\\p{N}])(${OPENS_WHAT} ?(?:code|combination|pin)|(?:haus)?tür-?code|tor-?code|alarm-?code|safe-?code|zugangs-?code|zahlen(?:kombination|code)|deurcode|(?:code|codice|código|combination|combinaison|combinazione|combinación|pin)(?: (?:for|to|of|de|del|della|dell|da|do|van|für|zu|zur|zum))?(?: ?(?:the|our|my|la|le|el|l|il|a|o|die|das|de|der|mia|unsere|meine)['’ ]?)?(?: ?(?:front|back|main))? ?${OPENS_WHAT_AFTER}|pin(?= ?(?:is|ist|est|es|è|é) ))(\\s*(?:(?:is|ist|lautet|est|es|è|é)(?!\\p{L})(?: (?:le|el|il|o)(?!\\p{L}))?|[:=])?\\s*["'“]?)([#*]?\\d(?:[ -]?\\d|[a-z](?=\\d)){2,11}[#*]?)(?![\\p{L}\\d]|[.,]\\d)`, "giu");
 
 function luhnHolds(digits: string): boolean {
 	let sum = 0;
@@ -129,8 +145,10 @@ export function maskSecrets(text: string): string {
 	for (const named of [NAMED_SECRET, LABELLED_SECRET]) {
 		out = out.replace(named, (_whole, word: string, between: string, doubled?: string, single?: string) => `${word}${between}${doubled !== undefined ? `"${SECRET_MASK}"` : single !== undefined ? `'${SECRET_MASK}'` : SECRET_MASK}`);
 	}
+	out = out.replace(SECRET_FOR, (whole, before: string, value: string) => (value.startsWith("[secret") ? whole : `${before}${SECRET_MASK}${/[.,;!?)]+$/.exec(value)?.[0] ?? ""}`));
 	out = out.replace(IBAN_CANDIDATE, maskIban);
 	out = out.replace(NAMED_ACCOUNT, (_whole, word: string, between: string) => `${word}${between}${SECRET_MASK}`);
+	out = out.replace(NAMED_CODE, (_whole, word: string, between: string) => `${word}${between}${SECRET_MASK}`);
 	out = out.replace(CARD_CANDIDATE, maskCard);
 	out = out.replace(LONG_MIXED, (word) => (hasLetterAndDigit(word) ? SECRET_MASK : word));
 	return out;

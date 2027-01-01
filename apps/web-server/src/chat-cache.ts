@@ -1,6 +1,8 @@
 // What the chat's own prompt cache is worth, read from the chat's past calls on
-// the model now answering: their start times and what the provider counted.
-// Nothing is stored, so a restart, a reconnect or another page decides the same.
+// the model now answering: their start times and what the provider counted. So
+// a restart, a reconnect or another page decides the same. The one thing those
+// calls don't show is stored beside them (SentStart): what the last request
+// began with, and when a change of it had old results swapped.
 //
 // Two things are decided here:
 // - whether a call's cache lives its usual few minutes or an hour. An hour's
@@ -8,23 +10,26 @@
 //   calls so far would have cost less that way: a person who comes back within
 //   the hour, not one who asks once a day;
 // - up to which message old tool results are swapped for a short note
-//   (pi-package/extensions/tool-result-aging): when the cache is cold, when
-//   the next call writes the whole chat again anyway.
-// Both are paid before they save anything, so they go on only while what the
+//   (pi-package/extensions/tool-result-aging): when the cache is cold, or the
+//   request begins another way than the last one, when the next call writes the
+//   whole chat again anyway.
+// The hour is paid before it saves anything, so it goes on only while what the
 // chat has spent above the usual cache and results swapped as they age stays
-// under HOUR_CAP: old results are held whole only while swapping them on a
-// later call would still fit, and the hour is asked only within what is left.
-// It keeps the worst days down, and is no limit: what the chat's own calls
-// don't show, such as an answer an edit took off the branch, isn't counted.
+// under HOUR_CAP. It keeps the worst days down, and is no limit: what the
+// chat's own calls don't show, such as an answer an edit took off the branch,
+// isn't counted. In a warm cache old results are held whole until reading them
+// has cost as much as swapping them would.
 // Sizes are estimated, and counted in the provider's tokens as the chat's own
 // calls show them.
 //
 // The pause clock (memory-pause.ts) is another one: a pause begins after a few
 // minutes however long the cache lives.
 
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { calculateCost, estimateTokens as estimateMessageTokens, type ExtensionAPI, type ExtensionContext } from "@exxeta/exxperts-runtime";
 import { ageToolResults, agingBoundaryTurn, charsSavedByAging } from "../../../pi-package/extensions/tool-result-aging/index.js";
+import { readSentStart, type SentStart, sentStartFile, writeSentStart } from "./chat-start-store.js";
 import { callCacheRetention, keepsCacheAnHour } from "./memory-call-cache.js";
 import { SCHEDULED_PROMPT_MARK } from "./memory-off-marks.js";
 import { chatCacheLifeMs } from "./memory-pause.js";
@@ -34,7 +39,7 @@ import { estimateTokensFromChars, modelTokenFactor } from "./token-estimate.js";
 
 const HOUR = 60 * 60_000;
 
-/** How far above the usual cache a chat's spending may go for the hour and held results, in dollars at the model's published price. 0: only from what it has saved. */
+/** How far above the usual cache a chat's spending may go for the hour, in dollars at the model's published price. 0: only from what it has saved. */
 export const HOUR_CAP = 0.2;
 
 /** A model as this file reads it: the catalogue's entry, its prices and its address. */
@@ -84,8 +89,8 @@ export interface ChatCache {
 	 * holding them through as long a stretch again would write later.
 	 */
 	holdGrowth: number;
-	/** What holding the results held now spared where they became notes while the usual cache was warm: its rewrite there. */
-	heldSpared: number;
+	/** The tokens the calls have read of old results held whole since they were last swapped, estimated. */
+	heldRead: number;
 }
 
 /** What the decisions keep in hand below HOUR_CAP for what the estimates miss, in dollars. */
@@ -122,7 +127,7 @@ const read = (cacheRead: number): Prompt => ({ input: 0, cacheRead, cacheWrite: 
 /** What writing `tokens` again costs more than reading them. */
 const rewriteCost = (model: ChatCacheModel, tokens: number): number => price(model, written(tokens)) - price(model, read(tokens));
 
-type Holding = CacheKept & Pick<ChatCache, "held" | "swapWrite" | "rewrite" | "heldSpared">;
+type Holding = CacheKept & Pick<ChatCache, "held" | "swapWrite" | "rewrite">;
 
 /**
  * The most a chat that owes `owed` can owe once a call at `at` has sent the old results it holds whole, and a later call
@@ -137,13 +142,16 @@ function owedHolding(cache: Holding, model: ChatCacheModel, owed: number, at: nu
 	return owedAt(cache, cache.held, model, owed, at, startChanged) + sent - (spares ? rewriteCost(model, cache.rewrite) : 0) + rewriteCost(model, cache.swapWrite - cache.held);
 }
 
-/** Whether a call at `at` swaps the old results the chat holds: holding them on would not fit under HOUR_CAP, or no longer pays. */
-function swapsHeld(cache: Holding, model: ChatCacheModel, owed: number, at: number, startChanged: boolean): boolean {
-	if (cache.held <= 0) return false;
-	// Without a cache kept for the hour, the next pause leaves nothing to read, so holding them spares only the usual
-	// cache's rewrite: once swapping them costs twice that, they go.
-	const outgrown = !inHour(cache, at) && cache.heldSpared > 0 && cache.swapWrite - cache.held > 2 * cache.heldSpared;
-	return outgrown || owedHolding(cache, model, owed, at, startChanged) > HOUR_CAP - IN_HAND;
+/**
+ * Whether the next call swaps the old results the chat holds in a warm cache. At the next pause that costs nothing, so
+ * not before reading them has cost as much as writing the chat again from the first of them would: whenever the pause
+ * comes, holding them then costs at most twice what the better of the two would have.
+ */
+function swapsHeld(cache: Pick<ChatCache, "held" | "swapWrite" | "heldRead">, model: ChatCacheModel): boolean {
+	const again = cache.swapWrite - cache.held;
+	// A model that writes its cache for nothing bills what it has to read anew as input.
+	const sentAgain = Math.max(rewriteCost(model, again), price(model, { input: again, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }) - price(model, read(again)));
+	return cache.held > 0 && price(model, read(cache.heldRead)) >= sentAgain;
 }
 
 /**
@@ -181,9 +189,12 @@ function readAt(cache: CacheKept, model: ChatCacheModel, at: number): number {
 	return inHour(cache, at) ? cache.hourKept : 0;
 }
 
-/** The chat's cache on this model, from its session's path. A scheduled run sends other tools, so it neither reads nor warms the chat's cache. */
-export function readChatCache(branch: readonly PathEntry[], model: ChatCacheModel): ChatCache {
-	const cache: ChatCache = { calls: [], agedAt: 0, hourKept: 0, hourKeptAt: 0, owed: 0, fresh: 0, held: 0, swapWrite: 0, rewrite: 0, holdGrowth: 0, heldSpared: 0 };
+/**
+ * The chat's cache on this model, from its session's path. A scheduled run sends other tools, so it neither reads nor
+ * warms the chat's cache. `swappedAt`: when a request that began another way last had old results swapped (SentStart).
+ */
+export function readChatCache(branch: readonly PathEntry[], model: ChatCacheModel, swappedAt?: number): ChatCache {
+	const cache: ChatCache = { calls: [], agedAt: 0, hourKept: 0, hourKeptAt: 0, owed: 0, fresh: 0, held: 0, swapWrite: 0, rewrite: 0, holdGrowth: 0, heldRead: 0 };
 	// Sizes below are estimated, then counted in the provider's tokens by `scale`: the model's factor until the chat's
 	// own calls show how its prompt grows against the estimate, from its first call since the last shortening.
 	let scale = modelTokenFactor({ provider: model.provider, model: model.id });
@@ -225,7 +236,7 @@ export function readChatCache(branch: readonly PathEntry[], model: ChatCacheMode
 			sent = 0;
 			due = 0;
 			anchor = undefined;
-			cache.heldSpared = 0;
+			cache.heldRead = 0;
 			if (kept >= 0) for (const each of branch.slice(kept, at)) if (each.type === "message") see(each.message as object);
 			const last = cache.calls.at(-1);
 			if (last) cache.fresh += tokensOf(last) / scale;
@@ -246,7 +257,8 @@ export function readChatCache(branch: readonly PathEntry[], model: ChatCacheMode
 			// The request's start is not known here, so it is taken as unchanged: a call that saw it change swapped as often or
 			// more, and counting it as holding only counts more owed.
 			const { newly, ...hold } = holding(sent - tokens);
-			const swappedHeld = !cold && swapsHeld({ ...cache, ...hold }, model, cache.owed, call.at, false);
+			const startSwapped = swappedAt !== undefined && call.at >= swappedAt && !(before && before.at >= swappedAt);
+			const swappedHeld = !cold && (startSwapped || swapsHeld({ ...hold, heldRead: cache.heldRead }, model));
 			if (swappedHeld) cache.agedAt = call.at;
 			const old = swappedHeld ? 0 : hold.held;
 			// Those that became notes at this call: the usual cache would have swapped them here and written all after the
@@ -270,7 +282,7 @@ export function readChatCache(branch: readonly PathEntry[], model: ChatCacheMode
 			cache.owed += price(model, call) - price(model, usual);
 			cache.calls.push(call);
 			if (cold) coldTokens = tokensOf(call);
-			cache.heldSpared = cold || swappedHeld ? 0 : cache.heldSpared + (spared ? 0 : hold.rewrite);
+			cache.heldRead = cold || swappedHeld ? 0 : cache.heldRead + old;
 			// A call marked for the hour keeps all it sent an hour. One that is not keeps the part kept before only where it
 			// read just that part, which begins its hour again; one that read less went another way from it.
 			if (cacheWrite1h > 0) Object.assign(cache, { hourKept: cacheRead + cacheWrite, hourKeptAt: call.at });
@@ -319,7 +331,7 @@ export function asksForHour(cache: ChatCache, model: ChatCacheModel, now: number
 	const withThisPause = [...cache.calls, { ...last, at: now }];
 	if (cold ? promptCost(withThisPause, model, HOUR) >= promptCost(withThisPause, model, chatCacheLifeMs(model)) : !inHour(cache, now)) return false;
 	const owed = cache.owed + owedElsewhere;
-	if (!cold && swapsHeld(cache, model, owed, now, startChanged)) return false;
+	if (!cold && swapsHeld(cache, model)) return false;
 	// A cold cache begun for the hour leaves room to hold the results that become notes before the next pause: swapping
 	// them breaks it from the first of them.
 	const after = cold ? owed + rewriteCost(model, cache.holdGrowth) : cache.held > 0 ? owedHolding(cache, model, owed, now, startChanged) : owedAt(cache, 0, model, owed, now, startChanged);
@@ -328,14 +340,13 @@ export function asksForHour(cache: ChatCache, model: ChatCacheModel, now: number
 }
 
 /**
- * When the old tool results sent now were last swapped as they age: where the cache is cold, now, as the next call
- * writes the whole chat again anyway; else as they were, while holding them on fits under HOUR_CAP beside what the
- * chat owes, on other models too (`owedElsewhere`), with the request's start changed or not (`startChanged`), and
- * still pays (swapsHeld). Else now.
+ * When the old tool results sent now were last swapped as they age: now, where the next call writes the whole chat again
+ * anyway, since its cache is cold or its request is known to begin another way than the last one (`startChanged`), or
+ * where holding them on no longer pays (swapsHeld). Else as they were.
  */
-export function resultsAgedAsOf(cache: ChatCache, model: ChatCacheModel, now: number, owedElsewhere = 0, startChanged = false): number | undefined {
+export function resultsAgedAsOf(cache: ChatCache, model: ChatCacheModel, now: number, startChanged = false): number | undefined {
 	if (!sparesWarmCache(model)) return undefined;
-	return readAt(cache, model, now) === 0 || swapsHeld(cache, model, cache.owed + owedElsewhere, now, startChanged) ? now : cache.agedAt;
+	return readAt(cache, model, now) === 0 || startChanged || swapsHeld(cache, model) ? now : cache.agedAt;
 }
 
 type FindModel = (provider: string, id: string) => ChatCacheModel | undefined;
@@ -391,11 +402,20 @@ function keptAnHour(payload: any): unknown {
  */
 export function chatCacheExtension(inRun: () => boolean, memoryOff: () => boolean, chat: { roomDir: string; conversationId: string }) {
 	return (pi: ExtensionAPI) => {
-		// What the chat's last answered request began with, its system prompt and tools; unknown after a bind. A request
-		// that fails wrote nothing, so its start counts only once an answer reports what the provider counted.
-		let sentStart: string | undefined;
-		let askedStart: string | undefined;
-		const startOf = (ctx: ExtensionContext) => JSON.stringify([ctx.getSystemPrompt(), pi.getActiveTools()]);
+		// What the chat's last answered request began with. A request that fails wrote nothing, so its start counts only
+		// once an answer reports what the provider counted.
+		const file = sentStartFile(chat.roomDir, chat.conversationId);
+		let sent = readSentStart(file);
+		let asked: SentStart | undefined;
+		// When the request under way swapped old results because it begins another way.
+		let swapped: number | undefined;
+		// Not the effort, though a change of it breaks the cache of the messages too: back at the one before, that cache may
+		// still stand, and old results swapped meanwhile would miss it.
+		const startOf = (ctx: ExtensionContext) => {
+			const active = new Set(pi.getActiveTools());
+			const tools = pi.getAllTools().filter(({ name }) => active.has(name)).map(({ name, description, parameters }) => [name, description, parameters]);
+			return createHash("sha256").update(JSON.stringify([ctx.getSystemPrompt(), tools])).digest("hex");
+		};
 		// Read once: a part is set aside only between turns, and the session is bound again to go on after it.
 		let owedSetAside: number | undefined;
 		const owedElsewhere = (ctx: ExtensionContext, model: ChatCacheModel) => {
@@ -405,7 +425,16 @@ export function chatCacheExtension(inRun: () => boolean, memoryOff: () => boolea
 		};
 		pi.on("context", (event, ctx) => {
 			const model = ctx.model;
-			const asOf = !inRun() && !memoryOff() && model ? resultsAgedAsOf(readChatCache(ctx.sessionManager.getBranch(), model), model, Date.now(), owedElsewhere(ctx, model), startOf(ctx) !== sentStart) : undefined;
+			let asOf: number | undefined;
+			let swappedAt: number | undefined;
+			if (!inRun() && !memoryOff() && model) {
+				const now = Date.now();
+				const cache = readChatCache(ctx.sessionManager.getBranch(), model, sent?.swappedAt);
+				const startChanged = sent !== undefined && startOf(ctx) !== sent.start;
+				asOf = resultsAgedAsOf(cache, model, now, startChanged);
+				if (startChanged) swappedAt = now;
+			}
+			swapped = swappedAt;
 			const aged = ageToolResults(event.messages, asOf);
 			return aged.stats.agedCount === 0 ? undefined : { messages: aged.messages };
 		});
@@ -413,16 +442,18 @@ export function chatCacheExtension(inRun: () => boolean, memoryOff: () => boolea
 			const model = ctx.model;
 			if (inRun()) return undefined;
 			const start = startOf(ctx);
-			const startChanged = start !== sentStart;
-			askedStart = start;
+			const startChanged = start !== sent?.start;
+			const swappedAt = swapped ?? sent?.swappedAt;
+			asked = { start, ...(swappedAt === undefined ? {} : { swappedAt }) };
 			if (memoryOff() || !model || !keepsCacheAnHour(model)) return undefined;
-			return asksForHour(readChatCache(ctx.sessionManager.getBranch(), model), model, Date.now(), owedElsewhere(ctx, model), startChanged) ? keptAnHour(event.payload) : undefined;
+			return asksForHour(readChatCache(ctx.sessionManager.getBranch(), model, sent?.swappedAt), model, Date.now(), owedElsewhere(ctx, model), startChanged) ? keptAnHour(event.payload) : undefined;
 		});
 		pi.on("message_end", (event) => {
 			const { role, usage } = event.message as { role?: string; usage?: Partial<Prompt> };
-			if (inRun() || role !== "assistant" || askedStart === undefined || !usage || tokensOf({ input: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, ...usage }) === 0) return;
-			sentStart = askedStart;
-			askedStart = undefined;
+			if (inRun() || role !== "assistant" || asked === undefined || !usage || tokensOf({ input: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, ...usage }) === 0) return;
+			if (asked.start !== sent?.start || asked.swappedAt !== sent.swappedAt) writeSentStart(file, asked);
+			sent = asked;
+			asked = undefined;
 		});
 	};
 }

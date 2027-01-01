@@ -80,9 +80,10 @@ export interface HeldMessage {
 /**
  * A held copy a send or a Remove took off the list: its id and its words' length, so a message sent in place of it and
  * others can leave its words out. Nothing names who wrote it: a person's words go with them, and so does every trace.
- * A copy held again under its id is no longer taken.
+ * A copy held again under its id is no longer taken. `as`: the message its words were sent in, or that is held in
+ * its place; its own id when it was sent on under it; a Remove has none.
  */
-export interface TakenCopy { id: string; size: number }
+export interface TakenCopy { id: string; size: number; as?: string }
 
 /** How many taken copies a conversation's list remembers, the newest kept. */
 const MAX_TAKEN = 500;
@@ -136,10 +137,11 @@ export function readHeldCause(raw: unknown): HeldCause | undefined {
 	const id = (field: unknown): field is string => typeof field === "string" && CAUSE_IDS.test(field);
 	const model = value.model as Record<string, unknown> | null | undefined;
 	const way = value.quotaWay as Record<string, unknown> | null | undefined;
+	const noCredit = way?.noCredit === true ? { noCredit: true as const } : {};
 	const quotaWay: QuotaWay | undefined = !way || typeof way !== "object" ? undefined
-		: (way.kind === "claude-key" || way.kind === "shared") ? { kind: way.kind }
-		: (way.kind === "key" || way.kind === "gateway") && id(way.provider) ? { kind: way.kind, provider: way.provider }
-		: way.kind === "sign-in" && id(way.provider) ? { kind: "sign-in", provider: way.provider, ...(id(way.resetsAt) ? { resetsAt: way.resetsAt } : {}) }
+		: (way.kind === "claude-key" || way.kind === "free-day" || way.kind === "shared") ? { kind: way.kind, ...noCredit }
+		: (way.kind === "key" || way.kind === "gateway") && id(way.provider) ? { kind: way.kind, provider: way.provider, ...noCredit, ...(way.limitOnly === true ? { limitOnly: true as const } : {}) }
+		: way.kind === "sign-in" && id(way.provider) ? { kind: "sign-in", provider: way.provider, ...(id(way.resetsAt) ? { resetsAt: way.resetsAt } : {}), ...(way.byKey === true ? { byKey: true as const } : {}) }
 		: undefined;
 	const cause: HeldCause = {
 		...(typeof value.failure === "string" && CAUSE_KINDS.test(value.failure) ? { failure: value.failure } : {}),
@@ -282,7 +284,7 @@ function parseTaken(text: string): TakenCopy[] {
 	if (!Array.isArray(raw)) return [];
 	return raw.flatMap((entry: any): TakenCopy[] => {
 		if (typeof entry?.id !== "string" || !entry.id || entry.id.length > 128 || !Number.isSafeInteger(entry.size) || entry.size < 0) return [];
-		return [{ id: entry.id, size: entry.size }];
+		return [{ id: entry.id, size: entry.size, ...(typeof entry.as === "string" && entry.as && entry.as.length <= 128 ? { as: entry.as } : {}) }];
 	}).slice(-MAX_TAKEN);
 }
 
@@ -338,7 +340,7 @@ function writeFile(file: string, messages: HeldMessage[], taken?: readonly Taken
 	writeListFile(file, JSON.stringify({ schemaVersion: HELD_SCHEMA_VERSION, messages, ...(kept.length ? { taken: kept } : {}) }));
 }
 
-const takenOf = (copy: HeldMessage): TakenCopy => ({ id: copy.id, size: copy.text.length });
+const takenOf = (copy: HeldMessage, as?: string): TakenCopy => ({ id: copy.id, size: copy.text.length, ...(as ? { as } : {}) });
 
 /**
  * Whether one of heldMessageFiles' files keeps words: a held list that reads whole and holds no message (only the ids it
@@ -361,7 +363,10 @@ export function readTakenCopies(agentId: string, conversationId: string, root = 
  */
 function writeListFile(file: string, content: string): void {
 	const folder = path.dirname(file);
-	const made = fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+	// The folders missing now, read before they are made: Node 24 on Windows names the first one it made as a \\?\ path, which going up from the folder never meets.
+	const missing: string[] = [];
+	for (let at = folder; at !== path.dirname(at) && !fs.existsSync(at); at = path.dirname(at)) missing.push(at);
+	fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
 	const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
 	try {
 		const fd = fs.openSync(temporary, "w", 0o600);
@@ -377,7 +382,7 @@ function writeListFile(file: string, content: string): void {
 		throw error;
 	}
 	syncFolder(folder);
-	if (made !== undefined) for (let at = folder; at !== path.dirname(made); at = path.dirname(at)) syncFolder(path.dirname(at));
+	for (const made of missing) syncFolder(path.dirname(made));
 }
 
 /**
@@ -520,11 +525,13 @@ function hold(agentId: string, conversationId: string, messages: readonly HeldMe
 		else list.push(message);
 	}
 	const goes = (message: HeldMessage): boolean => replacing.includes(message.id) && !messages.some((kept) => kept.id === message.id);
-	if (!refused.length && list.some(goes)) {
+	// The replaced ones are taken by the message that holds their words now: a window that still lists one holds it no more.
+	const replaced = refused.length ? [] : list.filter(goes);
+	if (replaced.length) {
 		list = list.filter((message) => !goes(message));
 		changed = true;
 	}
-	if (changed) writeFile(file, list);
+	if (changed) writeFile(file, list, replaced.length ? [...readKnownList(file).taken, ...replaced.map((copy) => takenOf(copy, messages.length === 1 ? messages[0]!.id : undefined))] : undefined);
 	else if (messages.some((message) => known.has(message.id) && !refused.includes(message.id))) flushListFile(file);
 	return refused;
 }
@@ -883,15 +890,15 @@ export function unclaimLineEntry(agentId: string, conversationId: string, id: st
  * Takes these ids off the list. `take`: a send or the person's Remove took them, and in the same write they are kept as
  * taken (TakenCopy); otherwise (a Forget, a move, a copy known to have landed) the taken ones stay as they are.
  */
-export function dropHeldMessages(agentId: string, conversationId: string, ids: readonly string[], root = DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, take = false): void {
+export function dropHeldMessages(agentId: string, conversationId: string, ids: readonly string[], root = DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, take = false, as?: string): void {
 	const file = heldMessagesPath(agentId, conversationId, root);
 	if (!file || ids.length === 0) return;
 	const { messages: held, taken } = readKnownList(file);
 	const kept = held.filter((message) => !ids.includes(message.id));
-	if (kept.length !== held.length) writeFile(file, kept, take ? [...taken, ...held.filter((message) => ids.includes(message.id)).map(takenOf)] : taken);
+	if (kept.length !== held.length) writeFile(file, kept, take ? [...taken, ...held.filter((message) => ids.includes(message.id)).map((message) => takenOf(message, as))] : taken);
 }
 
-/** dropHeldMessages for copies a send or the person's Remove took: kept as taken in the same write. */
-export function takeHeldMessages(agentId: string, conversationId: string, ids: readonly string[], root = DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT): void {
-	dropHeldMessages(agentId, conversationId, ids, root, true);
+/** dropHeldMessages for copies a send or the person's Remove took: kept as taken in the same write. `as`: the message a send took them in (TakenCopy). */
+export function takeHeldMessages(agentId: string, conversationId: string, ids: readonly string[], as?: string, root = DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT): void {
+	dropHeldMessages(agentId, conversationId, ids, root, true, as);
 }

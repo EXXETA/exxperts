@@ -1,0 +1,9 @@
+/* In a room's settings: what was just added there is on. The switch below shows it, so the line stays quiet. */
+/* Between the page's head and its list, each of which brings its own space. */
+:root:root .settings-dialog .added-in-room {
+	margin: 0 0 -14px;
+	color: var(--exx-text-muted);
+	font-size: var(--size-small);
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}

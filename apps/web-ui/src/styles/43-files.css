@@ -1,0 +1,138 @@
+/* A file wherever it stands, from its card in the chat to its place in Files and its opened page:
+   the mark of its kind, a look at what is in it, what can be done with it in one press, and what
+   changed in it (components/file-*.tsx, made-files.tsx). */
+
+/* The kind's mark: a sheet of paper with its own letters, in its kind's colour. */
+.file-mark { --kind: var(--exx-text-muted); display: block; flex: none; width: 34px; height: 42px; overflow: visible; }
+.file-mark.is-word { --kind: var(--exx-kind-blue); }
+.file-mark.is-excel { --kind: var(--exx-success); }
+.file-mark.is-slides { --kind: var(--exx-input-needed); }
+.file-mark.is-pdf { --kind: var(--exx-danger); }
+.file-mark.is-picture { --kind: var(--exx-kind-blue); }
+.file-mark-paper { fill: color-mix(in srgb, var(--kind) 10%, var(--exx-surface-card)); stroke: color-mix(in srgb, var(--kind) 42%, var(--exx-surface-card)); stroke-width: 1; }
+.file-mark-fold { fill: color-mix(in srgb, var(--kind) 34%, var(--exx-surface-card)); }
+.file-mark-lines { fill: none; stroke: color-mix(in srgb, var(--kind) 60%, var(--exx-surface)); stroke-width: 2; stroke-linecap: round; }
+.file-mark text { fill: color-mix(in srgb, var(--kind) 88%, var(--exx-text)); font: 700 9.5px var(--exx-font-sans); }
+
+/* The same in a row. */
+.file-thumb { display: grid; flex: none; place-items: center; width: 34px; height: 42px; }
+
+/* A look inside: the top of the file as the opened one shows it, fading out where the card ends. */
+.peek { position: relative; display: block; flex: none; box-sizing: border-box; width: 100%; height: 100%; overflow: hidden; background: var(--exx-paper); color: var(--exx-ink); text-align: left; }
+.peek::after { content: ""; position: absolute; inset: auto 0 0; height: 32px; background: linear-gradient(transparent, var(--exx-paper)); pointer-events: none; }
+/* In the dark a page of words is dark as well: white, it was the brightest thing on the screen. */
+:root:not([data-theme="light"]) .peek:is(.is-words, .is-text, .is-table) { --exx-paper: color-mix(in srgb, var(--exx-text) 7%, var(--exx-surface)); --exx-ink: var(--exx-text); }
+.peek:is(.is-picture, .is-mark, .is-waiting)::after { display: none; }
+.peek:is(.is-mark, .is-waiting) { display: grid; place-items: center; background: color-mix(in srgb, var(--exx-text) 4%, var(--exx-surface)); }
+.peek.is-drawn canvas { display: block; width: 100%; height: auto; }
+.peek.is-picture { background: color-mix(in srgb, var(--exx-text) 6%, var(--exx-surface)); }
+.peek.is-picture .peek-drawn { display: block; height: 100%; }
+.peek.is-picture canvas { width: 100%; height: 100%; object-fit: cover; }
+.peek-text { display: block; padding: 14px 16px; font: 400 var(--size-meta)/16px var(--exx-font-sans); overflow-wrap: anywhere; white-space: pre-wrap; }
+.peek-text > strong { font-weight: 700; }
+.peek-text > strong:first-child { font-size: var(--size-body); line-height: 22px; }
+.peek-text.is-plain { font: 400 var(--size-meta)/16px var(--exx-font-mono); }
+.peek-table { display: grid; width: max-content; min-width: 100%; font: 400 var(--size-meta)/16px var(--exx-font-sans); }
+.peek-table > span { min-width: 0; min-height: 16px; padding: 4px 10px; overflow: hidden; border-bottom: 1px solid color-mix(in srgb, var(--exx-ink) 9%, transparent); text-overflow: ellipsis; white-space: nowrap; }
+.peek-table > .is-head { background: color-mix(in srgb, var(--exx-ink) 5%, var(--exx-paper)); font-weight: 500; }
+.peek-table > .is-number { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* What can be done with it, as marks. */
+.file-acts { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+.file-acts .rs-btn { --btn-bg: transparent; --btn-bg-hover: color-mix(in srgb, var(--exx-text) 9%, transparent); --btn-fg: var(--exx-text-soft); }
+
+.ff-words > .assets-rename-input,
+.att-row-words > .assets-rename-input { box-sizing: border-box; width: 100%; max-width: 420px; }
+
+/* The chat's files under their days, the newest first. */
+.att-days { display: flex; flex-direction: column; gap: 20px; }
+.att-all { align-self: center; }
+
+/* Deleted from the folders, folded under one line. */
+.ff-deleted { min-width: 0; }
+.ff-deleted-head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--exx-text-muted); font: 400 var(--size-small)/18px var(--exx-font-sans); cursor: pointer; }
+.ff-deleted-head:hover { color: var(--exx-text); }
+.ff-deleted-head[aria-expanded="false"] .ff-chevron { transform: rotate(-90deg); }
+.ff-deleted-kept::before { content: "· "; }
+.ff-deleted .ff-row { cursor: default; }
+.ff-deleted-ways { display: inline-flex; flex: none; gap: 4px; padding-right: 6px; }
+
+/* Under an open file's name, in the same row: how it stands, and the way to what changed. */
+.file-head-line { display: flex; align-items: baseline; gap: 10px; container-type: inline-size; min-width: 0; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+.file-head-line > .file-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Words are never cut in the middle: in a narrow panel the time goes first, then who changed it, which "See changes" shows too. */
+@container (max-width: 244px) { .file-changed > span { display: none; } }
+@container (max-width: 200px) { .file-changed:has(+ .file-head-link) { display: none; } }
+.file-head-link { flex: none; padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; text-decoration: underline; text-decoration-color: var(--exx-border); text-underline-offset: 3px; cursor: pointer; }
+.file-head-link:hover { text-decoration-color: currentColor; }
+.artifact-viewer-provenance > .assets-rename-input { width: 100%; max-width: 360px; height: 26px; }
+/* The tools of a file that is open for writing. */
+.file-bar { display: flex; flex: none; align-items: center; gap: 8px; box-sizing: border-box; min-height: 40px; padding: 4px 10px 4px 16px; }
+
+/* A kind the panel can't draw: its mark, large, and what there is to say of it. */
+.cant-show { flex-direction: column; align-items: center; gap: 4px; padding: 56px 24px 32px; overflow-y: auto; text-align: center; }
+.cant-show > .file-mark { width: 68px; height: 84px; margin-bottom: 16px; }
+.cant-show-name { max-width: 100%; margin: 0; color: var(--exx-text); font: 700 var(--size-body)/22px var(--exx-font-sans); overflow-wrap: anywhere; }
+.cant-show-line { max-width: 340px; margin: 0; color: var(--exx-text-muted); font-size: var(--size-body); line-height: 22px; text-wrap: balance; }
+.cant-show > .rs-btn { margin-top: 16px; }
+.cant-show-list { box-sizing: border-box; width: 100%; max-width: 460px; margin: 20px 0 0; padding: 4px 14px; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); list-style: none; text-align: left; }
+.cant-show-list > li { display: flex; gap: 16px; padding: 9px 0; font-size: var(--size-small); line-height: 18px; }
+.cant-show-list > li > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cant-show-list > li > :last-child:not(:first-child) { flex: none; color: var(--exx-text-muted); font-variant-numeric: tabular-nums; }
+
+/* The words that came and went. */
+.fv-line { margin: 0; padding: 3px 12px; border-radius: 6px; font-size: var(--size-body); line-height: 22px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fv-line.is-same { color: var(--exx-text-muted); }
+.fv-line.is-add { background: color-mix(in srgb, var(--exx-success) 12%, transparent); }
+.fv-line.is-del { color: var(--exx-text-muted); }
+.fv-line ins { border-radius: 4px; text-decoration: none; }
+.fv-line.is-changed ins { padding: 1px 3px; background: color-mix(in srgb, var(--exx-success) 20%, transparent); }
+.fv-line del { color: var(--exx-text-muted); text-decoration-color: color-mix(in srgb, var(--exx-danger) 70%, transparent); }
+
+/* What changed in an open file: the changes as a line of tabs, the newest first, and the one on show with its way back. */
+.fv { flex-direction: column; align-items: stretch; overflow-y: auto; }
+.fv-list { display: flex; flex: none; gap: 6px; margin: 0; padding: 12px 16px 0; overflow-x: auto; list-style: none; scrollbar-width: none; }
+.fv-pick { display: flex; flex-direction: column; padding: 7px 12px; border: 1px solid var(--exx-border-card); border-radius: 8px; background: var(--exx-surface-card); color: var(--exx-text); font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.fv-pick:hover { background: color-mix(in srgb, var(--exx-text) 4%, var(--exx-surface-card)); }
+.fv-pick[aria-current="true"] { border-color: var(--exx-plan); background: color-mix(in srgb, var(--exx-plan) 8%, var(--exx-surface-card)); }
+.fv-when { font-size: var(--size-small); font-weight: 500; line-height: 18px; }
+.fv-who { color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+.fv-change { box-sizing: border-box; width: 100%; max-width: 760px; margin: 0 auto; padding: 18px 16px 40px; }
+.fv-head { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; padding-left: 4px; }
+.fv-title > h3 { margin: 0; font: 700 var(--size-body)/22px var(--exx-font-sans); letter-spacing: normal; }
+.fv-title > p { margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.fv-lines { display: flex; flex-direction: column; gap: 4px; padding: 10px 6px; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); }
+.fv-gap { padding: 0 12px; color: var(--exx-text-muted); line-height: 16px; }
+.fv-note { margin: 0; padding: 4px; color: var(--exx-text-muted); font-size: var(--size-body); line-height: 22px; }
+
+/* A long table says how long it is, over its head. */
+.file-table-count { margin: 0; padding: 10px 16px; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+
+/* The files an answer made or changed: one small card each, side by side where there is room. */
+.made-files:has(> .made-card) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.made-card { display: flex; align-items: center; box-sizing: border-box; min-width: 0; overflow: hidden; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); transition: border-color var(--move-small) var(--move-ease); }
+.made-card:not(.is-gone):hover { border-color: var(--exx-border-field-hover); }
+.made-card > .made-file { display: flex; flex: 1; min-width: 0; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: inherit; background: none; }
+.made-card > .made-file:hover:not(:disabled),
+:root[data-theme="dark"] .made-card > .made-file { background: none; }
+.made-card > .made-file:focus-visible { outline-offset: -2px; }
+.made-file-foot { display: flex; flex: 1; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 58px; padding: 7px 12px; }
+.made-file-foot .file-thumb { transform: scale(0.86); }
+.made-file-words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.made-file-words > .made-file-name { font-size: var(--size-body); line-height: 20px; }
+.made-file-words > .made-file-what { overflow: hidden; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.made-card > .file-acts { margin-right: 8px; }
+/* Quiet until one points at the card. */
+@media (hover: hover) { .made-card:not(:hover) > .file-acts > .rs-btn:not(:focus-visible) { --btn-fg: color-mix(in srgb, var(--exx-text-muted) 62%, transparent); } }
+.made-files > .made-files-more { justify-self: start; align-self: center; }
+.made-card.is-gone .made-file { color: var(--exx-text-muted); }
+.made-card.is-gone .file-mark { opacity: 0.55; }
+
+/* The person's own files in their message. */
+.user-attachment-chip .file-mark { width: 21px; height: 26px; }
+.user-attachment-chip.gone .file-mark { opacity: 0.55; }
+
+@media (hover: none), (max-width: 760px) {
+	.file-bar { min-height: 48px; padding-right: 6px; gap: 2px 6px; }
+	.fv-pick { min-height: 48px; }
+}

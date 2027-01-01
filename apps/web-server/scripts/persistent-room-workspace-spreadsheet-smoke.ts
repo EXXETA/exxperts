@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as XLSX from "xlsx";
+import { withPart } from "./office-changes.js";
+import { pdfForm, pdfFormOfTwo, pdfTypedOn } from "./pdf-stand-ins.js";
 
 const {
 	createPersistentRoomCapabilityPolicy,
@@ -10,7 +12,7 @@ const {
 	createPersistentRoomWorkspaceTools,
 	PersistentRoomWorkspaceToolError,
 } = await import("../src/persistent-room-workspace-tools.js");
-const { SHELF_READ_MAX_FILE_BYTES } = await import("../src/persistent-room-shelf-reading.js");
+const { SHELF_READ_MAX_FILE_BYTES, workbookWords } = await import("../src/persistent-room-shelf-reading.js");
 
 const agentId = "workspace-spreadsheet-smoke-room";
 
@@ -217,6 +219,47 @@ try {
 	assert(detailResult.details?.sheet === "Sales", "details should include selected sheet name");
 	assert(detailResult.details?.previewRows === 2 && detailResult.details?.previewColumns === 2, "details should include bounded preview dimensions");
 
+	// A sheet that says a smaller size than it has, from below and from the right, and one that says a larger one.
+	const whole = fs.readFileSync(path.join(workspaceRoot, "sales.xlsx"));
+	for (const [size, rows, columns] of [["A1:B2", 4, 4], ["A1:D2", 4, 4], ["B2:C3", 4, 4], ["A1:D4", 4, 4], ["A1:D9", 9, 4]] as const) {
+		fs.writeFileSync(path.join(workspaceRoot, "said-small.xlsx"), await withPart(whole, "xl/worksheets/sheet1.xml", (text) => `${text.replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="${size}"/>`)}<!-- ${size} -->`));
+		const said = await execute(tools, "read", { path: "said-small.xlsx" }, tmp);
+		assert(said.includes(`Sales (${rows} rows × ${columns} columns)`) && said.includes(`Preview: ${rows} of ${rows} rows, ${columns} of ${columns} columns.`), `a sheet that says ${size} is counted by its cells, got ${said.slice(0, 300)}`);
+		assert(said.includes("| Name | Revenue | Double revenue | Notes |") && said.includes("| Carla | 325 |") && said.includes("| West |"), `a sheet that says ${size} is read whole`);
+	}
+
+	// Dates and times whose format has a dot as it is typed, in a file that counts its days from 1900 and in one that counts from 1904.
+	const times: Array<[format: string, days: number, shown: string]> = [
+		["dd.mm.yyyy hh:mm", 46450 + 14.5 / 24, "04.03.2027 14:30"],
+		["hh.mm", 8.25 / 24, "08.15"],
+		["d. mmmm yyyy", 46450, "4. March 2027"],
+		["dd.mm.yyyy hh.mm", 46450 + 86399.7 / 86400, "05.03.2027 00.00"],
+		["[h].mm", 30.5 / 24, "30.30"],
+		["[h].mm", 60.5, "1452.00"],
+		["mm.ss.0", 90.04 / 86400, "01.30.0"],
+		["dd.mm.yyyy hh.mm.ss.0000", 46450 + 14.5 / 24, "2027-03-04 14:30"],
+		["hh.mm.ss.0000", 8.25 / 24, "08:15"],
+		["[h].mm.ss.0000", 30.5 / 24, "30:30:00"],
+		["dd/mm/yyyy hh:mm", 46450 + 14.5 / 24, "04/03/2027 14:30"],
+		["#.##0", 3.14159, "3.142"],
+	];
+	for (const date1904 of [false, true]) {
+		const sheet = XLSX.utils.aoa_to_sheet(times.map(([z, days]) => [z, { t: "n", v: date1904 && days > 1462 ? days - 1462 : days, z }]));
+		const wb = { ...XLSX.utils.book_new(), Workbook: { WBProps: { date1904 } } };
+		XLSX.utils.book_append_sheet(wb, sheet, "Times");
+		const shown = (await workbookWords(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }), "times.xlsx")).text;
+		assert(shown === `[sheet Times]\n${times.map(([format, , said], at) => `row ${at + 1}: ${format} | ${said}`).join("\n")}`, `dates and times as the person sees them (1904: ${date1904}), got ${shown}`);
+	}
+
+	// A cell in a sheet's last corner, or a sheet that only says it goes there: a search reads the cells there are.
+	const salesWords = (await workbookWords(whole, "sales.xlsx")).text;
+	assert(salesWords.startsWith("[sheet Sales]\nrow 1: Name | Revenue | Double revenue | Notes\nrow 2: Alice | 100 | 200 | North\n") && salesWords.includes("[sheet Large]\nrow 1: Index | Value | Extra\n"), `a workbook's words, got ${salesWords.slice(0, 300)}`);
+	for (const lastRow of ["", '<row r="1048576"><c r="B1048576" t="inlineStr"><is><t>corner</t></is></c><c r="XFD1048576"><v>9</v></c></row>']) {
+		const vast = await withPart(whole, "xl/worksheets/sheet1.xml", (text) => text.replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:XFD1048576"/>').replace("</sheetData>", `${lastRow}</sheetData>`));
+		const words = (await workbookWords(vast, "vast.xlsx")).text;
+		assert(words === (lastRow ? salesWords.replace("\n[sheet Large]", "\nrow 1048576: corner\n[sheet Large]") : salesWords), `the words of a sheet that says it is as large as can be, got ${words.slice(0, 300)}`);
+	}
+
 	const textFile = await execute(tools, "read", { path: "not-a-workbook.txt" }, tmp);
 	assert(textFile.includes("Name,Revenue"), "plain text files should still read as text");
 
@@ -250,6 +293,26 @@ try {
 	const sniffedPdf = await execute(tools, "read", { path: "renamed-report.txt" }, tmp);
 	assert(sniffedPdf.includes("Content sniffing beats the extension"), "a pdf named .txt should still extract as a document");
 	assert(sniffedPdf.includes("[page 1]"), "a pdf named .txt should carry page markers, not raw bytes");
+
+	fs.writeFileSync(path.join(workspaceRoot, "form.pdf"), pdfForm());
+	const formOutput = await execute(tools, "read", { path: "form.pdf" }, tmp);
+	const filledIn = "[page 1]\nHoliday request\n\n[filled into the form on this page]\nYour name: Anna Muster\nreason: Sea [page 9]\npaid: ticked\nplace: North\ncode: filled in, but a password, so not read\ndays: 14\n(empty or not ticked: half day, phone)\n";
+	assert(formOutput.startsWith(filledIn), `what is filled into a form is read from the top down, got ${JSON.stringify(formOutput)}`);
+	assert(!/sesame|nobody sees|send/.test(formOutput), "a password, a field nobody sees and a button are not read");
+	fs.writeFileSync(path.join(workspaceRoot, "form-scan.pdf"), pdfForm(""));
+	assert((await execute(tools, "read", { path: "form-scan.pdf" }, tmp)).includes("no extractable text"), "a scan with fields over it stays a scan, whose pages are looked at");
+
+	fs.writeFileSync(path.join(workspaceRoot, "form-of-two.pdf"), pdfFormOfTwo());
+	const ofTwo = await execute(tools, "read", { path: "form-of-two.pdf" }, tmp);
+	const answersOfTwo = ["applicant.Name: Anna Muster", "guarantor.Name: Ben Muster", "guarantor.Born: 9 May 1961", "damage: Water came through the roof.", 'Group1 (beside "Smoker?"): "no", choice 2 of 2', 'Group2: "yes", choice 1 of 2', "Group3: choice 2 of 2, from the top left", "(empty or not ticked: applicant.Born)"];
+	assert(ofTwo.includes(`[filled into the form on this page]\n${answersOfTwo.join("\n")}\n`), `whose field it is, a long answer, and what a numbered choice says, got ${JSON.stringify(ofTwo)}`);
+
+	fs.writeFileSync(path.join(workspaceRoot, "typed-on.pdf"), pdfTypedOn());
+	const typedOn = await execute(tools, "read", { path: "typed-on.pdf" }, tmp);
+	assert(typedOn.startsWith("[page 1]\nHoliday request\n\n[typed onto this page]\nAnna Muster\n(page 9)\n14 days, [page 9] from May\n\n[PDF, 1 page"), `words typed onto a page are read from the top down, got ${JSON.stringify(typedOn)}`);
+	assert(!/nobody sees|only a/.test(typedOn) && typedOn.includes("comments in a PDF are not read"), "a note nobody sees, a comment and a mark are not read");
+	fs.writeFileSync(path.join(workspaceRoot, "typed-on-scan.pdf"), pdfTypedOn(""));
+	assert((await execute(tools, "read", { path: "typed-on-scan.pdf" }, tmp)).includes("no extractable text"), "a scan with words typed onto it stays a scan");
 
 	const docxOutput = await execute(tools, "read", { path: "contract.docx" }, tmp);
 	assert(docxOutput.includes("renewal is automatic & annual"), "docx read should decode entities");

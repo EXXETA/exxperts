@@ -2,6 +2,7 @@
 // layer, its tooltip, icons, resize observer and panel chrome. The viewer's own
 // files stay close to T3 Code's, so these take their names.
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { said } from "../../../words";
 
 type Value = string | number | Record<string, unknown>;
 
@@ -15,18 +16,18 @@ function text(parts: TemplateStringsArray | string, values: Value[]): string {
 	return out;
 }
 
-/** The sentence itself: the panel shows English only. */
+/** The sentence in the person's language. */
 export function msg(parts: TemplateStringsArray | string, ...values: Value[]): string {
-	return text(parts, values);
+	return said(text(parts, values));
 }
 export const part = msg;
 export const m = (message: string) => message;
 export const useGT = () => msg;
 export function plural(input: { count: number }, forms: { one: string; other: string }): string {
-	return input.count === 1 ? forms.one : forms.other;
+	return said(input.count === 1 ? forms.one : forms.other);
 }
 export function T({ children }: { children: ReactNode }) {
-	return <>{children}</>;
+	return <>{typeof children === "string" ? said(children) : children}</>;
 }
 
 export function observeResize(element: Element, callback: (entries: ResizeObserverEntry[]) => void): () => void {

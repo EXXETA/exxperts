@@ -2,7 +2,8 @@
 // throw "timed out waiting until <label>" once the deadline has passed. Each
 // smoke fixes its poll once, as `const waitUntil = waitEvery(150)`, and its
 // default deadline with a second argument when 25 s does not fit it
-// (`waitEvery(100, 15_000)`); a call can still give its own deadline.
+// (`waitEvery(100, 15_000)`); a call can still give its own deadline. A wait that
+// ran out is looked into before the smoke hears of it (smoke-page-evidence.mjs).
 import type { Page } from "playwright";
 
 export type WaitCondition = () => Promise<boolean> | boolean;
@@ -15,6 +16,7 @@ export function waitEvery(pollMs: number, defaultTimeoutMs = 25_000): WaitUntil 
 			if (await predicate()) return;
 			await new Promise((resolve) => setTimeout(resolve, pollMs));
 		}
+		await (globalThis as { smokeWaitRanOut?: (what: string) => Promise<void> }).smokeWaitRanOut?.(`timed out waiting until ${label}`);
 		throw new Error(`timed out waiting until ${label}`);
 	};
 }

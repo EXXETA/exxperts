@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
+import { savedTextOrThrow } from "./saved-text.js";
 
 // The one thing a person may keep on a built-in profile: which curated model
 // runs Memorize and which runs Review. The room list itself is never stored,
@@ -46,13 +48,16 @@ function parsePreference(raw: unknown): BuiltInAiProfilePreference | null {
 	return preference;
 }
 
-export function readBuiltInAiProfilePreferences(filePath = BUILT_IN_AI_PROFILE_PREFERENCES_FILE): BuiltInAiProfilePreferencesReadResult {
+/** `toChange`: the file is saved whole afterwards, so this throws where the disk doesn't give it just now, or the other choices would go. */
+export function readBuiltInAiProfilePreferences(filePath = BUILT_IN_AI_PROFILE_PREFERENCES_FILE, toChange = false): BuiltInAiProfilePreferencesReadResult {
 	const result: BuiltInAiProfilePreferencesReadResult = { profiles: {}, errors: [], path: filePath };
 	let raw: unknown;
 	try {
-		if (!fs.existsSync(filePath)) return result;
-		raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-	} catch {
+		const text = savedTextOrThrow(filePath);
+		if (text === null) return result;
+		raw = JSON.parse(text);
+	} catch (error) {
+		if (toChange && !(error instanceof SyntaxError)) throw error;
 		result.errors.push("Built-in AI profile preferences file could not be read; using the curated defaults.");
 		return result;
 	}
@@ -75,9 +80,7 @@ function writeBuiltInAiProfilePreferencesFile(profiles: Record<string, BuiltInAi
 	}
 	const payload = { version: BUILT_IN_AI_PROFILE_PREFERENCES_VERSION, profiles };
 	fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-	const tmpPath = `${filePath}.${process.pid}.tmp`;
-	fs.writeFileSync(tmpPath, `${JSON.stringify(payload, null, "\t")}\n`, { mode: 0o600 });
-	fs.renameSync(tmpPath, filePath);
+	writeFileAtomic(filePath, `${JSON.stringify(payload, null, "\t")}\n`);
 }
 
 /**
@@ -92,7 +95,7 @@ export function writeBuiltInAiProfilePreference(profileId: string, preference: B
 	if (learnModel) next.learnModel = learnModel;
 	const reviewMemoryModel = nonEmptyString(preference.reviewMemoryModel);
 	if (reviewMemoryModel) next.reviewMemoryModel = reviewMemoryModel;
-	const profiles = { ...readBuiltInAiProfilePreferences(filePath).profiles };
+	const profiles = { ...readBuiltInAiProfilePreferences(filePath, true).profiles };
 	if (Object.keys(next).length === 0) delete profiles[id];
 	else profiles[id] = next;
 	writeBuiltInAiProfilePreferencesFile(profiles, filePath);
@@ -100,7 +103,7 @@ export function writeBuiltInAiProfilePreference(profileId: string, preference: B
 }
 
 export function clearBuiltInAiProfilePreference(profileId: string, filePath = BUILT_IN_AI_PROFILE_PREFERENCES_FILE): boolean {
-	const profiles = { ...readBuiltInAiProfilePreferences(filePath).profiles };
+	const profiles = { ...readBuiltInAiProfilePreferences(filePath, true).profiles };
 	if (!(profileId in profiles)) return false;
 	delete profiles[profileId];
 	writeBuiltInAiProfilePreferencesFile(profiles, filePath);

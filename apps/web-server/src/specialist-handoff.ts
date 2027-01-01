@@ -31,6 +31,9 @@ export const SPECIALIST_HANDOFF_SUMMARY_MAX_CHARS = 4_000;
  */
 export const SPECIALIST_HANDOFF_TASK_TITLE_MAX_CHARS = 4_000;
 
+/** The end of the lines that say whose words the result is; the result follows. */
+export const SPECIALIST_HANDOFF_LAST_LINE = "distilled result; the room's current files are listed in the 'Files in this room' list.";
+
 /** Appended when the summary is capped, so the block is honest about the trim (§2.2). */
 export const SPECIALIST_HANDOFF_TRIM_MARKER = "[summary trimmed at 4,000 characters]";
 
@@ -155,7 +158,7 @@ export function buildSpecialistHandoffBlock(input: SpecialistHandoffInput): stri
 		`Task: ${task}`,
 		`Template: ${templateId} v${version} · ran ${ranAt} · ${count} file${count === 1 ? "" : "s"}`,
 		`Source: ephemeral specialist session, no memory access; this room only knows this`,
-		`distilled result; the room's current files are listed in the 'Files in this room' list.`,
+		SPECIALIST_HANDOFF_LAST_LINE,
 	];
 	const closing = `[/SPECIALIST RESULT: ${templateId}]`;
 

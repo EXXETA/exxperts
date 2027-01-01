@@ -1,7 +1,7 @@
 /* Arrange mode (home screen, room sorting slice 3) ----------------- */
 /* The arrange line replaces the sort control: what to do, then Done. The row
    reaches past the head's end by Done's padding (24-home-sort-help.css), so
-   the word "Done" ends on the cards' edge. */
+   the word "Done" ends on the rows' edge. */
 .room-arrange-line { align-items: flex-end; }
 .room-arrange-line-row {
 	display: flex;
@@ -12,25 +12,24 @@
 	margin-right: -12px;
 }
 .room-arrange-hint {
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 }
-/* A card fills its grid cell as on Home, so the grid's columns and gaps are
-   the same as when not arranging: nothing reflows on entry. The slot is
+/* A row keeps its height and its place, so nothing moves on entry. The slot is
    what is pressed, focused and moved: a transform written by the motion
    hook slides it aside or carries it, and the grid (positioned, so it is the
    slots' offset parent) keeps every rest box readable through those
    transforms. No text is selectable while arranging: a press-and-move on a
-   card is a drag, never a selection (and never the browser's drag of
+   row is a drag, never a selection (and never the browser's drag of
    selected text or a long press's menu). */
-.landing-grid.is-arranging { position: relative; }
+.room-rows.is-arranging { position: relative; }
 .room-arrange-slot {
 	display: flex;
 	min-width: 0;
 	min-height: 0;
 	position: relative;
 	cursor: grab;
-	border-radius: var(--exx-radius-card);
+	border-radius: 12px;
 	user-select: none;
 	-webkit-user-select: none;
 	-webkit-touch-callout: none;
@@ -39,23 +38,22 @@
 	outline: 2px solid var(--exx-focus);
 	outline-offset: 3px;
 }
-.room-arrange-slot > .room-door { flex: 1 1 auto; transition: box-shadow 200ms ease-out; }
+.room-arrange-slot > .room-row { flex: 1 1 auto; min-width: 0; transition: box-shadow 200ms ease-out; }
 /* Lifted: above the others with one clear shadow, until it has settled. */
 .room-arrange-slot.is-dragging,
 .room-arrange-slot[data-settling] { z-index: 3; }
 .room-arrange-slot.is-dragging { cursor: grabbing; }
-.room-arrange-slot.is-dragging > .room-door { box-shadow: var(--exx-shadow-popover); }
-/* The door's own controls stay drawn, dimmed and out of reach (they are inert too). The arrows stand at its foot, a finger's size. */
-.room-door.arranging .door-link { cursor: inherit; pointer-events: none; }
-.room-door.arranging :is(.card-gear-btn, .door-broken, .door-memory) { visibility: hidden; }
-.room-arrange-arrows { position: absolute; inset: auto 10px 8px; display: flex; justify-content: space-between; }
-.room-arrange-arrow { --btn-h: 40px; --btn-radius: 10px; }
+.room-arrange-slot.is-dragging > .room-row { background: var(--exx-surface-card); box-shadow: var(--exx-shadow-popover); }
+/* The door keeps its place and its name; what could be pressed on it is gone. Earlier is to the left, later to the right. */
+.room-row.arranging .door-link { cursor: inherit; pointer-events: none; }
+.room-arrange-arrows { position: relative; z-index: 2; display: flex; flex: none; gap: 2px; }
+.room-arrange-arrow > svg { transform: rotate(-90deg); }
+.room-arrange-arrow.is-earlier > svg { transform: rotate(90deg); }
+@media (pointer: coarse) { .room-arrange-arrow { --btn-h: 40px; --btn-radius: 10px; } }
 @media (max-width: 640px) {
 	.landing-hero-head.is-arranging .landing-hero-actions, .room-arrange-line, .room-arrange-line-row { width: 100%; }
 	.room-arrange-hint { flex: 1; min-width: 0; }
 }
-.room-arrange-arrow.is-earlier > svg { transform: rotate(90deg); }
-.room-arrange-arrow.is-later > svg { transform: rotate(-90deg); }
 /* The live region: read by assistive technology, never seen. */
 .room-arrange-live {
 	position: absolute;

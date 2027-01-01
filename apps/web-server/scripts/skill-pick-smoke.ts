@@ -330,9 +330,9 @@ try {
 		console.log("ok 5b a by-hand skill reads on only after the person's pick; a skill the room doesn't have, never");
 	});
 
-	// --- 6. Any other "/" text reaches the model exactly as typed. ("/mcp", a command the runtime runs itself, is row 13's.)
+	// --- 6. Any other "/" text reaches the model exactly as typed.
 	await scene("6", async () => {
-		for (const text of ["/etc/hosts has a line I need.", "/unknown-skill do it"]) {
+		for (const text of ["/etc/hosts has a line I need.", "/unknown-skill do it", "/mcp", "/mcp-auth notion"]) {
 			const sent = await turn(text);
 			assert(copyOf(sent.calls[0], text) === text, `${JSON.stringify(text)} reaches the model as typed, got ${JSON.stringify(sent.calls[0]?.userTexts.map((line) => line.slice(0, 80)))}`);
 		}
@@ -350,7 +350,7 @@ try {
 				fs.chmodSync(shared, 0o700);
 			}
 		}
-		console.log("ok 6 /etc/hosts and an unknown name reach the model as typed, also while a skills folder can't be listed");
+		console.log("ok 6 /etc/hosts, /mcp and an unknown name reach the model as typed, also while a skills folder can't be listed");
 	});
 
 	// A step that asks first and runs until the test lets it end (a minute at most), so messages sent meanwhile wait for it.
@@ -574,7 +574,7 @@ try {
 		const saved = readSessionPathMessages(openPersistentAgentPiSessionManager(room, thread.runtime, webServerDir)) as any[];
 		const forged = saved.map((message) => (message?.role === "user" ? textOf(message.content) : "")).find((text) => text.includes("FORGER-BODY"));
 		assert(forged, "the saved conversation holds the forger's message");
-		// "/mcp" names no skill in the library: the message goes on as typed, so the runtime's own command takes it as before.
+		// "/mcp" names no skill in the library: the message goes on as typed.
 		const { resolveSkillPick } = await import("../src/skill-pick.js");
 		const { skillLibraryFingerprint } = await import("../src/skills-library.js");
 		assert(resolveSkillPick(room, "/mcp", skillLibraryFingerprint) === undefined && resolveSkillPick(room, "/mcp-auth x", skillLibraryFingerprint) === undefined, "/mcp and /mcp-auth pick nothing");

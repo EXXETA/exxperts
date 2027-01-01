@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import fs, { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findMostRecentSession, loadEntriesFromFile, SessionManager } from "../../src/core/session-manager.js";
 import { assistantMsg, userMsg } from "../utilities.js";
 
@@ -343,5 +343,55 @@ describe("SessionManager.setSessionFile with corrupted files", () => {
 		const sm2 = SessionManager.open(corruptedFile, tempDir);
 		expect(sm2.getSessionId()).toBe(sessionId);
 		expect(sm2.getHeader()?.type).toBe("session");
+	});
+
+	/** A disk that takes the first bytes of the next append and no more. */
+	const fillOnce = (kept = 60) => {
+		const write = fs.writeFileSync;
+		const spy = vi.spyOn(fs, "writeFileSync").mockImplementationOnce((target, data) => {
+			write(target, String(data).slice(0, kept));
+			throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+		});
+		return () => spy.mockRestore();
+	};
+	const saved = (sm: SessionManager) => SessionManager.open(sm.getSessionFile()!, tempDir).buildSessionContext().messages;
+
+	it("keeps the whole chat when a full disk cut an append", () => {
+		const sm = SessionManager.create(tempDir, tempDir);
+		for (const n of [1, 2, 3]) {
+			sm.appendMessage(userMsg(`question ${n}`));
+			sm.appendMessage(assistantMsg(`answer ${n}`));
+		}
+		const before = readFileSync(sm.getSessionFile()!, "utf8");
+		const free = fillOnce();
+		expect(() => sm.appendMessage(userMsg("question 4"))).toThrow("ENOSPC");
+		free();
+		expect(readFileSync(sm.getSessionFile()!, "utf8")).toBe(before);
+		sm.appendMessage(assistantMsg("answer 4"));
+		expect(saved(sm)).toEqual(sm.buildSessionContext().messages);
+		expect(saved(sm)).toHaveLength(8);
+	});
+
+	it("reads an entry behind a part that an earlier version left on its line", () => {
+		const sm = SessionManager.create(tempDir, tempDir);
+		sm.appendMessage(userMsg("question 1"));
+		sm.appendMessage(assistantMsg("answer 1"));
+		const file = sm.getSessionFile()!;
+		const cut = sm.appendMessage(assistantMsg('answer 2 with {"type":"text"} in it'));
+		sm.appendMessage(userMsg("question 3"));
+		const lines = readFileSync(file, "utf8").split("\n");
+		const at = lines.findIndex((line) => line.includes(`"id":"${cut}"`));
+		lines[at] = `${lines[at]!.slice(0, -20)}${lines[at]}`;
+		writeFileSync(file, lines.join("\n"));
+		expect(saved(sm)).toEqual(sm.buildSessionContext().messages);
+		// What was opened so can be changed and saved: the part goes with it.
+		const opened = SessionManager.open(file, tempDir);
+		expect(opened.rewriteEntries((entry) => (entry.id === cut && entry.type === "message" ? { ...entry, message: assistantMsg("gone") } : undefined))).toBe(1);
+		expect(readFileSync(file, "utf8")).not.toContain("answer 2");
+		expect(saved(sm)).toEqual(opened.buildSessionContext().messages);
+		expect(saved(sm)).toHaveLength(4);
+		// Nothing whole behind the part: the line is skipped as before.
+		appendFileSync(file, `${lines[at]!.slice(0, 60)}\n`);
+		expect(saved(sm)).toHaveLength(4);
 	});
 });

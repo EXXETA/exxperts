@@ -1,4 +1,5 @@
 {
 	"extends": "./tsconfig.json",
-	"include": ["src", "scripts"]
+	"compilerOptions": { "jsx": "react-jsx" },
+	"include": ["src", "scripts", "../web-ui/src/vite-env.d.ts"]
 }

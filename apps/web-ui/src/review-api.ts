@@ -6,7 +6,7 @@
 // (keep, budget, edit) answers with the whole run so the card re-renders from
 // the server's numbers and never recomputes one of its own.
 
-import { ApiRequestError, apiFetch, fetchJson } from "./api";
+import { ApiRequestError, apiFetch, fetchJson, serverSentence } from "./api";
 import type { RunKeepRequest } from "./absorb-run-api";
 import type {
 	PersistentAgentId,
@@ -107,8 +107,7 @@ export async function startReviewRun(agentId: PersistentAgentId, input: { depth:
 	type ErrorBody = { error?: unknown; message?: unknown; code?: unknown; runId?: unknown; details?: { runId?: unknown } };
 	let body: ErrorBody | null = null;
 	try { body = await res.json() as ErrorBody; } catch {}
-	if (body?.error) message = String(body.error);
-	else if (body?.message) message = String(body.message);
+	message = serverSentence(body) ?? message;
 	if (res.status === 409 && body?.code === "review_run_active") {
 		const activeRunId = typeof body.details?.runId === "string" && body.details.runId ? body.details.runId : typeof body.runId === "string" && body.runId ? body.runId : null;
 		throw new ReviewRunActiveError(message, activeRunId);

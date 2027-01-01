@@ -5,6 +5,7 @@
 
 import { fetchJson } from "./api";
 import { modelDisplayName } from "./model-names";
+import { asItCame, said } from "./words";
 
 export interface RememberReadModel {
 	provider: string;
@@ -46,7 +47,7 @@ export function rememberModelName(model: RememberReadModel): string {
 /** The Remember dialog, before generating: only a window too small for any read is said. */
 export function rememberEstimateSentence(estimate: RememberReadEstimate): string | null {
 	if (estimate.fits !== "no") return null;
-	return `This conversation and this room's memory are more than ${rememberModelName(estimate.model)} can read, even in parts. Choose a Memory model that can read more at once in Room settings, Model.`;
+	return `This conversation and this room's memory are more than ${rememberModelName(estimate.model)} can read, even in parts. Choose a Memory model that can read more at once in Room settings, General.`;
 }
 
 /**
@@ -79,6 +80,9 @@ export function rememberProgressSentence(progress: { read: number; of: number } 
 export const REMEMBER_SAVED_ELSEWHERE = "This conversation was saved from another window.";
 /** A Remember stopped because another window forgot its conversation: an outcome too. */
 export const REMEMBER_FORGOTTEN_ELSEWHERE = "This conversation was forgotten from another window.";
+export const REMEMBER_OTHER_CONVERSATION_OPEN = "Remember stopped because another conversation is open now. Open Remember again.";
+/** The page's own among those below, which are in the person's language from the start. */
+const ownRememberSentences = (): string[] => [REMEMBER_SAVED_ELSEWHERE, REMEMBER_FORGOTTEN_ELSEWHERE, REMEMBER_OTHER_CONVERSATION_OPEN, rememberRestartSentence(), "Remember was cancelled.", "This conversation changed after Remember read it. Generate again."];
 
 /**
  * The sentences Remember says in the person's words (the generation gate, a
@@ -87,7 +91,7 @@ export const REMEMBER_FORGOTTEN_ELSEWHERE = "This conversation was forgotten fro
  * them as they are.
  */
 export function isPlainRememberSentence(message: string): boolean {
-	return /^(Remember is (already )?reading this conversation|This conversation is too long for .+ to remember|.+ could not write notes for part of this conversation\. Choose another Memory model|Remember was cancelled|Remember could not store the entry on this computer|Remember stopped (unexpectedly|because another conversation is open)|This conversation (changed after Remember read it|was (saved|forgotten) from another window)|The Memory model changed after this entry was written|The app restarted while Remember was reading|A heading line or an HTML comment|Write what to keep before saving|Part of this entry can't be read|This entry is too long to save|A line saying checkpoint_id or session_id is none|This window is out of date)/.test(message);
+	return ownRememberSentences().includes(message) || /^(Remember is (already )?reading this conversation|This conversation is too long for .+ to remember|.+ could not write notes for part of this conversation\. Choose another Memory model|Remember was cancelled|Remember could not store the entry on this computer|Remember stopped (unexpectedly|because another conversation is open)|This conversation (changed after Remember read it|was (saved|forgotten) from another window)|The Memory model changed after this entry was written|The app restarted while Remember was reading|A heading line or an HTML comment|Write what to keep before saving|Part of this entry can't be read|This entry is too long to save|A line saying checkpoint_id or session_id is none|This window is out of date)/.test(asItCame(message));
 }
 
 /** Whether a Remember line is the plain outcome of what happened, shown as a status, not an error. */
@@ -118,9 +122,10 @@ export function rememberRefusedWholeSentence(proposal: { process: { model: { pro
 	return `Saved. ${safetyCheckOwner(proposal.process.model)}'s safety check would not read this conversation, so its memory keeps only the date. The room can still look it up when you ask about it.`;
 }
 
-/** A sentence written for the person: plain words, ending a sentence, with no code, path or status in it. The product's name opens one in lower case. */
-export function isPlainProductSentence(message: string): boolean {
-	return /^(?:[A-Z]|exxperts\b)[^{}<>\[\]=]*[.!?]$/.test(message.trim()) && !/\b(?:Error|failed|ENOENT|EACCES|ENOSPC|ECONN\w*|HTTP|status \d+)\b|\(\d{3}\)|\/[\w.-]+\//.test(message);
+/** A sentence written for the person: plain words, ending a sentence, with no code, path or status in it. The product's name opens one in lower case. The page's own come in any language. */
+export function isPlainProductSentence(shown: string): boolean {
+	const message = asItCame(shown);
+	return /^(?:\p{Lu}|\p{Lo}|exxperts\b)[^{}<>\[\]=]*[.!?。！？।]$/u.test(message.trim()) && !/\b(?:Error|failed|ENOENT|EACCES|ENOSPC|ECONN\w*|HTTP|status \d+)\b|\(\d{3}\)|\/[\w.-]+\//.test(message);
 }
 
 /** The one plain stop for a Remember failure nothing classified (a full disk, an odd provider reply); its detail goes to the console. */
@@ -148,7 +153,7 @@ export function rememberFillsRoomHeadsUp(countBefore: number | null | undefined,
 /** A save that landed whose fresh conversation could not be opened (draft): the plain outcome, never "did not work". */
 export const REMEMBER_SAVED_REOPEN_SENTENCE = "Saved. Enter the room again from its card.";
 
-/** A Save that finds the entry saved by another window: the plain outcome, and why this window is on Home. */
+/** A Save that finds the entry saved by another window: the plain outcome, and why this window is on All rooms. */
 export const REMEMBER_SAVED_ELSEWHERE_SENTENCE = "Already saved in another window. Enter the room again from its card.";
 
 /** A memory file whose structure is broken: saving cannot work until it is repaired, so no Generate again is offered. Null for any other line. */
@@ -156,11 +161,11 @@ export const REMEMBER_DAMAGED_SENTENCE = "This room's memory file is damaged, so
 
 export function rememberDamagedSentence(message: string): string | null {
 	// The server's structure checks (persistent-agent-memory-files.ts, memory-shape.ts); a change there changes this match.
-	return /\bL1b (?:missing mandatory section|topology must be|Recent Context contains (?:duplicate|malformed))/.test(message) ? REMEMBER_DAMAGED_SENTENCE : null;
+	return /\bL1b (?:missing mandatory section|topology must be|Recent Context contains (?:duplicate|malformed))/.test(asItCame(message)) ? REMEMBER_DAMAGED_SENTENCE : null;
 }
 
 export function rememberFailureSentence(message: string): string {
-	if (isPlainProductSentence(message)) return message;
+	if (isPlainProductSentence(message)) return said(message);
 	console.info(`[remember] ${message}`);
 	return REMEMBER_STOPPED_SENTENCE;
 }

@@ -17,11 +17,19 @@
 	padding: 6px 8px 0 6px;
 	margin: 0 0 10px;
 }
+/* Many files and a long draft together never push Send out of the window: each has a quarter of what shows above a phone's
+   keyboard and scrolls beyond that. In a very low window the files keep one row and the draft three lines. */
+.composer .composer-staged { max-height: calc((100dvh - var(--phone-keyboard-lift, 0px)) * .25); overflow-y: auto; overscroll-behavior: contain; }
+.composer .composer-staged ~ .composer-input textarea { max-height: calc((100dvh - var(--phone-keyboard-lift, 0px)) * .25); }
+@media (max-height: 480px) {
+	.composer .composer-staged { max-height: 62px; }
+	.composer .composer-staged ~ .composer-input textarea { max-height: 70px; }
+}
 .composer-staged-tile,
 .composer-staged-card {
 	position: relative;
 	border: 1px solid transparent;
-	border-radius: 10px;
+	border-radius: 8px;
 	background: color-mix(in srgb, var(--exx-text) 7%, transparent);
 }
 .composer-staged-tile.failed,
@@ -80,7 +88,7 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	border-radius: 50%;
 	background: var(--danger, #d33);
 	color: #fff;
-	font-size: 11px;
+	font-size: var(--size-meta);
 	font-weight: 700;
 	line-height: 16px;
 	text-align: center;
@@ -95,7 +103,7 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	min-height: 48px;
 	box-sizing: border-box;
 	padding: 6px 10px;
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .composer-staged-card-text {
 	display: flex;
@@ -104,7 +112,7 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	line-height: 1.3;
 }
 .composer-staged-name {
-	font-size: 13px;
+	font-size: var(--size-small);
 	font-weight: 500;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -115,9 +123,11 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
    wraps rather than being cut off. */
 .composer-staged-note {
 	color: var(--exx-text-muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	overflow-wrap: anywhere;
 }
+.composer-staged-note.is-locked { padding: 0; border: 0; background: none; font-family: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.composer-staged-note.is-locked:hover { color: var(--exx-text); }
 .composer-staged-card.failed .composer-staged-note {
 	color: var(--danger, #d33);
 }
@@ -127,7 +137,7 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	background: none;
 	color: var(--exx-text-muted);
 	cursor: pointer;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	/* A hit area past the glyph, without moving it. */
 	padding: 6px;
 	margin: -6px -6px -6px -4px;
@@ -217,9 +227,10 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	color: inherit;
 	cursor: pointer;
 	font: inherit;
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	text-align: left;
 }
+.task-file-chip.user-attachment-chip { color: inherit; }
 .user-attachment-chip.openable:hover { background: color-mix(in srgb, var(--exx-text) 11%, transparent); }
 .user-attachment-chip .task-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-attachment-chip.gone,
@@ -236,7 +247,7 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	color: var(--exx-text-muted);
 	border-left: 3px solid var(--exx-plan);
 	padding-left: 12px;
@@ -255,6 +266,6 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	border-radius: inherit;
 	background: color-mix(in srgb, var(--exx-plan-shape) 9%, var(--exx-surface));
 	color: var(--exx-text);
-	font-size: 14px;
+	font-size: var(--size-body);
 	pointer-events: none;
 }

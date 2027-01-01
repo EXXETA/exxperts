@@ -13,7 +13,7 @@ import type { PersistentAgentActiveTurnState, PersistentAgentActiveTurnTerminalR
 import { createPersistentAgentInstance, ensureDir, getPersistentAgentActiveTurnState, getPersistentAgentRuntimeState, idlePersistentAgentTurnState, normalizePersistentAgentActiveTurnToken, persistentAgentActiveTurnKey, persistentAgentActiveTurns, type PersistentAgentInstance, persistentAgentTurnConflictError, readJson, safeRuntimeThreadId, shortRandomId, writeFileAtomic } from "./persistent-agent-store.js";
 import { getPersistentAgentThread, normalizePersistentAgentThreadRecord, threadHasUserVisibleTurns } from "./persistent-agent-threads.js";
 import { declinedQuestionNoteText, type MessageAuthor, notesOfKeptCards } from "./thread-items-by-id.js";
-import { dropRunningTurn, isResent, readRunningTurn, readTurnItemsMemory, type ResentMessage, type RunningTurn, type TurnItemsMemory, writeRunningMark, writeRunningTurn, writeTurnItemsMemory } from "./turn-pieces-store.js";
+import { dropForgotInChat, dropRunningTurn, isResent, readRunningTurn, readTurnItemsMemory, type ResentMessage, type RunningTurn, type TurnItemsMemory, writeRunningMark, writeRunningTurn, writeTurnItemsMemory } from "./turn-pieces-store.js";
 
 // Remember reading a conversation. While a proposal is being generated the
 // conversation must not move: a message sent meanwhile (from another device,
@@ -236,6 +236,8 @@ export function beginPersistentAgentTurn(agentIdRaw: string, threadIdRaw: string
 	// whose page is already saved.
 	settleRoom(instance.agentId, metadata.resent);
 	assertPersistentAgentTurnCanBegin(instance.agentId, threadId, metadata.resent);
+	// A whole answer of before a kill that the settle couldn't land just now: this turn's record would take the place of its only copy.
+	if (getPersistentAgentActiveTurnState(instance.agentId, threadId).updatedAt === 0 && readRunningTurn(instance.agentId, threadId)?.finished) throw roomFilesUnreadableError();
 	const now = Date.now();
 	const turnId = normalizePersistentAgentActiveTurnToken(metadata.turnId, "turn id") ?? `turn_${now.toString(36)}_${shortRandomId()}`;
 	const connectionId = normalizePersistentAgentActiveTurnToken(metadata.connectionId, "connection id");
@@ -302,7 +304,11 @@ export function markPersistentAgentTurnCancelling(agentIdRaw: string, threadIdRa
 	return state;
 }
 
-export function finishPersistentAgentTurn(agentIdRaw: string, threadIdRaw: string, outcome: { turnId?: string; terminalReason: PersistentAgentActiveTurnTerminalReason }): PersistentAgentActiveTurnState {
+/**
+ * `keepsRecord`: the turn's answer lands right after this and its running record, which holds it, goes once it has
+ * (dropRunningRecord), so a kill in between loses nothing.
+ */
+export function finishPersistentAgentTurn(agentIdRaw: string, threadIdRaw: string, outcome: { turnId?: string; terminalReason: PersistentAgentActiveTurnTerminalReason; keepsRecord?: boolean }): PersistentAgentActiveTurnState {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	const threadId = safeRuntimeThreadId(threadIdRaw);
 	if (!threadId) throw new Error("invalid persistent-agent thread id");
@@ -314,13 +320,21 @@ export function finishPersistentAgentTurn(agentIdRaw: string, threadIdRaw: strin
 	if (existing.state !== "idle" && turnId && existing.turnId && existing.turnId !== turnId) return existing;
 	const state = idlePersistentAgentTurnState(Date.now(), outcome.terminalReason);
 	persistentAgentActiveTurns.set(persistentAgentActiveTurnKey(instance.agentId, threadId), state);
-	// It ended here, however it ended: no later settle takes it for a killed one.
-	// A file left behind would refuse the conversation's next turn while it names messages not taken: the next settle holds them and removes it.
-	if (!keepTurnPiece("running turn", () => dropRunningTurn(instance.agentId, threadId))) lookAgainAt(instance.rootDir);
+	if (!outcome.keepsRecord) dropRunningRecord(instance.agentId, threadId);
 	return state;
 }
 
-export function recordPersistentAgentUnseenLandedAnswer(agentIdRaw: string, marker: { threadId: string; turnId: string; terminalReason: "completed" | "failed"; origin?: PersistentAgentUnseenLandedAnswerOrigin }): void {
+/** A turn that ended here, however it ended, says so no more: no later settle takes it for a killed one. `turnId`: only while the record is still that turn's. */
+export function dropRunningRecord(agentIdRaw: string, threadIdRaw: string, turnId?: string): void {
+	const instance = createPersistentAgentInstance(agentIdRaw);
+	const threadId = safeRuntimeThreadId(threadIdRaw);
+	// A file left behind would refuse the conversation's next turn while it names messages not taken: the next settle holds them and removes it.
+	if (!threadId || (turnId && readRunningTurn(instance.agentId, threadId)?.turnId !== turnId)) return;
+	keepTurnPiece("deleted notes", () => dropForgotInChat(instance.agentId, threadId));
+	if (!keepTurnPiece("running turn", () => dropRunningTurn(instance.agentId, threadId))) lookAgainAt(instance.rootDir);
+}
+
+export function recordPersistentAgentUnseenLandedAnswer(agentIdRaw: string, marker: { threadId: string; turnId: string; terminalReason: "completed" | "failed"; origin?: PersistentAgentUnseenLandedAnswerOrigin; stoppedEarly?: boolean; reminder?: { id: string; name: string } }): void {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	const threadId = safeRuntimeThreadId(marker.threadId);
 	if (!threadId) throw new Error("invalid persistent-agent thread id");
@@ -346,7 +360,7 @@ export function recordPersistentAgentUnseenLandedAnswer(agentIdRaw: string, mark
 	// room's scheduled tasks on them).
 	const firstUnopenedAt = existing?.firstUnopenedAt || landedAt;
 	const unopenedCount = (existing?.unopenedCount ?? 0) + 1;
-	const record: PersistentAgentUnseenLandedAnswer = { threadId, turnId, terminalReason: marker.terminalReason, landedAt, origin, firstUnopenedAt, unopenedCount };
+	const record: PersistentAgentUnseenLandedAnswer = { threadId, turnId, terminalReason: marker.terminalReason, landedAt, origin, firstUnopenedAt, unopenedCount, ...(marker.stoppedEarly ? { stoppedEarly: true as const } : {}), ...(marker.reminder && (!existing || existing.reminder) ? { reminder: marker.reminder } : {}) };
 	writeFileAtomic(file, JSON.stringify(record, null, 2) + "\n");
 }
 
@@ -400,7 +414,7 @@ export function getPersistentAgentUnseenLandedAnswer(agentIdRaw: string): Persis
 	// A mark written before these two facts counts as one answer, landed when it says.
 	const firstUnopenedAt = Number.isFinite(raw?.firstUnopenedAt) && Number(raw?.firstUnopenedAt) > 0 ? Math.floor(Number(raw?.firstUnopenedAt)) : landedAt;
 	const unopenedCount = Number.isSafeInteger(raw?.unopenedCount) && Number(raw?.unopenedCount) > 0 ? Number(raw?.unopenedCount) : 1;
-	return { threadId, turnId, terminalReason, landedAt, origin, firstUnopenedAt, unopenedCount };
+	return { threadId, turnId, terminalReason, landedAt, origin, firstUnopenedAt, unopenedCount, ...(raw?.stoppedEarly === true ? { stoppedEarly: true as const } : {}), ...(typeof raw?.reminder?.id === "string" ? { reminder: { id: raw.reminder.id, name: String(raw.reminder.name) } } : {}) };
 }
 
 // Is the answer this marker points at still something the user can walk into?
@@ -490,6 +504,14 @@ export function countPersistentAgentTurnsInFlight(): number {
 	for (const state of persistentAgentActiveTurns.values()) if (state.state !== "idle") count += 1;
 	return count;
 }
+
+/** The rooms that answer now, in a chat or on a scheduled task. */
+export function roomsWithTurnsInFlight(): string[] {
+	return [...persistentAgentActiveTurns].flatMap(([key, state]) => (state.state === "idle" ? [] : [key.slice(0, key.indexOf("\u0000"))]));
+}
+
+/** When a room's answer last began, was asked to stop or ended, 0 for never: an answer too short to be seen at work moves it too. */
+export const lastTurnMoveAt = (): number => [...persistentAgentActiveTurns.values()].reduce((last, { updatedAt }) => Math.max(last, updatedAt), 0);
 
 /**
  * What this process estimated for each room it was asked about (null: never

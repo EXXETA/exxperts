@@ -3,7 +3,9 @@ import fs from "node:fs";
 import { findEnvKeys, getProviders } from "@exxeta/exxperts-ai";
 import { AuthStorage, type BashOperations, createBashToolDefinition, createLocalBashOperations, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, findShellConfig, getAgentDir, SettingsManager, type ToolDefinition } from "@exxeta/exxperts-runtime";
 import { Type } from "typebox";
-import { namingMadeFiles } from "./command-made-files.js";
+import { namingChatFiles } from "./chat-file-place.js";
+import { type CommandVersions, namingMadeFiles } from "./command-made-files.js";
+import { folderTooDeep } from "./long-folders.js";
 import { readCatalogCredentialValues } from "./openai-compatible-gateway-catalog.js";
 import { PERSISTENT_ROOM_POWERSHELL_BLOCKED_SENTENCE } from "./persistent-room-shell-missing.js";
 import { NotNowCount } from "./room-box/folder-question.js";
@@ -13,12 +15,14 @@ import { PLAIN_COMMAND_WRAPPER, PLAIN_POWERSHELL_ARGS, plainPowerShellEnvironmen
 import { WINDOWS_COMMAND_INPUT, WINDOWS_COMMAND_SNIPPET, WINDOWS_COMMAND_TOO_LONG, WINDOWS_READ_SPILL_LINE, windowsCommandDescription } from "./room-box/windows/model-lines.js";
 import { systemPowerShell } from "./room-box/windows/windows-places.js";
 import { pythonEnvironment, type RoomPython } from "./room-python/room-python.js";
+import { runRecorder } from "./room-ran.js";
 import { isSharedServer } from "./server-hooks.js";
 
 // Secrets no provider table lists: the app's sign-in token, which lets a
 // command call the app's own port, and the Bedrock key the runtime reads
 // beside its table.
-const APP_SECRET_VARIABLES = ["EXXPERTS_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"];
+// The Claude token is one the app read before: a computer set up then may still have it.
+const APP_SECRET_VARIABLES = ["EXXPERTS_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_OAUTH_TOKEN"];
 
 // In the provider table, but they are the tokens of a person's own tools, such
 // as gh, so commands keep them; the sandbox's allow list settles them later.
@@ -39,7 +43,7 @@ export function personalShellSettings(): { shellPath?: string; shellCommandPrefi
 /** The shell a room's commands without protection run in. */
 export type PlainShell = { kind: "bash" } | { kind: "powershell"; program: string };
 
-// Windows' own launcher for its Linux part, told by where it lies: no bash to run commands in (scripts/doctor.mjs passes over the same folders).
+// Windows' own launcher for its Linux part, told by where it lies: no bash to run commands in (scripts/check-install.mjs passes over the same folders).
 const LINUX_LAUNCHER = /\\(?:system32|sysnative|syswow64|windowsapps)\\bash\.exe$/i;
 
 /**
@@ -155,6 +159,8 @@ export interface CommandBox extends SpillPlace {
 	operations(): BashOperations;
 	/** The Windows box runs commands in Windows PowerShell 5.1; the Mac's box, which has none, runs them in bash. */
 	readonly kind?: "windows";
+	/** Commands run in the room's own Linux computer, whose Python is its own: the app's is not made ready for them. */
+	hasOwnComputer?(cwd: string): boolean;
 }
 
 /**
@@ -172,11 +178,14 @@ function powerShellTool(cwd: string, operations: BashOperations, boxed: boolean)
 	};
 }
 
+/** What the person reads in the chat while a command runs, in place of the command: work-look.ts, commandDoing. A question never shows it, and the step opens to the command. */
+const DOING_INPUT = "what this command does for the person, three to six words in their language, such as Adding up November by category. They read it. Name anything it changes, moves or deletes";
+
 /** What a session passes where a box runs its commands. */
 export interface RoomCommandBox {
 	box: CommandBox;
 	/** `notNow` is the count the room's asks share; a count of its own when none is given. */
-	outside: Omit<OutsideToolOptions, "notStarted" | "shellFound" | "notNow" | "commandsOff" | "besideWindowsBox"> & { notNow?: NotNowCount };
+	outside: Omit<OutsideToolOptions, "notStarted" | "shellFound" | "notNow" | "commandsOff" | "besideWindowsBox" | "triedInside"> & { notNow?: NotNowCount; /** A command goes outside only after one was tried inside since the person last wrote. */ insideFirst?: boolean };
 }
 
 export interface RoomCommandTools {
@@ -194,13 +203,16 @@ export interface RoomCommandTools {
  * person's Mac `bash` runs in the box; `run_outside_box` is the separate way out,
  * for a live turn at the computer only. Everywhere else `bash` runs plain, in
  * `plain`: asked once, at the bind, since the tool's text is fixed there too.
- * `log` gets what a refused start of PowerShell said, for the server's log.
+ * `log` gets what a refused start of PowerShell said, for the server's log. `versions`: whose data keeps the earlier
+ * versions of what a command changes (room-file-versions.ts), and in which folders.
  */
-export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, commandsOff: () => string | null = () => null, plain: PlainShell = plainShell(), log: (raw: string) => void = () => {}, python?: RoomCommandPython): RoomCommandTools {
+export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, commandsOff: () => string | null = () => null, plain: PlainShell = plainShell(), log: (raw: string) => void = () => {}, python?: RoomCommandPython, chatFiles: () => string[] = () => [], versions?: CommandVersions): RoomCommandTools {
 	const { shellPath, shellCommandPrefix } = personalShellSettings();
 	rememberCredentialVariables();
 	const notStarted = new Set<string>();
-	const startChecks = { off: commandsOff, notStarted: (toolCallId: string) => notStarted.add(toolCallId) };
+	/** Read before a card and again after its yes, so nobody is asked for a command that couldn't run. */
+	const offHere = () => commandsOff() ?? folderTooDeep(cwd);
+	const startChecks = { off: offHere, notStarted: (toolCallId: string) => notStarted.add(toolCallId) };
 	/** The one way a tool runs its plain layer: a call that started nothing is noted. */
 	const noted = (tool: ToolDefinition<any, any>): ToolDefinition<any, any> => ({
 		...tool,
@@ -213,24 +225,37 @@ export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, comm
 			}
 		},
 	});
+	/** Around the whole tool: a command that never started printed nothing, so its error holds the app's own words alone (carried-words.ts). */
+	const refusing = (tool: ToolDefinition<any, any>): ToolDefinition<any, any> => ({
+		...tool,
+		execute: (toolCallId, ...call) => tool.execute(toolCallId, ...call).catch((error: unknown) => {
+			throw error instanceof Error && !started(toolCallId) ? Object.assign(error, { refused: true }) : error;
+		}),
+	});
 	// The outside tool's layer: a command the person approves never gets the room's Python setup.
 	const operations = plainCommandOperations(plain, shellPath, log);
 	// The bash tool's own layer: without a box, the room's Python setup from its data folder.
 	const roomOperations: BashOperations = boxed ? boxed.box.operations() : withPlainPython(operations, python);
+	// What ran, for the room's settings: the tools go through it, the step that makes Python ready doesn't.
+	const record = runRecorder(log);
+	const started = (toolCallId: string): boolean => !notStarted.has(toolCallId);
+	const toldOperations = record.operations(roomOperations, boxed ? "room" : "nothing");
 	const shell = (boxed ? boxed.box.kind === "windows" : plain.kind === "powershell") ? "powershell" : "bash";
 	// The tool is there from the start in a room that may ask for commands, so a yes reaches this answer; until then it runs nothing.
 	const gated = (tool: ToolDefinition<any, any>): ToolDefinition<any, any> => ({
 		...tool,
+		// Said first, so the chat has words for the step while the command is still being written.
+		parameters: Type.Object({ doing: Type.Optional(Type.String({ description: DOING_INPUT })), ...tool.parameters.properties }),
 		// A command can make or change what the calls beside it read, so a message with one runs its calls in the model's order.
 		executionMode: "sequential",
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
-			const off = commandsOff();
+			const off = offHere();
 			if (off) {
 				notStarted.add(toolCallId);
 				throw new Error(off);
 			}
 			// Past the gate, so a yes given during this answer gets Python in it too. The step runs as one of the room's commands, its output for no one.
-			await python?.room.beforeCommand({
+			if (!boxed?.box.hasOwnComputer?.(cwd)) await python?.room.beforeCommand({
 				shell,
 				where: boxed ? "boxed" : "plain",
 				signal,
@@ -241,16 +266,27 @@ export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, comm
 		},
 	});
 	if (!boxed) {
-		const bash = plain.kind === "powershell" ? powerShellTool(cwd, roomOperations, false) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations: roomOperations });
-		return { tools: [gated(noted(namingMadeFiles(bash, cwd, startChecks)))], started: (toolCallId) => !notStarted.has(toolCallId), personSpoke: () => {} };
+		const bash = plain.kind === "powershell" ? powerShellTool(cwd, toldOperations, false) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations: toldOperations });
+		return { tools: [refusing(record.tool(gated(noted(namingChatFiles(namingMadeFiles(bash, cwd, startChecks, versions), chatFiles))), started))], started, personSpoke: () => {} };
 	}
 	const windows = boxed.box.kind === "windows";
 	const spills = (tool: ToolDefinition<any, any>) => withPrivateSpill(tool, boxed.box, (toolCallId) => notStarted.add(toolCallId), windows ? WINDOWS_READ_SPILL_LINE : undefined);
-	const bash = gated(namingMadeFiles(windows ? powerShellTool(cwd, roomOperations, true) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations: roomOperations }), cwd, startChecks));
-	const outside = createOutsideTool(cwd, operations, { ...boxed.outside, notNow: boxed.outside.notNow ?? new NotNowCount(), notStarted: (toolCallId) => notStarted.add(toolCallId), shellFound: () => shellFound(plain, shellPath), commandsOff, besideWindowsBox: windows ? plain.kind : undefined });
+	let triedInside = false;
+	const inside = (tool: ToolDefinition<any, any>): ToolDefinition<any, any> => ({
+		...tool,
+		execute(...call) {
+			triedInside = true;
+			return tool.execute(...call);
+		},
+	});
+	const bash = gated(namingMadeFiles(windows ? powerShellTool(cwd, toldOperations, true) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations: toldOperations }), cwd, startChecks, versions && { ...versions, bounded: true }));
+	const outside = createOutsideTool(cwd, record.operations(operations, "outside"), { ...boxed.outside, ...(versions ? { versions } : {}), notNow: boxed.outside.notNow ?? new NotNowCount(), notStarted: (toolCallId) => notStarted.add(toolCallId), shellFound: () => shellFound(plain, shellPath), commandsOff: offHere, triedInside: boxed.outside.insideFirst ? () => triedInside : undefined, besideWindowsBox: windows ? plain.kind : undefined });
 	return {
-		tools: [spills(bash), spills(noted(outside.tool))],
-		started: (toolCallId) => !notStarted.has(toolCallId),
-		personSpoke: outside.personSpoke,
+		tools: [refusing(record.tool(namingChatFiles(spills(inside(bash)), chatFiles), started)), refusing(record.tool(namingChatFiles(spills(noted(outside.tool)), chatFiles), started))],
+		started,
+		personSpoke: () => {
+			triedInside = false;
+			outside.personSpoke();
+		},
 	};
 }

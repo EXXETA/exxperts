@@ -23,12 +23,11 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page, type Request, type Route } from "playwright";
 import { authedFetch, freePort, putRunWithoutAsking, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
-import { clickSidebarGear, openAppHome } from "./smoke-open-app.js";
+import { openAppHome, openSettingsFromSidebar } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { modelGateway, type GatewayCall } from "./smoke-model-gateway.js";
-import { keepARoute } from "./smoke-keep-route.js";
 import { connectorFailureLine, connectorFailureModelWords, OPEN_IN_SETTINGS, unknownToolLine, type ConnectorCallFailure } from "../src/connector-call-failures.js";
 import { connectorEntryPrint } from "../src/connector-tool-choices.js";
 
@@ -196,9 +195,9 @@ async function turn(page: Page, label: string, next: Call[]): Promise<void> {
 	const before = await page.locator(".wk-card").count();
 	const composer = page.locator("textarea").first();
 	await composer.fill(`Please use the connector (${label}).`);
-	await page.locator('button.send-btn[title="Send"]').click();
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').click();
 	await waitUntil(async () => (await page.locator(".wk-card").count()) > before, `${label}: its step shows`);
-	await page.locator('button.send-btn[title="Send"]').waitFor({ timeout: 20_000 });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 20_000 });
 	await waitForTurnSettled(api, room, `${label}: the turn landed`);
 }
 
@@ -285,7 +284,6 @@ try {
 	browser = await chromium.launch();
 	{
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-		await keepARoute(context);
 		const page = await context.newPage();
 		await openAppHome(page, `http://127.0.0.1:${port}`);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }).getByRole("link").click();
@@ -374,8 +372,7 @@ try {
 			const named = (name: string) => status.body.servers.find((server: any) => server.name === name);
 			assert(named("two-keys")?.key === "fixed" && named("toy-program")?.transport === "stdio", `the two stand as meant, got ${JSON.stringify([named("two-keys")?.key, named("toy-program")?.transport])}`);
 			// Settings, as the person opens it from the room: the gear, then Settings in its menu.
-			await clickSidebarGear(page);
-			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+			await openSettingsFromSidebar(page);
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 			for (const [shown, keyLine] of [["Two keys", WORDS.wentWrong.keyFixed.way], ["Toy program", null]] as const) {
 				await page.locator(".settings-dialog").getByText(shown, { exact: true }).first().click();
@@ -418,8 +415,8 @@ try {
 			["a connector's prompt by its name (114)", { name: "mcp", arguments: { tool: "toy-space_toy_prompt", args: "{}" } }, (step) => (step.head === "Couldn't use Toy prompt in Toy space" && step.line === connectorFailureLine("no-such-tool", "Toy space", "computer")!.line ? null : "the head and line name Toy space")],
 			["a tool no connector of the room has", { name: "mcp", arguments: { tool: "made_up_tool", args: "{}" } }, (step) => (step.head === "Couldn't use a connector tool" && step.line === unknownToolLine("made_up_tool") ? null : "the room's own line")],
 			["a connect that fails (90)", { name: "mcp", arguments: { connect: "server-down" } }, (step) => (step.head === "Couldn't reach Server down" ? null : "the head names Server down")],
-			["a search of one connector", { name: "mcp", arguments: { search: "hello", server: "toy-space" } }, (step) => (step.head === "Searched connector tools for “hello” in Toy space" ? null : "the head names Toy space")],
-			["a list of one connector's tools", { name: "mcp", arguments: { server: "toy-space" } }, (step) => (step.head === "Listed the tools of Toy space" ? null : "the head names Toy space")],
+			["a search of one connector", { name: "mcp", arguments: { search: "hello", server: "toy-space" } }, (step) => (step.head === "Looked through Toy space" ? null : "the head names Toy space")],
+			["a list of one connector's tools", { name: "mcp", arguments: { server: "toy-space" } }, (step) => (step.head === "Looked through Toy space" ? null : "the head names Toy space")],
 			["a describe of a tool", { name: "mcp", arguments: { describe: "toy_space_hello" } }, (step) => (step.head === "Read about Hello in Toy space" ? null : "the head names Hello in Toy space")],
 		];
 		for (const [label, call, check] of NAMED) {
@@ -515,10 +512,10 @@ try {
 		const asked = gateway.asked;
 		const starts = steadyStarts();
 		await on.locator("textarea").first().fill(`Please (${label}).`);
-		await on.locator('button.send-btn[title="Send"]').click();
+		await on.locator(':is(button[title="Send"], .voice-talk-btn)').click();
 		await waitUntil(() => Promise.resolve(gateway.asked > asked), `${label}: the model was asked`);
 		await during?.();
-		await on.locator('button.send-btn[title="Send"]').waitFor({ timeout: 20_000 });
+		await on.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 20_000 });
 		await waitForTurnSettled(api, room, `${label}: the turn landed`);
 		return steadyStarts() > starts;
 	};
@@ -574,7 +571,7 @@ try {
 		const asked = gateway.asked;
 		await page.getByRole("button", { name: "Try again", exact: true }).last().click();
 		await waitUntil(() => Promise.resolve(gateway.asked > asked), "Try again asked the model");
-		await page.locator('button.send-btn[title="Send"]').waitFor({ timeout: 20_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 20_000 });
 		await waitForTurnSettled(api, room, "Try again landed");
 		assert(callsAt("rotating").length === calls + 1 && lastKeyAt("rotating") === "rotating-key-three", `Try again's call sent the new key, got ${JSON.stringify(callsAt("rotating").slice(calls))}`);
 	}, page);

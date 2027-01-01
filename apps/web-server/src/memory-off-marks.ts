@@ -27,10 +27,13 @@ import { isSharedServer } from "./server-hooks.js";
  */
 export const SCHEDULED_PROMPT_MARK = "scheduled-prompt";
 
-/** Right before a scheduled run's prompt is sent. */
-export function markScheduledPrompt(manager: { appendCustomEntry(customType: string, data?: unknown): string }): void {
-	manager.appendCustomEntry(SCHEDULED_PROMPT_MARK, {});
+/** Right before a scheduled run's prompt is sent. `byAi`: an AI wrote the task's words, and the person only pressed Create. */
+export function markScheduledPrompt(manager: { appendCustomEntry(customType: string, data?: unknown): string }, byAi = false): void {
+	manager.appendCustomEntry(SCHEDULED_PROMPT_MARK, byAi ? { byAi: true } : {});
 }
+
+/** Whether a saved entry is the mark before a task's words that an AI wrote. */
+export const isTaskByAiMark = (entry: { type?: string; customType?: string; data?: unknown }): boolean => entry.type === "custom" && entry.customType === SCHEDULED_PROMPT_MARK && (entry.data as { byAi?: unknown } | undefined)?.byAi === true;
 
 /** What a turn notes as it is sent: whether Memory was off, the path's last entry before it, and when. */
 export interface TurnAtSend {

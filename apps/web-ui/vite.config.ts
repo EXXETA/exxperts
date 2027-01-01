@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+// @ts-expect-error -- a build script, without type declarations
+import { pageLicences } from "../../scripts/page-licences.mjs";
+import { preloadMain, words } from "./vite-words";
 
 // The app version shown in the UI comes from the root package.json, so a
 // release bump propagates without touching component code.
@@ -91,15 +94,17 @@ function framesShut(): Plugin {
 	return { name: "frames-shut", configureServer: shut, configurePreviewServer: shut };
 }
 
+const licences = pageLicences();
+
 export default defineConfig({
-	plugins: [react(), dropUnhandedEngineFiles(), framesShut()],
+	plugins: [react(), words(), preloadMain(), dropUnhandedEngineFiles(), framesShut(), licences.inPage],
 	resolve: {
 		// The engines' WebAssembly and font decoder, which their packages don't export, for the page to hand over.
 		alias: { "@betteroffice-files": fileURLToPath(new URL("../../node_modules/@betteroffice", import.meta.url)) },
 	},
 	worker: {
 		format: "iife",
-		plugins: () => [officeEngineBase()],
+		plugins: () => [officeEngineBase(), licences.inWorker()],
 		rollupOptions: { output: { inlineDynamicImports: true } },
 	},
 	define: {
@@ -107,12 +112,15 @@ export default defineConfig({
 	},
 	build: {
 		// Fonts stay files: the page's security header loads fonts only from
-		// its own origin, so a small font inlined as data: would be refused.
-		assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/i.test(file) ? false : undefined),
+		// its own origin, so a small font inlined as data: would be refused. So
+		// does the microphone's audio worklet, which the page loads by address
+		// under the same header's script rule.
+		assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$|(pcm-worklet|echo-gate|echo-canceller)\.js$/i.test(file) ? false : undefined),
 		rollupOptions: {
 			input: {
 				app: fileURLToPath(new URL("./index.html", import.meta.url)),
-				fixtures: fileURLToPath(new URL("./fixtures.html", import.meta.url)),
+				// The desktop app's small window for a question (src/desktop/ask-page.tsx).
+				ask: fileURLToPath(new URL("./ask.html", import.meta.url)),
 			},
 		},
 	},
@@ -122,6 +130,7 @@ export default defineConfig({
 			"/ws": { target: "ws://localhost:8787", ws: true },
 			"/healthz": "http://localhost:8787",
 			"/api": "http://localhost:8787",
+			"/pdf-tools": "http://localhost:8787",
 			// The auth cookie exchange must reach the server through the dev
 			// origin so the cookie lands on localhost:5173.
 			"/auth": "http://localhost:8787",

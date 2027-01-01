@@ -26,6 +26,7 @@ const {
 	compareVersions,
 	hasPriorInstallationState,
 	minorBase,
+	newsAgain,
 	parseChangelogReleases,
 	recordAcknowledgedVersion,
 	resolveWhatsNew,
@@ -170,7 +171,12 @@ let ranParts = "the module and the page markup; the real page skipped (Chromium 
 try {
 	assert(whatsNewStatePath().startsWith(tempHome), "the record must live in the throwaway home");
 
-	await check("the changelog parses into releases with their version, date and bullets", () => {
+	await check("a heading inside a release ends what the window shows of it", () => {
+	const [release] = parseChangelogReleases("## 0.18.0 (2026-12-27)\n\n- Browser: the short version.\n\n### All changes in 0.18.0\n\n- Browser: a detail.\n");
+	same(release?.entries, ["Browser: the short version."], "entries");
+});
+
+await check("the changelog parses into releases with their version, date and bullets", () => {
 		const releases = parseChangelogReleases(`${CHANGELOG}\n## Unreleased\n\n- Not a release.\n`) as Release[];
 		same(releases.map((release) => release.version), ["0.14.5", "0.14.4", "0.14.3", "0.14.2", "0.14.1", "0.14.0", "0.13.2", "0.13.1", "0.13.0", "0.12.2"], "every versioned section, in file order, and nothing else");
 		const patch = releases.find((release) => release.version === "0.14.4");
@@ -308,6 +314,20 @@ try {
 		same(versionsOf(resolve()), { major: [], minor: ["0.14.4", "0.14.3", "0.14.2", "0.14.1"] }, "with the changelog back, the catch-up still runs");
 	});
 
+	await check("asked for again, the running line shows, seen or not, and nothing is recorded", () => {
+		const again = (): Payload => newsAgain(packageRoot) as Payload;
+		machine(false);
+		install("0.14.3");
+		same(versionsOf(again()), { major: ["0.14.0"], minor: ["0.14.3", "0.14.2", "0.14.1"] }, "the running line, none of a newer one");
+		same([again().show, recorded()], [false, null], "it opens no window by itself and records nothing");
+		recordAcknowledgedVersion("0.14.3");
+		same(versionsOf(again()), { major: ["0.14.0"], minor: ["0.14.3", "0.14.2", "0.14.1"] }, "the same once seen");
+		install("0.15.0");
+		same(versionsOf(again()), { major: ["0.14.0"], minor: ["0.14.5", "0.14.4", "0.14.3", "0.14.2", "0.14.1"] }, "a version without notes yet: the newest that has some");
+		fs.rmSync(path.join(packageRoot, "CHANGELOG.md"));
+		same(again().sections, null, "no notes to read");
+	});
+
 	await check("a record that is not a plain version reads as none", () => {
 		machine(true);
 		install("0.14.4");
@@ -327,6 +347,9 @@ try {
 		same(recorded(), "0.14.4", "the newer record stands");
 	});
 
+	// React lives with the page, and the window's little pictures want it as they load.
+	const pageRequire = createRequire(new URL("../../web-ui/package.json", import.meta.url));
+	(globalThis as any).React = pageRequire("react");
 	await check("on a shared server no release shows, whatever this browser has seen", async () => {
 		const { sharedServerReleases } = await import(new URL("../../web-ui/src/components/whats-new-dialog.tsx", import.meta.url).href) as { sharedServerReleases: (sections: Sections, seenMark: string | null) => Sections };
 		for (const seenMark of [null, "0.13.1", "0.14.1", "not a version"]) {
@@ -334,29 +357,33 @@ try {
 		}
 	});
 
-	await check("majors show in full, patches are closed rows naming what they touch, and an empty section is not shown", async () => {
+	await check("the newest big release fills the window, older ones are closed rows, and what to do after it stands whole", async () => {
 		const dialog: any = await import(new URL("../../web-ui/src/components/whats-new-dialog.tsx", import.meta.url).href);
-		// React lives with the page.
-		const pageRequire = createRequire(new URL("../../web-ui/package.json", import.meta.url));
-		(globalThis as any).React = pageRequire("react");
 		const { createElement } = pageRequire("react");
 		const { renderToStaticMarkup } = pageRequire("react-dom/server");
-		const render = (payload: Payload): string => renderToStaticMarkup(createElement(dialog.WhatsNewDialog, { sections: payload.sections, onClose: () => {} }));
+		const render = (sections: Sections | null): string => renderToStaticMarkup(createElement(dialog.WhatsNewDialog, { sections, onClose: () => {} }));
+		const title = (html: string): string | undefined => /<h1 class="whats-new-title">([^<]+)</.exec(html)?.[1].replaceAll("&#x27;", "'");
 		const heads = (html: string): string[] => Array.from(html.matchAll(/<h2 class="whats-new-section-head">([^<]+)</g), (match) => match[1]);
-		const majors = (html: string): string[] => Array.from(html.matchAll(/whats-new-release-head whats-new-release-head-first"><span class="whats-new-release-version">([^<]+)</g), (match) => match[1]);
+		const pictures = (html: string): string[] => Array.from(html.matchAll(/<h3 class="whats-new-lead">([^<]+)</g), (match) => match[1]);
 		const rows = (html: string): string[] => Array.from(html.matchAll(/aria-expanded="(true|false)" aria-controls="whats-new-lines-([^"]+)"/g), (match) => `${match[2]} ${match[1] === "true" ? "open" : "closed"}`);
-		const html = render(TWO_MAJORS);
-		same(heads(html), ["Major releases", "Minor releases"], "the two sections");
-		same(majors(html), ["0.13.0", "0.14.0"], "the majors, oldest first");
-		assert(html.includes("<strong>Models:</strong> the big release&#x27;s headline.") && !html.includes("Its second sentence"), "a bullet reads as its label and first sentence, as before");
-		same(rows(html), ["0.14.3 closed", "0.14.2 closed", "0.14.1 closed", "0.13.2 closed", "0.13.1 closed"], "with a major to read, every patch row starts closed, newest first");
+		const html = render(TWO_MAJORS.sections as Sections);
+		same([title(html), heads(html)], ["What's new in 0.14", ["Other versions"]], "the title names the newest big release");
+		assert(html.includes('<h4 class="whats-new-lead">Models</h4><p class="whats-new-entry">the big release&#x27;s headline.</p>') && !html.includes("Its second sentence"), "a bullet reads as its first sentence beside its subject");
+		same(rows(html), ["0.14.3 closed", "0.14.2 closed", "0.14.1 closed", "0.13.2 closed", "0.13.1 closed", "0.13.0 closed"], "all others are closed, newest first");
 		assert(/<div id="whats-new-lines-0\.14\.3" class="whats-new-row-lines" hidden="">/.test(html), "a closed row's lines are hidden");
-		assert(!html.includes("Show older releases"), "nothing folds behind Show older releases");
-		const patchOnly = render(PATCH_ONLY);
-		same(heads(patchOnly), ["Minor releases"], "with no major, only Minor releases");
-		same(rows(patchOnly), ["0.14.4 open", "0.14.3 closed", "0.14.2 closed", "0.14.1 closed"], "with no major, the newest patch starts open");
-		assert(patchOnly.includes("<span class=\"whats-new-row-labels\">Rooms · Fixed</span>"), "the labels read once each, in order");
-		same(heads(render({ ...TWO_MAJORS, sections: { major: [R0140], minor: [] } })), ["Major releases"], "with no patch, only Major releases");
+		const big = (entries: string[]): string => render({ major: [{ ...R0140, entries }], minor: [] });
+		const repeated = big(["Rooms: One.", "Home: Two.", "Rooms: `Three`."]);
+		assert(repeated.split(">Rooms</h4>").length === 2 && /One\.<\/p><p class="whats-new-entry">Three\.<\/p><\/div>/.test(repeated), "a subject the notes name twice stands once, with both its lines");
+		const pictured = big(["Browser: It opens pages. It asks.", "Voice: One.", "Voice: Two.", "constructor: Odd.", "After this update: Sign in again. Settings leads you.", "Jobs: They go on."]);
+		same([pictures(pictured), heads(pictured)], [["Browser"], ["After this update", "Also new"]], "a subject with one line and a drawing has a picture, the others a line");
+		assert(pictured.includes("Sign in again. Settings leads you.") && !pictured.includes("It asks."), "what to do after the update stands whole");
+		const patchOnly = render(PATCH_ONLY.sections as Sections);
+		same([title(patchOnly), heads(patchOnly), rows(patchOnly)], ["What's new in 0.14.4", ["Earlier versions"], ["0.14.3 closed", "0.14.2 closed", "0.14.1 closed"]], "with no big one, the newest small one is what to read");
+		assert(patchOnly.includes("Rooms</h4>") && !patchOnly.includes("how-scene"), "a small release has lines and no pictures");
+		assert(render(ACROSS_A_LINE.sections as Sections).includes("<span class=\"whats-new-row-labels\">Rooms, Fixed</span>"), "a row names its subjects once each, in order");
+		const unread = render(null);
+		same([title(unread), heads(unread)], ["What's new", []], "no notes: only the title");
+		assert(unread.includes("can&#x27;t be read right now") && unread.includes("Read the full notes"), "and it says so, with the way to the full ones");
 	});
 
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -409,56 +436,48 @@ try {
 			}
 		};
 
-		/** The page has drawn (Home, or with no room yet the first steps) and every request it sends on arrival has answered. */
+		/** The page has drawn (All rooms, or with no room yet the first steps) and every request it sends on arrival has answered. */
 		const homeSettled = async (page: Page): Promise<void> => {
-			await page.locator(".home-view, .home-page").first().waitFor({ timeout: 20_000 });
+			await page.locator(".home-page").first().waitFor({ timeout: 20_000 });
 			await page.waitForLoadState("networkidle");
 			await page.evaluate(() => new Promise(requestAnimationFrame));
 		};
 		const rowStates = (page: Page) => page.locator(".whats-new-row-toggle").evaluateAll((buttons) => buttons.map((button) => `${button.querySelector(".whats-new-release-version")?.textContent} ${button.getAttribute("aria-expanded") === "true" ? "open" : "closed"}`));
-		const visibleEntries = (page: Page) => page.locator(".whats-new-dialog .whats-new-entry:visible").allInnerTexts();
+		const visibleEntries = (page: Page) => page.locator(".whats-new-dialog .whats-new-subject:visible").evaluateAll((subjects) => subjects.map((subject) => Array.from(subject.children, (each) => each.textContent).join(": ")));
 
-		await check("the page after a patch-only update: the newest patch open on top, rows open by click and by keyboard, Tab starts at the x, the x records seen", () => openPage(PATCH_ONLY, async (page, seenPosts) => {
+		await check("the page after a patch-only update: the newest patch to read, rows open by click and by keyboard, Tab starts at the x, the x records seen", () => openPage(PATCH_ONLY, async (page, seenPosts) => {
 			const dialog = page.locator(".whats-new-dialog");
 			assert(await page.evaluate(() => document.activeElement?.classList.contains("whats-new-dialog") === true), "focus starts on the window");
 			same(await page.evaluate(() => getComputedStyle(document.activeElement as Element).outlineStyle), "none", "the window shows no ring of its own");
 			await page.keyboard.press("Tab");
 			assert(await page.evaluate(() => document.activeElement?.classList.contains("whats-new-close") === true), "the first Tab reaches the x");
-			assert(await dialog.getByRole("button", { name: "Continue" }).count() === 0, "there is no Continue button");
-			same([await dialog.locator(".whats-new-title").innerText(), await dialog.getAttribute("aria-label")], ["What's new", "What's new"], "the title and the dialog's name");
-			same(await dialog.locator(".whats-new-section-head").allInnerTexts(), ["Minor releases"], "only Minor releases");
-			same(await rowStates(page), ["0.14.4 open", "0.14.3 closed", "0.14.2 closed", "0.14.1 closed"], "0.14.4 open on top, three closed rows below");
-			same(await visibleEntries(page), ["Rooms: a patch bullet that wraps onto a continuation line.", "Fixed: a second patch bullet."], "only the open row's lines show");
+			same(await dialog.getAttribute("aria-label"), "What's new in 0.14.4", "the dialog's name");
+			same(await rowStates(page), ["0.14.3 closed", "0.14.2 closed", "0.14.1 closed"], "three closed rows below");
+			same(await visibleEntries(page), ["Rooms: a patch bullet that wraps onto a continuation line.", "Fixed: a second patch bullet."], "only the newest one's lines show");
 			await dialog.getByRole("button", { name: /^0\.14\.2/ }).click();
-			same(await rowStates(page), ["0.14.4 open", "0.14.3 closed", "0.14.2 open", "0.14.1 closed"], "a click opens a row, and several stay open");
+			same(await rowStates(page), ["0.14.3 closed", "0.14.2 open", "0.14.1 closed"], "a click opens a row");
 			assert((await visibleEntries(page)).includes("Memorize: the second patch."), "the opened row's lines show");
-			await page.keyboard.press("Tab");
 			let focused = "";
 			for (let step = 0; step < 8 && focused !== "0.14.1"; step++) {
+				await page.keyboard.press("Tab");
 				focused = await page.evaluate(() => document.activeElement?.closest(".whats-new-row-toggle")?.querySelector(".whats-new-release-version")?.textContent ?? "");
-				if (focused !== "0.14.1") await page.keyboard.press("Tab");
 			}
 			same(focused, "0.14.1", "Tab reaches the rows");
-			const focusRing = await page.evaluate(() => getComputedStyle(document.activeElement as Element).backgroundColor);
-			assert(focusRing !== "rgba(0, 0, 0, 0)" && focusRing !== "transparent", `a focused row shows it, got ${focusRing}`);
+			same(await page.evaluate(() => getComputedStyle(document.activeElement as Element).outlineStyle), "solid", "a focused row shows it");
 			await page.keyboard.press("Enter");
-			same(await rowStates(page), ["0.14.4 open", "0.14.3 closed", "0.14.2 open", "0.14.1 open"], "Enter opens the focused row");
+			same(await rowStates(page), ["0.14.3 closed", "0.14.2 open", "0.14.1 open"], "Enter opens the focused row, and several stay open");
 			await page.keyboard.press("Space");
-			same(await rowStates(page), ["0.14.4 open", "0.14.3 closed", "0.14.2 open", "0.14.1 closed"], "Space closes it again");
-			await dialog.getByRole("button", { name: /^0\.14\.4/ }).click();
-			same(await rowStates(page), ["0.14.4 closed", "0.14.3 closed", "0.14.2 open", "0.14.1 closed"], "the row that started open closes too");
+			same(await rowStates(page), ["0.14.3 closed", "0.14.2 open", "0.14.1 closed"], "Space closes it again");
 			assert(await dialog.getByRole("link", { name: "Read the full notes" }).count() === 1, "Read the full notes stays");
 			await dialog.getByRole("button", { name: "Close" }).click();
 			await dialog.waitFor({ state: "detached", timeout: 5000 });
 			assert(seenPosts() === 1, `the x sends seen once, sent ${seenPosts()}`);
 		}));
 
-		await check("the page after an update across a line: 0.14.0 in full under Major releases, the patches closed, newest first, and Escape records seen", () => openPage(ACROSS_A_LINE, async (page, seenPosts) => {
+		await check("the page after an update across a line: 0.14.0 to read, the others closed, newest first, and Escape records seen", () => openPage(ACROSS_A_LINE, async (page, seenPosts) => {
 			const dialog = page.locator(".whats-new-dialog");
-			same(await dialog.locator(".whats-new-section-head").allInnerTexts(), ["Major releases", "Minor releases"], "both sections");
-			same(await dialog.locator(".whats-new-release-head-first .whats-new-release-version").allInnerTexts(), ["0.14.0"], "the major");
-			same(await rowStates(page), ["0.14.4 closed", "0.14.3 closed", "0.14.2 closed", "0.14.1 closed", "0.13.2 closed", "0.13.1 closed"], "the patches closed, newest first");
-			same(await visibleEntries(page), ["Models: the big release's headline.", "Home: its second bullet."], "only the major's lines show");
+			same(await rowStates(page), ["0.14.4 closed", "0.14.3 closed", "0.14.2 closed", "0.14.1 closed", "0.13.2 closed", "0.13.1 closed"], "the others closed, newest first");
+			same(await visibleEntries(page), ["Models: the big release's headline.", "Home: its second bullet."], "only the big one's lines show");
 			await page.keyboard.press("Escape");
 			await dialog.waitFor({ state: "detached", timeout: 5000 });
 			assert(seenPosts() === 1, `Escape sends seen once, sent ${seenPosts()}`);

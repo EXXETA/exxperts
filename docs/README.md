@@ -1,45 +1,82 @@
-# Exxperts documentation
+# The exxperts guide
 
-This is the canonical index for documentation in this repository. Treat this page as the active docs surface.
+Everything exxperts does, and how to do it. You can also ask a room: "How do I stop you from taking notes?"
 
-## Start here
+New here? Read [What exxperts does](what-exxperts-does.md), then follow the [Quickstart](quickstart.md). It takes about ten minutes.
 
-- [Quickstart](quickstart.md): install, connect your AI, first room, first memory; plus backup/move and uninstall. All platforms.
-- [How Exxperts works](how-exxperts-works.md): what the product is and how the pieces fit; the right orientation read.
-- [Memory](memory.md): how a room learns by itself from the chat, the line in the chat with Undo, correcting and forgetting, deleting from the chat, the Memory tab, Learning off, memory size, and where memory is stored and sent.
-- [Folders, commands and protection](workspace-and-bash.md): the room's folder and its file tools, commands and the chip's Ask, Semi and Auto, the protection that holds commands on a Mac and on Windows 11, turning it off, and what it doesn't cover.
-- [Provider setup](provider-setup.md): connecting a provider (in-app sign-in for Claude and ChatGPT Plus/Pro, the OpenAI-compatible gateway path), and which model a room uses.
-- [Web search](web-search.md): built-in DuckDuckGo backend and its limits; SearXNG setup for heavy use or blocked networks, keeping it running, and configuration reference.
-- [Data profiles](data-profiles.md): running more than one complete state world on one machine (private setup vs. curated demo), switching between them, what the standard `.exxperts` tree guarantees, and moving the whole data folder from Settings (cloud-synced folder across computers, Docker volume via `EXXPERTS_DATA_DIR`).
-- [Usage](usage.md): how much you used your rooms and when, what paid use costs, where gateway prices come from, and the spreadsheet.
-- [Security](../SECURITY.md): threat model, what a room's commands can reach, supported deployments, release integrity, and vulnerability reporting.
-- [MCP client support](mcp.md): MCP connectors: transports, config locations, and the Connectors page.
+## Start
 
-## Current command and storage truth
-
-Preferred commands today:
-
-| Context | Command |
+| You want to | Page |
 | --- | --- |
-| Desktop app | none: open the app; it runs its own server and window |
-| Repo/dev web app | `./scripts/exxperts-web` |
-| Installed app (terminal install) | `exxperts`: starts the app and opens it in your browser |
+| Know what it can do, what it can't, and who made it | [What exxperts does](what-exxperts-does.md) |
+| Get going, from nothing to a first room | [Quickstart](quickstart.md) |
+| Install, update or remove it | [Install, update, remove](install.md) |
+| Connect ChatGPT, Claude, Copilot, a key or a free AI | [Connect your AI](provider-setup.md) |
+| Connect your company's AI, or one on your own computer | [Connect an AI by its address](gateways.md) |
+| See what works on a Mac, on Windows, on Linux and on a phone, and what is untried | [What works on which computer](what-works-where.md) |
+| Get out of trouble | [When something doesn't work](troubleshooting.md) |
 
-Current storage roots:
+## Every day
 
-| Root | Purpose |
+| You want to | Page |
 | --- | --- |
-| `~/.exxperts/app/` | Product/app state: persistent rooms, conversations, feature config, usage, artifacts, and related app data. |
-| `~/.exxperts/agent/` | Embedded runtime provider/auth/model/session state. |
-| `~/.exxperts-<name>/` | Additional [data profiles](data-profiles.md), each a self-contained `.exxperts` tree; they and the standard `~/.exxperts` move together when you move the data folder in Settings, Profiles. |
+| Make, name, change, put away or delete a room | [Rooms](rooms.md) |
+| Write, stop, change a message, answer a room's question | [The chat](chat.md) |
+| See, correct or delete what a room knows about you | [Memory](memory.md) |
+| Bring your memory over from another assistant | [Bring your memory along](memory-import.md) |
+| Give a room files and get files back | [Files](files.md) |
+| Ask all rooms at once | [Ask all my rooms](ask-your-rooms.md) |
+| See what waits for you | [Rooms](rooms.md#what-waits-for-me) |
+| Find something you said, or a file, or a page | [Search](finder.md) |
+| Talk instead of typing | [Voice](voice.md) |
+| Turn a recording into notes | [Notes from a recording](recordings.md) |
+| Reach your rooms from the menu bar, or from any program | [Rooms in the menu bar](menu-bar.md) |
+| Work without a mouse, or with larger text | [Keyboard and larger text](keyboard.md) |
 
-If another active doc conflicts with this table, treat this table as the newer source until that doc is refreshed. Archived docs may intentionally contain stale commands, storage roots, provider assumptions, or links.
+## Have work done for you
 
-## Developer and packaging docs
+| You want to | Page |
+| --- | --- |
+| Look something up on the web | [Web search](web-search.md) |
+| Have a website used for you, and watch | [The room's browser](browser.md) |
+| Have mail answered, dates found, messages sent | [Mail, calendar and other everyday apps](everyday-apps.md) |
+| Give a room longer work and go on meanwhile | [Long jobs](jobs.md) |
+| Get something every morning, or be reminded | [Scheduled tasks](scheduled-tasks.md) |
+| Let a room work in a folder and run commands | [Folders, commands and protection](workspace-and-bash.md) |
+| Give a room on a Mac a small computer of its own | [A small computer of its own for a room](linux-computer.md) |
+| Teach a room how to do a kind of work | [Skills](skills.md) |
+| Connect another app or service | [Connectors](mcp.md) |
 
-- [Developer guide](developer.md): primary developer guide with current command and storage-root guidance.
-- [Operations](operations.md): support/troubleshooting notes with current repo/dev command and storage-root guidance.
-- [Local npm packaging](packaging-local.md): package and tarball validation.
-- [Release pipeline](release-pipeline.md): cutting tagged releases with prebuilt per-OS archives, the vendored Node pin, and the currency check.
+## Your phone and your other computers
 
-A current public extension/developer-extension guide does not exist yet. Historical extension notes were archived and should not be treated as current launcher, storage, or provider guidance.
+| You want to | Page |
+| --- | --- |
+| Use your rooms on your phone or on another laptop | [exxperts on your phone](phone.md) |
+| Have it work while your laptop is closed | [On a small computer that stays on](your-own-server.md) |
+| Keep a copy, or move to a new computer | [Keep a copy, or move](copy-and-move.md) |
+| Keep work and private life apart, or move the data | [Profiles and the data folder](data-profiles.md) |
+
+## Settings, costs and privacy
+
+| You want to | Page |
+| --- | --- |
+| Find a setting | [Settings](settings.md) |
+| See what it costs, and set a limit | [Usage and costs](usage.md) |
+| Know what stays with you and what goes where | [Privacy](privacy.md) |
+| Know how it is secured, or report a hole | [Security](../SECURITY.md) |
+
+## For developers and whoever runs a server
+
+These pages expect that you know your way around a terminal.
+
+| Page | What is in it |
+| --- | --- |
+| [How exxperts works](how-exxperts-works.md) | The architecture: what happens in one answer, memory, protection, jobs |
+| [Developer guide](developer.md) | Set up the repository, where things go, add a route, a setting, a page or an AI |
+| [Testing](testing.md) | What to run when, how to write a check, what fools people |
+| [The page](the-page.md) | What keeps the screen still: rooms, the chat, menus, narrow windows |
+| [Operations](operations.md) | Commands, ports, environment variables, files, logs, backup |
+| [Local packages](packaging-local.md) | Build and check the package, the archive and the desktop app |
+| [Release pipeline](release-pipeline.md) | Cut a release |
+| [Writing the guide](writing-the-guide.md) | The form of these pages, and the check that holds them to the app |
+| [Contributing](../CONTRIBUTING.md) | How to send a change |

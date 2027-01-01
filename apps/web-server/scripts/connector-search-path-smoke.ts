@@ -26,13 +26,12 @@
 // every program is a script run by the Node that runs the smoke. Mac and Linux
 // only: on Windows programs install onto the system's PATH, which the server
 // already has.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 if (process.platform === "win32") {
 	console.log("connector-search-path-smoke: skipped on Windows, where programs install onto the system's PATH");
@@ -46,7 +45,7 @@ process.env.HOME = tempHome;
 process.env.PATH = SHORT_PATH;
 
 const { connectorRowState, wentWrongLine, technicalDetails, lineText, rowLook, CONNECTOR_WORDS } = await import("../../web-ui/src/connector-rows.js");
-const { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } = await import("./smoke-server-process.js");
+const { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } = await import("./smoke-server-process.js");
 
 const failures: string[] = [];
 function check(id: string, ok: boolean, message: string): void {
@@ -57,8 +56,6 @@ function check(id: string, ok: boolean, message: string): void {
 	}
 }
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const webServerDir = path.resolve(scriptDir, "..");
 const agentDir = path.join(tempHome, ".exxperts", "agent");
 const localBin = path.join(tempHome, ".local", "bin");
 const fakeBin = path.join(tempHome, "row-bin");
@@ -160,7 +157,6 @@ const startsAs = (as: string) => lines(startedFile).filter((start) => start.as =
 // ── Against a server with the short PATH ────────────────────────────────────
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
-const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm")).href;
 async function requestJson(pathname: string, init?: RequestInit): Promise<{ status: number; body: any; text: string }> {
 	const response = await authedFetch(`${baseUrl}${pathname}`, init as never);
 	const text = await response.text();
@@ -216,7 +212,7 @@ try {
 		EXXPERTS_SHARED_SERVER: undefined,
 		ROW_SERVER_SECRET: serverSecret,
 	});
-	server = spawn(process.execPath, ["--import", tsxLoader, "src/index.ts"], { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: env as NodeJS.ProcessEnv });
+	server = startSmokeServer({ env: env as NodeJS.ProcessEnv });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 30_000);

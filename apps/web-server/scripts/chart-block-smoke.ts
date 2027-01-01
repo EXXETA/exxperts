@@ -75,8 +75,6 @@ await check("while it is written a chart is a quiet box; one left half-written o
 	}
 	const notChart = render("Here:\n\n```csv\na, 1", { streaming: true });
 	assert(!notChart.includes("Drawing chart") && notChart.includes("a, 1"), `another language is code as it is written, got ${notChart}`);
-	const loading = render(fence(BAR));
-	assert(loading.includes('aria-label="Drawing chart"'), `a closed block waits for its drawing code in the quiet box, got ${loading}`);
 });
 
 const { JSDOM } = await import("jsdom");
@@ -96,11 +94,16 @@ const container = dom.window.document.getElementById("root")!;
 const root = createRoot(container);
 const show = async (text: string) => {
 	await act(async () => root.render(createElement(markdown.MarkdownRenderer, { answer: true }, text)));
-	// The drawing code is its own chunk: wait for it, not for a fixed time.
-	for (let i = 0; i < 50 && !container.querySelector(".answer-chart-svg, .answer-chart-table, pre"); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 };
 const fire = async (target: Element, type: string, init: Record<string, unknown> = {}) => act(async () => { target.dispatchEvent(new dom.window.Event(type, { bubbles: true, ...init })); });
 const tip = () => container.querySelector(".answer-chart-tip")?.textContent ?? "";
+const numbers = () => [...container.querySelectorAll(".answer-chart-number")].map((text) => text.textContent);
+const scale = () => container.querySelectorAll(".answer-chart-tick[text-anchor=end]").length;
+
+await check("the first chart is drawn in the picture it comes in", async () => {
+	act(() => root.render(createElement(markdown.MarkdownRenderer, { answer: true }, fence(BAR))));
+	assert(container.querySelector(".answer-chart-svg") && !container.querySelector(".answer-chart-writing"), `something stands in the chart's place first: ${container.textContent}`);
+});
 
 await check("a bar chart is drawn, and hover shows the value", async () => {
 	await show(fence(BAR));
@@ -109,7 +112,7 @@ await check("a bar chart is drawn, and hover shows the value", async () => {
 	assert(container.querySelector(".answer-chart-title")?.textContent === "Requests refused per hour" && container.querySelector(".answer-chart-note")?.textContent === "Today, example numbers", "the title and the note show");
 	assert(container.querySelectorAll(".answer-chart-bar").length === 4, `one bar per row, got ${container.querySelectorAll(".answer-chart-bar").length}`);
 	const ticks = [...container.querySelectorAll(".answer-chart-tick")].map((t) => t.textContent);
-	assert(["09:00", "12:00", "0", "100"].every((t) => ticks.includes(t)), `labels and round ticks show, got ${ticks.join(" ")}`);
+	assert(ticks.join() === "09:00,10:00,11:00,12:00" && numbers().join() === "12,30,84,41", `labels show and each bar's number, got ${ticks.join(" ")} and ${numbers().join()}`);
 	assert(!container.querySelector(".answer-chart-tip"), "no value shows before a hover");
 	await fire(container.querySelector('.answer-chart-hit[data-i="2"]')!, "pointerover");
 	assert(tip().includes("11:00") && tip().includes("Refused") && tip().includes("84"), `hover shows that bar's label and value, got "${tip()}"`);
@@ -182,10 +185,54 @@ await check("on a phone a pie's legend goes under the ring, its names whole", as
 	}
 });
 
+await check("the names under the bars stand whole on two lines where their place allows it, and only a longer one is cut", async () => {
+	const NAMES = ["Zurich (over 14 years old)", "Coimbra (2021 census)", "Bern", "The whole of the metropolitan area around Greater Manchester and everything beyond"];
+	await show(fence(`type: bar\nTown, Museums\n${NAMES.map((name, i) => `${name}, ${i + 3}`).join("\n")}`));
+	const lines = new Map<string, Array<{ words: string; y: number }>>();
+	for (const text of container.querySelectorAll(".answer-chart-tick")) {
+		const x = text.getAttribute("x")!;
+		lines.set(x, [...(lines.get(x) ?? []), { words: text.textContent!, y: Number(text.getAttribute("y")) }]);
+	}
+	const said = [...lines.values()].map((name) => name.map((line) => line.words).join(" "));
+	assert(said.slice(0, 3).join("|") === NAMES.slice(0, 3).join("|") && said[3].endsWith("…"), `the names show whole, the far too long one is cut, got ${said.join("|")}`);
+	const height = Number(container.querySelector(".answer-chart-svg")!.getAttribute("height"));
+	assert([...lines.values()].every((name) => name.length <= 2 && name.at(-1)!.y < height), `every line stands inside the drawing, got ${JSON.stringify([...lines.values()])} of ${height}`);
+	// Narrower, where one line would leave out every second name.
+	await act(async () => root.render(null));
+	const Observer = globals.ResizeObserver;
+	globals.ResizeObserver = class { constructor(private tell: (entries: unknown[]) => void) {} observe() { this.tell([{ contentRect: { width: 400 } }]); } disconnect() {} };
+	try {
+		await show(fence("type: bar\nTown, Museums\nZurich (over 14), 3\nCoimbra (2021), 4\nBern, 5\nHamburg (docks), 6"));
+		const words = [...container.querySelectorAll(".answer-chart-tick")].map((text) => text.textContent).join(" ");
+		assert(words === "Zurich (over 14) Coimbra (2021) Bern Hamburg (docks)", `under a narrow chart every bar has its name, got ${words}`);
+	} finally {
+		globals.ResizeObserver = Observer;
+	}
+});
+
+await check("a few bars say their numbers and need no scale; many keep the scale", async () => {
+	await show(fence("type: bar\nMonth, kWh\nJan, 748\nFeb, -20\nMar, 1012.5"));
+	assert(numbers().join() === "748,-20,1,012.5" && scale() === 0, `a number per bar and no scale, got ${numbers().join()} and ${scale()} on the scale`);
+	const under = () => [...container.querySelectorAll(".answer-chart-note")].map((line) => line.textContent).join();
+	assert(under() === "kWh", `what the numbers count stands above them, got "${under()}"`);
+	const [up, down] = [...container.querySelectorAll(".answer-chart-number")].map((text) => Number(text.getAttribute("y")));
+	const names = Number(container.querySelector(".answer-chart-tick")!.getAttribute("y"));
+	assert(up < down && down <= names - 14, `a number below zero stands under its bar and above the names, got ${down} and ${names}`);
+	await show(fence("type: bar\ntitle: Used kWh\nMonth, kWh\nJan, 748"));
+	assert(under() === "", `a title that says it is enough, got "${under()}"`);
+	await show(fence("type: bar\nMonth, This year, Last year\nJan, 7, 9\nFeb, 8, 6"));
+	assert(numbers().join() === "7,8,9,6" && scale() === 0, `bars side by side say theirs too, got ${numbers().join()}`);
+	await show(fence(`type: bar\nDay, N\n${Array.from({ length: 15 }, (_, i) => `d${i}, ${i + 1}`).join("\n")}`));
+	assert(numbers().length === 0 && scale() > 1, `fifteen bars keep the scale, got ${numbers().length} numbers`);
+});
+
 await check("small numbers keep their digits in the table, the value and the axis", async () => {
 	await show(fence("type: bar\nSample, Share\na, 0.001\nb, 0.004\nc, 0.0025"));
 	await fire(container.querySelector('.answer-chart-hit[data-i="0"]')!, "pointerover");
 	assert(tip().includes("0.001"), `hover shows the value as written, got "${tip()}"`);
+	assert(numbers().join() === "0.001,0.004,0.0025", `each bar says its value as written, got ${numbers().join()}`);
+	// A line has its scale beside it.
+	await show(fence("type: line\nSample, Share\na, 0.001\nb, 0.004\nc, 0.0025"));
 	const ticks = [...container.querySelectorAll(".answer-chart-tick[text-anchor=end]")].map((t) => t.textContent);
 	assert(new Set(ticks).size === ticks.length && ticks.includes("0.004"), `each tick on the axis reads differently, got ${ticks.join(" ")}`);
 	const button = (name: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
@@ -229,7 +276,7 @@ await check("Copy image takes the chart with its title, note and series names", 
 			host.innerHTML = picture;
 			const svg = host.querySelector("svg")!;
 			const head = [...svg.children].filter((child) => !child.hasAttribute("transform"));
-			return { svg, words: head.flatMap((child) => (child.tagName === "text" ? [child] : [...child.querySelectorAll("text")])).map((text) => ({ text: text.textContent!, x: Number(text.getAttribute("x")), y: Number(text.getAttribute("y")), size: text.getAttribute("class") === "answer-chart-copy-title" ? 14.5 : text.getAttribute("class") === "answer-chart-copy-note" ? 12.5 : 11 })), top: Number(/translate\(0 ([\d.]+)\)/.exec(svg.querySelector("g[transform]")!.getAttribute("transform")!)![1]) };
+			return { svg, words: head.flatMap((child) => (child.tagName === "text" ? [child] : [...child.querySelectorAll("text")])).map((text) => ({ text: text.textContent!, x: Number(text.getAttribute("x")), y: Number(text.getAttribute("y")), size: text.getAttribute("class") === "answer-chart-copy-title" ? 14.5 : text.getAttribute("class") === "answer-chart-copy-note" ? 12.5 : 12 })), top: Number(/translate\(0 ([\d.]+)\)/.exec(svg.querySelector("g[transform]")!.getAttribute("transform")!)![1]) };
 		};
 		const svg = await copied();
 		assert(svg.includes("Requests per day") && svg.includes("Last week") && svg.includes(">Served<") && svg.includes(">Refused<") && svg.includes("answer-chart-line"), `the copied picture holds the drawing, its title, note and series names, got ${svg.slice(0, 600)}`);

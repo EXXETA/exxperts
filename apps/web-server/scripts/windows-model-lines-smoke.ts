@@ -305,7 +305,7 @@ await row("outside: beside the Windows box with no shell found, run_outside_box 
 		// The Mac's box with the same lookup: the card comes as it always did.
 		const mac = questions();
 		const macOutside = named(toolsOf(createRoomCommandTools(room, { box: macBox().box, outside: { questions: mac.questions, setOffered: () => {} } })), "run_outside_box");
-		assert(macOutside.parameters.properties.command.description === "The one bash command to run outside this room" && macOutside.description.includes("Use this only when the bash tool has failed for that reason"), show(macOutside.parameters));
+		assert(macOutside.parameters.properties.command.description === "The one bash command to run outside this room" && macOutside.description.startsWith("Only after bash has failed: "), show(macOutside.parameters));
 		await macOutside.execute("outside-3", call).catch(() => {});
 		assert(mac.cards.length === 1, show(mac.cards));
 	} finally {

@@ -31,8 +31,7 @@
 //   a second, follows a drag with no lag, and stands at rest on opening; a page
 //   that asks for reduced motion gets no motion at all;
 // - on a shared server, the context ring's number reaches 4.5:1 in each state it shows (each zone,
-//   unknown, waiting), and so does this computer's Offline in its place, dark
-//   and light, under the box and in the phone's box;
+//   unknown, waiting), dark and light, under the box and in the phone's box;
 // - a gateway model saved with a dash in its name reads whole in the context
 //   popup.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -45,8 +44,8 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page, type Request as PageRequest, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { modelButtonShown } from "./smoke-open-app.js";
 import { roomReady, sendFromBox, waitEvery, watchRoomReady } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
 import { RECONNECT_QUIETLY_CLOSE_CODE } from "../src/server-hooks.js";
 
 const waitUntil = waitEvery(150);
@@ -199,9 +198,9 @@ async function enterRoom(page: Page, name: string): Promise<void> {
 	await watchRoomReady(page);
 	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
-	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 	// The control names the model, and the room's ready frame is in, so the effort is the socket's.
-	await page.locator(".model-pick-trigger").first().waitFor({ timeout: 15000 });
+	await modelButtonShown(page);
 	await roomReady(page);
 }
 
@@ -214,14 +213,14 @@ async function sendAndWait(page: Page, text: string, answer: string): Promise<vo
 	const composer = page.locator("textarea").first();
 	await composer.fill(text);
 	await sendFromBox(page);
-	await page.getByText(answer).last().waitFor({ timeout: 20000 });
+	await page.getByRole("main").getByText(answer).last().waitFor({ timeout: 20000 });
 	await waitUntil(async () => (await page.locator(".stop-btn").count()) === 0, "the answer has ended");
 }
 
 /** The model panel open on the models view. */
 async function openModels(page: Page): Promise<void> {
 	const panel = page.locator(".model-pick-panel");
-	if (!(await panel.count())) await page.locator(".model-pick-trigger").first().click();
+	if (!(await panel.count())) await (await modelButtonShown(page)).click();
 	await panel.waitFor({ timeout: 10000 });
 	const rows = panel.locator(".model-pick-row");
 	const toModels = panel.locator(".model-pick-effort-model");
@@ -563,7 +562,21 @@ try {
 		let refuseOptions = true;
 		await phonePage.route(/\/model-options$/, (route) => (refuseOptions ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "The models could not be read." }) }) : route.continue()));
 		await enterRoom(phonePage, "Keys Room");
-		await phonePage.locator(".model-pick-in-header .model-pick-trigger").click();
+		// The phone's line is short: the model's name goes without the maker's, which its label keeps, and is never cut.
+		for (const width of [390, 360]) {
+			await phonePage.setViewportSize({ width, height: 844 });
+			const line = await phonePage.locator(".model-pick-in-header .model-pick-trigger").evaluate((button) => {
+				const name = button.querySelector<HTMLElement>(".model-pick-trigger-name")!;
+				const says = name.textContent;
+				name.textContent = "Sonnet 5.6";
+				const cut = [name].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
+				name.textContent = says;
+				return { says, label: button.getAttribute("aria-label"), cut };
+			});
+			assert(!/^Claude /.test(line.says ?? "") && /Claude /.test(line.label ?? "") && line.cut.length === 0, `at ${width} wide the model's name on the phone reads whole: ${JSON.stringify(line)}`);
+		}
+		await phonePage.setViewportSize({ width: 390, height: 844 });
+		await (await modelButtonShown(phonePage)).click();
 		const sheet = phonePage.locator(".model-pick-sheet");
 		await sheet.waitFor({ timeout: 10000 });
 		const toModels = sheet.locator(".model-pick-effort-model");
@@ -583,18 +596,18 @@ try {
 	// --- The dial's name: as drawn, and always the chosen level's ---------------------------
 	{
 		const widths = [
-			{ name: "at desktop width", viewport: { width: 1440, height: 900 }, phone: false, size: "19px" },
-			{ name: "in the phone's sheet", viewport: { width: 390, height: 844 }, phone: true, size: "19px" },
+			{ name: "at desktop width", viewport: { width: 1440, height: 900 }, phone: false, size: "16px" },
+			{ name: "in the phone's sheet", viewport: { width: 390, height: 844 }, phone: true, size: "16px" },
 		];
 		for (const theme of ["light", "dark"]) for (const width of widths) {
 			const nameCtx = await browser.newContext({ viewport: width.viewport, ...(width.phone ? { isMobile: true, hasTouch: true } : {}) });
 			await nameCtx.addInitScript((appearance) => { localStorage.setItem("exxperts.appearance", appearance); }, theme);
 			const namePage = await nameCtx.newPage();
 			await enterRoom(namePage, "Dial Room");
-			await namePage.locator(width.phone ? ".model-pick-in-header .model-pick-trigger" : ".model-pick-trigger").first().click();
+			await (await modelButtonShown(namePage)).click();
 			await namePage.locator(`${width.phone ? ".model-pick-sheet " : ""}.model-pick-effort-title`).waitFor({ timeout: 10000 });
 			const shown = await levelNameDrawn(namePage);
-			assert(shown.fontSize === width.size && shown.fontWeight === "600", `the level's name ${width.name} in ${theme} is ${width.size} at 600, got ${JSON.stringify(shown)}`);
+			assert(shown.fontSize === width.size && shown.fontWeight === "500", `the level's name ${width.name} in ${theme} is ${width.size} at 500, got ${JSON.stringify(shown)}`);
 			assert(Math.abs(shown.own - shown.fallback) > 0.1, `the two faces set this name apart, got ${JSON.stringify(shown)}`);
 			await waitUntil(async () => Math.abs((await levelNameDrawn(namePage)).width - shown.own) < 0.1, `the level's name ${width.name} in ${theme} draws in the app's own face`);
 			await assertRung(namePage, Number(await namePage.locator("[role=slider]").first().getAttribute("aria-valuenow")), `on opening ${width.name} in ${theme}`);
@@ -954,7 +967,6 @@ try {
 		const readings: Array<{ where: string; ratio: number }> = [];
 		for (const theme of ["dark", "light"]) for (const width of widths) {
 			const ringCtx = await browser.newContext({ viewport: width.viewport, ...(width.phone ? { isMobile: true, hasTouch: true } : {}) });
-			await keepARoute(ringCtx);
 			await ringCtx.addInitScript(({ appearance, version }) => {
 				localStorage.setItem("exxperts.appearance", appearance);
 				localStorage.setItem("exxperts.whats-new-seen", version);
@@ -1006,23 +1018,10 @@ try {
 					await ringPage.mouse.move(0, 0);
 				}
 			}
-			// The socket drops: the empty ring while it reconnects, then the word Offline once it gives up.
+			// The socket drops: the empty ring, whether or not the loss lasts.
 			cut = true;
 			for (const ws of live.splice(0)) void ws.close({ code: 4000, reason: "down" }).catch(() => {});
 			await measure("reconnecting", ".composer-context-waiting.unknown");
-			// A shared server's room never gives up: the word Offline is this computer's, which shows it in the meter's place.
-			await ringPage.unroute("**/api/remote/client-context");
-			await open();
-			await ringPage.locator(".composer-box textarea").first().waitFor({ timeout: 15000 });
-			await ringPage.clock.fastForward(10 * 60_000);
-			const offlineLabel = ringPage.locator(`${where} .composer-context-waiting.offline .composer-context-pill-label`).first();
-			await waitUntil(async () => (await offlineLabel.innerText().catch(() => "")) === "Offline", `${theme} ${width.name}: the pill says Offline once reconnecting gives up`, 20000);
-			await measure("offline", ".composer-context-waiting.offline");
-			if (!width.phone) {
-				await ringPage.locator(`${where} .composer-context-waiting.offline`).first().hover();
-				await measure("offline on hover", ".composer-context-waiting.offline:hover");
-				await ringPage.mouse.move(0, 0);
-			}
 			await ringCtx.close();
 		}
 		const shown = (list: typeof readings) => list.map(({ where, ratio }) => `${where}: ${ratio.toFixed(2)}:1`).join("; ");
@@ -1041,10 +1040,10 @@ try {
 	}));
 	await enterRoom(page, "Pick Room");
 	await sendAndWait(page, "First question on Claude.", "Answer from claude-fake.");
-	assert((await triggerName(page)) === "Claude Fake", `the control names the model in use, got ${await triggerName(page)}`);
+	assert((await triggerName(page)) === "Fake", `the control names the model in use, got ${await triggerName(page)}`);
 
 	// --- An effort pick goes out explicit and becomes the room's default -------------------
-	await page.locator(".model-pick-trigger").first().click();
+	await (await modelButtonShown(page)).click();
 	const slider = page.locator(".model-pick-panel [role=slider]");
 	await slider.waitFor({ timeout: 10000 });
 	await slider.focus();
@@ -1077,7 +1076,7 @@ try {
 	if ((await composer.inputValue()).trim()) {
 		await sendFromBox(page);
 	}
-	await page.getByText("Answer from gpt-fake.").waitFor({ timeout: 20000 });
+	await page.getByRole("main").getByText("Answer from gpt-fake.").waitFor({ timeout: 20000 });
 	const held = requests.filter((request) => request.asked.includes("Second question, held"));
 	const third = requests.filter((request) => request.asked.includes("Third question, sent as the answer ends"));
 	assert(held.length > 0 && held.every((request) => request.model === CLAUDE.model), `the held answer ran on Claude, got ${JSON.stringify(held.map((r) => r.model))}`);
@@ -1101,7 +1100,7 @@ try {
 		return lines.length === 2 && lines.every((text: string) => text === "Continued on GPT Fake");
 	}, "the saved conversation holds the second switch's line in place of the first");
 	await enterRoom(page, "Pick Room");
-	await page.getByText("Answer from gpt-fake.").waitFor({ timeout: 15000 });
+	await page.getByRole("main").getByText("Answer from gpt-fake.").waitFor({ timeout: 15000 });
 	const afterReload = await continuedLines(page).allInnerTexts();
 	assert(afterReload.length === 2 && afterReload.every((text) => text === "Continued on GPT Fake"), `after a reload the two switches leave one line beside the earlier one, got ${JSON.stringify(afterReload)}`);
 	pass("two switches with no message between leave one line, also after a reload");
@@ -1136,7 +1135,7 @@ try {
 			const status = (await api(`/api/persistent-agents/${lostId}/status`)).body;
 			return (await api(`/api/persistent-agents/${lostId}/threads/${status.runtime.activeThreadId}`)).body.thread;
 		};
-		const lostSend = lostPage.locator('button[title="Send"]').first();
+		const lostSend = lostPage.locator(':is(button[title="Send"], .voice-talk-btn)').first();
 		await enterRoom(lostPage, "Lost Room");
 		await sendAndWait(lostPage, "First question in the lost room.", "Answer from claude-fake.");
 		await pick(lostPage, "GPT Fake");
@@ -1144,7 +1143,7 @@ try {
 		loseSwitch = true;
 		await pick(lostPage, "Claude Fake");
 		await lostPage.getByText("The switch's answer was lost.").waitFor({ timeout: 15000 });
-		await waitUntil(async () => (await triggerName(lostPage)) === "Claude Fake", "the page shows the model the conversation is stored on");
+		await waitUntil(async () => (await triggerName(lostPage)) === "Fake", "the page shows the model the conversation is stored on");
 		await waitUntil(async () => (await continuedLines(lostPage).allInnerTexts()).join("|") === "Continued on Claude Fake", "the page shows the stored line in place of the one it replaced");
 		loseSwitch = false;
 		const lostComposer = lostPage.locator("textarea").first();
@@ -1290,6 +1289,9 @@ try {
 	await startServer(true);
 	await enterRoom(page, "Pick Room");
 	assert((await api("/api/remote/client-context")).body?.sharedServer === true, "the server now runs as a shared server");
+	// A shared server's rooms have no browser tool but a longer start text, so the window is fitted to them anew.
+	await fitMidToFreshConversation(pickId);
+	await outgrowMid(pickId);
 	await openModels(page);
 	await (await midRowMarked(page)).click();
 	const switchWindow = page.getByRole("dialog", { name: "Switch to Mid Fake?" });
@@ -1398,7 +1400,7 @@ try {
 	assert(afterCancelModel === GPT.model && (await cancelRoomModel()) === GPT.model, `a cancelled Remember and switch takes its switch with it: the new conversation starts on the room's model, the chat's earlier pick GPT Fake, got ${afterCancelModel}, the room on ${await cancelRoomModel()}`);
 	await waitUntil(async () => (await triggerName(page)) === "GPT Fake", "the control names the room's model");
 	pass("Remember and switch, cancelled: Remember run again starts the new conversation on the room's model, the chat's earlier pick");
-	await page.locator(".model-pick-trigger").first().click();
+	await (await modelButtonShown(page)).click();
 	const staleWait = page.locator(".model-pick-panel");
 	await staleWait.waitFor({ timeout: 10000 });
 	if (await staleWait.locator(".model-pick-effort-model").count()) await staleWait.locator(".model-pick-effort-model").click();

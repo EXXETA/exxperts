@@ -1,0 +1,4988 @@
+{
+	"Added in the chat": {
+		"de": "Im Chat hinzugefügt",
+		"fr": "Ajoutés dans le chat",
+		"es": "Añadidos en el chat",
+		"it": "Aggiunti nella chat"
+	},
+	"Ask this room to look something up on the web, and watch it here.": {
+		"de": "Bitte diesen Raum, etwas im Web nachzusehen, und sieh hier zu.",
+		"fr": "Demande à ce salon de chercher quelque chose sur le web et regarde-le faire ici.",
+		"es": "Pide a esta sala que busque algo en la web y míralo aquí.",
+		"it": "Chiedi a questa stanza di cercare qualcosa sul web e guardala qui."
+	},
+	"Ask this room to look something up on the web, and watch it here. You can open a website yourself too.": {
+		"de": "Bitte diesen Raum, etwas im Web nachzusehen, und sieh hier zu. Du kannst auch selbst eine Website öffnen.",
+		"fr": "Demande à ce salon de chercher quelque chose sur le web et regarde-le faire ici. Tu peux aussi ouvrir un site toi-même.",
+		"es": "Pide a esta sala que busque algo en la web y míralo aquí. También puedes abrir tú un sitio web.",
+		"it": "Chiedi a questa stanza di cercare qualcosa sul web e guardala qui. Puoi anche aprire tu un sito."
+	},
+	"Done in its own computer": {
+		"de": "Auf seinem eigenen Computer erledigt",
+		"fr": "Fait sur son propre ordinateur",
+		"es": "Hecho en su propio ordenador",
+		"it": "Fatto sul suo computer"
+	},
+	"Done on {computer}": {
+		"de": "Auf {computer} erledigt",
+		"fr": "Fait sur {computer}",
+		"es": "Hecho en {computer}",
+		"it": "Fatto su {computer}"
+	},
+	"Exit code {code}": {
+		"de": "Exit-Code {code}",
+		"fr": "Code de sortie {code}",
+		"es": "Código de salida {code}",
+		"it": "Codice di uscita {code}"
+	},
+	"It didn't work": {
+		"de": "Es hat nicht geklappt",
+		"fr": "Ça n’a pas marché",
+		"es": "No ha funcionado",
+		"it": "Non ha funzionato"
+	},
+	"Make the browser larger": {
+		"de": "Den Browser vergrößern",
+		"fr": "Agrandir le navigateur",
+		"es": "Ampliar el navegador",
+		"it": "Ingrandisci il browser"
+	},
+	"Files you add and files this room makes show up here.": {
+		"de": "Was du hinzufügst und was dieser Raum macht, steht hier.",
+		"fr": "Ceux que tu ajoutes et ceux que ce salon crée apparaissent ici.",
+		"es": "Aquí aparecen los que añades y los que crea esta sala.",
+		"it": "Qui compaiono quelli che aggiungi e quelli che crea questa stanza."
+	},
+	"Nothing opened yet": {
+		"de": "Noch nichts geöffnet",
+		"fr": "Rien d’ouvert pour l’instant",
+		"es": "Aún no se ha abierto nada",
+		"it": "Ancora niente di aperto"
+	},
+	"Opened by this room": {
+		"de": "Von diesem Raum geöffnet",
+		"fr": "Ouverts par ce salon",
+		"es": "Abiertos por esta sala",
+		"it": "Aperti da questa stanza"
+	},
+	"Small things go to these sites without a question. It still asks before it pays, deletes or publishes.": {
+		"de": "Kleinigkeiten gehen ohne Frage an diese Websites. Vor dem Bezahlen, Löschen und Veröffentlichen wird weiter gefragt.",
+		"fr": "De petites choses partent vers ces sites sans question. Pour payer, supprimer et publier, on vous demande encore.",
+		"es": "Las cosas pequeñas se envían a estos sitios sin preguntar. Antes de pagar, eliminar o publicar sigue preguntando.",
+		"it": "A questi siti invia le piccole cose senza chiedere. Prima di pagare, eliminare o pubblicare chiede ancora."
+	},
+	"\"{key}\" is given twice": {
+		"de": "\"{key}\" is given twice",
+		"fr": "« {key} » est donné deux fois",
+		"es": "«{key}» aparece dos veces",
+		"it": "“{key}” è indicato due volte"
+	},
+	"\"{type}\" is not bar, line or pie": {
+		"de": "\"{type}\" is not bar, line or pie",
+		"fr": "« {type} » n’est ni bar, ni line, ni pie",
+		"es": "«{type}» no es bar, line ni pie",
+		"it": "“{type}” non è bar, line o pie"
+	},
+	"1 file deleted": {
+		"de": "1 Datei gelöscht",
+		"fr": "1 fichier supprimé",
+		"es": "1 archivo eliminado",
+		"it": "1 file eliminato"
+	},
+	"1 step noted, never a password": {
+		"de": "1 Schritt notiert, nie ein Passwort",
+		"fr": "1 étape notée, jamais un mot de passe",
+		"es": "1 paso anotado, nunca una contraseña",
+		"it": "1 passaggio annotato, mai una password"
+	},
+	"A Python script failed": {
+		"de": "Ein Python-Skript ist fehlgeschlagen",
+		"fr": "Un script Python a échoué",
+		"es": "Un script de Python ha fallado",
+		"it": "Uno script Python non è riuscito"
+	},
+	"A file called “{fileName}” is already in the chosen folder.": {
+		"de": "Im gewählten Ordner gibt es schon eine Datei namens „{fileName}“.",
+		"fr": "Un fichier nommé « {fileName} » se trouve déjà dans le dossier choisi.",
+		"es": "Ya hay un archivo llamado «{fileName}» en la carpeta elegida.",
+		"it": "C’è già un file chiamato “{fileName}” nella cartella scelta."
+	},
+	"A file called “{fileName}” is already in {place}.": {
+		"de": "In {place} gibt es schon eine Datei namens „{fileName}“.",
+		"fr": "Un fichier nommé « {fileName} » se trouve déjà ici : {place}.",
+		"es": "Ya hay un archivo llamado «{fileName}» en {place}.",
+		"it": "C’è già un file chiamato “{fileName}” qui: {place}."
+	},
+	"A file with this name is already there, and it stays as it was.": {
+		"de": "Eine Datei mit diesem Namen gibt es schon, und sie bleibt, wie sie war.",
+		"fr": "Un fichier de ce nom existe déjà, et il reste tel qu’il était.",
+		"es": "Ya hay un archivo con este nombre, y se queda como estaba.",
+		"it": "Esiste già un file con questo nome, e resta com’era."
+	},
+	"A page in your own network": {
+		"de": "Eine Seite in deinem eigenen Netzwerk",
+		"fr": "Une page de votre propre réseau",
+		"es": "Una página de tu propia red",
+		"it": "Una pagina nella tua rete"
+	},
+	"A room can't change a skill's files, and reads only the skills that are on in it.": {
+		"de": "Ein Raum kann die Dateien eines Skills nicht ändern und liest nur die Skills, die in ihm eingeschaltet sind.",
+		"fr": "Un salon ne peut pas modifier les fichiers d’une compétence, et ne lit que les compétences qui y sont activées.",
+		"es": "Una sala no puede cambiar los archivos de una habilidad, y solo lee las habilidades que tiene activadas.",
+		"it": "Una stanza non può modificare i file di una competenza, e legge solo le competenze attive in quella stanza."
+	},
+	"A run in the background can't open the skills folder.": {
+		"de": "Im Hintergrund lässt sich der Ordner der Skills nicht öffnen.",
+		"fr": "Une exécution en arrière-plan ne peut pas ouvrir le dossier des compétences.",
+		"es": "Una ejecución en segundo plano no puede abrir la carpeta de habilidades.",
+		"it": "Un’esecuzione in background non può aprire la cartella delle competenze."
+	},
+	"Add a column to the right": {
+		"de": "Spalte rechts hinzufügen",
+		"fr": "Ajouter une colonne à droite",
+		"es": "Añadir una columna a la derecha",
+		"it": "Aggiungi una colonna a destra"
+	},
+	"Add a row below": {
+		"de": "Zeile darunter hinzufügen",
+		"fr": "Ajouter une ligne en dessous",
+		"es": "Añadir una fila debajo",
+		"it": "Aggiungi una riga sotto"
+	},
+	"Address": {
+		"de": "Adresse",
+		"fr": "Adresse",
+		"es": "Dirección",
+		"it": "Indirizzo"
+	},
+	"After {took}": {
+		"de": "Nach {took}",
+		"fr": "Après {took}",
+		"es": "Después de {took}",
+		"it": "Dopo {took}"
+	},
+	"Allow": {
+		"de": "Erlauben",
+		"fr": "Autoriser",
+		"es": "Permitir",
+		"it": "Consenti"
+	},
+	"Allowed for this room": {
+		"de": "In diesem Raum erlaubt",
+		"fr": "Autorisé pour ce salon",
+		"es": "Permitido en esta sala",
+		"it": "Consentito per questa stanza"
+	},
+	"Also allowed": {
+		"de": "Auch erlaubt",
+		"fr": "Aussi autorisé",
+		"es": "También permitido",
+		"it": "Consentite anche"
+	},
+	"Always allowed": {
+		"de": "Immer erlaubt",
+		"fr": "Toujours autorisé",
+		"es": "Permitido siempre",
+		"it": "Sempre consentito"
+	},
+	"Another file": {
+		"de": "Andere Datei",
+		"fr": "Un autre fichier",
+		"es": "Otro archivo",
+		"it": "Un altro file"
+	},
+	"Any public website. Change this in Room settings, under What it may do.": {
+		"de": "Jede öffentliche Website. Ändern kannst du das in den Raum-Einstellungen unter „Was er darf“.",
+		"fr": "N’importe quel site web public. Vous pouvez changer cela dans Réglages du salon, sous « Ce qu’il peut faire ».",
+		"es": "Cualquier sitio web público. Puedes cambiarlo en Ajustes de la sala, en Qué puede hacer.",
+		"it": "Qualsiasi sito web pubblico. Puoi cambiarlo in Impostazioni della stanza, sotto Che cosa può fare."
+	},
+	"Artifact": {
+		"de": "Ergebnis",
+		"fr": "Document",
+		"es": "Elemento",
+		"it": "Contenuto"
+	},
+	"Artifact viewer": {
+		"de": "Ansicht des Ergebnisses",
+		"fr": "Visionneuse de documents",
+		"es": "Visor de elementos",
+		"it": "Visualizzatore di contenuti"
+	},
+	"As written": {
+		"de": "Wie geschrieben",
+		"fr": "Tel quel",
+		"es": "Tal cual",
+		"it": "Come scritto"
+	},
+	"Asked to open": {
+		"de": "Gefragt, ob er das öffnen darf:",
+		"fr": "A demandé à ouvrir",
+		"es": "Ha pedido abrir",
+		"it": "Ha chiesto di aprire"
+	},
+	"Asking to open": {
+		"de": "Fragt, ob er das öffnen darf:",
+		"fr": "Demande à ouvrir",
+		"es": "Pidiendo abrir",
+		"it": "Sta chiedendo di aprire"
+	},
+	"At once": {
+		"de": "Sofort",
+		"fr": "Aussitôt",
+		"es": "Al momento",
+		"it": "Subito"
+	},
+	"At work now": {
+		"de": "Arbeitet gerade",
+		"fr": "Au travail en ce moment",
+		"es": "Trabajando ahora",
+		"it": "Ora è al lavoro"
+	},
+	"Attached": {
+		"de": "Angehängt:",
+		"fr": "A joint",
+		"es": "Ha adjuntado",
+		"it": "Ha allegato"
+	},
+	"Attaching": {
+		"de": "Hängt an:",
+		"fr": "Joint",
+		"es": "Adjuntando",
+		"it": "Sta allegando"
+	},
+	"Attaching {file}": {
+		"de": "Hängt {file} an",
+		"fr": "Joint {file}",
+		"es": "Adjuntando {file}",
+		"it": "Sta allegando {file}"
+	},
+	"Back to Files": {
+		"de": "Zurück zu den Dateien",
+		"fr": "Retour aux Fichiers",
+		"es": "Volver a Archivos",
+		"it": "Torna ai File"
+	},
+	"Back to the file": {
+		"de": "Zurück zur Datei",
+		"fr": "Retour au fichier",
+		"es": "Volver al archivo",
+		"it": "Torna al file"
+	},
+	"Back to the page": {
+		"de": "Zurück zur Seite",
+		"fr": "Retour à la page",
+		"es": "Volver a la página",
+		"it": "Torna alla pagina"
+	},
+	"Bar chart": {
+		"de": "Balkendiagramm",
+		"fr": "Diagramme en barres",
+		"es": "Gráfico de barras",
+		"it": "Grafico a barre"
+	},
+	"Blocked: a secret file or the app's own data": {
+		"de": "Blockiert: eine geheime Datei oder eigene Daten der App",
+		"fr": "Bloqué : un fichier secret ou les données propres à l’app",
+		"es": "Bloqueado: un archivo secreto o datos propios de la app",
+		"it": "Bloccato: un file segreto o i dati dell’app stessa"
+	},
+	"Bold": {
+		"de": "Fett",
+		"fr": "Gras",
+		"es": "Negrita",
+		"it": "Grassetto"
+	},
+	"Book the usual meeting room": {
+		"de": "Den üblichen Besprechungsraum buchen",
+		"fr": "Réserver la salle de réunion habituelle",
+		"es": "Reservar la sala de reuniones de siempre",
+		"it": "Prenota la solita sala riunioni"
+	},
+	"Bullets": {
+		"de": "Aufzählung",
+		"fr": "Puces",
+		"es": "Viñetas",
+		"it": "Elenco puntato"
+	},
+	"Changed once": {
+		"de": "Einmal geändert",
+		"fr": "Modifié une fois",
+		"es": "Cambiado una vez",
+		"it": "Modificato una volta"
+	},
+	"Changed {changes} times": {
+		"de": "{changes}-mal geändert",
+		"fr": "Modifié {changes} fois",
+		"es": "Cambiado {changes} veces",
+		"it": "Modificato {changes} volte"
+	},
+	"Changed {files}": {
+		"de": "Geändert: {files}",
+		"fr": "Modifié : {files}",
+		"es": "Cambiado: {files}",
+		"it": "Ha modificato {files}"
+	},
+	"Changes to {name}": {
+		"de": "Änderungen an {name}",
+		"fr": "Modifications de {name}",
+		"es": "Cambios en {name}",
+		"it": "Modifiche a {name}"
+	},
+	"Changing": {
+		"de": "Ändert",
+		"fr": "Modifie",
+		"es": "Cambiando",
+		"it": "Sta modificando"
+	},
+	"Chart": {
+		"de": "Diagramm",
+		"fr": "Graphique",
+		"es": "Gráfico",
+		"it": "Grafico"
+	},
+	"Check what changed": {
+		"de": "Prüfen, was sich geändert hat",
+		"fr": "Vérifier ce qui a changé",
+		"es": "Comprobar qué ha cambiado",
+		"it": "Controllare cosa è cambiato"
+	},
+	"Checked connectors": {
+		"de": "Konnektoren geprüft",
+		"fr": "A vérifié les connecteurs",
+		"es": "Ha comprobado los conectores",
+		"it": "Ha controllato i connettori"
+	},
+	"Checked what changed": {
+		"de": "Geprüft, was sich geändert hat",
+		"fr": "A vérifié ce qui a changé",
+		"es": "Ha comprobado qué ha cambiado",
+		"it": "Ha controllato cosa è cambiato"
+	},
+	"Checking connectors": {
+		"de": "Prüft die Konnektoren",
+		"fr": "Vérifie les connecteurs",
+		"es": "Comprobando los conectores",
+		"it": "Sta controllando i connettori"
+	},
+	"Checking what changed": {
+		"de": "Prüft, was sich geändert hat",
+		"fr": "Vérifie ce qui a changé",
+		"es": "Comprobando qué ha cambiado",
+		"it": "Sta controllando cosa è cambiato"
+	},
+	"Checklist": {
+		"de": "Checkliste",
+		"fr": "Liste à cocher",
+		"es": "Lista de tareas",
+		"it": "Lista di controllo"
+	},
+	"Choose one": {
+		"de": "Wähl etwas aus",
+		"fr": "Choisissez une option",
+		"es": "Elige una opción",
+		"it": "Scegline uno"
+	},
+	"Choose one under {MAY_DO}": {
+		"de": "Wähl einen unter {MAY_DO}",
+		"fr": "Choisissez-en un sous {MAY_DO}",
+		"es": "Elige una en {MAY_DO}",
+		"it": "Scegline una sotto {MAY_DO}"
+	},
+	"Choose the file you were given. It ends in {strong}.": {
+		"de": "Wähl die Datei, die du bekommen hast. Sie endet auf {strong}.",
+		"fr": "Choisissez le fichier qu’on vous a donné. Il se termine par {strong}.",
+		"es": "Elige el archivo que te han dado. Termina en {strong}.",
+		"it": "Scegli il file che ti hanno dato. Finisce in {strong}."
+	},
+	"Choosing": {
+		"de": "Wählt",
+		"fr": "Choisit",
+		"es": "Eligiendo",
+		"it": "Sta scegliendo"
+	},
+	"Choosing “{option}” in “{list}”": {
+		"de": "Wählt „{option}“ in „{list}“",
+		"fr": "Choisit « {option} » dans « {list} »",
+		"es": "Eligiendo «{option}» en «{list}»",
+		"it": "Sta scegliendo “{option}” in “{list}”"
+	},
+	"Chose": {
+		"de": "Gewählt:",
+		"fr": "A choisi",
+		"es": "Ha elegido",
+		"it": "Ha scelto"
+	},
+	"Clear all site data": {
+		"de": "Alle Website-Daten löschen",
+		"fr": "Effacer toutes les données des sites",
+		"es": "Borrar todos los datos de los sitios",
+		"it": "Cancella tutti i dati dei siti"
+	},
+	"Clear the data of every site in this room?": {
+		"de": "In diesem Raum die Daten aller Websites löschen?",
+		"fr": "Effacer les données de tous les sites dans ce salon ?",
+		"es": "¿Borrar los datos de todos los sitios de esta sala?",
+		"it": "Cancellare i dati di tutti i siti in questa stanza?"
+	},
+	"Close artifact viewer": {
+		"de": "Ansicht des Ergebnisses schließen",
+		"fr": "Fermer la visionneuse de documents",
+		"es": "Cerrar el visor de elementos",
+		"it": "Chiudi il visualizzatore di contenuti"
+	},
+	"Close file viewer": {
+		"de": "Dateiansicht schließen",
+		"fr": "Fermer la visionneuse de fichiers",
+		"es": "Cerrar el visor de archivos",
+		"it": "Chiudi il visualizzatore di file"
+	},
+	"Close the browser": {
+		"de": "Browser schließen",
+		"fr": "Fermer le navigateur",
+		"es": "Cerrar el navegador",
+		"it": "Chiudi il browser"
+	},
+	"Close this message": {
+		"de": "Diesen Hinweis schließen",
+		"fr": "Fermer ce message",
+		"es": "Cerrar este mensaje",
+		"it": "Chiudi questo messaggio"
+	},
+	"Closed the browser": {
+		"de": "Browser geschlossen",
+		"fr": "A fermé le navigateur",
+		"es": "Ha cerrado el navegador",
+		"it": "Ha chiuso il browser"
+	},
+	"Closing the browser": {
+		"de": "Schließt den Browser",
+		"fr": "Ferme le navigateur",
+		"es": "Cerrando el navegador",
+		"it": "Sta chiudendo il browser"
+	},
+	"Comparing…": {
+		"de": "Wird verglichen…",
+		"fr": "Comparaison…",
+		"es": "Comparando…",
+		"it": "Confronto…"
+	},
+	"Connected to": {
+		"de": "Verbunden mit",
+		"fr": "A établi la connexion avec",
+		"es": "Se ha conectado con",
+		"it": "Si è collegata a"
+	},
+	"Connecting to": {
+		"de": "Verbindet sich mit",
+		"fr": "Établit la connexion avec",
+		"es": "Conectando con",
+		"it": "Si sta collegando a"
+	},
+	"Copy my text": {
+		"de": "Meinen Text kopieren",
+		"fr": "Copier mon texte",
+		"es": "Copiar mi texto",
+		"it": "Copia il mio testo"
+	},
+	"Copy the command and its output": {
+		"de": "Den Befehl und seine Ausgabe kopieren",
+		"fr": "Copier la commande et son résultat",
+		"es": "Copiar el comando y su salida",
+		"it": "Copia il comando e il suo output"
+	},
+	"Couldn't ask for a computer of its own": {
+		"de": "Konnte nicht um einen eigenen Computer bitten",
+		"fr": "N’a pas pu demander un ordinateur à lui",
+		"es": "No ha podido pedir un ordenador propio",
+		"it": "Non ha potuto chiedere un computer tutto suo"
+	},
+	"Couldn't ask for a folder": {
+		"de": "Konnte nicht um einen Ordner bitten",
+		"fr": "N’a pas pu demander un dossier",
+		"es": "No ha podido pedir una carpeta",
+		"it": "Non ha potuto chiedere una cartella"
+	},
+	"Couldn't ask to open": {
+		"de": "Konnte nicht fragen, ob er das öffnen darf:",
+		"fr": "N’a pas pu demander à ouvrir",
+		"es": "No ha podido pedir abrir",
+		"it": "Non ha potuto chiedere di aprire"
+	},
+	"Couldn't ask to open pages": {
+		"de": "Konnte nicht fragen, ob er Seiten öffnen darf",
+		"fr": "N’a pas pu demander à ouvrir des pages",
+		"es": "No ha podido pedir abrir páginas",
+		"it": "Non ha potuto chiedere di aprire pagine"
+	},
+	"Couldn't ask to run commands": {
+		"de": "Konnte nicht fragen, ob er Befehle ausführen darf",
+		"fr": "N’a pas pu demander à exécuter des commandes",
+		"es": "No ha podido pedir ejecutar comandos",
+		"it": "Non ha potuto chiedere di eseguire comandi"
+	},
+	"Couldn't attach": {
+		"de": "Ließ sich nicht anhängen:",
+		"fr": "N’a pas pu joindre",
+		"es": "No ha podido adjuntar",
+		"it": "Non ha potuto allegare"
+	},
+	"Couldn't be looked through: {listed}": {
+		"de": "Ließ sich nicht durchsehen: {listed}",
+		"fr": "Impossible d’examiner : {listed}",
+		"es": "No se ha podido revisar: {listed}",
+		"it": "Non è stato possibile esaminare: {listed}"
+	},
+	"Couldn't change": {
+		"de": "Ließ sich nicht ändern:",
+		"fr": "N’a pas pu modifier",
+		"es": "No ha podido cambiar",
+		"it": "Non ha potuto modificare"
+	},
+	"Couldn't check connectors": {
+		"de": "Konnektoren ließen sich nicht prüfen",
+		"fr": "N’a pas pu vérifier les connecteurs",
+		"es": "No ha podido comprobar los conectores",
+		"it": "Non ha potuto controllare i connettori"
+	},
+	"Couldn't check what changed": {
+		"de": "Konnte nicht prüfen, was sich geändert hat",
+		"fr": "N’a pas pu vérifier ce qui a changé",
+		"es": "No ha podido comprobar qué ha cambiado",
+		"it": "Non ha potuto controllare cosa è cambiato"
+	},
+	"Couldn't choose": {
+		"de": "Ließ sich nicht wählen:",
+		"fr": "N’a pas pu choisir",
+		"es": "No ha podido elegir",
+		"it": "Non ha potuto scegliere"
+	},
+	"Couldn't close the browser": {
+		"de": "Der Browser ließ sich nicht schließen",
+		"fr": "N’a pas pu fermer le navigateur",
+		"es": "No ha podido cerrar el navegador",
+		"it": "Non ha potuto chiudere il browser"
+	},
+	"Couldn't do": {
+		"de": "Nicht geschafft:",
+		"fr": "N’a pas pu effectuer",
+		"es": "No ha podido hacer",
+		"it": "Non ha potuto fare"
+	},
+	"Couldn't edit": {
+		"de": "Ließ sich nicht bearbeiten:",
+		"fr": "N’a pas pu modifier",
+		"es": "No ha podido editar",
+		"it": "Non ha potuto modificare"
+	},
+	"Couldn't edit a file": {
+		"de": "Konnte eine Datei nicht bearbeiten",
+		"fr": "N’a pas pu modifier un fichier",
+		"es": "No ha podido editar un archivo",
+		"it": "Non ha potuto modificare un file"
+	},
+	"Couldn't fill in": {
+		"de": "Ließ sich nicht ausfüllen:",
+		"fr": "N’a pas pu remplir",
+		"es": "No ha podido rellenar",
+		"it": "Non ha potuto inserire"
+	},
+	"Couldn't fill in a change to a scheduled task": {
+		"de": "Änderung an einer geplanten Aufgabe ließ sich nicht ausfüllen:",
+		"fr": "N’a pas pu remplir de modification de tâche planifiée",
+		"es": "No ha podido rellenar un cambio en una tarea programada",
+		"it": "Non ha potuto compilare una modifica a un’attività pianificata"
+	},
+	"Couldn't fill in a scheduled task": {
+		"de": "Geplante Aufgabe ließ sich nicht ausfüllen:",
+		"fr": "N’a pas pu remplir de tâche planifiée",
+		"es": "No ha podido rellenar una tarea programada",
+		"it": "Non ha potuto compilare un’attività pianificata"
+	},
+	"Couldn't hand off a task": {
+		"de": "Konnte eine Aufgabe nicht übergeben",
+		"fr": "N’a pas pu confier une mission",
+		"es": "No ha podido pasar una tarea",
+		"it": "Non ha potuto affidare un compito"
+	},
+	"Couldn't hand off to": {
+		"de": "Übergabe ging nicht an",
+		"fr": "N’a pas pu confier à",
+		"es": "No ha podido pasar el trabajo a",
+		"it": "Non ha potuto affidare il compito a"
+	},
+	"Couldn't keep": {
+		"de": "Ließ sich nicht behalten:",
+		"fr": "N’a pas pu garder",
+		"es": "No ha podido conservar",
+		"it": "Non ha potuto conservare"
+	},
+	"Couldn't list": {
+		"de": "Ließ sich nicht auflisten:",
+		"fr": "N’a pas pu parcourir",
+		"es": "No ha podido mirar qué hay en",
+		"it": "Non ha potuto elencare"
+	},
+	"Couldn't list a folder": {
+		"de": "Konnte einen Ordner nicht auflisten",
+		"fr": "N’a pas pu parcourir un dossier",
+		"es": "No ha podido mirar qué hay en una carpeta",
+		"it": "Non ha potuto elencare una cartella"
+	},
+	"Couldn't look at": {
+		"de": "Ließ sich nicht ansehen:",
+		"fr": "N’a pas pu regarder",
+		"es": "No ha podido mirar",
+		"it": "Non ha potuto guardare"
+	},
+	"Couldn't look at the changes": {
+		"de": "Konnte die Änderungen nicht ansehen",
+		"fr": "N’a pas pu regarder les changements",
+		"es": "No ha podido mirar los cambios",
+		"it": "Non ha potuto guardare le modifiche"
+	},
+	"Couldn't look at the changes in": {
+		"de": "Konnte die Änderungen nicht ansehen in",
+		"fr": "N’a pas pu regarder les changements dans",
+		"es": "No ha podido mirar los cambios en",
+		"it": "Non ha potuto guardare le modifiche in"
+	},
+	"Couldn't look in memory for": {
+		"de": "Konnte im Gedächtnis nicht suchen nach",
+		"fr": "N’a pas pu chercher dans la mémoire :",
+		"es": "No ha podido buscar en la memoria",
+		"it": "Non ha potuto cercare nella memoria:"
+	},
+	"Couldn't look through": {
+		"de": "Ließ sich nicht durchsehen:",
+		"fr": "N’a pas pu chercher dans",
+		"es": "No ha podido buscar en",
+		"it": "Non ha potuto consultare"
+	},
+	"Couldn't make": {
+		"de": "Ließ sich nicht erstellen:",
+		"fr": "N’a pas pu créer",
+		"es": "No ha podido hacer",
+		"it": "Non ha potuto creare"
+	},
+	"Couldn't make a picture": {
+		"de": "Konnte kein Bild machen",
+		"fr": "N’a pas pu faire une image",
+		"es": "No ha podido hacer una imagen",
+		"it": "Non ha potuto creare un’immagine"
+	},
+	"Couldn't move": {
+		"de": "Ließ sich nicht verschieben:",
+		"fr": "N’a pas pu déplacer",
+		"es": "No ha podido mover",
+		"it": "Non ha potuto spostare"
+	},
+	"Couldn't open": {
+		"de": "Ließ sich nicht öffnen:",
+		"fr": "N’a pas pu ouvrir",
+		"es": "No ha podido abrir",
+		"it": "Non ha potuto aprire"
+	},
+	"Couldn't open a page": {
+		"de": "Konnte eine Seite nicht öffnen",
+		"fr": "N’a pas pu ouvrir une page",
+		"es": "No ha podido abrir una página",
+		"it": "Non ha potuto aprire una pagina"
+	},
+	"Couldn't open any of {count} pages": {
+		"de": "Keine von {count} Seiten ließ sich öffnen",
+		"fr": "N’a pu ouvrir aucune des {count} pages",
+		"es": "No ha podido abrir ninguna de las {count} páginas",
+		"it": "Non ha potuto aprire nessuna delle {count} pagine"
+	},
+	"Couldn't open {shut} of {count} pages": {
+		"de": "{shut} von {count} Seiten ließen sich nicht öffnen",
+		"fr": "N’a pas pu ouvrir {shut} pages sur {count}",
+		"es": "No ha podido abrir {shut} de {count} páginas",
+		"it": "Non ha potuto aprire {shut} di {count} pagine"
+	},
+	"Couldn't open {site}": {
+		"de": "{site} ließ sich nicht öffnen",
+		"fr": "N’a pas pu ouvrir {site}",
+		"es": "No ha podido abrir {site}",
+		"it": "Non ha potuto aprire {site}"
+	},
+	"Couldn't press": {
+		"de": "Ließ sich nicht drücken:",
+		"fr": "N’a pas pu appuyer sur",
+		"es": "No ha podido pulsar",
+		"it": "Non ha potuto premere"
+	},
+	"Couldn't reach": {
+		"de": "Nicht erreicht:",
+		"fr": "N’a pas pu joindre",
+		"es": "No ha podido conectar con",
+		"it": "Non ha potuto raggiungere"
+	},
+	"Couldn't read": {
+		"de": "Ließ sich nicht lesen:",
+		"fr": "N’a pas pu lire",
+		"es": "No ha podido leer",
+		"it": "Non ha potuto leggere"
+	},
+	"Couldn't read a file": {
+		"de": "Konnte eine Datei nicht lesen",
+		"fr": "N’a pas pu lire un fichier",
+		"es": "No ha podido leer un archivo",
+		"it": "Non ha potuto leggere un file"
+	},
+	"Couldn't read a skill": {
+		"de": "Konnte einen Skill nicht lesen",
+		"fr": "N’a pas pu lire une compétence",
+		"es": "No ha podido leer una habilidad",
+		"it": "Non ha potuto leggere una competenza"
+	},
+	"Couldn't read about": {
+		"de": "Es ließ sich nichts lesen über",
+		"fr": "N’a pas pu se renseigner sur",
+		"es": "No ha podido leer sobre",
+		"it": "Non ha potuto informarsi su"
+	},
+	"Couldn't read how you do": {
+		"de": "Konnte nicht lesen, wie du es machst:",
+		"fr": "N’a pas pu lire comment vous faites",
+		"es": "No ha podido leer cómo haces",
+		"it": "Non ha potuto leggere come fai"
+	},
+	"Couldn't read the history": {
+		"de": "Konnte den Verlauf nicht lesen",
+		"fr": "N’a pas pu lire l’historique",
+		"es": "No ha podido leer el historial",
+		"it": "Non ha potuto leggere la cronologia"
+	},
+	"Couldn't read the skill": {
+		"de": "Skill ließ sich nicht lesen:",
+		"fr": "N’a pas pu lire la compétence",
+		"es": "No ha podido leer la habilidad",
+		"it": "Non ha potuto leggere la competenza"
+	},
+	"Couldn't rename": {
+		"de": "Ließ sich nicht umbenennen:",
+		"fr": "N’a pas pu renommer",
+		"es": "No ha podido cambiar el nombre:",
+		"it": "Non ha potuto rinominare"
+	},
+	"Couldn't run a command": {
+		"de": "Konnte einen Befehl nicht ausführen",
+		"fr": "N’a pas pu exécuter une commande",
+		"es": "No ha podido ejecutar un comando",
+		"it": "Non ha potuto eseguire un comando"
+	},
+	"Couldn't search": {
+		"de": "Konnte nicht suchen",
+		"fr": "N’a pas pu chercher",
+		"es": "No ha podido buscar",
+		"it": "Non ha potuto cercare"
+	},
+	"Couldn't search the code for": {
+		"de": "Code ließ sich nicht durchsuchen nach",
+		"fr": "N’a pas pu chercher dans le code",
+		"es": "No ha podido buscar en el código",
+		"it": "Non ha potuto cercare nel codice"
+	},
+	"Couldn't search the knowledge base for": {
+		"de": "Wissensdatenbank ließ sich nicht durchsuchen nach",
+		"fr": "N’a pas pu chercher dans la base de connaissances",
+		"es": "No ha podido buscar en la base de conocimiento",
+		"it": "Non ha potuto cercare nella base di conoscenza"
+	},
+	"Couldn't search the web": {
+		"de": "Konnte nicht im Web suchen",
+		"fr": "N’a pas pu chercher sur le web",
+		"es": "No ha podido buscar en la web",
+		"it": "Non ha potuto cercare nel web"
+	},
+	"Couldn't search the web for": {
+		"de": "Im Web ließ sich nicht suchen nach",
+		"fr": "N’a pas pu chercher sur le web",
+		"es": "No ha podido buscar en la web",
+		"it": "Non ha potuto cercare nel web"
+	},
+	"Couldn't set a reminder": {
+		"de": "Erinnerung ließ sich nicht stellen:",
+		"fr": "N’a pas pu programmer de rappel",
+		"es": "No ha podido poner un recordatorio",
+		"it": "Non ha potuto impostare un promemoria"
+	},
+	"Couldn't sign in to": {
+		"de": "Anmelden ging nicht bei",
+		"fr": "N’a pas pu se connecter à",
+		"es": "No ha podido iniciar sesión en",
+		"it": "Non ha potuto accedere a"
+	},
+	"Couldn't start": {
+		"de": "Ließ sich nicht starten:",
+		"fr": "N’a pas pu lancer",
+		"es": "No ha podido empezar",
+		"it": "Non ha potuto avviare"
+	},
+	"Couldn't type in": {
+		"de": "Konnte nicht schreiben in",
+		"fr": "N’a pas pu écrire dans",
+		"es": "No ha podido escribir en",
+		"it": "Non ha potuto scrivere in"
+	},
+	"Couldn't use": {
+		"de": "Ließ sich nicht nutzen:",
+		"fr": "N’a pas pu utiliser",
+		"es": "No ha podido usar",
+		"it": "Non ha potuto usare"
+	},
+	"Couldn't use a connector": {
+		"de": "Konnte einen Konnektor nicht nutzen",
+		"fr": "N’a pas pu utiliser un connecteur",
+		"es": "No ha podido usar un conector",
+		"it": "Non ha potuto usare un connettore"
+	},
+	"Couldn't use a tool": {
+		"de": "Konnte ein Werkzeug nicht nutzen",
+		"fr": "N’a pas pu utiliser un outil",
+		"es": "No ha podido usar una herramienta",
+		"it": "Non ha potuto usare uno strumento"
+	},
+	"Couldn't use the browser": {
+		"de": "Der Browser ließ sich nicht benutzen",
+		"fr": "N’a pas pu utiliser le navigateur",
+		"es": "No ha podido usar el navegador",
+		"it": "Non ha potuto usare il browser"
+	},
+	"Couldn't watch": {
+		"de": "Ließ sich nicht beobachten:",
+		"fr": "N’a pas pu suivre",
+		"es": "No ha podido vigilar",
+		"it": "Non ha potuto seguire"
+	},
+	"Couldn't write": {
+		"de": "Ließ sich nicht schreiben:",
+		"fr": "N’a pas pu écrire",
+		"es": "No ha podido escribir",
+		"it": "Non ha potuto scrivere"
+	},
+	"Couldn't write a file": {
+		"de": "Konnte eine Datei nicht schreiben",
+		"fr": "N’a pas pu écrire un fichier",
+		"es": "No ha podido escribir un archivo",
+		"it": "Non ha potuto scrivere un file"
+	},
+	"Couldn't write a plan": {
+		"de": "Konnte keinen Plan schreiben",
+		"fr": "N’a pas pu écrire de plan",
+		"es": "No ha podido escribir un plan",
+		"it": "Non ha potuto scrivere un piano"
+	},
+	"Cut off when exxperts closed": {
+		"de": "Abgebrochen, als exxperts geschlossen wurde",
+		"fr": "Interrompu par la fermeture d’exxperts",
+		"es": "Se cortó al cerrarse exxperts",
+		"it": "Interrotto alla chiusura di exxperts"
+	},
+	"Delete all activity": {
+		"de": "Alle Aktivität löschen",
+		"fr": "Supprimer toute l’activité",
+		"es": "Eliminar toda la actividad",
+		"it": "Elimina tutta l’attività"
+	},
+	"Delete all activity?": {
+		"de": "Alle Aktivität löschen?",
+		"fr": "Supprimer toute l’activité ?",
+		"es": "¿Eliminar toda la actividad?",
+		"it": "Eliminare tutta l’attività?"
+	},
+	"Delete for good": {
+		"de": "Endgültig löschen",
+		"fr": "Supprimer définitivement",
+		"es": "Eliminar para siempre",
+		"it": "Elimina per sempre"
+	},
+	"Delete for good: {name}": {
+		"de": "Endgültig löschen: {name}",
+		"fr": "Supprimer définitivement : {name}",
+		"es": "Eliminar para siempre: {name}",
+		"it": "Elimina per sempre: {name}"
+	},
+	"Delete task files": {
+		"de": "Dateien der Aufgabe löschen",
+		"fr": "Supprimer les fichiers de la tâche",
+		"es": "Eliminar archivos de la tarea",
+		"it": "Elimina i file del lavoro"
+	},
+	"Delete the table": {
+		"de": "Die Tabelle löschen",
+		"fr": "Supprimer le tableau",
+		"es": "Eliminar la tabla",
+		"it": "Elimina la tabella"
+	},
+	"Delete this column": {
+		"de": "Diese Spalte löschen",
+		"fr": "Supprimer cette colonne",
+		"es": "Eliminar esta columna",
+		"it": "Elimina questa colonna"
+	},
+	"Delete this row": {
+		"de": "Diese Zeile löschen",
+		"fr": "Supprimer cette ligne",
+		"es": "Eliminar esta fila",
+		"it": "Elimina questa riga"
+	},
+	"Delete {name}": {
+		"de": "{name} löschen",
+		"fr": "Supprimer {name}",
+		"es": "Eliminar {name}",
+		"it": "Elimina {name}"
+	},
+	"Delete “{title}”?": {
+		"de": "„{title}“ löschen?",
+		"fr": "Supprimer « {title} » ?",
+		"es": "¿Eliminar «{title}»?",
+		"it": "Eliminare “{title}”?"
+	},
+	"Deny": {
+		"de": "Nicht erlauben",
+		"fr": "Refuser",
+		"es": "Denegar",
+		"it": "Non consentire"
+	},
+	"Did": {
+		"de": "Erledigt:",
+		"fr": "A effectué",
+		"es": "Ha hecho",
+		"it": "Ha fatto"
+	},
+	"Did here, without a long job:": {
+		"de": "Gleich hier erledigt, ohne langen Auftrag:",
+		"fr": "A fait ici, sans longue mission :",
+		"es": "Hecho aquí, sin un trabajo largo:",
+		"it": "Ha fatto qui, senza un lavoro lungo:"
+	},
+	"Didn't work": {
+		"de": "Hat nicht geklappt",
+		"fr": "Échec",
+		"es": "No ha funcionado",
+		"it": "Non ha funzionato"
+	},
+	"Didn't work:": {
+		"de": "Ging nicht:",
+		"fr": "Cela n’a pas marché :",
+		"es": "No ha funcionado:",
+		"it": "Non riuscito:"
+	},
+	"Do a task once while the room watches, and it can do it for you from then on. Good for things you repeat: a weekly report, a booking, an order.": {
+		"de": "Mach eine Aufgabe einmal, während der Raum zusieht, und von da an kann er sie für dich machen. Gut für alles, was sich wiederholt: ein Wochenbericht, eine Buchung, eine Bestellung.",
+		"fr": "Faites une tâche une fois pendant que le salon regarde, et il pourra ensuite la faire pour vous. Pratique pour ce que vous répétez : un rapport hebdomadaire, une réservation, une commande.",
+		"es": "Haz una tarea una vez mientras la sala mira, y a partir de entonces podrá hacerla por ti. Va bien para lo que repites: un informe semanal, una reserva, un pedido.",
+		"it": "Fai un’attività una volta mentre la stanza guarda, e da lì in poi può farla al posto tuo. Va bene per le cose che ripeti: un report settimanale, una prenotazione, un ordine."
+	},
+	"Do the task as you always do": {
+		"de": "Mach die Aufgabe, wie du sie immer machst",
+		"fr": "Faites la tâche comme d’habitude",
+		"es": "Haz la tarea como la haces siempre",
+		"it": "Fai l’attività come la fai sempre"
+	},
+	"Do “{name}” for me.": {
+		"de": "Mach „{name}“ für mich.",
+		"fr": "Faites « {name} » pour moi.",
+		"es": "Haz «{name}» por mí.",
+		"it": "Fai “{name}” per me."
+	},
+	"Doing": {
+		"de": "Macht",
+		"fr": "Effectue",
+		"es": "Haciendo",
+		"it": "Sta facendo"
+	},
+	"Download one at the computer itself, in this tab.": {
+		"de": "Lade direkt am Computer einen herunter, in diesem Tab.",
+		"fr": "Téléchargez-en un sur l’ordinateur lui-même, dans cet onglet.",
+		"es": "Descarga uno en el propio ordenador, en esta pestaña.",
+		"it": "Scaricane uno direttamente dal computer, in questa scheda."
+	},
+	"Download one for exxperts, about 200 MB, or install Chrome or Edge.": {
+		"de": "Lade einen für exxperts herunter, etwa 200 MB, oder installier Chrome oder Edge.",
+		"fr": "Téléchargez-en un pour exxperts, environ 200 Mo, ou installez Chrome ou Edge.",
+		"es": "Descarga uno para exxperts, unos 200 MB, o instala Chrome o Edge.",
+		"it": "Scaricane uno per exxperts, circa 200 MB, o installa Chrome o Edge."
+	},
+	"Downloading a browser": {
+		"de": "Ein Browser wird heruntergeladen",
+		"fr": "Téléchargement d’un navigateur",
+		"es": "Descargando un navegador",
+		"it": "Download di un browser"
+	},
+	"Each step is noted, never a password": {
+		"de": "Jeder Schritt wird notiert, nie ein Passwort",
+		"fr": "Chaque étape est notée, jamais un mot de passe",
+		"es": "Se anota cada paso, nunca una contraseña",
+		"it": "Ogni passaggio viene annotato, mai una password"
+	},
+	"Each step the room takes here is kept with a picture of the page, what was sent and who allowed it.": {
+		"de": "Von jedem Schritt, den der Raum hier macht, wird aufbewahrt: ein Bild der Seite, was gesendet wurde und wer es erlaubt hat.",
+		"fr": "Chaque étape du salon ici est gardée avec une image de la page, ce qui a été envoyé et qui l’a autorisé.",
+		"es": "Cada paso que da la sala aquí se guarda con una imagen de la página, lo que se envió y quién lo permitió.",
+		"it": "Ogni passaggio che la stanza fa qui viene conservato con un’immagine della pagina, quello che è stato inviato e chi l’ha consentito."
+	},
+	"Edit this task": {
+		"de": "Diese Aufgabe bearbeiten",
+		"fr": "Modifier cette tâche",
+		"es": "Editar esta tarea",
+		"it": "Modifica questa attività"
+	},
+	"Edited": {
+		"de": "Bearbeitet:",
+		"fr": "A modifié",
+		"es": "Ha editado",
+		"it": "Ha modificato"
+	},
+	"Editing": {
+		"de": "Bearbeitet",
+		"fr": "Modifie",
+		"es": "Editando",
+		"it": "Sta modificando"
+	},
+	"File": {
+		"de": "Datei",
+		"fr": "Fichier",
+		"es": "Archivo",
+		"it": "File"
+	},
+	"File already exists": {
+		"de": "Datei gibt es schon",
+		"fr": "Le fichier existe déjà",
+		"es": "El archivo ya existe",
+		"it": "Il file esiste già"
+	},
+	"File name": {
+		"de": "Dateiname",
+		"fr": "Nom du fichier",
+		"es": "Nombre del archivo",
+		"it": "Nome del file"
+	},
+	"File viewer": {
+		"de": "Dateiansicht",
+		"fr": "Visionneuse de fichiers",
+		"es": "Visor de archivos",
+		"it": "Visualizzatore di file"
+	},
+	"Files in this task": {
+		"de": "Dateien in dieser Aufgabe",
+		"fr": "Fichiers de cette tâche",
+		"es": "Archivos de esta tarea",
+		"it": "File di questo lavoro"
+	},
+	"Filled in": {
+		"de": "Ausgefüllt:",
+		"fr": "A rempli",
+		"es": "Ha rellenado",
+		"it": "Ha inserito"
+	},
+	"Filled in a change to a scheduled task:": {
+		"de": "Änderung an einer geplanten Aufgabe ausgefüllt:",
+		"fr": "A rempli une modification de tâche planifiée :",
+		"es": "Ha rellenado un cambio en una tarea programada:",
+		"it": "Ha compilato una modifica a un’attività pianificata:"
+	},
+	"Filled in a scheduled task:": {
+		"de": "Geplante Aufgabe ausgefüllt:",
+		"fr": "A rempli une tâche planifiée :",
+		"es": "Ha rellenado una tarea programada:",
+		"it": "Ha compilato un’attività pianificata:"
+	},
+	"Filling in": {
+		"de": "Füllt aus:",
+		"fr": "Remplit",
+		"es": "Rellenando",
+		"it": "Sta inserendo"
+	},
+	"Filling in a change to a scheduled task:": {
+		"de": "Füllt eine Änderung an einer geplanten Aufgabe aus:",
+		"fr": "Remplit une modification de tâche planifiée :",
+		"es": "Rellenando un cambio en una tarea programada:",
+		"it": "Sta compilando una modifica a un’attività pianificata:"
+	},
+	"Filling in a scheduled task:": {
+		"de": "Füllt eine geplante Aufgabe aus:",
+		"fr": "Remplit une tâche planifiée :",
+		"es": "Rellenando una tarea programada:",
+		"it": "Sta compilando un’attività pianificata:"
+	},
+	"Find a room": {
+		"de": "Raum suchen",
+		"fr": "Trouver un salon",
+		"es": "Buscar una sala",
+		"it": "Trova una stanza"
+	},
+	"Finished at once": {
+		"de": "Sofort fertig",
+		"fr": "Terminé aussitôt",
+		"es": "Terminado al momento",
+		"it": "Finito subito"
+	},
+	"Finished in {took}": {
+		"de": "Fertig in {took}",
+		"fr": "Terminé en {took}",
+		"es": "Terminado en {took}",
+		"it": "Finito in {took}"
+	},
+	"For {name}": {
+		"de": "Für {name}",
+		"fr": "Pour {name}",
+		"es": "Para {name}",
+		"it": "Per {name}"
+	},
+	"Forward": {
+		"de": "Vor",
+		"fr": "Suivant",
+		"es": "Adelante",
+		"it": "Avanti"
+	},
+	"Found a difference": {
+		"de": "Einen Unterschied gefunden",
+		"fr": "A trouvé une différence",
+		"es": "Ha encontrado una diferencia",
+		"it": "Ha trovato una differenza"
+	},
+	"Found nothing": {
+		"de": "Nichts gefunden",
+		"fr": "N’a rien trouvé",
+		"es": "No ha encontrado nada",
+		"it": "Non ha trovato nulla"
+	},
+	"From the chat": {
+		"de": "Aus dem Chat",
+		"fr": "Venu du chat",
+		"es": "Del chat",
+		"it": "Dalla chat"
+	},
+	"Getting ready": {
+		"de": "Wird vorbereitet",
+		"fr": "Préparation",
+		"es": "Preparándose",
+		"it": "Preparazione"
+	},
+	"Go back a page": {
+		"de": "Eine Seite zurück",
+		"fr": "Revenir d’une page",
+		"es": "Retroceder una página",
+		"it": "Torna alla pagina precedente"
+	},
+	"Go back to before this": {
+		"de": "Zurück zum Stand davor",
+		"fr": "Revenir à la version précédente",
+		"es": "Volver a como estaba antes",
+		"it": "Torna a prima di questa"
+	},
+	"Go forward a page": {
+		"de": "Eine Seite vor",
+		"fr": "Avancer d’une page",
+		"es": "Avanzar una página",
+		"it": "Vai alla pagina successiva"
+	},
+	"Going to your page first": {
+		"de": "Geht zuerst zu deiner Seite",
+		"fr": "Va d’abord sur votre page",
+		"es": "Yendo primero a tu página",
+		"it": "Sta andando prima alla tua pagina"
+	},
+	"Hand back": {
+		"de": "Zurückgeben",
+		"fr": "Rendre la main",
+		"es": "Devolver",
+		"it": "Restituisci"
+	},
+	"Handed off to": {
+		"de": "Übergeben an",
+		"fr": "A confié à",
+		"es": "Ha pasado el trabajo a",
+		"it": "Ha affidato il compito a"
+	},
+	"Handing off to": {
+		"de": "Übergibt an",
+		"fr": "Confie à",
+		"es": "Pasando el trabajo a",
+		"it": "Sta affidando il compito a"
+	},
+	"Heading": {
+		"de": "Überschrift",
+		"fr": "Sous-titre",
+		"es": "Encabezado",
+		"it": "Sottotitolo"
+	},
+	"Held back": {
+		"de": "Zurückgehalten",
+		"fr": "Bloqué",
+		"es": "Retenido",
+		"it": "Trattenuto"
+	},
+	"Held back before it was sent": {
+		"de": "Vor dem Senden zurückgehalten",
+		"fr": "Retenu avant l’envoi",
+		"es": "Retenido antes de enviarse",
+		"it": "Trattenuto prima dell’invio"
+	},
+	"Held back {what}": {
+		"de": "Zurückgehalten: {what}",
+		"fr": "Bloqué : {what}",
+		"es": "Se ha retenido {what}",
+		"it": "Trattenuto {what}"
+	},
+	"Held back {what}: it went out before, and once is enough": {
+		"de": "Zurückgehalten: {what}. Es ging schon vorher raus, und einmal reicht",
+		"fr": "Bloqué : {what}. C’est déjà parti, et une fois suffit",
+		"es": "Se ha retenido {what}: ya se había enviado antes, y con una vez basta",
+		"it": "Trattenuto {what}: era già partito, e una volta basta"
+	},
+	"Held back {what}: you wrote {wrote}": {
+		"de": "Zurückgehalten: {what}. Du hast geschrieben: {wrote}",
+		"fr": "Bloqué : {what}. Vous aviez écrit : {wrote}",
+		"es": "Se ha retenido {what}: escribiste {wrote}",
+		"it": "Trattenuto {what}: hai scritto {wrote}"
+	},
+	"Held back {what}: {why}": {
+		"de": "Zurückgehalten: {what}. Grund: {why}",
+		"fr": "Bloqué : {what} ({why})",
+		"es": "Se ha retenido {what}: {why}",
+		"it": "Trattenuto {what}: {why}"
+	},
+	"Hide what is in {name}": {
+		"de": "Ausblenden, was in {name} ist",
+		"fr": "Masquer ce que contient {name}",
+		"es": "Ocultar lo que hay en {name}",
+		"it": "Nascondi che cosa contiene {name}"
+	},
+	"Hide what {name} does": {
+		"de": "Ausblenden, was {name} tut",
+		"fr": "Masquer ce que fait {name}",
+		"es": "Ocultar lo que hace {name}",
+		"it": "Nascondi che cosa fa {name}"
+	},
+	"Hide {label}": {
+		"de": "Ausblenden: {label}",
+		"fr": "Masquer {label}",
+		"es": "Ocultar {label}",
+		"it": "Nascondi {label}"
+	},
+	"How often{select}": {
+		"de": "Wie oft{select}",
+		"fr": "Fréquence{select}",
+		"es": "Con qué frecuencia{select}",
+		"it": "Ogni quanto{select}"
+	},
+	"I'm done": {
+		"de": "Ich bin fertig",
+		"fr": "J’ai terminé",
+		"es": "He terminado",
+		"it": "Ho finito"
+	},
+	"In the folder {name}": {
+		"de": "Im Ordner {name}",
+		"fr": "Dans le dossier {name}",
+		"es": "En la carpeta {name}",
+		"it": "Nella cartella {name}"
+	},
+	"In your own network": {
+		"de": "In deinem eigenen Netzwerk",
+		"fr": "Dans votre propre réseau",
+		"es": "En tu propia red",
+		"it": "Nella tua rete"
+	},
+	"It is a PDF file.": {
+		"de": "Es ist eine PDF-Datei.",
+		"fr": "C’est un fichier PDF.",
+		"es": "Es un archivo PDF.",
+		"it": "È un file PDF."
+	},
+	"It is a file, not a page of text.": {
+		"de": "Es ist eine Datei, keine Seite mit Text.",
+		"fr": "C’est un fichier, pas une page de texte.",
+		"es": "Es un archivo, no una página de texto.",
+		"it": "È un file, non una pagina di testo."
+	},
+	"It printed nothing.": {
+		"de": "Es wurde nichts ausgegeben.",
+		"fr": "Il n’a rien affiché.",
+		"es": "No ha mostrado nada.",
+		"it": "Non ha prodotto output."
+	},
+	"It sees this page once you hand it back": {
+		"de": "Er sieht diese Seite, sobald du sie zurückgibst",
+		"fr": "Il voit cette page dès que vous la lui rendez",
+		"es": "Verá esta página cuando se la devuelvas",
+		"it": "Vede questa pagina quando gliela restituisci"
+	},
+	"It sends on to {site}.": {
+		"de": "Sie leitet weiter zu {site}.",
+		"fr": "Cela redirige vers {site}.",
+		"es": "Redirige a {site}.",
+		"it": "Rimanda a {site}."
+	},
+	"It was allowed, but nothing was seen leaving the page.": {
+		"de": "Es war erlaubt, aber die Seite hat nichts gesendet, soweit zu sehen war.",
+		"fr": "C’était autorisé, mais la page n’a rien envoyé, pour autant qu’on ait pu le voir.",
+		"es": "Estaba permitido, pero no se vio que la página enviara nada.",
+		"it": "Era consentito, ma non si è visto partire nulla dalla pagina."
+	},
+	"It was kept for your yes": {
+		"de": "Es wurde für dein Ja zurückgehalten",
+		"fr": "Resté en attente de votre accord",
+		"es": "Se ha guardado para tu aprobación",
+		"it": "È stato tenuto in attesa del tuo sì"
+	},
+	"Italic": {
+		"de": "Kursiv",
+		"fr": "Italique",
+		"es": "Cursiva",
+		"it": "Corsivo"
+	},
+	"Its instructions": {
+		"de": "Die Anweisungen",
+		"fr": "Ses instructions",
+		"es": "Sus instrucciones",
+		"it": "Le sue istruzioni"
+	},
+	"Keep a copy in this room": {
+		"de": "Eine Kopie in diesem Raum behalten",
+		"fr": "Garder une copie dans ce salon",
+		"es": "Conservar una copia en esta sala",
+		"it": "Tieni una copia in questa stanza"
+	},
+	"Keep both": {
+		"de": "Beide behalten",
+		"fr": "Garder les deux",
+		"es": "Conservar los dos",
+		"it": "Tieni entrambi"
+	},
+	"Keep mine": {
+		"de": "Meinen behalten",
+		"fr": "Garder le mien",
+		"es": "Conservar el mío",
+		"it": "Tieni il mio"
+	},
+	"Keep the file that is already there, and save the new one beside it under another name.": {
+		"de": "Behalte die Datei, die schon da ist, und speichere die neue daneben unter einem anderen Namen.",
+		"fr": "Gardez le fichier déjà présent et enregistrez le nouveau à côté, sous un autre nom.",
+		"es": "Conserva el archivo que ya está ahí y guarda el nuevo a su lado con otro nombre.",
+		"it": "Tieni il file che c’è già, e salva quello nuovo accanto con un altro nome."
+	},
+	"Keeping": {
+		"de": "Behält",
+		"fr": "Garde",
+		"es": "Conservando",
+		"it": "Sta conservando"
+	},
+	"Kept": {
+		"de": "Behalten:",
+		"fr": "A gardé",
+		"es": "Ha conservado",
+		"it": "Ha conservato"
+	},
+	"Kept {thing} for your yes": {
+		"de": "Für dein Ja zurückgehalten: {thing}",
+		"fr": "En attente de votre accord : {thing}",
+		"es": "Guardado para tu aprobación: {thing}",
+		"it": "Tenuto in attesa del tuo sì: {thing}"
+	},
+	"Keyboard": {
+		"de": "Tastatur",
+		"fr": "Clavier",
+		"es": "Teclado",
+		"it": "Tastiera"
+	},
+	"Kind of text": {
+		"de": "Art des Textes",
+		"fr": "Type de texte",
+		"es": "Tipo de texto",
+		"it": "Tipo di testo"
+	},
+	"Label": {
+		"de": "Bezeichnung",
+		"fr": "Étiquette",
+		"es": "Etiqueta",
+		"it": "Etichetta"
+	},
+	"Leaving": {
+		"de": "Lässt offen:",
+		"fr": "Laisse",
+		"es": "Dejando",
+		"it": "Sta lasciando"
+	},
+	"Left": {
+		"de": "Offen gelassen:",
+		"fr": "A laissé",
+		"es": "Ha dejado",
+		"it": "Ha lasciato"
+	},
+	"Left a field for you to fill in": {
+		"de": "Ein Feld für dich zum Ausfüllen gelassen",
+		"fr": "Vous a laissé un champ à remplir",
+		"es": "Ha dejado un campo para que lo rellenes tú",
+		"it": "Ti ha lasciato un campo da compilare"
+	},
+	"Left out {what}: it wasn't allowed": {
+		"de": "Weggelassen: {what}. Es war nicht erlaubt",
+		"fr": "Laissé de côté : {what} (non autorisé)",
+		"es": "Se ha dejado fuera {what}: no se permitió",
+		"it": "Saltato: {what} (non era consentito)"
+	},
+	"Left out {what}: you didn't allow it": {
+		"de": "Weggelassen: {what}. Du hast es nicht erlaubt",
+		"fr": "Laissé de côté : {what} (vous ne l’avez pas autorisé)",
+		"es": "Se ha dejado fuera {what}: no lo permitiste",
+		"it": "Saltato: {what} (non l’hai consentito)"
+	},
+	"Left out {what}: {who} didn't allow it": {
+		"de": "Weggelassen: {what}. Von {who} nicht erlaubt",
+		"fr": "Laissé de côté : {what} (refusé par {who})",
+		"es": "Se ha dejado fuera {what}: {who} no lo permitió",
+		"it": "Saltato: {what} (non consentito: {who})"
+	},
+	"Left {field} for you to fill in": {
+		"de": "Für dich zum Ausfüllen gelassen: {field}",
+		"fr": "Vous a laissé {field} à remplir",
+		"es": "Ha dejado {field} para que lo rellenes tú",
+		"it": "Ti ha lasciato da compilare: {field}"
+	},
+	"Line chart": {
+		"de": "Liniendiagramm",
+		"fr": "Graphique en courbes",
+		"es": "Gráfico de líneas",
+		"it": "Grafico a linee"
+	},
+	"Link": {
+		"de": "Link",
+		"fr": "Lien",
+		"es": "Enlace",
+		"it": "Link"
+	},
+	"List": {
+		"de": "Auflisten:",
+		"fr": "Parcourir",
+		"es": "Mirar qué hay en",
+		"it": "Elencare"
+	},
+	"Listed": {
+		"de": "Aufgelistet:",
+		"fr": "A parcouru",
+		"es": "Ha mirado qué hay en",
+		"it": "Ha elencato"
+	},
+	"Listing": {
+		"de": "Listet auf:",
+		"fr": "Parcourt",
+		"es": "Mirando qué hay en",
+		"it": "Sta elencando"
+	},
+	"Load the page again": {
+		"de": "Die Seite neu laden",
+		"fr": "Recharger la page",
+		"es": "Volver a cargar la página",
+		"it": "Ricarica la pagina"
+	},
+	"Look at the changes": {
+		"de": "Änderungen ansehen",
+		"fr": "Regarder les changements",
+		"es": "Mirar los cambios",
+		"it": "Guardare le modifiche"
+	},
+	"Look at the changes in": {
+		"de": "Änderungen ansehen in",
+		"fr": "Regarder les changements dans",
+		"es": "Mirar los cambios en",
+		"it": "Guardare le modifiche in"
+	},
+	"Looked at": {
+		"de": "Angesehen:",
+		"fr": "A regardé",
+		"es": "Ha mirado",
+		"it": "Ha guardato"
+	},
+	"Looked at the changes": {
+		"de": "Änderungen angesehen",
+		"fr": "A regardé les changements",
+		"es": "Ha mirado los cambios",
+		"it": "Ha guardato le modifiche"
+	},
+	"Looked at the changes in": {
+		"de": "Änderungen angesehen in",
+		"fr": "A regardé les changements dans",
+		"es": "Ha mirado los cambios en",
+		"it": "Ha guardato le modifiche in"
+	},
+	"Looked at your scheduled tasks": {
+		"de": "Sah deine geplanten Aufgaben an",
+		"fr": "A regardé vos tâches planifiées",
+		"es": "Ha mirado tus tareas programadas",
+		"it": "Ha guardato le tue attività pianificate"
+	},
+	"Looked in memory for": {
+		"de": "Im Gedächtnis gesucht nach",
+		"fr": "A cherché dans la mémoire :",
+		"es": "Ha buscado en la memoria",
+		"it": "Ha cercato nella memoria:"
+	},
+	"Looked through": {
+		"de": "Durchgesehen:",
+		"fr": "A cherché dans",
+		"es": "Ha buscado en",
+		"it": "Ha consultato"
+	},
+	"Looking at": {
+		"de": "Sieht sich an:",
+		"fr": "Regarde",
+		"es": "Mirando",
+		"it": "Sta guardando"
+	},
+	"Looking at the changes": {
+		"de": "Sieht sich die Änderungen an",
+		"fr": "Regarde les changements",
+		"es": "Mirando los cambios",
+		"it": "Sta guardando le modifiche"
+	},
+	"Looking at the changes in": {
+		"de": "Sieht sich die Änderungen an in",
+		"fr": "Regarde les changements dans",
+		"es": "Mirando los cambios en",
+		"it": "Sta guardando le modifiche in"
+	},
+	"Looking at your scheduled tasks": {
+		"de": "Sieht deine geplanten Aufgaben an",
+		"fr": "Regarde vos tâches planifiées",
+		"es": "Mirando tus tareas programadas",
+		"it": "Guarda le tue attività pianificate"
+	},
+	"Looking in memory for": {
+		"de": "Sucht im Gedächtnis nach",
+		"fr": "Cherche dans la mémoire :",
+		"es": "Buscando en la memoria",
+		"it": "Sta cercando nella memoria:"
+	},
+	"Looking through": {
+		"de": "Sieht durch:",
+		"fr": "Cherche dans",
+		"es": "Buscando en",
+		"it": "Sta consultando"
+	},
+	"Made": {
+		"de": "Erstellt:",
+		"fr": "A créé",
+		"es": "Ha hecho",
+		"it": "Ha creato"
+	},
+	"Made a picture from": {
+		"de": "Bild gemacht aus",
+		"fr": "A fait une image à partir de",
+		"es": "Ha hecho una imagen a partir de",
+		"it": "Ha creato un’immagine da"
+	},
+	"Made {files}": {
+		"de": "Erstellt: {files}",
+		"fr": "Créé : {files}",
+		"es": "Creado: {files}",
+		"it": "Ha creato {files}"
+	},
+	"Made {files} and changed {made}": {
+		"de": "Erstellt: {files}, geändert: {made}",
+		"fr": "Créé : {files}, modifié : {made}",
+		"es": "Creado: {files}; cambiado: {made}",
+		"it": "Ha creato {files} e modificato {made}"
+	},
+	"Make it now": {
+		"de": "Jetzt erstellen",
+		"fr": "Le créer",
+		"es": "Crearlo ahora",
+		"it": "Crealo adesso"
+	},
+	"Make the file {name} now.": {
+		"de": "Erstell die Datei {name} jetzt.",
+		"fr": "Créez maintenant le fichier {name}.",
+		"es": "Crea ahora el archivo {name}.",
+		"it": "Crea adesso il file {name}."
+	},
+	"Making": {
+		"de": "Erstellt",
+		"fr": "Crée",
+		"es": "Haciendo",
+		"it": "Sta creando"
+	},
+	"Maximize panel": {
+		"de": "Bereich vergrößern",
+		"fr": "Agrandir le volet",
+		"es": "Maximizar panel",
+		"it": "Ingrandisci il pannello"
+	},
+	"More for the browser": {
+		"de": "Mehr zum Browser",
+		"fr": "Plus d’actions pour le navigateur",
+		"es": "Más opciones del navegador",
+		"it": "Altro per il browser"
+	},
+	"More for {name}": {
+		"de": "Mehr zu {name}",
+		"fr": "Plus d’actions pour {name}",
+		"es": "Más opciones para {name}",
+		"it": "Altro per {name}"
+	},
+	"Mostly cookies, and your sign-in where you signed in. Only this room's browser can use them. Your own browser is separate.": {
+		"de": "Meist Cookies, und deine Anmeldung, wo du dich angemeldet hast. Nur der Browser dieses Raums kann sie benutzen. Dein eigener Browser ist davon getrennt.",
+		"fr": "Surtout des cookies, et votre connexion là où vous vous êtes connecté. Seul le navigateur de ce salon peut les utiliser. Votre propre navigateur est séparé.",
+		"es": "Sobre todo cookies, y tu sesión donde la iniciaste. Solo el navegador de esta sala puede usarlas. Tu propio navegador va aparte.",
+		"it": "Soprattutto cookie, e il tuo accesso dove l'hai fatto. Può usarli solo il browser di questa stanza. Il tuo browser è separato."
+	},
+	"Move to another room": {
+		"de": "In einen anderen Raum verschieben",
+		"fr": "Déplacer vers un autre salon",
+		"es": "Mover a otra sala",
+		"it": "Sposta in un’altra stanza"
+	},
+	"Move “{fileName}” to": {
+		"de": "„{fileName}“ verschieben nach",
+		"fr": "Déplacer « {fileName} » vers",
+		"es": "Mover «{fileName}» a",
+		"it": "Sposta “{fileName}” in"
+	},
+	"Moved": {
+		"de": "Verschoben:",
+		"fr": "A déplacé",
+		"es": "Ha movido",
+		"it": "Ha spostato"
+	},
+	"Moved a reminder:": {
+		"de": "Erinnerung verschoben:",
+		"fr": "A déplacé un rappel :",
+		"es": "Ha movido un recordatorio:",
+		"it": "Ha spostato un promemoria:"
+	},
+	"Moving": {
+		"de": "Verschiebt",
+		"fr": "Déplace",
+		"es": "Moviendo",
+		"it": "Sta spostando"
+	},
+	"New name for {name}": {
+		"de": "Neuer Name für {name}",
+		"fr": "Nouveau nom pour {name}",
+		"es": "Nuevo nombre para {name}",
+		"it": "Nuovo nome per {name}"
+	},
+	"New tab": {
+		"de": "Neuer Tab",
+		"fr": "Nouvel onglet",
+		"es": "Nueva pestaña",
+		"it": "Nuova scheda"
+	},
+	"No browser on this computer": {
+		"de": "Kein Browser auf diesem Computer",
+		"fr": "Aucun navigateur sur cet ordinateur",
+		"es": "No hay navegador en este ordenador",
+		"it": "Nessun browser su questo computer"
+	},
+	"No connector is on for this room.": {
+		"de": "Für diesen Raum ist kein Konnektor eingeschaltet.",
+		"fr": "Aucun connecteur n’est activé pour ce salon.",
+		"es": "No hay ningún conector activado en esta sala.",
+		"it": "Nessun connettore è attivo per questa stanza."
+	},
+	"No other files here yet.": {
+		"de": "Hier gibt es noch keine anderen Dateien.",
+		"fr": "Aucun autre fichier ici pour l’instant.",
+		"es": "Todavía no hay otros archivos aquí.",
+		"it": "Qui non ci sono ancora altri file."
+	},
+	"No room of that name.": {
+		"de": "Kein Raum mit diesem Namen.",
+		"fr": "Aucun salon de ce nom.",
+		"es": "No hay ninguna sala con ese nombre.",
+		"it": "Nessuna stanza con questo nome."
+	},
+	"No specialist called \"{name}\" in this room.": {
+		"de": "In diesem Raum gibt es keinen Spezialisten namens „{name}“.",
+		"fr": "Aucun spécialiste nommé « {name} » dans ce salon.",
+		"es": "No hay ningún especialista llamado «{name}» en esta sala.",
+		"it": "Nessuno specialista chiamato “{name}” in questa stanza."
+	},
+	"Nobody was there to allow {what}": {
+		"de": "Niemand war da, um es zu erlauben: {what}",
+		"fr": "Personne n’était là pour autoriser : {what}",
+		"es": "No había nadie para permitir: {what}",
+		"it": "Non c’era nessuno per consentire: {what}"
+	},
+	"Nobody was there to allow {what} on {where}": {
+		"de": "Niemand war da, um es zu erlauben: {what} auf {where}",
+		"fr": "Personne n’était là pour autoriser {what} sur {where}",
+		"es": "No había nadie para permitir {what} en {where}",
+		"it": "Non c’era nessuno per dare il consenso su {where}: {what}"
+	},
+	"Nobody was there to approve it, so nothing was handed off.": {
+		"de": "Niemand war da, um es zu erlauben, deshalb wurde nichts übergeben.",
+		"fr": "Personne n’était là pour approuver, rien n’a donc été confié.",
+		"es": "No había nadie para aprobarlo, así que no se pasó ningún trabajo.",
+		"it": "Non c’era nessuno per approvarlo, quindi non è stato affidato nulla."
+	},
+	"Nobody was there to approve it, so the command did not run.": {
+		"de": "Niemand war da, um es zu erlauben, deshalb lief der Befehl nicht.",
+		"fr": "Personne n’était là pour approuver, la commande n’a donc pas été exécutée.",
+		"es": "No había nadie para aprobarlo, así que el comando no se ejecutó.",
+		"it": "Non c’era nessuno per approvarlo, quindi il comando non è stato eseguito."
+	},
+	"Nobody was there to approve it.": {
+		"de": "Niemand war da, um es zu erlauben.",
+		"fr": "Personne n’était là pour approuver.",
+		"es": "No había nadie para aprobarlo.",
+		"it": "Non c’era nessuno per approvarlo."
+	},
+	"Nobody was there, so it was kept for your yes. Nothing was sent then.": {
+		"de": "Niemand war da, deshalb wurde es für dein Ja zurückgehalten. Da wurde nichts gesendet.",
+		"fr": "Personne n’était là, cela a donc été mis en attente de votre accord. Rien n’a été envoyé à ce moment-là.",
+		"es": "No había nadie, así que se guardó para tu aprobación. Entonces no se envió nada.",
+		"it": "Non c’era nessuno, quindi è stato tenuto in attesa del tuo sì. In quel momento non è stato inviato nulla."
+	},
+	"None": {
+		"de": "Keine",
+		"fr": "Rien",
+		"es": "Ninguna",
+		"it": "Nessuna"
+	},
+	"None. The room asks before a page sends anything for you.": {
+		"de": "Keine. Der Raum fragt, bevor eine Seite etwas für dich sendet.",
+		"fr": "Aucun. Le salon demande avant qu’une page n’envoie quoi que ce soit pour vous.",
+		"es": "Ninguno. La sala pregunta antes de que una página envíe algo por ti.",
+		"it": "Nessuno. La stanza chiede prima che una pagina invii qualcosa per te."
+	},
+	"None. To allow a page only your company's network has, such as its intranet, write its address above the page.": {
+		"de": "Keine. Um eine Seite zu erlauben, die es nur im Netzwerk deiner Firma gibt, etwa das Intranet, schreib ihre Adresse in die Adresszeile über der Seite.",
+		"fr": "Aucune. Pour autoriser une page qui n’existe que dans le réseau de votre entreprise, comme son intranet, écrivez son adresse au-dessus de la page.",
+		"es": "Ninguna. Para permitir una página que solo está en la red de tu empresa, como su intranet, escribe su dirección encima de la página.",
+		"it": "Nessuno. Per consentire una pagina che esiste solo nella rete della tua azienda, come la intranet, scrivi il suo indirizzo sopra la pagina."
+	},
+	"Not allowed": {
+		"de": "Nicht erlaubt",
+		"fr": "Non autorisé",
+		"es": "No permitido",
+		"it": "Non consentito"
+	},
+	"Not allowed: {what}": {
+		"de": "Nicht erlaubt: {what}",
+		"fr": "Non autorisé : {what}",
+		"es": "No permitido: {what}",
+		"it": "Non consentito: {what}"
+	},
+	"Not changed: {name}": {
+		"de": "Nicht geändert: {name}",
+		"fr": "Non modifié : {name}",
+		"es": "Sin cambios: {name}",
+		"it": "Non modificato: {name}"
+	},
+	"Not done, as you wrote something first: {thing}": {
+		"de": "Nicht gemacht, weil du zuerst etwas geschrieben hast: {thing}",
+		"fr": "Pas fait, car vous avez d’abord écrit quelque chose : {thing}",
+		"es": "Sin hacer, porque antes escribiste algo: {thing}",
+		"it": "Non fatto, perché prima hai scritto qualcosa: {thing}"
+	},
+	"Not needed: {name}": {
+		"de": "Nicht nötig: {name}",
+		"fr": "Pas nécessaire : {name}",
+		"es": "No hace falta: {name}",
+		"it": "Non serve: {name}"
+	},
+	"Not saved": {
+		"de": "Nicht gespeichert",
+		"fr": "Non enregistré",
+		"es": "Sin guardar",
+		"it": "Non salvato"
+	},
+	"Not saved yet, trying again": {
+		"de": "Noch nicht gespeichert, neuer Versuch läuft",
+		"fr": "Pas encore enregistré, nouvel essai en cours",
+		"es": "Todavía sin guardar, intentándolo de nuevo",
+		"it": "Non ancora salvato, nuovo tentativo…"
+	},
+	"Not saved: {name}": {
+		"de": "Nicht gespeichert: {name}",
+		"fr": "Non enregistré : {name}",
+		"es": "Sin guardar: {name}",
+		"it": "Non salvato: {name}"
+	},
+	"Not sent, as you wrote something first: {thing}": {
+		"de": "Nicht gesendet, weil du zuerst etwas geschrieben hast: {thing}",
+		"fr": "Non envoyé, car vous avez d’abord écrit quelque chose : {thing}",
+		"es": "Sin enviar, porque antes escribiste algo: {thing}",
+		"it": "Non inviato, perché prima hai scritto qualcosa: {thing}"
+	},
+	"Not sent: {n} mail|Not sent: {n} mails": {
+		"de": "Nicht gesendet: {n} Mail|Nicht gesendet: {n} Mails",
+		"fr": "Non envoyé : {n} mail|Non envoyé : {n} mails",
+		"es": "Sin enviar: {n} correo|Sin enviar: {n} correos",
+		"it": "Non inviata: {n} mail|Non inviate: {n} mail"
+	},
+	"Not sent: {what}": {
+		"de": "Nicht gesendet: {what}",
+		"fr": "Non envoyé : {what}",
+		"es": "Sin enviar: {what}",
+		"it": "Non inviato: {what}"
+	},
+	"Nothing answered at that address.": {
+		"de": "Unter dieser Adresse hat nichts geantwortet.",
+		"fr": "Rien n’a répondu à cette adresse.",
+		"es": "No ha respondido nada en esa dirección.",
+		"it": "A quell’indirizzo non ha risposto nulla."
+	},
+	"Nothing printed yet.": {
+		"de": "Noch nichts ausgegeben.",
+		"fr": "Rien d’affiché pour l’instant.",
+		"es": "Todavía no ha mostrado nada.",
+		"it": "Ancora nessun output."
+	},
+	"Nothing sent": {
+		"de": "Nichts gesendet",
+		"fr": "Rien envoyé",
+		"es": "Nada enviado",
+		"it": "Nulla inviato"
+	},
+	"Nothing was done": {
+		"de": "Es wurde nichts gemacht",
+		"fr": "Rien n’a été fait",
+		"es": "No se ha hecho nada",
+		"it": "Non è stato fatto nulla"
+	},
+	"Nothing yet. When you sign in to a site here, this room stays signed in until you sign out.": {
+		"de": "Noch nichts. Wenn du dich hier bei einer Website anmeldest, bleibt dieser Raum angemeldet, bis du dich abmeldest.",
+		"fr": "Rien pour l’instant. Quand vous vous connectez à un site ici, ce salon reste connecté jusqu’à ce que vous vous déconnectiez.",
+		"es": "Todavía nada. Cuando inicias sesión en un sitio aquí, esta sala la mantiene iniciada hasta que la cierres.",
+		"it": "Ancora niente. Quando accedi a un sito qui, l’accesso di questa stanza resta attivo finché non esci."
+	},
+	"Numbers": {
+		"de": "Nummerierung",
+		"fr": "Numéros",
+		"es": "Numeración",
+		"it": "Elenco numerato"
+	},
+	"One of its steps failed": {
+		"de": "Einer der Schritte ist fehlgeschlagen",
+		"fr": "L’une de ses étapes a échoué",
+		"es": "Uno de sus pasos ha fallado",
+		"it": "Uno dei suoi passaggi non è riuscito"
+	},
+	"Only sites you name. It asks before it opens another.": {
+		"de": "Nur Websites, die du nennst. Er fragt, bevor er eine andere öffnet.",
+		"fr": "Seulement les sites que vous nommez. Il demande avant d’en ouvrir un autre.",
+		"es": "Solo los sitios que nombres. Pregunta antes de abrir otro.",
+		"it": "Solo i siti che indichi. Prima di aprirne un altro chiede."
+	},
+	"Only the end of the output is kept.": {
+		"de": "Nur das Ende der Ausgabe wird behalten.",
+		"fr": "Seule la fin du résultat est conservée.",
+		"es": "Solo se conserva el final de la salida.",
+		"it": "Viene conservata solo la parte finale dell’output."
+	},
+	"Only the newest {FOLDER_LEVEL_LIMIT} are shown. Show the folder in {finder} to see the rest.": {
+		"de": "Nur die neuesten {FOLDER_LEVEL_LIMIT} werden angezeigt. Zeig den Ordner in {finder}, um den Rest zu sehen.",
+		"fr": "Seuls les {FOLDER_LEVEL_LIMIT} plus récents sont affichés. Affichez le dossier dans {finder} pour voir le reste.",
+		"es": "Solo se muestran los {FOLDER_LEVEL_LIMIT} más recientes. Muestra la carpeta en {finder} para ver el resto.",
+		"it": "Sono mostrati solo i {FOLDER_LEVEL_LIMIT} più recenti. Mostra la cartella in {finder} per vedere il resto."
+	},
+	"Newest first": {
+		"de": "Neueste zuerst",
+		"fr": "Plus récents d’abord",
+		"es": "Más recientes primero",
+		"it": "Prima i più recenti"
+	},
+	"Order of the files": {
+		"de": "Reihenfolge der Dateien",
+		"fr": "Ordre des fichiers",
+		"es": "Orden de los archivos",
+		"it": "Ordine dei file"
+	},
+	"Only the first {GIVEN_MOST} are listed.": {
+		"de": "Nur die ersten {GIVEN_MOST} sind aufgelistet.",
+		"fr": "Seuls les {GIVEN_MOST} premiers sont listés.",
+		"es": "Solo se muestran los primeros {GIVEN_MOST}.",
+		"it": "Sono elencati solo i primi {GIVEN_MOST}."
+	},
+	"Open a website, or search the web": {
+		"de": "Öffne eine Website, oder such im Web",
+		"fr": "Ouvrez un site web, ou cherchez sur le web",
+		"es": "Abre un sitio web o busca en la web",
+		"it": "Apri un sito web, o cerca sul web"
+	},
+	"Open in Excel": {
+		"de": "In Excel öffnen",
+		"fr": "Ouvrir dans Excel",
+		"es": "Abrir en Excel",
+		"it": "Apri in Excel"
+	},
+	"Open in PowerPoint": {
+		"de": "In PowerPoint öffnen",
+		"fr": "Ouvrir dans PowerPoint",
+		"es": "Abrir en PowerPoint",
+		"it": "Apri in PowerPoint"
+	},
+	"Open in Word": {
+		"de": "In Word öffnen",
+		"fr": "Ouvrir dans Word",
+		"es": "Abrir en Word",
+		"it": "Apri in Word"
+	},
+	"Open in your browser": {
+		"de": "In deinem Browser öffnen",
+		"fr": "Ouvrir dans votre navigateur",
+		"es": "Abrir en tu navegador",
+		"it": "Apri nel tuo browser"
+	},
+	"Open it in this room": {
+		"de": "In diesem Raum öffnen",
+		"fr": "L’ouvrir dans ce salon",
+		"es": "Abrirla en esta sala",
+		"it": "Apri in questa stanza"
+	},
+	"Open pages": {
+		"de": "Offene Seiten",
+		"fr": "Pages ouvertes",
+		"es": "Páginas abiertas",
+		"it": "Pagine aperte"
+	},
+	"Open the browser": {
+		"de": "Browser öffnen",
+		"fr": "Ouvrir le navigateur",
+		"es": "Abrir el navegador",
+		"it": "Apri il browser"
+	},
+	"Open the report “{name}”": {
+		"de": "Bericht „{name}“ öffnen",
+		"fr": "Ouvrir le rapport « {name} »",
+		"es": "Abrir el informe «{name}»",
+		"it": "Apri il report “{name}”"
+	},
+	"Open {host} in this room?": {
+		"de": "{host} in diesem Raum öffnen?",
+		"fr": "Ouvrir {host} dans ce salon ?",
+		"es": "¿Abrir {host} en esta sala?",
+		"it": "Aprire {host} in questa stanza?"
+	},
+	"Open {path}": {
+		"de": "{path} öffnen",
+		"fr": "Ouvrir {path}",
+		"es": "Abrir {path}",
+		"it": "Apri {path}"
+	},
+	"Open {site}": {
+		"de": "{site} öffnen",
+		"fr": "Ouvrir {site}",
+		"es": "Abrir {site}",
+		"it": "Apri {site}"
+	},
+	"Opened": {
+		"de": "Geöffnet:",
+		"fr": "A ouvert",
+		"es": "Ha abierto",
+		"it": "Ha aperto"
+	},
+	"Opening": {
+		"de": "Öffnet",
+		"fr": "Ouvre",
+		"es": "Abriendo",
+		"it": "Sta aprendo"
+	},
+	"Opening {count} pages": {
+		"de": "Öffnet {count} Seiten",
+		"fr": "Ouvre {count} pages",
+		"es": "Abriendo {count} páginas",
+		"it": "Sta aprendo {count} pagine"
+	},
+	"Opening {opened}": {
+		"de": "Öffnet {opened}",
+		"fr": "Ouvre {opened}",
+		"es": "Abriendo {opened}",
+		"it": "Sta aprendo {opened}"
+	},
+	"Opens to this room only while its commands are on (in Room settings).": {
+		"de": "Öffnet sich für diesen Raum nur, solange seine Befehle eingeschaltet sind (in den Raum-Einstellungen).",
+		"fr": "S’ouvre à ce salon seulement tant que ses commandes sont activées (dans Réglages du salon).",
+		"es": "Solo se abre a esta sala mientras sus comandos están activados (en Ajustes de la sala).",
+		"it": "Si apre a questa stanza solo quando i suoi comandi sono attivi (in Impostazioni della stanza)."
+	},
+	"Opens without asking": {
+		"de": "Öffnet ohne zu fragen",
+		"fr": "Ouvre sans demander",
+		"es": "Abre sin preguntar",
+		"it": "Apre senza chiedere"
+	},
+	"Other": {
+		"de": "Andere",
+		"fr": "Autres",
+		"es": "Otros",
+		"it": "Altro"
+	},
+	"Output": {
+		"de": "Ausgabe",
+		"fr": "Résultat affiché",
+		"es": "Salida",
+		"it": "Output"
+	},
+	"Overwrite the existing file": {
+		"de": "Die vorhandene Datei überschreiben",
+		"fr": "Écraser le fichier existant",
+		"es": "Sobrescribir el archivo existente",
+		"it": "Sovrascrivi il file esistente"
+	},
+	"Page": {
+		"de": "Seite",
+		"fr": "Page",
+		"es": "Página",
+		"it": "Pagina"
+	},
+	"Page watch": {
+		"de": "Beobachtet die Seite",
+		"fr": "Suivi d’une page",
+		"es": "Página vigilada:",
+		"it": "Segue la pagina"
+	},
+	"Passwords, codes and cards are for you to fill in.": {
+		"de": "Passwörter, Codes und Karten füllst du selbst aus.",
+		"fr": "Les mots de passe, les codes et les cartes, c’est à vous de les saisir.",
+		"es": "Las contraseñas, los códigos y las tarjetas los rellenas tú.",
+		"it": "Password, codici e carte li inserisci tu."
+	},
+	"Paste or type an address": {
+		"de": "Adresse einfügen oder eintippen",
+		"fr": "Collez ou saisissez une adresse",
+		"es": "Pega o escribe una dirección",
+		"it": "Incolla o scrivi un indirizzo"
+	},
+	"Pick the file name; you choose the folder next.": {
+		"de": "Wähl den Dateinamen; danach wählst du den Ordner.",
+		"fr": "Choisissez le nom du fichier ; vous choisirez ensuite le dossier.",
+		"es": "Elige el nombre del archivo; después eliges la carpeta.",
+		"it": "Scegli il nome del file; poi scegli la cartella."
+	},
+	"Pie chart": {
+		"de": "Kreisdiagramm",
+		"fr": "Camembert",
+		"es": "Gráfico circular",
+		"it": "Grafico a torta"
+	},
+	"Press Enter to use the page": {
+		"de": "Drück Enter, um die Seite zu benutzen",
+		"fr": "Appuyez sur Entrée pour utiliser la page",
+		"es": "Pulsa Intro para usar la página",
+		"it": "Premi Invio per usare la pagina"
+	},
+	"Pressed": {
+		"de": "Gedrückt:",
+		"fr": "A appuyé sur",
+		"es": "Ha pulsado",
+		"it": "Ha premuto"
+	},
+	"Pressing": {
+		"de": "Drückt",
+		"fr": "Appuie sur",
+		"es": "Pulsando",
+		"it": "Sta premendo"
+	},
+	"Pressing a place on the page": {
+		"de": "Drückt auf eine Stelle der Seite",
+		"fr": "Appuie à un endroit de la page",
+		"es": "Pulsando un punto de la página",
+		"it": "Sta premendo un punto della pagina"
+	},
+	"Pressing the key {key}": {
+		"de": "Drückt die Taste {key}",
+		"fr": "Appuie sur la touche {key}",
+		"es": "Pulsando la tecla {key}",
+		"it": "Sta premendo il tasto {key}"
+	},
+	"Pressing {pressed}": {
+		"de": "Drückt {pressed}",
+		"fr": "Appuie sur {pressed}",
+		"es": "Pulsando {pressed}",
+		"it": "Sta premendo {pressed}"
+	},
+	"Price": {
+		"de": "Preis",
+		"fr": "Prix",
+		"es": "Precio",
+		"it": "Prezzo"
+	},
+	"Put back": {
+		"de": "Zurückholen",
+		"fr": "Rétablir",
+		"es": "Recuperar",
+		"it": "Ripristina"
+	},
+	"Put back: {name}": {
+		"de": "Zurückholen: {name}",
+		"fr": "Rétablir : {name}",
+		"es": "Recuperar: {name}",
+		"it": "Ripristina: {name}"
+	},
+	"Quote": {
+		"de": "Zitat",
+		"fr": "Citation",
+		"es": "Cita",
+		"it": "Citazione"
+	},
+	"Ran outside this room, with your OK": {
+		"de": "Lief außerhalb dieses Raums, mit deinem OK",
+		"fr": "Exécuté hors de ce salon, avec votre accord",
+		"es": "Ejecutado fuera de esta sala, con tu OK",
+		"it": "Eseguito fuori da questa stanza, con il tuo OK"
+	},
+	"Ran without protection": {
+		"de": "Lief ohne Schutz",
+		"fr": "Exécuté sans protection",
+		"es": "Ejecutado sin protección",
+		"it": "Eseguito senza protezione"
+	},
+	"Read": {
+		"de": "Gelesen:",
+		"fr": "A lu",
+		"es": "Ha leído",
+		"it": "Ha letto"
+	},
+	"Read [to do]": {
+		"de": "Lesen:",
+		"fr": "Lire",
+		"es": "Leer",
+		"it": "Leggere"
+	},
+	"Read about": {
+		"de": "Gelesen über",
+		"fr": "S’est renseigné sur",
+		"es": "Ha leído sobre",
+		"it": "Si è informata su"
+	},
+	"Read how you do": {
+		"de": "Gelesen, wie du es machst:",
+		"fr": "A lu comment vous faites",
+		"es": "Ha leído cómo haces",
+		"it": "Ha letto come fai"
+	},
+	"Read only: rooms can read this file but not change it": {
+		"de": "Nur lesen: Räume können diese Datei lesen, aber nicht ändern",
+		"fr": "Lecture seule : les salons peuvent lire ce fichier, mais pas le modifier",
+		"es": "Solo lectura: las salas pueden leer este archivo, pero no cambiarlo",
+		"it": "Sola lettura: le stanze possono leggere questo file ma non modificarlo"
+	},
+	"Read only: rooms never change this file.": {
+		"de": "Nur lesen: Räume ändern diese Datei nie.",
+		"fr": "Lecture seule : les salons ne modifient jamais ce fichier.",
+		"es": "Solo lectura: las salas nunca cambian este archivo.",
+		"it": "Sola lettura: le stanze non modificano mai questo file."
+	},
+	"Read the history": {
+		"de": "Verlauf gelesen",
+		"fr": "A lu l’historique",
+		"es": "Ha leído el historial",
+		"it": "Ha letto la cronologia"
+	},
+	"Read the history [to do]": {
+		"de": "Den Verlauf lesen",
+		"fr": "Lire l’historique",
+		"es": "Leer el historial",
+		"it": "Leggere la cronologia"
+	},
+	"Read the skill": {
+		"de": "Skill gelesen:",
+		"fr": "A lu la compétence",
+		"es": "Ha leído la habilidad",
+		"it": "Ha letto la competenza"
+	},
+	"Reading about": {
+		"de": "Liest über",
+		"fr": "Se renseigne sur",
+		"es": "Leyendo sobre",
+		"it": "Si sta informando su"
+	},
+	"Reading down the page": {
+		"de": "Liest die Seite weiter nach unten",
+		"fr": "Lit la page vers le bas",
+		"es": "Leyendo la página hacia abajo",
+		"it": "Sta scorrendo la pagina verso il basso"
+	},
+	"Reading how you do": {
+		"de": "Liest, wie du es machst:",
+		"fr": "Lit comment vous faites",
+		"es": "Leyendo cómo haces",
+		"it": "Sta leggendo come fai"
+	},
+	"Reading the history": {
+		"de": "Liest den Verlauf",
+		"fr": "Lit l’historique",
+		"es": "Leyendo el historial",
+		"it": "Sta leggendo la cronologia"
+	},
+	"Reading the skill": {
+		"de": "Liest den Skill",
+		"fr": "Lit la compétence",
+		"es": "Leyendo la habilidad",
+		"it": "Sta leggendo la competenza"
+	},
+	"Reading up the page": {
+		"de": "Liest die Seite weiter nach oben",
+		"fr": "Lit la page vers le haut",
+		"es": "Leyendo la página hacia arriba",
+		"it": "Sta scorrendo la pagina verso l’alto"
+	},
+	"Reading {name}": {
+		"de": "Liest {name}",
+		"fr": "Lit {name}",
+		"es": "Leyendo {name}",
+		"it": "Sta leggendo {name}"
+	},
+	"Reading {round}%": {
+		"de": "{round} % gelesen",
+		"fr": "Lecture {round} %",
+		"es": "Leyendo {round} %",
+		"it": "Lettura {round}%"
+	},
+	"Remove link": {
+		"de": "Link entfernen",
+		"fr": "Retirer le lien",
+		"es": "Quitar enlace",
+		"it": "Rimuovi link"
+	},
+	"Remove {place}": {
+		"de": "{place} entfernen",
+		"fr": "Retirer {place}",
+		"es": "Quitar {place}",
+		"it": "Rimuovi {place}"
+	},
+	"Renamed": {
+		"de": "Umbenannt:",
+		"fr": "A renommé",
+		"es": "Ha cambiado el nombre:",
+		"it": "Ha rinominato"
+	},
+	"Renaming": {
+		"de": "Benennt um:",
+		"fr": "Renomme",
+		"es": "Cambia el nombre:",
+		"it": "Rinomina"
+	},
+	"Rendered inside a locked-down sandbox": {
+		"de": "In einer abgeschotteten Umgebung dargestellt",
+		"fr": "Affiché dans un espace isolé et verrouillé",
+		"es": "Se muestra en un entorno aislado y cerrado",
+		"it": "Mostrato in un ambiente isolato e protetto"
+	},
+	"Replace": {
+		"de": "Ersetzen",
+		"fr": "Remplacer",
+		"es": "Sustituir",
+		"it": "Sostituisci"
+	},
+	"Replace it": {
+		"de": "Ersetzen",
+		"fr": "Le remplacer",
+		"es": "Sustituirlo",
+		"it": "Sostituiscilo"
+	},
+	"Replace the file that is already there with the new one.": {
+		"de": "Ersetz die Datei, die schon da ist, durch die neue.",
+		"fr": "Remplacez le fichier déjà présent par le nouveau.",
+		"es": "Sustituye el archivo que ya está ahí por el nuevo.",
+		"it": "Sostituisci il file che c’è già con quello nuovo."
+	},
+	"Report ready: {name}": {
+		"de": "Bericht fertig: {name}",
+		"fr": "Rapport prêt : {name}",
+		"es": "Informe listo: {name}",
+		"it": "Report pronto: {name}"
+	},
+	"Restore panel size": {
+		"de": "Bereich wieder verkleinern",
+		"fr": "Rétablir la taille du volet",
+		"es": "Restaurar tamaño del panel",
+		"it": "Ripristina la dimensione del pannello"
+	},
+	"Resume": {
+		"de": "Fortsetzen",
+		"fr": "Reprendre",
+		"es": "Reanudar",
+		"it": "Riprendi"
+	},
+	"Room file": {
+		"de": "Datei eines Raums",
+		"fr": "Fichier de salon",
+		"es": "Archivo de sala",
+		"it": "File della stanza"
+	},
+	"Room folder": {
+		"de": "Ordner des Raums",
+		"fr": "Dossier du salon",
+		"es": "Carpeta de la sala",
+		"it": "Cartella della stanza"
+	},
+	"Run": {
+		"de": "Ausführen:",
+		"fr": "Exécuter",
+		"es": "Ejecutar",
+		"it": "Eseguire"
+	},
+	"Running for {span}": {
+		"de": "Läuft seit {span}",
+		"fr": "En cours depuis {span}",
+		"es": "En marcha desde hace {span}",
+		"it": "In esecuzione da {span}"
+	},
+	"Said no to its cookies for you": {
+		"de": "Ihre Cookies für dich abgelehnt",
+		"fr": "A refusé les cookies pour vous",
+		"es": "Ha rechazado sus cookies por ti",
+		"it": "Ha rifiutato i suoi cookie per te"
+	},
+	"Save a snapshot": {
+		"de": "Momentaufnahme speichern",
+		"fr": "Enregistrer un instantané",
+		"es": "Guardar una copia",
+		"it": "Salva un’istantanea"
+	},
+	"Save as a second file": {
+		"de": "Als zweite Datei speichern",
+		"fr": "Garder les deux fichiers",
+		"es": "Guardar como segundo archivo",
+		"it": "Salva come secondo file"
+	},
+	"Save failed ({status})": {
+		"de": "Speichern fehlgeschlagen ({status})",
+		"fr": "L’enregistrement a échoué ({status})",
+		"es": "No se ha podido guardar ({status})",
+		"it": "Salvataggio non riuscito ({status})"
+	},
+	"Save file as": {
+		"de": "Datei speichern als",
+		"fr": "Enregistrer le fichier sous",
+		"es": "Guardar archivo como",
+		"it": "Salva file con nome"
+	},
+	"Save the file": {
+		"de": "Datei speichern",
+		"fr": "Enregistrer le fichier",
+		"es": "Guardar el archivo",
+		"it": "Salva il file"
+	},
+	"Save this task": {
+		"de": "Diese Aufgabe speichern",
+		"fr": "Enregistrer cette tâche",
+		"es": "Guardar esta tarea",
+		"it": "Salva questa attività"
+	},
+	"Save with a new name; the existing file stays": {
+		"de": "Unter einem neuen Namen speichern; die vorhandene Datei bleibt",
+		"fr": "Enregistrer sous un nouveau nom ; le fichier existant reste",
+		"es": "Guardar con un nombre nuevo; el archivo existente se queda",
+		"it": "Salva con un nuovo nome; il file esistente resta"
+	},
+	"Saved": {
+		"de": "Gespeichert",
+		"fr": "Enregistré",
+		"es": "Guardado",
+		"it": "Salvato"
+	},
+	"Saved. What the file had before couldn't be kept as an earlier version.": {
+		"de": "Gespeichert. Was vorher in der Datei stand, konnte nicht als frühere Version aufbewahrt werden.",
+		"fr": "Enregistré. L’ancien contenu du fichier n’a pas pu être conservé comme version précédente.",
+		"es": "Guardado. Lo que el archivo tenía antes no se ha podido conservar como versión anterior.",
+		"it": "Salvato. Non è stato possibile conservare come versione precedente ciò che il file conteneva prima."
+	},
+	"Scheduled tasks": {
+		"de": "Geplante Aufgaben",
+		"fr": "Tâches planifiées",
+		"es": "Tareas programadas",
+		"it": "Attività pianificate"
+	},
+	"Search the code for": {
+		"de": "Im Code suchen nach",
+		"fr": "Chercher dans le code",
+		"es": "Buscar en el código",
+		"it": "Cercare nel codice"
+	},
+	"Search the web or enter an address": {
+		"de": "Im Web suchen oder eine Adresse eingeben",
+		"fr": "Rechercher sur le web ou saisir une adresse",
+		"es": "Busca en la web o escribe una dirección",
+		"it": "Cerca sul web o inserisci un indirizzo"
+	},
+	"Searched the code for": {
+		"de": "Code durchsucht nach",
+		"fr": "A cherché dans le code",
+		"es": "Ha buscado en el código",
+		"it": "Ha cercato nel codice"
+	},
+	"Searched the knowledge base for": {
+		"de": "Wissensdatenbank durchsucht nach",
+		"fr": "A cherché dans la base de connaissances",
+		"es": "Ha buscado en la base de conocimiento",
+		"it": "Ha cercato nella base di conoscenza"
+	},
+	"Searched the web for": {
+		"de": "Im Web gesucht nach",
+		"fr": "A cherché sur le web",
+		"es": "Ha buscado en la web",
+		"it": "Ha cercato nel web"
+	},
+	"Searched the web": {
+		"de": "Im Web gesucht",
+		"fr": "A cherché sur le web",
+		"es": "Ha buscado en la web",
+		"it": "Ha cercato nel web"
+	},
+	"Searching for": {
+		"de": "Sucht nach",
+		"fr": "Cherche",
+		"es": "Buscando",
+		"it": "Sta cercando"
+	},
+	"Searching the code for": {
+		"de": "Durchsucht den Code nach",
+		"fr": "Cherche dans le code",
+		"es": "Buscando en el código",
+		"it": "Sta cercando nel codice"
+	},
+	"Searching the knowledge base for": {
+		"de": "Durchsucht die Wissensdatenbank nach",
+		"fr": "Cherche dans la base de connaissances",
+		"es": "Buscando en la base de conocimiento",
+		"it": "Sta cercando nella base di conoscenza"
+	},
+	"Secret files and the app's own data are hidden here.": {
+		"de": "Geheime Dateien und die eigenen Daten der App sind hier ausgeblendet.",
+		"fr": "Les fichiers secrets et les données de l’app sont masqués ici.",
+		"es": "Los archivos secretos y los datos de la propia app están ocultos aquí.",
+		"it": "I file segreti e i dati dell’app sono nascosti qui."
+	},
+	"Send it": {
+		"de": "Senden",
+		"fr": "L’envoyer",
+		"es": "Enviarlo",
+		"it": "Invialo"
+	},
+	"Send this after all?": {
+		"de": "Das doch noch senden?",
+		"fr": "L’envoyer quand même ?",
+		"es": "¿Enviar esto de todos modos?",
+		"it": "Inviarlo comunque?"
+	},
+	"Sending your message denies this step.": {
+		"de": "Wenn du deine Nachricht sendest, lehnst du diesen Schritt ab.",
+		"fr": "Envoyer votre message refuse cette étape.",
+		"es": "Si envías tu mensaje, se rechaza este paso.",
+		"it": "Se invii il messaggio, non consenti questo passaggio."
+	},
+	"Sends without asking": {
+		"de": "Sendet ohne zu fragen",
+		"fr": "Envoie sans demander",
+		"es": "Envía sin preguntar",
+		"it": "Invia senza chiedere"
+	},
+	"Sent": {
+		"de": "Gesendet",
+		"fr": "Envoyé",
+		"es": "Enviado",
+		"it": "Inviato"
+	},
+	"Sent on by": {
+		"de": "Weitergeleitet von",
+		"fr": "Redirigé par",
+		"es": "Redirigido por",
+		"it": "È stata rimandata altrove da"
+	},
+	"Series {n}": {
+		"de": "Reihe {n}",
+		"fr": "Série {n}",
+		"es": "Serie {n}",
+		"it": "Serie {n}"
+	},
+	"Set": {
+		"de": "Übernehmen",
+		"fr": "Appliquer",
+		"es": "Aplicar",
+		"it": "Applica"
+	},
+	"Set a reminder:": {
+		"de": "Erinnerung gestellt:",
+		"fr": "A programmé un rappel :",
+		"es": "Ha puesto un recordatorio:",
+		"it": "Ha impostato un promemoria:"
+	},
+	"Set up": {
+		"de": "Einrichten",
+		"fr": "Configurer",
+		"es": "Configurar",
+		"it": "Configura"
+	},
+	"Set up {name}": {
+		"de": "{name} einrichten",
+		"fr": "Configurer {name}",
+		"es": "Configurar {name}",
+		"it": "Configura {name}"
+	},
+	"Setting a reminder:": {
+		"de": "Stellt eine Erinnerung:",
+		"fr": "Programme un rappel :",
+		"es": "Poniendo un recordatorio:",
+		"it": "Sta impostando un promemoria:"
+	},
+	"Setting up a page watch": {
+		"de": "Richtet ein, eine Seite zu beobachten:",
+		"fr": "Met en place le suivi d’une page",
+		"es": "Preparando la vigilancia de",
+		"it": "Sta iniziando a seguire"
+	},
+	"Show all {files}": {
+		"de": "Alle {files} zeigen",
+		"fr": "Tout afficher ({files})",
+		"es": "Mostrar todo ({files})",
+		"it": "Mostra tutti ({files})"
+	},
+	"Show all {runs} commands": {
+		"de": "Alle {runs} Befehle zeigen",
+		"fr": "Afficher les {runs} commandes",
+		"es": "Mostrar los {runs} comandos",
+		"it": "Mostra tutti i {runs} comandi"
+	},
+	"Show fewer": {
+		"de": "Weniger zeigen",
+		"fr": "Afficher moins",
+		"es": "Mostrar menos",
+		"it": "Mostra meno"
+	},
+	"Show in {finder}": {
+		"de": "In {finder} zeigen",
+		"fr": "Afficher dans {finder}",
+		"es": "Mostrar en {finder}",
+		"it": "Mostra in {finder}"
+	},
+	"Show in {showIn}": {
+		"de": "In {showIn} zeigen",
+		"fr": "Afficher dans {showIn}",
+		"es": "Mostrar en {showIn}",
+		"it": "Mostra in {showIn}"
+	},
+	"Show me": {
+		"de": "Zeig es mir",
+		"fr": "Me montrer",
+		"es": "Mostrarme",
+		"it": "Mostrami"
+	},
+	"Show the chat again": {
+		"de": "Den Chat wieder zeigen",
+		"fr": "Afficher à nouveau le chat",
+		"es": "Mostrar el chat de nuevo",
+		"it": "Mostra di nuovo la chat"
+	},
+	"Show the whole command": {
+		"de": "Den ganzen Befehl zeigen",
+		"fr": "Afficher toute la commande",
+		"es": "Mostrar el comando completo",
+		"it": "Mostra il comando intero"
+	},
+	"Show what is in {name}": {
+		"de": "Zeigen, was in {name} ist",
+		"fr": "Afficher ce que contient {name}",
+		"es": "Mostrar lo que hay en {name}",
+		"it": "Mostra che cosa contiene {name}"
+	},
+	"Show what {name} does": {
+		"de": "Zeigen, was {name} tut",
+		"fr": "Afficher ce que fait {name}",
+		"es": "Mostrar lo que hace {name}",
+		"it": "Mostra che cosa fa {name}"
+	},
+	"Show {label}": {
+		"de": "Zeigen: {label}",
+		"fr": "Afficher {label}",
+		"es": "Mostrar {label}",
+		"it": "Mostra {label}"
+	},
+	"Signed in to": {
+		"de": "Angemeldet bei",
+		"fr": "Connecté à",
+		"es": "Sesión iniciada en",
+		"it": "Accesso effettuato a"
+	},
+	"Signing in to": {
+		"de": "Meldet sich an bei",
+		"fr": "Se connecte à",
+		"es": "Iniciando sesión en",
+		"it": "Sta accedendo a"
+	},
+	"Silent while you talk": {
+		"de": "Stumm, während du sprichst",
+		"fr": "Silencieux pendant que vous parlez",
+		"es": "En silencio mientras hablas",
+		"it": "In silenzio mentre parli"
+	},
+	"Sites and sign-ins": {
+		"de": "Websites und Anmeldungen",
+		"fr": "Sites et connexions",
+		"es": "Sitios e inicios de sesión",
+		"it": "Siti e accessi"
+	},
+	"Sites with saved data": {
+		"de": "Websites mit gespeicherten Daten",
+		"fr": "Sites avec des données enregistrées",
+		"es": "Sitios con datos guardados",
+		"it": "Siti con dati salvati"
+	},
+	"Skip all": {
+		"de": "Alle überspringen",
+		"fr": "Tout passer",
+		"es": "Omitir todo",
+		"it": "Salta tutto"
+	},
+	"Slide without a title": {
+		"de": "Folie ohne Titel",
+		"fr": "Diapositive sans titre",
+		"es": "Diapositiva sin título",
+		"it": "Diapositiva senza titolo"
+	},
+	"Small heading": {
+		"de": "Kleine Überschrift",
+		"fr": "Petit sous-titre",
+		"es": "Encabezado pequeño",
+		"it": "Titolo piccolo"
+	},
+	"Some sites play whole films only in your own browser.": {
+		"de": "Manche Websites spielen ganze Filme nur in deinem eigenen Browser.",
+		"fr": "Certains sites ne lisent les vidéos en entier que dans votre propre navigateur.",
+		"es": "Algunos sitios solo reproducen vídeos enteros en tu propio navegador.",
+		"it": "Alcuni siti riproducono i video interi solo nel tuo browser."
+	},
+	"Started a job:": {
+		"de": "Auftrag gestartet:",
+		"fr": "A lancé une mission :",
+		"es": "Ha empezado un trabajo:",
+		"it": "Ha avviato un lavoro:"
+	},
+	"Started a job: “{name}”": {
+		"de": "Auftrag gestartet: „{name}“",
+		"fr": "A lancé une mission : « {name} »",
+		"es": "Ha empezado un trabajo: «{name}»",
+		"it": "Ha avviato un lavoro: “{name}”"
+	},
+	"Starting a job:": {
+		"de": "Startet einen Auftrag:",
+		"fr": "Lance une mission :",
+		"es": "Empezando un trabajo:",
+		"it": "Sta avviando un lavoro:"
+	},
+	"Stay here": {
+		"de": "Hier bleiben",
+		"fr": "Rester ici",
+		"es": "Seguir aquí",
+		"it": "Resta qui"
+	},
+	"Stayed on your site and didn't search for": {
+		"de": "Blieb auf deiner Website und suchte nicht nach",
+		"fr": "Est resté sur votre site et n’a pas cherché",
+		"es": "Se ha quedado en tu sitio y no ha buscado",
+		"it": "È rimasta sul tuo sito senza cercare"
+	},
+	"Steps, one on each line": {
+		"de": "Schritte, einer pro Zeile",
+		"fr": "Étapes, une par ligne",
+		"es": "Pasos, uno por línea",
+		"it": "Passaggi, uno per riga"
+	},
+	"Stop loading": {
+		"de": "Laden stoppen",
+		"fr": "Arrêter le chargement",
+		"es": "Detener la carga",
+		"it": "Interrompi il caricamento"
+	},
+	"Stop watching": {
+		"de": "Nicht mehr beobachten",
+		"fr": "Ne plus suivre",
+		"es": "Dejar de vigilar",
+		"it": "Smetti di seguire"
+	},
+	"Stop watching {siteOf}": {
+		"de": "{siteOf} nicht mehr beobachten",
+		"fr": "Ne plus suivre {siteOf}",
+		"es": "Dejar de vigilar {siteOf}",
+		"it": "Smetti di seguire {siteOf}"
+	},
+	"Stopped at its time limit, {liveTime}": {
+		"de": "An der Zeitgrenze gestoppt, {liveTime}",
+		"fr": "Arrêté à sa limite de temps, {liveTime}",
+		"es": "Detenido al llegar a su límite de tiempo, {liveTime}",
+		"it": "Interrotto al suo limite di tempo, {liveTime}"
+	},
+	"Stopped before it finished": {
+		"de": "Gestoppt, bevor es fertig war",
+		"fr": "Arrêté avant la fin",
+		"es": "Detenido antes de terminar",
+		"it": "Interrotto prima della fine"
+	},
+	"Stopped before {doing}": {
+		"de": "Vorher gestoppt: {doing}",
+		"fr": "Arrêté avant cette étape : {doing}",
+		"es": "Se detuvo antes de empezar: {doing}",
+		"it": "Fermata prima dell’inizio: {doing}"
+	},
+	"Stopped while {doing}": {
+		"de": "Dabei gestoppt: {doing}",
+		"fr": "Arrêté pendant cette étape : {doing}",
+		"es": "Se detuvo a medias: {doing}",
+		"it": "Fermata mentre {doing}"
+	},
+	"Stopped {verbs}": {
+		"de": "Gestoppt: {verbs}",
+		"fr": "Arrêté : {verbs}",
+		"es": "Detenido: {verbs}",
+		"it": "Interrotto mentre {verbs}"
+	},
+	"Submit": {
+		"de": "Absenden",
+		"fr": "Envoyer",
+		"es": "Enviar",
+		"it": "Invia"
+	},
+	"Switch on": {
+		"de": "Einschalten",
+		"fr": "Activer",
+		"es": "Activar",
+		"it": "Attiva"
+	},
+	"Switch on {shown}": {
+		"de": "{shown} einschalten",
+		"fr": "Activer {shown}",
+		"es": "Activar {shown}",
+		"it": "Attiva {shown}"
+	},
+	"Switch on {shown} for {name}": {
+		"de": "{shown} für {name} einschalten",
+		"fr": "Activer {shown} pour {name}",
+		"es": "Activar {shown} para {name}",
+		"it": "Attiva {shown} per {name}"
+	},
+	"Switched off a reminder:": {
+		"de": "Erinnerung ausgeschaltet:",
+		"fr": "A désactivé un rappel :",
+		"es": "Ha desactivado un recordatorio:",
+		"it": "Ha disattivato un promemoria:"
+	},
+	"Table": {
+		"de": "Tabelle",
+		"fr": "Tableau",
+		"es": "Tabla",
+		"it": "Tabella"
+	},
+	"Take over": {
+		"de": "Übernehmen",
+		"fr": "Prendre la main",
+		"es": "Tomar el control",
+		"it": "Prendi il controllo"
+	},
+	"Take the other": {
+		"de": "Den anderen nehmen",
+		"fr": "Prendre l’autre",
+		"es": "Usar el otro",
+		"it": "Prendi l’altro"
+	},
+	"Tap the page to use it yourself": {
+		"de": "Tipp auf die Seite, um sie selbst zu benutzen",
+		"fr": "Touchez la page pour l’utiliser vous-même",
+		"es": "Toca la página para usarla tú",
+		"it": "Tocca la pagina per usarla tu"
+	},
+	"Tasks you taught": {
+		"de": "Aufgaben, die du beigebracht hast",
+		"fr": "Tâches apprises",
+		"es": "Tareas que has enseñado",
+		"it": "Attività che hai insegnato"
+	},
+	"Teach a task": {
+		"de": "Aufgabe beibringen",
+		"fr": "Montrer une tâche",
+		"es": "Enseñar una tarea",
+		"it": "Insegna un’attività"
+	},
+	"Tell me what changed.": {
+		"de": "Sag mir, was sich geändert hat.",
+		"fr": "Dites-moi ce qui a changé.",
+		"es": "Dime qué ha cambiado.",
+		"it": "Dimmi che cosa è cambiato."
+	},
+	"That couldn't be shown in {finder}.": {
+		"de": "Das konnte in {finder} nicht gezeigt werden.",
+		"fr": "Impossible d’afficher cela dans {finder}.",
+		"es": "No se ha podido mostrar en {finder}.",
+		"it": "Non è stato possibile mostrarlo in {finder}."
+	},
+	"That didn't work. Its folder may be gone.": {
+		"de": "Das hat nicht geklappt. Vielleicht gibt es den Ordner nicht mehr.",
+		"fr": "Cela n’a pas marché. Son dossier n’existe peut-être plus.",
+		"es": "No ha funcionado. Puede que su carpeta ya no exista.",
+		"it": "Non ha funzionato. Forse la sua cartella non c’è più."
+	},
+	"That file couldn't be downloaded.": {
+		"de": "Diese Datei konnte nicht heruntergeladen werden.",
+		"fr": "Ce fichier n’a pas pu être téléchargé.",
+		"es": "No se ha podido descargar ese archivo.",
+		"it": "Non è stato possibile scaricare quel file."
+	},
+	"That file is already there; the room did not overwrite it.": {
+		"de": "Diese Datei gibt es dort schon; der Raum hat sie nicht überschrieben.",
+		"fr": "Ce fichier existe déjà ; le salon ne l’a pas écrasé.",
+		"es": "Ese archivo ya existe; la sala no lo ha sobrescrito.",
+		"it": "Quel file c’è già; la stanza non l’ha sovrascritto."
+	},
+	"That is as many steps as a task can hold": {
+		"de": "Mehr Schritte passen nicht in eine Aufgabe",
+		"fr": "Une tâche ne peut pas contenir plus d’étapes",
+		"es": "Una tarea no admite más pasos",
+		"it": "Un’attività non può contenere altri passaggi"
+	},
+	"That is outside this room's folder.": {
+		"de": "Das liegt außerhalb des Ordners dieses Raums.",
+		"fr": "C’est en dehors du dossier de ce salon.",
+		"es": "Eso está fuera de la carpeta de esta sala.",
+		"it": "È fuori dalla cartella di questa stanza."
+	},
+	"The app can't be reached right now. This browser has no room to keep your text, so it stands only on this page. Leave the page open, or copy the text to a safe place.": {
+		"de": "Die App ist gerade nicht erreichbar. In diesem Browser ist kein Platz für deinen Text, er steht also nur auf dieser Seite. Lass die Seite offen, oder kopier den Text an einen sicheren Ort.",
+		"fr": "L’app est injoignable pour l’instant. Ce navigateur n’a pas la place de garder votre texte, il n’existe donc que sur cette page. Laissez la page ouverte, ou copiez le texte en lieu sûr.",
+		"es": "No se puede conectar con la app ahora mismo. Este navegador no tiene espacio para conservar tu texto, así que solo está en esta página. Deja la página abierta o copia el texto en un lugar seguro.",
+		"it": "In questo momento l’app non è raggiungibile. Questo browser non ha spazio per conservare il tuo testo, che quindi si trova solo in questa pagina. Lascia aperta la pagina, o copia il testo in un posto sicuro."
+	},
+	"The assistant sent something this tool couldn't use, so nothing ran.": {
+		"de": "Der Assistent hat etwas geschickt, womit dieses Werkzeug nichts anfangen konnte, deshalb lief nichts.",
+		"fr": "L’assistant a envoyé quelque chose que cet outil ne pouvait pas utiliser, rien n’a donc été exécuté.",
+		"es": "El asistente ha enviado algo que esta herramienta no podía usar, así que no se ha ejecutado nada.",
+		"it": "L’assistente ha inviato qualcosa che questo strumento non può usare, quindi non è stato eseguito nulla."
+	},
+	"The browser is off in this room": {
+		"de": "Der Browser ist in diesem Raum ausgeschaltet",
+		"fr": "Le navigateur est désactivé dans ce salon",
+		"es": "El navegador está desactivado en esta sala",
+		"it": "In questa stanza il browser è disattivato"
+	},
+	"The browser is off in this room.": {
+		"de": "Der Browser ist in diesem Raum ausgeschaltet.",
+		"fr": "Le navigateur est désactivé dans ce salon.",
+		"es": "El navegador está desactivado en esta sala.",
+		"it": "In questa stanza il browser è disattivato."
+	},
+	"The browser itself": {
+		"de": "Der Browser selbst",
+		"fr": "Le navigateur lui-même",
+		"es": "El propio navegador",
+		"it": "Il browser stesso"
+	},
+	"The command didn't run": {
+		"de": "Der Befehl lief nicht",
+		"fr": "La commande n’a pas été exécutée",
+		"es": "El comando no se ha ejecutado",
+		"it": "Il comando non è stato eseguito"
+	},
+	"The connection to this site is private": {
+		"de": "Die Verbindung zu dieser Website ist privat",
+		"fr": "La connexion à ce site est privée",
+		"es": "La conexión con este sitio es privada",
+		"it": "La connessione a questo sito è privata"
+	},
+	"The connection to this site isn't private": {
+		"de": "Die Verbindung zu dieser Website ist nicht privat",
+		"fr": "La connexion à ce site n’est pas privée",
+		"es": "La conexión con este sitio no es privada",
+		"it": "La connessione a questo sito non è privata"
+	},
+	"The exact command": {
+		"de": "Der genaue Befehl",
+		"fr": "La commande exacte",
+		"es": "El comando exacto",
+		"it": "Il comando esatto"
+	},
+	"The file couldn't be read ({status})": {
+		"de": "Die Datei konnte nicht gelesen werden ({status})",
+		"fr": "Le fichier n’a pas pu être lu ({status})",
+		"es": "No se ha podido leer el archivo ({status})",
+		"it": "Non è stato possibile leggere il file ({status})"
+	},
+	"The file couldn't be read. It is still here.": {
+		"de": "Die Datei konnte nicht gelesen werden. Sie ist noch hier.",
+		"fr": "Le fichier n’a pas pu être lu. Il est toujours ici.",
+		"es": "No se ha podido leer el archivo. Sigue aquí.",
+		"it": "Non è stato possibile leggere il file. È ancora qui."
+	},
+	"The live view was cut off. Connecting again…": {
+		"de": "Die Live-Ansicht ist abgebrochen. Sie wird neu verbunden…",
+		"fr": "L’affichage en direct a été coupé. Reconnexion…",
+		"es": "Se ha cortado la vista en directo. Conectando de nuevo…",
+		"it": "La vista in diretta si è interrotta. Nuova connessione…"
+	},
+	"The newest sign-ins couldn't be saved. The disk may be full. exxperts keeps trying, so make room before you close it.": {
+		"de": "Die neuesten Anmeldungen konnten nicht gespeichert werden. Vielleicht ist der Speicher voll. exxperts versucht es weiter: Schaff Platz, bevor du es schließt.",
+		"fr": "Les dernières connexions n’ont pas pu être enregistrées. Le disque est peut-être plein. exxperts continue d’essayer : libérez de la place avant de le fermer.",
+		"es": "No se han podido guardar los últimos inicios de sesión. Puede que el disco esté lleno. exxperts sigue intentándolo: libera espacio antes de cerrarlo.",
+		"it": "Gli ultimi accessi non sono stati salvati. Forse il disco è pieno. exxperts continua a provare: libera spazio prima di chiuderlo."
+	},
+	"The page": {
+		"de": "Die Seite",
+		"fr": "La page",
+		"es": "La página",
+		"it": "La pagina"
+	},
+	"The page after this step": {
+		"de": "Die Seite nach diesem Schritt",
+		"fr": "La page après cette étape",
+		"es": "La página después de este paso",
+		"it": "La pagina dopo questo passaggio"
+	},
+	"The page after this step: {title}": {
+		"de": "Die Seite nach diesem Schritt: {title}",
+		"fr": "La page après cette étape : {title}",
+		"es": "La página después de este paso: {title}",
+		"it": "La pagina dopo questo passaggio: {title}"
+	},
+	"The page after: {receipt}": {
+		"de": "Die Seite danach: {receipt}",
+		"fr": "La page après : {receipt}",
+		"es": "La página después de: {receipt}",
+		"it": "La pagina dopo: {receipt}"
+	},
+	"The page didn't do what the room asked.": {
+		"de": "Die Seite hat nicht getan, was der Raum wollte.",
+		"fr": "La page n’a pas fait ce que le salon demandait.",
+		"es": "La página no ha hecho lo que pedía la sala.",
+		"it": "La pagina non ha fatto quello che la stanza ha chiesto."
+	},
+	"The page didn't let it: the button or field may be covered or gone.": {
+		"de": "Die Seite hat es nicht zugelassen: Der Knopf oder das Feld ist vielleicht verdeckt oder nicht mehr da.",
+		"fr": "La page ne l’a pas permis : le bouton ou le champ est peut-être masqué ou n’existe plus.",
+		"es": "La página no lo ha permitido: puede que el botón o el campo esté tapado o ya no exista.",
+		"it": "La pagina non l’ha permesso: forse il pulsante o il campo è coperto o non c’è più."
+	},
+	"The page now: {view}": {
+		"de": "Die Seite jetzt: {view}",
+		"fr": "La page maintenant : {view}",
+		"es": "La página ahora: {view}",
+		"it": "La pagina adesso: {view}"
+	},
+	"The page sent nothing": {
+		"de": "Die Seite hat nichts gesendet",
+		"fr": "La page n’a rien envoyé",
+		"es": "La página no ha enviado nada",
+		"it": "La pagina non ha inviato nulla"
+	},
+	"The page stayed closed: {address}": {
+		"de": "Die Seite blieb zu: {address}",
+		"fr": "La page est restée fermée : {address}",
+		"es": "La página se quedó cerrada: {address}",
+		"it": "La pagina è rimasta chiusa: {address}"
+	},
+	"The room asks you something in the chat": {
+		"de": "Der Raum fragt dich etwas im Chat",
+		"fr": "Le salon vous demande quelque chose dans le chat",
+		"es": "La sala te pregunta algo en el chat",
+		"it": "La stanza ti chiede qualcosa nella chat"
+	},
+	"The room can keep an eye on a page, such as a price or a free date, and tell you when it changes. Looking costs nothing. Only a change asks the AI.": {
+		"de": "Der Raum kann eine Seite im Auge behalten, zum Beispiel einen Preis oder einen freien Termin, und dir sagen, wenn sie sich ändert. Nachsehen kostet nichts. Die KI wird nur bei einer Änderung gefragt.",
+		"fr": "Le salon peut garder un œil sur une page, par exemple un prix ou une date libre, et vous dire quand elle change. Regarder ne coûte rien. Seul un changement fait appel à l’IA.",
+		"es": "La sala puede vigilar una página, por ejemplo un precio o una fecha libre, y avisarte cuando cambie. Mirar no cuesta nada. Solo un cambio pregunta a la IA.",
+		"it": "La stanza può tenere d’occhio una pagina, per esempio un prezzo o una data libera, e avvisarti quando cambia. Guardare non costa nulla. Solo un cambiamento interpella l’IA."
+	},
+	"The room can't see it meanwhile": {
+		"de": "Der Raum kann die Seite inzwischen nicht sehen",
+		"fr": "Le salon ne peut pas la voir pendant ce temps",
+		"es": "Mientras tanto, la sala no puede verlo",
+		"it": "Nel frattempo la stanza non può vederlo"
+	},
+	"The room changed it": {
+		"de": "Der Raum hat sie geändert",
+		"fr": "Le salon l’a modifié",
+		"es": "Lo ha cambiado la sala",
+		"it": "Modificato dalla stanza"
+	},
+	"The room goes on by itself when that is done": {
+		"de": "Der Raum macht von selbst weiter, wenn das erledigt ist",
+		"fr": "Le salon continue tout seul quand c’est fait",
+		"es": "La sala sigue sola cuando esté hecho",
+		"it": "La stanza continua da sola quando è fatto"
+	},
+	"The room has finished, see the chat": {
+		"de": "Der Raum ist fertig, sieh im Chat nach",
+		"fr": "Le salon a terminé, voyez le chat",
+		"es": "La sala ha terminado, mira el chat",
+		"it": "La stanza ha finito, guarda la chat"
+	},
+	"The room is at work": {
+		"de": "Der Raum arbeitet gerade",
+		"fr": "Le salon est au travail",
+		"es": "La sala está trabajando",
+		"it": "La stanza è al lavoro"
+	},
+	"The room waits before its next step, and sees the page once you hand it back": {
+		"de": "Der Raum wartet vor seinem nächsten Schritt und sieht die Seite, sobald du sie zurückgibst",
+		"fr": "Le salon attend avant sa prochaine étape, et voit la page dès que vous la lui rendez",
+		"es": "La sala espera antes de su próximo paso, y verá la página cuando se la devuelvas",
+		"it": "La stanza aspetta prima del prossimo passaggio, e vede la pagina quando gliela restituisci"
+	},
+	"The room waits to go on": {
+		"de": "Der Raum wartet, um weiterzumachen",
+		"fr": "Le salon attend pour continuer",
+		"es": "La sala espera para seguir",
+		"it": "La stanza aspetta di continuare"
+	},
+	"The room waits to open {waitsTo}": {
+		"de": "Der Raum wartet, um {waitsTo} zu öffnen",
+		"fr": "Le salon attend pour ouvrir {waitsTo}",
+		"es": "La sala espera para abrir {waitsTo}",
+		"it": "La stanza aspetta di aprire {waitsTo}"
+	},
+	"The room's browser": {
+		"de": "Der Browser des Raums",
+		"fr": "Le navigateur du salon",
+		"es": "El navegador de la sala",
+		"it": "Il browser della stanza"
+	},
+	"The room's browser closes and forgets its cookies and sign-ins. You can sign in again at any time.": {
+		"de": "Der Browser des Raums schließt sich und vergisst seine Cookies und Anmeldungen. Du kannst dich jederzeit wieder anmelden.",
+		"fr": "Le navigateur du salon se ferme et oublie ses cookies et ses connexions. Vous pouvez vous reconnecter à tout moment.",
+		"es": "El navegador de la sala se cierra y olvida sus cookies e inicios de sesión. Puedes volver a iniciar sesión cuando quieras.",
+		"it": "Il browser della stanza si chiude e dimentica i suoi cookie e accessi. Puoi accedere di nuovo quando vuoi."
+	},
+	"The room's folders can't be shown right now.": {
+		"de": "Die Ordner des Raums können gerade nicht angezeigt werden.",
+		"fr": "Les dossiers du salon ne peuvent pas s’afficher pour l’instant.",
+		"es": "Las carpetas de la sala no se pueden mostrar ahora mismo.",
+		"it": "Le cartelle della stanza non si possono mostrare in questo momento."
+	},
+	"The search was written wrongly, so nothing was searched.": {
+		"de": "Die Suche war falsch geschrieben, deshalb wurde nichts gesucht.",
+		"fr": "La recherche était mal écrite, rien n’a donc été cherché.",
+		"es": "La búsqueda estaba mal escrita, así que no se ha buscado nada.",
+		"it": "La ricerca era scritta male, quindi non è stato cercato nulla."
+	},
+	"The site checks for robots, which only you can pass.": {
+		"de": "Die Website prüft, ob du ein Mensch bist, und das kannst nur du bestätigen.",
+		"fr": "Le site vérifie qu’il n’a pas affaire à un robot, et vous seul pouvez passer ce contrôle.",
+		"es": "El sitio comprueba si eres un robot, y eso solo puedes superarlo tú.",
+		"it": "Il sito controlla che non sia un robot, e solo tu puoi superare il controllo."
+	},
+	"The site didn't give the page.": {
+		"de": "Die Website hat die Seite nicht herausgegeben.",
+		"fr": "Le site n’a pas fourni la page.",
+		"es": "El sitio no ha dado la página.",
+		"it": "Il sito non ha dato la pagina."
+	},
+	"The site doesn't let the room read this page.": {
+		"de": "Die Website lässt den Raum diese Seite nicht lesen.",
+		"fr": "Le site ne laisse pas le salon lire cette page.",
+		"es": "El sitio no deja que la sala lea esta página.",
+		"it": "Il sito non permette alla stanza di leggere questa pagina."
+	},
+	"The site had a problem of its own.": {
+		"de": "Die Website hatte selbst ein Problem.",
+		"fr": "Le site avait lui-même un problème.",
+		"es": "El sitio ha tenido un problema propio.",
+		"it": "Il sito ha avuto un problema suo."
+	},
+	"The site has no page at this address.": {
+		"de": "Die Website hat unter dieser Adresse keine Seite.",
+		"fr": "Le site n’a pas de page à cette adresse.",
+		"es": "El sitio no tiene ninguna página en esta dirección.",
+		"it": "Il sito non ha nessuna pagina a questo indirizzo."
+	},
+	"The site was asked too often and wants a pause.": {
+		"de": "Die Website wurde zu oft gefragt und will eine Pause.",
+		"fr": "Le site a été sollicité trop souvent et demande une pause.",
+		"es": "El sitio ha recibido demasiadas peticiones y pide una pausa.",
+		"it": "Il sito ha ricevuto troppe richieste e vuole una pausa."
+	},
+	"The steps and their pictures go for good.": {
+		"de": "Die Schritte und ihre Bilder sind dann endgültig weg.",
+		"fr": "Les étapes et leurs images disparaissent définitivement.",
+		"es": "Los pasos y sus imágenes se eliminan para siempre.",
+		"it": "I passaggi e le loro immagini vanno persi per sempre."
+	},
+	"The text to change was not found in {file}; nothing was changed.": {
+		"de": "Der Text, der geändert werden sollte, wurde in {file} nicht gefunden; es wurde nichts geändert.",
+		"fr": "Le texte à modifier n’a pas été trouvé dans {file} ; rien n’a été modifié.",
+		"es": "El texto que había que cambiar no se ha encontrado en {file}; no se ha cambiado nada.",
+		"it": "Il testo da modificare non è stato trovato in {file}; non è stato modificato nulla."
+	},
+	"The words are the same. Only how it looks changed.": {
+		"de": "Die Wörter sind gleich. Nur das Aussehen hat sich geändert.",
+		"fr": "Les mots sont les mêmes. Seule la mise en forme a changé.",
+		"es": "Las palabras son las mismas. Solo ha cambiado el aspecto.",
+		"it": "Le parole sono le stesse. È cambiato solo l’aspetto."
+	},
+	"There is no file called {name}.": {
+		"de": "Es gibt keine Datei namens {name}.",
+		"fr": "Il n’y a pas de fichier nommé {name}.",
+		"es": "No hay ningún archivo llamado {name}.",
+		"it": "Non c’è nessun file chiamato {name}."
+	},
+	"There is no file or folder called {name}.": {
+		"de": "Es gibt keine Datei und keinen Ordner namens {name}.",
+		"fr": "Il n’y a ni fichier ni dossier nommé {name}.",
+		"es": "No hay ningún archivo ni carpeta con el nombre {name}.",
+		"it": "Non c’è nessun file o cartella con il nome {name}."
+	},
+	"These two versions can't be compared here. You can still go back to how the file was.": {
+		"de": "Diese beiden Fassungen können hier nicht verglichen werden. Du kannst trotzdem zum früheren Stand der Datei zurück.",
+		"fr": "Ces deux versions ne peuvent pas être comparées ici. Vous pouvez quand même revenir à l’état d’avant du fichier.",
+		"es": "Aquí no se pueden comparar estas dos versiones. Aun así, puedes volver a como estaba el archivo.",
+		"it": "Queste due versioni non si possono confrontare qui. Puoi comunque tornare a com’era il file."
+	},
+	"This file was never made.": {
+		"de": "Diese Datei wurde nie erstellt.",
+		"fr": "Ce fichier n’a jamais été créé.",
+		"es": "Este archivo nunca se ha creado.",
+		"it": "Questo file non è mai stato creato."
+	},
+	"This Linux system doesn't let the browser close websites off in its sandbox, so open only sites you trust here.": {
+		"de": "Dieses Linux-System lässt nicht zu, dass der Browser Websites in seiner Sandbox abschottet, öffne hier also nur Websites, denen du vertraust.",
+		"fr": "Ce système Linux ne permet pas au navigateur d’isoler les sites web dans son bac à sable : n’ouvrez donc ici que des sites de confiance.",
+		"es": "Este sistema Linux no permite que el navegador aísle los sitios web en su sandbox, así que abre aquí solo sitios de los que te fíes.",
+		"it": "Questo sistema Linux non permette al browser di isolare i siti web nella sua sandbox, quindi qui apri solo siti di cui ti fidi."
+	},
+	"This address is only in your own network. The room can read and use it while you write to it at this computer. The rest of your network stays closed.": {
+		"de": "Diese Adresse gibt es nur in deinem eigenen Netzwerk. Der Raum kann sie lesen und benutzen, solange du ihm an diesem Computer schreibst. Der Rest deines Netzwerks bleibt geschlossen.",
+		"fr": "Cette adresse n’existe que dans votre propre réseau. Le salon peut la lire et l’utiliser pendant que vous lui écrivez sur cet ordinateur. Le reste de votre réseau reste fermé.",
+		"es": "Esta dirección solo está en tu propia red. La sala puede leerla y usarla mientras le escribes en este ordenador. El resto de tu red sigue cerrado.",
+		"it": "Questo indirizzo esiste solo nella tua rete. La stanza può leggerlo e usarlo mentre le scrivi da questo computer. Il resto della tua rete rimane chiuso."
+	},
+	"This artifact could not be located for preview.": {
+		"de": "Dieses Ergebnis wurde für die Vorschau nicht gefunden.",
+		"fr": "Ce document est introuvable, impossible d’en afficher un aperçu.",
+		"es": "No se ha encontrado este elemento para la vista previa.",
+		"it": "Non è stato possibile trovare questo contenuto per l’anteprima."
+	},
+	"This artifact type cannot be previewed.": {
+		"de": "Für diese Art von Ergebnis gibt es keine Vorschau.",
+		"fr": "Aucun aperçu pour ce type de document.",
+		"es": "Este tipo de elemento no tiene vista previa.",
+		"it": "Per questo tipo di contenuto non c’è anteprima."
+	},
+	"This can't be saved right now.": {
+		"de": "Das lässt sich gerade nicht speichern.",
+		"fr": "Impossible d’enregistrer ceci pour l’instant.",
+		"es": "Esto no se puede guardar ahora mismo.",
+		"it": "In questo momento non si può salvare."
+	},
+	"This computer's key store didn't open, so the room can't use the sign-ins it kept. They come back once it opens. Unlock it, or restart the computer.": {
+		"de": "Der Schlüsselspeicher dieses Computers ging nicht auf, deshalb kann der Raum die Anmeldungen nicht benutzen, die er behalten hat. Sie kommen zurück, sobald er aufgeht. Entsperr ihn oder starte den Computer neu.",
+		"fr": "Le trousseau de clés de cet ordinateur ne s’est pas ouvert, le salon ne peut donc pas utiliser les connexions qu’il avait gardées. Elles reviennent dès qu’il s’ouvre. Déverrouillez-le, ou redémarrez l’ordinateur.",
+		"es": "El almacén de claves de este ordenador no se ha abierto, así que la sala no puede usar los inicios de sesión que guardó. Vuelven cuando se abra. Desbloquéalo o reinicia el ordenador.",
+		"it": "Il portachiavi di questo computer non si è aperto, quindi la stanza non può usare gli accessi che ha conservato. Tornano quando si apre. Sbloccalo, o riavvia il computer."
+	},
+	"This connector is not on for this room.": {
+		"de": "Dieser Konnektor ist für diesen Raum nicht eingeschaltet.",
+		"fr": "Ce connecteur n’est pas activé pour ce salon.",
+		"es": "Este conector no está activado en esta sala.",
+		"it": "Questo connettore non è attivo per questa stanza."
+	},
+	"This connector needs a sign-in: tell your admin.": {
+		"de": "Dieser Konnektor braucht eine Anmeldung: Sag es deinem Admin.",
+		"fr": "Ce connecteur a besoin d’une connexion : prévenez votre admin.",
+		"es": "Este conector necesita un inicio de sesión: avisa a tu administrador.",
+		"it": "Questo connettore richiede un accesso: avvisa il tuo amministratore."
+	},
+	"This connector needs you to sign in: Settings, Connectors.": {
+		"de": "Bei diesem Konnektor musst du dich anmelden: Einstellungen, Konnektoren.",
+		"fr": "Ce connecteur a besoin que vous vous connectiez : Réglages, Connecteurs.",
+		"es": "Este conector necesita que inicies sesión: Ajustes, Conectores.",
+		"it": "Questo connettore richiede il tuo accesso: Impostazioni, Connettori."
+	},
+	"This file could not be added.": {
+		"de": "Diese Datei konnte nicht hinzugefügt werden.",
+		"fr": "Ce fichier n’a pas pu être ajouté.",
+		"es": "No se ha podido añadir este archivo.",
+		"it": "Non è stato possibile aggiungere questo file."
+	},
+	"This file could not be located for preview.": {
+		"de": "Diese Datei wurde für die Vorschau nicht gefunden.",
+		"fr": "Ce fichier est introuvable, impossible d’en afficher un aperçu.",
+		"es": "No se ha encontrado este archivo para la vista previa.",
+		"it": "Non è stato possibile trovare questo file per l’anteprima."
+	},
+	"This file couldn't be opened for writing. Try again.": {
+		"de": "Diese Datei konnte nicht zum Schreiben geöffnet werden. Versuch es nochmal.",
+		"fr": "Ce fichier n’a pas pu être ouvert pour modification. Réessayez.",
+		"es": "No se ha podido abrir este archivo para editarlo. Inténtalo de nuevo.",
+		"it": "Non è stato possibile aprire questo file per modificarlo. Riprova."
+	},
+	"This file type cannot be previewed.": {
+		"de": "Für diese Dateiart gibt es keine Vorschau.",
+		"fr": "Aucun aperçu pour ce type de fichier.",
+		"es": "Este tipo de archivo no tiene vista previa.",
+		"it": "Per questo tipo di file non c’è anteprima."
+	},
+	"This file was changed meanwhile, by the room or somewhere else, in the same lines. Which text should it have? The other one stays among its earlier versions.": {
+		"de": "Diese Datei wurde inzwischen geändert, vom Raum oder woanders, in denselben Zeilen. Welchen Text soll sie haben? Der andere bleibt unter ihren früheren Versionen.",
+		"fr": "Ce fichier a été modifié entre-temps, par le salon ou ailleurs, aux mêmes lignes. Quel texte doit-il contenir ? L’autre reste parmi ses versions précédentes.",
+		"es": "Este archivo ha cambiado mientras tanto, por la sala o en otro sitio, en las mismas líneas. ¿Qué texto debe tener? El otro se queda entre sus versiones anteriores.",
+		"it": "Questo file è stato modificato nel frattempo, dalla stanza o altrove, nelle stesse righe. Quale testo deve avere? L’altro resta tra le sue versioni precedenti."
+	},
+	"The room changed the same lines of this file. Which text should it have? The other one stays among its earlier versions.": {
+		"de": "Der Raum hat dieselben Zeilen dieser Datei geändert. Welchen Text soll sie haben? Der andere bleibt unter ihren früheren Versionen.",
+		"fr": "Le salon a modifié les mêmes lignes de ce fichier. Quel texte doit-il contenir ? L’autre reste parmi ses versions précédentes.",
+		"es": "La sala ha cambiado las mismas líneas de este archivo. ¿Qué texto debe tener? El otro se queda entre sus versiones anteriores.",
+		"it": "La stanza ha modificato le stesse righe di questo file. Quale testo deve avere? L’altro resta tra le sue versioni precedenti."
+	},
+	"This folder can't be shown right now.": {
+		"de": "Dieser Ordner kann gerade nicht angezeigt werden.",
+		"fr": "Ce dossier ne peut pas s’afficher pour l’instant.",
+		"es": "Esta carpeta no se puede mostrar ahora mismo.",
+		"it": "Questa cartella non si può mostrare in questo momento."
+	},
+	"This folder is empty.": {
+		"de": "Dieser Ordner ist leer.",
+		"fr": "Ce dossier est vide.",
+		"es": "Esta carpeta está vacía.",
+		"it": "Questa cartella è vuota."
+	},
+	"This removes its files for good. Snapshots you downloaded or saved to a folder stay.": {
+		"de": "Damit werden die Dateien endgültig entfernt. Momentaufnahmen, die du heruntergeladen oder in einem Ordner gespeichert hast, bleiben.",
+		"fr": "Ses fichiers sont supprimés définitivement. Les instantanés que vous avez téléchargés ou enregistrés dans un dossier restent.",
+		"es": "Esto elimina sus archivos para siempre. Las copias que has descargado o guardado en una carpeta se quedan.",
+		"it": "I suoi file vengono rimossi per sempre. Le istantanee che hai scaricato o salvato in una cartella restano."
+	},
+	"This room has no files to search.": {
+		"de": "Dieser Raum hat keine Dateien zum Durchsuchen.",
+		"fr": "Ce salon n’a pas de fichiers où chercher.",
+		"es": "Esta sala no tiene archivos en los que buscar.",
+		"it": "Questa stanza non ha file in cui cercare."
+	},
+	"This room may open these while you write to it at the computer. Remove one and all of these pages close here, with their sign-ins: sign in again on those that stay.": {
+		"de": "Dieser Raum darf diese Adressen öffnen, solange du ihm am Computer schreibst. Wenn du eine entfernst, werden all diese Seiten hier geschlossen, samt den Anmeldungen dort: Bei denen, die bleiben, meldest du dich neu an.",
+		"fr": "Ce salon peut ouvrir ces adresses pendant que vous lui écrivez sur l’ordinateur. Si vous en retirez une, toutes ces pages se ferment ici, et leurs connexions avec : reconnectez-vous sur celles qui restent.",
+		"es": "Esta sala puede abrir estas páginas mientras le escribes en el ordenador. Si quitas una, todas estas páginas se cierran aquí, junto con sus inicios de sesión: vuelve a iniciar sesión en las que se quedan.",
+		"it": "Questa stanza può aprire questi indirizzi mentre le scrivi dal computer. Se ne rimuovi uno, qui si chiudono tutte queste pagine e i relativi accessi: accedi di nuovo a quelle che restano."
+	},
+	"This skill is not on for this room.": {
+		"de": "Dieser Skill ist für diesen Raum nicht eingeschaltet.",
+		"fr": "Cette compétence n’est pas activée pour ce salon.",
+		"es": "Esta habilidad no está activada en esta sala.",
+		"it": "Questa competenza non è attiva per questa stanza."
+	},
+	"This step didn't happen": {
+		"de": "Dieser Schritt wurde nicht gemacht",
+		"fr": "Cette étape n’a pas eu lieu",
+		"es": "Este paso no se ha hecho",
+		"it": "Questo passaggio non è avvenuto"
+	},
+	"This step didn't happen: {what}": {
+		"de": "Dieser Schritt wurde nicht gemacht: {what}",
+		"fr": "Cette étape n’a pas eu lieu : {what}",
+		"es": "Este paso no se ha hecho: {what}",
+		"it": "Questo passaggio non è avvenuto: {what}"
+	},
+	"To {to}": {
+		"de": "An {to}",
+		"fr": "À {to}",
+		"es": "A {to}",
+		"it": "A {to}"
+	},
+	"Today {time}": {
+		"de": "Heute {time}",
+		"fr": "Aujourd’hui {time}",
+		"es": "Hoy {time}",
+		"it": "Oggi {time}"
+	},
+	"Took a card away:": {
+		"de": "Karte weggenommen:",
+		"fr": "A retiré une carte :",
+		"es": "Ha quitado una tarjeta:",
+		"it": "Ha tolto una scheda:"
+	},
+	"Tool": {
+		"de": "Werkzeug",
+		"fr": "Outil",
+		"es": "Herramienta",
+		"it": "Strumento"
+	},
+	"Turn off in this room": {
+		"de": "In diesem Raum ausschalten",
+		"fr": "Désactiver dans ce salon",
+		"es": "Desactivar en esta sala",
+		"it": "Disattiva in questa stanza"
+	},
+	"Turn on": {
+		"de": "Einschalten",
+		"fr": "Activer",
+		"es": "Activar",
+		"it": "Attiva"
+	},
+	"Turn the sound off": {
+		"de": "Ton ausschalten",
+		"fr": "Couper le son",
+		"es": "Desactivar el sonido",
+		"it": "Disattiva l’audio"
+	},
+	"Turn the sound on": {
+		"de": "Ton einschalten",
+		"fr": "Activer le son",
+		"es": "Activar el sonido",
+		"it": "Attiva l’audio"
+	},
+	"Turned off, the room can't use websites. Its sign-ins are kept.": {
+		"de": "Ist er ausgeschaltet, kann der Raum keine Websites benutzen. Seine Anmeldungen bleiben erhalten.",
+		"fr": "S’il est désactivé, le salon ne peut pas utiliser de sites web. Ses connexions sont conservées.",
+		"es": "Si lo desactivas, la sala no puede usar sitios web. Sus inicios de sesión se conservan.",
+		"it": "Se è disattivato, la stanza non può usare siti web. I suoi accessi vengono conservati."
+	},
+	"Turned on, the room can use websites for you, and you see every step.": {
+		"de": "Ist er eingeschaltet, kann der Raum für dich Websites benutzen, und du siehst jeden Schritt.",
+		"fr": "S’il est activé, le salon peut utiliser des sites web pour vous, et vous voyez chaque étape.",
+		"es": "Si lo activas, la sala puede usar sitios web por ti, y ves cada paso.",
+		"it": "Se lo attivi, la stanza può usare siti web per te, e tu vedi ogni passaggio."
+	},
+	"Two changes in the same place": {
+		"de": "Zwei Änderungen an derselben Stelle",
+		"fr": "Deux changements au même endroit",
+		"es": "Dos cambios en el mismo sitio",
+		"it": "Due modifiche nello stesso punto"
+	},
+	"Typed in": {
+		"de": "Geschrieben in",
+		"fr": "A écrit dans",
+		"es": "Ha escrito en",
+		"it": "Ha scritto in"
+	},
+	"Typing in": {
+		"de": "Schreibt in",
+		"fr": "Écrit dans",
+		"es": "Escribiendo en",
+		"it": "Sta scrivendo in"
+	},
+	"Typing in {field}": {
+		"de": "Schreibt in {field}",
+		"fr": "Écrit dans {field}",
+		"es": "Escribiendo en {field}",
+		"it": "Sta scrivendo in {field}"
+	},
+	"Undo this change": {
+		"de": "Diese Änderung rückgängig machen",
+		"fr": "Annuler ce changement",
+		"es": "Deshacer este cambio",
+		"it": "Annulla questa modifica"
+	},
+	"Use it at your computer": {
+		"de": "Benutz sie an deinem Computer",
+		"fr": "Utilisez-la sur votre ordinateur",
+		"es": "Úsala en tu ordenador",
+		"it": "Usala dal tuo computer"
+	},
+	"Used": {
+		"de": "Genutzt:",
+		"fr": "A utilisé",
+		"es": "Ha usado",
+		"it": "Ha usato"
+	},
+	"Used the browser": {
+		"de": "Browser benutzt",
+		"fr": "A utilisé le navigateur",
+		"es": "Ha usado el navegador",
+		"it": "Ha usato il browser"
+	},
+	"Using": {
+		"de": "Nutzt",
+		"fr": "Utilise",
+		"es": "Usando",
+		"it": "Sta usando"
+	},
+	"Using the browser": {
+		"de": "Benutzt den Browser",
+		"fr": "Utilise le navigateur",
+		"es": "Usando el navegador",
+		"it": "Sta usando il browser"
+	},
+	"Waited for": {
+		"de": "Gewartet auf",
+		"fr": "A attendu",
+		"es": "Ha esperado",
+		"it": "Ha aspettato"
+	},
+	"Waited for you in the browser": {
+		"de": "Hat im Browser auf dich gewartet",
+		"fr": "Vous a attendu dans le navigateur",
+		"es": "Te ha esperado en el navegador",
+		"it": "Ti ha aspettato nel browser"
+	},
+	"Waited for you in the browser:": {
+		"de": "Hat im Browser auf dich gewartet:",
+		"fr": "Vous a attendu dans le navigateur :",
+		"es": "Te ha esperado en el navegador:",
+		"it": "Ti ha aspettato nel browser:"
+	},
+	"Waiting for": {
+		"de": "Wartet auf",
+		"fr": "Attend",
+		"es": "Esperando",
+		"it": "Sta aspettando"
+	},
+	"Waiting for you in the browser": {
+		"de": "Wartet auf dich im Browser",
+		"fr": "Vous attend dans le navigateur",
+		"es": "Esperándote en el navegador",
+		"it": "Ti aspetta nel browser"
+	},
+	"Waiting for you in the browser:": {
+		"de": "Wartet auf dich im Browser:",
+		"fr": "Vous attend dans le navigateur :",
+		"es": "Esperándote en el navegador:",
+		"it": "Ti aspetta nel browser:"
+	},
+	"Waits for your answer {where}": {
+		"de": "Wartet {where} auf deine Antwort",
+		"fr": "Attend votre réponse {where}",
+		"es": "Espera tu respuesta {where}",
+		"it": "Aspetta la tua risposta {where}"
+	},
+	"Watch": {
+		"de": "Beobachten",
+		"fr": "Suivre",
+		"es": "Vigilar",
+		"it": "Segui"
+	},
+	"Watch a page": {
+		"de": "Seite beobachten",
+		"fr": "Suivre une page",
+		"es": "Vigilar una página",
+		"it": "Segui una pagina"
+	},
+	"Watched pages": {
+		"de": "Beobachtete Seiten",
+		"fr": "Pages suivies",
+		"es": "Páginas vigiladas",
+		"it": "Pagine seguite"
+	},
+	"Went to read your file before writing": {
+		"de": "Las vor dem Schreiben erst deine Datei:",
+		"fr": "Est allé lire votre fichier avant d’écrire",
+		"es": "Ha ido a leer tu archivo antes de escribir",
+		"it": "È andata a leggere il tuo file prima di scrivere"
+	},
+	"Went to your address and didn't search for": {
+		"de": "Ging zu deiner Adresse und suchte nicht nach",
+		"fr": "Est allé à votre adresse et n’a pas cherché",
+		"es": "Ha ido a tu dirección y no ha buscado",
+		"it": "È andata al tuo indirizzo senza cercare"
+	},
+	"Went to your page first": {
+		"de": "Ging zuerst zu deiner Seite",
+		"fr": "Est d’abord allé sur votre page",
+		"es": "Ha ido primero a tu página",
+		"it": "È andata prima alla tua pagina"
+	},
+	"What changed inside this kind of file can't be told here. You can still go back to how it was.": {
+		"de": "Was sich in dieser Art von Datei geändert hat, lässt sich hier nicht sagen. Du kannst trotzdem zum früheren Stand zurück.",
+		"fr": "Impossible de dire ici ce qui a changé dans ce type de fichier. Vous pouvez quand même revenir à son état d’avant.",
+		"es": "Aquí no se puede decir qué ha cambiado dentro de este tipo de archivo. Aun así, puedes volver a como estaba.",
+		"it": "Per questo tipo di file, qui non si può dire che cosa è cambiato all’interno. Puoi comunque tornare a com’era."
+	},
+	"What is struck out goes, the rest stays.": {
+		"de": "Durchgestrichenes wird gelöscht, der Rest bleibt.",
+		"fr": "Ce qui est barré sera supprimé, le reste est conservé.",
+		"es": "Lo tachado se borra, lo demás se queda.",
+		"it": "Ciò che è barrato viene eliminato, il resto rimane."
+	},
+	"What it did": {
+		"de": "Was er getan hat",
+		"fr": "Ce qu’il a fait",
+		"es": "Lo que ha hecho",
+		"it": "Cosa ha fatto"
+	},
+	"What it had printed wasn't kept.": {
+		"de": "Was ausgegeben worden war, wurde nicht behalten.",
+		"fr": "Ce qu’il avait affiché n’a pas été conservé.",
+		"es": "Lo que había mostrado no se ha conservado.",
+		"it": "L’output che aveva prodotto non è stato conservato."
+	},
+	"What it looked for isn't on the page any more.": {
+		"de": "Was der Raum gesucht hat, ist nicht mehr auf der Seite.",
+		"fr": "Ce qu’il cherchait n’est plus sur la page.",
+		"es": "Lo que buscaba ya no está en la página.",
+		"it": "Quello che cercava non è più nella pagina."
+	},
+	"What the room does when it changes": {
+		"de": "Was der Raum tut, wenn sie sich ändert",
+		"fr": "Ce que le salon fait quand elle change",
+		"es": "Qué hace la sala cuando cambia",
+		"it": "Che cosa fa la stanza quando cambia"
+	},
+	"What the room reads there goes to the AI it works with.": {
+		"de": "Was der Raum dort liest, geht an die KI, mit der er arbeitet.",
+		"fr": "Ce que le salon y lit est transmis à l’IA avec laquelle il travaille.",
+		"es": "Lo que la sala lee allí va a la IA con la que trabaja.",
+		"it": "Ciò che la stanza legge lì va all’IA con cui lavora."
+	},
+	"What {name} says": {
+		"de": "Was in {name} steht",
+		"fr": "Ce que dit {name}",
+		"es": "Lo que dice {name}",
+		"it": "Che cosa dice {name}"
+	},
+	"Without protection": {
+		"de": "Ohne Schutz",
+		"fr": "Sans protection",
+		"es": "Sin protección",
+		"it": "Senza protezione"
+	},
+	"Words beside what matters, if only one part counts": {
+		"de": "Wörter neben dem, was wichtig ist, falls nur ein Teil zählt",
+		"fr": "Des mots à côté de ce qui compte, si une seule partie est importante",
+		"es": "Palabras junto a lo que importa, si solo cuenta una parte",
+		"it": "Parole accanto a ciò che conta, se conta solo una parte"
+	},
+	"Worked": {
+		"de": "Gearbeitet",
+		"fr": "A travaillé",
+		"es": "Ha trabajado",
+		"it": "Ha lavorato"
+	},
+	"Working style: {offer}. The file also says when it was made, and with which exxperts.": {
+		"de": "Arbeitsweise: {offer}. In der Datei steht auch, wann sie erstellt wurde und mit welchem exxperts.",
+		"fr": "Style de travail : {offer}. Le fichier indique aussi quand il a été créé, et avec quelle version d’exxperts.",
+		"es": "Forma de trabajar: {offer}. El archivo también dice cuándo se hizo y con qué exxperts.",
+		"it": "Stile di lavoro: {offer}. Il file dice anche quando è stato creato, e con quale versione di exxperts."
+	},
+	"Working style: {room}. File from {day}, {size}.": {
+		"de": "Arbeitsweise: {room}. Datei vom {day}, {size}.",
+		"fr": "Style de travail : {room}. Fichier du {day}, {size}.",
+		"es": "Forma de trabajar: {room}. Archivo del {day}, {size}.",
+		"it": "Stile di lavoro: {room}. File del {day}, {size}."
+	},
+	"Works on {THIS_COMPUTER}": {
+		"de": "Arbeitet auf {THIS_COMPUTER}",
+		"fr": "Travaille sur {THIS_COMPUTER}",
+		"es": "Trabaja en {THIS_COMPUTER}",
+		"it": "Lavora sul {THIS_COMPUTER}"
+	},
+	"Write here": {
+		"de": "Hier schreiben",
+		"fr": "Écrivez ici",
+		"es": "Escribe aquí",
+		"it": "Scrivi qui"
+	},
+	"Writing": {
+		"de": "Schreibt",
+		"fr": "Écrit",
+		"es": "Escribiendo",
+		"it": "Sta scrivendo"
+	},
+	"Writing a command": {
+		"de": "Schreibt einen Befehl",
+		"fr": "Écrit une commande",
+		"es": "Escribiendo un comando",
+		"it": "Sta scrivendo un comando"
+	},
+	"Writing a plan:": {
+		"de": "Schreibt einen Plan:",
+		"fr": "Écrit un plan :",
+		"es": "Escribiendo un plan:",
+		"it": "Sta scrivendo un piano:"
+	},
+	"Wrote": {
+		"de": "Geschrieben:",
+		"fr": "A écrit",
+		"es": "Ha escrito",
+		"it": "Ha scritto"
+	},
+	"Wrote a plan:": {
+		"de": "Plan geschrieben:",
+		"fr": "A écrit un plan :",
+		"es": "Ha escrito un plan:",
+		"it": "Ha scritto un piano:"
+	},
+	"Wrote a plan: “{name}”": {
+		"de": "Plan geschrieben: „{name}“",
+		"fr": "A écrit un plan : « {name} »",
+		"es": "Ha escrito un plan: «{name}»",
+		"it": "Ha scritto un piano: “{name}”"
+	},
+	"Yesterday {time}": {
+		"de": "Gestern {time}",
+		"fr": "Hier {time}",
+		"es": "Ayer {time}",
+		"it": "Ieri {time}"
+	},
+	"You allowed it, and it may have gone through. The step didn't end as it should, so check the page.": {
+		"de": "Du hast es erlaubt, und es ist vielleicht durchgegangen. Der Schritt endete nicht wie vorgesehen, sieh also auf der Seite nach.",
+		"fr": "Vous l’avez autorisé, et l’action a peut-être abouti. L’étape ne s’est pas terminée comme prévu : vérifiez la page.",
+		"es": "Lo has permitido, y puede que se haya completado. El paso no ha terminado como debía, así que comprueba la página.",
+		"it": "Hai dato il consenso, e potrebbe essere andato a buon fine. Il passaggio non si è concluso come doveva, quindi controlla la pagina."
+	},
+	"You allowed these for the room. Take one back in Room settings, under You also allowed.": {
+		"de": "Diese hast du für den Raum erlaubt. Zurücknehmen kannst du sie in den Raum-Einstellungen unter „Das hast du auch erlaubt“.",
+		"fr": "Vous les avez autorisés pour le salon. Vous pouvez en retirer un dans Réglages du salon, sous Vous avez aussi autorisé.",
+		"es": "Los has permitido para la sala. Puedes retirar uno en Ajustes de la sala, en También has permitido.",
+		"it": "Li hai consentiti per questa stanza. Puoi ritirarne uno in Impostazioni della stanza, sotto Hai consentito anche."
+	},
+	"You allowed this address before, but it now leads to another network. The room can read and use it while you write to it at this computer. The rest of your network stays closed.": {
+		"de": "Du hast diese Adresse früher erlaubt, aber sie führt jetzt in ein anderes Netzwerk. Der Raum kann sie lesen und benutzen, solange du ihm an diesem Computer schreibst. Der Rest deines Netzwerks bleibt geschlossen.",
+		"fr": "Vous aviez autorisé cette adresse, mais elle mène maintenant à un autre réseau. Le salon peut la lire et l’utiliser pendant que vous lui écrivez sur cet ordinateur. Le reste de votre réseau reste fermé.",
+		"es": "Ya permitiste esta dirección, pero ahora lleva a otra red. La sala puede leerla y usarla mientras le escribes en este ordenador. El resto de tu red sigue cerrado.",
+		"it": "Avevi già consentito questo indirizzo, ma ora porta a un’altra rete. La stanza può leggerlo e usarlo mentre le scrivi da questo computer. Il resto della tua rete rimane chiuso."
+	},
+	"You allowed: {thing}": {
+		"de": "Von dir erlaubt: {thing}",
+		"fr": "Vous avez autorisé : {thing}",
+		"es": "Has permitido: {thing}",
+		"it": "Hai consentito: {thing}"
+	},
+	"You can go on chatting.": {
+		"de": "Du kannst weiter chatten.",
+		"fr": "Vous pouvez continuer à écrire dans le chat.",
+		"es": "Puedes seguir chateando.",
+		"it": "Puoi continuare a chattare."
+	},
+	"You can look at this page here": {
+		"de": "Hier kannst du diese Seite ansehen",
+		"fr": "Vous pouvez regarder cette page ici",
+		"es": "Aquí puedes mirar esta página",
+		"it": "Qui puoi guardare questa pagina"
+	},
+	"You can {turnOn} in Room settings, {pane}.": {
+		"de": "Das geht in den Raum-Einstellungen, {pane}: {turnOn}.",
+		"fr": "Vous pouvez {turnOn} dans Réglages du salon, {pane}.",
+		"es": "Puedes {turnOn} en Ajustes de la sala, {pane}.",
+		"it": "Puoi {turnOn} in Impostazioni della stanza, {pane}."
+	},
+	"You changed it": {
+		"de": "Du hast sie geändert",
+		"fr": "Vous l’avez modifié",
+		"es": "Lo has cambiado tú",
+		"it": "Modificato da te"
+	},
+	"You chose {answer}": {
+		"de": "Du hast gewählt: {answer}",
+		"fr": "Vous avez choisi : {answer}",
+		"es": "Has elegido: {answer}",
+		"it": "Hai scelto {answer}"
+	},
+	"You declined this command.": {
+		"de": "Du hast diesen Befehl abgelehnt.",
+		"fr": "Vous avez refusé cette commande.",
+		"es": "Rechazaste este comando.",
+		"it": "Hai rifiutato questo comando."
+	},
+	"You declined this, so nothing changed in {connector}.": {
+		"de": "Du hast das abgelehnt, deshalb hat sich in {connector} nichts geändert.",
+		"fr": "Vous avez refusé, rien n’a donc changé dans {connector}.",
+		"es": "Has rechazado esto, así que no ha cambiado nada en {connector}.",
+		"it": "L’hai rifiutato, quindi in {connector} non è cambiato nulla."
+	},
+	"You didn't allow this": {
+		"de": "Du hast das nicht erlaubt",
+		"fr": "Vous n’avez pas autorisé ceci",
+		"es": "No has permitido esto",
+		"it": "Non l’hai consentito"
+	},
+	"You didn't allow {what}": {
+		"de": "Von dir nicht erlaubt: {what}",
+		"fr": "Vous n’avez pas autorisé : {what}",
+		"es": "No has permitido: {what}",
+		"it": "Non hai consentito: {what}"
+	},
+	"You had the browser, so this step didn't run.": {
+		"de": "Du hattest den Browser, deshalb lief dieser Schritt nicht.",
+		"fr": "Vous aviez la main sur le navigateur, cette étape n’a donc pas eu lieu.",
+		"es": "Tenías tú el navegador, así que este paso no se ha hecho.",
+		"it": "Il browser era in mano tua, quindi questo passaggio non è partito."
+	},
+	"You have another one of this name, so it is added as {becomes}": {
+		"de": "Du hast einen anderen mit diesem Namen, deshalb wird er als {becomes} hinzugefügt",
+		"fr": "Vous en avez une autre du même nom, elle est donc ajoutée sous le nom {becomes}",
+		"es": "Tienes otra con este nombre, así que se añade como {becomes}",
+		"it": "Ne hai un’altra con questo nome, quindi viene aggiunta come {becomes}"
+	},
+	"You have connected {shown} already. This room can't use it yet.": {
+		"de": "Du hast {shown} schon verbunden. Dieser Raum kann es noch nicht benutzen.",
+		"fr": "Vous avez déjà connecté {shown}. Ce salon ne peut pas encore l’utiliser.",
+		"es": "Ya has conectado {shown}. Esta sala todavía no lo puede usar.",
+		"it": "Hai già collegato {shown}. Questa stanza non può ancora usarlo."
+	},
+	"You have control": {
+		"de": "Du hast die Steuerung",
+		"fr": "Vous avez la main",
+		"es": "Tienes tú el control",
+		"it": "Hai tu il controllo"
+	},
+	"You have the browser": {
+		"de": "Du hast den Browser",
+		"fr": "Vous avez la main sur le navigateur",
+		"es": "Tienes tú el navegador",
+		"it": "Il browser ce l’hai tu"
+	},
+	"You have the browser. The room goes on when you hand it back": {
+		"de": "Du hast den Browser. Der Raum macht weiter, wenn du ihn zurückgibst",
+		"fr": "Vous avez la main sur le navigateur. Le salon continue quand vous la lui rendez",
+		"es": "Tienes tú el navegador. La sala sigue cuando se lo devuelvas",
+		"it": "Il browser ce l’hai tu. La stanza va avanti quando glielo restituisci"
+	},
+	"You pressed Stop before answering.": {
+		"de": "Du hast auf „Stopp“ gedrückt, bevor du geantwortet hast.",
+		"fr": "Vous avez appuyé sur Arrêter avant de répondre.",
+		"es": "Pulsaste Detener antes de responder.",
+		"it": "Hai premuto Ferma prima di rispondere."
+	},
+	"You said no when the room wanted this. What you pressed now sends the same to {site}.": {
+		"de": "Du hast Nein gesagt, als der Raum das wollte. Was du jetzt gedrückt hast, sendet dasselbe an {site}.",
+		"fr": "Vous avez dit non quand le salon voulait faire cela. Ce sur quoi vous venez d’appuyer envoie la même chose à {site}.",
+		"es": "Dijiste que no cuando la sala quiso hacer esto. Lo que acabas de pulsar envía lo mismo a {site}.",
+		"it": "Hai detto no quando la stanza voleva farlo. Ciò che hai premuto ora invia la stessa cosa a {site}."
+	},
+	"You said no when the room wanted to press “{message}”. What you pressed now sends the same to {site}.": {
+		"de": "Du hast Nein gesagt, als der Raum „{message}“ drücken wollte. Was du jetzt gedrückt hast, sendet dasselbe an {site}.",
+		"fr": "Vous avez dit non quand le salon voulait appuyer sur « {message} ». Ce sur quoi vous venez d’appuyer envoie la même chose à {site}.",
+		"es": "Dijiste que no cuando la sala quiso pulsar «{message}». Lo que acabas de pulsar envía lo mismo a {site}.",
+		"it": "Hai detto no quando la stanza voleva premere “{message}”. Ciò che hai premuto ora invia la stessa cosa a {site}."
+	},
+	"You still have the browser.": {
+		"de": "Du hast den Browser noch.",
+		"fr": "Vous avez toujours la main sur le navigateur.",
+		"es": "Todavía tienes tú el navegador.",
+		"it": "Il browser è ancora in mano tua."
+	},
+	"You stopped before answering": {
+		"de": "Du hast gestoppt, bevor du geantwortet hast",
+		"fr": "Vous avez arrêté avant de répondre",
+		"es": "Lo detuviste antes de responder",
+		"it": "Hai interrotto prima di rispondere"
+	},
+	"You stopped it before {doing}": {
+		"de": "Von dir gestoppt, vor diesem Schritt: {doing}",
+		"fr": "Vous l’avez arrêté avant : {doing}",
+		"es": "Lo detuviste antes de empezar: {doing}",
+		"it": "L’hai fermata prima dell’inizio: {doing}"
+	},
+	"You stopped {doing}": {
+		"de": "Von dir gestoppt: {doing}",
+		"fr": "Vous avez arrêté cette étape : {doing}",
+		"es": "Lo detuviste tú: {doing}",
+		"it": "L’hai fermata mentre {doing}"
+	},
+	"You took over to fill in {field}": {
+		"de": "Du hast übernommen, um {field} auszufüllen",
+		"fr": "Vous avez pris la main pour remplir {field}",
+		"es": "Tomaste el control para rellenar {field}",
+		"it": "Hai preso il controllo per compilare {field}"
+	},
+	"You took over to fill it in": {
+		"de": "Du hast übernommen, um es auszufüllen",
+		"fr": "Vous avez pris la main pour le remplir",
+		"es": "Tomaste el control para rellenarlo",
+		"it": "Hai preso il controllo per compilarlo"
+	},
+	"You took the browser over, so this step stopped.": {
+		"de": "Du hast den Browser übernommen, deshalb wurde dieser Schritt gestoppt.",
+		"fr": "Vous avez pris la main sur le navigateur, cette étape s’est donc arrêtée.",
+		"es": "Has tomado el control del navegador, así que este paso se ha detenido.",
+		"it": "Hai preso tu il browser, quindi questo passaggio si è fermato."
+	},
+	"You went back": {
+		"de": "Du bist zurückgegangen",
+		"fr": "Vous êtes revenu en arrière",
+		"es": "Has vuelto atrás",
+		"it": "Ripristinato da te"
+	},
+	"You were in the browser:": {
+		"de": "Du warst im Browser:",
+		"fr": "Vous étiez dans le navigateur :",
+		"es": "Has estado en el navegador:",
+		"it": "Eri nel browser:"
+	},
+	"You weren't there to allow this page, so it stayed closed.": {
+		"de": "Du warst nicht da, um diese Seite zu erlauben, deshalb blieb sie zu.",
+		"fr": "Vous n’étiez pas là pour autoriser cette page, elle est donc restée fermée.",
+		"es": "No estabas para permitir esta página, así que se quedó cerrada.",
+		"it": "Non c’eri per consentire questa pagina, quindi è rimasta chiusa."
+	},
+	"You wrote something first, so nothing changed in {connector}.": {
+		"de": "Du hast zuerst etwas geschrieben, deshalb hat sich in {connector} nichts geändert.",
+		"fr": "Vous avez d’abord écrit quelque chose, rien n’a donc changé dans {connector}.",
+		"es": "Antes escribiste algo, así que no ha cambiado nada en {connector}.",
+		"it": "Prima hai scritto qualcosa, quindi in {connector} non è cambiato nulla."
+	},
+	"You wrote something while the room worked, so it read that first. Nothing was sent or changed.": {
+		"de": "Du hast etwas geschrieben, während der Raum arbeitete, deshalb hat er zuerst das gelesen. Es wurde nichts gesendet oder geändert.",
+		"fr": "Vous avez écrit quelque chose pendant que le salon travaillait, il l’a donc lu d’abord. Rien n’a été envoyé ni modifié.",
+		"es": "Escribiste algo mientras la sala trabajaba, así que leyó eso antes. No se ha enviado ni cambiado nada.",
+		"it": "Hai scritto qualcosa mentre la stanza lavorava, quindi ha letto prima quello. Non è stato inviato né modificato nulla."
+	},
+	"Your answer": {
+		"de": "Deine Antwort",
+		"fr": "Votre réponse",
+		"es": "Tu respuesta",
+		"it": "La tua risposta"
+	},
+	"Your answer…": {
+		"de": "Deine Antwort…",
+		"fr": "Votre réponse…",
+		"es": "Tu respuesta…",
+		"it": "La tua risposta…"
+	},
+	"Your colleague presses {newRoom}, then {openARoom}. If their exxperts doesn't offer that, it needs an update first.": {
+		"de": "Dein Gegenüber drückt auf {newRoom} und dann auf {openARoom}. Wenn exxperts das dort nicht anbietet, braucht es zuerst ein Update.",
+		"fr": "Votre collègue appuie sur {newRoom}, puis sur {openARoom}. Si son exxperts ne le propose pas, il faut d’abord le mettre à jour.",
+		"es": "La otra persona pulsa {newRoom} y luego {openARoom}. Si su exxperts no ofrece esa opción, antes necesita una actualización.",
+		"it": "Chi lo riceve preme {newRoom}, poi {openARoom}. Se il suo exxperts non lo offre, prima va aggiornato."
+	},
+	"Your instructions for all rooms stay here. What you change here changes only the file.": {
+		"de": "Deine Anweisungen für alle Räume bleiben hier. Was du hier änderst, ändert nur die Datei.",
+		"fr": "Vos instructions pour tous les salons restent ici. Ce que vous modifiez ici ne change que le fichier.",
+		"es": "Tus instrucciones para todas las salas se quedan aquí. Lo que cambies aquí solo cambia el archivo.",
+		"it": "Le tue istruzioni per tutte le stanze restano qui. Ciò che modifichi qui cambia solo il file."
+	},
+	"Your network": {
+		"de": "Dein Netzwerk",
+		"fr": "Votre réseau",
+		"es": "Tu red",
+		"it": "La tua rete"
+	},
+	"Your text couldn't be kept among the file's earlier versions. Copy it first if you may still need it.": {
+		"de": "Dein Text konnte nicht unter den früheren Versionen der Datei aufbewahrt werden. Kopier ihn zuerst, falls du ihn noch brauchst.",
+		"fr": "Votre texte n’a pas pu être conservé parmi les versions précédentes du fichier. Copiez-le d’abord si vous risquez d’en avoir encore besoin.",
+		"es": "No se ha podido conservar tu texto entre las versiones anteriores del archivo. Cópialo antes si todavía puedes necesitarlo.",
+		"it": "Non è stato possibile conservare il tuo testo tra le versioni precedenti del file. Copialo prima, se può ancora servirti."
+	},
+	"Your turn: {Fill}": {
+		"de": "Du bist dran: {Fill}",
+		"fr": "À vous : {Fill}",
+		"es": "Te toca: {Fill}",
+		"it": "Tocca a te: {Fill}"
+	},
+	"a button": {
+		"de": "ein Knopf",
+		"fr": "un bouton",
+		"es": "un botón",
+		"it": "un pulsante"
+	},
+	"a computer of its own": {
+		"de": "ein eigener Computer",
+		"fr": "un ordinateur à lui",
+		"es": "un ordenador propio",
+		"it": "un computer tutto suo"
+	},
+	"a connector to use this room's model": {
+		"de": "das Modell dieses Raums für einen Konnektor",
+		"fr": "l’utilisation du modèle de ce salon par un connecteur",
+		"es": "que un conector use el modelo de esta sala",
+		"it": "l’uso del modello di questa stanza da parte di un connettore"
+	},
+	"a connector tool": {
+		"de": "ein Werkzeug eines Konnektors",
+		"fr": "un outil d’un connecteur",
+		"es": "una herramienta de conector",
+		"it": "uno strumento di un connettore"
+	},
+	"a few steps": {
+		"de": "ein paar Schritte",
+		"fr": "quelques étapes",
+		"es": "algunos pasos",
+		"it": "alcuni passaggi"
+	},
+	"a field": {
+		"de": "ein Feld",
+		"fr": "un champ",
+		"es": "un campo",
+		"it": "un campo"
+	},
+	"a key": {
+		"de": "eine Taste",
+		"fr": "une touche",
+		"es": "una tecla",
+		"it": "un tasto"
+	},
+	"a line": {
+		"de": "eine Zeile",
+		"fr": "une ligne",
+		"es": "una línea",
+		"it": "una riga"
+	},
+	"a name": {
+		"de": "ein Name",
+		"fr": "un nom",
+		"es": "un nombre",
+		"it": "un nome"
+	},
+	"a new file": {
+		"de": "eine neue Datei",
+		"fr": "un nouveau fichier",
+		"es": "un archivo nuevo",
+		"it": "un nuovo file"
+	},
+	"a number is too big to draw": {
+		"de": "a number is too big to draw",
+		"fr": "un nombre est trop grand pour être dessiné",
+		"es": "un número es demasiado grande para dibujarlo",
+		"it": "un numero è troppo grande da disegnare"
+	},
+	"a page": {
+		"de": "eine Seite",
+		"fr": "une page",
+		"es": "una página",
+		"it": "una pagina"
+	},
+	"a phone number": {
+		"de": "eine Telefonnummer",
+		"fr": "un numéro de téléphone",
+		"es": "un número de teléfono",
+		"it": "un numero di telefono"
+	},
+	"a picture": {
+		"de": "ein Bild",
+		"fr": "une image",
+		"es": "una imagen",
+		"it": "un’immagine"
+	},
+	"a pie has one series": {
+		"de": "a pie has one series",
+		"fr": "un camembert n’a qu’une série",
+		"es": "un gráfico circular tiene una sola serie",
+		"it": "un grafico a torta ha una sola serie"
+	},
+	"a pie's numbers add up to nothing": {
+		"de": "a pie's numbers add up to nothing",
+		"fr": "la somme des nombres du camembert est nulle",
+		"es": "los números de un gráfico circular suman cero",
+		"it": "la somma dei numeri di un grafico a torta è zero"
+	},
+	"a pie's numbers cannot be negative": {
+		"de": "a pie's numbers cannot be negative",
+		"fr": "les nombres d’un camembert ne peuvent pas être négatifs",
+		"es": "los números de un gráfico circular no pueden ser negativos",
+		"it": "i numeri di un grafico a torta non possono essere negativi"
+	},
+	"a place on this computer": {
+		"de": "ein Ort auf diesem Computer",
+		"fr": "un emplacement sur cet ordinateur",
+		"es": "un lugar de este ordenador",
+		"it": "una posizione su questo computer"
+	},
+	"a specialist": {
+		"de": "einen Spezialisten",
+		"fr": "un spécialiste",
+		"es": "un especialista",
+		"it": "uno specialista"
+	},
+	"a step": {
+		"de": "ein Schritt",
+		"fr": "une étape",
+		"es": "un paso",
+		"it": "un passaggio"
+	},
+	"a task": {
+		"de": "eine Aufgabe",
+		"fr": "une tâche",
+		"es": "una tarea",
+		"it": "un’attività"
+	},
+	"a tool": {
+		"de": "ein Werkzeug",
+		"fr": "un outil",
+		"es": "una herramienta",
+		"it": "uno strumento"
+	},
+	"an email address": {
+		"de": "eine E-Mail-Adresse",
+		"fr": "une adresse mail",
+		"es": "una dirección de correo",
+		"it": "un indirizzo email"
+	},
+	"an option": {
+		"de": "eine Option",
+		"fr": "une option",
+		"es": "una opción",
+		"it": "un’opzione"
+	},
+	"and {n} more|and {n} more": {
+		"de": "und noch {n}|und noch {n}",
+		"fr": "et {n} de plus|et {n} de plus",
+		"es": "y {n} más|y {n} más",
+		"it": "e {n} altro|e altri {n}"
+	},
+	"and {run} more": {
+		"de": "und {run} weitere",
+		"fr": "et {run} de plus",
+		"es": "y {run} más",
+		"it": "e altri {run}"
+	},
+	"another folder": {
+		"de": "ein anderer Ordner",
+		"fr": "un autre dossier",
+		"es": "otra carpeta",
+		"it": "un’altra cartella"
+	},
+	"another place": {
+		"de": "eine andere Stelle",
+		"fr": "un autre endroit",
+		"es": "otro lugar",
+		"it": "un altro punto"
+	},
+	"any of {count} pages": {
+		"de": "alle {count} Seiten",
+		"fr": "une seule des {count} pages",
+		"es": "ninguna de las {count} páginas",
+		"it": "nessuna delle {count} pagine"
+	},
+	"asked to open pages": {
+		"de": "gefragt, ob er Seiten öffnen darf",
+		"fr": "a demandé à ouvrir des pages",
+		"es": "ha pedido abrir páginas",
+		"it": "ha chiesto di aprire pagine"
+	},
+	"asking for a computer of its own": {
+		"de": "fragt nach einem eigenen Computer",
+		"fr": "demande un ordinateur à lui",
+		"es": "pidiendo un ordenador propio",
+		"it": "sta chiedendo un computer tutto suo"
+	},
+	"asking for a folder": {
+		"de": "fragt nach einem Ordner",
+		"fr": "demande un dossier",
+		"es": "pidiendo una carpeta",
+		"it": "sta chiedendo una cartella"
+	},
+	"asking to run commands": {
+		"de": "fragt, ob er Befehle ausführen darf",
+		"fr": "demande à exécuter des commandes",
+		"es": "pidiendo ejecutar comandos",
+		"it": "sta chiedendo di eseguire comandi"
+	},
+	"changed {when}": {
+		"de": "geändert {when}",
+		"fr": "modifiée {when}",
+		"es": "último cambio {when}",
+		"it": "cambiata {when}"
+	},
+	"commands": {
+		"de": "Befehle",
+		"fr": "des commandes",
+		"es": "comandos",
+		"it": "comandi"
+	},
+	"edited a file|edited {n} files": {
+		"de": "eine Datei bearbeitet|{n} Dateien bearbeitet",
+		"fr": "a modifié un fichier|a modifié {n} fichiers",
+		"es": "ha editado un archivo|ha editado {n} archivos",
+		"it": "ha modificato un file|ha modificato {n} file"
+	},
+	"every day": {
+		"de": "jeden Tag",
+		"fr": "chaque jour",
+		"es": "cada día",
+		"it": "ogni giorno"
+	},
+	"every hour": {
+		"de": "jede Stunde",
+		"fr": "chaque heure",
+		"es": "cada hora",
+		"it": "ogni ora"
+	},
+	"every {n} days": {
+		"de": "alle {n} Tage",
+		"fr": "tous les {n} jours",
+		"es": "cada {n} días",
+		"it": "ogni {n} giorni"
+	},
+	"every {n} hours": {
+		"de": "alle {n} Stunden",
+		"fr": "toutes les {n} heures",
+		"es": "cada {n} horas",
+		"it": "ogni {n} ore"
+	},
+	"every {n} minutes": {
+		"de": "alle {n} Minuten",
+		"fr": "toutes les {n} minutes",
+		"es": "cada {n} minutos",
+		"it": "ogni {n} minuti"
+	},
+	"exxperts was stopping, so it could not ask you.": {
+		"de": "exxperts wurde gerade beendet und konnte dich deshalb nicht fragen.",
+		"fr": "exxperts était en train de s’arrêter, il n’a donc pas pu vous demander.",
+		"es": "exxperts se estaba deteniendo, así que no pudo preguntarte.",
+		"it": "exxperts si stava fermando, quindi non ha potuto chiedertelo."
+	},
+	"filled in a change to a scheduled task|filled in {n} changes to scheduled tasks": {
+		"de": "eine Änderung an einer geplanten Aufgabe ausgefüllt|{n} Änderungen an geplanten Aufgaben ausgefüllt",
+		"fr": "a rempli une modification de tâche planifiée|a rempli {n} modifications de tâches planifiées",
+		"es": "ha rellenado un cambio en una tarea programada|ha rellenado {n} cambios en tareas programadas",
+		"it": "ha compilato una modifica a un’attività pianificata|ha compilato {n} modifiche ad attività pianificate"
+	},
+	"filled in a new room|filled in {n} new rooms": {
+		"de": "einen neuen Raum ausgefüllt|{n} neue Räume ausgefüllt",
+		"fr": "a rempli un nouveau salon|a rempli {n} nouveaux salons",
+		"es": "ha rellenado una sala nueva|ha rellenado {n} salas nuevas",
+		"it": "ha compilato una nuova stanza|ha compilato {n} nuove stanze"
+	},
+	"filled in a scheduled task|filled in {n} scheduled tasks": {
+		"de": "eine geplante Aufgabe ausgefüllt|{n} geplante Aufgaben ausgefüllt",
+		"fr": "a rempli une tâche planifiée|a rempli {n} tâches planifiées",
+		"es": "ha rellenado una tarea programada|ha rellenado {n} tareas programadas",
+		"it": "ha compilato un’attività pianificata|ha compilato {n} attività pianificate"
+	},
+	"handed off a task|handed off {n} tasks": {
+		"de": "eine Aufgabe übergeben|{n} Aufgaben übergeben",
+		"fr": "a confié une mission|a confié {n} missions",
+		"es": "ha pasado una tarea|ha pasado {n} tareas",
+		"it": "ha affidato un compito|ha affidato {n} compiti"
+	},
+	"kept for 30 days": {
+		"de": "30 Tage aufbewahrt",
+		"fr": "gardés 30 jours",
+		"es": "se conservan 30 días",
+		"it": "ancora qui per 30 giorni"
+	},
+	"left empty": {
+		"de": "leer gelassen",
+		"fr": "laissé vide",
+		"es": "dejado vacío",
+		"it": "lasciato vuoto"
+	},
+	"looked at the room's jobs": {
+		"de": "die Aufträge des Raums angesehen",
+		"fr": "a regardé les missions du salon",
+		"es": "ha mirado los trabajos de la sala",
+		"it": "ha guardato i lavori della stanza"
+	},
+	"looked through the connectors": {
+		"de": "die Konnektoren durchgesehen",
+		"fr": "a parcouru les connecteurs",
+		"es": "ha buscado en los conectores",
+		"it": "ha consultato i connettori"
+	},
+	"looked through the files": {
+		"de": "die Dateien durchgesehen",
+		"fr": "a parcouru les fichiers",
+		"es": "ha mirado en los archivos",
+		"it": "ha consultato i file"
+	},
+	"looked {when}": {
+		"de": "nachgesehen {when}",
+		"fr": "regardée {when}",
+		"es": "última consulta {when}",
+		"it": "controllata {when}"
+	},
+	"made a new room|made {n} new rooms": {
+		"de": "einen neuen Raum angelegt|{n} neue Räume angelegt",
+		"fr": "a créé un nouveau salon|a créé {n} nouveaux salons",
+		"es": "ha creado una sala nueva|ha creado {n} salas nuevas",
+		"it": "ha creato una nuova stanza|ha creato {n} nuove stanze"
+	},
+	"made a picture|made {n} pictures": {
+		"de": "ein Bild gemacht|{n} Bilder gemacht",
+		"fr": "a fait une image|a fait {n} images",
+		"es": "ha hecho una imagen|ha hecho {n} imágenes",
+		"it": "ha creato un’immagine|ha creato {n} immagini"
+	},
+	"more than {MAX_CHART_SERIES} series": {
+		"de": "more than {MAX_CHART_SERIES} series",
+		"fr": "plus de {MAX_CHART_SERIES} séries",
+		"es": "más de {MAX_CHART_SERIES} series",
+		"it": "più di {MAX_CHART_SERIES} serie"
+	},
+	"moved a reminder|moved {n} reminders": {
+		"de": "eine Erinnerung verschoben|{n} Erinnerungen verschoben",
+		"fr": "a déplacé un rappel|a déplacé {n} rappels",
+		"es": "ha movido un recordatorio|ha movido {n} recordatorios",
+		"it": "ha spostato un promemoria|ha spostato {n} promemoria"
+	},
+	"names": {
+		"de": "Namen",
+		"fr": "des noms",
+		"es": "nombres",
+		"it": "nomi"
+	},
+	"no header row: the labels' name, then a name per series": {
+		"de": "no header row: the labels' name, then a name per series",
+		"fr": "pas de ligne d’en-tête : le nom des étiquettes, puis un nom par série",
+		"es": "falta la fila de encabezado: el nombre de las etiquetas y luego un nombre por serie",
+		"it": "manca la riga di intestazione: il nome delle etichette, poi un nome per ogni serie"
+	},
+	"no rows": {
+		"de": "no rows",
+		"fr": "aucune ligne",
+		"es": "no hay filas",
+		"it": "nessuna riga"
+	},
+	"not looked through": {
+		"de": "nicht durchgesehen",
+		"fr": "pas examiné",
+		"es": "sin revisar",
+		"it": "non esaminato"
+	},
+	"nothing found": {
+		"de": "nichts gefunden",
+		"fr": "rien trouvé",
+		"es": "no se ha encontrado nada",
+		"it": "nulla trovato"
+	},
+	"only the start of this long page is compared": {
+		"de": "nur der Anfang dieser langen Seite wird verglichen",
+		"fr": "seul le début de cette longue page est comparé",
+		"es": "solo se compara el principio de esta página larga",
+		"it": "si confronta solo l’inizio di questa lunga pagina"
+	},
+	"opened a page|opened {n} pages": {
+		"de": "eine Seite geöffnet|{n} Seiten geöffnet",
+		"fr": "a ouvert une page|a ouvert {n} pages",
+		"es": "ha abierto una página|ha abierto {n} páginas",
+		"it": "ha aperto una pagina|ha aperto {n} pagine"
+	},
+	"phone numbers": {
+		"de": "Telefonnummern",
+		"fr": "numéros de téléphone",
+		"es": "números de teléfono",
+		"it": "numeri di telefono"
+	},
+	"pressing a button": {
+		"de": "einen Knopf drücken",
+		"fr": "l’appui sur un bouton",
+		"es": "pulsar un botón",
+		"it": "premere un pulsante"
+	},
+	"ran a command|ran {n} commands": {
+		"de": "einen Befehl ausgeführt|{n} Befehle ausgeführt",
+		"fr": "a exécuté une commande|a exécuté {n} commandes",
+		"es": "ha ejecutado un comando|ha ejecutado {n} comandos",
+		"it": "ha eseguito un comando|ha eseguito {n} comandi"
+	},
+	"read a file|read {n} files": {
+		"de": "eine Datei gelesen|{n} Dateien gelesen",
+		"fr": "a lu un fichier|a lu {n} fichiers",
+		"es": "ha leído un archivo|ha leído {n} archivos",
+		"it": "ha letto un file|ha letto {n} file"
+	},
+	"read a skill|read {n} skills": {
+		"de": "einen Skill gelesen|{n} Skills gelesen",
+		"fr": "a lu une compétence|a lu {n} compétences",
+		"es": "ha leído una habilidad|ha leído {n} habilidades",
+		"it": "ha letto una competenza|ha letto {n} competenze"
+	},
+	"read the skill {what}": {
+		"de": "den Skill {what} gelesen",
+		"fr": "a lu la compétence {what}",
+		"es": "ha leído la habilidad {what}",
+		"it": "ha letto la competenza {what}"
+	},
+	"read {what}": {
+		"de": "{what} gelesen",
+		"fr": "a lu {what}",
+		"es": "ha leído {what}",
+		"it": "ha letto {what}"
+	},
+	"renamed {what}": {
+		"de": "{what} umbenannt",
+		"fr": "a renommé {what}",
+		"es": "ha cambiado el nombre de {what}",
+		"it": "ha rinominato {what}"
+	},
+	"row {n} has an open quote and no cells, the header {header}": {
+		"de": "Zeile {n} hat ein offenes Anführungszeichen und keine Zellen, die Kopfzeile {header}",
+		"fr": "la ligne {n} a un guillemet non fermé et aucune cellule, l’en-tête {header}",
+		"es": "la fila {n} tiene unas comillas sin cerrar y ninguna celda; el encabezado, {header}",
+		"it": "la riga {n} ha virgolette non chiuse e nessuna cella, l’intestazione {header}"
+	},
+	"row {n} has {row} cells, the header {header}": {
+		"de": "Zeile {n} hat {row} Zellen, die Kopfzeile {header}",
+		"fr": "la ligne {n} a {row} cellules, l’en-tête {header}",
+		"es": "la fila {n} tiene {row} celdas; el encabezado, {header}",
+		"it": "la riga {n} ha {row} celle, l’intestazione {header}"
+	},
+	"row {n}: \"{cell}\" is not a number": {
+		"de": "row {n}: \"{cell}\" is not a number",
+		"fr": "ligne {n} : « {cell} » n’est pas un nombre",
+		"es": "fila {n}: «{cell}» no es un número",
+		"it": "riga {n}: “{cell}” non è un numero"
+	},
+	"script": {
+		"de": "Skript",
+		"fr": "script",
+		"es": "script",
+		"it": "script"
+	},
+	"searched the web": {
+		"de": "im Web gesucht",
+		"fr": "a cherché sur le web",
+		"es": "ha buscado en la web",
+		"it": "ha cercato nel web"
+	},
+	"sending something": {
+		"de": "etwas senden",
+		"fr": "un envoi",
+		"es": "enviar algo",
+		"it": "inviare qualcosa"
+	},
+	"set a reminder|set {n} reminders": {
+		"de": "eine Erinnerung gestellt|{n} Erinnerungen gestellt",
+		"fr": "a créé un rappel|a créé {n} rappels",
+		"es": "ha puesto un recordatorio|ha puesto {n} recordatorios",
+		"it": "ha impostato un promemoria|ha impostato {n} promemoria"
+	},
+	"skipped a web search": {
+		"de": "eine Websuche ausgelassen",
+		"fr": "s’est passé d’une recherche web",
+		"es": "se ha saltado una búsqueda en la web",
+		"it": "ha saltato una ricerca web"
+	},
+	"some pages": {
+		"de": "einige Seiten",
+		"fr": "des pages",
+		"es": "algunas páginas",
+		"it": "alcune pagine"
+	},
+	"something for you to do": {
+		"de": "etwas, das du tun musst",
+		"fr": "quelque chose à faire de votre côté",
+		"es": "algo que tienes que hacer tú",
+		"it": "qualcosa che devi fare tu"
+	},
+	"started a job|started {n} jobs": {
+		"de": "einen Auftrag gestartet|{n} Aufträge gestartet",
+		"fr": "a lancé une mission|a lancé {n} missions",
+		"es": "ha empezado un trabajo|ha empezado {n} trabajos",
+		"it": "ha avviato un lavoro|ha avviato {n} lavori"
+	},
+	"switched off a reminder|switched off {n} reminders": {
+		"de": "eine Erinnerung ausgeschaltet|{n} Erinnerungen ausgeschaltet",
+		"fr": "a désactivé un rappel|a désactivé {n} rappels",
+		"es": "ha desactivado un recordatorio|ha desactivado {n} recordatorios",
+		"it": "ha disattivato un promemoria|ha disattivato {n} promemoria"
+	},
+	"takes over": {
+		"de": "übernimmt",
+		"fr": "prend la main",
+		"es": "toma el control",
+		"it": "prende il controllo"
+	},
+	"the check for robots for later": {
+		"de": "die Roboter-Prüfung für später",
+		"fr": "la vérification anti-robot pour plus tard",
+		"es": "la comprobación antirrobots para más tarde",
+		"it": "la verifica anti-robot per dopo"
+	},
+	"the check for robots on {site} for later": {
+		"de": "die Roboter-Prüfung auf {site} für später",
+		"fr": "la vérification anti-robot de {site} pour plus tard",
+		"es": "la comprobación antirrobots de {site} para más tarde",
+		"it": "la verifica anti-robot di {site} per dopo"
+	},
+	"the connectors": {
+		"de": "die Konnektoren",
+		"fr": "les connecteurs",
+		"es": "los conectores",
+		"it": "i connettori"
+	},
+	"the folder": {
+		"de": "Ordner",
+		"fr": "le dossier",
+		"es": "la carpeta",
+		"it": "la cartella"
+	},
+	"the folder {name}": {
+		"de": "der Ordner {name}",
+		"fr": "le dossier {name}",
+		"es": "la carpeta {name}",
+		"it": "la cartella {name}"
+	},
+	"the hand-off": {
+		"de": "die Übergabe",
+		"fr": "la mission à confier",
+		"es": "pasar el trabajo",
+		"it": "affidare il compito"
+	},
+	"the new files": {
+		"de": "die neuen Dateien",
+		"fr": "les nouveaux fichiers",
+		"es": "los archivos nuevos",
+		"it": "i nuovi file"
+	},
+	"the page": {
+		"de": "die Seite",
+		"fr": "la page",
+		"es": "la página",
+		"it": "la pagina"
+	},
+	"the person who asked": {
+		"de": "die Person, die gefragt hat",
+		"fr": "la personne qui a demandé",
+		"es": "quien lo preguntó",
+		"it": "chi ha chiesto"
+	},
+	"this file": {
+		"de": "diese Datei",
+		"fr": "ce fichier",
+		"es": "este archivo",
+		"it": "questo file"
+	},
+	"this folder": {
+		"de": "dieser Ordner",
+		"fr": "ce dossier",
+		"es": "esta carpeta",
+		"it": "questa cartella"
+	},
+	"this page": {
+		"de": "diese Seite",
+		"fr": "cette page",
+		"es": "esta página",
+		"it": "questa pagina"
+	},
+	"this picture": {
+		"de": "dieses Bild",
+		"fr": "cette image",
+		"es": "esta imagen",
+		"it": "questa immagine"
+	},
+	"this step": {
+		"de": "dieser Schritt",
+		"fr": "cette étape",
+		"es": "este paso",
+		"it": "questo passaggio"
+	},
+	"today": {
+		"de": "heute",
+		"fr": "aujourd’hui",
+		"es": "hoy",
+		"it": "oggi"
+	},
+	"today {time}": {
+		"de": "heute {time}",
+		"fr": "aujourd’hui {time}",
+		"es": "hoy a las {time}",
+		"it": "oggi {time}"
+	},
+	"too many rows": {
+		"de": "too many rows",
+		"fr": "trop de lignes",
+		"es": "demasiadas filas",
+		"it": "troppe righe"
+	},
+	"took a card away|took {n} cards away": {
+		"de": "eine Karte weggenommen|{n} Karten weggenommen",
+		"fr": "a retiré une carte|a retiré {n} cartes",
+		"es": "ha quitado una tarjeta|ha quitado {n} tarjetas",
+		"it": "ha tolto una scheda|ha tolto {n} schede"
+	},
+	"turn it on": {
+		"de": "ihn einschalten",
+		"fr": "l’activer",
+		"es": "activarlo",
+		"it": "cambiare questa impostazione"
+	},
+	"turn one on": {
+		"de": "einen einschalten",
+		"fr": "en activer un",
+		"es": "activar uno",
+		"it": "attivarne uno"
+	},
+	"typing": {
+		"de": "etwas eintippen",
+		"fr": "une saisie",
+		"es": "escribir",
+		"it": "scrivere"
+	},
+	"used a connector": {
+		"de": "einen Konnektor genutzt",
+		"fr": "a utilisé un connecteur",
+		"es": "ha usado un conector",
+		"it": "ha usato un connettore"
+	},
+	"used a tool|used {n} tools": {
+		"de": "ein Werkzeug genutzt|{n} Werkzeuge genutzt",
+		"fr": "a utilisé un outil|a utilisé {n} outils",
+		"es": "ha usado una herramienta|ha usado {n} herramientas",
+		"it": "ha usato uno strumento|ha usato {n} strumenti"
+	},
+	"used the browser": {
+		"de": "den Browser genutzt",
+		"fr": "a utilisé le navigateur",
+		"es": "ha usado el navegador",
+		"it": "ha usato il browser"
+	},
+	"used {what}": {
+		"de": "{what} genutzt",
+		"fr": "a utilisé {what}",
+		"es": "ha usado {what}",
+		"it": "ha usato {what}"
+	},
+	"uses the page": {
+		"de": "bedient die Seite",
+		"fr": "utilise la page",
+		"es": "usa la página",
+		"it": "usa la pagina"
+	},
+	"went to read your file first": {
+		"de": "zuerst deine Datei gelesen",
+		"fr": "est d’abord allé lire votre fichier",
+		"es": "ha ido antes a leer tu archivo",
+		"it": "è andata prima a leggere il tuo file"
+	},
+	"looked at your scheduled tasks": {
+		"de": "sah deine geplanten Aufgaben an",
+		"fr": "a regardé vos tâches planifiées",
+		"es": "ha mirado tus tareas programadas",
+		"it": "ha guardato le tue attività pianificate"
+	},
+	"went to your page first": {
+		"de": "zuerst zu deiner Seite gegangen",
+		"fr": "est d’abord allé sur votre page",
+		"es": "ha ido primero a tu página",
+		"it": "è andata prima alla tua pagina"
+	},
+	"what you wrote": {
+		"de": "mit deinen Worten",
+		"fr": "les champs avec ce que vous avez écrit",
+		"es": "lo que escribiste",
+		"it": "quello che hai scritto"
+	},
+	"what you wrote and pressed {button}": {
+		"de": "mit deinen Worten, dann {button} gedrückt",
+		"fr": "les champs avec ce que vous avez écrit et a appuyé sur {button}",
+		"es": "lo que escribiste y ha pulsado {button}",
+		"it": "quello che hai scritto e ha premuto {button}"
+	},
+	"wrote a file|wrote {n} files": {
+		"de": "eine Datei geschrieben|{n} Dateien geschrieben",
+		"fr": "a écrit un fichier|a écrit {n} fichiers",
+		"es": "ha escrito un archivo|ha escrito {n} archivos",
+		"it": "ha scritto un file|ha scritto {n} file"
+	},
+	"wrote {what}": {
+		"de": "{what} geschrieben",
+		"fr": "a écrit {what}",
+		"es": "ha escrito {what}",
+		"it": "ha scritto {what}"
+	},
+	"yesterday": {
+		"de": "gestern",
+		"fr": "hier",
+		"es": "ayer",
+		"it": "ieri"
+	},
+	"you allowed it": {
+		"de": "du hast es erlaubt",
+		"fr": "vous l’avez autorisé",
+		"es": "lo has permitido tú",
+		"it": "hai dato il consenso"
+	},
+	"{chordWords} leads out of the page": {
+		"de": "{chordWords} führt aus der Seite hinaus",
+		"fr": "{chordWords} permet de sortir de la page",
+		"es": "{chordWords} sale de la página",
+		"it": "{chordWords} porta fuori dalla pagina"
+	},
+	"{connector} to use this room's model": {
+		"de": "das Modell dieses Raums für {connector}",
+		"fr": "l’utilisation du modèle de ce salon par {connector}",
+		"es": "que {connector} use el modelo de esta sala",
+		"it": "l’uso del modello di questa stanza da parte di {connector}"
+	},
+	"{done} of {count} steps": {
+		"de": "{done} von {count} Schritten",
+		"fr": "{done} étapes sur {count}",
+		"es": "{done} de {count} pasos",
+		"it": "{done} passaggi su {count}"
+	},
+	"{file} stayed as it was": {
+		"de": "{file} blieb unverändert",
+		"fr": "{file} est resté tel quel",
+		"es": "{file} se quedó como estaba",
+		"it": "{file} è rimasto com’era"
+	},
+	"{itStartsCareful} this room asks you before it does anything that matters. Chats, notes, sign-ins and permissions never come with a room.": {
+		"de": "{itStartsCareful} Dieser Raum fragt dich, bevor er etwas Wichtiges tut. Chats, Notizen, Anmeldungen und Rechte kommen nie mit einem Raum mit.",
+		"fr": "{itStartsCareful} ce salon vous demande avant de faire quoi que ce soit d’important. Les chats, les notes, les connexions et les autorisations ne viennent jamais avec un salon.",
+		"es": "{itStartsCareful} esta sala te pregunta antes de hacer algo importante. Los chats, las notas, los inicios de sesión y los permisos nunca vienen con una sala.",
+		"it": "{itStartsCareful} questa stanza ti chiede prima di fare qualsiasi cosa importante. Chat, note, accessi e permessi non arrivano mai con una stanza."
+	},
+	"{kbd} comes back here": {
+		"de": "{kbd} führt hierher zurück",
+		"fr": "{kbd} revient ici",
+		"es": "{kbd} te trae de vuelta aquí",
+		"it": "{kbd} riporta qui"
+	},
+	"{line} This browser has no room to keep your text, so it stands only on this page. Leave the page open, or copy the text to a safe place.": {
+		"de": "{line} In diesem Browser ist kein Platz für deinen Text, er steht also nur auf dieser Seite. Lass die Seite offen, oder kopier den Text an einen sicheren Ort.",
+		"fr": "{line} Ce navigateur n’a pas la place de garder votre texte, il n’existe donc que sur cette page. Laissez la page ouverte, ou copiez le texte en lieu sûr.",
+		"es": "{line} Este navegador no tiene espacio para conservar tu texto, así que solo está en esta página. Deja la página abierta o copia el texto en un lugar seguro.",
+		"it": "{line} Questo browser non ha spazio per conservare il tuo testo, che quindi si trova solo in questa pagina. Lascia aperta la pagina, o copia il testo in un posto sicuro."
+	},
+	"{line} Your text is kept here.": {
+		"de": "{line} Dein Text bleibt hier erhalten.",
+		"fr": "{line} Votre texte est gardé ici.",
+		"es": "{line} Tu texto se conserva aquí.",
+		"it": "{line} Il tuo testo è conservato qui."
+	},
+	"{listed} couldn't be looked through. A document or a picture can also hold names, comments or a place that you don't see at once, so check it yourself.": {
+		"de": "{listed} konnte nicht durchgesehen werden. Ein Dokument oder ein Bild kann auch Namen, Kommentare oder einen Ort enthalten, die du nicht sofort siehst. Prüf es also selbst.",
+		"fr": "{listed} : examen impossible. Un document ou une image peut aussi contenir des noms, des commentaires ou un lieu que vous ne voyez pas tout de suite : vérifiez-le vous-même.",
+		"es": "No se ha podido revisar {listed}. Un documento o una imagen también puede contener nombres, comentarios o un lugar que no se ven a primera vista, así que compruébalo tú.",
+		"it": "Non è stato possibile esaminare {listed}. Un documento o un’immagine può contenere anche nomi, commenti o un luogo che non si vedono subito, quindi controlla tu il file."
+	},
+	"{listed} couldn't be looked through. A document or a picture can also hold names, comments or a place that you don't see at once, so check them yourself.": {
+		"de": "{listed} konnten nicht durchgesehen werden. Ein Dokument oder ein Bild kann auch Namen, Kommentare oder einen Ort enthalten, die du nicht sofort siehst. Prüf sie also selbst.",
+		"fr": "{listed} : examen impossible. Un document ou une image peut aussi contenir des noms, des commentaires ou un lieu que vous ne voyez pas tout de suite : vérifiez-les vous-même.",
+		"es": "No se han podido revisar {listed}. Un documento o una imagen también puede contener nombres, comentarios o un lugar que no se ven a primera vista, así que compruébalos tú.",
+		"it": "Non è stato possibile esaminare {listed}. Un documento o un’immagine può contenere anche nomi, commenti o un luogo che non si vedono subito, quindi controlla tu i file."
+	},
+	"{names} and {n} more|{names} and {n} more": {
+		"de": "{names} und noch {n}|{names} und noch {n}",
+		"fr": "{names} et {n} autre|{names} et {n} autres",
+		"es": "{names} y {n} más|{names} y {n} más",
+		"it": "{names} e {n} altro|{names} e altri {n}"
+	},
+	"{name} allowed: {thing}": {
+		"de": "Von {name} erlaubt: {thing}",
+		"fr": "{name} a autorisé : {thing}",
+		"es": "{name} ha permitido: {thing}",
+		"it": "{name} ha consentito: {thing}"
+	},
+	"{name} artifact": {
+		"de": "Ergebnis {name}",
+		"fr": "Document : {name}",
+		"es": "Elemento {name}",
+		"it": "Contenuto: {name}"
+	},
+	"{name} chose {answer}": {
+		"de": "{name} hat gewählt: {answer}",
+		"fr": "{name} a choisi : {answer}",
+		"es": "{name} ha elegido: {answer}",
+		"it": "{name} ha scelto {answer}"
+	},
+	"{name} didn't allow this": {
+		"de": "{name} hat das nicht erlaubt",
+		"fr": "{name} n’a pas autorisé ceci",
+		"es": "{name} no ha permitido esto",
+		"it": "{name} non l’ha consentito"
+	},
+	"{name} didn't allow {what}": {
+		"de": "Von {name} nicht erlaubt: {what}",
+		"fr": "{name} n’a pas autorisé : {what}",
+		"es": "{name} no ha permitido: {what}",
+		"it": "{name} non ha consentito: {what}"
+	},
+	"{name} document": {
+		"de": "Dokument {name}",
+		"fr": "Document : {name}",
+		"es": "Documento {name}",
+		"it": "Documento: {name}"
+	},
+	"{name} is here": {
+		"de": "{name} ist hier",
+		"fr": "{name} est ici",
+		"es": "{name} ya está aquí",
+		"it": "{name} è qui"
+	},
+	"{name} page": {
+		"de": "Seite {name}",
+		"fr": "Page de {name}",
+		"es": "Página {name}",
+		"it": "Pagina di {name}"
+	},
+	"{name} preview": {
+		"de": "Vorschau von {name}",
+		"fr": "Aperçu de {name}",
+		"es": "Vista previa de {name}",
+		"it": "Anteprima di {name}"
+	},
+	"{name} text": {
+		"de": "Text von {name}",
+		"fr": "Texte de {name}",
+		"es": "Texto de {name}",
+		"it": "Testo di {name}"
+	},
+	"{name} waits for you": {
+		"de": "{name} wartet auf dich",
+		"fr": "{name} vous attend",
+		"es": "{name} te espera",
+		"it": "{name} ti aspetta"
+	},
+	"{neverInThe} your chats and notes, your sign-ins, the keys exxperts keeps for you, and what this room is allowed to do.": {
+		"de": "{neverInThe} deine Chats und Notizen, deine Anmeldungen, die Schlüssel, die exxperts für dich aufbewahrt, und was dieser Raum darf.",
+		"fr": "{neverInThe} vos chats et vos notes, vos connexions, les clés qu’exxperts garde pour vous, et ce que ce salon a le droit de faire.",
+		"es": "{neverInThe} tus chats y notas, tus inicios de sesión, las claves que exxperts guarda por ti y lo que se permite hacer a esta sala.",
+		"it": "{neverInThe} le tue chat e note, i tuoi accessi, le chiavi che exxperts custodisce per te e ciò che questa stanza può fare."
+	},
+	"{n} added|{n} added": {
+		"de": "{n} hinzugefügt|{n} hinzugefügt",
+		"fr": "{n} ajoutée|{n} ajoutées",
+		"es": "{n} añadida|{n} añadidas",
+		"it": "{n} aggiunta|{n} aggiunte"
+	},
+	"{n} command|{n} commands": {
+		"de": "{n} Befehl|{n} Befehle",
+		"fr": "{n} commande|{n} commandes",
+		"es": "{n} comando|{n} comandos",
+		"it": "{n} comando|{n} comandi"
+	},
+	"{n} deleted file|{n} deleted files": {
+		"de": "{n} gelöschte Datei|{n} gelöschte Dateien",
+		"fr": "{n} fichier supprimé|{n} fichiers supprimés",
+		"es": "{n} archivo eliminado|{n} archivos eliminados",
+		"it": "{n} file eliminato|{n} file eliminati"
+	},
+	"{n} earlier step|{n} earlier steps": {
+		"de": "{n} früherer Schritt|{n} frühere Schritte",
+		"fr": "{n} étape précédente|{n} étapes précédentes",
+		"es": "{n} paso anterior|{n} pasos anteriores",
+		"it": "{n} passaggio precedente|{n} passaggi precedenti"
+	},
+	"{n} file from the screen|{n} files from the screen": {
+		"de": "{n} Datei vom Bildschirm|{n} Dateien vom Bildschirm",
+		"fr": "{n} fichier de l'écran|{n} fichiers de l'écran",
+		"es": "{n} archivo de la pantalla|{n} archivos de la pantalla",
+		"it": "{n} file dallo schermo|{n} file dallo schermo"
+	},
+	"{n} line added|{n} lines added": {
+		"de": "{n} Zeile hinzugefügt|{n} Zeilen hinzugefügt",
+		"fr": "{n} ligne ajoutée|{n} lignes ajoutées",
+		"es": "{n} línea añadida|{n} líneas añadidas",
+		"it": "{n} riga aggiunta|{n} righe aggiunte"
+	},
+	"{n} line changed|{n} lines changed": {
+		"de": "{n} Zeile geändert|{n} Zeilen geändert",
+		"fr": "{n} ligne modifiée|{n} lignes modifiées",
+		"es": "{n} línea cambiada|{n} líneas cambiadas",
+		"it": "{n} riga modificata|{n} righe modificate"
+	},
+	"{n} line removed|{n} lines removed": {
+		"de": "{n} Zeile entfernt|{n} Zeilen entfernt",
+		"fr": "{n} ligne retirée|{n} lignes retirées",
+		"es": "{n} línea quitada|{n} líneas quitadas",
+		"it": "{n} riga rimossa|{n} righe rimosse"
+	},
+	"{n} more|{n} more": {
+		"de": "noch {n}|noch {n}",
+		"fr": "{n} de plus|{n} de plus",
+		"es": "{n} más|{n} más",
+		"it": "{n} altro|Altri {n}"
+	},
+	"{n} page|{n} pages side by side": {
+		"de": "{n} Seite|{n} Seiten nebeneinander",
+		"fr": "{n} page|{n} pages côte à côte",
+		"es": "{n} página|{n} páginas una junto a otra",
+		"it": "{n} pagina|{n} pagine affiancate"
+	},
+	"{n} removed|{n} removed": {
+		"de": "{n} entfernt|{n} entfernt",
+		"fr": "{n} retirée|{n} retirées",
+		"es": "{n} quitada|{n} quitadas",
+		"it": "{n} rimossa|{n} rimosse"
+	},
+	"{n} specialist is already working. Try again when it finishes.|{n} specialists are already working. Try again when one finishes.": {
+		"de": "{n} Spezialist arbeitet schon. Versuch es nochmal, wenn er fertig ist.|{n} Spezialisten arbeiten schon. Versuch es nochmal, wenn einer fertig ist.",
+		"fr": "{n} spécialiste travaille déjà. Réessayez quand il aura terminé.|{n} spécialistes travaillent déjà. Réessayez quand l’un d’eux aura terminé.",
+		"es": "Ya hay {n} especialista trabajando. Inténtalo de nuevo cuando termine.|Ya hay {n} especialistas trabajando. Inténtalo de nuevo cuando termine uno.",
+		"it": "{n} specialista sta già lavorando. Riprova quando ha finito.|{n} specialisti stanno già lavorando. Riprova quando uno ha finito."
+	},
+	"{n} step didn't work|{n} steps didn't work": {
+		"de": "{n} Schritt hat nicht geklappt|{n} Schritte haben nicht geklappt",
+		"fr": "{n} étape n’a pas marché|{n} étapes n’ont pas marché",
+		"es": "{n} paso no ha funcionado|{n} pasos no han funcionado",
+		"it": "{n} passaggio non riuscito|{n} passaggi non riusciti"
+	},
+	"{n} step stopped before it finished|{n} steps stopped before they finished": {
+		"de": "{n} Schritt wurde gestoppt, bevor er fertig war|{n} Schritte wurden gestoppt, bevor sie fertig waren",
+		"fr": "{n} étape arrêtée avant la fin|{n} étapes arrêtées avant la fin",
+		"es": "{n} paso se detuvo antes de terminar|{n} pasos se detuvieron antes de terminar",
+		"it": "{n} passaggio interrotto prima di finire|{n} passaggi interrotti prima di finire"
+	},
+	"{n} step|{n} steps": {
+		"de": "{n} Schritt|{n} Schritte",
+		"fr": "{n} étape|{n} étapes",
+		"es": "{n} paso|{n} pasos",
+		"it": "{n} passaggio|{n} passaggi"
+	},
+	"{n} thing|{n} things": {
+		"de": "{n} Teil|{n} Teile",
+		"fr": "{n} élément|{n} éléments",
+		"es": "{n} elemento|{n} elementos",
+		"it": "{n} elemento|{n} elementi"
+	},
+	"{open} of {count} pages": {
+		"de": "{open} von {count} Seiten",
+		"fr": "{open} pages sur {count}",
+		"es": "{open} de {count} páginas",
+		"it": "{open} pagine su {count}"
+	},
+	"{percent} % so far. You can go on chatting.": {
+		"de": "Bisher {percent} %. Du kannst weiter chatten.",
+		"fr": "{percent} % pour l’instant. Vous pouvez continuer à écrire dans le chat.",
+		"es": "{percent} % hasta ahora. Puedes seguir chateando.",
+		"it": "{percent} % finora. Puoi continuare a chattare."
+	},
+	"{programs} of them start something when opened. Leave the files out if you didn't expect that.": {
+		"de": "{programs} davon starten etwas beim Öffnen. Lass die Dateien weg, wenn du damit nicht gerechnet hast.",
+		"fr": "{programs} d’entre eux lancent quelque chose à l’ouverture. Laissez les fichiers de côté si vous ne vous y attendiez pas.",
+		"es": "{programs} de ellos inician algo al abrirse. Deja fuera los archivos si no te lo esperabas.",
+		"it": "{programs} di questi avviano qualcosa quando si aprono. Se non te lo aspettavi, lascia fuori i file."
+	},
+	"{programs} starts something when opened. Leave the files out if you didn't expect that.": {
+		"de": "{programs} startet etwas beim Öffnen. Lass die Dateien weg, wenn du damit nicht gerechnet hast.",
+		"fr": "{programs} lance quelque chose à l’ouverture. Laissez les fichiers de côté si vous ne vous y attendiez pas.",
+		"es": "{programs} inicia algo al abrirse. Deja fuera los archivos si no te lo esperabas.",
+		"it": "{programs} avvia qualcosa quando si apre. Se non te lo aspettavi, lascia fuori i file."
+	},
+	"{roomName}'s own browser": {
+		"de": "Der eigene Browser von {roomName}",
+		"fr": "Le navigateur de {roomName}",
+		"es": "El navegador propio de {roomName}",
+		"it": "Il browser di {roomName}"
+	},
+	"{siteOf} didn't open": {
+		"de": "{siteOf} hat sich nicht geöffnet",
+		"fr": "{siteOf} ne s’est pas ouvert",
+		"es": "{siteOf} no se ha abierto",
+		"it": "{siteOf} non si è aperto"
+	},
+	"{siteOf} stopped the film": {
+		"de": "{siteOf} hat den Film angehalten",
+		"fr": "{siteOf} a arrêté la vidéo",
+		"es": "{siteOf} ha detenido el vídeo",
+		"it": "{siteOf} ha interrotto il video"
+	},
+	"{site} says": {
+		"de": "{site} sagt",
+		"fr": "Message de {site}",
+		"es": "{site} dice",
+		"it": "{site} dice"
+	},
+	"{site}, near “{near}”": {
+		"de": "{site}, bei „{near}“",
+		"fr": "{site}, près de « {near} »",
+		"es": "{site}, cerca de «{near}»",
+		"it": "{site}, vicino a “{near}”"
+	},
+	"{taughtSteps} steps noted, never a password": {
+		"de": "{taughtSteps} Schritte notiert, nie ein Passwort",
+		"fr": "{taughtSteps} étapes notées, jamais un mot de passe",
+		"es": "{taughtSteps} pasos anotados, nunca una contraseña",
+		"it": "{taughtSteps} passaggi annotati, mai una password"
+	},
+	"{things} is blocked|{things} are blocked": {
+		"de": "{things} ist blockiert|{things} sind blockiert",
+		"fr": "Bloqué : {things}|Bloqués : {things}",
+		"es": "{things} está bloqueado|{things} están bloqueados",
+		"it": "Bloccato: {things}|Bloccati: {things}"
+	},
+	"{thing} at {site}": {
+		"de": "{thing} bei {site}",
+		"fr": "{thing} sur {site}",
+		"es": "{thing} en {site}",
+		"it": "{thing} su {site}"
+	},
+	"{tool} in {connector}": {
+		"de": "{tool} in {connector}",
+		"fr": "{tool} dans {connector}",
+		"es": "{tool} en {connector}",
+		"it": "{tool} in {connector}"
+	},
+	"{tool} is one of the room's own tools, not a connector's.": {
+		"de": "{tool} ist eines der eigenen Werkzeuge des Raums, nicht das eines Konnektors.",
+		"fr": "{tool} est l’un des outils propres au salon, pas celui d’un connecteur.",
+		"es": "{tool} es una herramienta propia de la sala, no de un conector.",
+		"it": "{tool} è uno degli strumenti propri della stanza, non di un connettore."
+	},
+	"{value} a Python script": {
+		"de": "{value} ein Python-Skript",
+		"fr": "{value} un script Python",
+		"es": "{value} un script de Python",
+		"it": "{value} uno script Python"
+	},
+	"{value} a few steps": {
+		"de": "{value} ein paar Schritte",
+		"fr": "{value} quelques étapes",
+		"es": "{value} unos pasos",
+		"it": "{value} alcuni passaggi"
+	},
+	"{what} on this site": {
+		"de": "{what} auf dieser Website",
+		"fr": "{what} sur ce site",
+		"es": "{what} en este sitio",
+		"it": "{what} su questo sito"
+	},
+	"{what} on {site}": {
+		"de": "{what} auf {site}",
+		"fr": "{what} sur {site}",
+		"es": "{what} en {site}",
+		"it": "{what} su {site}"
+	},
+	"{what} to {place}": {
+		"de": "{what} nach {place}",
+		"fr": "{what} vers {place}",
+		"es": "{what} a {place}",
+		"it": "{what} su {place}"
+	},
+	"{what} {wrote}, but no {what} is filled in": {
+		"de": "{what} {wrote}, aber das Feld „{what}“ ist leer",
+		"fr": "{what} {wrote}, mais le champ « {what} » est vide",
+		"es": "{what} {wrote}, pero el campo «{what}» está vacío",
+		"it": "{what} {wrote}, ma il campo “{what}” è vuoto"
+	},
+	"{what} {wrote}, not {has}": {
+		"de": "{what} {wrote}, nicht {has}",
+		"fr": "{what} {wrote}, pas {has}",
+		"es": "{what} {wrote}, no {has}",
+		"it": "{what} {wrote}, non {has}"
+	},
+	"{words} · {n} more step|{words} · {n} more steps": {
+		"de": "{words} · {n} weiterer Schritt|{words} · {n} weitere Schritte",
+		"fr": "{words} · {n} étape de plus|{words} · {n} étapes de plus",
+		"es": "{words} · {n} paso más|{words} · {n} pasos más",
+		"it": "{words} · {n} altro passaggio|{words} · altri {n} passaggi"
+	},
+	"“{name}” wasn't added. {why}": {
+		"de": "„{name}“ wurde nicht hinzugefügt. {why}",
+		"fr": "« {name} » n’a pas été ajouté. {why}",
+		"es": "«{name}» no se ha añadido. {why}",
+		"it": "“{name}” non è stato aggiunto. {why}"
+	},
+	"Chrome and Edge can't be used here": {
+		"de": "Chrome und Edge können hier nicht verwendet werden",
+		"fr": "Chrome et Edge ne peuvent pas être utilisés ici",
+		"es": "Chrome y Edge no se pueden usar aquí",
+		"it": "Chrome ed Edge non si possono usare qui"
+	},
+	"This computer's rules would lead them past the protection of your rooms. Download a browser for exxperts, about 200 MB.": {
+		"de": "Die Regeln dieses Computers würden sie am Schutz deiner Räume vorbeiführen. Lade einen Browser für exxperts herunter, etwa 200 MB.",
+		"fr": "Les règles de cet ordinateur leur feraient contourner la protection de vos salons. Téléchargez un navigateur pour exxperts, environ 200 Mo.",
+		"es": "Las reglas de este ordenador harían que eludieran la protección de tus salas. Descarga un navegador para exxperts, unos 200 MB.",
+		"it": "Le regole di questo computer farebbero loro aggirare la protezione delle tue stanze. Scarica un browser per exxperts, circa 200 MB."
+	},
+	"Working on the Word file": {
+		"de": "Arbeitet an der Word-Datei",
+		"fr": "Travaille sur le fichier Word",
+		"es": "Trabajando en el archivo de Word",
+		"it": "Sta lavorando al file Word"
+	},
+	"Working on the slides": {
+		"de": "Arbeitet an den Folien",
+		"fr": "Travaille sur les diapositives",
+		"es": "Trabajando en las diapositivas",
+		"it": "Sta lavorando alle diapositive"
+	},
+	"Working on the spreadsheet": {
+		"de": "Arbeitet an der Tabelle",
+		"fr": "Travaille sur la feuille de calcul",
+		"es": "Trabajando en la hoja de cálculo",
+		"it": "Sta lavorando al foglio di calcolo"
+	},
+	"Working on the PDF": {
+		"de": "Arbeitet am PDF",
+		"fr": "Travaille sur le PDF",
+		"es": "Trabajando en el PDF",
+		"it": "Sta lavorando al PDF"
+	},
+	"Working on the chart": {
+		"de": "Arbeitet am Diagramm",
+		"fr": "Travaille sur le graphique",
+		"es": "Trabajando en el gráfico",
+		"it": "Sta lavorando al grafico"
+	},
+	"What you allowed may have been sent. Check the page": {
+		"de": "Was du erlaubt hast, wurde vielleicht gesendet. Sieh auf der Seite nach",
+		"fr": "Ce que vous avez autorisé a peut-être été envoyé. Vérifiez la page",
+		"es": "Lo que permitiste quizá se envió. Mira la página",
+		"it": "Ciò che hai consentito potrebbe essere stato inviato. Controlla la pagina"
+	}
+}

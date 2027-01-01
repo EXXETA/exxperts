@@ -7,18 +7,15 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = root;
 
 const {
 	appendTaskLedgerExport,
-	createTaskLedgerRecord,
-	finalizeTaskLedgerRecord,
 	listTaskLedgerRecords,
 	clearTaskLedgerRecordRemoved,
 	markTaskLedgerRecordRemoved,
 	markTaskLedgerRecordsAwayNoticed,
 	selectTaskLedgerAwayNotices,
-	selectTaskLedgerReseedRows,
 	sweepOrphanedTaskLedgerRecords,
 	taskLedgerRecordPath,
-	TASK_LEDGER_SUMMARY_MAX_CHARS,
 } = await import("../src/persistent-room-task-ledger.js");
+const { createTaskLedgerRecord, finalizeTaskLedgerRecord } = await import("./old-task-rows.js");
 
 const roomId = "task-ledger-smoke-room";
 
@@ -31,48 +28,28 @@ try {
 	assert(listTaskLedgerRecords(roomId).length === 0, "absent ledger dir must list empty");
 	assert(!fs.existsSync(path.join(root, roomId)), "listing must not create the room dir");
 
-	// Create: running row, no endedAt, file mode 0600.
-	const created = createTaskLedgerRecord(
+	createTaskLedgerRecord(
 		{ taskId: "tsk-aaa111", roomId, conversationId: "conv-1", templateId: "deck", templateVersion: 3, title: "Q3 deck" },
 		{},
 		new Date("2026-07-18T10:00:00.000Z"),
 	);
-	assert(created.outcome === "running", "created row must be running");
-	assert(created.startedAt === "2026-07-18T10:00:00.000Z", "created row must stamp startedAt");
-	assert(created.endedAt === undefined, "created row must not have endedAt");
 	const recordFile = taskLedgerRecordPath(roomId, "tsk-aaa111");
-	assert(fs.existsSync(recordFile), "create must write the record file");
-	if (process.platform !== "win32") {
-		// POSIX only: Windows has no file-mode bits.
-		const mode = fs.statSync(recordFile).mode & 0o777;
-		assert(mode === 0o600, `record file should be 0600, got ${mode.toString(8)}`);
-	}
-
-	// Finalize ok: summary capped, artifacts + usage round-trip, endedAt stamped.
-	const longSummary = "x".repeat(TASK_LEDGER_SUMMARY_MAX_CHARS + 500);
-	const finalized = finalizeTaskLedgerRecord(
+	// What an ended row holds reads back whole.
+	finalizeTaskLedgerRecord(
 		roomId,
 		"tsk-aaa111",
 		{
 			outcome: "ok",
-			summary: longSummary,
+			summary: "Made the deck.",
 			artifacts: [{ relativePath: "tasks/tsk-aaa111/deck.html", bytes: 1234, extension: "html" }],
 			usage: { input: 10, output: 20, cost: 0.05 },
 		},
 		{},
 		new Date("2026-07-18T10:05:00.000Z"),
 	);
-	assert(finalized !== null, "finalize must find the created row");
-	assert(finalized.outcome === "ok", "finalized outcome must persist");
-	assert(finalized.endedAt === "2026-07-18T10:05:00.000Z", "finalize must stamp endedAt");
-	assert((finalized.summary ?? "").length === TASK_LEDGER_SUMMARY_MAX_CHARS, "summary must be capped");
-	assert(finalized.artifacts?.length === 1 && finalized.artifacts[0].relativePath === "tasks/tsk-aaa111/deck.html", "artifacts must round-trip");
-	assert(finalized.usage?.cost === 0.05, "usage must round-trip");
 	const rereadOk = listTaskLedgerRecords(roomId);
-	assert(rereadOk.length === 1 && rereadOk[0].outcome === "ok", "reread must see the finalized row");
-
-	// Finalize on a missing row returns null, never throws.
-	assert(finalizeTaskLedgerRecord(roomId, "tsk-missing", { outcome: "error" }) === null, "finalizing a missing row must return null");
+	assert(rereadOk.length === 1 && rereadOk[0].outcome === "ok" && rereadOk[0].summary === "Made the deck.", "reread must see the finalized row");
+	assert(rereadOk[0].artifacts?.[0]?.relativePath === "tasks/tsk-aaa111/deck.html" && rereadOk[0].usage?.cost === 0.05, "artifacts and usage must round-trip");
 
 	// Second row: other conversation, later start, with an iterate parent.
 	createTaskLedgerRecord(
@@ -116,12 +93,11 @@ try {
 	fs.writeFileSync(recordFile, JSON.stringify(withExports, null, 2) + "\n", "utf-8");
 	assert(listTaskLedgerRecords(roomId).find((r) => r.taskId === "tsk-aaa111")?.exports?.[0]?.savedTo === "/ws/deck.html", "exports must round-trip on read");
 
-	// Away-notice lifecycle (rung 2): finalize with noticed stamps awayNoticedAt;
+	// Away-notice lifecycle (rung 2): a row noticed live owes nothing;
 	// unnoticed terminal rows select for the notice; marking clears the debt.
 	const noticeRoom = "task-ledger-smoke-room-3";
 	createTaskLedgerRecord({ taskId: "tsk-n1", roomId: noticeRoom, conversationId: "conv-n", templateId: "deck", templateVersion: 1, title: "Seen live" }, {}, new Date("2026-07-18T15:00:00.000Z"));
-	const noticedLive = finalizeTaskLedgerRecord(noticeRoom, "tsk-n1", { outcome: "ok", noticed: true }, {}, new Date("2026-07-18T15:05:00.000Z"));
-	assert(noticedLive?.awayNoticedAt === "2026-07-18T15:05:00.000Z", "noticed finalize must stamp awayNoticedAt");
+	finalizeTaskLedgerRecord(noticeRoom, "tsk-n1", { outcome: "ok", noticed: true }, {}, new Date("2026-07-18T15:05:00.000Z"));
 	createTaskLedgerRecord({ taskId: "tsk-n2", roomId: noticeRoom, conversationId: "conv-n", templateId: "deck", templateVersion: 1, title: "Died unseen" }, {}, new Date("2026-07-18T15:10:00.000Z"));
 	finalizeTaskLedgerRecord(noticeRoom, "tsk-n2", { outcome: "aborted" }, {}, new Date("2026-07-18T15:11:00.000Z"));
 	createTaskLedgerRecord({ taskId: "tsk-n3", roomId: noticeRoom, conversationId: "conv-n", templateId: "deck", templateVersion: 1, title: "Still running" }, {}, new Date("2026-07-18T15:12:00.000Z"));
@@ -142,14 +118,6 @@ try {
 	assert(capped.notices.length === 5 && capped.moreCount === 2 && capped.allTaskIds.length === 7, "cap must window notices but return every unnoticed id");
 	assert(capped.notices[0].taskId === "tsk-cap6", "notices must be newest-first");
 
-	// Reseed selection: ok rows only, newest capped, returned oldest-first.
-	const reseedRows = [
-		...["tsk-r1", "tsk-r2", "tsk-r3"].map((id, i) => ({ taskId: id, outcome: "ok", startedAt: `2026-07-18T18:0${i}:00.000Z` })),
-		{ taskId: "tsk-r4", outcome: "error", startedAt: "2026-07-18T18:09:00.000Z" },
-	] as Parameters<typeof selectTaskLedgerReseedRows>[0];
-	const reseed = selectTaskLedgerReseedRows(reseedRows, 2);
-	assert(reseed.length === 2 && reseed[0].taskId === "tsk-r2" && reseed[1].taskId === "tsk-r3", "reseed must keep the newest ok rows, oldest-first for insertion order");
-
 	// Remove from list: removedAt is a LIST stamp,
 	// separate from deletedAt (files gone). Listings keep returning removed
 	// rows — only the panel endpoint filters — and Undo clears the stamp.
@@ -160,7 +128,7 @@ try {
 	assert(removed?.removedAt === "2026-07-18T19:05:00.000Z", "remove must stamp removedAt");
 	assert(removed?.awayNoticedAt === "2026-07-18T19:05:00.000Z", "removing an unnoticed row must also stamp awayNoticedAt (a dismissed task must not be announced later)");
 	assert(markTaskLedgerRecordRemoved(removeRoom, "tsk-rm1", {}, new Date("2026-07-18T19:09:00.000Z"))?.removedAt === "2026-07-18T19:05:00.000Z", "re-removing must keep the first stamp");
-	assert(listTaskLedgerRecords(removeRoom).length === 1, "default listings must still return removed rows (reseed/provenance readers)");
+	assert(listTaskLedgerRecords(removeRoom).length === 1, "default listings must still return removed rows (provenance readers)");
 	assert(selectTaskLedgerAwayNotices(listTaskLedgerRecords(removeRoom), 5).notices.length === 0, "a removed row must never surface as an away notice");
 	const restored = clearTaskLedgerRecordRemoved(removeRoom, "tsk-rm1");
 	assert(restored !== null && restored.removedAt === undefined, "undo must clear removedAt");
@@ -168,7 +136,7 @@ try {
 	assert(markTaskLedgerRecordRemoved(removeRoom, "tsk-missing") === null && clearTaskLedgerRecordRemoved(removeRoom, "tsk-missing") === null, "missing rows must return null for both stamps");
 
 	// Path-escaping ids are rejected before any filesystem access.
-	for (const bad of [() => listTaskLedgerRecords("../escape"), () => createTaskLedgerRecord({ taskId: "../escape", roomId, conversationId: "c", templateId: "t", templateVersion: 1, title: "x" }), () => taskLedgerRecordPath(roomId, "a/b")]) {
+	for (const bad of [() => listTaskLedgerRecords("../escape"), () => taskLedgerRecordPath(roomId, "../escape"), () => taskLedgerRecordPath(roomId, "a/b")]) {
 		let threw = false;
 		try {
 			bad();

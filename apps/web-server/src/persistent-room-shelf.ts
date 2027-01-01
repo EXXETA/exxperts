@@ -2,12 +2,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
+import { isJunk } from "./command-folder-looks.js";
 import { roomFilesAreTheFolder } from "./room-files-folder.js";
 import { contentRoomOf, isLinkedRoomId } from "./room-content-source.js";
 import { ROOM_FILES_FOLDER, ROOM_FILES_PREFIX } from "./shared-room-label.js";
 import { listTaskLedgerRecords, rewriteTaskLedgerRecord } from "./persistent-room-task-ledger.js";
 import { shelfFileReading } from "./persistent-room-shelf-reading.js";
+import { keepMadeFrom, namesMadeFrom } from "./shelf-made-from.js";
+import { filesFrom, type ShelfFileFrom, markFileFrom } from "./shelf-file-from.js";
 import { SHELF_UNREADABLE_LINE } from "./shelf-file-unreadable.js";
+import { forgetVersions, moveVersions, renameWithVersions } from "./room-file-versions.js";
+import { dropUnlockedOf, dropUnlockedPdf } from "./unlocked-pdfs.js";
 
 /**
  * The room shelf (the files feature).
@@ -27,6 +32,8 @@ export const PERSISTENT_ROOM_SHELF_DIR_NAME = "files";
 export const PERSISTENT_ROOM_SHELF_RELATIVE_PREFIX = `${PERSISTENT_ROOM_SHELF_DIR_NAME}/`;
 
 const SHELF_FILENAME_MAX_CHARS = 200;
+// A disk takes 255 bytes of a name, and the copy written before it is renamed carries some 30 more.
+const SHELF_FILENAME_MAX_BYTES = 220;
 const SHELF_COLLISION_MAX_ATTEMPTS = 500;
 
 export interface PersistentRoomShelfStorageOptions {
@@ -66,6 +73,10 @@ export function linkedRoomFilesSource(roomIdRaw: string): string | null {
 
 export class PersistentRoomShelfError extends Error {
 	readonly code: string;
+	/** As for RoomFilesError. What a document's reader stumbled over may quote the document. */
+	get refused(): boolean {
+		return this.code !== "parse_failed";
+	}
 
 	constructor(code: string, message: string) {
 		super(message);
@@ -128,8 +139,24 @@ export function shelfFilenameFromRelativePath(value: string): string | null {
 	return isShelfRelativePath(value) ? String(value).slice(PERSISTENT_ROOM_SHELF_RELATIVE_PREFIX.length) : null;
 }
 
-/** A desired name coerced into a valid shelf filename (separators, control and direction-override chars stripped, bounded, never dot-leading, never empty). */
-export function sanitizeShelfFilename(raw: string): string {
+// Names Windows keeps for its devices, with any ending.
+const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i;
+
+const fits = (name: string): boolean => name.length <= SHELF_FILENAME_MAX_CHARS && Buffer.byteLength(name) <= SHELF_FILENAME_MAX_BYTES;
+
+/** `stem` and `end` as one name a shelf can hold. Only the stem gets shorter, by whole characters. */
+function fittedName(stem: string, end: string): string {
+	if (fits(`${stem}${end}`)) return `${stem}${end}`;
+	const characters = Array.from(stem.slice(0, SHELF_FILENAME_MAX_CHARS));
+	while (characters.length && !fits(`${characters.join("")}${end}`)) characters.pop();
+	return `${characters.join("").trimEnd()}${end}`;
+}
+
+/**
+ * A desired name coerced into a valid shelf filename (separators, control and direction-override chars stripped, bounded, never dot-leading, never empty).
+ * On Windows also one its disk takes: "Photo 12:30.jpg" from a phone would be a hidden part of a file called "Photo 12".
+ */
+export function sanitizeShelfFilename(raw: string, platform: NodeJS.Platform = process.platform): string {
 	let name = String(raw ?? "")
 		.split(/[/\\]/)
 		.filter(Boolean)
@@ -139,10 +166,13 @@ export function sanitizeShelfFilename(raw: string): string {
 	// eslint-disable-next-line no-control-regex
 	name = name.replace(/[\x00-\x1f\x7f]/g, "").trim();
 	name = name.replace(/^\.+/, "");
-	if (name.length > SHELF_FILENAME_MAX_CHARS) {
-		const extension = path.posix.extname(name).slice(0, 24);
-		name = `${name.slice(0, SHELF_FILENAME_MAX_CHARS - extension.length)}${extension}`;
+	if (platform === "win32") name = name.replace(/[<>:"|?*]/g, "_").replace(WINDOWS_DEVICE_NAME, "$1_");
+	if (!fits(name)) {
+		const extension = path.posix.extname(name);
+		name = fittedName(extension ? name.slice(0, -extension.length) : name, Array.from(extension).slice(0, 24).join(""));
 	}
+	// Windows drops these from the end, so the file would answer to another name than the one kept here.
+	if (platform === "win32") name = name.replace(/[. ]+$/, "");
 	if (!name || name === "." || name === "..") name = "file";
 	return name;
 }
@@ -159,7 +189,8 @@ export function allocateShelfFilename(desiredName: string, exists: (name: string
 	const extension = path.posix.extname(base);
 	const stem = extension ? base.slice(0, -extension.length) : base;
 	for (let suffix = 2; suffix <= SHELF_COLLISION_MAX_ATTEMPTS; suffix += 1) {
-		const candidate = `${stem} (${suffix})${extension}`;
+		// Made to fit again: a name past the limit is one the list of files leaves out.
+		const candidate = fittedName(stem, ` (${suffix})${extension}`);
 		if (!exists(candidate)) return candidate;
 	}
 	throw new PersistentRoomShelfError("shelf_full", "Could not find a free name in this room's Files for this file.");
@@ -188,7 +219,7 @@ function readShelfFiles(roomIdRaw: string, options: PersistentRoomShelfStorageOp
 	let complete = true;
 	const entries: ShelfFileEntry[] = [];
 	for (const name of names) {
-		if (name.startsWith(".")) continue;
+		if (name.startsWith(".") || isJunk(name)) continue;
 		try {
 			validateShelfFilename(name);
 		} catch {
@@ -254,37 +285,31 @@ export function moveFileOntoShelf(roomIdRaw: string, sourceAbsolutePath: string,
 	return name;
 }
 
-export interface ShelfAbsorbArtifact {
-	relativePath: string;
-	bytes: number;
-	extension: string;
+/** A job's report saved to Files: its line says that the room made it. Only a file that holds this very report. */
+export function markReportOnShelf(roomIdRaw: string, name: string, report: string, options: PersistentRoomShelfStorageOptions = {}): void {
+	const { absolutePath } = resolveShelfFilePath(roomIdRaw, name, options);
+	if (fs.readFileSync(absolutePath, "utf8") === report) markFileFrom(safeShelfRoomId(roomIdRaw), absolutePath, "job", agentsRoot(options));
 }
 
-/**
- * Move a finished task's outputs onto the room's shelf (canonical from birth).
- * Store-relative `tasks/<id>/…` entries are renamed onto the shelf under the
- * collision rule and returned as `files/<name>` entries; anything unresolvable
- * or already shelf-shaped passes through unchanged. Never throws per-file — a
- * single stuck file stays a store path rather than failing the task.
- */
-export function absorbTaskArtifactsIntoShelf(roomIdRaw: string, artifactsRoot: string, artifacts: ShelfAbsorbArtifact[], options: PersistentRoomShelfStorageOptions = {}): ShelfAbsorbArtifact[] {
-	return artifacts.map((artifact) => {
-		const relativePath = String(artifact.relativePath ?? "");
-		if (!relativePath.startsWith("tasks/")) return artifact;
-		const segments = relativePath.split("/");
-		if (segments.length < 3 || segments.some((segment) => segment === "" || segment === "." || segment === ".." || segment.startsWith(".") || segment.includes("\\") || segment.includes("\0"))) return artifact;
-		try {
-			const source = path.join(artifactsRoot, ...segments);
-			if (!fs.lstatSync(source).isFile()) return artifact;
-			const name = moveFileOntoShelf(roomIdRaw, source, segments[segments.length - 1]!, options);
-			return { ...artifact, relativePath: `${PERSISTENT_ROOM_SHELF_RELATIVE_PREFIX}${name}` };
-		} catch {
-			return artifact;
-		}
-	});
+/** The same for a file that came from elsewhere, which its line then says. */
+export function moveForeignFileOntoShelf(roomIdRaw: string, sourceAbsolutePath: string, desiredName: string, from: ShelfFileFrom, options: PersistentRoomShelfStorageOptions = {}): string {
+	const name = moveFileOntoShelf(roomIdRaw, sourceAbsolutePath, desiredName, options);
+	markFileFrom(safeShelfRoomId(roomIdRaw), path.join(persistentRoomShelfDirPath(roomIdRaw, options), name), from, agentsRoot(options));
+	return name;
+}
+
+/** A changed picture and the one in Files it was made from. A name that isn't there is left out of it. */
+export function markMadeFrom(roomIdRaw: string, name: string, from: string, options: PersistentRoomShelfStorageOptions = {}): void {
+	try {
+		keepMadeFrom(safeShelfRoomId(roomIdRaw), resolveShelfFilePath(roomIdRaw, name, options).absolutePath, resolveShelfFilePath(roomIdRaw, from, options).absolutePath, agentsRoot(options));
+	} catch (error) {
+		if (!(error instanceof PersistentRoomShelfError)) throw error;
+	}
 }
 
 const MANIFEST_MAX_LINES = 25;
+/** How the room is told of a file nobody added to it by hand. */
+const CAME: Partial<Record<ShelfFileFrom, string>> = { mail: "came with a mail", folder: "arrived in a folder a task watches", app: "came from a connected app" };
 
 const MANIFEST_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
@@ -323,6 +348,10 @@ function roomMadeShelfFilenames(roomIdRaw: string, options: PersistentRoomShelfS
 export interface ShelfFileWithOrigin extends ShelfFileEntry {
 	/** "room" when a ledger record claims the name (the run's origin story), else "user". */
 	origin: "room" | "user";
+	/** Of a "user" file the person didn't add themselves. */
+	from?: ShelfFileFrom;
+	/** The picture in Files it was made from. */
+	madeFrom?: string;
 	/** ISO time of the run that made it (room origin) — display joins fall back to mtime. */
 	madeAt?: string;
 }
@@ -336,10 +365,15 @@ export function listShelfFilesWithOrigin(roomIdRaw: string, options: PersistentR
 export function readShelfFilesWithOrigin(roomIdRaw: string, options: PersistentRoomShelfStorageOptions = {}): { entries: ShelfFileWithOrigin[]; complete: boolean } {
 	const made = roomMadeShelfFilenames(roomIdRaw, options);
 	const { entries, complete } = readShelfFiles(roomIdRaw, options);
+	const dir = persistentRoomShelfDirPath(roomIdRaw, options);
+	const fromOf = filesFrom(safeShelfRoomId(roomIdRaw), agentsRoot(options));
+	const madeFromOf = namesMadeFrom(safeShelfRoomId(roomIdRaw), dir, entries.map(({ name }) => name), agentsRoot(options));
 	return {
 		entries: entries.map((entry) => {
-			const madeAt = made.get(entry.name);
-			return madeAt ? { ...entry, origin: "room" as const, madeAt } : { ...entry, origin: "user" as const };
+			const madeAt = made.get(entry.name), before = madeFromOf.get(entry.name), madeFrom = before ? { madeFrom: before } : {};
+			if (madeAt) return { ...entry, origin: "room" as const, madeAt, ...madeFrom };
+			const from = fromOf(path.join(dir, entry.name));
+			return { ...entry, origin: "user" as const, ...(from ? { from } : {}), ...madeFrom };
 		}),
 		complete,
 	};
@@ -354,105 +388,14 @@ export function removeShelfReadingCacheEntry(roomIdRaw: string, name: string, op
 	try {
 		const key = crypto.createHash("sha256").update(name).digest("hex").slice(0, 16);
 		const cacheDir = persistentRoomReadingCacheDirPath(roomIdRaw, options);
-		fs.rmSync(path.join(cacheDir, `${key}.json`), { force: true });
+		// Unlocked with its password, its words went by its bytes, not by its name.
+		const kept = path.join(cacheDir, `${key}.json`);
+		if (fs.existsSync(kept)) dropUnlockedPdf(cacheDir, JSON.parse(fs.readFileSync(kept, "utf-8"))?.contentHash);
+		fs.rmSync(kept, { force: true });
 		fs.rmSync(path.join(cacheDir, `${key}.txt`), { force: true });
 	} catch {
 		// The cache is regenerable; a failed cache cleanup never fails the caller.
 	}
-}
-
-/** One hash-pinned revise claim, as captured at input-staging time (see ingestShelfInputs). */
-export interface ShelfReviseTarget {
-	name: string;
-	baselineHash: string;
-	/** The staged/output filename the specialist writes (a strict store-safe segment). Equals `name` unless the shelf name needed a safe staging alias (collision names, spaces, unicode). */
-	outputName?: string;
-}
-
-/** A committed revise conflict: the canonical file changed while the specialist worked, so the result landed as a NEW file instead. */
-export interface ShelfReviseConflict {
-	name: string;
-	savedAs: string;
-}
-
-export interface ShelfReviseCommitResult {
-	artifacts: ShelfAbsorbArtifact[];
-	conflicts: ShelfReviseConflict[];
-}
-
-/**
- * The revise-in-place commit gate (files spec, "the specialist write fence").
- * Runs AFTER the specialist session is disposed, in trusted server code — the
- * session itself never holds any capability beyond its own task folder. For
- * each task output whose TOP-LEVEL basename matches a hash-pinned target:
- *
- * - if the canonical shelf file still hashes to the baseline captured when its
- *   bytes were staged as inputs, the output atomically replaces it (rename;
- *   same row, same name, no new file) and the stale reading-cache pair drops;
- * - if the file was rewritten, deleted, or replaced while the specialist
- *   worked (a shell room, Finder, an editor — the two-writers case), the gate
- *   REFUSES to overwrite: the output lands as a new shelf file under the
- *   collision rule and the conflict is reported so the caller can say "the
- *   file changed while I worked" visibly. Work is never eaten on either side.
- *
- * Everything else (new names, nested outputs) absorbs exactly as a plain task
- * would. Per-file failures degrade to the plain absorb path — this gate must
- * never fail a finished task.
- */
-export function commitReviseArtifactsOntoShelf(
-	roomIdRaw: string,
-	artifactsRoot: string,
-	artifacts: ShelfAbsorbArtifact[],
-	targets: ShelfReviseTarget[],
-	options: PersistentRoomShelfStorageOptions = {},
-): ShelfReviseCommitResult {
-	// Keyed by the OUTPUT name the specialist writes (the staging alias when the
-	// shelf name is not store-safe); the claim's `name` is the canonical file it
-	// maps back onto.
-	const byName = new Map(targets.map((target) => [target.outputName ?? target.name, target]));
-	const conflicts: ShelfReviseConflict[] = [];
-	const out = artifacts.map((artifact) => {
-		const relativePath = String(artifact.relativePath ?? "");
-		const segments = relativePath.split("/");
-		// Commit candidates are exactly `tasks/<id>/<name>` — top level only, so
-		// a nested `sub/<name>` can never claim the canonical file.
-		if (!relativePath.startsWith("tasks/") || segments.length !== 3) return artifact;
-		const target = byName.get(segments[2]!);
-		if (!target) return artifact;
-		const baselineHash = target.baselineHash;
-		try {
-			const name = validateShelfFilename(target.name);
-			const source = path.join(artifactsRoot, ...segments);
-			if (!fs.lstatSync(source).isFile()) return artifact;
-			const shelfDir = persistentRoomShelfDirPath(roomIdRaw, options);
-			const canonical = path.join(shelfDir, name);
-			let currentHash: string | null = null;
-			try {
-				const lstat = fs.lstatSync(canonical);
-				if (lstat.isFile()) currentHash = crypto.createHash("sha256").update(fs.readFileSync(canonical)).digest("hex");
-			} catch {
-				// Missing canonical = "changed while I worked" (deleted counts).
-			}
-			if (currentHash === baselineHash) {
-				try {
-					fs.renameSync(source, canonical);
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-					fs.copyFileSync(source, canonical);
-					fs.rmSync(source, { force: true });
-				}
-				removeShelfReadingCacheEntry(roomIdRaw, name, options);
-				return { ...artifact, relativePath: `${PERSISTENT_ROOM_SHELF_RELATIVE_PREFIX}${name}` };
-			}
-			const savedAs = moveFileOntoShelf(roomIdRaw, source, name, options);
-			conflicts.push({ name, savedAs });
-			return { ...artifact, relativePath: `${PERSISTENT_ROOM_SHELF_RELATIVE_PREFIX}${savedAs}` };
-		} catch {
-			return artifact;
-		}
-	});
-	// Whatever did not commit above absorbs like any finished task's outputs.
-	return { artifacts: absorbTaskArtifactsIntoShelf(roomIdRaw, artifactsRoot, out, options), conflicts };
 }
 
 // ─── Unified delete (files-management slice) ────────────────────────────────
@@ -512,6 +455,8 @@ export function stageShelfFileDelete(roomIdRaw: string, rawName: string, options
 		fs.copyFileSync(resolved.absolutePath, holding);
 		fs.rmSync(resolved.absolutePath, { force: true });
 	}
+	// Its earlier versions wait with it: another file may take the name meanwhile.
+	moveVersions(roomIdRaw, [{ from: resolved.absolutePath, to: holding }]);
 	return token;
 }
 
@@ -520,6 +465,7 @@ export function undoShelfFileDelete(roomIdRaw: string, token: string, options: P
 	const holding = readShelfTrashHolding(roomIdRaw, token, options);
 	if (!holding) throw new PersistentRoomShelfError("file_not_found", "There is nothing to restore — the undo window has passed.");
 	const restored = moveFileOntoShelf(roomIdRaw, holding.absolutePath, holding.name, options);
+	moveVersions(roomIdRaw, [{ from: holding.absolutePath, to: path.join(persistentRoomShelfDirPath(roomIdRaw, options), restored) }]);
 	try { fs.rmSync(holding.dir, { recursive: true, force: true }); } catch { /* empty dir cleanup is best-effort */ }
 	return restored;
 }
@@ -529,12 +475,18 @@ export function commitShelfFileDelete(roomIdRaw: string, token: string, options:
 	const holding = readShelfTrashHolding(roomIdRaw, token, options);
 	const name = holding?.name;
 	if (!SHELF_TRASH_TOKEN.test(token)) return;
+	// What a PDF with a password says goes with these very bytes, whatever has its name by now, and also where the room never read it.
+	if (holding) {
+		dropUnlockedOf(persistentRoomReadingCacheDirPath(roomIdRaw, options), holding.absolutePath);
+		forgetVersions(roomIdRaw, holding.absolutePath);
+	}
 	fs.rmSync(path.join(persistentRoomShelfTrashDirPath(roomIdRaw, options), token), { recursive: true, force: true });
 	// The reading cache is keyed by name, shared across files that reuse it: only
 	// drop it when no live shelf file now claims this name (a same-name newcomer
 	// keeps its own cache).
 	if (name && !fs.existsSync(path.join(persistentRoomShelfDirPath(roomIdRaw, options), name))) {
 		removeShelfReadingCacheEntry(roomIdRaw, name, options);
+		forgetVersions(roomIdRaw, path.join(persistentRoomShelfDirPath(roomIdRaw, options), name));
 	}
 }
 
@@ -606,7 +558,8 @@ function rekeyShelfReadingCacheEntry(roomIdRaw: string, oldName: string, newName
 		const oldMetaPath = path.join(cacheDir, `${oldKey}.json`);
 		const meta = JSON.parse(fs.readFileSync(oldMetaPath, "utf-8"));
 		if (meta?.name !== oldName) return;
-		fs.copyFileSync(path.join(cacheDir, `${oldKey}.txt`), path.join(cacheDir, `${newKey}.txt`));
+		// A file the room can't read has a reason there and no text.
+		if (!meta.unreadable) fs.copyFileSync(path.join(cacheDir, `${oldKey}.txt`), path.join(cacheDir, `${newKey}.txt`));
 		fs.writeFileSync(path.join(cacheDir, `${newKey}.json`), `${JSON.stringify({ ...meta, name: newName }, null, 2)}\n`, { mode: 0o600 });
 		fs.rmSync(oldMetaPath, { force: true });
 		fs.rmSync(path.join(cacheDir, `${oldKey}.txt`), { force: true });
@@ -640,11 +593,19 @@ export function renameShelfFile(roomIdRaw: string, rawOldName: string, rawNewNam
 	const shelfDir = persistentRoomShelfDirPath(roomIdRaw, options);
 	const taken = shelfNameTaken(roomIdRaw, shelfDir);
 	const newName = allocateShelfFilename(desired, (candidate) => candidate !== resolved.name && taken(candidate));
+	// The first free name is the one it has.
+	if (newName === resolved.name) return { name: newName, collided: true, unchanged: true };
 	const journalFile = shelfRenameJournalPath(roomIdRaw, resolved.name, options);
 	fs.mkdirSync(path.dirname(journalFile), { recursive: true, mode: 0o700 });
 	const journal: ShelfRenameJournal = { schemaVersion: 1, oldName: resolved.name, newName };
 	fs.writeFileSync(journalFile, `${JSON.stringify(journal, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(resolved.absolutePath, path.join(shelfDir, newName));
+	try {
+		renameWithVersions(roomIdRaw, resolved.absolutePath, path.join(shelfDir, newName), () => fs.renameSync(resolved.absolutePath, path.join(shelfDir, newName)));
+	} catch (error) {
+		// It has its old name still: nothing is to be made good later.
+		fs.rmSync(journalFile, { force: true });
+		throw error;
+	}
 	rewriteLedgerShelfReferences(roomIdRaw, resolved.name, newName, options);
 	rekeyShelfReadingCacheEntry(roomIdRaw, resolved.name, newName, options);
 	try { fs.rmSync(journalFile, { force: true }); } catch { /* A surviving journal is harmless: the replay turns it into a no-op. */ }
@@ -695,6 +656,7 @@ export function replayShelfRenameJournals(roomIdRaw: string, options: Persistent
 			if (oldGone) {
 				rewriteLedgerShelfReferences(roomIdRaw, journal.oldName, journal.newName, options);
 				rekeyShelfReadingCacheEntry(roomIdRaw, journal.oldName, journal.newName, options);
+				moveVersions(roomIdRaw, [{ from: path.join(shelfDir, journal.oldName), to: path.join(shelfDir, journal.newName) }]);
 			}
 			fs.rmSync(file, { force: true });
 		} catch {
@@ -732,10 +694,12 @@ function manifestLines(roomIdRaw: string, prefix: string, options: PersistentRoo
 	const made = roomMadeShelfFilenames(roomIdRaw, options);
 	// Where the room writes its own files too, a file with no record may be the room's: it says who only when it knows.
 	const added = roomFilesAreTheFolder() ? "added" : "added by you";
+	const dir = persistentRoomShelfDirPath(roomIdRaw, options);
+	const fromOf = filesFrom(safeShelfRoomId(roomIdRaw), agentsRoot(options));
 	const shown = entries.slice(0, MANIFEST_MAX_LINES);
 	const lines = shown.map((entry) => {
 		const madeAt = made.get(entry.name);
-		const origin = madeAt ? `made by the room, ${manifestDate(Date.parse(madeAt) || entry.mtimeMs)}` : `${added}, ${manifestDate(entry.mtimeMs)}`;
+		const origin = madeAt ? `made by the room, ${manifestDate(Date.parse(madeAt) || entry.mtimeMs)}` : `${CAME[fromOf(path.join(dir, entry.name)) ?? "job"] ?? added}, ${manifestDate(entry.mtimeMs)}`;
 		const { unreadable } = shelfFileReading(roomIdRaw, entry, options);
 		return `- ${prefix}${entry.name} · ${manifestSize(entry.bytes)} · ${origin}${unreadable ? ` · ${SHELF_UNREADABLE_LINE[unreadable]}` : ""}`;
 	});

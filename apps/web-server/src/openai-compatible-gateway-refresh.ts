@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { GatewayDiscovery, GatewayModelDetection } from "./openai-compatible-gateway-detect.js";
+import { isNonChatGatewayMode } from "./openai-compatible-gateway-detect.js";
+import { joinedInOrder } from "./saved-model-lists.js";
 import { parseGatewayDetectedSnapshot, type GatewayModelDetected, type OpenAiCompatibleGateway } from "./openai-compatible-gateways.js";
 
 /**
@@ -39,6 +41,9 @@ import { parseGatewayDetectedSnapshot, type GatewayModelDetected, type OpenAiCom
  *   - A model the gateway no longer lists keeps its row and its old snapshot.
  *     Dropping an approval behind somebody's back is a removal nobody asked
  *     for; the panel is where that happens, in front of them.
+ *   - A model the gateway lists for the first time joins where every model it
+ *     listed before is ticked: that is what "all of them" meant. Where one was
+ *     left out, the ticks are a choice, and a new model waits in the panel.
  *   - Nothing is written when nothing changed. models.json takes a timestamped
  *     backup on every write, and a daily backup of an identical file is noise
  *     in a folder the person owns.
@@ -142,6 +147,27 @@ export function applyGatewayDeclarations(gateway: OpenAiCompatibleGateway, disco
 	return { gateway: next, changed, unlisted };
 }
 
+/**
+ * The gateway with the chat models it lists for the first time, where all it
+ * listed before are ticked, and with what it has offered so far. A first look
+ * after the models were chosen only remembers: which of the missing ones were
+ * left out nobody can say. What it once offered stays remembered, so a model
+ * a person left out is no new one when it comes back after a night away.
+ */
+export function takeNewGatewayModels(gateway: OpenAiCompatibleGateway, discovery: GatewayDiscovery): { gateway: OpenAiCompatibleGateway; added: string[] } {
+	const listed = new Map(discovery.models.filter((model) => !isNonChatGatewayMode(model.mode)).map((model) => [model.id, model]));
+	const before = gateway.offered ?? [];
+	const unseen = [...listed.keys()].filter((id) => !before.includes(id));
+	if (unseen.length === 0) return { gateway, added: [] };
+	const next: OpenAiCompatibleGateway = { ...gateway, offered: [...before, ...unseen].sort() };
+	const rows = new Map(gateway.roomModels.map((model) => [model.modelId, model]));
+	const added = before.length > 0 && before.every((id) => rows.has(id)) ? unseen.filter((id) => !rows.has(id)) : [];
+	if (added.length === 0) return { gateway: next, added };
+	const order = [...rows.keys(), ...added].sort();
+	next.roomModels = joinedInOrder([...rows.keys()], order).map((modelId) => rows.get(modelId) ?? { modelId, detected: snapshotFromDetection(listed.get(modelId)!) });
+	return { gateway: next, added };
+}
+
 export interface GatewayDeclarationsRefreshLogger {
 	info?: (value: unknown, message?: string) => void;
 	warn?: (value: unknown, message?: string) => void;
@@ -156,7 +182,7 @@ export interface GatewayDeclarationsRefreshLogger {
 export interface GatewayDeclarationsRefreshDeps {
 	/** Every saved gateway, as the store reads them now. */
 	readGateways: () => OpenAiCompatibleGateway[];
-	/** One gateway by id, read again after the probe so a save in the meantime is not overwritten with a stale copy. */
+	/** One gateway by id, read again when its turn comes, so its key goes only to the address it has now, and after the probe, so a save in the meantime is not overwritten with a stale copy. */
 	findGateway: (gatewayId: string) => OpenAiCompatibleGateway | undefined;
 	/** The address to probe, resolved exactly as the panel resolves it; empty when the gateway has none anywhere. */
 	resolveBaseUrl: (gateway: OpenAiCompatibleGateway) => string;
@@ -166,6 +192,8 @@ export interface GatewayDeclarationsRefreshDeps {
 	discover: (baseUrl: string, key: string) => Promise<GatewayDiscovery>;
 	/** The panel's own save path minus the key: catalog entry and store, in that order. */
 	save: (gateway: OpenAiCompatibleGateway) => void;
+	/** Keeps what a gateway offered, in the store alone: the catalog doesn't change with it. Absent, no new model joins. */
+	rememberOffered?: (gateway: OpenAiCompatibleGateway) => void;
 	logger?: GatewayDeclarationsRefreshLogger;
 }
 
@@ -173,7 +201,7 @@ export type GatewayDeclarationsRefreshOutcome =
 	| { gatewayId: string; label: string; status: "skipped"; reason: string }
 	| { gatewayId: string; label: string; status: "unreachable"; reason: string }
 	| { gatewayId: string; label: string; status: "unchanged"; unlisted: string[] }
-	| { gatewayId: string; label: string; status: "refreshed"; changed: string[]; unlisted: string[] }
+	| { gatewayId: string; label: string; status: "refreshed"; changed: string[]; added: string[]; unlisted: string[] }
 	| { gatewayId: string; label: string; status: "failed"; reason: string };
 
 export type GatewayDeclarationsRefreshRun = {
@@ -194,8 +222,12 @@ function errorMessage(error: unknown): string {
  * one, with the reason, so a wrong key or a moved endpoint is noticed without
  * a log full of retries.
  */
-async function refreshOneGateway(deps: GatewayDeclarationsRefreshDeps, gateway: OpenAiCompatibleGateway): Promise<GatewayDeclarationsRefreshOutcome> {
-	const identity = { gatewayId: gateway.id, label: gateway.label };
+async function refreshOneGateway(deps: GatewayDeclarationsRefreshDeps, listed: OpenAiCompatibleGateway): Promise<GatewayDeclarationsRefreshOutcome> {
+	const identity = { gatewayId: listed.id, label: listed.label };
+	// The gateways before it took a while to answer, and this one may have moved
+	// since the list was read: its key now belongs only to its address now.
+	const gateway = deps.findGateway(listed.id);
+	if (!gateway) return { ...identity, status: "skipped", reason: "removed while probing" };
 	const baseUrl = deps.resolveBaseUrl(gateway);
 	if (!/^https?:\/\//.test(baseUrl)) {
 		deps.logger?.debug?.({ gatewayId: gateway.id }, `gateway declarations: no base URL for ${gateway.label}; skipped`);
@@ -221,22 +253,24 @@ async function refreshOneGateway(deps: GatewayDeclarationsRefreshDeps, gateway: 
 	const current = deps.findGateway(gateway.id);
 	if (!current) return { ...identity, status: "skipped", reason: "removed while probing" };
 	const update = applyGatewayDeclarations(current, discovery);
-	if (update.changed.length === 0) {
+	const { gateway: next, added } = deps.rememberOffered ? takeNewGatewayModels(update.gateway, discovery) : { gateway: update.gateway, added: [] };
+	if (update.changed.length === 0 && added.length === 0) {
+		if (next !== update.gateway) deps.rememberOffered?.(next);
 		deps.logger?.info?.({ gatewayId: gateway.id, unlisted: update.unlisted }, `gateway declarations unchanged for ${gateway.label}`);
 		return { ...identity, status: "unchanged", unlisted: update.unlisted };
 	}
 	try {
-		deps.save(update.gateway);
+		deps.save(next);
 	} catch (error) {
 		const reason = errorMessage(error);
 		deps.logger?.warn?.({ gatewayId: gateway.id }, `gateway declarations: could not save the refreshed declarations for ${gateway.label} (${reason})`);
 		return { ...identity, status: "failed", reason };
 	}
 	deps.logger?.info?.(
-		{ gatewayId: gateway.id, changed: update.changed, unlisted: update.unlisted },
-		`refreshed ${update.changed.length} model declaration${update.changed.length === 1 ? "" : "s"} for ${gateway.label}`,
+		{ gatewayId: gateway.id, changed: update.changed, added, unlisted: update.unlisted },
+		`refreshed ${update.changed.length} model declaration${update.changed.length === 1 ? "" : "s"} for ${gateway.label}${added.length > 0 ? `, ${added.length} new model${added.length === 1 ? "" : "s"}` : ""}`,
 	);
-	return { ...identity, status: "refreshed", changed: update.changed, unlisted: update.unlisted };
+	return { ...identity, status: "refreshed", changed: update.changed, added, unlisted: update.unlisted };
 }
 
 /**

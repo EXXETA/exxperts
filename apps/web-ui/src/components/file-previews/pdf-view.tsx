@@ -1,27 +1,23 @@
 import { useEffect, useRef, useState } from "react";
-import pdfViewerCss from "pdfjs-dist/web/pdf_viewer.css?inline";
+import { flushSync } from "react-dom";
+import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import { ArrowDownIcon, ArrowUpIcon, CloseIcon, LockIcon, SearchIcon } from "../icons";
 import { useFileZoom } from "./file-zoom";
 import { type FileHeaders, FileViewLine, useShownFile } from "./file-view";
-import { CANT_SHOW } from "./file-view-words";
+import { CANT_SHOW, LOCKED, LOCKED_LINE, LOCKED_WRONG, ROOM_COULD_NOT, type Unlock } from "./file-view-words";
+import { openPdfPages, zoomPdfPages } from "./pdf-pages";
+import { layStill, pdfStill } from "./pdf-still";
+import { bringIntoView, markRanges, rangesOf, useShownPlace } from "./place-in-file";
+import type { FilePlace } from "../../../../web-server/src/file-place";
+import { t } from "../../words";
 
-// pdf.js's styles are written for a page of its own: some name the page's root and plain classes (".sidebar")
-// that the app uses too. They are kept inside the PDF view, added once, when a PDF is first drawn. The one
-// element pdf.js puts outside the view, its text layer's measuring canvas on the body, keeps its hiding rule.
-// A browser without @scope would drop the whole block, so it gets the styles as pdf.js ships them.
-let viewerStylesAdded = false;
-function addViewerStyles(): void {
-	if (viewerStylesAdded) return;
-	viewerStylesAdded = true;
-	const style = document.createElement("style");
-	style.dataset.pdfViewer = "";
-	style.textContent = "CSSScopeRule" in globalThis ? `@scope (.file-pdf) {\n${pdfViewerCss.replace(/:root\b/g, ":scope")}\n}\n.hiddenCanvasElement { display: none; }` : pdfViewerCss;
-	document.head.append(style);
-}
-
-type Viewer = { currentScale: number; currentScaleValue: string };
 type Find = (query: string, previous: boolean) => void;
 
-const readBytes = (response: Response) => response.arrayBuffer();
+function same(a: ArrayBuffer, b: ArrayBuffer): boolean {
+	if (a.byteLength !== b.byteLength) return false;
+	const x = new Uint8Array(a), y = new Uint8Array(b);
+	return x.every((byte, i) => byte === y[i]);
+}
 
 /**
  * A PDF as its pages, drawn by pdf.js as the person scrolls, with text to
@@ -29,155 +25,205 @@ const readBytes = (response: Response) => response.arrayBuffer();
  * when the file is saved again, as the other previews are. pdf.js runs no
  * script from the file and no eval, and builds no live link: every link it
  * finds goes to `onLink`, which shows the address first.
+ *
+ * One with a password asks for it in the pages' place. Once it opens here, `unlock` lets the room read it too; the password
+ * is held only until then.
  */
-export default function PdfView({ url, fileKey, onLink, headers }: { url: string; fileKey: string; onLink: (address: string) => void; headers?: FileHeaders }) {
+export default function PdfView({ url, fileKey, onLink, headers, unlock }: { url: string; fileKey: string; onLink: (address: string) => void; headers?: FileHeaders; unlock?: Unlock }) {
 	const scroller = useRef<HTMLDivElement>(null);
 	const pages = useRef<HTMLDivElement>(null);
 	const linkRef = useRef(onLink);
 	linkRef.current = onLink;
-	const [failed, setFailed] = useState<string | null>(null);
-	const [controls, setControls] = useState<{ viewer: Viewer; find: Find } | null>(null);
+	const unlockRef = useRef(unlock);
+	unlockRef.current = unlock;
+	/** Which bytes: those read next get their pages at once. */
+	const [failedOn, setFailedOn] = useState<ArrayBuffer | null>(null);
+	const [locked, setLocked] = useState<{ wrong: boolean; open: (password: string) => void } | null>(null);
+	const [roomCouldNot, setRoomCouldNot] = useState(false);
+	const [controls, setControls] = useState<{ viewer: PDFViewer; find: Find; /** Takes the marks off the pages. */ endFind: () => void; /** Goes to a place an answer rests on and marks its words, until what it gives is called. */ goTo: (place: FilePlace) => () => void } | null>(null);
+	const [finding, setFinding] = useState(false);
+	const opener = useRef<HTMLButtonElement>(null);
 	const [query, setQuery] = useState("");
 	const [matches, setMatches] = useState<{ current: number; total: number } | null>(null);
+	// The bytes on show; read again and found the same, they stay, and nothing is drawn anew.
+	const held = useRef<ArrayBuffer>(undefined);
+	const readBytes = async (response: Response) => {
+		const next = await response.arrayBuffer();
+		return held.current && same(held.current, next) ? held.current : (held.current = next);
+	};
 	const shown = useShownFile(url, fileKey, readBytes, headers);
+	const place = useRef<{ top: number; still: HTMLElement | null }>({ top: 0, still: null });
+	const zoom = useFileZoom();
+	const zoomed = useRef(zoom);
 
+	const bytes = shown.state === "shown" ? shown.data : null;
 	useEffect(() => {
-		if (shown.state !== "shown") return;
-		addViewerStyles();
-		let current = true;
-		let destroy: (() => void) | null = null;
-		setFailed(null);
+		if (!bytes) return;
+		const closing = new AbortController();
+		const { signal } = closing;
+		let typed: string | null = null;
+		setLocked(null);
+		setRoomCouldNot(false);
 		setControls(null);
 		setMatches(null);
+		const { top, still } = place.current;
+		const view = scroller.current!;
+		zoomed.current = zoom;
+		let hasPages: () => void = () => {};
+		const pagesThere = new Promise<void>((resolve) => { hasPages = resolve; });
 		void (async () => {
 			try {
 				// A copy goes to pdf.js, which hands its buffer to its worker: the hook's bytes stay whole.
-				const data = new Uint8Array(shown.data.slice(0));
-				const pdfjs = await import("pdfjs-dist");
-				pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?worker&url")).default;
-				// The viewer components read the library from this global, so it is set before they load.
-				(globalThis as { pdfjsLib?: unknown }).pdfjsLib = pdfjs;
-				const components = await import("pdfjs-dist/web/pdf_viewer.mjs");
-				if (!current || !scroller.current || !pages.current) return;
-				const eventBus = new components.EventBus();
-				// Every outside link the file holds, or pdf.js finds in its text, reaches the person only through onLink.
-				class AskFirstLinks extends components.PDFLinkService {
-					override addLinkAttributes(link: HTMLAnchorElement, address: string) {
-						link.removeAttribute("href");
-						link.title = address;
-						link.tabIndex = 0;
-						link.setAttribute("role", "link");
-						link.onclick = (event) => {
-							event.preventDefault();
-							linkRef.current(address);
-							return false;
-						};
-						link.onkeydown = (event) => {
-							if (event.key === "Enter") linkRef.current(address);
-						};
-					}
-				}
-				const linkService = new AskFirstLinks({ eventBus });
-				const findController = new components.PDFFindController({ eventBus, linkService });
-				const viewer = new components.PDFViewer({
-					container: scroller.current,
-					viewer: pages.current,
-					eventBus,
-					linkService,
-					findController,
-					annotationMode: pdfjs.AnnotationMode.ENABLE,
-					annotationEditorMode: pdfjs.AnnotationEditorType.DISABLE,
-					removePageBorders: false,
-				});
-				linkService.setViewer(viewer);
-				// A link to a place in the file keeps pdf.js's own click, but loses the "#..." address pdf.js gives it,
-				// which a middle click or "Open in new tab" would open as the app itself.
-				eventBus.on("annotationlayerrendered", ({ source }: { source: { div: HTMLElement } }) => {
-					for (const link of source.div.querySelectorAll<HTMLAnchorElement>(".annotationLayer a[href]")) {
-						link.removeAttribute("href");
-						link.tabIndex = 0;
-						link.setAttribute("role", "link");
-						link.addEventListener("keydown", (event) => {
-							if (event.key === "Enter") link.click();
+				const parts = await openPdfPages({
+					scroller: view,
+					pages: pages.current!,
+					data: new Uint8Array(bytes.slice(0)),
+					onLink: (address) => linkRef.current(address),
+					top,
+					zoom,
+					signal,
+					onPassword: (give, wrong) => setLocked({ wrong, open: (password) => { typed = password; give(password); } }),
+					before: ({ eventBus }) => {
+						setLocked(null);
+						if (typed !== null) unlockRef.current?.(typed).catch(() => { if (!signal.aborted) setRoomCouldNot(true); });
+						typed = null;
+						layStill(still, view.parentElement!, eventBus);
+						eventBus.on("pagesinit", hasPages);
+						eventBus.on("updatefindmatchescount", ({ matchesCount }: { matchesCount: { current: number; total: number } }) => {
+							if (!signal.aborted) setMatches(matchesCount);
 						});
-					}
+						eventBus.on("updatefindcontrolstate", ({ matchesCount }: { matchesCount?: { current: number; total: number } }) => {
+							if (!signal.aborted && matchesCount) setMatches(matchesCount);
+						});
+					},
 				});
-				eventBus.on("pagesinit", () => {
-					viewer.currentScaleValue = "page-width";
-				});
-				eventBus.on("updatefindmatchescount", ({ matchesCount }: { matchesCount: { current: number; total: number } }) => {
-					if (current) setMatches(matchesCount);
-				});
-				eventBus.on("updatefindcontrolstate", ({ matchesCount }: { matchesCount?: { current: number; total: number } }) => {
-					if (current && matchesCount) setMatches(matchesCount);
-				});
-				const task = pdfjs.getDocument({ data, isEvalSupported: false, enableXfa: false });
-				destroy = () => {
-					viewer.setDocument(null as never);
-					void task.destroy();
-				};
-				const document = await task.promise;
-				if (!current) return;
-				viewer.setDocument(document);
-				linkService.setDocument(document, null);
+				if (!parts) return;
+				const { viewer, eventBus, document } = parts;
 				const find: Find = (text, previous) => eventBus.dispatch("find", { source: null, type: "again", query: text, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: previous, matchDiacritics: false });
-				setControls({ viewer, find });
+				const goTo = ({ at, words }: FilePlace) => {
+					const page = Math.min(Math.max(Number(at) || 1, 1), document.numPages);
+					let goes = true, ended = false, unmark = () => {};
+					// A page has its words once it is drawn, and gets them anew with another zoom.
+					const mark = () => {
+						const layer = pages.current?.querySelector(`.page[data-page-number="${page}"] .textLayer`);
+						if (ended || !layer) return;
+						const ranges = rangesOf(layer, words, null);
+						unmark();
+						unmark = markRanges(ranges);
+						if (goes && ranges[0]) bringIntoView(ranges[0]);
+						if (ranges[0]) goes = false;
+					};
+					const drawn = ({ pageNumber }: { pageNumber: number }) => { if (pageNumber === page) mark(); };
+					eventBus.on("textlayerrendered", drawn);
+					void pagesThere.then(() => {
+						if (ended) return;
+						viewer.scrollPageIntoView({ pageNumber: page });
+						mark();
+					});
+					return () => {
+						ended = true;
+						eventBus.off("textlayerrendered", drawn);
+						unmark();
+					};
+				};
+				setControls({ viewer, goTo, find, endFind: () => eventBus.dispatch("findbarclose", { source: null }) });
 			} catch {
-				if (current) setFailed(CANT_SHOW);
+				if (!signal.aborted) setFailedOn(bytes);
 			}
 		})();
 		return () => {
-			current = false;
-			destroy?.();
+			// Saved again while it is open, the file stays at the place it is read at.
+			place.current = { top: view.scrollTop, still: view.isConnected ? pdfStill(view.parentElement) : null };
+			closing.abort();
 		};
-	}, [shown]);
+	}, [bytes]);
 
 	// Fit first, so every zoom is measured from the panel's width, as for the other kinds of file.
-	const zoom = useFileZoom();
 	useEffect(() => {
-		if (!controls) return;
-		controls.viewer.currentScaleValue = "page-width";
-		if (zoom !== 1) controls.viewer.currentScale = controls.viewer.currentScale * zoom;
+		if (!controls || zoomed.current === zoom) return;
+		zoomed.current = zoom;
+		zoomPdfPages(controls.viewer, scroller.current, zoom);
 	}, [controls, zoom]);
 
+	const opened = useShownPlace();
+	useEffect(() => (controls && opened ? controls.goTo(opened.place) : undefined), [controls, opened]);
+
+	const endFind = () => {
+		flushSync(() => { setFinding(false); setQuery(""); setMatches(null); });
+		controls?.endFind();
+		opener.current?.focus();
+	};
+
 	if (shown.state === "failed") return <FileViewLine line={shown.line} />;
-	if (failed) return <FileViewLine line={failed} />;
+	if (bytes && failedOn === bytes) return <FileViewLine line={CANT_SHOW} />;
 	return (
 		<div className="file-pdf">
-			<div className="file-pdf-tools" role="toolbar" aria-label="Document">
-				<div className="file-pdf-find" role="search">
-					<input
-						type="search"
-						className="file-pdf-find-input"
-						aria-label="Find in this document"
-						placeholder="Find"
-						value={query}
-						disabled={!controls}
-						onChange={(event) => {
-							setQuery(event.target.value);
-							setMatches(null);
-						}}
-						onKeyDown={(event) => {
-							// Enter finds the next match, Shift and Enter the one before.
-							if (event.key !== "Enter" || !query.trim()) return;
-							event.preventDefault();
-							controls?.find(query, event.shiftKey);
-						}}
-					/>
-					{matches && query.trim() && <span className="file-pdf-find-count" aria-live="polite">{matches.total > 0 ? `${matches.current} of ${matches.total}` : "No matches"}</span>}
-					{matches && matches.total > 1 && query.trim() && (
-						<>
-							<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => controls?.find(query, true)}>↑</button>
-							<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" aria-label="Next match" title="Next match (Enter)" onClick={() => controls?.find(query, false)}>↓</button>
-						</>
-					)}
-				</div>
-			</div>
+			{roomCouldNot && <p className="file-pdf-note" role="status">{ROOM_COULD_NOT}</p>}
 			<div className="file-pdf-stage">
+				{locked && <PasswordForm wrong={locked.wrong} forRoom={unlock !== undefined} onOpen={locked.open} />}
 				<div ref={scroller} className="file-pdf-scroll" tabIndex={0} aria-label="Pages">
 					<div ref={pages} className="pdfViewer" />
 				</div>
+				{/* In the corner across from the zoom, so that the pages have the room a bar would take. */}
+				<div className={`file-pdf-find${finding ? " is-open" : ""}`} role="search" hidden={locked !== null}>
+					{finding ? <>
+						<input
+							type="search"
+							autoFocus
+							className="file-pdf-find-input"
+							aria-label="Find in this document"
+							placeholder="Find"
+							value={query}
+							disabled={!controls}
+							onChange={(event) => {
+								setQuery(event.target.value);
+								setMatches(null);
+							}}
+							onKeyDown={(event) => {
+								if (event.key === "Escape") {
+									event.stopPropagation();
+									endFind();
+									return;
+								}
+								// Enter finds the next match, Shift and Enter the one before.
+								if (event.key !== "Enter" || !query.trim()) return;
+								event.preventDefault();
+								controls?.find(query, event.shiftKey);
+							}}
+						/>
+						{matches && query.trim() && <span className="file-pdf-find-count" aria-live="polite">{matches.total > 0 ? t("{current} of {total}", { current: String(matches.current), total: String(matches.total) }) : "No matches"}</span>}
+						{matches && matches.total > 1 && query.trim() && (
+							<>
+								<button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => controls?.find(query, true)}><ArrowUpIcon /></button>
+								<button type="button" aria-label="Next match" title="Next match (Enter)" onClick={() => controls?.find(query, false)}><ArrowDownIcon /></button>
+							</>
+						)}
+						<button type="button" aria-label="Close find" title="Close (Esc)" onClick={endFind}><CloseIcon size={14} /></button>
+					</> : <button ref={opener} type="button" aria-label="Find in this document" title="Find in this document" disabled={!controls} onClick={() => setFinding(true)}><SearchIcon size={14} /></button>}
+				</div>
 			</div>
 		</div>
+	);
+}
+
+/** In the pages' place until the file opens. A wrong password keeps the field, emptied. */
+function PasswordForm({ wrong, forRoom, onOpen }: { wrong: boolean; forRoom: boolean; onOpen: (password: string) => void }) {
+	const [password, setPassword] = useState("");
+	return (
+		<form className="file-pdf-locked" onSubmit={(event) => {
+			event.preventDefault();
+			if (!password) return;
+			onOpen(password);
+			setPassword("");
+		}}>
+			<LockIcon size={20} />
+			<h3>{LOCKED}</h3>
+			<div className="file-pdf-locked-row">
+				<input type="password" autoFocus autoComplete="off" aria-label="Password" placeholder="Password" value={password} aria-invalid={wrong || undefined} aria-describedby="file-pdf-locked-line" onChange={(event) => setPassword(event.target.value)} />
+				<button className="rs-btn rs-btn-primary" type="submit" disabled={!password}>Open</button>
+			</div>
+			{wrong && !password && <p role="alert">{LOCKED_WRONG}</p>}
+			{forRoom && <p id="file-pdf-locked-line">{LOCKED_LINE}</p>}
+		</form>
 	);
 }

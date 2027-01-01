@@ -1,0 +1,6 @@
+/* WHAT HOME POINTS OUT: which room can look in the calendar or mail (ask-app-line.tsx). */
+.ask-app { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); }
+.landing .ask-app > p { flex: 1 1 280px; max-width: none; margin: 0; color: var(--exx-text-soft); font-size: var(--size-body); line-height: 20px; overflow-wrap: anywhere; }
+.ask-app strong { color: var(--exx-text); font-weight: 500; }
+.ask-app > .rs-btn { max-width: 100%; }
+.ask-app > .rs-btn > .room-mark { margin-right: 6px; vertical-align: -3px; }

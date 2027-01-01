@@ -13,7 +13,7 @@ import {
 	createBranchSummaryMessage,
 	createCompactionSummaryMessage,
 	createCustomMessage,
-	isRoomStateMessage,
+	ridesWithUserMessage,
 } from "../messages.js";
 import { buildSessionContext, type CompactionEntry, type SessionEntry } from "../session-manager.js";
 import {
@@ -94,12 +94,13 @@ function getMessageFromEntry(entry: SessionEntry): AgentMessage | undefined {
 }
 
 /**
- * A room-state copy belongs to the user turn it follows: it is never a cut point
- * or a turn start of its own, and its tokens count toward the kept tail.
+ * A room-state copy and an attached file's words belong to the user turn they
+ * follow: neither is a cut point or a turn start of its own, and their tokens
+ * count toward the kept tail.
  */
-function isRoomStateEntry(entry: SessionEntry): boolean {
+function ridesEntry(entry: SessionEntry): boolean {
 	const message = entry.type === "custom_message" ? getMessageFromEntry(entry) : undefined;
-	return message !== undefined && isRoomStateMessage(message);
+	return message !== undefined && ridesWithUserMessage(message);
 }
 
 function getMessageFromEntryForCompaction(entry: SessionEntry): AgentMessage | undefined {
@@ -354,7 +355,7 @@ function findValidCutPoints(entries: SessionEntry[], startIndex: number, endInde
 		}
 
 		// branch_summary and custom_message are user-role messages, valid cut points
-		if (entry.type === "branch_summary" || (entry.type === "custom_message" && !isRoomStateEntry(entry))) {
+		if (entry.type === "branch_summary" || (entry.type === "custom_message" && !ridesEntry(entry))) {
 			cutPoints.push(i);
 		}
 	}
@@ -370,7 +371,7 @@ export function findTurnStartIndex(entries: SessionEntry[], entryIndex: number, 
 	for (let i = entryIndex; i >= startIndex; i--) {
 		const entry = entries[i];
 		// branch_summary and custom_message are user-role messages, can start a turn
-		if (entry.type === "branch_summary" || (entry.type === "custom_message" && !isRoomStateEntry(entry))) {
+		if (entry.type === "branch_summary" || (entry.type === "custom_message" && !ridesEntry(entry))) {
 			return i;
 		}
 		if (entry.type === "message") {
@@ -426,7 +427,7 @@ export function findCutPoint(
 
 	for (let i = endIndex - 1; i >= startIndex; i--) {
 		const entry = entries[i];
-		const message = entry.type === "message" ? entry.message : isRoomStateEntry(entry) ? getMessageFromEntry(entry) : undefined;
+		const message = entry.type === "message" ? entry.message : ridesEntry(entry) ? getMessageFromEntry(entry) : undefined;
 		if (!message) continue;
 
 		// Estimate this message's size
@@ -442,9 +443,9 @@ export function findCutPoint(
 					break;
 				}
 			}
-			// A budget crossed at a room-state copy cuts at the user message the copy follows, as a
-			// budget crossed at that message would, so the two are never split into a turn prefix
-			if (isRoomStateEntry(entry)) {
+			// A budget crossed at one of them cuts at the user message it follows, as a
+			// budget crossed at that message would, so they are never split into a turn prefix
+			if (ridesEntry(entry)) {
 				const turnStart = findTurnStartIndex(entries, i, startIndex);
 				if (turnStart !== -1) cutIndex = turnStart;
 			}
@@ -459,8 +460,8 @@ export function findCutPoint(
 		if (prevEntry.type === "compaction") {
 			break;
 		}
-		if (prevEntry.type === "message" || isRoomStateEntry(prevEntry)) {
-			// Stop if we hit any message; a room-state copy stays with its user message
+		if (prevEntry.type === "message" || ridesEntry(prevEntry)) {
+			// Stop if we hit any message; what rides with a user message stays with it
 			break;
 		}
 		// Include this non-message entry (bash, settings change, etc.)
@@ -514,7 +515,9 @@ Use this EXACT format:
 - [Any data, examples, or references needed to continue]
 - [Or "(none)" if not applicable]
 
-Keep each section concise. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were.`;
+Keep each section concise. Keep what was said in passing too, about people, home and plans, in a few words each, under Critical Context. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were.
+
+Leave out whatever the user asked to forget or to delete from memory, also where it stands above or in an earlier summary, and don't say that they asked.`;
 
 const UPDATE_SUMMARIZATION_PROMPT = `The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
 
@@ -553,7 +556,9 @@ Use this EXACT format:
 ## Critical Context
 - [Preserve important context, add new if needed]
 
-Keep each section concise. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were.`;
+Keep each section concise. Keep what was said in passing too, about people, home and plans, in a few words each, under Critical Context. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were.
+
+Leave out whatever the user asked to forget or to delete from memory, also where it stands above or in an earlier summary, and don't say that they asked.`;
 
 /**
  * Returns an error message when a summarization response cannot safely be persisted.
@@ -579,6 +584,25 @@ export function getSummarizationFailure(response: AssistantMessage, label: strin
 	return `${label} failed: the model ended with ${response.stopReason} instead of a summary`;
 }
 
+/** What a model that thinks may spend on it beside the summary's own words. */
+const SUMMARY_THINKING_TOKENS = 8192;
+
+/**
+ * The output a summary may take, and how hard it is thought about: at most a little, whatever the chat's own level. A
+ * model that thinks counts it against the same limit, and at the chat's level it spent the limit before the summary was
+ * whole: the call was paid for, the summary thrown away.
+ */
+function summaryRoom(model: Model<any>, words: number, level: ThinkingLevel | undefined): { maxTokens: number; reasoning: { reasoning?: "minimal" | "low" } } {
+	const room = Math.floor(words) + (model.reasoning ? SUMMARY_THINKING_TOKENS : 0);
+	return {
+		maxTokens: model.maxTokens > 0 ? Math.min(room, model.maxTokens) : room,
+		reasoning: model.reasoning && level && level !== "off" ? { reasoning: level === "minimal" ? level : "low" } : {},
+	};
+}
+
+/** A summary's prompt is never sent again, so nothing pays to have it kept in the provider's cache. */
+const ASKED_ONCE = "none" as const;
+
 /**
  * Generate a summary of the conversation using the LLM.
  * If previousSummary is provided, uses the update prompt to merge.
@@ -596,7 +620,7 @@ export async function generateSummary(
 	metadata?: Record<string, unknown>,
 	onUsage?: (usage: Usage) => void,
 ): Promise<string> {
-	const maxTokens = Math.floor(0.8 * reserveTokens);
+	const { maxTokens, reasoning } = summaryRoom(model, 0.8 * reserveTokens, thinkingLevel);
 
 	// Use update prompt if we have a previous summary, otherwise initial prompt
 	let basePrompt = previousSummary ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT;
@@ -624,10 +648,7 @@ export async function generateSummary(
 		},
 	];
 
-	const completionOptions =
-		model.reasoning && thinkingLevel && thinkingLevel !== "off"
-			? { maxTokens, signal, apiKey, headers, metadata, reasoning: thinkingLevel }
-			: { maxTokens, signal, apiKey, headers, metadata };
+	const completionOptions = { maxTokens, signal, apiKey, headers, metadata, cacheRetention: ASKED_ONCE, leaveRetriesOn: [429], ...reasoning };
 
 	const response = await completeSimple(
 		model,
@@ -672,9 +693,45 @@ export interface CompactionPreparation {
 	settings: CompactionSettings;
 }
 
+/** The least a cut after a refusal has to take off, as a share of the messages: less, and the request is refused again. */
+const LEAST_CUT_SHARE = 0.1;
+/**
+ * The least the messages take of the room they have, for the refusal to be their doing: some words are up to four times
+ * as many tokens as estimated here. Below that the start text or the window's number is the cause, which no cut cures.
+ */
+const LEAST_CAUSE_SHARE = 0.25;
+
+/**
+ * Where to cut once a request was refused for its length. The usual cut keeps the newest messages whole, so a message
+ * that fills the context by itself would stay, and every request after it be refused. Where what `cutPoint` keeps is
+ * more than `room` tokens, or it takes next to nothing off, the cut moves on to the first later message of the person
+ * that leaves less, at most to the newest one: that is the message being asked.
+ */
+function cutThatFits(entries: SessionEntry[], startIndex: number, cutPoint: CutPointResult, room: number): CutPointResult {
+	const sizes = entries.map((entry) => {
+		const message = getMessageFromEntryForCompaction(entry);
+		return message ? estimateTokens(message) : 0;
+	});
+	const from = (index: number) => sizes.slice(index).reduce((sum, size) => sum + size, 0);
+	const all = from(startIndex);
+	if (all < room * LEAST_CAUSE_SHARE || room <= 0) return cutPoint;
+	const fits = (index: number) => from(index) <= room && all - from(index) >= all * LEAST_CUT_SHARE;
+	if (fits(cutPoint.firstKeptEntryIndex)) return cutPoint;
+	let cut = cutPoint;
+	for (let i = cutPoint.firstKeptEntryIndex + 1; i < entries.length; i++) {
+		const entry = entries[i];
+		if (entry.type !== "message" || entry.message.role !== "user") continue;
+		cut = { firstKeptEntryIndex: i, turnStartIndex: -1, isSplitTurn: false };
+		if (fits(i)) break;
+	}
+	return cut;
+}
+
+/** `room`: given after a request was refused for its length, the tokens left for messages beside the rest of it. */
 export function prepareCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,
+	room?: number,
 ): CompactionPreparation | undefined {
 	if (pathEntries.length > 0 && pathEntries[pathEntries.length - 1].type === "compaction") {
 		return undefined;
@@ -700,7 +757,8 @@ export function prepareCompaction(
 
 	const tokensBefore = estimateContextTokens(buildSessionContext(pathEntries).messages).tokens;
 
-	const cutPoint = findCutPoint(pathEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
+	const usualCut = findCutPoint(pathEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
+	const cutPoint = room === undefined ? usualCut : cutThatFits(pathEntries, boundaryStart, usualCut, room);
 
 	// Get UUID of first kept entry
 	const firstKeptEntry = pathEntries[cutPoint.firstKeptEntryIndex];
@@ -769,7 +827,7 @@ Create a concise checkpoint of the user's request and the progress shown above. 
 ## Context Needed to Continue
 - [Information from these messages needed to understand the later work]
 
-Only summarize information explicitly present above. Do not infer or recreate later messages.`;
+Only summarize information explicitly present above. Do not infer or recreate later messages. Leave out whatever the user asked to forget or to delete from memory, and don't say that they asked.`;
 
 /**
  * Generate summaries for compaction using prepared data.
@@ -883,7 +941,7 @@ async function generateTurnPrefixSummary(
 	metadata?: Record<string, unknown>,
 	onUsage?: (usage: Usage) => void,
 ): Promise<string> {
-	const maxTokens = Math.floor(0.5 * reserveTokens); // Smaller budget for turn prefix
+	const { maxTokens, reasoning } = summaryRoom(model, 0.5 * reserveTokens, thinkingLevel); // Smaller budget for turn prefix
 	const llmMessages = convertToLlm(messages);
 	const conversationText = serializeConversation(llmMessages);
 	const promptText = `# Conversation\n${conversationText}\n\n# Instructions\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
@@ -898,9 +956,7 @@ async function generateTurnPrefixSummary(
 	const response = await completeSimple(
 		model,
 		{ systemPrompt: SUMMARIZATION_SYSTEM_PROMPT, messages: summarizationMessages },
-		model.reasoning && thinkingLevel && thinkingLevel !== "off"
-			? { maxTokens, signal, apiKey, headers, metadata, reasoning: thinkingLevel }
-			: { maxTokens, signal, apiKey, headers, metadata },
+		{ maxTokens, signal, apiKey, headers, metadata, cacheRetention: ASKED_ONCE, leaveRetriesOn: [429], ...reasoning },
 	);
 
 	onUsage?.(response.usage);

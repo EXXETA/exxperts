@@ -1,0 +1,6 @@
+/* A TEMPORARY CHAT (temporary-chat.tsx): what it is and its end, at the start of the chat and nowhere else. */
+.temporary-chat { display: grid; justify-items: center; gap: 12px; width: min(var(--chat-rail-width), 100%); margin: 0 auto; padding: 72px 0 24px; text-align: center; }
+.temporary-chat p { max-width: 640px; margin: 0; color: var(--exx-text-muted); font: var(--type-small); text-wrap: balance; }
+/* What the New room window can do in place of a new room: over its two buttons, which stay as they were. */
+.create-room-instead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 -8px; & > small { color: var(--exx-text-muted); font: var(--type-small); } }
+@media (max-width: 760px) { .temporary-chat { padding-top: 32px; } }

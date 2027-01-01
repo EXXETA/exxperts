@@ -20,12 +20,12 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Locator, type Page, type Route } from "playwright";
 import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { openAppHome, openAllRooms } from "./smoke-open-app.js";
+import { openAppHome, openAllRooms, openRoomPanel, withPanelClosed } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { routePageSocket } from "./page-socket.js";
 import { closeBrowser } from "./smoke-close-context.js";
-import { OPEN_EVERY_TOPIC, ADD_LINE, noteRow, openNote, toMemory, toView } from "./memory-panel-smoke-parts.js";
+import { ADD_LINE, noteRow, openAddLine, openNote, toMemory, toView } from "./memory-panel-smoke-parts.js";
 import { archiveDeleteCopy, ARCHIVE_PRESS_FAILED_LINE } from "../../web-ui/src/memory-surface-copy.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -205,10 +205,9 @@ try {
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready", 60_000);
 
-	const browser = await chromium.launch();
+	const browser = withPanelClosed(await chromium.launch());
 	try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		await context.addInitScript(OPEN_EVERY_TOPIC);
 		const page: Page = await context.newPage();
 		debugPage = page;
 		if (debugDir) {
@@ -323,7 +322,7 @@ try {
 			await shot("memorize-card-refused-edit", row);
 			assert(await editor.isVisible(), "the editor stays open");
 			assert((await editor.inputValue()) === "Fold note alpha, typed again by hand.", `the typed words stay, got ${JSON.stringify(await editor.inputValue())}`);
-			assert(await memorize.locator(".absorb-run-error, .maintain-error").filter({ hasText: "Only a note" }).count() === 0, "the reason is not at the top of the card");
+			assert(await memorize.getByText("Only a note this update adds").count() === 1, "the reason stands once, at its note");
 			await row.getByRole("button", { name: "Cancel", exact: true }).click();
 		});
 
@@ -445,11 +444,11 @@ try {
 			await home();
 			await card(rooms.remember.name).getByRole("link").click();
 			const composer = page.locator("textarea").first();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 			await page.waitForTimeout(800);
 			await composer.fill("When is the exam? We agreed it is in May.");
 			await sendFromBox(page);
-			await page.getByText("Answer from claude-fake.").waitFor({ timeout: 20_000 });
+			await page.getByRole("main").getByText("Answer from claude-fake.").waitFor({ timeout: 20_000 });
 			await page.waitForTimeout(800);
 			await page.getByRole("button", { name: "Choose what to keep" }).click();
 			await dialog.getByRole("button", { name: "Generate memory proposal" }).click();
@@ -516,11 +515,11 @@ try {
 			await home();
 			await card(rooms.rememberTyped.name).getByRole("link").click();
 			const composer = page.locator("textarea").first();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 			await page.waitForTimeout(800);
 			await composer.fill(NOTHING_TO_KEEP_CHAT);
 			await sendFromBox(page);
-			await page.getByText("Answer from claude-fake.").waitFor({ timeout: 20_000 });
+			await page.getByRole("main").getByText("Answer from claude-fake.").waitFor({ timeout: 20_000 });
 			await page.waitForTimeout(800);
 			await page.getByRole("button", { name: "Choose what to keep" }).click();
 			await dialog.getByRole("button", { name: "Generate memory proposal" }).click();
@@ -554,14 +553,14 @@ try {
 		const openNotes = async (room: string) => {
 			await home();
 			await card(room).getByRole("link").click({ timeout: 10_000 });
-			await page.locator(".attachments-entry").click({ timeout: 15_000 });
+			await openRoomPanel(page, "Files");
 			await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 			await toMemory(page);
 			await toView(page, "notes");
 		};
 		const addBox = () => pane.getByRole("textbox", { name: ADD_LINE, exact: true });
 		const saveAdd = () => pane.locator(".note-add").getByRole("button", { name: "Save", exact: true });
-		const added = () => waitUntil(async () => (await addBox().inputValue()) === "", "the line is empty again once the note is saved", 20_000);
+		const added = () => waitUntil(async () => (await addBox().count()) === 0, "the line closes once the note is saved", 20_000);
 		const NOTE_NOT_SAVED = "That wasn't saved. Try again.";
 		/** While a save's answer is lost the notes say neither that it was saved nor that it wasn't, and show no raw error. */
 		const quietWhileLost = (): (() => Promise<void>) => {
@@ -575,21 +574,21 @@ try {
 		};
 		await check("Pane: the room's Memory tab shows the room's memory", async () => {
 			await openNotes(rooms.pane.name);
-			await addBox().waitFor({ timeout: 10_000 });
+			await openAddLine(page);
 			paneReady = true;
 		});
 
 		await check("Pane: the line that adds a note says the 20,000 limit, and Save waits for words within it", async () => {
 			assert(paneReady, "the pane is open");
-			assert(await saveAdd().count() === 0, "no Save without a note's words");
-			await addBox().fill("x".repeat(20_001));
+			assert(!(await saveAdd().isEnabled()), "nothing to save without a note's words");
+			await (await openAddLine(page)).fill("x".repeat(20_001));
 			await pane.getByText("20,001 of 20,000 characters. Shorten it to save.").waitFor({ timeout: 5_000 });
 			assert(!(await saveAdd().isEnabled()), "Save waits past the limit");
 		});
 
 		await check("Pane: an add whose answer is lost shows the note once, and never says it wasn't saved", async () => {
 			assert(paneReady, "the pane is open");
-			await addBox().fill("Receipts:\n## Kept\nThe receipts go to finance.");
+			await (await openAddLine(page)).fill("Receipts:\n## Kept\nThe receipts go to finance.");
 			const sent = loseNext("POST", /\/memory\/entries$/, "abort");
 			const quiet = quietWhileLost();
 			await saveAdd().click();
@@ -603,7 +602,7 @@ try {
 
 		await check("Pane: the same note sent again after a lost answer is added once", async () => {
 			assert(paneReady, "the pane is open");
-			await addBox().fill("The second note, sent twice.");
+			await (await openAddLine(page)).fill("The second note, sent twice.");
 			// The answer is lost and every list read after it is one from before the save, the read the save's own
 			// memory_changed frame starts included: the page says it was not saved, and the person saves again.
 			const staleList = await page.evaluate(async (id) => (await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/memory/entries`)).json(), rooms.pane.agentId);
@@ -623,7 +622,7 @@ try {
 		await check("Pane: a note shows its lines as written, points only where a line starts with one, and a blank line as a gap", async () => {
 			assert(paneReady, "the pane is open");
 			const add = async (text: string, words: string) => {
-				await addBox().fill(text);
+				await (await openAddLine(page)).fill(text);
 				await saveAdd().click();
 				await added();
 				const note = pane.locator(".note[data-note]").filter({ hasText: words }).locator(".memory-entry-text");
@@ -657,7 +656,7 @@ try {
 			const listen = (request: import("playwright").Request) => { if (request.method() === "POST" && /\/memory\/entries$/.test(request.url())) bodies.push(request.postData() ?? ""); };
 			page.on("request", listen);
 			try {
-				await addBox().fill("The first note, held up on the way.");
+				await (await openAddLine(page)).fill("The first note, held up on the way.");
 				// The proxy answers 502 and the note has not reached the room yet.
 				losses.push({ method: "POST", url: /\/memory\/entries$/, how: { respond: { status: 502, body: {} } } });
 				await saveAdd().click();
@@ -666,7 +665,7 @@ try {
 				// The held-up request arrives now, as it was sent.
 				const late = await page.evaluate(async ({ id, body }) => (await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/memory/entries`, { method: "POST", headers: { "content-type": "application/json" }, body })).status, { id: rooms.pane.agentId, body: bodies[0] });
 				assert(late === 200, `the first note lands late, got ${late}`);
-				await addBox().fill("The second note, written after Escape.");
+				await (await openAddLine(page)).fill("The second note, written after Escape.");
 				await saveAdd().click();
 				await added();
 			} finally {

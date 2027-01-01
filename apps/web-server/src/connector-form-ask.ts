@@ -35,12 +35,17 @@ export interface ConnectorFormParams {
 export type ConnectorFormContent = Record<string, string | number | boolean | string[]>;
 export type ConnectorFormCheck = (params: ConnectorFormParams, values: Record<string, ConnectorFormValue | undefined>) => ConnectorFormContent;
 
-export const connectorFormTitle = (connector: string): string => `${connector} asks for some details`;
+/** A form that is one question with a few answers, such as whether a service lets the app do something: all of them stand open, none in a list to unfold. */
+export const isOneChoice = (fields: readonly ConnectorFormField[]): boolean => fields.length === 1 && fields[0]!.kind === "one" && (fields[0]!.choices?.length ?? 0) <= 5;
+
+export const connectorFormTitle = (connector: string, fields: readonly ConnectorFormField[] = []): string => (isOneChoice(fields) ? `${connector} asks you to choose` : `${connector} asks for some details`);
 export const connectorFormFrom = (connector: string): string => `From ${connector}`;
 export const connectorFormGoesTo = (connector: string): string => `What you send goes to ${connector}.`;
 export const connectorFormGaveUpLine = (connector: string): string => `${connector} stopped waiting for this, so nothing was sent.`;
 export const FORM_REQUIRED = "Required";
 export const FORM_SEND = "Send";
+/** Send's word on a form that is one choice, where "Send" could be taken for what is asked about. */
+export const FORM_ANSWER = "Answer";
 /** An answered form's row: the details went. */
 export const FORM_SENT = "Sent";
 /** A one-of-a-list field's first choice, shown while nothing is picked; it goes as no value. Its verb is its line's, `FORM_FIELD_LINES.pickOne`. */

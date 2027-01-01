@@ -43,10 +43,11 @@ import { applyNoteChangesLocked, runChangeRowsOf } from "./memory-apply.js";
 import { tellMemoryChanged } from "./memory-changed-frame.js";
 import { readChangeSaves, type ChangeSave } from "./memory-changes.js";
 import { withRoomSaveLock } from "./memory-commit.js";
-import { classifyNotePair, noteRepeatValues, noteWordsWithin } from "./memory-duplicates.js";
-import { cloneDocument, findEntryLocation, formatEntryId, listAreas, MEMORY_ACTIVE_ITEMS_TOPIC, MEMORY_GENERAL_TOPIC, parseMemoryDocument, renderMemoryDocument, type MemoryDocument, type MemoryEntry } from "./memory-entries.js";
+import { SAYS_NO } from "./says-no.js";
+import { classifyNotePair, noteRepeatValues, noteWordsWithin, sameByWords } from "./memory-duplicates.js";
+import { localDay, cloneDocument, findEntryLocation, formatEntryId, listAreas, MEMORY_ACTIVE_ITEMS_TOPIC, MEMORY_GENERAL_TOPIC, parseMemoryDocument, renderMemoryDocument, type MemoryDocument, type MemoryEntry } from "./memory-entries.js";
 import { loadMemoryDocument, readArchive, type MemoryArchiveAppend } from "./memory-entries-store.js";
-import { applyLearnOps, chatLearnRecord, itemAsNote, chatRowTokens, LEARN_PART_TOKENS, oldNotesReadTokens, summaryPartTokens, errorForLog, free, hersOf, learnCallOver, learnPartsOver, learnWaits, lineIdOf, memoryRunWorks, notTaken, queueRoomMemoryRun, withinBudget, withLearnStop, type ChatRow, type JournalOp, type LearnOpsInput } from "./memory-learn.js";
+import { applyLearnOps, chatLearnRecord, chatRowTokens, LEARN_PART_TOKENS, oldNotesReadTokens, summaryPartTokens, errorForLog, free, hersOf, learnCallOver, learnPartsOver, learnWaits, lineIdOf, memoryRunWorks, notTaken, queueRoomMemoryRun, withinBudget, withLearnStop, type ChatRow, type JournalOp, type LearnOpsInput } from "./memory-learn.js";
 import { DATE_FORMS, LEARN_CLOSEST_NOTES_TOKENS, LEARN_INSTRUCTIONS_TOKENS, LEARN_OUTPUT_LIMIT_TOKENS, monthOf, MOVE_TRIGGER, newerWordsPrompt, NOTE_LIMIT_CHARS, readSettledVerdicts, settledPrompt, SETTLED_TRIGGER, type SettledStep, noteMatcher, notesMatching, oldNotesPrompt, overLimit, sentencesIn, readLearnOps, shortenPrompt, withShorterNotes, type LearnNoteInView, type LearnOp, type WordsOp } from "./memory-learn-prompt.js";
 import { holdsSecret, SECRET_MASK } from "./memory-learn-mask.js";
 import { placeByCode } from "./memory-placement.js";
@@ -72,7 +73,7 @@ const OLD_NOTES_THINKING: "low" | "off" | undefined = "low";
 /** The first summaries saved before batches are read side by side: until then each batch waits for the one before, so a model that can read none pays for one batch at a time. */
 const TRIAL_SUMMARIES = 2;
 /** Today as a note's saved day: the UTC day, the calendar the memory file and learnStartDay keep. */
-const savedToday = () => new Date().toISOString().slice(0, 10);
+const savedToday = () => localDay();
 /** A summary with no date is older than any note. */
 const UNDATED = "0001-01-01";
 const EMPTY_REPLY = "the saved summaries worker produced no text";
@@ -119,7 +120,7 @@ interface Progress {
 	daysAtStart?: Record<string, string>;
 	/** Every step is done: the line is owed before the record says done. */
 	lineOwed?: true;
-	/** The room's open items from before learning started are notes now (itemsAsNotes), before any call. */
+	/** The first step is done: the app's own starter item is out (starterOut). Named so since it once made the room's open items notes. */
 	itemsAsNotes?: true;
 }
 
@@ -221,7 +222,7 @@ function readGround(agentId: string, summary: Summary) {
 /** Whether words say no more than a note she deleted: nothing writes those again, neither the model's notes nor the split ones. */
 function deletedByHer(agentId: string): (words: string) => boolean {
 	const deleted = readArchive(agentId).filter((row) => row.why === "user").map((row) => row.text);
-	return (words) => /[\p{L}\p{N}]/u.test(words) && deleted.some((text) => classifyNotePair(words, text) === "duplicate" && noteWordsWithin(words, text));
+	return (words) => /[\p{L}\p{N}]/u.test(words) && deleted.some((text) => sameByWords(words, text) && noteWordsWithin(words, text));
 }
 
 // --- the values a note says ----------------------------------------------------------------
@@ -268,7 +269,7 @@ const numberKey = (raw: string): string => {
 	return String(Math.round(value * (thousands ? 1000 : 1) * 100) / 100);
 };
 // A code: letters and digits together, alone or in groups joined by a dash or a slash (CIM-88-20931, NL-PS-7714,
-// AB123456); never an ordinal (31st). Digits alone (a phone number, 35/15/50) are its numbers, each a value.
+// AB123456); never an ordinal (31st). Digits alone (a phone number, 60/10/30) are its numbers, each a value.
 const CODE = /(?<![\p{L}\p{N}])[\p{L}\p{N}]+(?:[-/][\p{L}\p{N}]+)*(?![\p{L}\p{N}])/gu;
 const isCode = (token: string) => /\d/.test(token) && /\p{L}/u.test(token) && !/^\d+(?:st|nd|rd|th|k)$/i.test(token);
 /** A name as two texts compare it: no capitals, no possessive. */
@@ -278,7 +279,7 @@ const nameKey = (name: string) => name.toLowerCase().replace(/['’]s\b|s['’](
  * The values a text says, each alone: each date as day, month and year (`31 October 2026`, `31.10.2026`, `Oct 31, 2026`
  * and `2026-10-31` are one date), each number whatever its thousands marks (1.4k, 1,400 and 1400 are one), and each name. The
  * same values in another layout are the same values; a year given to a month, or a digit changed, is a new one. An
- * amount carries its currency (CHF 4,975, 4,975 francs and Fr. 4'975 are one amount; 4,975 euros another); other units
+ * amount carries its currency (CHF 3,640, 3,640 francs and Fr. 3'640 are one amount; 3,640 euros another); other units
  * are no part of a value: 12 km and 12 miles say the same number. A currency beside a word is no part of a name. A code
  * (a policy, account or customer number) is a value whole, beside the numbers in it.
  */
@@ -613,12 +614,17 @@ const opsInput = (ctx: Ctx, summary: Summary, rows: readonly ChatRow[], savedDat
 const noRecord = () => ({ archiveAppend: [] as MemoryArchiveAppend[], added: new Set<string>(), changed: new Set<string>(), personal: new Set<string>(), fromRead: new Map(), beside: new Set<string>(), besideOf: new Map<string, string>() });
 
 /**
- * A summary's ops as the update keeps them: a summary never takes a note away, and an older one never ticks an item
- * newer than it. A remove only makes the note's steps questions of the batch (askSettled).
+ * A summary's ops as the update keeps them: a summary never takes a note away, never ticks an open item from before the
+ * update (oldItem), and an older one never ticks an item newer than it. A remove only makes the note's steps questions
+ * of the batch (askSettled).
  */
-function summaryOps(doc: MemoryDocument, summary: Summary, ops: readonly JournalOp[]): JournalOp[] {
+function summaryOps(ctx: Ctx, doc: MemoryDocument, summary: Summary, ops: readonly JournalOp[]): JournalOp[] {
 	const day = summary.date || UNDATED;
-	return ops.filter((op) => op.op !== "remove" && !(op.op === "done" && dayOf(findEntryLocation(doc, op.id)?.entry ?? { saved: "" }) > day));
+	const isOld = oldItem(learnStartDay(ctx.agentId));
+	return ops.filter((op) => {
+		const entry = op.op === "done" ? findEntryLocation(doc, op.id)?.entry : undefined;
+		return op.op !== "remove" && !(entry && (dayOf(entry) > day || isOld(entry)));
+	});
 }
 
 /** The summary a passage is of, by its key. */
@@ -654,7 +660,7 @@ function withOps(ctx: Ctx, doc: MemoryDocument, batch: readonly Summary[], passa
 	const wroteNothing = new Set<JournalOp>();
 	const idsOf = (from: MemoryDocument) => new Set(from.topics.flatMap((topic) => topic.entries.map((entry) => entry.id)));
 	opsBySummary(batch, ops).forEach((own, n) => {
-		for (const op of summaryOps(doc, batch[n], own)) {
+		for (const op of summaryOps(ctx, doc, batch[n], own)) {
 			const before = idsOf(doc);
 			const record = noRecord();
 			doc = applyLearnOps(doc, [op], opsInput(ctx, batch[n], rows, savedDate), record).doc;
@@ -767,7 +773,8 @@ async function readBatch(ctx: Ctx, batch: readonly Summary[], progress: Progress
 			const answer = await ask(ctx, prompt, { maxTokens: call.maxTokens });
 			const reply = answer === CUT ? null : answer;
 			callSeen?.({ summary: batch.map(keyOf).join(" "), prompt, reply });
-			if (reply !== null) read = withShorterNotes(read, long, reply, call.topicOf);
+			// What a shorter one leaves out is asked for again by the summary it came from.
+			if (reply !== null) read = withShorterNotes(read, long, reply, call.topicOf, () => false);
 		}
 		ops.push(...ownChanges(ops, call.sourced(read), pending, latestLine, readMemory(ctx.agentId)));
 		return true;
@@ -847,7 +854,7 @@ const parkedMade = (agentId: string, moveId: string) => new Set(savesOfMove(agen
  * also rests on an ordinary line holds that line's fact too, which a settled to-do would take with it.
  */
 const onParked = (op: JournalOp, parked: ReadonlySet<string>) => (op.sources ?? []).length > 0 && (op.sources ?? []).every((id) => parked.has(id));
-/** The notes the move made of the room's open items from before it (itemsAsNotes), by its saves' rows. */
+/** The notes a move begun in an earlier version made of the room's open items, by its saves' rows. */
 const itemsMadeNotes = (agentId: string, moveId: string) => new Set(savesOfMove(agentId, moveId).flatMap((save) => (save.changes ?? []).flatMap((row) => (row.what === "note" && row.before?.entry.kind === "item" && row.after?.entry.kind === "fact" ? [row.id] : []))));
 
 /**
@@ -1158,9 +1165,33 @@ function plainUnsaid(text: string, doc: MemoryDocument): string[] {
  */
 function unsaidIn(text: string, doc: MemoryDocument): string[] {
 	const live = liveTexts(doc);
-	const holds = (sentence: string, note: string) => { const words = new Set(subjectWords(note)); const known = knownIn(note); return subjectWords(sentence).every((word) => words.has(word)) && valuesIn(sentence).every((value) => knows(known, value)); };
+	const holds = (sentence: string, note: string) => { const words = new Set(subjectWords(note)); const known = knownIn(note); return subjectWords(sentence).every((word) => words.has(word)) && valuesIn(sentence).every((value) => knows(known, value)) && !turnedIn(sentence, sentencesOf(note, false)); };
 	const valued = [...new Set(sentencesOf(text, false).filter((sentence) => /\p{L}/u.test(sentence) && valuesIn(sentence).length > 0))];
 	return [...plainUnsaid(text, doc), ...valued.filter((sentence) => !live.some((note) => holds(sentence, note)))];
+}
+
+/**
+ * Whether `said` gives a sentence's values with its "not" lost, or with one it never had: "The budget is not 500 euros"
+ * against "The budget is 500 euros". Only the sentences that hold all its values and most of its words speak of the
+ * same; one of them that says it as it was is enough.
+ */
+export function turnedIn(sentence: string, said: readonly string[]): boolean {
+	const values = valuesIn(sentence);
+	if (values.length === 0) return false;
+	const words = subjectWords(sentence);
+	const same = said.filter((each) => {
+		const known = knownIn(each);
+		const theirs = new Set(subjectWords(each));
+		return values.every((value) => knows(known, value)) && words.filter((word) => theirs.has(word)).length * 2 >= words.length;
+	});
+	return same.length > 0 && same.every((each) => SAYS_NO.test(each) !== SAYS_NO.test(sentence));
+}
+
+/** Whether `texts`, written in place of one note, leave out a figure, an amount, a date, a code or a name of it, or a "not". */
+export function rewriteLoses(note: string, texts: readonly string[]): boolean {
+	const said = knownIn(texts.join("\n"));
+	const sentences = texts.flatMap((text) => sentencesOf(text, false));
+	return valuesIn(note).some((value) => !knows(said, value)) || SAYS_NO.test(note) !== texts.some((text) => SAYS_NO.test(text)) || sentencesOf(note, false).some((sentence) => turnedIn(sentence, sentences));
 }
 
 /** Whether a note of `live` says `sentence`: word for word, or in words that say all of it (saysAll). */
@@ -1384,7 +1415,7 @@ function applySummary(agentId: string, source: string, summary: Summary, outcome
 		if (after === null) done.push({ op: "done", id, sources: settled.map((each) => each.source) });
 		else if (after !== item.text) stepsLeft.set(id, after);
 	}
-	let doc = applyLearnOps(read, summaryOps(read, summary, [...ops.filter((op) => !(op.op === "change" && settledOf.has(op.id))), ...done]), opsInput(ctx, summary, outcome.rows, savedDate), out).doc;
+	let doc = applyLearnOps(read, summaryOps(ctx, read, summary, [...ops.filter((op) => !(op.op === "change" && settledOf.has(op.id))), ...done]), opsInput(ctx, summary, outcome.rows, savedDate), out).doc;
 	for (const [id, text] of stepsLeft) {
 		const at = findEntryLocation(doc, id);
 		if (!at || at.entry.text !== openItem(id)!.text) continue;
@@ -1455,9 +1486,11 @@ function starterOut(doc: MemoryDocument, hers: ReadonlySet<string>): MemoryDocum
 }
 
 /**
- * An open item from before learning started (`startDay`, learnStartDay): the room's from the old version, hers too, and
- * one a learn of the chat from before saved since (learnedBefore). One saved on that day or after is one she asked for
- * since, and so is one copied from a room where it was not from before (copiedNew). With no start day none is.
+ * An open item from before learning started (`startDay`, learnStartDay), hers or the room's, and one a learn of the chat
+ * from before saved since (learnedBefore). The update leaves it open and with its words: hers and a pinned one whatever a
+ * summary says, the room's until a summary's own line shows it done (checkedSteps).
+ * One saved on that day or after is one she asked for since, and so is one copied from a room where it was not from
+ * before (copiedNew). With no start day none is.
  */
 const oldItem = (startDay: string) => (entry: MemoryEntry) =>
 	Boolean(startDay) && entry.kind === "item" && entry.status !== "done" && !entry.copiedNew && (!entry.saved || entry.saved < startDay || learnedBefore(entry, startDay));
@@ -1472,29 +1505,15 @@ const learnedBefore = (entry: MemoryEntry, startDay: string) =>
 	!!entry.from?.startsWith("chat-learn_") && !!entry.learned && entry.learned < new Date(Date.parse(startDay) - 86_400_000).toISOString().slice(0, 10);
 
 /**
- * Whether an open item of the room is one from before its update, which its move still owes as a note, as the room
- * stands: a copy into a new room (room-from-room.ts) keeps that, so the new room makes notes only of those. A room whose
- * move has made its items notes owes none; one the update has not run in holds no other kind.
+ * Whether an open item of the room is one from before its update, which its move leaves as it is, as the room stands: a
+ * copy into a new room (room-from-room.ts) keeps that. A room whose move is done tells none apart; one the update has
+ * not run in holds no other kind.
  */
 export function oldItemIn(agentId: string): (entry: MemoryEntry) => boolean {
 	const read = readProgress(agentId);
-	if (read.kind === "done" || (read.kind === "moving" && read.progress.itemsAsNotes) || movedBefore(agentId)) return () => false;
+	if (read.kind === "done" || movedBefore(agentId)) return () => false;
 	const startDay = learnStartDay(agentId);
 	return startDay ? oldItem(startDay) : (entry) => entry.kind === "item" && entry.status !== "done";
-}
-
-/**
- * After the update a room holds no open item from before it: Home lists every room's open items, and the long ones a
- * room kept before would fill it. Each such item (`isOld`) becomes an ordinary note under the topic its words fit, with
- * its words, its day and where it came from, before any call, so the calls read it as the note it is; one she saved
- * since stays on the list. The app's starter item goes (starterOut); a done item stays as it is. The save's change rows
- * keep each item for Undo.
- */
-function itemsAsNotes(doc: MemoryDocument, hers: ReadonlySet<string>, isOld: (entry: MemoryEntry) => boolean): { doc: MemoryDocument; count: number } {
-	let next = starterOut(doc, hers);
-	const open = next.topics.flatMap((topic) => topic.entries.filter(isOld).map((entry) => entry.id));
-	for (const id of open) next = itemAsNote(next, id);
-	return { doc: next, count: open.length };
 }
 
 /**
@@ -1676,11 +1695,11 @@ async function saveBatch(ctx: Ctx, batch: readonly Summary[], outcomes: readonly
 /**
  * A note the room kept before its update, which the move may rewrite: saved before the day learning started (one with no
  * day is from before), never one a learn, Memorize or anything else wrote since. Notes keep a day, not a time, so a note
- * saved on the update's own day is not old. Never hers, a pinned one or a ticked item. A note with no mark of where it
+ * saved on the update's own day is not old. Never hers, a pinned one or an open item. A note with no mark of where it
  * came from is one the file held before notes had records: the room's, as far as anything can tell.
  */
 const oldNote = (startDay: string, hers: ReadonlySet<string>) => (entry: MemoryEntry) =>
-	(!entry.saved || entry.saved < startDay) && !entry.from?.startsWith("chat-learn_") && !entry.copiedNew && free(entry, hers) && entry.status !== "done";
+	(!entry.saved || entry.saved < startDay) && !entry.from?.startsWith("chat-learn_") && !entry.copiedNew && free(entry, hers) && entry.kind !== "item";
 
 /**
  * Whether a note of the room is one from before the update its move still owes a rewrite, as the room stands: a copy
@@ -1693,7 +1712,7 @@ export function oldNoteIn(agentId: string): (entry: MemoryEntry) => boolean {
 	const sent = new Set(read.kind === "moving" ? read.progress.oldDone : []);
 	const startDay = learnStartDay(agentId);
 	const hers = hersOf(agentId);
-	const old = startDay ? oldNote(startDay, hers) : (entry: MemoryEntry) => free(entry, hers) && entry.status !== "done";
+	const old = startDay ? oldNote(startDay, hers) : (entry: MemoryEntry) => free(entry, hers) && entry.kind !== "item";
 	return (entry) => !sent.has(entry.id) && old(entry);
 }
 
@@ -1741,7 +1760,8 @@ type Rewrite = { notes: string[]; ops: WordsOp[] };
 /**
  * A read's reply as rewrites. Each op is judged on the notes it names as sources: it is refused alone when it is over the
  * limit, names no note of the read, or gives a figure, a name or a date those notes do not hold. A note named by the ops
- * taken goes only when they say every figure, amount with its currency, date, code and name of it: an old note's values
+ * taken goes only when they say every figure, amount with its currency, date, code and name of it, and no sentence of it
+ * with its "not" lost (turnedIn): an old note's values
  * leave live memory only for a newer note, never for a tidier one. Otherwise the ops naming it are refused too and it
  * stays word for word, until every note named is said whole. The ops left, joined by a note they share, are the
  * rewrites. A refusal names only the notes no op taken names: those are asked again. `nameOnly`: refused for names alone.
@@ -1768,10 +1788,12 @@ function rewritesOf(read: readonly OldNote[], ops: readonly WordsOp[]): { taken:
 			if (carriers.length === 0) return [];
 			const said = knownIn(carriers.map((op) => op.text).join("\n"));
 			const lost = valuesIn(note.text).filter((value) => !knows(said, value));
-			return lost.length > 0 ? [{ id: note.id, lost }] : [];
+			const sentences = carriers.flatMap((op) => sentencesOf(op.text, false));
+			const turned = lost.length > 0 ? undefined : sentencesOf(note.text, false).find((sentence) => turnedIn(sentence, sentences));
+			return lost.length > 0 || turned ? [{ id: note.id, lost, turned }] : [];
 		});
 		if (short.length === 0) break;
-		for (const { id, lost } of short) refused.push({ notes: [id], why: `it leaves out ${[...new Set(lost.map((value) => value.label))].join(", ")}: keep each of them`, nameOnly: lost.every((value) => value.kind === "name") });
+		for (const { id, lost, turned } of short) refused.push({ notes: [id], why: turned ? `it says the opposite of "${turned}": keep a "not" where the note has one, and add none` : `it leaves out ${[...new Set(lost.map((value) => value.label))].join(", ")}: keep each of them`, nameOnly: !turned && lost.every((value) => value.kind === "name") });
 		const out = new Set(short.map((each) => each.id));
 		live = live.filter((op) => !sourcesOf(op).some((id) => out.has(id)));
 	}
@@ -2001,7 +2023,7 @@ function settleLineLocked(agentId: string): void {
 // --- a move ---------------------------------------------------------------------------------
 
 /**
- * What a move of the room would go through: its waiting summaries, whether it holds old notes or items, and the calls
+ * What a move of the room would go through: its waiting summaries, whether it holds old notes, and the calls
  * its old notes take on `model` (before a move starts, on the reply limit most models have).
  */
 function toMove(agentId: string, model: { provider: string; model: string } = { provider: "", model: "" }): { waiting: Summary[]; anyOld: boolean; oldCalls: number } {
@@ -2010,27 +2032,36 @@ function toMove(agentId: string, model: { provider: string; model: string } = { 
 	// Which notes are hers is read from the room's history: only where a note could be old at all, since the Memory tab asks at each read.
 	const maybe = day && doc.topics.some((topic) => topic.entries.some(oldNote(day, new Set())));
 	const isOld = maybe ? oldNote(day, hersOf(agentId)) : () => false;
-	const isOldItem = oldItem(day);
-	return { waiting: waitingIn(doc), anyOld: doc.topics.some((topic) => topic.entries.some((entry) => isOld(entry) || isOldItem(entry))), oldCalls: oldNoteReads(oldNotesToSend(doc, isOld, []), oldNotesReadTokens(model)).length };
+	return { waiting: waitingIn(doc), anyOld: doc.topics.some((topic) => topic.entries.some(isOld)), oldCalls: oldNoteReads(oldNotesToSend(doc, isOld, []), oldNotesReadTokens(model)).length };
 }
 
 /** The room's history says it was moved before, by a record since lost: it never moves again by itself. */
 const movedBefore = (agentId: string) => readChangeSaves(createPersistentAgentInstance(agentId)).some(isConversion);
+
+/** The move the room's history saw last, by its saves' line; null where its Undo took it back, or none was. */
+function moveUnderWay(agentId: string): string | null {
+	const last = readChangeSaves(createPersistentAgentInstance(agentId)).filter(isConversion).sort((a, b) => b.ts - a.ts)[0]?.record.lineId;
+	const moveId = typeof last === "string" && last.startsWith(lineIdOf("")) ? last.slice(lineIdOf("").length) : "";
+	return moveId && !moveUndone(agentId, moveId) ? moveId : null;
+}
 
 /**
  * A move's record, new: every waiting summary owed. Null for a room with nothing to move, one moved before, and one whose
  * update has not ended: with no day learning started nothing reads as from before, so the move waits for the update's
  * next run (its next open or start, memory-update-pass.ts) and writes nothing meanwhile.
  */
-function startMove(agentId: string, model: { provider: string; model: string }): Progress | null {
+function startMove(agentId: string, model: { provider: string; model: string }, damaged = false): Progress | null {
 	if (!learnStartDay(agentId)) return null;
 	const { waiting, anyOld, oldCalls } = toMove(agentId, model);
 	if (waiting.length === 0 && !anyOld) return null;
-	if (movedBefore(agentId)) {
+	// A record that is there and damaged is of a move under way: it goes on under its own name, so its one line and its
+	// Undo hold all of it, unless that Undo was pressed.
+	const underWay = damaged ? moveUnderWay(agentId) : null;
+	if (!underWay && movedBefore(agentId)) {
 		writeProgress(agentId, "done");
 		return null;
 	}
-	const progress: Progress = { moveId: `move_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`, summaries: {}, oldDone: [] };
+	const progress: Progress = { moveId: underWay ?? `move_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`, summaries: {}, oldDone: [] };
 	for (const summary of waiting) progress.summaries[keyOf(summary)] = { state: "pending", calls: 0, model: 0, code: 0 };
 	progress.oldCalls = oldCalls;
 	progress.daysAtStart = Object.fromEntries(readMemory(agentId).topics.flatMap((topic) => topic.entries.map((entry) => [entry.id, dayOf(entry)])));
@@ -2132,10 +2163,9 @@ async function move(agentId: string, conversationId: string, model: { provider: 
 		await withRoomSaveLock(agentId, () => {
 			assertGoesOn(ctx);
 			const source = renderMemoryDocument(readMemory(agentId), "storage");
-			const made = itemsAsNotes(parseMemoryDocument(source), ctx.hers, oldItem(learnStartDay(agentId)));
-			if (made.count > 0 || renderMemoryDocument(made.doc, "storage") !== source) saveRowsLocked(ctx, source, made.doc, [], { rewritten: made.count, refused: 0 });
+			const made = starterOut(parseMemoryDocument(source), hersOf(agentId));
+			if (renderMemoryDocument(made, "storage") !== source) saveRowsLocked(ctx, source, made, [], { rewritten: 0, refused: 0 });
 		});
-		// The items that are old notes now are read with them.
 		Object.assign(progress, { itemsAsNotes: true, oldCalls: toMove(agentId, model).oldCalls });
 		writeProgress(agentId, progress);
 	}
@@ -2157,7 +2187,7 @@ async function convert(agentId: string, conversationId: string, model: { provide
 	if (read.kind === "done") return;
 	// A record that can't be read starts the update over: what it saved before has left the waiting summaries, so
 	// nothing is moved twice, and no mark left behind keeps a room's update from running.
-	const progress = read.kind === "moving" ? read.progress : startMove(agentId, model);
+	const progress = read.kind === "moving" ? read.progress : startMove(agentId, model, read.kind === "unreadable");
 	if (!progress) return;
 	// The update's one line, behind the answer that started it; a run that goes on finds it there.
 	await withRoomSaveLock(agentId, () => insertRoomChangeLine(agentId, conversationId, "", (upTo) => roomChangeLineItem(runningLine(upTo), Date.now(), lineIdOf(progress.moveId))));
@@ -2243,3 +2273,6 @@ function moveStandsAt(agentId: string): MoveProgress | null {
 	const back = oldNotes === "done" ? oldCalls : Math.min(oldCalls, oldBack);
 	return { state: atWork.has(agentId) ? "at-work" : "stopped", done: records.filter((record) => record.state !== "pending").length + back, of };
 }
+
+/** Whether summaries of an earlier version still wait to become notes in this room. */
+export const summariesWait = (agentId: string): boolean => moveProgressOf(agentId) !== null && waitingIn(readMemory(agentId)).length > 0;

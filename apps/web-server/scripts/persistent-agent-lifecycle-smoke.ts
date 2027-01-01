@@ -429,27 +429,18 @@ try {
 	}
 	assert(fs.existsSync(guardRoot), "a detached-cooking room must survive the refused purge");
 
-	// Specialist tasks deliberately outlive their connection (option 4) and are
-	// invisible to the lock/turn/detached guards — a worker finishing after the
-	// purge would recreate the room dir as a ghost, so a running task refuses.
-	const registry = await import("../src/persistent-room-specialist-registry.js");
-	registry.registerSpecialistTask(guardId, {
-		taskId: "tsk-guard-running",
-		templateId: "artifact_report",
-		templateVersion: 1,
-		templateLabel: "Report",
-		title: "Running guard task",
-		model: null,
-		abortController: new AbortController(),
-	});
+	// A long job works beside the chat, unseen by the guards above: a job that ended after the purge would make the room's
+	// folder again, so a room whose job works refuses.
+	const { running } = await import("../src/room-jobs/jobs-running.js");
+	running.set("job-guard", { roomId: guardId, end: () => {}, ended: Promise.resolve() } as never);
 	try {
 		agents.purgePersistentAgent(guardId, { confirmation: `DELETE ${guardId} FOREVER` });
-		assert(false, "purge must refuse while a specialist task is running");
+		assert(false, "purge must refuse while a job of the room works");
 	} catch (error) {
-		assert((error as any).statusCode === 409, `running-task purge should be 409, got ${(error as any).statusCode}: ${(error as Error).message}`);
+		assert((error as any).statusCode === 409, `running-job purge should be 409, got ${(error as any).statusCode}: ${(error as Error).message}`);
 	}
-	assert(fs.existsSync(guardRoot), "a room with a running task must survive the refused purge");
-	registry.removeSpecialistTask(guardId, "tsk-guard-running");
+	assert(fs.existsSync(guardRoot), "a room whose job works must survive the refused purge");
+	running.delete("job-guard");
 
 	// The room dir leaves via an atomic rename: when the OS refuses THAT, the
 	// purge aborts with the room fully intact — no half-eaten shell, no store

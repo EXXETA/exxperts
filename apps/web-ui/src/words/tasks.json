@@ -1,0 +1,3092 @@
+{
+	"\"{name}\" couldn't be deleted. Try again.": {
+		"de": "„{name}“ konnte nicht gelöscht werden. Versuch es nochmal.",
+		"fr": "Impossible de supprimer « {name} ». Réessayez.",
+		"es": "No se ha podido eliminar «{name}». Inténtalo de nuevo.",
+		"it": "Non è stato possibile eliminare “{name}”. Riprova."
+	},
+	"\"{name}\" couldn't be started. Try again.": {
+		"de": "„{name}“ konnte nicht gestartet werden. Versuch es nochmal.",
+		"fr": "Impossible de lancer « {name} ». Réessayez.",
+		"es": "No se ha podido iniciar «{name}». Inténtalo de nuevo.",
+		"it": "Non è stato possibile avviare “{name}”. Riprova."
+	},
+	"\"{name}\" couldn't be switched off. Try again.": {
+		"de": "„{name}“ konnte nicht ausgeschaltet werden. Versuch es nochmal.",
+		"fr": "Impossible de désactiver « {name} ». Réessayez.",
+		"es": "No se ha podido desactivar «{name}». Inténtalo de nuevo.",
+		"it": "Non è stato possibile disattivare “{name}”. Riprova."
+	},
+	"\"{name}\" couldn't be switched on. Try again.": {
+		"de": "„{name}“ konnte nicht eingeschaltet werden. Versuch es nochmal.",
+		"fr": "Impossible d’activer « {name} ». Réessayez.",
+		"es": "No se ha podido activar «{name}». Inténtalo de nuevo.",
+		"it": "Non è stato possibile attivare “{name}”. Riprova."
+	},
+	"1 web search": {
+		"de": "1 Websuche",
+		"fr": "1 recherche web",
+		"es": "1 búsqueda web",
+		"it": "1 ricerca web"
+	},
+	"A date or a day of the week": {
+		"de": "Ein Datum oder ein Wochentag",
+		"fr": "Une date ou un jour de la semaine",
+		"es": "Una fecha o un día de la semana",
+		"it": "Una data o un giorno della settimana"
+	},
+	"A later run of this task took its place.": {
+		"de": "Ein späterer Lauf dieser Aufgabe hat diesen hier ersetzt.",
+		"fr": "Une exécution plus récente de cette tâche a pris sa place.",
+		"es": "Una ejecución posterior de esta tarea ocupó su lugar.",
+		"it": "Un’esecuzione successiva di questa attività ha preso il suo posto."
+	},
+	"A reminder to send in my hours": {
+		"de": "Eine Erinnerung, meine Stunden abzugeben",
+		"fr": "Un rappel pour envoyer mes heures",
+		"es": "Un recordatorio para enviar mis horas",
+		"it": "Un promemoria per inviare le mie ore"
+	},
+	"A room reads its own notes and offers what it could do next.": {
+		"de": "Ein Raum liest seine eigenen Notizen und schlägt vor, was er als Nächstes tun könnte.",
+		"fr": "Un salon lit ses propres notes et propose ce qu’il pourrait faire ensuite.",
+		"es": "Una sala lee sus propias notas y propone lo que podría hacer después.",
+		"it": "Una stanza legge le proprie note e propone cosa potrebbe fare dopo."
+	},
+	"A scheduled task is running in this room.": {
+		"de": "In diesem Raum läuft gerade eine geplante Aufgabe.",
+		"fr": "Une tâche planifiée est en cours dans ce salon.",
+		"es": "Hay una tarea programada en marcha en esta sala.",
+		"it": "In questa stanza è in corso un’attività pianificata."
+	},
+	"A word when a price drops": {
+		"de": "Bescheid, wenn ein Preis sinkt",
+		"fr": "Une alerte quand un prix baisse",
+		"es": "Un aviso cuando baje un precio",
+		"it": "Un avviso quando un prezzo scende"
+	},
+	"About a scheduled task": {
+		"de": "Zu einer geplanten Aufgabe",
+		"fr": "À propos d’une tâche planifiée",
+		"es": "Sobre una tarea programada",
+		"it": "Su un’attività pianificata"
+	},
+	"Add a task": {
+		"de": "Aufgabe hinzufügen",
+		"fr": "Ajouter une tâche",
+		"es": "Añadir una tarea",
+		"it": "Aggiungi un’attività"
+	},
+	"Add a task on {WHOLE}": {
+		"de": "Aufgabe am {WHOLE} hinzufügen",
+		"fr": "Ajouter une tâche, {WHOLE}",
+		"es": "Añadir una tarea el {WHOLE}",
+		"it": "Aggiungi un’attività per {WHOLE}"
+	},
+	"Add the ones this task needs, as you may not be here to ask. They are from this room's chat.": {
+		"de": "Füg die hinzu, die diese Aufgabe braucht, denn vielleicht bist du dann nicht da, um gefragt zu werden. Sie stammen aus dem Chat dieses Raums.",
+		"fr": "Ajoutez ceux dont cette tâche a besoin, car vous ne serez peut-être pas là pour répondre. Ils viennent du chat de ce salon.",
+		"es": "Añade los que necesita esta tarea, porque puede que no estés aquí cuando haya que preguntarte. Son del chat de esta sala.",
+		"it": "Aggiungi quelli che servono a questa attività, perché potresti non esserci quando li chiede. Vengono dalla chat di questa stanza."
+	},
+	"Allow and run again": {
+		"de": "Erlauben und nochmal starten",
+		"fr": "Autoriser et relancer",
+		"es": "Permitir y ejecutar de nuevo",
+		"it": "Consenti ed esegui di nuovo"
+	},
+	"Allow it on the computer exxperts runs on.": {
+		"de": "Erlaube sie auf dem Computer, auf dem exxperts läuft.",
+		"fr": "Autorisez-le sur l’ordinateur où tourne exxperts.",
+		"es": "Permítelo en el ordenador donde funciona exxperts.",
+		"it": "Consentilo sul computer su cui gira exxperts."
+	},
+	"Allow them on the computer exxperts runs on.": {
+		"de": "Erlaube sie auf dem Computer, auf dem exxperts läuft.",
+		"fr": "Autorisez-les sur l’ordinateur où tourne exxperts.",
+		"es": "Permítelos en el ordenador donde funciona exxperts.",
+		"it": "Consentili sul computer su cui gira exxperts."
+	},
+	"Already completed; no duplicate execution was performed.": {
+		"de": "Schon abgeschlossen; sie lief nicht noch einmal.",
+		"fr": "Déjà terminée ; elle n’a pas été exécutée une deuxième fois.",
+		"es": "Ya estaba completada; no se ha ejecutado por duplicado.",
+		"it": "Già completata; non è stata eseguita una seconda volta."
+	},
+	"Also told": {
+		"de": "Außerdem gesagt",
+		"fr": "Précisé aussi",
+		"es": "También se le ha dicho",
+		"it": "Hai detto anche"
+	},
+	"Answer": {
+		"de": "Antworten",
+		"fr": "Répondre",
+		"es": "Responder",
+		"it": "Rispondi"
+	},
+	"Answer the question below first to write your own answer.": {
+		"de": "Beantworte zuerst die Frage unten, um deine eigene Antwort zu schreiben.",
+		"fr": "Répondez d’abord à la question ci-dessous pour écrire votre propre réponse.",
+		"es": "Responde antes a la pregunta de abajo para escribir tu propia respuesta.",
+		"it": "Rispondi prima alla domanda qui sotto per scrivere una risposta tua."
+	},
+	"Answer {nameOf}": {
+		"de": "{nameOf} antworten",
+		"fr": "Répondre à {nameOf}",
+		"es": "Responder a {nameOf}",
+		"it": "Rispondi a {nameOf}"
+	},
+	"Answer “{jobName}”": {
+		"de": "„{jobName}“ beantworten",
+		"fr": "Répondre à « {jobName} »",
+		"es": "Responder a «{jobName}»",
+		"it": "Rispondi a “{jobName}”"
+	},
+	"Answer “{title}”": {
+		"de": "„{title}“ beantworten",
+		"fr": "Répondre à « {title} »",
+		"es": "Responder a «{title}»",
+		"it": "Rispondi a “{title}”"
+	},
+	"Answered": {
+		"de": "Beantwortet",
+		"fr": "Répondu",
+		"es": "Respondido",
+		"it": "Risposta inviata"
+	},
+	"Any name, or a word": {
+		"de": "Beliebiger Name oder ein Wort daraus",
+		"fr": "N’importe quel nom, ou un mot",
+		"es": "Cualquier nombre, o una palabra",
+		"it": "Un nome qualsiasi, o una parola"
+	},
+	"As often as it may today, the rest comes tomorrow": {
+		"de": "Für heute oft genug gelaufen, der Rest kommt morgen",
+		"fr": "Limite du jour atteinte, le reste vient demain",
+		"es": "Ya se ha ejecutado todo lo permitido hoy, el resto viene mañana",
+		"it": "Oggi ha raggiunto il massimo, il resto arriva domani"
+	},
+	"Ask for a change": {
+		"de": "Um eine Änderung bitten",
+		"fr": "Demander un changement",
+		"es": "Pedir un cambio",
+		"it": "Chiedi una modifica"
+	},
+	"Ask for a change, or for more": {
+		"de": "Bitte um eine Änderung oder um mehr",
+		"fr": "Demandez un changement, ou davantage",
+		"es": "Pide un cambio, o algo más",
+		"it": "Chiedi una modifica, o altro"
+	},
+	"Ask me again": {
+		"de": "Frag mich nochmal",
+		"fr": "Me redemander",
+		"es": "Pregúntame de nuevo",
+		"it": "Chiedimelo di nuovo"
+	},
+	"Ask other rooms once the task is done": {
+		"de": "Frag andere Räume, sobald die Aufgabe fertig ist",
+		"fr": "Interrogez d’autres salons une fois la tâche terminée",
+		"es": "Pregunta a otras salas cuando termine la tarea",
+		"it": "Chiedi ad altre stanze quando l’attività è finita"
+	},
+	"Back to Scheduled": {
+		"de": "Zurück zu „Geplant“",
+		"fr": "Retour à Planifié",
+		"es": "Volver a Programado",
+		"it": "Torna a Pianificate"
+	},
+	"Background job": {
+		"de": "Auftrag im Hintergrund",
+		"fr": "Mission en arrière-plan",
+		"es": "Trabajo en segundo plano",
+		"it": "Lavoro in background"
+	},
+	"Before your change": {
+		"de": "Vor deiner Änderung",
+		"fr": "Avant votre modification",
+		"es": "Antes de tu cambio",
+		"it": "Prima della tua modifica"
+	},
+	"Calendar": {
+		"de": "Kalender",
+		"fr": "Calendrier",
+		"es": "Calendario",
+		"it": "Calendario"
+	},
+	"Came {clockAt}": {
+		"de": "Kam {clockAt}",
+		"fr": "Arrivé {clockAt}",
+		"es": "Llegó {clockAt}",
+		"it": "Arrivato {clockAt}"
+	},
+	"Can't run: choose another model for this room": {
+		"de": "Kann nicht laufen: Wähl ein anderes Modell für diesen Raum",
+		"fr": "Exécution impossible : choisissez un autre modèle pour ce salon",
+		"es": "No se puede ejecutar: elige otro modelo para esta sala",
+		"it": "Non può partire: scegli un altro modello per questa stanza"
+	},
+	"Can't run: choose another time for it": {
+		"de": "Kann nicht laufen: Wähl eine andere Zeit",
+		"fr": "Exécution impossible : choisissez une autre heure",
+		"es": "No se puede ejecutar: elige otra hora",
+		"it": "Non può partire: scegli un altro orario"
+	},
+	"Can't run: this room's AI account isn't connected": {
+		"de": "Kann nicht laufen: Das KI-Konto dieses Raums ist nicht verbunden",
+		"fr": "Exécution impossible : le compte d’IA de ce salon n’est pas connecté",
+		"es": "No se puede ejecutar: la cuenta de IA de esta sala no está conectada",
+		"it": "Non può partire: l’account IA di questa stanza non è collegato"
+	},
+	"Carry on": {
+		"de": "Weitermachen",
+		"fr": "Continuer",
+		"es": "Continuar",
+		"it": "Continua"
+	},
+	"Change it": {
+		"de": "Ändern",
+		"fr": "Modifier",
+		"es": "Cambiarla",
+		"it": "Modificala"
+	},
+	"Change or stop it": {
+		"de": "Ändern oder stoppen",
+		"fr": "La modifier ou l’arrêter",
+		"es": "Cambiarlo o detenerlo",
+		"it": "Modificalo o fermalo"
+	},
+	"Change to a scheduled task: {name}": {
+		"de": "Änderung an einer geplanten Aufgabe: {name}",
+		"fr": "Modification d’une tâche planifiée : {name}",
+		"es": "Cambio en una tarea programada: {name}",
+		"it": "Modifica a un’attività pianificata: {name}"
+	},
+	"Changed again since then.": {
+		"de": "Seitdem noch einmal geändert.",
+		"fr": "Modifié de nouveau depuis.",
+		"es": "Se ha vuelto a cambiar desde entonces.",
+		"it": "Da allora è cambiato di nuovo."
+	},
+	"Changed below": {
+		"de": "Unten geändert",
+		"fr": "Modifiée plus bas",
+		"es": "Cambiado más abajo",
+		"it": "Modificata qui sotto"
+	},
+	"Changed below: {name}": {
+		"de": "Unten geändert: {name}",
+		"fr": "Modifiée plus bas : {name}",
+		"es": "Cambiado más abajo: {name}",
+		"it": "Modificata qui sotto: {name}"
+	},
+	"Changed.": {
+		"de": "Geändert.",
+		"fr": "Modifiée.",
+		"es": "Cambiado.",
+		"it": "Modificata."
+	},
+	"Changed. It holds from the next run on.": {
+		"de": "Geändert. Es gilt ab dem nächsten Mal.",
+		"fr": "Modifiée. Cela s’applique dès la prochaine exécution.",
+		"es": "Cambiado. Vale a partir de la próxima ejecución.",
+		"it": "Modificata. Vale dalla prossima esecuzione."
+	},
+	"Changing it now:": {
+		"de": "Wird jetzt geändert:",
+		"fr": "Modification en cours :",
+		"es": "Cambiándolo ahora:",
+		"it": "Modifica in corso:"
+	},
+	"Choose a day.": {
+		"de": "Wähl einen Tag.",
+		"fr": "Choisissez un jour.",
+		"es": "Elige un día.",
+		"it": "Scegli un giorno."
+	},
+	"Choose a folder.": {
+		"de": "Wähl einen Ordner.",
+		"fr": "Choisissez un dossier.",
+		"es": "Elige una carpeta.",
+		"it": "Scegli una cartella."
+	},
+	"Choose a folder…": {
+		"de": "Ordner wählen…",
+		"fr": "Choisir un dossier…",
+		"es": "Elegir una carpeta…",
+		"it": "Scegli una cartella…"
+	},
+	"Choose a room": {
+		"de": "Raum wählen",
+		"fr": "Choisir un salon",
+		"es": "Elegir una sala",
+		"it": "Scegli una stanza"
+	},
+	"Choose a room.": {
+		"de": "Wähl einen Raum.",
+		"fr": "Choisissez un salon.",
+		"es": "Elige una sala.",
+		"it": "Scegli una stanza."
+	},
+	"Choose a time.": {
+		"de": "Wähl eine Uhrzeit.",
+		"fr": "Choisissez une heure.",
+		"es": "Elige una hora.",
+		"it": "Scegli un orario."
+	},
+	"Choose a whole number of days, from 1 to {to}.": {
+		"de": "Wähl eine ganze Zahl von Tagen, von 1 bis {to}.",
+		"fr": "Choisissez un nombre entier de jours, de 1 à {to}.",
+		"es": "Elige un número entero de días, de 1 a {to}.",
+		"it": "Scegli un numero intero di giorni, da 1 a {to}."
+	},
+	"Choose a whole number of hours, from 1 to {to}.": {
+		"de": "Wähl eine ganze Zahl von Stunden, von 1 bis {to}.",
+		"fr": "Choisissez un nombre entier d’heures, de 1 à {to}.",
+		"es": "Elige un número entero de horas, de 1 a {to}.",
+		"it": "Scegli un numero intero di ore, da 1 a {to}."
+	},
+	"Choose a whole number of minutes, from 1 to {to}.": {
+		"de": "Wähl eine ganze Zahl von Minuten, von 1 bis {to}.",
+		"fr": "Choisissez un nombre entier de minutes, de 1 à {to}.",
+		"es": "Elige un número entero de minutos, de 1 a {to}.",
+		"it": "Scegli un numero intero di minuti, da 1 a {to}."
+	},
+	"Choose at least one day.": {
+		"de": "Wähl mindestens einen Tag.",
+		"fr": "Choisissez au moins un jour.",
+		"es": "Elige al menos un día.",
+		"it": "Scegli almeno un giorno."
+	},
+	"Choose its folder at your computer, on this card.": {
+		"de": "Wähl ihren Ordner an deinem Computer, auf dieser Karte.",
+		"fr": "Choisissez son dossier sur votre ordinateur, sur cette carte.",
+		"es": "Elige su carpeta en tu ordenador, en esta tarjeta.",
+		"it": "Scegli la sua cartella dal tuo computer, in questa scheda."
+	},
+	"Choose the folder": {
+		"de": "Ordner wählen",
+		"fr": "Choisir le dossier",
+		"es": "Elegir la carpeta",
+		"it": "Scegli la cartella"
+	},
+	"Choose when it should come": {
+		"de": "Wähl, wann sie kommen soll",
+		"fr": "Choisissez quand il doit venir",
+		"es": "Elige cuándo debe llegar",
+		"it": "Scegli quando deve arrivare"
+	},
+	"Choose when it should run": {
+		"de": "Wähl, wann sie laufen soll",
+		"fr": "Choisissez quand elle doit s’exécuter",
+		"es": "Elige cuándo debe ejecutarse",
+		"it": "Scegli quando deve essere eseguita"
+	},
+	"Choose when it should run.": {
+		"de": "Wähl, wann sie laufen soll.",
+		"fr": "Choisissez quand elle doit s’exécuter.",
+		"es": "Elige cuándo debe ejecutarse.",
+		"it": "Scegli quando deve essere eseguita."
+	},
+	"Close the report": {
+		"de": "Bericht schließen",
+		"fr": "Fermer le rapport",
+		"es": "Cerrar el informe",
+		"it": "Chiudi il report"
+	},
+	"Close “{jobName}”": {
+		"de": "„{jobName}“ schließen",
+		"fr": "Fermer « {jobName} »",
+		"es": "Cerrar «{jobName}»",
+		"it": "Chiudi “{jobName}”"
+	},
+	"Comes while your computer is awake and exxperts is open.": {
+		"de": "Kommt, solange dein Computer wach und exxperts offen ist.",
+		"fr": "Arrive tant que votre ordinateur est actif et exxperts ouvert.",
+		"es": "Llega mientras tu ordenador está activo y exxperts está abierto.",
+		"it": "Arriva mentre il tuo computer è attivo ed exxperts è aperto."
+	},
+	"Coming up": {
+		"de": "Als Nächstes",
+		"fr": "À venir",
+		"es": "Próximamente",
+		"it": "In arrivo"
+	},
+	"Completed.": {
+		"de": "Abgeschlossen.",
+		"fr": "Terminée.",
+		"es": "Completada.",
+		"it": "Completata."
+	},
+	"Couldn't look at the room's jobs": {
+		"de": "Konnte sich die Aufträge des Raums nicht ansehen",
+		"fr": "N’a pas pu regarder les missions du salon",
+		"es": "No ha podido mirar los trabajos de la sala",
+		"it": "Non ha potuto guardare i lavori della stanza"
+	},
+	"Couldn't open a page|Couldn't open {n} pages": {
+		"de": "Konnte eine Seite nicht öffnen|Konnte {n} Seiten nicht öffnen",
+		"fr": "N’a pas pu ouvrir une page|N’a pas pu ouvrir {n} pages",
+		"es": "No se ha podido abrir una página|No se han podido abrir {n} páginas",
+		"it": "Non ha potuto aprire una pagina|Non ha potuto aprire {n} pagine"
+	},
+	"Couldn't pass it on to a job": {
+		"de": "Ließ sich nicht an einen Auftrag weitergeben",
+		"fr": "N’a pas pu le transmettre à une mission",
+		"es": "No ha podido pasarlo a un trabajo",
+		"it": "Non ha potuto passarlo a un lavoro"
+	},
+	"Couldn't pass it on to {job}": {
+		"de": "Konnte es nicht an {job} weitergeben",
+		"fr": "N’a pas pu transmettre cela à {job}",
+		"es": "No ha podido pasarlo a {job}",
+		"it": "Non ha potuto passarlo a {job}"
+	},
+	"Couldn't pass your answer on to a job": {
+		"de": "Deine Antwort ließ sich nicht an einen Auftrag weitergeben",
+		"fr": "N’a pas pu transmettre votre réponse à une mission",
+		"es": "No ha podido pasar tu respuesta a un trabajo",
+		"it": "Non ha potuto passare la tua risposta a un lavoro"
+	},
+	"Couldn't pass your answer on to {job}": {
+		"de": "Konnte deine Antwort nicht an {job} weitergeben",
+		"fr": "N’a pas pu transmettre votre réponse à {job}",
+		"es": "No ha podido pasar tu respuesta a {job}",
+		"it": "Non ha potuto passare la tua risposta a {job}"
+	},
+	"Couldn't reach your {apps}": {
+		"de": "Nicht erreicht: {apps}",
+		"fr": "Impossible de joindre {apps}",
+		"es": "No se ha podido conectar con tu {apps}",
+		"it": "Non ha potuto raggiungere: {apps}"
+	},
+	"Couldn't save, try again": {
+		"de": "Nicht gespeichert, nochmal versuchen",
+		"fr": "Échec de l’enregistrement, réessayer",
+		"es": "No se ha guardado, reintentar",
+		"it": "Non salvato, riprova"
+	},
+	"Couldn't stop a job": {
+		"de": "Ein Auftrag ließ sich nicht stoppen",
+		"fr": "N’a pas pu arrêter une mission",
+		"es": "No ha podido detener un trabajo",
+		"it": "Non ha potuto fermare un lavoro"
+	},
+	"Couldn't stop {job}": {
+		"de": "Konnte {job} nicht stoppen",
+		"fr": "N’a pas pu arrêter {job}",
+		"es": "No ha podido detener {job}",
+		"it": "Non ha potuto fermare {job}"
+	},
+	"Create task": {
+		"de": "Aufgabe erstellen",
+		"fr": "Créer la tâche",
+		"es": "Crear tarea",
+		"it": "Crea attività"
+	},
+	"Created": {
+		"de": "Erstellt",
+		"fr": "C’est créé",
+		"es": "Creada",
+		"it": "Creata"
+	},
+	"Created, and switched off": {
+		"de": "Erstellt und ausgeschaltet",
+		"fr": "C’est créé, mais désactivé",
+		"es": "Creada y desactivada",
+		"it": "Creata, e disattivata"
+	},
+	"Created. It starts while your computer is awake and exxperts is open, and tells you in this room.": {
+		"de": "Erstellt. Sie startet, solange dein Computer wach und exxperts offen ist, und sagt es dir in diesem Raum.",
+		"fr": "C’est créé. La tâche démarre tant que votre ordinateur est actif et exxperts ouvert, et vous prévient dans ce salon.",
+		"es": "Creada. Empieza mientras tu ordenador está activo y exxperts abierto, y te avisa en esta sala.",
+		"it": "Creata. Parte mentre il computer è attivo ed exxperts è aperto, e ti avvisa in questa stanza."
+	},
+	"Created. Next run: {momentWords}": {
+		"de": "Erstellt. Läuft das nächste Mal {momentWords}",
+		"fr": "C’est créé. Prochaine exécution : {momentWords}",
+		"es": "Creada. Próxima ejecución: {momentWords}",
+		"it": "Creata. Prossima esecuzione: {momentWords}"
+	},
+	"Custom": {
+		"de": "Eigene Wahl",
+		"fr": "Personnalisé",
+		"es": "Personalizado",
+		"it": "Personalizzato"
+	},
+	"Custom schedule: {type} {schedule}": {
+		"de": "Eigener Zeitplan: {type} {schedule}",
+		"fr": "Horaire personnalisé : {type} {schedule}",
+		"es": "Horario personalizado: {type} {schedule}",
+		"it": "Pianificazione personalizzata: {type} {schedule}"
+	},
+	"Date": {
+		"de": "Datum",
+		"fr": "Date",
+		"es": "Fecha",
+		"it": "Data"
+	},
+	"Dates that come up in the next two weeks": {
+		"de": "Termine in den nächsten zwei Wochen",
+		"fr": "Les dates qui arrivent dans les deux prochaines semaines",
+		"es": "Fechas de las próximas dos semanas",
+		"it": "Le date delle prossime due settimane"
+	},
+	"Day": {
+		"de": "Tag",
+		"fr": "Jour",
+		"es": "Día",
+		"it": "Giorno"
+	},
+	"Day of the week": {
+		"de": "Wochentag",
+		"fr": "Jour de la semaine",
+		"es": "Día de la semana",
+		"it": "Giorno della settimana"
+	},
+	"Days": {
+		"de": "Tage",
+		"fr": "Jours",
+		"es": "Días",
+		"it": "Giorni"
+	},
+	"Delete report": {
+		"de": "Bericht löschen",
+		"fr": "Supprimer le rapport",
+		"es": "Eliminar informe",
+		"it": "Elimina report"
+	},
+	"Delete this task?": {
+		"de": "Diese Aufgabe löschen?",
+		"fr": "Supprimer cette tâche ?",
+		"es": "¿Eliminar esta tarea?",
+		"it": "Eliminare questa attività?"
+	},
+	"Delete 1 task folder": {
+		"de": "1 Aufgabenordner löschen",
+		"fr": "Supprimer 1 dossier de mission",
+		"es": "Eliminar 1 carpeta de tarea",
+		"it": "Elimina 1 cartella del lavoro"
+	},
+	"Delete {candidates} task folders": {
+		"de": "{candidates} Aufgabenordner löschen",
+		"fr": "Supprimer {candidates} dossiers de missions",
+		"es": "Eliminar {candidates} carpetas de tareas",
+		"it": "Elimina {candidates} cartelle dei lavori"
+	},
+	"Did not run.": {
+		"de": "Nicht gelaufen.",
+		"fr": "Non exécutée.",
+		"es": "No se ejecutó.",
+		"it": "Non eseguita."
+	},
+	"Did not run. The conversation it was waiting for has ended.": {
+		"de": "Nicht gelaufen. Die Unterhaltung, auf die sie wartete, ist beendet.",
+		"fr": "Non exécutée. La conversation qu’elle attendait est terminée.",
+		"es": "No se ejecutó. La conversación que esperaba ha terminado.",
+		"it": "Non eseguita. La conversazione che aspettava è finita."
+	},
+	"Didn't finish": {
+		"de": "Nicht fertig geworden",
+		"fr": "N’a pas abouti",
+		"es": "No ha terminado",
+		"it": "Non è arrivato alla fine"
+	},
+	"Didn't finish its last step": {
+		"de": "Der letzte Schritt wurde nicht fertig",
+		"fr": "N’a pas terminé sa dernière étape",
+		"es": "No terminó su último paso",
+		"it": "Ultimo passaggio non completato"
+	},
+	"Didn't finish last time": {
+		"de": "Letztes Mal nicht fertig geworden",
+		"fr": "Pas terminée la dernière fois",
+		"es": "No terminó la última vez",
+		"it": "Non completata l’ultima volta"
+	},
+	"Didn't run": {
+		"de": "Nicht gelaufen",
+		"fr": "Non exécutée",
+		"es": "No se ejecutó",
+		"it": "Non eseguita"
+	},
+	"Didn't run {when}, as exxperts was closed": {
+		"de": "Ist {when} nicht gelaufen, weil exxperts geschlossen war",
+		"fr": "Non exécutée {when}, car exxperts était fermé",
+		"es": "No se ejecutó {when} porque exxperts estaba cerrado",
+		"it": "Non eseguita {when}, perché exxperts era chiuso"
+	},
+	"Didn't run {when}, as this computer slept": {
+		"de": "Ist {when} nicht gelaufen, weil dieser Computer schlief",
+		"fr": "Non exécutée {when}, car cet ordinateur était en veille",
+		"es": "No se ejecutó {when} porque este ordenador estaba suspendido",
+		"it": "Non eseguita {when}, perché questo computer era in stop"
+	},
+	"Dismiss: nothing is deleted": {
+		"de": "Ausblenden: Es wird nichts gelöscht",
+		"fr": "Fermer : rien n’est supprimé",
+		"es": "Descartar: no se elimina nada",
+		"it": "Chiudi: nulla viene eliminato"
+	},
+	"Do it": {
+		"de": "Machen",
+		"fr": "Le faire",
+		"es": "Hacerlo",
+		"it": "Fallo"
+	},
+	"Do it: {job}": {
+		"de": "Machen: {job}",
+		"fr": "Le faire : {job}",
+		"es": "Hacerlo: {job}",
+		"it": "Fallo: {job}"
+	},
+	"Done after your yes": {
+		"de": "Erledigt nach deinem Ja",
+		"fr": "Terminée après votre accord",
+		"es": "Hecho tras tu aprobación",
+		"it": "Fatto dopo il tuo sì"
+	},
+	"Done.": {
+		"de": "Erledigt.",
+		"fr": "Fait.",
+		"es": "Hecho.",
+		"it": "Fatto."
+	},
+	"Done. It comes again in this room.": {
+		"de": "Erledigt. Die Aufgabe kommt wieder in diesem Raum.",
+		"fr": "C’est fait. Il revient dans ce salon.",
+		"es": "Hecho. Volverá a llegar a esta sala.",
+		"it": "Fatto. Arriverà di nuovo in questa stanza."
+	},
+	"Done. It comes again in {roomName}.": {
+		"de": "Erledigt. Die Aufgabe kommt wieder in {roomName}.",
+		"fr": "C’est fait. Il revient dans {roomName}.",
+		"es": "Hecho. Volverá a llegar a {roomName}.",
+		"it": "Fatto. Arriverà di nuovo in {roomName}."
+	},
+	"Due": {
+		"de": "Fällig",
+		"fr": "À faire",
+		"es": "Pendiente",
+		"it": "Da fare"
+	},
+	"Due {sinceWords}.": {
+		"de": "Fällig {sinceWords}.",
+		"fr": "À faire {sinceWords}.",
+		"es": "Pendiente {sinceWords}.",
+		"it": "Da fare {sinceWords}."
+	},
+	"Earlier month": {
+		"de": "Monat davor",
+		"fr": "Mois précédent",
+		"es": "Mes anterior",
+		"it": "Mese precedente"
+	},
+	"Earlier week": {
+		"de": "Woche davor",
+		"fr": "Semaine précédente",
+		"es": "Semana anterior",
+		"it": "Settimana precedente"
+	},
+	"Edit task": {
+		"de": "Aufgabe bearbeiten",
+		"fr": "Modifier la tâche",
+		"es": "Editar tarea",
+		"it": "Modifica attività"
+	},
+	"End of the day": {
+		"de": "Tagesabschluss",
+		"fr": "Fin de la journée",
+		"es": "Fin del día",
+		"it": "Fine giornata"
+	},
+	"Every day": {
+		"de": "Jeden Tag",
+		"fr": "Chaque jour",
+		"es": "Cada día",
+		"it": "Ogni giorno"
+	},
+	"Every day at {clockOf}": {
+		"de": "Jeden Tag um {clockOf}",
+		"fr": "Chaque jour à {clockOf}",
+		"es": "Cada día a las {clockOf}",
+		"it": "Ogni giorno alle {clockOf}"
+	},
+	"Every day at {time}": {
+		"de": "Jeden Tag um {time}",
+		"fr": "Chaque jour à {time}",
+		"es": "Cada día a las {time}",
+		"it": "Ogni giorno alle {time}"
+	},
+	"Every day|Every {n} days": {
+		"de": "Jeden Tag|Alle {n} Tage",
+		"fr": "Chaque jour|Tous les {n} jours",
+		"es": "Cada día|Cada {n} días",
+		"it": "Ogni giorno|Ogni {n} giorni"
+	},
+	"Every hour": {
+		"de": "Jede Stunde",
+		"fr": "Chaque heure",
+		"es": "Cada hora",
+		"it": "Ogni ora"
+	},
+	"Every hour|Every {n} hours": {
+		"de": "Jede Stunde|Alle {n} Stunden",
+		"fr": "Chaque heure|Toutes les {n} heures",
+		"es": "Cada hora|Cada {n} horas",
+		"it": "Ogni ora|Ogni {n} ore"
+	},
+	"Every minute|Every {n} minutes": {
+		"de": "Jede Minute|Alle {n} Minuten",
+		"fr": "Chaque minute|Toutes les {n} minutes",
+		"es": "Cada minuto|Cada {n} minutos",
+		"it": "Ogni minuto|Ogni {n} minuti"
+	},
+	"Every month": {
+		"de": "Jeden Monat",
+		"fr": "Chaque mois",
+		"es": "Cada mes",
+		"it": "Ogni mese"
+	},
+	"Every time, also when nothing is new": {
+		"de": "Jedes Mal, auch wenn es nichts Neues gibt",
+		"fr": "À chaque fois, même s’il n’y a rien de nouveau",
+		"es": "Siempre, aunque no haya nada nuevo",
+		"it": "Ogni volta, anche se non c’è nulla di nuovo"
+	},
+	"Every week": {
+		"de": "Jede Woche",
+		"fr": "Chaque semaine",
+		"es": "Cada semana",
+		"it": "Ogni settimana"
+	},
+	"Every week: {job}": {
+		"de": "Jede Woche: {job}",
+		"fr": "Chaque semaine : {job}",
+		"es": "Cada semana: {job}",
+		"it": "Ogni settimana: {job}"
+	},
+	"Every weekday": {
+		"de": "Montag bis Freitag",
+		"fr": "En semaine",
+		"es": "De lunes a viernes",
+		"it": "Dal lunedì al venerdì"
+	},
+	"Every weekday at {time}": {
+		"de": "Montag bis Freitag um {time}",
+		"fr": "En semaine à {time}",
+		"es": "De lunes a viernes a las {time}",
+		"it": "Dal lunedì al venerdì alle {time}"
+	},
+	"Every weekend at {time}": {
+		"de": "Jedes Wochenende um {time}",
+		"fr": "Chaque week-end à {time}",
+		"es": "Cada fin de semana a las {time}",
+		"it": "Ogni fine settimana alle {time}"
+	},
+	"Every {DAYS} at {time}": {
+		"de": "Jeden {DAYS} um {time}",
+		"fr": "Chaque {DAYS} à {time}",
+		"es": "Cada {DAYS} a las {time}",
+		"it": "Ogni {DAYS} alle {time}"
+	},
+	"Every {days} at {time}": {
+		"de": "Jeden {days} um {time}",
+		"fr": "Chaque {days} à {time}",
+		"es": "Cada {days} a las {time}",
+		"it": "Ogni {days} alle {time}"
+	},
+	"Every {select}": {
+		"de": "Jeden {select}",
+		"fr": "Chaque {select}",
+		"es": "Cada {select}",
+		"it": "Ogni {select}"
+	},
+	"Failed to delete scheduled task.": {
+		"de": "Die geplante Aufgabe konnte nicht gelöscht werden.",
+		"fr": "La tâche planifiée n’a pas pu être supprimée.",
+		"es": "No se ha podido eliminar la tarea programada.",
+		"it": "Non è stato possibile eliminare l’attività pianificata."
+	},
+	"Failed to load past task runs.": {
+		"de": "Die vergangenen Läufe konnten nicht geladen werden.",
+		"fr": "Les exécutions passées des tâches n’ont pas pu être chargées.",
+		"es": "No se han podido cargar las ejecuciones anteriores de las tareas.",
+		"it": "Non è stato possibile caricare le esecuzioni passate delle attività."
+	},
+	"Failed to load scheduled tasks.": {
+		"de": "Die geplanten Aufgaben konnten nicht geladen werden.",
+		"fr": "Les tâches planifiées n’ont pas pu être chargées.",
+		"es": "No se han podido cargar las tareas programadas.",
+		"it": "Non è stato possibile caricare le attività pianificate."
+	},
+	"Failed to save scheduled task.": {
+		"de": "Die geplante Aufgabe konnte nicht gespeichert werden.",
+		"fr": "La tâche planifiée n’a pas pu être enregistrée.",
+		"es": "No se ha podido guardar la tarea programada.",
+		"it": "Non è stato possibile salvare l’attività pianificata."
+	},
+	"Failed to update scheduled task.": {
+		"de": "Die geplante Aufgabe konnte nicht aktualisiert werden.",
+		"fr": "La tâche planifiée n’a pas pu être mise à jour.",
+		"es": "No se ha podido actualizar la tarea programada.",
+		"it": "Non è stato possibile aggiornare l’attività pianificata."
+	},
+	"File not made yet": {
+		"de": "Datei noch nicht erstellt",
+		"fr": "Fichier pas encore créé",
+		"es": "Archivo aún sin crear",
+		"it": "File non ancora creato"
+	},
+	"Files it made": {
+		"de": "Dateien, die dabei entstanden sind",
+		"fr": "Fichiers créés",
+		"es": "Archivos que ha creado",
+		"it": "File che ha creato"
+	},
+	"First run: {momentWords}. Your computer must be awake and exxperts open.": {
+		"de": "Läuft das erste Mal {momentWords}. Dein Computer muss dann wach und exxperts offen sein.",
+		"fr": "Première exécution : {momentWords}. Votre ordinateur doit être actif et exxperts ouvert.",
+		"es": "Primera ejecución: {momentWords}. Tu ordenador tiene que estar activo, con exxperts abierto.",
+		"it": "Prima esecuzione: {momentWords}. Il tuo computer deve essere attivo ed exxperts aperto."
+	},
+	"Folder": {
+		"de": "Ordner",
+		"fr": "Dossier",
+		"es": "Carpeta",
+		"it": "Cartella"
+	},
+	"Free up task storage": {
+		"de": "Speicherplatz von Aufgaben freigeben",
+		"fr": "Libérer l’espace des missions",
+		"es": "Liberar espacio de tareas",
+		"it": "Libera spazio dai vecchi lavori"
+	},
+	"Friday": {
+		"de": "Freitag",
+		"fr": "vendredi",
+		"es": "viernes",
+		"it": "venerdì"
+	},
+	"From the note": {
+		"de": "Aus der Notiz",
+		"fr": "D’après la note",
+		"es": "De la nota",
+		"it": "Dalla nota"
+	},
+	"From the open item": {
+		"de": "Aus dem offenen Punkt",
+		"fr": "D’après le point en suspens",
+		"es": "Del pendiente",
+		"it": "Dal punto aperto"
+	},
+	"From then on:": {
+		"de": "Von da an:",
+		"fr": "À partir de là :",
+		"es": "A partir de entonces:",
+		"it": "Da allora in poi:"
+	},
+	"Give a room a task and a time. The answer waits for you in the room.": {
+		"de": "Gib einem Raum eine Aufgabe und eine Zeit. Die Antwort wartet im Raum auf dich.",
+		"fr": "Donnez à un salon une tâche et une heure. La réponse vous attend dans le salon.",
+		"es": "Dale a una sala una tarea y una hora. La respuesta te espera en la sala.",
+		"it": "Dai a una stanza un’attività e un orario. La risposta ti aspetta nella stanza."
+	},
+	"Give a room a task and a time. The answer waits for you in the room. You have no room yet.": {
+		"de": "Gib einem Raum eine Aufgabe und eine Zeit. Die Antwort wartet im Raum auf dich. Du hast noch keinen Raum.",
+		"fr": "Donnez à un salon une tâche et une heure. La réponse vous attend dans le salon. Vous n’avez pas encore de salon.",
+		"es": "Dale a una sala una tarea y una hora. La respuesta te espera en la sala. Aún no tienes ninguna sala.",
+		"it": "Dai a una stanza un’attività e un orario. La risposta ti aspetta nella stanza. Non hai ancora nessuna stanza."
+	},
+	"Go on, up to {limitWords} more": {
+		"de": "Weiter, noch bis zu {limitWords}",
+		"fr": "Reprendre, jusqu’à {limitWords} de plus",
+		"es": "Seguir, hasta {limitWords} más",
+		"it": "Continua, fino a {limitWords} in più"
+	},
+	"Go through everything that is still open in this room and tell me what to do this week, the most urgent first.": {
+		"de": "Geh alles durch, was in diesem Raum noch offen ist, und sag mir, was diese Woche zu tun ist, das Dringendste zuerst.",
+		"fr": "Passez en revue tout ce qui est encore en suspens dans ce salon et dites-moi quoi faire cette semaine, le plus urgent d’abord.",
+		"es": "Repasa todo lo que sigue pendiente en esta sala y dime qué hacer esta semana, lo más urgente primero.",
+		"it": "Guarda tutto quello che è ancora aperto in questa stanza e dimmi cosa fare questa settimana, dal più urgente."
+	},
+	"Go to the room": {
+		"de": "Zum Raum",
+		"fr": "Aller au salon",
+		"es": "Ir a la sala",
+		"it": "Vai alla stanza"
+	},
+	"Go to the room to open it|Go to the room to open them": {
+		"de": "Geh in den Raum, um sie zu öffnen|Geh in den Raum, um sie zu öffnen",
+		"fr": "Aller au salon pour l’ouvrir|Aller au salon pour les ouvrir",
+		"es": "Ir a la sala para abrirlo|Ir a la sala para abrirlos",
+		"it": "Vai alla stanza per aprirlo|Vai alla stanza per aprirli"
+	},
+	"How many": {
+		"de": "Wie viele",
+		"fr": "Combien",
+		"es": "Cuántos",
+		"it": "Quanti"
+	},
+	"How often": {
+		"de": "Wie oft",
+		"fr": "Fréquence",
+		"es": "Con qué frecuencia",
+		"it": "Ogni quanto"
+	},
+	"Name every website it needs. You may not be here to allow one later.": {
+		"de": "Nenn jede Website, die sie braucht. Vielleicht bist du später nicht da, um eine zu erlauben.",
+		"fr": "Nommez chaque site web qu’il lui faut. Vous ne serez peut-être pas là pour en autoriser un plus tard.",
+		"es": "Nombra cada sitio web que necesite. Puede que no estés aquí para permitir uno más tarde.",
+		"it": "Indica ogni sito che le serve. Potresti non esserci per consentirne uno dopo."
+	},
+	"A mail it writes to someone waits until you press Send.": {
+		"de": "Eine Mail, die sie jemandem schreibt, wartet, bis du auf „Senden“ drückst.",
+		"fr": "Un mail qu’elle écrit à quelqu’un attend que vous appuyiez sur Envoyer.",
+		"es": "Un correo que escriba a alguien espera hasta que pulses Enviar.",
+		"it": "Una mail che scrive a qualcuno aspetta finché non premi Invia."
+	},
+	"If your computer sleeps then, or exxperts is closed, it comes as soon as both are back.": {
+		"de": "Wenn dein Computer dann schläft oder exxperts geschlossen ist, kommt sie, sobald beide wieder da sind.",
+		"fr": "Si votre ordinateur est alors en veille ou exxperts fermé, il vient dès que les deux sont de nouveau actifs.",
+		"es": "Si a esa hora tu ordenador está suspendido o exxperts está cerrado, llega en cuanto ambos vuelvan a estar en marcha.",
+		"it": "Se in quel momento il computer è in stop o exxperts è chiuso, arriva appena tornano entrambi."
+	},
+	"It could come {slowerWords} instead.": {
+		"de": "Der Bericht könnte stattdessen {slowerWords} kommen.",
+		"fr": "Il pourrait plutôt arriver à ce rythme : {slowerWords}.",
+		"es": "En su lugar, podría llegar {slowerWords}.",
+		"it": "Potrebbe invece arrivare {slowerWords}."
+	},
+	"It is still on": {
+		"de": "Noch ist sie an",
+		"fr": "C’est encore actif",
+		"es": "Sigue activo por ahora",
+		"it": "Per ora è ancora attiva"
+	},
+	"It wasn't done": {
+		"de": "Es wurde nicht gemacht",
+		"fr": "Ce n’a pas été fait",
+		"es": "No se ha hecho",
+		"it": "Non è stato fatto"
+	},
+	"It works beside the room's chat. You see each step there.": {
+		"de": "Es läuft neben dem Chat des Raums. Du siehst dort jeden Schritt.",
+		"fr": "Il travaille à côté du chat du salon. Vous y voyez chaque étape.",
+		"es": "Trabaja junto al chat de la sala. Allí ves cada paso.",
+		"it": "Lavora accanto alla chat della stanza. Lì vedi ogni passaggio."
+	},
+	"Its reports: “{report}”": {
+		"de": "Ihre Berichte: „{report}“",
+		"fr": "Ses rapports : « {report} »",
+		"es": "Sus informes: «{report}»",
+		"it": "I suoi report: “{report}”"
+	},
+	"Its time has passed.": {
+		"de": "Ihre Zeit ist vorbei.",
+		"fr": "Son heure est passée.",
+		"es": "Su hora ya ha pasado.",
+		"it": "Il suo orario è passato."
+	},
+	"Keep as it is: {name}": {
+		"de": "Lassen, wie es ist: {name}",
+		"fr": "Garder tel quel : {name}",
+		"es": "Dejar como está: {name}",
+		"it": "Lascia com’è: {name}"
+	},
+	"Last time {rooms}, for about ${last}.": {
+		"de": "Letztes Mal {rooms}, für etwa ${last}.",
+		"fr": "La dernière fois, {rooms}, pour environ {last} $.",
+		"es": "La última vez {rooms}, por unos {last} $.",
+		"it": "L’ultima volta: {rooms}, per circa ${last}."
+	},
+	"Last time {rooms}, for less than $0.01.": {
+		"de": "Letztes Mal {rooms}, für weniger als $0.01.",
+		"fr": "La dernière fois, {rooms}, pour moins de 0,01 $.",
+		"es": "La última vez {rooms}, por menos de 0,01 $.",
+		"it": "L’ultima volta: {rooms}, per meno di $0,01."
+	},
+	"Last time {rooms}, within your subscription.": {
+		"de": "Letztes Mal {rooms}, innerhalb deines Abos.",
+		"fr": "La dernière fois, {rooms}, dans le cadre de votre abonnement.",
+		"es": "La última vez {rooms}, dentro de tu suscripción.",
+		"it": "L’ultima volta: {rooms}, nel tuo abbonamento."
+	},
+	"Last time {rooms}.": {
+		"de": "Letztes Mal {rooms}.",
+		"fr": "La dernière fois, {rooms}.",
+		"es": "La última vez {rooms}.",
+		"it": "L’ultima volta: {rooms}."
+	},
+	"Later month": {
+		"de": "Monat danach",
+		"fr": "Mois suivant",
+		"es": "Mes siguiente",
+		"it": "Mese successivo"
+	},
+	"Later week": {
+		"de": "Woche danach",
+		"fr": "Semaine suivante",
+		"es": "Semana siguiente",
+		"it": "Settimana successiva"
+	},
+	"Learning is off in this room: turn it on in its chat": {
+		"de": "Das Lernen ist in diesem Raum aus: Schalte es in seinem Chat ein",
+		"fr": "L’apprentissage est désactivé dans ce salon : activez-le dans son chat",
+		"es": "El aprendizaje está desactivado en esta sala: actívalo en su chat",
+		"it": "L’apprendimento non è attivo in questa stanza: attivalo nella sua chat"
+	},
+	"Left out a step that needed your yes": {
+		"de": "Hat einen Schritt ausgelassen, der dein Ja brauchte",
+		"fr": "A laissé de côté une étape qui demandait votre accord",
+		"es": "Omitió un paso que necesitaba tu aprobación",
+		"it": "Ha saltato un passaggio che richiedeva il tuo sì"
+	},
+	"Less often": {
+		"de": "Seltener",
+		"fr": "Moins souvent",
+		"es": "Menos a menudo",
+		"it": "Meno spesso"
+	},
+	"Less often: {name}": {
+		"de": "Seltener: {name}",
+		"fr": "Moins souvent : {name}",
+		"es": "Menos a menudo: {name}",
+		"it": "Meno spesso: {name}"
+	},
+	"Let this room do something by itself, like a news summary every morning.": {
+		"de": "Lass diesen Raum etwas von selbst tun, zum Beispiel jeden Morgen die Nachrichten zusammenfassen.",
+		"fr": "Laissez ce salon faire quelque chose tout seul, par exemple un résumé de l’actualité chaque matin.",
+		"es": "Deja que esta sala haga algo por su cuenta, como un resumen de noticias cada mañana.",
+		"it": "Lascia che questa stanza faccia qualcosa da sola, come un riassunto delle notizie ogni mattina."
+	},
+	"Look through the dates in this room's notes and what is still to do. Tell me which come up in the next two weeks and what I should prepare for each.": {
+		"de": "Geh die Termine in den Notizen und offenen Punkten dieses Raums durch. Sag mir, welche in den nächsten zwei Wochen anstehen und was ich für jeden vorbereiten sollte.",
+		"fr": "Parcourez les dates dans les notes et les points en suspens de ce salon. Dites-moi lesquelles tombent dans les deux prochaines semaines et ce que je dois préparer pour chacune.",
+		"es": "Revisa las fechas de las notas y los pendientes de esta sala. Dime cuáles llegan en las próximas dos semanas y qué debería preparar para cada una.",
+		"it": "Guarda le date nelle note e nei punti aperti di questa stanza. Dimmi quali cadono nelle prossime due settimane e cosa dovrei preparare per ognuna."
+	},
+	"Look up today's price of what we want to buy in this room. Tell me when it is lower than the last time you looked, and where.": {
+		"de": "Schau nach, was das, was wir in diesem Raum kaufen wollen, heute kostet. Sag mir, wenn der Preis niedriger ist als beim letzten Nachschauen, und wo.",
+		"fr": "Cherchez le prix du jour de ce que nous voulons acheter dans ce salon. Dites-moi quand il est plus bas que la dernière fois que vous avez regardé, et où.",
+		"es": "Busca el precio de hoy de lo que queremos comprar en esta sala. Dime cuándo es más bajo que la última vez que miraste, y dónde.",
+		"it": "Cerca il prezzo di oggi di ciò che vogliamo comprare in questa stanza. Dimmi quando è più basso dell’ultima volta che hai guardato, e dove."
+	},
+	"Looked at the room's jobs": {
+		"de": "Die Aufträge des Raums angesehen",
+		"fr": "A regardé les missions du salon",
+		"es": "Ha mirado los trabajos de la sala",
+		"it": "Ha guardato i lavori della stanza"
+	},
+	"Looked at {job}": {
+		"de": "{job} angesehen",
+		"fr": "A regardé {job}",
+		"es": "Ha mirado {job}",
+		"it": "Ha guardato {job}"
+	},
+	"Looking at the room's jobs": {
+		"de": "Sieht sich die Aufträge des Raums an",
+		"fr": "Regarde les missions du salon",
+		"es": "Mirando los trabajos de la sala",
+		"it": "Sta guardando i lavori della stanza"
+	},
+	"Looking it up…": {
+		"de": "Schaut nach…",
+		"fr": "Vérification…",
+		"es": "Buscándolo…",
+		"it": "Ricerca in corso…"
+	},
+	"Looking through your notes for something to do…": {
+		"de": "Sucht in deinen Notizen nach etwas, das zu tun ist…",
+		"fr": "Recherche de quelque chose à faire dans vos notes…",
+		"es": "Buscando en tus notas algo que hacer…",
+		"it": "Cerco nelle tue note qualcosa da fare…"
+	},
+	"Mail to {person}": {
+		"de": "Mail an {person}",
+		"fr": "Mail à {person}",
+		"es": "Correo a {person}",
+		"it": "Mail a {person}"
+	},
+	"Mail to {person} and {others} more": {
+		"de": "Mail an {person} und {others} weitere",
+		"fr": "Mail à {person} et {others} de plus",
+		"es": "Correo a {person} y {others} más",
+		"it": "Mail a {person} (+{others})"
+	},
+	"Mail to {person} and {others} more: {about}": {
+		"de": "Mail an {person} und {others} weitere: {about}",
+		"fr": "Mail à {person} et {others} de plus : {about}",
+		"es": "Correo a {person} y {others} más: {about}",
+		"it": "Mail a {person} (+{others}): {about}"
+	},
+	"Mail to {person}: {about}": {
+		"de": "Mail an {person}: {about}",
+		"fr": "Mail à {person} : {about}",
+		"es": "Correo a {person}: {about}",
+		"it": "Mail a {person}: {about}"
+	},
+	"Make the file": {
+		"de": "Datei erstellen",
+		"fr": "Créer le fichier",
+		"es": "Crear el archivo",
+		"it": "Crea il file"
+	},
+	"Make the {kind} file": {
+		"de": "{kind}-Datei erstellen",
+		"fr": "Créer le fichier {kind}",
+		"es": "Crear el archivo {kind}",
+		"it": "Crea il file {kind}"
+	},
+	"May have gone through": {
+		"de": "Ist vielleicht durchgegangen",
+		"fr": "A peut-être abouti",
+		"es": "Puede que se haya completado",
+		"it": "Potrebbe essere andato a buon fine"
+	},
+	"Minutes, hours or days": {
+		"de": "Minuten, Stunden oder Tage",
+		"fr": "Minutes, heures ou jours",
+		"es": "Minutos, horas o días",
+		"it": "Minuti, ore o giorni"
+	},
+	"Monday": {
+		"de": "Montag",
+		"fr": "lundi",
+		"es": "lunes",
+		"it": "lunedì"
+	},
+	"Month": {
+		"de": "Monat",
+		"fr": "Mois",
+		"es": "Mes",
+		"it": "Mese"
+	},
+	"More for this report": {
+		"de": "Mehr zu diesem Bericht",
+		"fr": "Plus d’actions pour ce rapport",
+		"es": "Más opciones para este informe",
+		"it": "Altro per questo report"
+	},
+	"Morning news": {
+		"de": "Nachrichten am Morgen",
+		"fr": "Actualités du matin",
+		"es": "Noticias de la mañana",
+		"it": "Notizie del mattino"
+	},
+	"Named from its instructions": {
+		"de": "Nach den Anweisungen benannt",
+		"fr": "Nommée d’après ses instructions",
+		"es": "El nombre sale de sus instrucciones",
+		"it": "Prende il nome dalle istruzioni"
+	},
+	"Needs your answer": {
+		"de": "Braucht deine Antwort",
+		"fr": "A besoin de votre réponse",
+		"es": "Necesita tu respuesta",
+		"it": "Serve la tua risposta"
+	},
+	"New task": {
+		"de": "Neue Aufgabe",
+		"fr": "Nouvelle tâche",
+		"es": "Nueva tarea",
+		"it": "Nuova attività"
+	},
+	"New task when a file arrives": {
+		"de": "Neue Aufgabe, wenn eine Datei ankommt",
+		"fr": "Nouvelle tâche quand un fichier arrive",
+		"es": "Nueva tarea cuando llegue un archivo",
+		"it": "Nuova attività quando arriva un file"
+	},
+	"News about what a room works on": {
+		"de": "Neues zu dem, woran ein Raum arbeitet",
+		"fr": "Les nouvelles du sujet dont s’occupe un salon",
+		"es": "Novedades sobre el tema de una sala",
+		"it": "Notizie su ciò a cui lavora una stanza"
+	},
+	"Next run: {momentWords}. Your computer must be awake and exxperts open.": {
+		"de": "Läuft das nächste Mal {momentWords}. Dein Computer muss dann wach und exxperts offen sein.",
+		"fr": "Prochaine exécution : {momentWords}. Votre ordinateur doit être actif et exxperts ouvert.",
+		"es": "Próxima ejecución: {momentWords}. Tu ordenador tiene que estar activo, con exxperts abierto.",
+		"it": "Prossima esecuzione: {momentWords}. Il tuo computer deve essere attivo ed exxperts aperto."
+	},
+	"Next: {dayFirst}": {
+		"de": "Als Nächstes: {dayFirst}",
+		"fr": "Prochaine fois : {dayFirst}",
+		"es": "Próxima: {dayFirst}",
+		"it": "Prossima: {dayFirst}"
+	},
+	"No, leave it": {
+		"de": "Nein, lass es",
+		"fr": "Non, ne rien faire",
+		"es": "No, déjalo",
+		"it": "No, lascia stare"
+	},
+	"Nobody watched while this was made, so look it over before you use it.|Nobody watched while these were made, so look them over before you use them.": {
+		"de": "Niemand hat zugesehen, als das entstand, also sieh es dir an, bevor du es benutzt.|Niemand hat zugesehen, als diese Dateien entstanden, also sieh sie dir an, bevor du sie benutzt.",
+		"fr": "Personne ne surveillait pendant la création de ce fichier : relisez-le avant de l’utiliser.|Personne ne surveillait pendant la création de ces fichiers : relisez-les avant de les utiliser.",
+		"es": "Nadie miraba mientras se hacía esto, así que revísalo antes de usarlo.|Nadie miraba mientras se hacían, así que revísalos antes de usarlos.",
+		"it": "Nessuno ha seguito la creazione di questo file, quindi controllalo prima di usarlo.|Nessuno ha seguito la creazione di questi file, quindi controllali prima di usarli."
+	},
+	"Not changed yet.": {
+		"de": "Noch nicht geändert.",
+		"fr": "Pas encore modifiée.",
+		"es": "Aún no se ha cambiado.",
+		"it": "Non ancora modificata."
+	},
+	"Not created yet.": {
+		"de": "Noch nicht erstellt.",
+		"fr": "Pas encore créé.",
+		"es": "Aún sin crear.",
+		"it": "Non ancora creata."
+	},
+	"Not done yet": {
+		"de": "Noch nicht erledigt",
+		"fr": "Pas encore fait",
+		"es": "Aún no está hecho",
+		"it": "Non ancora fatto"
+	},
+	"Not known": {
+		"de": "Nicht bekannt",
+		"fr": "Inconnu",
+		"es": "No se sabe",
+		"it": "Non si sa"
+	},
+	"Not sent": {
+		"de": "Nicht gesendet",
+		"fr": "Non envoyé",
+		"es": "Sin enviar",
+		"it": "Non inviato"
+	},
+	"Not sent: there is no connection. This one never goes out later by itself, so press again once it's back.": {
+		"de": "Nicht gesendet: Es gibt keine Verbindung. Das hier geht später nie von selbst raus, drück also noch einmal, wenn sie zurück ist.",
+		"fr": "Pas envoyé : il n’y a pas de connexion. Ceci ne partira jamais tout seul plus tard, appuyez donc à nouveau une fois la connexion rétablie.",
+		"es": "No se ha enviado: no hay conexión. Esto nunca sale después por su cuenta, así que pulsa de nuevo cuando vuelva.",
+		"it": "Non inviato: non c’è connessione. Questo non parte mai da solo più tardi, quindi premi di nuovo quando torna."
+	},
+	"Not set. You took it away.": {
+		"de": "Nicht erstellt. Du hast sie weggenommen.",
+		"fr": "Non créé. Vous l’avez retiré.",
+		"es": "Sin crear. Lo has quitado.",
+		"it": "Non creato. L’hai tolto."
+	},
+	"Not this": {
+		"de": "Das nicht",
+		"fr": "Pas celle-ci",
+		"es": "Esto no",
+		"it": "Questo no"
+	},
+	"Not this: {job}": {
+		"de": "Das nicht: {job}",
+		"fr": "Pas celle-ci : {job}",
+		"es": "Esto no: {job}",
+		"it": "Questo no: {job}"
+	},
+	"Not yet": {
+		"de": "Noch nicht",
+		"fr": "Pas encore",
+		"es": "Todavía no",
+		"it": "Non ancora"
+	},
+	"Nothing changed": {
+		"de": "Nichts hat sich geändert",
+		"fr": "Rien n’a changé",
+		"es": "No ha cambiado nada",
+		"it": "Non è cambiato nulla"
+	},
+	"Nothing in the report changed. Try saying it in other words.": {
+		"de": "Im Bericht hat sich nichts geändert. Versuch es mit anderen Worten.",
+		"fr": "Rien n’a changé dans le rapport. Essayez de le dire autrement.",
+		"es": "No ha cambiado nada en el informe. Prueba a decirlo con otras palabras.",
+		"it": "Nel report non è cambiato nulla. Prova a dirlo con altre parole."
+	},
+	"Nothing is coming up.": {
+		"de": "Es steht nichts an.",
+		"fr": "Rien à venir.",
+		"es": "No hay nada próximamente.",
+		"it": "Non c’è nulla in arrivo."
+	},
+	"Nothing starts before you create it.": {
+		"de": "Nichts startet, bevor du sie erstellst.",
+		"fr": "Rien ne commence avant que vous ne la créiez.",
+		"es": "No empieza nada antes de que la crees.",
+		"it": "Nulla parte prima che tu la crei."
+	},
+	"Nothing to suggest yet. Your rooms look again when their notes change, once a day at most.": {
+		"de": "Noch keine Vorschläge. Deine Räume schauen wieder nach, wenn sich ihre Notizen ändern, höchstens einmal am Tag.",
+		"fr": "Rien à suggérer pour l’instant. Vos salons regardent de nouveau quand leurs notes changent, une fois par jour au plus.",
+		"es": "Aún no hay nada que sugerir. Tus salas vuelven a mirar cuando cambian sus notas, como mucho una vez al día.",
+		"it": "Ancora nulla da suggerire. Le tue stanze guardano di nuovo quando le loro note cambiano, al massimo una volta al giorno."
+	},
+	"OK, it comes {slowerWords} now.": {
+		"de": "OK, er kommt jetzt {slowerWords}.",
+		"fr": "D’accord, il arrive désormais {slowerWords}.",
+		"es": "Vale, ahora llega {slowerWords}.",
+		"it": "OK, ora arriva {slowerWords}."
+	},
+	"OK, it stays as it is.": {
+		"de": "OK, es bleibt, wie es ist.",
+		"fr": "D’accord, rien ne change.",
+		"es": "Vale, se queda como está.",
+		"it": "OK, resta com’è."
+	},
+	"OK, not this one. The room won't bring it up again unless that item changes.": {
+		"de": "OK, das nicht. Der Raum spricht es nicht mehr an, außer dieser Punkt ändert sich.",
+		"fr": "D’accord, pas celle-ci. Le salon n’en reparlera plus, sauf si ce point change.",
+		"es": "Vale, este no. La sala no volverá a sacarlo, salvo que cambie ese pendiente.",
+		"it": "OK, non questo. La stanza non lo riproporrà più, a meno che quel punto non cambi."
+	},
+	"OK, not this one. The room won't bring it up again unless that note changes.": {
+		"de": "OK, das nicht. Der Raum spricht es nicht mehr an, außer diese Notiz ändert sich.",
+		"fr": "D’accord, pas celle-ci. Le salon n’en reparlera plus, sauf si cette note change.",
+		"es": "Vale, este no. La sala no volverá a sacarlo, salvo que cambie esa nota.",
+		"it": "OK, non questo. La stanza non lo riproporrà più, a meno che quella nota non cambi."
+	},
+	"Off. This device can only view, so change it on the computer.": {
+		"de": "Aus. Dieses Gerät kann nur ansehen, ändere es also am Computer.",
+		"fr": "Désactivé. Cet appareil ne permet que de consulter : changez-le sur l’ordinateur.",
+		"es": "Desactivado. Este dispositivo solo puede ver, así que cámbialo en el ordenador.",
+		"it": "Non attivo. Questo dispositivo può solo guardare: cambialo dal computer."
+	},
+	"Old specialist files are taking up {fmtMb} — {fmtMb2} can be freed safely.": {
+		"de": "Alte Dateien von Spezialisten belegen {fmtMb}. Davon können {fmtMb2} gefahrlos freigegeben werden.",
+		"fr": "D’anciens fichiers de spécialistes occupent {fmtMb} — {fmtMb2} peuvent être libérés sans risque.",
+		"es": "Los archivos antiguos de especialistas ocupan {fmtMb} — se pueden liberar {fmtMb2} sin riesgo.",
+		"it": "I vecchi file degli specialisti occupano {fmtMb} — {fmtMb2} si possono liberare senza rischi."
+	},
+	"On": {
+		"de": "Ein",
+		"fr": "Activé",
+		"es": "Activado",
+		"it": "Attivo"
+	},
+	"On the last day of each month at {time}": {
+		"de": "Am letzten Tag jedes Monats um {time}",
+		"fr": "Le dernier jour de chaque mois à {time}",
+		"es": "El último día de cada mes a las {time}",
+		"it": "L’ultimo giorno di ogni mese alle {time}"
+	},
+	"On the {day} of each month at {time}": {
+		"de": "Am {day} jedes Monats um {time}",
+		"fr": "Le {day} de chaque mois à {time}",
+		"es": "El {day} de cada mes a las {time}",
+		"it": "{day} di ogni mese alle {time}"
+	},
+	"On. This device can only view, so change it on the computer.": {
+		"de": "Ein. Dieses Gerät kann nur ansehen, ändere es also am Computer.",
+		"fr": "Activé. Cet appareil ne permet que de consulter : changez-le sur l’ordinateur.",
+		"es": "Activado. Este dispositivo solo puede ver, así que cámbialo en el ordenador.",
+		"it": "Attivo. Questo dispositivo può solo guardare: cambialo dal computer."
+	},
+	"Once": {
+		"de": "Einmal",
+		"fr": "Une fois",
+		"es": "Una vez",
+		"it": "Una volta"
+	},
+	"Once the room has answered": {
+		"de": "Sobald der Raum geantwortet hat",
+		"fr": "Une fois que le salon aura répondu",
+		"es": "Cuando la sala haya respondido",
+		"it": "Quando la stanza avrà risposto"
+	},
+	"One-time tasks that are over or off": {
+		"de": "Einmalige Aufgaben, die vorbei oder aus sind",
+		"fr": "Tâches uniques terminées ou désactivées",
+		"es": "Tareas de una sola vez terminadas o desactivadas",
+		"it": "Attività una tantum concluse o disattivate"
+	},
+	"One-time tasks that are over or off {span}": {
+		"de": "Einmalige Aufgaben, die vorbei oder aus sind {span}",
+		"fr": "Tâches uniques terminées ou désactivées {span}",
+		"es": "Tareas de una sola vez terminadas o desactivadas {span}",
+		"it": "Attività una tantum concluse o disattivate {span}"
+	},
+	"Only tell me when there's something new": {
+		"de": "Nur Bescheid sagen, wenn es etwas Neues gibt",
+		"fr": "Ne me prévenir que s’il y a du nouveau",
+		"es": "Avisarme solo cuando haya algo nuevo",
+		"it": "Avvisami solo quando c’è qualcosa di nuovo"
+	},
+	"Only when there is something new": {
+		"de": "Nur wenn es etwas Neues gibt",
+		"fr": "Seulement quand il y a du nouveau",
+		"es": "Solo cuando haya algo nuevo",
+		"it": "Solo quando c’è qualcosa di nuovo"
+	},
+	"Open in its own app": {
+		"de": "In der eigenen App öffnen",
+		"fr": "Ouvrir dans sa propre app",
+		"es": "Abrir en su propia app",
+		"it": "Apri nella sua app"
+	},
+	"Open it after all|Open them after all": {
+		"de": "Doch öffnen|Doch öffnen",
+		"fr": "L’ouvrir quand même|Les ouvrir quand même",
+		"es": "Abrirla de todos modos|Abrirlas de todos modos",
+		"it": "Aprila comunque|Aprile comunque"
+	},
+	"Open the answer": {
+		"de": "Antwort öffnen",
+		"fr": "Ouvrir la réponse",
+		"es": "Abrir la respuesta",
+		"it": "Apri la risposta"
+	},
+	"Open the report “{jobName}”": {
+		"de": "Den Bericht „{jobName}“ öffnen",
+		"fr": "Ouvrir le rapport « {jobName} »",
+		"es": "Abrir el informe «{jobName}»",
+		"it": "Apri il report “{jobName}”"
+	},
+	"Open the report “{title}”": {
+		"de": "Den Bericht „{title}“ öffnen",
+		"fr": "Ouvrir le rapport « {title} »",
+		"es": "Abrir el informe «{title}»",
+		"it": "Apri il report “{title}”"
+	},
+	"Open {room}": {
+		"de": "{room} öffnen",
+		"fr": "Ouvrir {room}",
+		"es": "Abrir {room}",
+		"it": "Apri {room}"
+	},
+	"Or write your own answer": {
+		"de": "Oder schreib deine eigene Antwort",
+		"fr": "Ou écrivez votre propre réponse",
+		"es": "O escribe tu propia respuesta",
+		"it": "O scrivi una risposta tua"
+	},
+	"Passed it on to a job": {
+		"de": "An einen Auftrag weitergegeben",
+		"fr": "L’a transmis à une mission",
+		"es": "Lo ha pasado a un trabajo",
+		"it": "L’ha passato a un lavoro"
+	},
+	"Passed it on to {job}": {
+		"de": "An {job} weitergegeben",
+		"fr": "A transmis cela à {job}",
+		"es": "Lo ha pasado a {job}",
+		"it": "Lo ha passato a {job}"
+	},
+	"Passed your answer on to a job": {
+		"de": "Deine Antwort an einen Auftrag weitergegeben",
+		"fr": "A transmis votre réponse à une mission",
+		"es": "Ha pasado tu respuesta a un trabajo",
+		"it": "Ha passato la tua risposta a un lavoro"
+	},
+	"Passed your answer on to {job}": {
+		"de": "Deine Antwort an {job} weitergegeben",
+		"fr": "A transmis votre réponse à {job}",
+		"es": "Ha pasado tu respuesta a {job}",
+		"it": "Ha passato la tua risposta a {job}"
+	},
+	"Passing it on to a job": {
+		"de": "Gibt es an einen Auftrag weiter",
+		"fr": "Transmet cela à une mission",
+		"es": "Pasándolo a un trabajo",
+		"it": "Lo sta passando a un lavoro"
+	},
+	"Passing your answer on to a job": {
+		"de": "Gibt deine Antwort an einen Auftrag weiter",
+		"fr": "Transmet votre réponse à une mission",
+		"es": "Pasando tu respuesta a un trabajo",
+		"it": "Sta passando la tua risposta a un lavoro"
+	},
+	"Paused ·": {
+		"de": "Pausiert ·",
+		"fr": "En pause ·",
+		"es": "En pausa ·",
+		"it": "In pausa ·"
+	},
+	"Paused. Switched on, it next runs {momentWords}.": {
+		"de": "Pausiert. Eingeschaltet läuft sie das nächste Mal {momentWords}.",
+		"fr": "En pause. Une fois réactivée, elle s’exécutera {momentWords}.",
+		"es": "En pausa. Si la activas, se ejecuta la próxima vez {momentWords}.",
+		"it": "In pausa. Se la attivi, la prossima esecuzione è {momentWords}."
+	},
+	"Pick a time.": {
+		"de": "Wähl eine Uhrzeit.",
+		"fr": "Choisissez une heure.",
+		"es": "Elige una hora.",
+		"it": "Scegli un orario."
+	},
+	"Plan: {name}": {
+		"de": "Plan: {name}",
+		"fr": "Plan : {name}",
+		"es": "Plan: {name}",
+		"it": "Piano: {name}"
+	},
+	"Planned {when}": {
+		"de": "Geplant: {when}",
+		"fr": "Plan créé : {when}",
+		"es": "Plan creado: {when}",
+		"it": "Piano creato: {when}"
+	},
+	"Price check": {
+		"de": "Preise prüfen",
+		"fr": "Suivi d’un prix",
+		"es": "Control de precios",
+		"it": "Controllo del prezzo"
+	},
+	"Ran at {time}": {
+		"de": "Lief um {time}",
+		"fr": "Exécutée à {time}",
+		"es": "Se ejecutó a las {time}",
+		"it": "Eseguita alle {time}"
+	},
+	"Ran once": {
+		"de": "Einmal gelaufen",
+		"fr": "Exécutée une fois",
+		"es": "Se ejecutó una vez",
+		"it": "Eseguita una volta"
+	},
+	"Ran {ran}{late}": {
+		"de": "Lief {ran}{late}",
+		"fr": "Exécutée {ran}{late}",
+		"es": "Se ejecutó {ran}{late}",
+		"it": "Eseguita {ran}{late}"
+	},
+	"Ran {times} times": {
+		"de": "{times}-mal gelaufen",
+		"fr": "Exécutée {times} fois",
+		"es": "Se ejecutó {times} veces",
+		"it": "Eseguita {times} volte"
+	},
+	"Read it": {
+		"de": "Lesen",
+		"fr": "Lire",
+		"es": "Leerlo",
+		"it": "Leggi"
+	},
+	"Reading your tasks": {
+		"de": "Deine Aufgaben werden gelesen",
+		"fr": "Lecture de vos tâches",
+		"es": "Leyendo tus tareas",
+		"it": "Lettura delle tue attività"
+	},
+	"Remember what this task finds": {
+		"de": "Sich merken, was diese Aufgabe findet",
+		"fr": "Retenir ce que cette tâche trouve",
+		"es": "Recordar lo que encuentre esta tarea",
+		"it": "Ricorda ciò che questa attività trova"
+	},
+	"Remind me to send in my hours for this week.": {
+		"de": "Erinnere mich daran, meine Stunden für diese Woche abzugeben.",
+		"fr": "Rappelez-moi d’envoyer mes heures de la semaine.",
+		"es": "Recuérdame enviar mis horas de esta semana.",
+		"it": "Ricordami di inviare le mie ore di questa settimana."
+	},
+	"Reminder": {
+		"de": "Erinnerung",
+		"fr": "Rappel",
+		"es": "Recordatorio",
+		"it": "Promemoria"
+	},
+	"Reminder: {name}": {
+		"de": "Erinnerung: {name}",
+		"fr": "Rappel : {name}",
+		"es": "Recordatorio: {name}",
+		"it": "Promemoria: {name}"
+	},
+	"Reminder: {taskName}": {
+		"de": "Erinnerung: {taskName}",
+		"fr": "Rappel : {taskName}",
+		"es": "Recordatorio: {taskName}",
+		"it": "Promemoria: {taskName}"
+	},
+	"Report: {name}": {
+		"de": "Bericht: {name}",
+		"fr": "Rapport : {name}",
+		"es": "Informe: {name}",
+		"it": "Report: {name}"
+	},
+	"Review task-store cleanup": {
+		"de": "Aufräumen der Aufgabenordner prüfen",
+		"fr": "Vérifier le nettoyage des dossiers de missions",
+		"es": "Revisar la limpieza del almacén de tareas",
+		"it": "Controlla la pulizia dei vecchi lavori"
+	},
+	"Room has work in progress.": {
+		"de": "Im Raum läuft noch Arbeit.",
+		"fr": "Un travail est en cours dans le salon.",
+		"es": "La sala tiene trabajo en curso.",
+		"it": "La stanza ha un lavoro in corso."
+	},
+	"Room is in use; will retry.": {
+		"de": "Der Raum ist besetzt; es wird nochmal versucht.",
+		"fr": "Le salon est occupé ; un nouvel essai aura lieu.",
+		"es": "La sala está en uso; se volverá a intentar.",
+		"it": "La stanza è in uso; si riproverà."
+	},
+	"Rooms offer what they could do next. Uses your AI up to {count} times a day.": {
+		"de": "Räume schlagen vor, was sie als Nächstes tun könnten. Nutzt deine KI bis zu {count}-mal am Tag.",
+		"fr": "Les salons proposent ce qu’ils pourraient faire ensuite. Utilise votre IA jusqu’à {count} fois par jour.",
+		"es": "Las salas proponen lo que podrían hacer después. Usa tu IA hasta {count} veces al día.",
+		"it": "Le stanze propongono cosa potrebbero fare dopo. Usa la tua IA fino a {count} volte al giorno."
+	},
+	"Run again": {
+		"de": "Nochmal starten",
+		"fr": "Relancer",
+		"es": "Ejecutar de nuevo",
+		"it": "Esegui di nuovo"
+	},
+	"Run now": {
+		"de": "Jetzt starten",
+		"fr": "Lancer maintenant",
+		"es": "Ejecutar ahora",
+		"it": "Esegui ora"
+	},
+	"Run now: “{taskName}”": {
+		"de": "Jetzt starten: „{taskName}“",
+		"fr": "Lancer maintenant : « {taskName} »",
+		"es": "Ejecutar ahora: «{taskName}»",
+		"it": "Esegui ora: “{taskName}”"
+	},
+	"Running now": {
+		"de": "Läuft gerade",
+		"fr": "En cours",
+		"es": "En marcha ahora",
+		"it": "In corso ora"
+	},
+	"Runs again by itself {when}.": {
+		"de": "Läuft {when} von selbst nochmal.",
+		"fr": "Se relance toute seule {when}.",
+		"es": "Se vuelve a ejecutar por su cuenta {when}.",
+		"it": "Viene eseguita di nuovo da sola {when}."
+	},
+	"Runs again now.": {
+		"de": "Läuft jetzt nochmal.",
+		"fr": "Se relance maintenant.",
+		"es": "Se vuelve a ejecutar ahora.",
+		"it": "Viene eseguita di nuovo ora."
+	},
+	"Runs while your computer is awake and exxperts is open.": {
+		"de": "Läuft, solange dein Computer wach und exxperts offen ist.",
+		"fr": "S’exécute tant que votre ordinateur est actif et exxperts ouvert.",
+		"es": "Se ejecuta mientras tu ordenador está activo y exxperts está abierto.",
+		"it": "Funziona mentre il tuo computer è attivo ed exxperts è aperto."
+	},
+	"Saturday": {
+		"de": "Samstag",
+		"fr": "samedi",
+		"es": "sábado",
+		"it": "sabato"
+	},
+	"Save to Files": {
+		"de": "Unter Dateien speichern",
+		"fr": "Enregistrer dans Fichiers",
+		"es": "Guardar en Archivos",
+		"it": "Salva in File"
+	},
+	"Saved in Files": {
+		"de": "Unter Dateien gespeichert",
+		"fr": "Enregistré dans Fichiers",
+		"es": "Guardado en Archivos",
+		"it": "Salvato in File"
+	},
+	"Schedule was deleted before it ran.": {
+		"de": "Der Zeitplan wurde gelöscht, bevor sie lief.",
+		"fr": "La tâche a été supprimée avant de s’exécuter.",
+		"es": "La programación se eliminó antes de ejecutarse.",
+		"it": "La pianificazione è stata eliminata prima dell’esecuzione."
+	},
+	"Schedule was disabled before it ran.": {
+		"de": "Der Zeitplan wurde ausgeschaltet, bevor sie lief.",
+		"fr": "La tâche a été désactivée avant de s’exécuter.",
+		"es": "La programación se desactivó antes de ejecutarse.",
+		"it": "La pianificazione è stata disattivata prima dell’esecuzione."
+	},
+	"Scheduled model is not available.": {
+		"de": "Das geplante Modell ist nicht verfügbar.",
+		"fr": "Le modèle prévu n’est pas disponible.",
+		"es": "El modelo programado no está disponible.",
+		"it": "Il modello previsto non è disponibile."
+	},
+	"Scheduled task": {
+		"de": "Geplante Aufgabe",
+		"fr": "Tâche planifiée",
+		"es": "Tarea programada",
+		"it": "Attività pianificata"
+	},
+	"Scheduled task, ran late": {
+		"de": "Geplante Aufgabe, lief verspätet",
+		"fr": "Tâche planifiée, exécutée en retard",
+		"es": "Tarea programada, se ejecutó con retraso",
+		"it": "Attività pianificata, eseguita in ritardo"
+	},
+	"Scheduled task, running now": {
+		"de": "Geplante Aufgabe, läuft gerade",
+		"fr": "Tâche planifiée, en cours",
+		"es": "Tarea programada, en marcha ahora",
+		"it": "Attività pianificata, ora in corso"
+	},
+	"Scheduled task: {name}": {
+		"de": "Geplante Aufgabe: {name}",
+		"fr": "Tâche planifiée : {name}",
+		"es": "Tarea programada: {name}",
+		"it": "Attività pianificata: {name}"
+	},
+	"Scheduled: {name}": {
+		"de": "Geplant: {name}",
+		"fr": "Planifiée : {name}",
+		"es": "Programada: {name}",
+		"it": "Pianificata: {name}"
+	},
+	"Scheduled: {name}, ran late": {
+		"de": "Geplant: {name}, lief verspätet",
+		"fr": "Planifiée : {name}, exécutée en retard",
+		"es": "Programada: {name}, se ejecutó con retraso",
+		"it": "Pianificata: {name}, eseguita in ritardo"
+	},
+	"Search the web for news from the last 24 hours about what we work on in this room. Give me the five that matter most, one sentence each, with a link.": {
+		"de": "Such im Web nach Neuigkeiten der letzten 24 Stunden zu dem, woran wir in diesem Raum arbeiten. Gib mir die fünf wichtigsten, je in einem Satz und mit Link.",
+		"fr": "Cherchez sur le web les nouvelles des dernières 24 heures sur ce dont nous nous occupons dans ce salon. Donnez-moi les cinq plus importantes, une phrase pour chacune, avec un lien.",
+		"es": "Busca en la web noticias de las últimas 24 horas sobre aquello en lo que trabajamos en esta sala. Dame las cinco más importantes, en una frase cada una y con un enlace.",
+		"it": "Cerca nel web le notizie delle ultime 24 ore su ciò a cui lavoriamo in questa stanza. Dammi le cinque più importanti, una frase ciascuna, con un link."
+	},
+	"See which old task folders would be deleted": {
+		"de": "Ansehen, welche alten Aufgabenordner gelöscht würden",
+		"fr": "Voir quels anciens dossiers de missions seraient supprimés",
+		"es": "Ver qué carpetas de tareas antiguas se eliminarían",
+		"it": "Vedi quali vecchie cartelle verrebbero eliminate"
+	},
+	"Send files once the task is done": {
+		"de": "Sende Dateien, sobald die Aufgabe fertig ist",
+		"fr": "Envoyez des fichiers une fois la tâche terminée",
+		"es": "Envía archivos cuando termine la tarea",
+		"it": "Invia i file quando l’attività è finita"
+	},
+	"Send it anyway": {
+		"de": "Trotzdem senden",
+		"fr": "L’envoyer quand même",
+		"es": "Enviarlo de todos modos",
+		"it": "Invia comunque"
+	},
+	"Sent to the job: “{words}”": {
+		"de": "An den Auftrag gesendet: „{words}“",
+		"fr": "Envoyé à la mission : « {words} »",
+		"es": "Enviado al trabajo: «{words}»",
+		"it": "Inviato al lavoro: “{words}”"
+	},
+	"Sent to {engine}, word for word:": {
+		"de": "Wort für Wort an {engine} gesendet:",
+		"fr": "Envoyé à {engine}, mot pour mot :",
+		"es": "Enviado a {engine}, palabra por palabra:",
+		"it": "Inviato a {engine}, parola per parola:"
+	},
+	"Set up by someone else": {
+		"de": "Von jemand anderem eingerichtet",
+		"fr": "Configurée par quelqu’un d’autre",
+		"es": "Configurada por otra persona",
+		"it": "Creata da qualcun altro"
+	},
+	"Set up by someone who left": {
+		"de": "Von jemandem eingerichtet, der nicht mehr dabei ist",
+		"fr": "Configurée par quelqu’un qui est parti",
+		"es": "Configurada por alguien que ya no está",
+		"it": "Creata da qualcuno che è uscito"
+	},
+	"Set up by you": {
+		"de": "Von dir eingerichtet",
+		"fr": "Configurée par vous",
+		"es": "Configurada por ti",
+		"it": "Creata da te"
+	},
+	"Set up by {name}": {
+		"de": "Von {name} eingerichtet",
+		"fr": "Configurée par {name}",
+		"es": "Configurada por {name}",
+		"it": "Creata da {name}"
+	},
+	"Show a week or a month": {
+		"de": "Eine Woche oder einen Monat zeigen",
+		"fr": "Afficher une semaine ou un mois",
+		"es": "Mostrar una semana o un mes",
+		"it": "Mostra una settimana o un mese"
+	},
+	"Show all": {
+		"de": "Alle zeigen",
+		"fr": "Tout afficher",
+		"es": "Mostrar todo",
+		"it": "Mostra tutto"
+	},
+	"Show in Files": {
+		"de": "Unter Dateien zeigen",
+		"fr": "Afficher dans Fichiers",
+		"es": "Mostrar en Archivos",
+		"it": "Mostra in File"
+	},
+	"Show the plan": {
+		"de": "Plan zeigen",
+		"fr": "Afficher le plan",
+		"es": "Mostrar el plan",
+		"it": "Mostra il piano"
+	},
+	"Show the report": {
+		"de": "Bericht zeigen",
+		"fr": "Afficher le rapport",
+		"es": "Mostrar el informe",
+		"it": "Mostra il report"
+	},
+	"Show {WHOLE}": {
+		"de": "{WHOLE} zeigen",
+		"fr": "Afficher {WHOLE}",
+		"es": "Mostrar {WHOLE}",
+		"it": "Mostra {WHOLE}"
+	},
+	"Show {as}": {
+		"de": "{as} zeigen",
+		"fr": "Afficher {as}",
+		"es": "Mostrar {as}",
+		"it": "Mostra {as}"
+	},
+	"Since {clockOn}": {
+		"de": "Seit {clockOn}",
+		"fr": "Depuis {clockOn}",
+		"es": "Desde {clockOn}",
+		"it": "Da {clockOn}"
+	},
+	"Something else…": {
+		"de": "Etwas anderes…",
+		"fr": "Autre chose…",
+		"es": "Otra cosa…",
+		"it": "Qualcos’altro…"
+	},
+	"Something went wrong, so this run did not finish.": {
+		"de": "Etwas ist schiefgegangen, deshalb wurde sie nicht fertig.",
+		"fr": "Un problème est survenu, cette exécution ne s’est donc pas terminée.",
+		"es": "Algo ha fallado, así que esta ejecución no ha terminado.",
+		"it": "Qualcosa è andato storto, quindi questa esecuzione non è finita."
+	},
+	"Start from one of these": {
+		"de": "Fang mit einer davon an",
+		"fr": "Partir de l’un de ces exemples",
+		"es": "Empieza con una de estas",
+		"it": "Parti da una di queste"
+	},
+	"Start task": {
+		"de": "Aufgabe starten",
+		"fr": "Démarrer la tâche",
+		"es": "Empezar tarea",
+		"it": "Avvia attività"
+	},
+	"Start with the one that is there now": {
+		"de": "Mit der einen anfangen, die jetzt da ist",
+		"fr": "Commencer avec celui qui est déjà là",
+		"es": "Empezar con el que hay ahora",
+		"it": "Inizia con quello che c’è ora"
+	},
+	"Start with the {there} that are there now": {
+		"de": "Mit den {there} anfangen, die jetzt da sind",
+		"fr": "Commencer avec les {there} qui sont déjà là",
+		"es": "Empezar con los {there} que hay ahora",
+		"it": "Inizia con quelli che ci sono ora ({there})"
+	},
+	"Started {when}": {
+		"de": "Begonnen: {when}",
+		"fr": "Commencée : {when}",
+		"es": "Empezado: {when}",
+		"it": "Iniziato: {when}"
+	},
+	"Starting": {
+		"de": "Startet",
+		"fr": "Démarrage",
+		"es": "Empezando",
+		"it": "Avvio in corso"
+	},
+	"Starts next": {
+		"de": "Startet als Nächstes",
+		"fr": "Commence juste après",
+		"es": "Empieza a continuación",
+		"it": "È la prossima"
+	},
+	"Starts now": {
+		"de": "Startet jetzt",
+		"fr": "Commence maintenant",
+		"es": "Empieza ahora",
+		"it": "Parte ora"
+	},
+	"Starts once you have answered the room": {
+		"de": "Startet, sobald du dem Raum geantwortet hast",
+		"fr": "Commence dès que vous avez répondu au salon",
+		"es": "Empieza cuando respondas a la sala",
+		"it": "Parte quando avrai risposto alla stanza"
+	},
+	"Starts when another job is done": {
+		"de": "Startet, wenn ein anderer Auftrag fertig ist",
+		"fr": "Commence quand une autre mission est terminée",
+		"es": "Empieza cuando termine otro trabajo",
+		"it": "Inizia quando finisce un altro lavoro"
+	},
+	"Step {at} of {steps}: {asWritten}": {
+		"de": "Schritt {at} von {steps}: {asWritten}",
+		"fr": "Étape {at} sur {steps} : {asWritten}",
+		"es": "Paso {at} de {steps}: {asWritten}",
+		"it": "Passaggio {at} di {steps}: {asWritten}"
+	},
+	"Stop “{jobName}”": {
+		"de": "„{jobName}“ stoppen",
+		"fr": "Arrêter « {jobName} »",
+		"es": "Detener «{jobName}»",
+		"it": "Ferma “{jobName}”"
+	},
+	"Stop “{taskName}”": {
+		"de": "„{taskName}“ stoppen",
+		"fr": "Arrêter « {taskName} »",
+		"es": "Detener «{taskName}»",
+		"it": "Ferma “{taskName}”"
+	},
+	"Stopped a job": {
+		"de": "Einen Auftrag gestoppt",
+		"fr": "A arrêté une mission",
+		"es": "Ha detenido un trabajo",
+		"it": "Ha fermato un lavoro"
+	},
+	"Stopped when exxperts closed": {
+		"de": "Gestoppt, als exxperts geschlossen wurde",
+		"fr": "Arrêtée à la fermeture d’exxperts",
+		"es": "Se detuvo al cerrar exxperts",
+		"it": "Interrotta alla chiusura di exxperts"
+	},
+	"Stopped when exxperts stopped.": {
+		"de": "Gestoppt, als exxperts beendet wurde.",
+		"fr": "Arrêtée en même temps qu’exxperts.",
+		"es": "Se detuvo cuando se detuvo exxperts.",
+		"it": "Interrotta quando exxperts si è fermato."
+	},
+	"Stopped {job}": {
+		"de": "Gestoppt: {job}",
+		"fr": "A arrêté {job}",
+		"es": "Ha detenido {job}",
+		"it": "Ha fermato {job}"
+	},
+	"Stopping a job": {
+		"de": "Stoppt einen Auftrag",
+		"fr": "Arrête une mission",
+		"es": "Deteniendo un trabajo",
+		"it": "Sta fermando un lavoro"
+	},
+	"Sum up what we did in this room today in five short lines, and say what is left for tomorrow.": {
+		"de": "Fass in fünf kurzen Zeilen zusammen, was wir heute in diesem Raum gemacht haben, und sag, was für morgen bleibt.",
+		"fr": "Résumez en cinq lignes courtes ce que nous avons fait aujourd’hui dans ce salon, et dites ce qui reste pour demain.",
+		"es": "Resume en cinco líneas cortas lo que hemos hecho hoy en esta sala y di qué queda para mañana.",
+		"it": "Riassumi in cinque righe brevi cosa abbiamo fatto oggi in questa stanza, e di’ cosa resta per domani."
+	},
+	"Sunday": {
+		"de": "Sonntag",
+		"fr": "dimanche",
+		"es": "domingo",
+		"it": "domenica"
+	},
+	"Switch off": {
+		"de": "Ausschalten",
+		"fr": "Désactiver",
+		"es": "Desactivar",
+		"it": "Disattiva"
+	},
+	"Switch off: {name}": {
+		"de": "Ausschalten: {name}",
+		"fr": "Désactiver : {name}",
+		"es": "Desactivar: {name}",
+		"it": "Disattiva: {name}"
+	},
+	"Switched off. Scheduled keeps it.": {
+		"de": "Ausgeschaltet. Unter „Geplant“ bleibt sie erhalten.",
+		"fr": "Désactivé. Planifié garde la tâche.",
+		"es": "Desactivada. Se conserva en Programado.",
+		"it": "Disattivata. Resta in Pianificate."
+	},
+	"Take that instead": {
+		"de": "Lieber das nehmen",
+		"fr": "Prendre plutôt cela",
+		"es": "Usar eso",
+		"it": "Usa quello"
+	},
+	"Taken away: {name}": {
+		"de": "Weggenommen: {name}",
+		"fr": "Retirée : {name}",
+		"es": "Quitada: {name}",
+		"it": "Tolta: {name}"
+	},
+	"Task when a file arrives: {name}": {
+		"de": "Aufgabe, wenn eine Datei ankommt: {name}",
+		"fr": "Tâche à l’arrivée d’un fichier : {name}",
+		"es": "Tarea cuando llegue un archivo: {name}",
+		"it": "Attività quando arriva un file: {name}"
+	},
+	"Tasks waiting for you": {
+		"de": "Aufgaben, die auf dich warten",
+		"fr": "Tâches qui vous attendent",
+		"es": "Tareas que te esperan",
+		"it": "Attività che ti aspettano"
+	},
+	"That couldn't be saved to Files. Try again.": {
+		"de": "Das konnte nicht unter Dateien gespeichert werden. Versuch es nochmal.",
+		"fr": "Cela n’a pas pu être enregistré dans Fichiers. Réessayez.",
+		"es": "No se ha podido guardar en Archivos. Inténtalo de nuevo.",
+		"it": "Non è stato possibile salvarlo in File. Riprova."
+	},
+	"That didn't go through.": {
+		"de": "Das ist nicht durchgegangen.",
+		"fr": "Cela n’est pas passé.",
+		"es": "No ha funcionado.",
+		"it": "Non è andato a buon fine."
+	},
+	"That is what you wrote.": {
+		"de": "Das hast du geschrieben.",
+		"fr": "C’est ce que vous avez écrit.",
+		"es": "Eso es lo que escribiste tú.",
+		"it": "È quello che hai scritto tu."
+	},
+	"That question is no longer open. Your words now go to the room.": {
+		"de": "Diese Frage ist nicht mehr offen. Was du schreibst, geht jetzt an den Raum.",
+		"fr": "Cette question n’est plus ouverte. Vos mots vont maintenant au salon.",
+		"es": "Esa pregunta ya no está abierta. Tus palabras van ahora a la sala.",
+		"it": "Quella domanda non è più aperta. Ora le tue parole vanno alla stanza."
+	},
+	"That time has already passed. Choose a later one.": {
+		"de": "Dieser Zeitpunkt ist schon vorbei. Wähl einen späteren.",
+		"fr": "Cette heure est déjà passée. Choisissez-en une plus tard.",
+		"es": "Esa hora ya ha pasado. Elige una posterior.",
+		"it": "Quell’orario è già passato. Scegline uno più tardi."
+	},
+	"The AI didn't say whether it did the step without a tick. The report shows what is there.|The AI didn't say whether it did the steps without a tick. The report shows what is there.": {
+		"de": "Die KI hat nicht gesagt, ob sie den Schritt ohne Häkchen gemacht hat. Der Bericht zeigt, was da ist.|Die KI hat nicht gesagt, ob sie die Schritte ohne Häkchen gemacht hat. Der Bericht zeigt, was da ist.",
+		"fr": "L’IA n’a pas dit si elle a fait l’étape sans coche. Le rapport montre ce qui est là.|L’IA n’a pas dit si elle a fait les étapes sans coche. Le rapport montre ce qui est là.",
+		"es": "La IA no ha dicho si ha hecho el paso sin marca. El informe muestra lo que hay.|La IA no ha dicho si ha hecho los pasos sin marca. El informe muestra lo que hay.",
+		"it": "L’IA non ha detto se ha fatto il passaggio senza segno di spunta. Il report mostra quello che c’è.|L’IA non ha detto se ha fatto i passaggi senza segno di spunta. Il report mostra quello che c’è."
+	},
+	"The connection is back. Press again if you still want this.": {
+		"de": "Die Verbindung ist zurück. Drück noch einmal, wenn du das noch willst.",
+		"fr": "La connexion est rétablie. Appuyez à nouveau si vous le voulez toujours.",
+		"es": "Ha vuelto la conexión. Pulsa de nuevo si aún lo quieres.",
+		"it": "La connessione è tornata. Premi di nuovo se lo vuoi ancora."
+	},
+	"The folder's whole path": {
+		"de": "Der ganze Pfad des Ordners",
+		"fr": "Le chemin complet du dossier",
+		"es": "La ruta completa de la carpeta",
+		"it": "Il percorso completo della cartella"
+	},
+	"The job had already ended": {
+		"de": "Der Auftrag war schon beendet",
+		"fr": "La mission était déjà terminée",
+		"es": "El trabajo ya había terminado",
+		"it": "Il lavoro era già finito"
+	},
+	"The last day it was for, {offer}, has passed. It still runs.": {
+		"de": "Der letzte Tag, für den sie gedacht war ({offer}), ist vorbei. Sie läuft weiter.",
+		"fr": "Le dernier jour prévu, le {offer}, est passé. La tâche continue de s’exécuter.",
+		"es": "El último día para el que era, el {offer}, ya ha pasado. Se sigue ejecutando.",
+		"it": "L’ultimo giorno per cui serviva ({offer}) è passato. Viene ancora eseguita."
+	},
+	"The newest {count} web searches": {
+		"de": "Die neuesten {count} Websuchen",
+		"fr": "Les {count} dernières recherches web",
+		"es": "Las {count} búsquedas web más recientes",
+		"it": "Le {count} ricerche web più recenti"
+	},
+	"The note behind this job has changed, so the job is gone.": {
+		"de": "Die Notiz hinter diesem Auftrag hat sich geändert, deshalb ist er weg.",
+		"fr": "La note à l’origine de cette mission a changé : la mission a donc disparu.",
+		"es": "La nota de la que salió este trabajo ha cambiado, así que el trabajo ya no está.",
+		"it": "La nota da cui nasceva questo lavoro è cambiata, quindi il lavoro non c’è più."
+	},
+	"The report couldn't be deleted. Try again.": {
+		"de": "Der Bericht konnte nicht gelöscht werden. Versuch es nochmal.",
+		"fr": "Le rapport n’a pas pu être supprimé. Réessayez.",
+		"es": "No se ha podido eliminar el informe. Inténtalo de nuevo.",
+		"it": "Non è stato possibile eliminare il report. Riprova."
+	},
+	"The report says that a file was made, but there is none. The room can make it from this report.": {
+		"de": "Im Bericht steht, dass eine Datei erstellt wurde, aber es gibt keine. Der Raum kann sie aus diesem Bericht erstellen.",
+		"fr": "Le rapport dit qu’un fichier a été créé, mais il n’y en a pas. Le salon peut le créer à partir de ce rapport.",
+		"es": "El informe dice que se creó un archivo, pero no hay ninguno. La sala puede crearlo a partir de este informe.",
+		"it": "Il report dice che è stato creato un file, ma non ce n’è nessuno. La stanza può crearlo da questo report."
+	},
+	"The report says that it was done, but no step of this job did it. Ask the room to do it, or do it yourself.": {
+		"de": "Im Bericht steht, es sei erledigt, aber kein Schritt dieses Auftrags hat es getan. Bitte den Raum darum oder mach es selbst.",
+		"fr": "Le rapport dit que c’est fait, mais aucune étape de cette mission ne l’a fait. Demandez-le au salon ou faites-le vous-même.",
+		"es": "El informe dice que está hecho, pero ningún paso de este trabajo lo hizo. Pídeselo a la sala o hazlo tú.",
+		"it": "Il rapporto dice che è stato fatto, ma nessun passaggio di questo lavoro l’ha fatto. Chiedilo alla stanza o fallo tu."
+	},
+	"The report “{name}” is ready": {
+		"de": "Der Bericht „{name}“ ist fertig",
+		"fr": "Le rapport « {name} » est prêt",
+		"es": "El informe «{name}» está listo",
+		"it": "Il report “{name}” è pronto"
+	},
+	"The room gets a copy, your file stays where it is. Runs while your computer is awake and exxperts is open.": {
+		"de": "Der Raum bekommt eine Kopie, deine Datei bleibt, wo sie ist. Läuft, solange dein Computer wach und exxperts offen ist.",
+		"fr": "Le salon reçoit une copie, votre fichier reste où il est. S’exécute tant que votre ordinateur est actif et exxperts ouvert.",
+		"es": "La sala recibe una copia; tu archivo se queda donde está. Se ejecuta mientras tu ordenador está activo y exxperts abierto.",
+		"it": "La stanza riceve una copia, il tuo file resta dov’è. Funziona mentre il computer è attivo ed exxperts è aperto."
+	},
+	"The room had filled in {roomSaid}.": {
+		"de": "Der Raum hatte das ausgefüllt: {roomSaid}.",
+		"fr": "Le salon avait indiqué {roomSaid}.",
+		"es": "La sala había rellenado: {roomSaid}.",
+		"it": "La stanza aveva inserito {roomSaid}."
+	},
+	"The room picks up facts and wishes from this task's answers": {
+		"de": "Der Raum merkt sich Fakten und Wünsche aus den Antworten dieser Aufgabe",
+		"fr": "Le salon retient des faits et des souhaits tirés des réponses de cette tâche",
+		"es": "La sala aprende datos y deseos de las respuestas de esta tarea",
+		"it": "La stanza ricava fatti e desideri dalle risposte di questa attività"
+	},
+	"The room then does it by itself while exxperts is running.": {
+		"de": "Der Raum macht es dann von selbst, solange exxperts läuft.",
+		"fr": "Le salon le fait alors tout seul tant qu’exxperts est ouvert.",
+		"es": "A partir de ahí, la sala lo hace sola mientras exxperts está en marcha.",
+		"it": "Poi la stanza lo fa da sola mentre exxperts è in funzione."
+	},
+	"The room works on this by itself, beside the chat, with the same AI. You can go on chatting.": {
+		"de": "Der Raum arbeitet selbst daran, neben dem Chat, mit derselben KI. Du kannst weiter chatten.",
+		"fr": "Le salon y travaille tout seul, à côté du chat, avec la même IA. Vous pouvez continuer à écrire dans le chat.",
+		"es": "La sala trabaja en esto por su cuenta, junto al chat, con la misma IA. Puedes seguir chateando.",
+		"it": "La stanza ci lavora da sola, accanto alla chat, con la stessa IA. Puoi continuare a chattare."
+	},
+	"The task couldn't be started. Try again.": {
+		"de": "Die Aufgabe konnte nicht gestartet werden. Versuch es nochmal.",
+		"fr": "La tâche n’a pas pu être lancée. Réessayez.",
+		"es": "No se ha podido iniciar la tarea. Inténtalo de nuevo.",
+		"it": "Non è stato possibile avviare l’attività. Riprova."
+	},
+	"The task was changed since you asked.": {
+		"de": "Die Aufgabe wurde geändert, seit du gefragt hast.",
+		"fr": "La tâche a été modifiée depuis votre demande.",
+		"es": "La tarea se ha cambiado desde que lo pediste.",
+		"it": "L’attività è cambiata dopo la tua richiesta."
+	},
+	"The task was changed somewhere else just now. Look at it again.": {
+		"de": "Die Aufgabe wurde gerade woanders geändert. Schau sie dir nochmal an.",
+		"fr": "La tâche vient d’être modifiée ailleurs. Regardez-la de nouveau.",
+		"es": "La tarea se acaba de cambiar en otro sitio. Vuelve a mirarla.",
+		"it": "L’attività è stata appena modificata altrove. Guardala di nuovo."
+	},
+	"The tasks of {unread} can't be shown right now.": {
+		"de": "Die Aufgaben von {unread} können gerade nicht angezeigt werden.",
+		"fr": "Les tâches de {unread} ne peuvent pas s’afficher pour l’instant.",
+		"es": "Las tareas de {unread} no se pueden mostrar ahora mismo.",
+		"it": "Le attività di {unread} non si possono mostrare in questo momento."
+	},
+	"The {there} that are there now are left alone.": {
+		"de": "Die {there}, die jetzt da sind, bleiben unberührt.",
+		"fr": "Les {there} qui sont déjà là ne sont pas pris en compte.",
+		"es": "Los {there} que hay ahora se dejan como están.",
+		"it": "Quelli che ci sono ora ({there}) non vengono toccati."
+	},
+	"Then it comes": {
+		"de": "Dann kommt sie",
+		"fr": "Elle est prévue",
+		"es": "Llegará",
+		"it": "Poi arriva"
+	},
+	"These sites couldn't be allowed. Try again.": {
+		"de": "Diese Websites konnten nicht erlaubt werden. Versuch es nochmal.",
+		"fr": "Ces sites n’ont pas pu être autorisés. Réessayez.",
+		"es": "No se han podido permitir estos sitios. Inténtalo de nuevo.",
+		"it": "Non è stato possibile consentire questi siti. Riprova."
+	},
+	"These {candidates} are from old work no conversation refers to anymore. Deleting them frees {fmtMb}; your Files and saved snapshots stay.": {
+		"de": "Diese {candidates} stammen aus alter Arbeit, auf die sich keine Unterhaltung mehr bezieht. Sie zu löschen gibt {fmtMb} frei; deine Dateien und gespeicherten Momentaufnahmen bleiben.",
+		"fr": "Ces {candidates} dossiers viennent d’anciens travaux auxquels plus aucune conversation ne renvoie. Les supprimer libère {fmtMb} ; vos Fichiers et vos instantanés enregistrés restent.",
+		"es": "Estas {candidates} son de trabajos antiguos a los que ya no se refiere ninguna conversación. Al eliminarlas se liberan {fmtMb}; tus Archivos y las copias guardadas se quedan.",
+		"it": "Queste {candidates} cartelle vengono da vecchi lavori a cui nessuna conversazione fa più riferimento. Eliminandole si liberano {fmtMb}; i tuoi File e le istantanee salvate restano."
+	},
+	"This computer doesn't let exxperts open {name}. Choose another folder, or allow it there.": {
+		"de": "Dieser Computer lässt exxperts {name} nicht öffnen. Wähl einen anderen Ordner oder erlaube es dort.",
+		"fr": "Cet ordinateur ne laisse pas exxperts ouvrir {name}. Choisissez un autre dossier, ou donnez l’autorisation sur cet ordinateur.",
+		"es": "Este ordenador no deja que exxperts abra {name}. Elige otra carpeta, o permítelo allí.",
+		"it": "Questo computer non permette a exxperts di aprire {name}. Scegli un’altra cartella, o consentilo lì."
+	},
+	"This one is from old work no conversation refers to anymore. Deleting it frees {fmtMb}; your Files and saved snapshots stay.": {
+		"de": "Dieser stammt aus alter Arbeit, auf die sich keine Unterhaltung mehr bezieht. Ihn zu löschen gibt {fmtMb} frei; deine Dateien und gespeicherten Momentaufnahmen bleiben.",
+		"fr": "Ce dossier vient d’un ancien travail auquel plus aucune conversation ne renvoie. Le supprimer libère {fmtMb} ; vos Fichiers et vos instantanés enregistrés restent.",
+		"es": "Esta es de un trabajo antiguo al que ya no se refiere ninguna conversación. Al eliminarla se liberan {fmtMb}; tus Archivos y las copias guardadas se quedan.",
+		"it": "Questa cartella viene da un vecchio lavoro a cui nessuna conversazione fa più riferimento. Eliminandola si liberano {fmtMb}; i tuoi File e le istantanee salvate restano."
+	},
+	"This page checks for robots, so only you can open it:|These pages check for robots, so only you can open them:": {
+		"de": "Diese Seite prüft auf Roboter, deshalb kannst nur du sie öffnen:|Diese Seiten prüfen auf Roboter, deshalb kannst nur du sie öffnen:",
+		"fr": "Cette page cherche à détecter les robots, vous seul pouvez donc l’ouvrir :|Ces pages cherchent à détecter les robots, vous seul pouvez donc les ouvrir :",
+		"es": "Esta página comprueba si eres un robot, así que solo tú puedes abrirla:|Estas páginas comprueban si eres un robot, así que solo tú puedes abrirlas:",
+		"it": "Questa pagina controlla che non ci siano robot, quindi puoi aprirla solo tu:|Queste pagine controllano che non ci siano robot, quindi puoi aprirle solo tu:"
+	},
+	"This reminder is switched off": {
+		"de": "Diese Erinnerung ist ausgeschaltet",
+		"fr": "Ce rappel est désactivé",
+		"es": "Este recordatorio está desactivado",
+		"it": "Questo promemoria è disattivato"
+	},
+	"This task is switched off": {
+		"de": "Diese Aufgabe ist ausgeschaltet",
+		"fr": "Cette tâche est désactivée",
+		"es": "Esta tarea está desactivada",
+		"it": "Questa attività è disattivata"
+	},
+	"This task is switched off.": {
+		"de": "Diese Aufgabe ist ausgeschaltet.",
+		"fr": "Cette tâche est désactivée.",
+		"es": "Esta tarea está desactivada.",
+		"it": "Questa attività è disattivata."
+	},
+	"This reminder is switched off.": {
+		"de": "Diese Erinnerung ist ausgeschaltet.",
+		"fr": "Ce rappel est désactivé.",
+		"es": "Este recordatorio está desactivado.",
+		"it": "Questo promemoria è disattivato."
+	},
+	"This reminder isn't set any more.": {
+		"de": "Diese Erinnerung ist nicht mehr gestellt.",
+		"fr": "Ce rappel n’est plus programmé.",
+		"es": "Este recordatorio ya no está puesto.",
+		"it": "Questo promemoria non è più impostato."
+	},
+	"This room's AI": {
+		"de": "Die KI dieses Raums",
+		"fr": "L’IA de ce salon",
+		"es": "La IA de esta sala",
+		"it": "L’IA di questa stanza"
+	},
+	"This room's AI isn't connected. Open the room and choose another.": {
+		"de": "Die KI dieses Raums ist nicht verbunden. Öffne den Raum und wähl eine andere.",
+		"fr": "L’IA de ce salon n’est pas connectée. Ouvrez le salon et choisissez-en une autre.",
+		"es": "La IA de esta sala no está conectada. Abre la sala y elige otra.",
+		"it": "L’IA di questa stanza non è collegata. Apri la stanza e scegline un’altra."
+	},
+	"This room's model": {
+		"de": "Das Modell dieses Raums",
+		"fr": "Le modèle de ce salon",
+		"es": "El modelo de esta sala",
+		"it": "Il modello di questa stanza"
+	},
+	"This room's model can't answer. Open the room and choose another.": {
+		"de": "Das Modell dieses Raums kann nicht antworten. Öffne den Raum und wähl ein anderes.",
+		"fr": "Le modèle de ce salon ne peut pas répondre. Ouvrez le salon et choisissez-en un autre.",
+		"es": "El modelo de esta sala no puede responder. Abre la sala y elige otro.",
+		"it": "Il modello di questa stanza non può rispondere. Apri la stanza e scegline un altro."
+	},
+	"This room's tasks couldn't be loaded.": {
+		"de": "Die Aufgaben dieses Raums konnten nicht geladen werden.",
+		"fr": "Les tâches de ce salon n’ont pas pu être chargées.",
+		"es": "No se han podido cargar las tareas de esta sala.",
+		"it": "Non è stato possibile caricare le attività di questa stanza."
+	},
+	"This task couldn't be deleted. Try again.": {
+		"de": "Diese Aufgabe konnte nicht gelöscht werden. Versuch es nochmal.",
+		"fr": "Cette tâche n’a pas pu être supprimée. Réessayez.",
+		"es": "No se ha podido eliminar esta tarea. Inténtalo de nuevo.",
+		"it": "Non è stato possibile eliminare questa attività. Riprova."
+	},
+	"This task has changed, so this is gone.": {
+		"de": "Diese Aufgabe hat sich geändert, deshalb ist das weg.",
+		"fr": "Cette tâche a changé, ceci n’a donc plus lieu d’être.",
+		"es": "Esta tarea ha cambiado, así que esto ya no está.",
+		"it": "Questa attività è cambiata, quindi questo non c’è più."
+	},
+	"This task isn't there any more.": {
+		"de": "Diese Aufgabe gibt es nicht mehr.",
+		"fr": "Cette tâche n’existe plus.",
+		"es": "Esta tarea ya no está.",
+		"it": "Questa attività non c’è più."
+	},
+	"This task may not have been saved. Close this window and check the room's tasks.": {
+		"de": "Diese Aufgabe wurde vielleicht nicht gespeichert. Schließ dieses Fenster und sieh bei den Aufgaben des Raums nach.",
+		"fr": "Cette tâche n’a peut-être pas été enregistrée. Fermez cette fenêtre et vérifiez les tâches du salon.",
+		"es": "Puede que esta tarea no se haya guardado. Cierra esta ventana y comprueba las tareas de la sala.",
+		"it": "Questa attività potrebbe non essere stata salvata. Chiudi questa finestra e controlla le attività della stanza."
+	},
+	"This task may not have been saved. Try again, or close and check the room's tasks.": {
+		"de": "Diese Aufgabe wurde vielleicht nicht gespeichert. Versuch es nochmal, oder schließ das Fenster und sieh bei den Aufgaben des Raums nach.",
+		"fr": "Cette tâche n’a peut-être pas été enregistrée. Réessayez, ou fermez et vérifiez les tâches du salon.",
+		"es": "Puede que esta tarea no se haya guardado. Inténtalo de nuevo, o cierra y comprueba las tareas de la sala.",
+		"it": "Questa attività potrebbe non essere stata salvata. Riprova, oppure chiudi e controlla le attività della stanza."
+	},
+	"This task may now be in both rooms, and in its new room it's switched on. Check their switches in the list.": {
+		"de": "Diese Aufgabe ist jetzt vielleicht in beiden Räumen, und im neuen Raum ist sie eingeschaltet. Prüf die Schalter in der Liste.",
+		"fr": "Cette tâche est peut-être maintenant dans les deux salons et, dans son nouveau salon, elle est activée. Vérifiez leurs interrupteurs dans la liste.",
+		"es": "Puede que esta tarea esté ahora en las dos salas, y en la nueva está activada. Comprueba sus interruptores en la lista.",
+		"it": "Ora questa attività potrebbe trovarsi in entrambe le stanze, e nella nuova stanza è attivata. Controlla i loro interruttori nell’elenco."
+	},
+	"This task may now be in both rooms. In its new room it's switched off.": {
+		"de": "Diese Aufgabe ist jetzt vielleicht in beiden Räumen. Im neuen Raum ist sie ausgeschaltet.",
+		"fr": "Cette tâche est peut-être maintenant dans les deux salons. Dans son nouveau salon, elle est désactivée.",
+		"es": "Puede que esta tarea esté ahora en las dos salas. En la nueva está desactivada.",
+		"it": "Ora questa attività potrebbe trovarsi in entrambe le stanze. Nella nuova stanza è disattivata."
+	},
+	"This task moved, but it may be switched off. Check its switch in the list.": {
+		"de": "Diese Aufgabe ist umgezogen, aber vielleicht ausgeschaltet. Prüf ihren Schalter in der Liste.",
+		"fr": "Cette tâche a été déplacée, mais elle est peut-être désactivée. Vérifiez son interrupteur dans la liste.",
+		"es": "Esta tarea se ha movido, pero puede que esté desactivada. Comprueba su interruptor en la lista.",
+		"it": "Questa attività è stata spostata, ma potrebbe essere disattivata. Controlla il suo interruttore nell’elenco."
+	},
+	"This task was already created, and has since been moved or deleted.": {
+		"de": "Diese Aufgabe wurde schon erstellt und seither verschoben oder gelöscht.",
+		"fr": "Cette tâche avait déjà été créée, puis elle a été déplacée ou supprimée.",
+		"es": "Esta tarea ya se había creado y desde entonces se ha movido o eliminado.",
+		"it": "Questa attività era già stata creata, e poi è stata spostata o eliminata."
+	},
+	"This task was changed somewhere else while this window was open. Close it and open it again.": {
+		"de": "Diese Aufgabe wurde woanders geändert, während dieses Fenster offen war. Schließ es und öffne es wieder.",
+		"fr": "Cette tâche a été modifiée ailleurs pendant que cette fenêtre était ouverte. Fermez-la et rouvrez-la.",
+		"es": "Esta tarea se ha cambiado en otro sitio mientras esta ventana estaba abierta. Ciérrala y vuelve a abrirla.",
+		"it": "Questa attività è stata modificata altrove mentre questa finestra era aperta. Chiudila e riaprila."
+	},
+	"Throw it away": {
+		"de": "Wegwerfen",
+		"fr": "Le jeter",
+		"es": "Tirarlo",
+		"it": "Buttalo via"
+	},
+	"Thursday": {
+		"de": "Donnerstag",
+		"fr": "jeudi",
+		"es": "jueves",
+		"it": "giovedì"
+	},
+	"Today at {clockTime}": {
+		"de": "Heute um {clockTime}",
+		"fr": "Aujourd’hui à {clockTime}",
+		"es": "Hoy a las {clockTime}",
+		"it": "Oggi alle {clockTime}"
+	},
+	"Tuesday": {
+		"de": "Dienstag",
+		"fr": "mardi",
+		"es": "martes",
+		"it": "martedì"
+	},
+	"Turn off": {
+		"de": "Ausschalten",
+		"fr": "Désactiver",
+		"es": "Desactivar",
+		"it": "Disattiva"
+	},
+	"Until then it stays as it is.": {
+		"de": "Bis dahin bleibt sie, wie sie ist.",
+		"fr": "D’ici là, elle reste telle quelle.",
+		"es": "Hasta entonces se queda como está.",
+		"it": "Fino ad allora resta com’è."
+	},
+	"Uses your AI up to {ROOMS_A_DAY} times a day.": {
+		"de": "Nutzt deine KI bis zu {ROOMS_A_DAY}-mal am Tag.",
+		"fr": "Utilise votre IA jusqu’à {ROOMS_A_DAY} fois par jour.",
+		"es": "Usa tu IA hasta {ROOMS_A_DAY} veces al día.",
+		"it": "Usa la tua IA fino a {ROOMS_A_DAY} volte al giorno."
+	},
+	"Waiting for the room to be free": {
+		"de": "Wartet, bis der Raum frei ist",
+		"fr": "Attend que le salon soit libre",
+		"es": "Esperando a que la sala quede libre",
+		"it": "Aspetta che la stanza sia libera"
+	},
+	"Waiting to run.": {
+		"de": "Wartet auf den Start.",
+		"fr": "En attente d’exécution.",
+		"es": "Esperando para ejecutarse.",
+		"it": "In attesa di partire."
+	},
+	"Waits for your yes": {
+		"de": "Wartet auf dein Ja",
+		"fr": "Attend votre oui",
+		"es": "Espera tu aprobación",
+		"it": "Aspetta il tuo sì"
+	},
+	"Waits for your yes. {toWhom}": {
+		"de": "Wartet auf dein Ja. {toWhom}",
+		"fr": "Attend votre oui. {toWhom}",
+		"es": "Espera tu aprobación. {toWhom}",
+		"it": "Aspetta il tuo sì. {toWhom}"
+	},
+	"Waits until the next conversation in this room has started.": {
+		"de": "Wartet, bis in diesem Raum die nächste Unterhaltung begonnen hat.",
+		"fr": "Attend que la prochaine conversation de ce salon ait commencé.",
+		"es": "Espera hasta que haya empezado la próxima conversación en esta sala.",
+		"it": "Aspetta che in questa stanza sia iniziata la prossima conversazione."
+	},
+	"Was due {clockAt}, starts now": {
+		"de": "War {clockAt} fällig, startet jetzt",
+		"fr": "Prévue {clockAt}, commence maintenant",
+		"es": "Tocaba {clockAt}, empieza ahora",
+		"it": "Prevista {clockAt}, parte ora"
+	},
+	"Websites it may open": {
+		"de": "Websites, die sie öffnen darf",
+		"fr": "Sites web qu’elle peut ouvrir",
+		"es": "Sitios web que puede abrir",
+		"it": "Siti che può aprire"
+	},
+	"Wednesday": {
+		"de": "Mittwoch",
+		"fr": "mercredi",
+		"es": "miércoles",
+		"it": "mercoledì"
+	},
+	"Week": {
+		"de": "Woche",
+		"fr": "Semaine",
+		"es": "Semana",
+		"it": "Settimana"
+	},
+	"Weekly review": {
+		"de": "Wochenüberblick",
+		"fr": "Bilan de la semaine",
+		"es": "Repaso semanal",
+		"it": "Punto della settimana"
+	},
+	"Went on by itself at {momentOf}, after exxperts was closed.": {
+		"de": "Ging um {momentOf} von selbst weiter, nachdem exxperts geschlossen war.",
+		"fr": "A repris toute seule à {momentOf}, après la fermeture d’exxperts.",
+		"es": "Siguió por su cuenta a las {momentOf}, después de que exxperts estuviera cerrado.",
+		"it": "Ha ripreso da solo alle {momentOf}, dopo che exxperts era stato chiuso."
+	},
+	"Went on by itself at {momentOf}, after this computer slept.": {
+		"de": "Ging um {momentOf} von selbst weiter, nachdem dieser Computer geschlafen hatte.",
+		"fr": "A repris toute seule à {momentOf}, après la mise en veille de cet ordinateur.",
+		"es": "Siguió por su cuenta a las {momentOf}, después de que este ordenador estuviera suspendido.",
+		"it": "Ha ripreso da solo alle {momentOf}, dopo che questo computer era in stop."
+	},
+	"Went on by itself on {momentOf}, after exxperts was closed.": {
+		"de": "Ging am {momentOf} von selbst weiter, nachdem exxperts geschlossen war.",
+		"fr": "A repris toute seule le {momentOf}, après la fermeture d’exxperts.",
+		"es": "Siguió por su cuenta el {momentOf}, después de que exxperts estuviera cerrado.",
+		"it": "Ha ripreso da solo il {momentOf}, dopo che exxperts era stato chiuso."
+	},
+	"Went on by itself on {momentOf}, after this computer slept.": {
+		"de": "Ging am {momentOf} von selbst weiter, nachdem dieser Computer geschlafen hatte.",
+		"fr": "A repris toute seule le {momentOf}, après la mise en veille de cet ordinateur.",
+		"es": "Siguió por su cuenta el {momentOf}, después de que este ordenador estuviera suspendido.",
+		"it": "Ha ripreso da solo il {momentOf}, dopo che questo computer era in stop."
+	},
+	"What comes up": {
+		"de": "Was ansteht",
+		"fr": "Dates à venir",
+		"es": "Lo que se acerca",
+		"it": "Che cosa c’è in programma"
+	},
+	"What it asked": {
+		"de": "Was gefragt wurde",
+		"fr": "Ce qui a été demandé",
+		"es": "Lo que ha preguntado",
+		"it": "Che cosa ha chiesto"
+	},
+	"What it ran with": {
+		"de": "Womit sie lief",
+		"fr": "Avec quoi elle s’est exécutée",
+		"es": "Con qué se ejecutó",
+		"it": "Con cosa è stata eseguita"
+	},
+	"What it would have sent": {
+		"de": "Was gesendet worden wäre",
+		"fr": "Ce qui aurait été envoyé",
+		"es": "Lo que habría enviado",
+		"it": "Che cosa avrebbe inviato"
+	},
+	"What should the room do with the file?": {
+		"de": "Was soll der Raum mit der Datei tun?",
+		"fr": "Que doit faire le salon avec le fichier ?",
+		"es": "¿Qué debe hacer la sala con el archivo?",
+		"it": "Cosa deve fare la stanza con il file?"
+	},
+	"What should the room do?": {
+		"de": "Was soll der Raum tun?",
+		"fr": "Que doit faire le salon ?",
+		"es": "¿Qué debe hacer la sala?",
+		"it": "Che cosa deve fare la stanza?"
+	},
+	"What to do this week, the most urgent first": {
+		"de": "Was diese Woche zu tun ist, das Dringendste zuerst",
+		"fr": "Quoi faire cette semaine, le plus urgent d’abord",
+		"es": "Qué hacer esta semana, lo más urgente primero",
+		"it": "Cosa fare questa settimana, dal più urgente"
+	},
+	"What was sent": {
+		"de": "Was gesendet wurde",
+		"fr": "Ce qui a été envoyé",
+		"es": "Lo que se ha enviado",
+		"it": "Che cosa è stato inviato"
+	},
+	"What we did today and what is left": {
+		"de": "Was wir heute gemacht haben und was noch bleibt",
+		"fr": "Ce que nous avons fait aujourd’hui et ce qui reste",
+		"es": "Qué hemos hecho hoy y qué queda",
+		"it": "Cosa abbiamo fatto oggi e cosa resta"
+	},
+	"What you write now is sent when it's done.": {
+		"de": "Was du jetzt schreibst, wird gesendet, wenn das fertig ist.",
+		"fr": "Ce que vous écrivez maintenant sera envoyé quand ce sera terminé.",
+		"es": "Lo que escribas ahora se envía cuando termine.",
+		"it": "Ciò che scrivi ora viene inviato quando ha finito."
+	},
+	"What you wrote": {
+		"de": "Was du geschrieben hast",
+		"fr": "Ce que vous avez écrit",
+		"es": "Lo que has escrito",
+		"it": "Che cosa hai scritto"
+	},
+	"What you wrote wasn't sent.": {
+		"de": "Was du geschrieben hast, wurde nicht gesendet.",
+		"fr": "Ce que vous avez écrit n’a pas été envoyé.",
+		"es": "Lo que has escrito no se ha enviado.",
+		"it": "Ciò che hai scritto non è stato inviato."
+	},
+	"When a file arrives": {
+		"de": "Wenn eine Datei ankommt",
+		"fr": "Quand un fichier arrive",
+		"es": "Cuando llegue un archivo",
+		"it": "Quando arriva un file"
+	},
+	"When a file arrives: {wantedSaid}": {
+		"de": "Wenn eine Datei ankommt: {wantedSaid}",
+		"fr": "Quand un fichier arrive : {wantedSaid}",
+		"es": "Cuando llegue un archivo: {wantedSaid}",
+		"it": "Quando arriva un file: {wantedSaid}"
+	},
+	"When a file arrives: {wantedSaid}, in {folderName}": {
+		"de": "Wenn eine Datei ankommt: {wantedSaid}, in {folderName}",
+		"fr": "Quand un fichier arrive : {wantedSaid}, dans {folderName}",
+		"es": "Cuando llegue un archivo: {wantedSaid}, en {folderName}",
+		"it": "Quando arriva un file: {wantedSaid}, in {folderName}"
+	},
+	"Which files": {
+		"de": "Welche Dateien",
+		"fr": "Quels fichiers",
+		"es": "Qué archivos",
+		"it": "Quali file"
+	},
+	"Words in the name": {
+		"de": "Wörter im Namen",
+		"fr": "Mots dans le nom",
+		"es": "Palabras en el nombre",
+		"it": "Parole nel nome"
+	},
+	"Working on it": {
+		"de": "Arbeitet daran",
+		"fr": "En cours",
+		"es": "Trabajando en ello",
+		"it": "Ci sta lavorando"
+	},
+	"Write to the job": {
+		"de": "Dem Auftrag schreiben",
+		"fr": "Écrire à la mission",
+		"es": "Escribe al trabajo",
+		"it": "Scrivi al lavoro"
+	},
+	"Write your answer": {
+		"de": "Schreib deine Antwort",
+		"fr": "Écrire votre réponse",
+		"es": "Escribe tu respuesta",
+		"it": "Scrivi la tua risposta"
+	},
+	"Write your answer in the box below.": {
+		"de": "Schreib deine Antwort in das Feld unten.",
+		"fr": "Écrivez votre réponse dans la zone ci-dessous.",
+		"es": "Escribe tu respuesta en el cuadro de abajo.",
+		"it": "Scrivi la tua risposta nella casella qui sotto."
+	},
+	"Written {when}": {
+		"de": "Geschrieben: {when}",
+		"fr": "Écrite : {when}",
+		"es": "Escrita: {when}",
+		"it": "Scritta: {when}"
+	},
+	"Yes, do it now": {
+		"de": "Ja, mach es jetzt",
+		"fr": "Oui, le faire",
+		"es": "Sí, hazlo ahora",
+		"it": "Sì, fallo ora"
+	},
+	"Yesterday at {clockTime}": {
+		"de": "Gestern um {clockTime}",
+		"fr": "Hier à {clockTime}",
+		"es": "Ayer a las {clockTime}",
+		"it": "Ieri alle {clockTime}"
+	},
+	"You added {q}": {
+		"de": "Von dir hinzugefügt: {q}",
+		"fr": "Votre ajout : {q}",
+		"es": "Has añadido {q}",
+		"it": "Hai aggiunto {q}"
+	},
+	"You added:": {
+		"de": "Von dir hinzugefügt:",
+		"fr": "Votre ajout :",
+		"es": "Has añadido:",
+		"it": "Hai aggiunto:"
+	},
+	"You asked for a Word file. It is made from this report.": {
+		"de": "Du hast um eine Word-Datei gebeten. Sie wird aus diesem Bericht erstellt.",
+		"fr": "Vous avez demandé un fichier Word. Il est créé à partir de ce rapport.",
+		"es": "Pediste un archivo de Word. Se crea a partir de este informe.",
+		"it": "Hai chiesto un file Word. Viene creato da questo report."
+	},
+	"You asked for a {kind} file. The job didn't make one, but the room can, from this report.": {
+		"de": "Du hast um eine Datei gebeten ({kind}). Der Auftrag hat keine erstellt, aber der Raum kann es, aus diesem Bericht.",
+		"fr": "Vous avez demandé un fichier {kind}. La mission n’en a pas créé, mais le salon peut le faire à partir de ce rapport.",
+		"es": "Pediste un archivo de {kind}. El trabajo no lo ha creado, pero la sala puede hacerlo a partir de este informe.",
+		"it": "Hai chiesto un file {kind}. Il lavoro non lo ha creato, ma la stanza può farlo da questo report."
+	},
+	"You asked for an Excel file. The job didn't make one, but the room can, from this report.": {
+		"de": "Du hast um eine Excel-Datei gebeten. Der Auftrag hat keine erstellt, aber der Raum kann es, aus diesem Bericht.",
+		"fr": "Vous avez demandé un fichier Excel. La mission n’en a pas créé, mais le salon peut le faire à partir de ce rapport.",
+		"es": "Pediste un archivo de Excel. El trabajo no lo ha creado, pero la sala puede hacerlo a partir de este informe.",
+		"it": "Hai chiesto un file Excel. Il lavoro non lo ha creato, ma la stanza può farlo da questo report."
+	},
+	"You asked:": {
+		"de": "Dein Wunsch:",
+		"fr": "Vous avez demandé :",
+		"es": "Has pedido:",
+		"it": "Hai chiesto:"
+	},
+	"You can write again when it's done.": {
+		"de": "Du kannst wieder schreiben, wenn das fertig ist.",
+		"fr": "Vous pourrez à nouveau écrire quand ce sera terminé.",
+		"es": "Podrás escribir de nuevo cuando termine.",
+		"it": "Potrai scrivere di nuovo quando ha finito."
+	},
+	"You changed this in the chat. Nothing has been sent.": {
+		"de": "Du hast das im Chat geändert. Es wurde nichts gesendet.",
+		"fr": "Vous avez changé cela dans le chat. Rien n’a été envoyé.",
+		"es": "Has cambiado esto en el chat. No se ha enviado nada.",
+		"it": "L’hai modificato nella chat. Non è stato inviato nulla."
+	},
+	"You created this reminder and deleted it since.": {
+		"de": "Du hast diese Erinnerung erstellt und seither gelöscht.",
+		"fr": "Vous avez créé ce rappel, puis vous l’avez supprimé.",
+		"es": "Creaste este recordatorio y después lo eliminaste.",
+		"it": "Hai creato questo promemoria e poi l’hai eliminato."
+	},
+	"You created this task and deleted it since.": {
+		"de": "Du hast diese Aufgabe erstellt und seither gelöscht.",
+		"fr": "Vous avez créé cette tâche, puis vous l’avez supprimée.",
+		"es": "Creaste esta tarea y después la eliminaste.",
+		"it": "Hai creato questa attività e poi l’hai eliminata."
+	},
+	"You didn't allow {sitesInWords}, so it went on without.": {
+		"de": "Du hast das nicht erlaubt: {sitesInWords}. Deshalb ging es ohne weiter.",
+		"fr": "Vous n’avez pas autorisé {sitesInWords}, la mission a donc continué sans.",
+		"es": "No has permitido {sitesInWords}, así que ha seguido sin ello.",
+		"it": "Non hai consentito {sitesInWords}, quindi ha continuato senza."
+	},
+	"You haven't opened its last {count} reports.": {
+		"de": "Du hast ihre letzten {count} Berichte nicht geöffnet.",
+		"fr": "Vous n’avez pas ouvert ses {count} derniers rapports.",
+		"es": "No has abierto sus últimos {count} informes.",
+		"it": "Non hai aperto i suoi ultimi {count} report."
+	},
+	"You said no": {
+		"de": "Du hast Nein gesagt",
+		"fr": "Vous avez dit non",
+		"es": "Has dicho que no",
+		"it": "Hai detto no"
+	},
+	"You said no to its last step": {
+		"de": "Du hast zum letzten Schritt Nein gesagt",
+		"fr": "Vous avez refusé sa dernière étape",
+		"es": "Dijiste que no a su último paso",
+		"it": "Hai detto no al suo ultimo passaggio"
+	},
+	"You said no, so it wasn't done.": {
+		"de": "Du hast Nein gesagt, also wurde es nicht gemacht.",
+		"fr": "Vous avez dit non, ce n’a donc pas été fait.",
+		"es": "Has dicho que no, así que no se ha hecho.",
+		"it": "Hai detto no, quindi non è stato fatto."
+	},
+	"You said no.": {
+		"de": "Du hast Nein gesagt.",
+		"fr": "Vous avez dit non.",
+		"es": "Has dicho que no.",
+		"it": "Hai detto no."
+	},
+	"You stopped it": {
+		"de": "Von dir gestoppt",
+		"fr": "Vous l’avez arrêtée",
+		"es": "Lo detuviste tú",
+		"it": "L’hai fermata tu"
+	},
+	"You were asked this in the chat and wrote to the room first. Nothing has been sent.": {
+		"de": "Das wurdest du im Chat gefragt, und du hast zuerst dem Raum geschrieben. Es wurde nichts gesendet.",
+		"fr": "On vous l’a demandé dans le chat et vous avez d’abord écrit au salon. Rien n’a été envoyé.",
+		"es": "Se te preguntó esto en el chat y antes escribiste a la sala. No se ha enviado nada.",
+		"it": "La stanza te l’ha chiesto nella chat, ma tu prima le hai scritto. Non è stato inviato nulla."
+	},
+	"Your Mac doesn't let exxperts open {name}. Allow it in the Mac's System Settings, under Privacy & Security, Files and Folders.": {
+		"de": "Dein Mac lässt exxperts {name} nicht öffnen. Erlaube es in den Systemeinstellungen des Macs unter „Datenschutz & Sicherheit“, „Dateien und Ordner“.",
+		"fr": "Votre Mac ne laisse pas exxperts ouvrir {name}. Autorisez-le dans les Réglages Système du Mac, sous Confidentialité et sécurité, Fichiers et dossiers.",
+		"es": "Tu Mac no deja que exxperts abra {name}. Permítelo en Ajustes del Sistema del Mac, en Privacidad y seguridad, Archivos y carpetas.",
+		"it": "Il tuo Mac non permette a exxperts di aprire {name}. Consentilo nelle Impostazioni di Sistema del Mac, in Privacy e sicurezza, File e cartelle."
+	},
+	"Your Mac may ask whether exxperts may open {folderName}. Choose Allow.": {
+		"de": "Vielleicht fragt dein Mac, ob exxperts {folderName} öffnen darf. Wähl „Erlauben“.",
+		"fr": "Votre Mac demandera peut-être si exxperts peut ouvrir {folderName}. Choisissez Autoriser.",
+		"es": "Puede que tu Mac pregunte si exxperts puede abrir {folderName}. Elige Permitir.",
+		"it": "Il tuo Mac potrebbe chiedere se exxperts può aprire {folderName}. Scegli Consenti."
+	},
+	"Your answer to “{name}”: {question}": {
+		"de": "Deine Antwort auf „{name}“: {question}",
+		"fr": "Votre réponse à « {name} » : {question}",
+		"es": "Tu respuesta a «{name}»: {question}",
+		"it": "La tua risposta a “{name}”: {question}"
+	},
+	"Your answer waits for the connection": {
+		"de": "Deine Antwort wartet auf die Verbindung",
+		"fr": "Votre réponse attend la connexion",
+		"es": "Tu respuesta espera la conexión",
+		"it": "La tua risposta aspetta la connessione"
+	},
+	"Your answer “{sent}” waits for the connection.": {
+		"de": "Deine Antwort „{sent}“ wartet auf die Verbindung.",
+		"fr": "Votre réponse « {sent} » attend la connexion.",
+		"es": "Tu respuesta «{sent}» espera la conexión.",
+		"it": "La tua risposta “{sent}” aspetta la connessione."
+	},
+	"Your instructions name them. For any other site it needs your yes, and you may not be here to ask.": {
+		"de": "Deine Anweisungen nennen sie. Für jede andere Website braucht sie dein Ja, und vielleicht bist du dann nicht da, um gefragt zu werden.",
+		"fr": "Vos instructions les nomment. Pour tout autre site, il lui faut votre accord, et vous ne serez peut-être pas là pour répondre.",
+		"es": "Tus instrucciones los nombran. Para cualquier otro sitio necesita tu aprobación, y puede que no estés aquí cuando haya que preguntarte.",
+		"it": "Le tue istruzioni li nominano. Per ogni altro sito serve il tuo sì, e potresti non esserci quando lo chiede."
+	},
+	"Your scheduled task wrote this at {momentOf} and couldn't do it without you. Nothing has been sent.": {
+		"de": "Deine geplante Aufgabe hat das um {momentOf} geschrieben und konnte es nicht ohne dich tun. Es wurde nichts gesendet.",
+		"fr": "Votre tâche planifiée a écrit ceci à {momentOf} et n’a pas pu le faire sans vous. Rien n’a été envoyé.",
+		"es": "Tu tarea programada escribió esto a las {momentOf} y no pudo hacerlo sin ti. No se ha enviado nada.",
+		"it": "La tua attività pianificata l’ha scritto alle {momentOf} e non poteva farlo senza di te. Non è stato inviato nulla."
+	},
+	"Your scheduled task wrote this on {momentOf} and couldn't do it without you. Nothing has been sent.": {
+		"de": "Deine geplante Aufgabe hat das am {momentOf} geschrieben und konnte es nicht ohne dich tun. Es wurde nichts gesendet.",
+		"fr": "Votre tâche planifiée a écrit ceci le {momentOf} et n’a pas pu le faire sans vous. Rien n’a été envoyé.",
+		"es": "Tu tarea programada escribió esto el {momentOf} y no pudo hacerlo sin ti. No se ha enviado nada.",
+		"it": "La tua attività pianificata l’ha scritto il {momentOf} e non poteva farlo senza di te. Non è stato inviato nulla."
+	},
+	"Your task is still in this room. Its copy in the other room was moved or deleted.": {
+		"de": "Deine Aufgabe ist noch in diesem Raum. Ihre Kopie im anderen Raum wurde verschoben oder gelöscht.",
+		"fr": "Votre tâche est toujours dans ce salon. Sa copie dans l’autre salon a été déplacée ou supprimée.",
+		"es": "Tu tarea sigue en esta sala. Su copia en la otra sala se ha movido o eliminado.",
+		"it": "La tua attività è ancora in questa stanza. La sua copia nell’altra stanza è stata spostata o eliminata."
+	},
+	"Your tasks can't be shown right now.": {
+		"de": "Deine Aufgaben können gerade nicht angezeigt werden.",
+		"fr": "Vos tâches ne peuvent pas s’afficher pour l’instant.",
+		"es": "Tus tareas no se pueden mostrar ahora mismo.",
+		"it": "Le tue attività non si possono mostrare in questo momento."
+	},
+	"at": {
+		"de": "um",
+		"fr": "à",
+		"es": "a las",
+		"it": "alle"
+	},
+	"didn't run": {
+		"de": "nicht gelaufen",
+		"fr": "non exécutée",
+		"es": "no se ejecutó",
+		"it": "non eseguita"
+	},
+	"done": {
+		"de": "erledigt",
+		"fr": "terminée",
+		"es": "hecha",
+		"it": "fatta"
+	},
+	"every": {
+		"de": "alle",
+		"fr": "intervalle :",
+		"es": "cada",
+		"it": "ogni"
+	},
+	"exxperts may not open {folder}": {
+		"de": "exxperts darf {folder} nicht öffnen",
+		"fr": "exxperts n’a pas le droit d’ouvrir {folder}",
+		"es": "exxperts no puede abrir {folder}: no tiene permiso",
+		"it": "exxperts non può aprire {folder}"
+	},
+	"on the": {
+		"de": "am",
+		"fr": "le",
+		"es": "el",
+		"it": "il"
+	},
+	"on {date}": {
+		"de": "am {date}",
+		"fr": "le {date}",
+		"es": "el {date}",
+		"it": "il {date}"
+	},
+	"one room was asked": {
+		"de": "wurde ein Raum gefragt",
+		"fr": "un salon a été interrogé",
+		"es": "se preguntó a una sala",
+		"it": "una stanza interrogata"
+	},
+	"only when there is something new": {
+		"de": "nur wenn es etwas Neues gibt",
+		"fr": "seulement quand il y a du nouveau",
+		"es": "solo cuando haya algo nuevo",
+		"it": "solo quando c’è qualcosa di nuovo"
+	},
+	"passed it on to a job": {
+		"de": "an einen Auftrag weitergegeben",
+		"fr": "l’a transmis à une mission",
+		"es": "lo ha pasado a un trabajo",
+		"it": "l’ha passato a un lavoro"
+	},
+	"passed it on to {job}": {
+		"de": "an {job} weitergegeben",
+		"fr": "a transmis cela à {job}",
+		"es": "lo ha pasado a {job}",
+		"it": "lo ha passato a {job}"
+	},
+	"passed your answer on to a job": {
+		"de": "deine Antwort an einen Auftrag weitergegeben",
+		"fr": "a transmis votre réponse à une mission",
+		"es": "ha pasado tu respuesta a un trabajo",
+		"it": "ha passato la tua risposta a un lavoro"
+	},
+	"passed your answer on to {job}": {
+		"de": "deine Antwort an {job} weitergegeben",
+		"fr": "a transmis votre réponse à {job}",
+		"es": "ha pasado tu respuesta a {job}",
+		"it": "ha passato la tua risposta a {job}"
+	},
+	"runs now": {
+		"de": "läuft gerade",
+		"fr": "en cours",
+		"es": "en marcha ahora",
+		"it": "in corso ora"
+	},
+	"Say what the room should do.": {
+		"de": "Schreib, was der Raum tun soll.",
+		"fr": "Dites ce que le salon doit faire.",
+		"es": "Di qué debe hacer la sala.",
+		"it": "Scrivi che cosa deve fare la stanza."
+	},
+	"stopped a job": {
+		"de": "einen Auftrag gestoppt",
+		"fr": "a arrêté une mission",
+		"es": "ha detenido un trabajo",
+		"it": "ha fermato un lavoro"
+	},
+	"stopped {job}": {
+		"de": "{job} gestoppt",
+		"fr": "a arrêté {job}",
+		"es": "ha detenido {job}",
+		"it": "ha fermato {job}"
+	},
+	"tomorrow": {
+		"de": "morgen",
+		"fr": "demain",
+		"es": "mañana",
+		"it": "domani"
+	},
+	"waits for you": {
+		"de": "wartet auf dich",
+		"fr": "vous attend",
+		"es": "te espera",
+		"it": "ti aspetta"
+	},
+	"was due {when}": {
+		"de": "war {when} fällig",
+		"fr": "était prévue {when}",
+		"es": "tocaba {when}",
+		"it": "prevista {when}"
+	},
+	"{SUGGESTS} {SUGGESTS_COST} Nothing starts without you.": {
+		"de": "{SUGGESTS} {SUGGESTS_COST} Ohne dich startet nichts.",
+		"fr": "{SUGGESTS} {SUGGESTS_COST} Rien ne commence sans vous.",
+		"es": "{SUGGESTS} {SUGGESTS_COST} Nada empieza sin ti.",
+		"it": "{SUGGESTS} {SUGGESTS_COST} Senza di te non parte nulla."
+	},
+	"{b} aren't allowed in this room yet.": {
+		"de": "{b} sind in diesem Raum noch nicht erlaubt.",
+		"fr": "{b} ne sont pas encore autorisés dans ce salon.",
+		"es": "{b} aún no están permitidos en esta sala.",
+		"it": "{b} non sono ancora consentiti in questa stanza."
+	},
+	"{b} isn't allowed in this room yet.": {
+		"de": "{b} ist in diesem Raum noch nicht erlaubt.",
+		"fr": "{b} n’est pas encore autorisé dans ce salon.",
+		"es": "{b} aún no está permitido en esta sala.",
+		"it": "{b} non è ancora consentito in questa stanza."
+	},
+	"{connector} was connected or changed again since then. A yes uses the account it is on now.": {
+		"de": "{connector} wurde seitdem neu verbunden oder geändert. Ein Ja benutzt das Konto, das jetzt verbunden ist.",
+		"fr": "{connector} a été connecté ou modifié depuis. Si vous dites oui, c’est le compte actuel qui est utilisé.",
+		"es": "{connector} se ha conectado o cambiado de nuevo desde entonces. Un sí usa la cuenta que tiene ahora.",
+		"it": "Da allora {connector} è stato collegato o modificato di nuovo. Un sì usa l’account con cui è collegato adesso."
+	},
+	"{count} web searches": {
+		"de": "{count} Websuchen",
+		"fr": "{count} recherches web",
+		"es": "{count} búsquedas web",
+		"it": "{count} ricerche web"
+	},
+	"{day} at {time}": {
+		"de": "{day} um {time}",
+		"fr": "{day} à {time}",
+		"es": "{day} a las {time}",
+		"it": "{day} alle {time}"
+	},
+	"{done} of 1 step done": {
+		"de": "{done} von 1 Schritt fertig",
+		"fr": "{done} étape sur 1 terminée",
+		"es": "{done} de 1 paso hecho",
+		"it": "{done} di 1 passaggio fatto"
+	},
+	"{done} of {steps} steps done": {
+		"de": "{done} von {steps} Schritten fertig",
+		"fr": "{done} étapes sur {steps} terminées",
+		"es": "{done} de {steps} pasos hechos",
+		"it": "{done} di {steps} passaggi fatti"
+	},
+	"{fileLeft} file not made yet": {
+		"de": "{fileLeft}-Datei noch nicht erstellt",
+		"fr": "Fichier {fileLeft} pas encore créé",
+		"es": "Archivo {fileLeft} aún sin crear",
+		"it": "File {fileLeft} non ancora creato"
+	},
+	"{folder} isn't there now": {
+		"de": "{folder} ist gerade nicht da",
+		"fr": "{folder} n’est pas là pour l’instant",
+		"es": "{folder} no está ahora",
+		"it": "{folder} ora non c’è"
+	},
+	"{job} had already ended": {
+		"de": "{job} war schon zu Ende",
+		"fr": "{job} : déjà terminé",
+		"es": "{job} ya había terminado",
+		"it": "{job} era già terminato"
+	},
+	"{kind} file": {
+		"de": "{kind}-Datei",
+		"fr": "Fichier {kind}",
+		"es": "Archivo {kind}",
+		"it": "File {kind}"
+	},
+	"{label} from the result of the job “{name}”.": {
+		"de": "{label}, und zwar aus dem Ergebnis des Auftrags „{name}“.",
+		"fr": "{label} à partir du résultat de la mission « {name} ».",
+		"es": "{label} a partir del resultado del trabajo «{name}».",
+		"it": "{label} dal risultato del lavoro “{name}”."
+	},
+	"{leftOut} left out": {
+		"de": "{leftOut} weggelassen",
+		"fr": "{leftOut} laissées de côté",
+		"es": "{leftOut} sin incluir",
+		"it": "saltati: {leftOut}"
+	},
+	"{lost} couldn't be put into the room's folder. Ask for it again.|{lost} couldn't be put into the room's folder. Ask for them again.": {
+		"de": "{lost} konnte nicht in den Ordner des Raums gelegt werden. Bitte nochmal darum.|{lost} konnten nicht in den Ordner des Raums gelegt werden. Bitte nochmal darum.",
+		"fr": "{lost} n’a pas pu être mis dans le dossier du salon. Redemandez-le.|{lost} n’ont pas pu être mis dans le dossier du salon. Redemandez-les.",
+		"es": "{lost} no se ha podido poner en la carpeta de la sala. Pídelo de nuevo.|{lost} no se han podido poner en la carpeta de la sala. Pídelos de nuevo.",
+		"it": "Non è stato possibile mettere {lost} nella cartella della stanza. Chiedilo di nuovo.|Non è stato possibile mettere {lost} nella cartella della stanza. Chiedili di nuovo."
+	},
+	"{lost} files not saved": {
+		"de": "{lost} Dateien nicht gespeichert",
+		"fr": "{lost} fichiers non enregistrés",
+		"es": "{lost} archivos sin guardar",
+		"it": "{lost} file non salvati"
+	},
+	"{name} holds the computer's or the app's own files, so no room watches it. Choose a folder inside it.": {
+		"de": "{name} enthält eigene Dateien des Computers oder der App, deshalb beobachtet kein Raum diesen Ordner. Wähl einen Ordner darin.",
+		"fr": "{name} contient des fichiers propres à l’ordinateur ou à l’app, aucun salon ne le surveille donc. Choisissez un dossier à l’intérieur.",
+		"es": "{name} contiene archivos propios del ordenador o de la app, así que ninguna sala la vigila. Elige una carpeta dentro de ella.",
+		"it": "{name} contiene file del computer o dell’app stessa, quindi nessuna stanza la controlla. Scegli una cartella al suo interno."
+	},
+	"{name} isn't there now. Files count again once it is back.": {
+		"de": "{name} ist gerade nicht da. Dateien zählen wieder, sobald der Ordner zurück ist.",
+		"fr": "{name} n’est pas là pour l’instant. Les fichiers compteront à nouveau dès son retour.",
+		"es": "{name} no está ahora. Los archivos vuelven a contar cuando regrese.",
+		"it": "{name} ora non c’è. I file verranno considerati di nuovo quando torna."
+	},
+	"{ready} reports are ready": {
+		"de": "{ready} Berichte sind fertig",
+		"fr": "{ready} rapports sont prêts",
+		"es": "{ready} informes están listos",
+		"it": "{ready} report sono pronti"
+	},
+	"{rooms} rooms were asked": {
+		"de": "wurden {rooms} Räume gefragt",
+		"fr": "{rooms} salons ont été interrogés",
+		"es": "se preguntó a {rooms} salas",
+		"it": "{rooms} stanze interrogate"
+	},
+	"{strong} has started. The answer comes into the room.": {
+		"de": "{strong} ist gestartet. Die Antwort kommt in den Raum.",
+		"fr": "{strong} a commencé. La réponse arrive dans le salon.",
+		"es": "{strong} ha empezado. La respuesta llega a la sala.",
+		"it": "{strong} è partita. La risposta arriva nella stanza."
+	},
+	"{today}. Open the answer": {
+		"de": "{today}. Antwort öffnen",
+		"fr": "{today}. Ouvrir la réponse",
+		"es": "{today}. Abrir la respuesta",
+		"it": "{today}. Apri la risposta"
+	},
+	"{unsaid} not confirmed": {
+		"de": "{unsaid} nicht bestätigt",
+		"fr": "{unsaid} non confirmées",
+		"es": "{unsaid} sin confirmar",
+		"it": "non confermati: {unsaid}"
+	},
+	"{when}, time in {place}": {
+		"de": "{when}, Zeit in {place}",
+		"fr": "{when}, heure de {place}",
+		"es": "{when}, hora de {place}",
+		"it": "{when}, ora di {place}"
+	},
+	"{what} with {names} in the name": {
+		"de": "{what} mit {names} im Namen",
+		"fr": "{what} avec {names} dans le nom",
+		"es": "{what} con {names} en el nombre",
+		"it": "{what} con {names} nel nome"
+	},
+	"{what}, in {folder}": {
+		"de": "{what}, in {folder}",
+		"fr": "{what}, dans {folder}",
+		"es": "{what}, en {folder}",
+		"it": "{what}, in {folder}"
+	},
+	"{why} It resets {clockWhen}.": {
+		"de": "{why} Zurückgesetzt wird {clockWhen}.",
+		"fr": "{why} La limite repart à zéro {clockWhen}.",
+		"es": "{why} Se restablece {clockWhen}.",
+		"it": "{why} Si azzera {clockWhen}."
+	},
+	"· left out": {
+		"de": "· weggelassen",
+		"fr": "· laissé de côté",
+		"es": "· sin incluir",
+		"it": "· saltato"
+	},
+	"“{lost}” not saved": {
+		"de": "„{lost}“ nicht gespeichert",
+		"fr": "« {lost} » non enregistré",
+		"es": "«{lost}» sin guardar",
+		"it": "“{lost}” non salvato"
+	},
+	"“{name}” is running.": {
+		"de": "„{name}“ läuft gerade.",
+		"fr": "« {name} » est en cours.",
+		"es": "«{name}» está en marcha.",
+		"it": "“{name}” è in corso."
+	},
+	"“{question}” is no longer asked.": {
+		"de": "„{question}“ wird nicht mehr gefragt.",
+		"fr": "« {question} » : cette question n’est plus posée.",
+		"es": "«{question}» ya no se pregunta.",
+		"it": "La domanda “{question}” non serve più."
+	},
+	"“{question}” was answered on another screen: {strong}.": {
+		"de": "„{question}“ wurde auf einem anderen Bildschirm beantwortet: {strong}.",
+		"fr": "« {question} » a reçu sa réponse sur un autre écran : {strong}.",
+		"es": "«{question}» se ha respondido en otra pantalla: {strong}.",
+		"it": "“{question}” ha già avuto risposta su un altro schermo: {strong}."
+	},
+	"“{tooLarge}” is too large for a room": {
+		"de": "„{tooLarge}“ ist zu groß für einen Raum",
+		"fr": "« {tooLarge} » est trop volumineux pour un salon",
+		"es": "«{tooLarge}» es demasiado grande para una sala",
+		"it": "“{tooLarge}” è troppo grande per una stanza"
+	}
+}

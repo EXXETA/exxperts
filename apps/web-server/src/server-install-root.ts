@@ -46,12 +46,21 @@ const stateProfiles = createRequire(import.meta.url)(path.join(REPO_ROOT, "bin",
 	validateNewProfileName: (name: string) => string | null;
 	readActiveProfile: (home: string) => string | null;
 	listProfiles: (home: string) => { name: string }[];
+	profileDir: (home: string, name: string) => string;
 	createProfile: (home: string, name: string) => void;
 	deleteProfile: (home: string, name: string) => void;
 	prepareSwitch: (home: string, target: string | null) => string;
 	resolveStateHome: (loginHome: string, env?: NodeJS.ProcessEnv) => { home: string; source: "env" | "setting" | "default" };
 	planHomeMove: (currentHome: string, target: string) => { dir: string; mode: "migrate" | "adopt"; moving: string[] };
-	prepareHomeMove: (loginHome: string, currentHome: string, target: string) => { dir: string; mode: "migrate" | "adopt"; moving: string[]; token: string };
+	linuxComputersIn: (tree: string) => string[];
+	prepareHomeMove: (loginHome: string, currentHome: string, target: string, agreed?: "migrate" | "adopt") => { dir: string; mode: "migrate" | "adopt"; moving: string[]; token: string };
+};
+
+/** Sign-in links and codes, shared with the launcher and the desktop app, which make them. */
+const signInLink = createRequire(import.meta.url)(path.join(REPO_ROOT, "bin", "lib", "sign-in-link.cjs")) as {
+	codeEnds: (token: string, kind: "open" | "page", code: string, now?: number) => number | null;
+	mintCode: (token: string, kind: "open" | "page", now?: number) => string;
+	proof: (token: string, port: number, asked: string) => string | null;
 };
 
 function stateProfileRealHome(): string {
@@ -79,9 +88,12 @@ function roomLockBusyStatus(lock: Pick<RoomLockRecord, "surface"> | null | undef
 	return "open in another browser session";
 }
 
+/** A page could not take its room: the lock's file could not be written, whoever holds it. */
+const ROOM_FILE_HELD_SENTENCE = "This room couldn't open just now, because another program is using one of its files. That is often a virus scanner, and it passes: open the room again in a moment.";
+
 function roomLockBusyInstruction(lock: Pick<RoomLockRecord, "surface"> | null | undefined): string {
 	if (lock?.surface === "scheduler") return "Wait for it to finish before opening it, to avoid conflicting edits.";
 	return "Close it there before opening it here, to avoid conflicting edits.";
 }
 
-export { PKG, REPO_ROOT, activeRoomLock, roomLock, roomLockBusyInstruction, roomLockBusyStatus, stateProfileLoginHome, stateProfileRealHome, stateProfiles };
+export { PKG, REPO_ROOT, ROOM_FILE_HELD_SENTENCE, activeRoomLock, roomLock, roomLockBusyInstruction, roomLockBusyStatus, signInLink, stateProfileLoginHome, stateProfileRealHome, stateProfiles };

@@ -1,164 +1,133 @@
-# Local npm packaging
+# Local packages
 
-Thin local package path for validation. This is not a final native installer.
+> How to try exxperts the way a person installs it, from your own checkout. There are three
+> forms. Everyday work needs none of them, see the [developer guide](developer.md).
 
-Use this document for detailed tarball checks. For day-to-day feature work, use the repo development loop in [`developer.md`](developer.md); rebuild/repack/reinstall only when validating installed-product behaviour.
+| Form | Made with | Needs on the computer | Server runs from |
+| --- | --- | --- | --- |
+| npm package | `npm run install:global` | Node.js 20.19 or newer, npm | TypeScript source |
+| Archive | `scripts/bundle-release.mjs` | Nothing | One built file |
+| Desktop app | `npm run package` in `apps/desktop` | Nothing | The archive inside it |
 
-## Installed product loop vs repo development loop
+exxperts isn't on the npm registry. The package is always made from a checkout.
 
-- **Installed product loop:** `npm run build` → `npm pack` → `npm exec --package <tarball> -- exxperts` or `npm install -g <tarball>` → `exxperts`, which starts the app and opens it in the browser.
-- **Repo development loop:** clone → `npm install` → `npm run build` → `./scripts/exxperts-web`.
-- Provider and gateway setup happens in the app, under **Settings, AI models**, on both loops.
-- Package commands validate user launch, bin resolution, packaged assets, and package-root paths.
-- Older `./scripts/exxeta-web` and `./scripts/exxeta` repo scripts remain compatibility aliases, but current docs should prefer the explicit Exxperts commands.
-
-## Build and pack
+## The npm package
 
 ```bash
 npm install
+npm run install:global     # builds, packs, removes the old one, installs
+exxperts --version
+```
+
+It replaces the `exxperts` you installed from npm before, and uses your real data. To try it
+beside your own rooms, start it with a folder and a port of its own:
+
+```bash
+EXXPERTS_DATA_DIR=/tmp/exxperts-try exxperts --port 8790
+```
+
+Take it off again with `npm uninstall -g @exxeta/exxperts-app`. Rooms and files stay.
+
+### Only the package file
+
+```bash
 npm run build
-npm pack
+npm pack --dry-run     # what would be in it
+npm pack               # makes exxeta-exxperts-app-<version>.tgz
 ```
 
-This creates a tarball like:
+Prefer `npm run install:global` to `npm install -g` with that file. npm 11.14 and newer hold back
+install scripts and one download from outside the registry unless they are told otherwise,
+and the script tells them.
 
-```bash
-exxeta-exxperts-app-<version>.tgz
-```
+`npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts --help` runs the file without
+installing it. The same limit of newer npm versions holds.
 
-## Preferred local run: npm exec
+### If npm may not write
 
-Use `npm exec` when you want to test the tarball once without installing commands globally or changing your `PATH`:
-
-```bash
-# The app (use the file name `npm pack` printed)
-npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts
-
-# Help check
-npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts --help
-```
-
-## Optional global install
-
-Use global install when you want to validate the real installed user command from any shell:
-
-```bash
-npm install -g ./exxeta-exxperts-app-<version>.tgz
-which exxperts
-exxperts       # starts the app and opens it in the browser
-```
-
-If macOS returns `EACCES`, do not use `sudo` for this local product install. Configure a user-level npm prefix:
+On Mac and Linux the last step can fail with `EACCES`. Don't use `sudo`: it leaves files of the
+administrator in your clone. Give npm a folder of your own once:
 
 ```bash
 mkdir -p ~/.npm-global
 npm config set prefix ~/.npm-global
-echo 'export PATH="$HOME/.npm-global/bin:$PATH"' >> ~/.zshrc
+echo 'export PATH="$HOME/.npm-global/bin:$PATH"' >> ~/.zshrc     # bash: ~/.bashrc
 source ~/.zshrc
-npm install -g ./exxeta-exxperts-app-<version>.tgz
+npm run install:global
 ```
 
-For bash, write the PATH line to `~/.bashrc` or `~/.bash_profile` instead.
-
-Already ran the install with `sudo`? Undo it first, or the next update fails with new permission errors (root-owned files in the global folder, the npm cache, and your clone):
+If you already used `sudo`, undo it first:
 
 ```bash
 sudo npm uninstall -g @exxeta/exxperts-app
-sudo chown -R $(whoami) ~/.npm
-sudo chown -R $(whoami) .    # run inside your exxperts clone
+sudo chown -R "$(whoami)" ~/.npm
+sudo chown -R "$(whoami)" .     # inside your clone
 ```
 
-Then apply the user-level prefix steps above and reinstall.
+### What to check
 
-Uninstall later:
+| Check | How | Expected |
+| --- | --- | --- |
+| The command | `exxperts --version` | The version in `package.json` |
+| The install | `node scripts/check-install.mjs` | No line marked with ✗ |
+| The page | Open the sign-in link | The page, with logo and fonts |
+| A file of the page | See below | 200, `image/png` |
 
 ```bash
-npm uninstall -g @exxeta/exxperts-app
+TOKEN=$(cat /tmp/exxperts-try/.exxperts/app/auth-token)
+curl -I -H "X-Exxperts-Auth: $TOKEN" http://localhost:8790/brand/exxperts-logo.png
 ```
 
-## What the package does
+Without the token the answer is 401.
 
-- exposes a single npm bin: `exxperts`
-- `exxperts` starts the local Fastify server, serves `apps/web-ui/dist`, and opens the browser unless `--no-open` is set
-- the removed terminal commands print that they were removed and exit 1
-- sets `EXXETA_HOME` to the installed package root for bundled agents, skills, extensions, themes, runtime assets, and static web UI files
-- creates first-run user dirs as needed under `~/.exxperts/app`, including `~/.exxperts/app/agents` and `~/.exxperts/app/skills`
-- keeps user-created agents, skills, memory, usage, conversations, MCP config, policy config, and artifacts under `~/.exxperts/app`
+### What the package holds
 
-Static web assets are served from the packaged Vite dist:
+The list is `files` in the root [`package.json`](../package.json). Two things break easily:
 
-- `/assets/*`: JS/CSS bundles
-- `/brand/*`: logo files
-- `/fonts/*`: local font files copied from `apps/web-ui/public`
+- A module of `apps/web-ui/src` that the server imports has to be named there.
+- The package has one command, `exxperts`. The runtime inside calls its own
+  `exxperts-runtime`. If it were named `exxperts` too, `npm exec` could start the wrong one.
 
-## Bin collision guard
+## The archive
 
-The product package owns the public `exxperts` bin. The embedded runtime package must expose only `exxperts-runtime`; otherwise `npm exec --package <tarball> -- exxperts ...` can resolve the embedded runtime package instead of the product launcher/router.
-
-## Validation checklist
+An archive holds exxperts and its own Node.js, so nothing else has to be installed.
 
 ```bash
-npm run build
-npm pack --dry-run --json
-npm pack
-npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts --help
-npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts --no-open --port 8790
+node scripts/bundle-release.mjs --target linux-x64 --out dist-release
+node scripts/smoke-release-archive.mjs dist-release/exxperts-<version>-linux-x64.tar.gz
 ```
 
-`exxperts --help` lists the options. `--port` picks another port, for a port conflict; `--no-open` starts without opening a browser, for scripted web checks and asset validation. Every start prints a sign-in link to the terminal; open it once to sign a browser in. For normal launches, use `exxperts`.
+Targets are `darwin-arm64`, `linux-x64` and `win-x64` (a `.zip`). Each is built on its own
+system, since some packages bring a program for that system only.
 
-While the web server is running, check assets. Asset routes require the client auth token (see `SECURITY.md`), so send it as a header; without it every check returns HTTP 401 by design:
-
-```bash
-AUTH="X-Exxperts-Auth: $(cat ~/.exxperts/app/auth-token)"
-curl -I -H "$AUTH" http://localhost:8790/
-curl -I -H "$AUTH" http://localhost:8790/brand/exxperts-logo.png
-curl -I -H "$AUTH" http://localhost:8790/fonts/Sen-Regular.ttf
-curl -I -H "$AUTH" http://localhost:8790/fonts/BandeinsStrange-Bold.otf
-```
-
-Expected: HTTP 200 with `text/html`, `image/png`, `font/ttf`, and `font/otf` content types respectively.
-
-## Current scope
-
-Implemented for local npm tarball smoke testing only:
-
-- cross-platform Node launchers for macOS/Windows/Linux browser opening
-- package-root path resolution via `EXXETA_HOME`
-- packaged static web UI serving, including logo and fonts
-- the single installed command, `exxperts`, which starts the app and opens it in the browser
-
-Not included in this local tarball flow: Electron, Docker, native installers, DMG/MSI, notarisation, icons, auto-update, or publishing automation. Those exist elsewhere: the signed desktop app with its installers and update check lives in `apps/desktop`, and publishing in the [release pipeline](release-pipeline.md).
-
-## Prebuilt release archives (phase 0)
-
-`scripts/bundle-release.mjs` produces a self-contained per-OS archive so end users need neither Node nor npm to run exxperts. It builds and packs the repo, unpacks the tarball into a temporary folder and installs it from the repo's `package-lock.json` with `npm ci --omit=dev`. The build then fails unless every third-party npm package in the tree is a non-dev lockfile entry (`scripts/payload-lock-check.mjs`), so the release scan reads each one and `sbom-app.cdx.json` lists it. It replays the postinstall, then stages and compresses:
-
-```
+```text
 exxperts/
-  exxperts          POSIX launcher shim (exxperts.cmd on Windows)
-  app/              the installed package tree, prod deps included, no symlinks
-  vendor/node/      pinned Node runtime (bin/node plus LICENSE; node.exe on Windows)
-  vendor/document-tools/  the document packages, one built file each, with their licences
+  exxperts                 starts it (exxperts.cmd on Windows)
+  app/                     the installed package, with a built server
+  vendor/node/             Node.js, the pinned version
+  vendor/document-tools/   what rooms use to make Word, Excel and PowerPoint files
 ```
 
-The shim runs `vendor/node/bin/node app/bin/exxperts.cjs`, and because the launcher chain spawns all children via its own `process.execPath`, everything downstream, the web server included, uses the vendored Node. The Node version is pinned in `scripts/release-node-version.json` together with the per-target sha256 of the nodejs.org archive (checked weekly by `scripts/check-node-currency.mjs`), and the download is verified against that pinned hash.
+What the script does:
 
-Deliberately not bundled: Chromium (a per-user cache download, fetched later with `exxperts setup chromium`; artifact preview degrades gracefully without it) and git (a soft dependency: a public GitHub repository's skills arrive as GitHub's zip, so git is needed to import from a private repository, another host or an SSH address, and when GitHub's zip can't be used). The `.env` file is read from `app/.env` inside the unpacked archive, so the settings in that file travel with the install location, not the archive.
+1. Builds and packs the repository.
+2. Installs the package with `npm ci` from `package-lock.json`, without development packages.
+3. Fails if a package is in the tree that the lockfile doesn't name
+   ([`payload-lock-check.mjs`](../scripts/payload-lock-check.mjs)).
+4. Builds the server into one file. Its source map goes to `<out>/maps/`, not into the archive.
+5. Downloads Node.js and compares it with the checksum in
+   [`release-node-version.json`](../scripts/release-node-version.json).
+6. Writes the archive and its `.sha256`.
 
-Targets must be built on a matching host (native deps like esbuild install only the host platform's binary): `win-x64`, `darwin-arm64`, `linux-x64`.
+The second command unpacks the archive into a temporary folder and runs it with an empty home
+and hardly any `PATH`: version, install check, document packages, server and page.
 
-Build and smoke locally:
+Not in the archive, and downloaded or used if they are there:
 
-```bash
-node scripts/bundle-release.mjs --target darwin-arm64 --out dist-release
-node scripts/smoke-release-archive.mjs dist-release/exxperts-<version>-darwin-arm64.tar.gz
-```
+- Chromium, with **Download** in a room's **Browser** tab or `exxperts setup chromium`.
+- git, needed only for skills from places other than public GitHub repositories.
 
-The smoke unpacks the archive to a temp dir and runs it with a sanitized environment (system-dirs-only PATH, temp HOME) to prove no system Node, npm or git is needed: it asserts `exxperts --version`, boots the web server with `--no-open` on a free port, asserts HTTP on `/healthz` and `/`, and tears the process tree down.
+## The desktop app
 
-## Known blockers before final packaging
-
-- The npm tarball still runs the TypeScript server sources through `tsx`. The release archives do not: `scripts/bundle-release.mjs` builds `apps/web-server/dist/server.mjs` in the archive, and the launcher runs that file (`bin/lib/server-entry.cjs`).
-- Local workspace runtime packages are consumed via `file:` dependencies; npm registry publishing needs either published `@exxeta/exxperts-*` packages or a bundling step that vendors them cleanly.
-- Font redistribution/licensing must be confirmed before external delivery.
+It takes an archive as its server. [`apps/desktop/README.md`](../apps/desktop/README.md) has the
+commands. How all of it is built for a release is in [the release pipeline](release-pipeline.md).

@@ -1,15 +1,18 @@
 // What the model is told when the person cut its answer, stopped it, or sent
-// a message while it worked, after exxperts stopped mid-answer, and who sent a
-// message where more than one person writes. The
-// runtime drops a stopped answer before it reaches the provider, so without
-// the note the model would get the person's two messages back to back and
-// start its answer again. The note travels in front of the person's message
-// only on the way to the model: the bubble, the saved conversation and the
-// consent text (userAuthoredPromptText) keep the person's own words. Pure,
-// so its smoke runs it in plain node.
+// a message while it worked, after exxperts stopped mid-answer or an answer
+// broke off, and who sent a message where more than one person writes. The
+// runtime drops an answer that was stopped or failed before it reaches any
+// provider: half a tool call, or thinking without its end or signature, is
+// refused by several of them. Without the note the model gets the person's
+// two messages back to back and doesn't know what it had written. The note
+// travels in front of the person's message only on the way to the model: the
+// bubble, the saved conversation and the consent text (userAuthoredPromptText)
+// keep the person's own words. Pure, so its smoke runs it in plain node.
 
 import { defangFenceMarkers } from "./consult-handoff.js";
 import { PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME } from "./persistent-room-tool-policy.js";
+import { withoutSpokenConversationHint } from "./spoken-message.js";
+import { keyOfId, ofTurn } from "./thread-items-by-id.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "./turn-ended-by.js";
 
 export const ANSWER_CUT_OFF_OPEN = "[ANSWER CUT OFF]";
@@ -23,13 +26,15 @@ export const MEMORY_CHANGED_OPEN = "[MEMORY CHANGED]";
 export const MEMORY_CHANGED_CLOSE = "[/MEMORY CHANGED]";
 export const ROOM_NOTES_CLOSE = "[/NOTES IN THE CONVERSATION]";
 
-/** How the answer before the person's message ended: cut by their message, stopped by their Stop, or cut by exxperts stopping. */
-export type AnswerNoteKind = "cut" | "stop" | "server-stop";
+/** How the answer before the person's message ended: cut by their message, stopped by their Stop, cut by exxperts stopping, or broken off by itself (a failure, a limit). */
+export type AnswerNoteKind = "cut" | "stop" | "server-stop" | "broke-off";
 
 export interface AnswerNote {
 	kind: AnswerNoteKind;
-	/** Exactly the words the person had seen; after a server stop, the words the conversation saved. */
+	/** Exactly the words the person had seen; after a server stop or a failure, the words the conversation saved. "" for a Stop before any word of the answer's last part. */
 	shown: string;
+	/** A server stop whose cut answer can't be told from an earlier attempt's: the model is told of the cut, with no words. */
+	wordsUnknown?: true;
 }
 
 /**
@@ -59,11 +64,17 @@ const FIRST_LINE: Record<AnswerNoteKind, string> = {
 	cut: "Your previous answer was stopped because the person sent the message below while you were writing. This is exactly what they had seen; it stays on their screen:",
 	stop: "Your previous answer was stopped by the person. This is exactly what they had seen; it stays on their screen:",
 	"server-stop": "Your previous answer was cut off because exxperts stopped while you were writing. This is exactly what had been written; it stays on the person's screen:",
+	"broke-off": "Your previous answer broke off before it was finished. This is exactly what had been written; it stays on the person's screen:",
 };
+/** A Stop while it thought or a step ran, with nothing written since: without this the model takes the message it was stopped at as still open. */
+const STOPPED_WITHOUT_WORDS = "The person stopped you before you had written an answer to their previous message. Steps that had finished stay done; the rest was not done. Answer their message below, and go back to the stopped one only as far as this message asks for it.";
+const SERVER_STOP_WORDS_UNKNOWN = "Your previous answer was cut off because exxperts stopped while you were writing. What it had written can't be told here; part of it may be on the person's screen. Answer their message below. Continue the earlier answer only if they ask you to, and then start it again from the beginning.";
 
-/** The fence in front of the person's message after a cut, a Stop or a server stop, or nothing when nothing was shown. */
+/** The fence in front of the person's message after an answer that did not reach its end, or nothing when nothing was shown and no Stop ended it. */
 export function answerNoteText(note: AnswerNote | null | undefined): string {
+	if (note?.wordsUnknown) return [ANSWER_CUT_OFF_OPEN, SERVER_STOP_WORDS_UNKNOWN, ANSWER_CUT_OFF_CLOSE].join("\n");
 	const shown = note ? defangNoteMarkers(note.shown).trim() : "";
+	if (note?.kind === "stop" && !shown) return [ANSWER_CUT_OFF_OPEN, STOPPED_WITHOUT_WORDS, ANSWER_CUT_OFF_CLOSE].join("\n");
 	if (!note || !shown) return "";
 	const first = FIRST_LINE[note.kind];
 	const last = note.kind === "cut"
@@ -78,21 +89,31 @@ export function answerNoteText(note: AnswerNote | null | undefined): string {
  * run, and with it the note a Stop keeps in memory. The cut answer is saved
  * as the server lands it (the answer, then its own line with the stop's
  * sentence) or as the page saves it (the sentence ending the answer's text).
+ * A line of the page's own, which names no turn, gives the cut with no words.
  * Lines after it (a model switch, a refused message's line) are skipped; any
  * other item means the conversation went on. Whether the model was told
  * already is the caller's to decide, from the model's own history: the page
  * saves a message after the answer to it may have started.
  */
 export function serverStopNote(items: readonly unknown[]): AnswerNote | null {
-	type Item = { kind?: unknown; text?: unknown } | undefined;
+	type Item = { kind?: unknown; id?: unknown; text?: unknown } | undefined;
 	const pageLine = `\n\n_${STOP_CUT_ANSWER_SENTENCE}_`;
 	const text = (item: Item) => (typeof item?.text === "string" ? item.text : "");
 	let at = items.length - 1;
 	while (at >= 0 && (items[at] as Item)?.kind === "system" && (items[at] as Item)?.text !== STOP_CUT_ANSWER_SENTENCE) at--;
 	const last = items[at] as Item;
-	const before = items[at - 1] as Item;
+	// The answer the server's line is under, past its own turn's other lines (a question the stop declined), and of its turn:
+	// a Try again is a turn with no message, so an earlier attempt's words, then its failure line, can come right before.
+	const key = last?.kind === "system" ? keyOfId(String(last.id ?? "")) : undefined;
+	let back = at - 1;
+	while (key !== undefined && back >= 0 && (items[back] as Item)?.kind === "system" && ofTurn(items[back], key)) back--;
+	const before = items[back] as Item;
 	let shown = "";
-	if (last?.kind === "system" && before?.kind === "assistant") shown = text(before);
+	if (last?.kind === "system" && before?.kind === "assistant" && key !== undefined && ofTurn(before, key)) shown = text(before);
+	// A page's own line names no turn. After a failed attempt's words, a Try again the runtime asks again drops that attempt's
+	// failure line, and an adopted retry the server stops before any words lands no line of the server's: the page's line is
+	// then right under the earlier attempt's words. Words that may be another attempt's are never quoted as the cut.
+	else if (last?.kind === "system" && before?.kind === "assistant" && key === undefined && text(before).trim()) return { kind: "server-stop", shown: "", wordsUnknown: true };
 	else if (last?.kind === "assistant" && text(last).trimEnd().endsWith(pageLine)) shown = text(last).trimEnd().slice(0, -pageLine.length);
 	shown = shown.trim();
 	return shown ? { kind: "server-stop", shown } : null;
@@ -148,7 +169,7 @@ export function withoutRoomNotes(text: string): string {
 	return end < 0 ? text : text.slice(end + close.length);
 }
 
-/** The person's message as the model gets it after a cut, a Stop or a server stop. */
+/** The person's message as the model gets it after an answer that did not reach its end. */
 export function withAnswerNote(note: AnswerNote | null | undefined, message: string): string {
 	const fence = answerNoteText(note);
 	return fence ? `${fence}\n\n${message}` : message;
@@ -164,6 +185,19 @@ export function withoutAnswerNote(text: string): string {
 	const close = `\n${ANSWER_CUT_OFF_CLOSE}\n\n`;
 	const end = text.indexOf(close);
 	return end < 0 ? text : text.slice(end + close.length);
+}
+
+/**
+ * The message as memory and the search over conversations read it: without the
+ * note, since the unfinished answer stands in the conversation right before
+ * it, and read here once more its words would pass for the person's. After a
+ * server stop the note stays: the answer may never have reached the model's
+ * own history, and then these are its only words there.
+ */
+export function withoutAnswerToldAgain(text: string): string {
+	const said = withoutRoomNotes(text);
+	const told = [FIRST_LINE.cut, FIRST_LINE.stop, FIRST_LINE["broke-off"], STOPPED_WITHOUT_WORDS].some((line) => said.startsWith(`${ANSWER_CUT_OFF_OPEN}\n${line}\n`));
+	return told ? text.slice(0, text.length - said.length) + withoutAnswerNote(said) : text;
 }
 
 /**
@@ -276,10 +310,13 @@ export function withMemoryChanged(change: MemoryChange, message: string): string
 	return line ? `${line}\n\n${message}` : message;
 }
 
-/** The message without the line `withMemoryChanged` put in front of it; any other text comes back as it is. */
+/**
+ * The message without the line `withMemoryChanged` put in front of it, nor the one a spoken message has right behind it
+ * (spoken-message.ts); any other text comes back as it is.
+ */
 export function withoutMemoryChanged(text: string): string {
-	if (!text.startsWith(`${MEMORY_CHANGED_OPEN} `)) return text;
+	if (!text.startsWith(`${MEMORY_CHANGED_OPEN} `)) return withoutSpokenConversationHint(text);
 	const close = `${MEMORY_CHANGED_CLOSE}\n\n`;
 	const end = text.indexOf(close);
-	return end < 0 ? text : text.slice(end + close.length);
+	return end < 0 ? text : withoutSpokenConversationHint(text.slice(end + close.length));
 }

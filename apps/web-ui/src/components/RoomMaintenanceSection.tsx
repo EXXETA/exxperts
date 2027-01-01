@@ -1,23 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { PersistentAgentStatus } from "../types";
+import type { MemoryEntriesResponse, PersistentAgentStatus } from "../types";
 import { checkPersistentRoomMemoryBudget, fetchPersistentRoomMaintenanceSettings, updatePersistentRoomMaintenanceSettings } from "../persistent-room-management-api";
 import { AUTOMATIC_APPLY_SETTING_LABEL, roomSettingsBudgetRefusal } from "../memory-v2-copy";
 import {
 	AUTOMATIC_APPLY_INFO,
 	budgetSettledHint,
-	MEMORY_LIMIT_HINT,
-	MEMORY_LIMIT_HINT_LEARNS,
-	MEMORY_LIMIT_LABEL,
-	MEMORY_OVER_LIMIT_LEARNS,
-	MEMORY_OVER_LIMIT_SENTENCE,
-	memoryFullShort,
 	memoryPercentFull,
-	memoryUsageTitle,
 	REMEMBER_WITHOUT_PREVIEW_INFO,
 	REMEMBER_WITHOUT_PREVIEW_LABEL,
-	ROOM_MEMORY_SUB,
-	ROOM_MEMORY_SUB_LEARNS,
-	MEMORY_BUDGET_LINE,
 	ROOM_MEMORY_TOGGLES_FOOTNOTE,
 	ROOM_MEMORY_TOGGLES_TITLE,
 	rememberGone,
@@ -26,10 +16,14 @@ import { RsInfoLabel } from "./rs-info";
 import { useRemoteClientContext } from "../remote-client-context";
 import { fetchMemoryEntries, onMemoryChanged } from "../memory-entries-api";
 import { PaneHeader } from "./pane-header";
+import { RoomNotesByRow } from "./notes-by-row";
+import { SensitiveNotesRow } from "./sensitive-notes-row";
+import { RoomMemoryGlance } from "./room-memory-glance";
 import { useRoomReadOnly } from "../room-read-only";
-import { useSettingsLookNext } from "../settings-look";
 
 const MEMORY_BUDGET_MIN_TOKENS = 10_000;
+/** What a room has until its person chooses (persistent-room-maintenance-settings.ts). */
+const MEMORY_BUDGET_DEFAULT_TOKENS = 20_000;
 // The ceiling the server enforces on every memory write. It rose with the
 // entry model: a large room can now choose to carry its memory instead of
 // watching two thirds of it move to the archive on the first update.
@@ -42,11 +36,10 @@ export function fmtTokensK(value: number): string {
 	return `${Math.round(value / 1000)}k`;
 }
 
-export function RoomMaintenanceSection({ status, onRefresh }: { status: PersistentAgentStatus; /** Re-reads the room for the screen beneath (Home), after a change to memory here. */ onRefresh?: () => void }) {
+export function RoomMaintenanceSection({ status, onRefresh }: { status: PersistentAgentStatus; /** Re-reads the room for the screen beneath (All rooms), after a change to memory here. */ onRefresh?: () => void }) {
 	const readOnly = useRoomReadOnly();
 	const remoteContext = useRemoteClientContext();
 	const learns = rememberGone(remoteContext);
-	const lookNext = useSettingsLookNext();
 	const [fastPath, setFastPath] = useState<boolean | null>(null);
 	const [quickApply, setQuickApply] = useState<boolean | null>(null);
 	const [budget, setBudget] = useState<number | null>(null);
@@ -67,16 +60,17 @@ export function RoomMaintenanceSection({ status, onRefresh }: { status: Persiste
 	// but that arrives on a poll; the notes are read when the pane opens and each
 	// time the room's memory changes, the newest read's answer shown, so the line
 	// never lags a note added or archived anywhere. A failed read keeps the last.
-	const [liveTokens, setLiveTokens] = useState<number | null>(null);
+	const [memory, setMemory] = useState<MemoryEntriesResponse | null>(null);
+	const liveTokens = memory?.budget.reviewTargetTokens ?? null;
 	useEffect(() => {
 		let latest = 0;
 		const readTokens = () => {
 			const read = ++latest;
 			fetchMemoryEntries(status.id).then((response) => {
-				if (read === latest) setLiveTokens(response.budget.reviewTargetTokens);
+				if (read === latest) setMemory(response);
 			}).catch(() => {});
 		};
-		setLiveTokens(null);
+		setMemory(null);
 		readTokens();
 		const stop = onMemoryChanged((agentId) => { if (agentId === status.id) readTokens(); });
 		return () => { latest = -1; stop(); };
@@ -189,27 +183,16 @@ export function RoomMaintenanceSection({ status, onRefresh }: { status: Persiste
 
 	const currentMemoryTokens = liveTokens ?? status.memoryBudget?.reviewTargetEstimatedTokens ?? null;
 	const usagePercent = budget !== null && currentMemoryTokens !== null ? memoryPercentFull(currentMemoryTokens, budget) : null;
-	// One sentence, one limit: both the percent and the over state compare the
-	// server-computed review-target tokens against the limit ON SCREEN — the
-	// slider value, which may be an unsaved draft. Mixing the server overBudget
-	// flag (frozen at status-fetch time) with a dragged slider value would let
-	// the line read "70% full · Above its budget" mid-drag. This is the same
-	// comparison overMemoryBudget makes server-side once the draft saves.
-	const overBudget = budget !== null && currentMemoryTokens !== null && currentMemoryTokens > budget;
+	// The standard size suits a room until its notes fill it, so it is asked about only then, or where the person has chosen another.
+	const sizeMatters = (savedBudget !== null && savedBudget !== MEMORY_BUDGET_DEFAULT_TOKENS) || (usagePercent !== null && usagePercent >= 60);
+	const sizeShown = useRef(false);
+	if (sizeMatters) sizeShown.current = true;
+	const showsSize = !learns || sizeShown.current;
 
 	const budgetRow = (
 		<div className="settings-row memory-budget-row">
 			<div className="settings-row-main">
-				<span className="settings-row-label">{lookNext ? "Memory size" : MEMORY_LIMIT_LABEL}</span>
-				<span className="settings-row-sub">{lookNext ? MEMORY_BUDGET_LINE : learns ? MEMORY_LIMIT_HINT_LEARNS : MEMORY_LIMIT_HINT}</span>
-				{(!lookNext || overBudget) && usagePercent !== null && (
-					// The percent is the sentence; the two token numbers behind it are
-					// one hover away, which is the only place this pane says "tokens"
-					// other than beside the slider itself.
-					<span className={`settings-row-sub${overBudget ? " memory-budget-over" : ""}`} title={memoryUsageTitle(currentMemoryTokens!, budget!)}>
-						{memoryFullShort(usagePercent)}{overBudget ? ` · ${learns ? MEMORY_OVER_LIMIT_LEARNS : MEMORY_OVER_LIMIT_SENTENCE}` : ""}
-					</span>
-				)}
+				<span className="settings-row-label">Memory size</span>
 				{budgetSettledTo !== null && savedBudget === budgetSettledTo && (
 					<span className="settings-row-sub">{budgetSettledHint(savedBudget)}</span>
 				)}
@@ -227,21 +210,20 @@ export function RoomMaintenanceSection({ status, onRefresh }: { status: Persiste
 						setBudget(Number(e.target.value));
 						setBudgetRefusal(null);
 					}}
-					aria-label={lookNext ? "Memory size" : `${MEMORY_LIMIT_LABEL} in tokens`}
+					aria-label="Memory size"
 				/>
-				<strong className="memory-budget-value">{budget === null ? "…" : lookNext ? `About ${(Math.round((budget * 0.75) / 1000) * 1000).toLocaleString("en")} words` : `${fmtTokensK(budget)} tokens`}</strong>
+				<strong className="memory-budget-value">{budget === null ? "…" : `About ${(Math.round((budget * 0.75) / 500) * 500).toLocaleString("en")} words`}</strong>
 			</div>
 		</div>
 	);
 
 	return (
 		<div className="room-maintenance-section">
-			<PaneHeader title="Memory" line={lookNext ? undefined : learns ? ROOM_MEMORY_SUB_LEARNS : ROOM_MEMORY_SUB} />
-			{(!lookNext || !learns) && <div className="settings-group">
-				{!learns && <p className="settings-group-kicker">{ROOM_MEMORY_TOGGLES_TITLE}</p>}
+			<PaneHeader title="Memory" />
+			{/* Where the room learns from the chat, Memorize and Remember are gone, and their two switches with them. */}
+			{!learns && <div className="settings-group">
+				<p className="settings-group-kicker">{ROOM_MEMORY_TOGGLES_TITLE}</p>
 				<div className="settings-rows">
-					{/* Where the room learns from the chat, Memorize and Remember are gone, and their two switches with them. */}
-					{!learns && <>
 					<label className="settings-row">
 						<div className="settings-row-main">
 							<span className="settings-row-label">
@@ -273,11 +255,9 @@ export function RoomMaintenanceSection({ status, onRefresh }: { status: Persiste
 							aria-label={REMEMBER_WITHOUT_PREVIEW_LABEL}
 						/>
 					</label>
-					</>}
-					{!lookNext && budgetRow}
 				</div>
 			</div>}
-			{lookNext && <div className="settings-rows">{budgetRow}</div>}
+			<div className="settings-rows">{memory && <RoomMemoryGlance memory={memory} limitTokens={budget} />}{showsSize && budgetRow}{learns && <RoomNotesByRow roomId={status.id} readOnly={readOnly} />}{learns && <SensitiveNotesRow roomId={status.id} readOnly={readOnly} />}</div>
 			{budgetRefusal && <div className="room-maintenance-error">{budgetRefusal.text}</div>}
 			{error && <div className="room-maintenance-error"><span>{error}</span>{savedBudget === null && <button type="button" className="rs-btn" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Try again</button>}</div>}
 		</div>

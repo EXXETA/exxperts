@@ -6,7 +6,8 @@ const agentsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxeta-gc-agents-"));
 const artifactsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxeta-gc-artifacts-"));
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 
-const { createTaskLedgerRecord, finalizeTaskLedgerRecord, listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
+const { createTaskLedgerRecord, finalizeTaskLedgerRecord } = await import("./old-task-rows.js");
+const { listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
 const { assessTaskStoreGc, collectProtectedTaskIds, executeTaskStoreGc } = await import("../src/specialist-task-store-gc.js");
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -70,6 +71,23 @@ try {
 	assert(!proposedIds.includes("tsk-g2") && !proposedIds.includes("tsk-g3") && !proposedIds.includes("tsk-g4"), "protected tasks are never proposed");
 	assert(open.proposal!.candidates[0].title === "Task tsk-g1", "candidates carry the ledger title");
 	assert(open.proposal!.reclaimBytes > 0, "proposal reports reclaimable bytes");
+
+	// Rooms that can't be listed may name any task: nothing is proposed, nothing is deleted.
+	const readdirSync = fs.readdirSync;
+	fs.readdirSync = ((...args: Parameters<typeof readdirSync>) => {
+		if (args[0] === agentsRoot) throw Object.assign(new Error("EMFILE: too many open files, scandir"), { code: "EMFILE" });
+		return readdirSync(...args);
+	}) as typeof readdirSync;
+	try {
+		for (const [what, work] of [["proposed", () => assessTaskStoreGc({ ...opts, thresholdBytes: 2000 })], ["deleted", () => executeTaskStoreGc(["tsk-g2"], opts)]] as const) {
+			let refused = false;
+			try { work(); } catch { refused = true; }
+			assert(refused, `nothing is ${what} while the rooms' folder can't be read`);
+		}
+	} finally {
+		fs.readdirSync = readdirSync;
+	}
+	assert(fs.existsSync(path.join(artifactsRoot, "tasks", "tsk-g2")), "a task an open chat names is still there");
 
 	// Execution: deletes exactly the approved ids, re-verifying protection; the
 	// ledger row survives with a deletedAt stamp and default listings hide it.

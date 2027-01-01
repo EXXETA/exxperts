@@ -128,10 +128,12 @@ try {
 	// (its row offers "Sign in again"); the store is put back right after.
 	{
 		const stored = fs.readFileSync(authFile, "utf8");
-		fs.writeFileSync(authFile, JSON.stringify({ ...JSON.parse(stored), anthropic: { type: "oauth", access: "smoke-access", refresh: "smoke-refresh", expires: Date.now() + 3_600_000 } }), { mode: 0o600 });
+		fs.writeFileSync(authFile, JSON.stringify({ ...JSON.parse(stored), "openai-codex": { type: "oauth", access: "smoke-access", refresh: "smoke-refresh", expires: Date.now() + 3_600_000 }, anthropic: { type: "claude_code", billed: true } }), { mode: 0o600 });
 		const withOAuth = await requestJson("/api/auth/status");
 		fs.writeFileSync(authFile, stored, { mode: 0o600 });
-		assert(withOAuth.body.providers.find((provider: any) => provider.id === "anthropic")?.signedInWithOAuth === true, "a stored subscription sign-in reads as signed in with OAuth");
+		const stands = (id: string) => withOAuth.body.providers.find((provider: any) => provider.id === id);
+		assert(stands("openai-codex")?.signedInWithOAuth === true && !stands("openai-codex").billed, "a stored subscription sign-in reads as signed in with OAuth");
+		assert(stands("anthropic")?.signedInWithOAuth === true && stands("anthropic").billed === true && stands("anthropic").configured === true, `Claude Code counts as signed in, and a login that bills says so, got ${JSON.stringify(stands("anthropic"))}`);
 	}
 
 	// --- model catalog for the configure step -------------------------------
@@ -245,6 +247,8 @@ try {
 	assert((await sharedIds()).join() === [...SHARED_OFFERED, "groq"].sort().join(), `on a shared server a saved key adds its provider alone, got ${(await sharedIds()).join(", ")}`);
 	assert((await app.inject({ method: "DELETE", url: "/api/auth/api-key/groq", headers })).statusCode === 200, "removing the key on a shared server");
 	assert((await sharedIds()).join() === SHARED_OFFERED.join(), "on a shared server a provider that is not offered is gone once its key is removed");
+	const plan = await app.inject({ method: "POST", url: "/api/auth/login", headers, payload: { provider: "anthropic" } });
+	assert(plan.statusCode >= 400, `a shared server starts no Claude plan: it is one person's, got ${plan.statusCode} ${plan.body}`);
 	await app.close();
 	console.log("  ok  a shared server lists the same offered providers without subscriptions, and keeps one with a saved key until it is removed");
 

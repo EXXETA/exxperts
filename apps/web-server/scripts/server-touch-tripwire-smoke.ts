@@ -18,6 +18,7 @@
 //
 // macOS only: the Mac box run needs this Mac's protection, and the layout's
 // paths are a Mac's. Run: npm run smokes -- server-touch-tripwire
+// TRIPWIRE_ON_LINUX=1 runs the two Windows-mode runs on Linux: a first look while no Mac is at hand, never in its place.
 // With TRIPWIRE_INVENTORY=<file.md>, each run's sites are written there too.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -28,9 +29,10 @@ import { pathToFileURL } from "node:url";
 import { inventory, RUN_NAMES, type RunSites } from "./tripwire/inventory.js";
 import { recorderFolders } from "./tripwire/layout.js";
 
-const RUNS = ["mac", "win32", "moved"] as const;
+const ON_LINUX = process.platform === "linux" && process.env.TRIPWIRE_ON_LINUX === "1";
+const RUNS = (["mac", "win32", "moved"] as const).filter((run) => run !== "mac" || !ON_LINUX);
 
-if (process.platform !== "darwin") {
+if (process.platform !== "darwin" && !ON_LINUX) {
 	console.log("server touch tripwire smoke skipped: it runs only on macOS");
 	process.exit(0);
 }
@@ -68,7 +70,9 @@ await Promise.all(RUNS.map(async (run) => {
 	const sitesFile = path.join(root, "sites.json");
 	const child = spawn(process.execPath, ["--import", tsxLoader, "--import", recorder, path.join(import.meta.dirname, "tripwire", "run.ts"), run], {
 		cwd: repoRoot,
-		env: { ...process.env, TRIPWIRE_ROOT: root, TRIPWIRE_WATCH: folders.watch.join(path.delimiter), TRIPWIRE_IGNORE: folders.ignore.join(path.delimiter), TRIPWIRE_SITES: sitesFile },
+		// Linux opens its folder window, which is stood in for here, only on a screen.
+		// Rooms with folders of their own, as people have them, whatever the smoke runner sets: the list of known touches is theirs.
+		env: { ...process.env, ...(ON_LINUX ? { DISPLAY: process.env.DISPLAY || ":0" } : {}), EXXPERTS_OWN_FOLDERS: "on", TRIPWIRE_ROOT: root, TRIPWIRE_WATCH: folders.watch.join(path.delimiter), TRIPWIRE_IGNORE: folders.ignore.join(path.delimiter), TRIPWIRE_SITES: sitesFile },
 		stdio: ["ignore", "inherit", "inherit"],
 	});
 	const code = await new Promise<number>((resolve) => child.once("close", (exit) => resolve(exit ?? 1)));

@@ -1,4 +1,4 @@
-import type { PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
+import { MAKE_IMAGE_TOOL_NAME } from "./pictures/picture-words.js";
 import { sha256Hex } from "./sha256-text.js";
 
 export interface PersistentRoomToolPolicy {
@@ -18,6 +18,7 @@ export const PERSISTENT_ROOM_BASH_TOOL_NAME = "bash" as const;
 export const PERSISTENT_ROOM_OUTSIDE_TOOL_NAME = "run_outside_box" as const;
 export const PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME = "ask_for_folder" as const;
 export const PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME = "ask_for_commands" as const;
+export const PERSISTENT_ROOM_ASK_FOR_COMPUTER_TOOL_NAME = "ask_for_computer" as const;
 export const PERSISTENT_ROOM_WORKSPACE_TOOL_NAMES = [
 	...PERSISTENT_ROOM_READONLY_WORKSPACE_TOOL_NAMES,
 	...PERSISTENT_ROOM_BOUNDED_WRITER_TOOL_NAMES,
@@ -50,6 +51,8 @@ export const PERSISTENT_ROOM_MEMORY_TOOL_NAMES = ["memory_recall"] as const;
 // The chat model's ask for a learn (persistent-room-learn-now-tool.ts): the second named memory_* exception, offered
 // only where the room learns (memory-switch.ts), so the caller says when.
 export const PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME = "memory_learn_now";
+/** The guide of the running version, looked up on this computer (exxperts-guide.ts): a desktop room's own. */
+export const EXXPERTS_GUIDE_TOOL_NAME = "exxperts_guide";
 // The person's "forget" in the chat (persistent-room-forget-tool.ts): the third named memory_* exception, offered
 // only where the caller says so (forgetOffered).
 export const PERSISTENT_ROOM_FORGET_TOOL_NAME = "memory_forget";
@@ -87,6 +90,12 @@ export function forgottenRowKeyOfSave(stored: unknown): string | undefined {
 	const at = stored.indexOf("/");
 	return at > 0 ? forgottenRowKey(stored.slice(0, at), stored.slice(at + 1)) : undefined;
 }
+// The room's own browser (room-browser/browser-tool.ts), offered only where the caller says it runs.
+export const PERSISTENT_ROOM_BROWSER_TOOL_NAME = "browser";
+// One question for all the web pages an answer or a long job needs (ask-for-pages.ts), offered only where a yes lasts for the answer.
+export const ASK_TO_OPEN_TOOL_NAME = "ask_to_open";
+// Long jobs beside the chat and a scheduled task, a change to one or a new room, filled in for the person (room-jobs/job-tools.ts), offered only where the caller says they run.
+export const PERSISTENT_ROOM_JOB_TOOL_NAMES = ["start_job", "check_jobs", "suggest_task", "change_task", "suggest_room"] as const;
 // Single proxy tool from pi-mcp-adapter; which servers it can reach is
 // governed by the user's mcp.json config, not by tool names.
 export const PERSISTENT_ROOM_MCP_TOOL_NAMES = ["mcp"] as const;
@@ -283,7 +292,7 @@ export function persistentRoomWorkspaceToolSelectionViewForPolicy(policy: Persis
  * routing, memory, KB, artifact, and MCP tools remain omitted unless a later
  * policy explicitly reintroduces them.
  */
-export function getPersistentRoomToolPolicy(agentId: string, input: { workspaceToolsEnabled?: boolean; readOnlyWorkspaceToolsEnabled?: boolean; workspaceToolNames?: readonly string[]; workspaceAccessMode?: PersistentRoomWorkspaceAccessModeLike; bashEnabled?: boolean; bashRuntimeAllowed?: boolean; outsideToolOffered?: boolean; asks?: { folder: boolean; commands: boolean }; learnNow?: boolean; forget?: boolean } = {}): PersistentRoomToolPolicy {
+export function getPersistentRoomToolPolicy(agentId: string, input: { workspaceToolsEnabled?: boolean; readOnlyWorkspaceToolsEnabled?: boolean; workspaceToolNames?: readonly string[]; workspaceAccessMode?: PersistentRoomWorkspaceAccessModeLike; bashEnabled?: boolean; bashRuntimeAllowed?: boolean; outsideToolOffered?: boolean; asks?: { folder: boolean; commands: boolean; computer?: boolean }; learnNow?: boolean; forget?: boolean; browser?: boolean; jobs?: boolean; asksForPages?: boolean; guide?: boolean; pictures?: boolean; } = {}): PersistentRoomToolPolicy {
 	const workspaceToolsEnabled = input.workspaceToolsEnabled === true || input.readOnlyWorkspaceToolsEnabled === true;
 	const workspaceAccessMode = input.workspaceAccessMode ?? "bounded";
 	const workspaceToolNames = workspaceToolsEnabled
@@ -299,11 +308,17 @@ export function getPersistentRoomToolPolicy(agentId: string, input: { workspaceT
 		...PERSISTENT_ROOM_MCP_TOOL_NAMES,
 		...workspaceToolNames,
 		...bashToolNames,
-		// A live turn at the computer: the room asks for a folder in any room, and for commands where they could come on.
+		// A live turn at the computer: the room asks for a folder in any room, for commands where they could come on, and for a Linux computer of its own where it could have one.
 		...(input.asks?.folder ? [PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME] : []),
 		...(input.asks?.commands ? [PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME] : []),
+		...(input.asks?.computer ? [PERSISTENT_ROOM_ASK_FOR_COMPUTER_TOOL_NAME] : []),
 		...(input.learnNow ? [PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME] : []),
 		...(input.forget ? [PERSISTENT_ROOM_FORGET_TOOL_NAME] : []),
+		...(input.browser ? [PERSISTENT_ROOM_BROWSER_TOOL_NAME] : []),
+		...(input.jobs ? PERSISTENT_ROOM_JOB_TOOL_NAMES : []),
+		...(input.asksForPages ? [ASK_TO_OPEN_TOOL_NAME] : []),
+		...(input.guide ? [EXXPERTS_GUIDE_TOOL_NAME] : []),
+		...(input.pictures ? [MAKE_IMAGE_TOOL_NAME] : []),
 	];
 	const allowedSet = new Set<string>(allowedToolNames);
 	return {
@@ -330,19 +345,4 @@ export function persistentRoomBlockedToolLeaks(policy: PersistentRoomToolPolicy,
 	const matchesBlockedToolName = (blocked: string, toolName: string): boolean =>
 		blocked.endsWith("*") ? toolName.startsWith(blocked.slice(0, -1)) : toolName === blocked;
 	return sessionToolNames.filter((toolName) => !allowedSet.has(toolName) && policy.blockedToolNames.some((blocked) => matchesBlockedToolName(blocked, toolName)));
-}
-
-/** What one tool definition counts for in a fit when no session is bound to measure the real ones. */
-const TOOL_TOKENS_EACH = 350;
-
-/** The room's tool list under these workspace settings, by the allowance per tool, for a conversation with no bound session to measure. */
-export function roomToolListTokens(agentId: string, policy: PersistentRoomEffectiveWorkspacePolicy): number {
-	const toolPolicy = getPersistentRoomToolPolicy(agentId, {
-		workspaceToolsEnabled: policy?.workspaceToolsEnabled === true,
-		workspaceToolNames: policy?.allowedToolNames ?? [],
-		workspaceAccessMode: policy?.workspaceAccessMode,
-		bashEnabled: policy?.bashEnabled === true,
-		bashRuntimeAllowed: true,
-	});
-	return (toolPolicy?.allowedToolNames.length ?? 0) * TOOL_TOKENS_EACH;
 }

@@ -46,6 +46,30 @@
 			"types": "./dist/oauth.d.ts",
 			"import": "./dist/oauth.js"
 		},
+		"./claude-code": {
+			"types": "./dist/utils/claude-code.d.ts",
+			"import": "./dist/utils/claude-code.js"
+		},
+		"./claude-code-search": {
+			"types": "./dist/providers/claude-code-search.d.ts",
+			"import": "./dist/providers/claude-code-search.js"
+		},
+		"./chatgpt-plan-use": {
+			"types": "./dist/utils/chatgpt-plan-use.d.ts",
+			"import": "./dist/utils/chatgpt-plan-use.js"
+		},
+		"./copilot-program": {
+			"types": "./dist/utils/copilot-program.d.ts",
+			"import": "./dist/utils/copilot-program.js"
+		},
+		"./copilot-program-key": {
+			"types": "./dist/utils/copilot-program-key.d.ts",
+			"import": "./dist/utils/copilot-program-key.js"
+		},
+		"./claude-code-credential": {
+			"types": "./dist/utils/claude-code-credential.d.ts",
+			"import": "./dist/utils/claude-code-credential.js"
+		},
 		"./bedrock-provider": {
 			"types": "./dist/bedrock-provider.d.ts",
 			"import": "./dist/bedrock-provider.js"

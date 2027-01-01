@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -33,7 +34,14 @@ class StandIn {
 	) {}
 
 	static async answering(...answers: Answer[]): Promise<StandIn> {
+		// A path of its own. A port just given back by another program can still be asked by that program's pages, and such a
+		// request, from no row of this file, once counted as one a library had sent after its stop.
+		const own = `/stand-in-${randomUUID()}`;
 		const server = http.createServer((req, res) => {
+			if (!req.url?.startsWith(own)) {
+				res.writeHead(404).end();
+				return;
+			}
 			const answer = answers[Math.min(standIn.requests, answers.length - 1)]!;
 			standIn.requests += 1;
 			req.socket.on("close", () => {
@@ -51,7 +59,7 @@ class StandIn {
 			});
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const standIn = new StandIn(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+		const standIn = new StandIn(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}${own}`);
 		opened.push(standIn);
 		return standIn;
 	}
@@ -127,15 +135,32 @@ const providers: Provider[] = [
 
 /** Each other client the Claude provider makes, beside the key's. */
 const claudeClients: Provider[] = [
-	{ name: "anthropic sign-in", answer: anthropicAnswer, ask: anthropicOn("anthropic", "sk-ant-oat-made-up") },
 	{ name: "anthropic through copilot", answer: anthropicAnswer, ask: anthropicOn("github-copilot") },
 	{ name: "anthropic through cloudflare", answer: anthropicAnswer, ask: anthropicOn("cloudflare-ai-gateway") },
 ];
 
+/**
+ * Starts a clock that stands still while this process gets no processor: after a pause an interval comes once, however
+ * long the pause was. So a limit on it says how quickly the code ends, on a busy computer too. The call reads it, in
+ * milliseconds, and ends it.
+ */
+function ownClock(): () => number {
+	const eachMs = 10;
+	let ticks = 0;
+	const timer = setInterval(() => {
+		ticks += 1;
+	}, eachMs);
+	return () => {
+		clearInterval(timer);
+		return ticks * eachMs;
+	};
+}
+
 /** Waits for a state, less long than a client keeps a connection it has read; `expect.poll` loses its test in rows that run side by side. */
 async function until(reached: () => boolean, what: string): Promise<void> {
-	for (const deadline = Date.now() + 2500; !reached(); await passed(10)) {
-		if (Date.now() > deadline) throw new Error(`timed out waiting until ${what}`);
+	for (let looks = 0; !reached(); looks += 1) {
+		if (looks === 250) throw new Error(`timed out waiting until ${what}`);
+		await passed(10);
 	}
 }
 
@@ -146,28 +171,43 @@ function busy(headers: Record<string, string>): Answer {
 }
 
 /** The waits a library has begun for one row's request: rows run side by side, so each is asked in a context of its own. */
-type Waits = { begun: number };
+type Waits = { begun: number; beginning?: { number: number; tell: () => void } };
 const asking = new AsyncLocalStorage<Waits>();
 const plainSetTimeout = globalThis.setTimeout;
 const watchedSetTimeout = ((...args: Parameters<typeof setTimeout>) => {
 	const waits = asking.getStore();
 	// The libraries wait in this one helper of theirs, and nowhere else.
-	if (waits && /[\\/]internal[\\/]utils[\\/]sleep\.(?:m?js|ts)/.test(new Error().stack ?? "")) waits.begun += 1;
+	if (waits && /[\\/]internal[\\/]utils[\\/]sleep\.(?:m?js|ts)/.test(new Error().stack ?? "")) {
+		waits.begun += 1;
+		if (waits.begun === waits.beginning?.number) waits.beginning.tell();
+	}
 	return plainSetTimeout(...args);
 }) as typeof setTimeout;
 
-const inWait = (number: number) => (waits: Waits) => until(() => waits.begun === number, `the library is in its wait number ${number}`);
+/** Told as the wait begins: one that looked now and then could find a short wait over already. */
+const inWait = (number: number) => (waits: Waits) =>
+	new Promise<void>((resolve, reject) => {
+		const giveUp = plainSetTimeout(() => reject(new Error(`the library never came to its wait number ${number}`)), 20_000);
+		waits.beginning = {
+			number,
+			tell: () => {
+				clearTimeout(giveUp);
+				resolve();
+			},
+		};
+	});
 
 /** Asks, stops when `stopNow` says so, and says how it ended and how long after the stop. */
 async function stopped(ask: (options: StreamOptions) => Promise<Outcome>, stopNow: (waits: Waits) => Promise<void>, options: StreamOptions = {}) {
 	const controller = new AbortController();
 	const waits: Waits = { begun: 0 };
+	const stopping = stopNow(waits);
 	const answer = asking.run(waits, () => ask({ ...options, signal: controller.signal }));
-	await stopNow(waits);
-	const stoppedAt = Date.now();
+	await stopping;
+	const took = ownClock();
 	controller.abort();
 	const ended = await answer;
-	return { ...ended, tookMs: Date.now() - stoppedAt };
+	return { ...ended, tookMs: took() };
 }
 
 function expectStopped(result: Outcome & { tookMs: number }, row: string): void {
@@ -356,11 +396,11 @@ describe.concurrent("a wait the server asks for is bounded", () => {
 			await Promise.all(
 				Object.entries(waits).map(async ([shape, refusal]) => {
 					const server = await StandIn.answering(refusal);
-					const started = Date.now();
+					const took = ownClock();
 					const result = await ask(server.url, {});
-					expect(Date.now() - started, `${name} ${shape}`).toBeLessThan(2000);
+					expect(took(), `${name} ${shape}`).toBeLessThan(2000);
 					expect(result.stopReason, `${name} ${shape}`).toBe("error");
-					expect(result.errorMessage, `${name} ${shape}`).toBe(expected.errorMessage?.replace("429", String(refusal.status)));
+					expect(result.errorMessage, `${name} ${shape}`).toBe(`${expected.errorMessage?.replace("429", String(refusal.status))}${expected.errorStatus === undefined ? "" : ". Try again in ~2 min."}`);
 					// The images answer carries no status beside its words.
 					if (expected.errorStatus !== undefined) expect(result.errorStatus, `${name} ${shape}`).toBe(refusal.status);
 					expect(server.requests, `${name} ${shape}`).toBe(1);

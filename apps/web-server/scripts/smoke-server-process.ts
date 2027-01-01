@@ -4,7 +4,15 @@ import diagnosticsChannel from "node:diagnostics_channel";
 import fs from "node:fs";
 import net from "node:net";
 import type { AddressInfo, Socket } from "node:net";
+import path from "node:path";
 import type { Writable } from "node:stream";
+// @ts-expect-error -- a plain JavaScript preload, without type declarations
+import { stayLocalEnv } from "./smoke-stay-local-preload.mjs";
+
+// A smoke started by hand stays off the internet as one the runner starts does, with every process it starts.
+const local = stayLocalEnv(process.env) as Record<string, string>;
+for (const name of Object.keys(process.env)) if (!(name in local)) delete process.env[name];
+process.env.NODE_OPTIONS = local.NODE_OPTIONS;
 
 // Server-spawning smokes authenticate like a programmatic caller: the smoke
 // pins the client auth token by putting EXXPERTS_AUTH_TOKEN in the server env
@@ -33,7 +41,13 @@ export function withoutSignInTokens(text: string): string {
 // EXXPERTS_LOGIN_HOME names one: there the person's installed app would carry
 // the smoke's move out.
 export function smokeHomeEnv(tempHome: string, extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+	// An installed Chrome refuses to be driven when it can't tell its own default folder, which Windows looks for here.
+	if (process.platform === "win32") fs.mkdirSync(path.join(tempHome, "AppData", "Local"), { recursive: true });
 	const env: Record<string, string | undefined> = { ...process.env, HOME: tempHome, USERPROFILE: tempHome, EXXPERTS_LOGIN_HOME: tempHome };
+	// One clock on every computer; smoke-server-start.ts says more.
+	env.EXXPERTS_CLOCK ??= "24";
+	// Nothing of a test goes into the person's own key store.
+	env.EXXPERTS_KEY_STORE ??= "off";
 	delete env.EXXPERTS_REAL_HOME;
 	Object.assign(env, extra);
 	delete env.EXXPERTS_DATA_DIR;
@@ -139,7 +153,30 @@ export async function keptPort(): Promise<number> {
 // RequestInit, so the narrowing carries through when scripts are typechecked.
 export type AuthedFetchInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 export function authedFetch(url: string | URL, init: AuthedFetchInit = {}): Promise<Response> {
-	return fetch(url, { ...init, headers: { ...SMOKE_AUTH_HEADERS, ...init.headers } });
+	return fetch(url, { ...init, headers: { ...SMOKE_AUTH_HEADERS, ...init.headers } }).catch((error: Error & { cause?: { code?: string; message?: string } }) => {
+		// "fetch failed" alone says nothing about why.
+		if (error.cause) error.message += ` (${error.cause.code ?? error.cause.message}${serversNow()})`;
+		throw error;
+	});
+}
+
+const followed: Array<{ server: ChildProcess; words: string }> = [];
+const serversNow = (): string => followed.map(({ server, words }) => `; the server ${server.exitCode ?? server.signalCode ?? "still runs"}, its last words: ${words.trim().slice(-1000) || "none"}`).join("");
+
+/**
+ * Reads what a server prints where the smoke itself doesn't: a pipe that nobody reads is full after some 64 KB, and the
+ * server then stands still in the middle of its next line, for good. What it said last goes into the line of a request
+ * that fails.
+ */
+export function followServer(server: ChildProcess): void {
+	const one = { server, words: "" };
+	followed.push(one);
+	// A smoke that reads for itself does so from the start on.
+	setTimeout(() => {
+		for (const stream of [server.stdout, server.stderr]) {
+			if (stream && stream.listenerCount("data") + stream.listenerCount("readable") === 0) stream.on("data", (part) => { one.words = (one.words + String(part)).slice(-4000); });
+		}
+	}, 1_000).unref();
 }
 
 // A room's Run without asking, set as the room's chip sets it: read first,
@@ -168,12 +205,14 @@ export async function askForget(url: string, conversationId: string): Promise<()
 // last error seen. The wait ends at a deadline in milliseconds, or after a
 // number of tries for the smokes that always counted tries: a try that is
 // slow to fail then still leaves every try its turn, as those smokes had.
-export async function waitForServer(server: Pick<ChildProcess, "exitCode">, baseUrl: string, limit: number | { tries: number }): Promise<void> {
+export async function waitForServer(server: Pick<ChildProcess, "exitCode"> & Partial<Pick<ChildProcess, "signalCode">>, baseUrl: string, limit: number | { tries: number }): Promise<void> {
 	const deadline = typeof limit === "number" ? Date.now() + limit : Infinity;
 	const tries = typeof limit === "number" ? Infinity : limit.tries;
 	let lastError = "server did not respond";
 	for (let tried = 0; tried < tries && Date.now() < deadline; tried += 1) {
 		if (server.exitCode != null) throw new Error(`server exited before startup with code ${server.exitCode}`);
+		// Ended by a signal, a process has no exit code.
+		if (server.signalCode != null) throw new Error(`server was ended before startup by ${server.signalCode}`);
 		try {
 			const response = await fetch(`${baseUrl}/healthz`);
 			if (response.ok) return;
@@ -329,7 +368,7 @@ export async function stopSmokeServer(server: ChildProcessWithoutNullStreams | n
 // SIGKILL (taskkill /F on Windows), and the wait for its exit is bounded,
 // its timer cleared. Printed as a stop too, so the runner
 // never retries a port clash after it.
-export async function killSmokeServer(server: ChildProcess | null | undefined): Promise<void> {
+export async function killSmokeServer(server: ChildProcessWithoutNullStreams | null | undefined): Promise<void> {
 	if (!server || server.exitCode != null || server.pid == null) return;
 	console.error("smoke server stopped (killed)");
 	const exited = new Promise<void>((resolve) => server.once("exit", () => resolve()));

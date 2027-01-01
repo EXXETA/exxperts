@@ -4,7 +4,7 @@
 // - the chat's session keeps the room's tail at a shortening, after a thinking
 //   change too; the level is read back after the session binds again, from the
 //   room's own record, and the runtime's settings file is left as it was;
-// - after a switch to a 64K model, the next shortening keeps that model's tail,
+// - after a switch to a 56K model, the next shortening keeps that model's tail,
 //   far below the runtime's own 20K (a cut lands on a turn's edge, so within
 //   one message of the tail either side);
 // - a scheduled run's session keeps the tail for its own start text;
@@ -26,7 +26,7 @@ async function row(name: string, run: () => Promise<void> | void): Promise<void>
 }
 
 const WINDOW = 32_768;
-const BIG = { id: "room-model-big", contextWindow: 65_536 };
+const BIG = { id: "room-model-big", contextWindow: 57_344 };
 // Scheduled runs start within a second of being due, not at the next minute.
 process.env.EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_INTERVAL_MS = "1000";
 process.env.EXXPERTS_SCHEDULER_EXECUTION_LOOP_INTERVAL_MS = "1000";
@@ -109,14 +109,14 @@ try {
 		assert(settingsHoldingATail().length === 0, `a settings file holds a tail: ${settingsHoldingATail().join(", ")}`);
 	});
 
-	await row("2 after a switch to a 64K model, the next shortening keeps that model's tail", async () => {
+	await row("2 after a switch to a 56K model, the next shortening keeps that model's tail", async () => {
 		const room = await rooms.room("Switched Tail", (id) => setOneChat(id, true));
 		await room.say("hello");
 		const switched = await rooms.json(`/api/persistent-agents/${room.id}/threads/${room.conversationId}/switch-model`, "POST", { provider: PROVIDER, model: BIG.id });
 		assert(switched.status === 200, `the switch: ${switched.status} ${JSON.stringify(switched.body).slice(0, 300)}`);
 		await room.say("on the big model");
 		const numbers = numbersOf(lastChat(), BIG.contextWindow);
-		assert(numbers.roomGivesTail && numbers.keptTail < RUNTIME_KEPT_TAIL / 2, `the 64K numbers: ${JSON.stringify(numbers)}`);
+		assert(numbers.roomGivesTail && numbers.keptTail < RUNTIME_KEPT_TAIL / 2, `the 56K numbers: ${JSON.stringify(numbers)}`);
 		const tail = await shortenAtNet(room, BIG.contextWindow);
 		const kept = keptByNewestCut(room);
 		assert(Math.abs(kept - tail) < LONGEST, `kept ${kept}, the 64K tail ${tail}`);

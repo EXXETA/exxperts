@@ -44,6 +44,7 @@ import {
 	type NoteOrigin,
 } from "./memory-entries.js";
 import { lastJsonFenceIsEmptyList, nearDuplicateTopicTitle, readFoldReply, type FoldUnreadableClass } from "./absorb-ops.js";
+import { broughtFrom, withTidyRule } from "./memory-brought.js";
 import { conflictReason, conflictValuePairs, normalizeNoteText, noteValueTokens } from "./memory-duplicates.js";
 import { formatNoteParts, mergeNoteParts, type NotePart, parseNoteParts } from "./note-provenance.js";
 import { reviewGuidanceIsEmpty, type ReviewGuidance } from "./review-guidance.js";
@@ -150,6 +151,8 @@ export interface ReviewNote {
 	text: string;
 	/** "you" for a note in the person's own words: a merge keeps what it says. */
 	origin?: NoteOrigin;
+	/** Brought from another assistant (memory-brought.ts): its words never land in a note without that mark. */
+	brought?: true;
 }
 
 /** One topic of a group: its notes, and the address every refusal names it by. */
@@ -177,6 +180,7 @@ export function reviewNote(entry: MemoryEntry, topic: { section: MemorySection; 
 		pinned: entry.pinned,
 		...(entry.status ? { status: entry.status } : {}),
 		...(entry.origin ? { origin: entry.origin } : {}),
+		...(broughtFrom(entry) !== null ? { brought: true as const } : {}),
 		tokens: entryTokens(entry),
 		text: entry.text,
 	};
@@ -521,7 +525,7 @@ export function renderReviewGroupContext(group: readonly ReviewGroupTopic[], doc
 		...cloneDocument(doc),
 		topics: doc.topics.filter((topic) => wanted.has(memoryAreaId(topic.section, topic.title))).map((topic) => ({ ...topic, entries: topic.entries.map((entry) => ({ ...entry })) })),
 	};
-	return renderMemoryDocument(partial, "context", { entryIds: true, sections: MEMORY_SECTIONS }).trim();
+	return withTidyRule(renderMemoryDocument(partial, "context", { entryIds: true, sections: MEMORY_SECTIONS }).trim(), partial.topics.flatMap((topic) => topic.entries));
 }
 
 // --- Reading the reply -------------------------------------------------------
@@ -911,6 +915,10 @@ export function validateReviewOps(ops: readonly ReviewOp[], notes: readonly Revi
 			if (hers.length > 0 && hers.length < rows.length && !hers.every((row) => normalizeNoteText(row.text) === normalizeNoteText(op.text))) {
 				refusals.push(`${label}: ${hers.map((row) => row.id).join(", ")} is in the user's own words; a merge with other notes keeps that text exactly, so leave these notes apart`);
 			}
+			const brought = rows.filter((row) => row.brought);
+			if (brought.length > 0 && brought.length < rows.length && !rows.some((row) => !row.brought && normalizeNoteText(row.text) === normalizeNoteText(op.text))) {
+				refusals.push(`${label}: ${brought.map((row) => row.id).join(", ")} was brought in from another assistant; a merge with other notes keeps the text of one of those exactly, so leave these notes apart`);
+			}
 			// A merge of two notes that disagree keeps the newer value: a merged
 			// text that carries the older one where the newer note says otherwise
 			// would make the room believe the value it had already moved past.
@@ -1071,15 +1079,17 @@ function resolvedConflict(pair: ReviewConflictPair, mergedText: string, survivor
 /**
  * What a merged note keeps of its members, where its words came from: every member's parts, since it holds every
  * member's words; the newest member's day, and no day when a member has none, since a day is never guessed; and hers
- * when a member was, since the merge kept that note's values. Else the first member's origin and source.
+ * when a member was, since the merge kept that note's values. Else the origin and source of the first member, or of the
+ * first not brought from another assistant: a merge with one of those keeps its text exactly.
  */
 export function mergedProvenance(members: readonly MemoryEntry[]): Pick<MemoryEntry, "origin" | "source" | "learned" | "parts"> {
 	const parts = members.reduce<NotePart[]>((all, entry) => mergeNoteParts(all, parseNoteParts(entry.parts)), []);
 	const days = members.map((entry) => entry.learned);
 	const hers = members.some((entry) => entry.origin === "you");
+	const first = members.find((entry) => broughtFrom(entry) === null) ?? members[0];
 	return {
-		origin: hers ? "you" : members[0]?.origin,
-		source: hers ? undefined : members[0]?.source,
+		origin: hers ? "you" : first?.origin,
+		source: hers ? undefined : first?.source,
 		learned: days.every((day) => day) ? (days as string[]).sort().at(-1) : undefined,
 		parts: parts.length > 0 ? formatNoteParts(parts) : members[0]?.parts,
 	};

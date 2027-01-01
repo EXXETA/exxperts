@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { pageEndedLine, useRemoteClientContext, type PersonChange } from "../remote-client-context";
+import { NO_CONNECTION } from "../api";
 import { useOwnSignOutPressed } from "./product-shell";
 
 // The app's only connectivity surface.
@@ -13,8 +14,8 @@ import { useOwnSignOutPressed } from "./product-shell";
 // The wording is deliberate. Everything the app talks to is an implementation
 // detail the user did not install, cannot see and cannot restart, so the copy
 // names none of it, and offers the one remedy that is actually theirs.
-const CONNECTION_LOST_DESKTOP = "exxperts lost its connection. Restarting the app usually fixes this.";
-const CONNECTION_LOST_SHARED = "exxperts lost its connection to the server. It usually comes back by itself within a minute. If it doesn't, reload the page.";
+const CONNECTION_LOST_DESKTOP = `${NO_CONNECTION} exxperts goes on by itself once it is back. If it doesn't, restart the app.`;
+const CONNECTION_LOST_SHARED = `${NO_CONNECTION} exxperts goes on by itself once it is back. If it doesn't within a minute, reload the page.`;
 
 export function ConnectionLostBanner() {
 	// A shared server comes back by itself and is not the person's to restart.

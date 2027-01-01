@@ -1,24 +1,31 @@
+import type { FastifyReply, FastifyRequest } from "fastify";
 import fs from "node:fs";
 import path from "node:path";
+import { computerClock } from "./computer-clock.js";
+import { dataMark } from "./data-mark.js";
 import { isValidPersistentAgentId, listPersistentAgents, PERSISTENT_AGENTS_ROOT, validatePersistentAgentId } from "./persistent-agents.js";
 import { readPersistentRoomDefaultCapabilityPolicy, persistentRoomCapabilityPolicyView } from "./persistent-room-workspace-policy.js";
 import { listTaskLedgerRecords } from "./persistent-room-task-ledger.js";
 import { isRemoteTestModeEnabled } from "./remote-mode.js";
 import { classifyRemoteRoute } from "./remote-route-policy.js";
 import { qrMatrixFor } from "./remote-qr.js";
+import { HOME_SCREEN_SCRIPT, homeScreenManifest, homeScreenPage, pairingPage, PAIRING_SCRIPT } from "./phone/pairing-pages.js";
+import { removePhone } from "./phone/phone-notices.js";
+import { holdPhoneWordsAway } from "./room-live-sessions.js";
 import { serverHooks, isSharedServer } from "./server-hooks.js";
 import { app, PORT } from "./server-app.js";
-import { ARTIFACT_SECURITY_HEADERS, enrollBeginLimiter, enrollStatusLimiter, refuseRemoteAdminFromTunnel, registeredRouteInventory, REMOTE_DEVICE_COOKIE_MAX_AGE_S, REMOTE_DEVICE_COOKIE_NAME, remoteAudit, remoteDevices, remoteMode, remoteRoomExposure, staticSecurityHeadersFor } from "./request-checks.js";
+import { stateProfileRealHome, stateProfiles } from "./server-install-root.js";
+import { ARTIFACT_SECURITY_HEADERS, cookieValue, enrollBeginLimiter, enrollStatusLimiter, refuseRemoteAdminFromTunnel, registeredRouteInventory, REMOTE_DEVICE_COOKIE_MAX_AGE_S, REMOTE_DEVICE_COOKIE_NAME, remoteAudit, remoteDeviceOf, remoteDevices, remoteMode, remoteRoomExposure, staticSecurityHeadersFor } from "./request-checks.js";
 
 app.get("/api/remote/status", async (req, reply) => {
 	if (refuseRemoteAdminFromTunnel(req, reply)) return;
-	return remoteMode.status();
+	return { ...remoteMode.status(), ...(remoteRoomExposure.listLost() ? { roomListLost: true } : {}) };
 });
 
 app.post("/api/remote/enable", async (req, reply) => {
 	if (refuseRemoteAdminFromTunnel(req, reply)) return;
 	const result = await remoteMode.enable();
-	if (!result.ok) return reply.code(result.code === "no_tunnel_address" ? 412 : 500).send({ error: result.error, code: result.code });
+	if (!result.ok) return reply.code(result.code === "no_tunnel_address" ? 412 : result.code === "switched_off" ? 409 : 500).send({ error: result.error, code: result.code });
 	remoteAudit("remote_enabled");
 	return { ok: true, address: result.address, status: remoteMode.status() };
 });
@@ -72,16 +79,22 @@ app.post("/api/remote/test/recheck", async (req, reply) => {
 // downgrade takes effect immediately instead of at the next reconnect.
 app.get("/api/remote/devices", async (req, reply) => {
 	if (refuseRemoteAdminFromTunnel(req, reply)) return;
-	return { devices: remoteDevices.list() };
+	return { devices: remoteDevices.listAtComputer() };
 });
 
 app.post("/api/remote/devices/revoke", async (req, reply) => {
 	if (refuseRemoteAdminFromTunnel(req, reply)) return;
 	const id = String((req.body as Record<string, unknown> | undefined)?.id ?? "");
-	if (!remoteDevices.revoke(id)) return reply.code(404).send({ error: "No such device.", code: "remote_device_not_found" });
+	const gone = remoteDevices.revoke(id);
+	if (!gone) return reply.code(404).send({ error: "No such device.", code: "remote_device_not_found" });
+	// Whatever the disk does, its connections end now.
+	holdPhoneWordsAway();
 	remoteMode.closeDeviceSockets(id);
 	remoteAudit("device_revoked", { deviceId: id });
-	return { ok: true, devices: remoteDevices.list() };
+	// 507 and not 500: a full disk's own answer (full-disk-answers.ts) would say that nothing was done.
+	if (gone === "unsaved") return reply.code(507).send({ error: "This phone is signed out, but that couldn't be saved, so it could come back after a restart. Make some room on the disk and remove it once more.", code: "remote_removal_unsaved" });
+	removePhone(id);
+	return { ok: true, devices: remoteDevices.listAtComputer() };
 });
 
 app.post("/api/remote/devices/capability", async (req, reply) => {
@@ -92,10 +105,28 @@ app.post("/api/remote/devices/capability", async (req, reply) => {
 	if (capability !== "full" && capability !== "read-only") {
 		return reply.code(400).send({ error: "capability must be full or read-only", code: "remote_bad_capability" });
 	}
-	if (!remoteDevices.setCapability(id, capability)) return reply.code(404).send({ error: "No such device.", code: "remote_device_not_found" });
+	let saved = true;
+	try {
+		if (!remoteDevices.setCapability(id, capability)) return reply.code(404).send({ error: "No such device.", code: "remote_device_not_found" });
+	} catch (error) {
+		if (capability === "full") throw error;
+		saved = false;
+	}
+	holdPhoneWordsAway();
 	remoteMode.closeDeviceSockets(id);
 	remoteAudit("device_capability_changed", { deviceId: id, capability });
-	return { ok: true, devices: remoteDevices.list() };
+	if (!saved) return reply.code(507).send({ error: "This phone may only look now, but that couldn't be saved, so it could write again after a restart. Make some room on the disk and set it once more.", code: "remote_access_unsaved" });
+	return { ok: true, devices: remoteDevices.listAtComputer() };
+});
+
+// The person's own name for a device, for the lists at the computer: it changes no right and ends no session.
+app.post("/api/remote/devices/rename", async (req, reply) => {
+	if (refuseRemoteAdminFromTunnel(req, reply)) return;
+	const body = (req.body ?? {}) as Record<string, unknown>;
+	const id = String(body.id ?? "");
+	if (!remoteDevices.list().some((device) => device.id === id)) return reply.code(404).send({ error: "This phone isn't paired any more.", code: "remote_device_not_found" });
+	if (!remoteDevices.rename(id, body.name)) return reply.code(400).send({ error: "Give the phone a name.", code: "remote_bad_name" });
+	return { ok: true, devices: remoteDevices.listAtComputer() };
 });
 
 // Enrollment, computer side (loopback only): mint the single-use code the QR
@@ -136,8 +167,10 @@ app.post("/api/remote/enroll-approve", async (req, reply) => {
 	if (!approvedDeviceId) {
 		return reply.code(404).send({ error: "No such pending pairing request.", code: "remote_enroll_not_found" });
 	}
+	// A phone that paired again is the device it was, with this press's rights: what it had open ends with its old key.
+	remoteMode.closeDeviceSockets(approvedDeviceId);
 	remoteAudit("enroll_approved", { deviceId: approvedDeviceId, capability });
-	return { ok: true, devices: remoteDevices.list() };
+	return { ok: true, devices: remoteDevices.listAtComputer() };
 });
 
 app.post("/api/remote/enroll-deny", async (req, reply) => {
@@ -164,64 +197,16 @@ function refuseEnrollOutsideTunnel(req: any, reply: any): boolean {
 	return false;
 }
 
-const REMOTE_ENROLL_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pair with Exxperts</title>
-<style>
-body { font-family: system-ui, sans-serif; background: #111; color: #eee; display: flex; min-height: 100vh; align-items: center; justify-content: center; margin: 0; }
-main { max-width: 34rem; padding: 2rem; text-align: center; }
-h1 { font-size: 1.3rem; }
-p { line-height: 1.5; }
-</style>
-</head>
-<body>
-<main>
-<h1>Pairing this device</h1>
-<p id="msg">Contacting your computer...</p>
-</main>
-<script src="/remote/enroll.js"></script>
-</body>
-</html>
-`;
+// A device's key as an HttpOnly cookie. Max-Age is a hint; the record's
+// server-side expiry decides. Secure rides along whenever the transport is TLS
+// (read off the actual socket, not configuration), so on the https listener
+// the key can never be replayed over a plain-http downgrade.
+function setDeviceCookie(req: FastifyRequest, reply: FastifyReply, key: string): void {
+	const secure = (req.raw.socket as { encrypted?: boolean }).encrypted === true ? "; Secure" : "";
+	reply.header("set-cookie", `${REMOTE_DEVICE_COOKIE_NAME}=${key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${REMOTE_DEVICE_COOKIE_MAX_AGE_S}${secure}`);
+}
 
-// Separate file instead of an inline script: the static CSP allows only
-// script-src 'self', and the enroll page must not weaken it.
-const REMOTE_ENROLL_SCRIPT = `"use strict";
-const msg = document.getElementById("msg");
-function guessName() {
-	const ua = navigator.userAgent;
-	const device = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android device" : /Macintosh/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows device" : "Device";
-	const browser = /CriOS|Chrome/.test(ua) ? "Chrome" : /FxiOS|Firefox/.test(ua) ? "Firefox" : /Safari/.test(ua) ? "Safari" : "browser";
-	return device + " (" + browser + ")";
-}
-async function run() {
-	const code = new URLSearchParams(location.search).get("code") || "";
-	if (!code) { msg.textContent = "This pairing link is missing its code. Scan the QR on your computer again."; return; }
-	let requestId = "";
-	try {
-		const res = await fetch("/remote/enroll/exchange", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: guessName() }) });
-		if (!res.ok) { msg.textContent = "This pairing code is no longer valid. Generate a fresh one on your computer and scan again."; return; }
-		requestId = String((await res.json()).requestId || "");
-	} catch { msg.textContent = "Could not reach your computer. Check that it is awake and on the tunnel, then scan again."; return; }
-	msg.textContent = "Now approve this device on your computer.";
-	for (;;) {
-		await new Promise((r) => setTimeout(r, 2000));
-		let body;
-		try {
-			const res = await fetch("/remote/enroll/status?requestId=" + requestId);
-			if (!res.ok) continue;
-			body = await res.json();
-		} catch { continue; }
-		if (body.state === "approved") { msg.textContent = "Paired. Opening Exxperts..."; location.replace("/"); return; }
-		if (body.state === "denied") { msg.textContent = "Pairing was declined on the computer."; return; }
-		if (body.state === "unknown") { msg.textContent = "This pairing attempt expired. Generate a fresh code on your computer and scan again."; return; }
-	}
-}
-run();
-`;
+const queryCode = (req: FastifyRequest): string => String((req.query as Record<string, unknown> | undefined)?.code ?? "");
 
 app.get("/remote/enroll", async (req, reply) => {
 	if (refuseEnrollOutsideTunnel(req, reply)) return reply;
@@ -229,12 +214,12 @@ app.get("/remote/enroll", async (req, reply) => {
 		remoteAudit("rate_limited", { path: "/remote/enroll" });
 		return reply.code(429).send({ error: "Too many pairing attempts. Wait a minute and scan again.", code: "remote_rate_limited" });
 	}
-	return reply.headers(staticSecurityHeadersFor(req)).type("text/html; charset=utf-8").send(REMOTE_ENROLL_PAGE);
+	return reply.headers(staticSecurityHeadersFor(req)).type("text/html; charset=utf-8").send(pairingPage({ paired: remoteDeviceOf(req) !== null }));
 });
 
 app.get("/remote/enroll.js", async (req, reply) => {
 	if (refuseEnrollOutsideTunnel(req, reply)) return reply;
-	return reply.headers(staticSecurityHeadersFor(req)).type("application/javascript; charset=utf-8").send(REMOTE_ENROLL_SCRIPT);
+	return reply.headers(staticSecurityHeadersFor(req)).type("application/javascript; charset=utf-8").send(PAIRING_SCRIPT);
 });
 
 app.post("/remote/enroll/exchange", async (req, reply) => {
@@ -245,7 +230,7 @@ app.post("/remote/enroll/exchange", async (req, reply) => {
 		return reply.code(429).send({ error: "Too many pairing attempts. Wait a minute and scan again.", code: "remote_rate_limited" });
 	}
 	const body = (req.body ?? {}) as Record<string, unknown>;
-	const result = remoteDevices.beginExchange(String(body.code ?? ""), body.name);
+	const result = remoteDevices.beginExchange(String(body.code ?? ""), body.name, cookieValue(req.headers.cookie, REMOTE_DEVICE_COOKIE_NAME));
 	if (!result.ok) {
 		// Redacted on purpose: never log code material, only the outcome.
 		app.log.warn({ listener: "tunnel" }, "enroll exchange with invalid or expired code");
@@ -268,16 +253,64 @@ app.get("/remote/enroll/status", async (req, reply) => {
 	const requestId = String((req.query as Record<string, unknown> | undefined)?.requestId ?? "");
 	const status = remoteDevices.exchangeStatus(requestId);
 	if (status.state === "approved" && status.key) {
-		// The one moment the device key crosses the wire: as an HttpOnly
-		// cookie on the poll response, over the encrypted tunnel, exactly
-		// once. Max-Age is a hint; the record's server-side expiry decides.
-		// Secure rides along whenever the transport is TLS (read off the
-		// actual socket, not configuration), so on the https listener the
-		// key can never be replayed over a plain-http downgrade.
-		const secure = (req.raw.socket as { encrypted?: boolean }).encrypted === true ? "; Secure" : "";
-		reply.header("set-cookie", `${REMOTE_DEVICE_COOKIE_NAME}=${status.key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${REMOTE_DEVICE_COOKIE_MAX_AGE_S}${secure}`);
+		// The one moment the device key crosses the wire: on the poll
+		// response, over the encrypted tunnel, exactly once.
+		setDeviceCookie(req, reply, status.key);
 	}
 	return { state: status.state };
+});
+
+// The app on a phone's home screen. An iPhone gives it cookies apart from
+// Safari's, so a phone paired in Safari would open it unpaired. The paired
+// device therefore asks for a pass (its own key is the only way to get one),
+// puts the page that carries it on the home screen, and the app's first
+// opening trades the pass for one more key of the same device: no new device,
+// no new right, and gone with it. Any capability may ask, since it widens
+// nothing.
+app.post("/api/remote/install-pass", async (req, reply) => {
+	const device = (req as any).exxRemoteDevice as { id: string } | undefined;
+	const pass = device ? remoteDevices.mintInstallPass(device.id) : null;
+	if (!device || !pass) return reply.code(404).send({ error: "not found" });
+	remoteAudit("install_pass_minted", { deviceId: device.id });
+	return { url: `/remote/open?code=${pass.code}`, expiresAt: pass.expiresAt };
+});
+
+app.get("/remote/open", async (req, reply) => {
+	if (refuseEnrollOutsideTunnel(req, reply)) return reply;
+	const paired = remoteDeviceOf(req) !== null;
+	// Every later start of the app comes here too: it goes straight on.
+	if (paired && (req.query as Record<string, unknown> | undefined)?.app === "1") return reply.header("cache-control", "no-store").redirect("/", 302);
+	return reply.headers(staticSecurityHeadersFor(req)).header("cache-control", "no-store").type("text/html; charset=utf-8").send(homeScreenPage({ code: queryCode(req), paired }));
+});
+
+app.get("/remote/open.js", async (req, reply) => {
+	if (refuseEnrollOutsideTunnel(req, reply)) return reply;
+	return reply.headers(staticSecurityHeadersFor(req)).type("application/javascript; charset=utf-8").send(HOME_SCREEN_SCRIPT);
+});
+
+// Says nothing about the pass it is given: it only puts it where the phone looks for the app's start.
+app.get("/remote/open/app.webmanifest", async (req, reply) => {
+	if (refuseEnrollOutsideTunnel(req, reply)) return reply;
+	return reply.headers(staticSecurityHeadersFor(req)).header("cache-control", "no-store").type("application/manifest+json; charset=utf-8").send(homeScreenManifest(queryCode(req)));
+});
+
+app.post("/remote/open/exchange", async (req, reply) => {
+	if (refuseEnrollOutsideTunnel(req, reply)) return reply;
+	// A browser that already is a paired device stays that one, and the pass is not used up.
+	if (remoteDeviceOf(req)) return { ok: true };
+	if (!enrollBeginLimiter()) {
+		remoteAudit("rate_limited", { path: "/remote/open/exchange" });
+		return reply.code(429).send({ error: "Too many attempts. Wait a minute.", code: "remote_rate_limited" });
+	}
+	const opened = remoteDevices.openWithInstallPass(String(((req.body ?? {}) as Record<string, unknown>).code ?? ""));
+	if (!opened) {
+		app.log.warn({ listener: "tunnel" }, "home screen app opened with an invalid or expired pass");
+		remoteAudit("install_pass_invalid");
+		return reply.code(403).send({ error: "This link no longer works.", code: "remote_install_invalid_pass" });
+	}
+	setDeviceCookie(req, reply, opened.key);
+	remoteAudit("install_opened", { deviceId: opened.deviceId });
+	return { ok: true };
 });
 
 app.addHook("onClose", async () => {
@@ -287,14 +320,24 @@ app.addHook("onClose", async () => {
 // A shared-server entry's client-context (server-hooks.ts; none on the desktop): it may add to the local answer.
 const clientContext = serverHooks().clientContext ?? ((_req, _reply, base) => base);
 
+// Read as the server starts, so the first page has it.
+app.addHook("onReady", async () => { computerClock(); });
+
 // What kind of client is this connection? The web-ui asks once at boot and
 // hides host-local affordances (native folder picker, save-to-disk) for
 // remote devices. Purely cosmetic: the server enforces regardless.
 app.get("/api/remote/client-context", async (req, reply) => {
-	const device = (req as any).exxRemoteDevice as { capability?: string } | undefined;
+	const device = (req as any).exxRemoteDevice as { capability?: string; name?: string } | undefined;
 	const sharedServer = isSharedServer();
-	if (!device) return clientContext(req, reply, { remote: false, capability: "full", sharedServer });
-	return { remote: true, capability: device.capability === "full" ? "full" : "read-only", sharedServer };
+	// What the browser keeps for this data alone, and whether there is other data here it could be of (data-mark.ts).
+	const mark = sharedServer ? null : dataMark();
+	const data = mark ? { data: mark, ...(stateProfiles.listProfiles(stateProfileRealHome()).length === 0 ? { onlyData: true } : {}) } : {};
+	if (!device) {
+		const clock = sharedServer ? null : computerClock();
+		return clientContext(req, reply, { remote: false, capability: "full", sharedServer, ...(clock ? { clock } : {}), ...data });
+	}
+	// Its own name, as the computer lists it: the person sees which row there is this phone.
+	return { remote: true, capability: device.capability === "full" ? "full" : "read-only", sharedServer, ...(device.name ? { deviceName: device.name } : {}), ...data };
 });
 
 // Per-room exposure admin (loopback only). Every room is remotely reachable
@@ -327,10 +370,17 @@ app.post("/api/remote/rooms/exposure", async (req, reply) => {
 	const body = (req.body ?? {}) as Record<string, unknown>;
 	const id = String(body.id ?? "").trim();
 	if (!id) return reply.code(400).send({ error: "id is required", code: "remote_bad_room" });
-	remoteRoomExposure.setExposed(id, body.exposed === true);
-	// A device already in the room keeps no way into it: a waiting read or an open connection is cut, and the door
-	// refuses the hidden room when the device dials again. A change waiting for the save lock checks again itself.
-	if (body.exposed !== true) remoteMode.closeAllDeviceSockets();
+	try {
+		remoteRoomExposure.setExposed(id, body.exposed === true);
+	} finally {
+		// A device already in the room keeps no way into it: a waiting read or an open connection is cut, and the door
+		// refuses the hidden room when the device dials again. A change waiting for the save lock checks again itself.
+		// Also when the disk refused the hide: it holds until the next start all the same.
+		if (body.exposed !== true) {
+			holdPhoneWordsAway();
+			remoteMode.closeAllDeviceSockets();
+		}
+	}
 	return { ok: true, hidden: [...remoteRoomExposure.hiddenRooms()].sort() };
 });
 
@@ -367,6 +417,16 @@ app.addHook("onSend", async (req, reply, payload) => {
 	return payload;
 });
 
+// A phone in use stays paired: the browser drops its cookie a month after it got it, however often it is used, while the
+// key itself lasts a month from its last use. So a device the checks let in gets the same key again once a day, and only
+// on an answer nothing may keep, since it carries the key.
+app.addHook("onSend", async (req, reply, payload) => {
+	if (!(req as any).exxRemoteDevice || !req.url.startsWith("/api/") || reply.getHeader("cache-control") !== "no-store" || reply.hasHeader("set-cookie")) return payload;
+	const key = cookieValue(req.headers.cookie, REMOTE_DEVICE_COOKIE_NAME);
+	if (remoteDevices.cookieDue(key)) setDeviceCookie(req, reply, key);
+	return payload;
+});
+
 /** Whether a room id is valid and already spelled as the routes read it, so the exposure check and the route see one room. */
 function isCanonicalRoomId(id: string): boolean {
 	return isValidPersistentAgentId(id) && validatePersistentAgentId(id) === id;
@@ -382,24 +442,22 @@ app.addHook("preHandler", async (req, reply) => {
 		return reply.code(403).send({ error: "This action is not available remotely.", code: "remote_unclassified_route" });
 	}
 	if (routeClass === "local") {
-		return reply.code(403).send({ error: "This action is only available on the computer running Exxperts.", code: "remote_local_only" });
+		return reply.code(403).send({ error: "This action is only available on the computer running exxperts.", code: "remote_local_only" });
 	}
 	if (routeClass === "write" && device.capability !== "full") {
 		return reply.code(403).send({ error: "This device is set to viewing only. Change it on the computer to interact remotely.", code: "remote_read_only" });
 	}
 	const params = (req.params ?? {}) as Record<string, string>;
-	const roomParam = routeUrl.startsWith("/api/persistent-agents/:id") || routeUrl.startsWith("/api/memory/rooms/:id") ? "id" : routeUrl.startsWith("/api/persistent-agents/:targetId") ? "targetId" : null;
+	const roomParam = routeUrl.startsWith("/api/persistent-agents/:id") ? "id" : routeUrl.startsWith("/api/persistent-agents/:targetId") ? "targetId" : null;
 	if (roomParam) {
 		const id = String(params[roomParam] ?? "");
 		// A room that isn't there is refused here too, so a handler that reads
 		// its input before it looks for the room never answers a missing room
 		// differently from a hidden one.
 		if (!isCanonicalRoomId(id) || remoteRoomExposure.isHidden(id) || !fs.existsSync(path.join(PERSISTENT_AGENTS_ROOT, id))) {
-			// The answer a nonexistent room gets on this route: the memory
-			// family's own unknown-room shape, the route's own when its config
-			// names one, else the usual not-found, naming the room as the route
-			// reads it, so every spelling of one room answers alike.
-			if (routeUrl.startsWith("/api/memory/")) return reply.code(404).send({ error: "Room not found." });
+			// The answer a nonexistent room gets on this route: the route's own
+			// when its config names one, else the usual not-found, naming the room
+			// as the route reads it, so every spelling of one room answers alike.
 			return req.routeOptions.config.missingRoom?.(reply) ?? reply.code(404).send({ error: `persistent agent not found: ${id.trim()}` });
 		}
 	} else if (routeUrl.startsWith("/api/artifacts/:taskId") && remoteRoomExposure.hiddenRooms().size > 0) {

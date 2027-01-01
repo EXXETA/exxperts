@@ -1,0 +1,18 @@
+/* WHAT A ROOM OFFERS ABOUT A SCHEDULED TASK (report-offers.tsx): its words, then its presses, which go below where the row is narrow. */
+.report-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.report-offer .report-offer-words { flex: 1 1 280px; min-width: 0; max-width: none; margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.report-offer-words > strong { color: var(--exx-text); font-weight: 500; overflow-wrap: anywhere; }
+.report-offer-words > small { font-size: var(--size-small); }
+.report-offer-words > span { text-wrap: pretty; }
+.report-offer-words > span:where(:not(:first-child)) { display: block; }
+.report-offer-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.report-offer > .job-failed { flex: 1 1 100%; margin: 0; color: var(--exx-danger); font-size: var(--size-small); }
+
+@media (max-width: 760px) {
+	/* All three on one line, also on a small phone. */
+	.report-offer-buttons { gap: 4px; }
+	.room-workspace-nudge.report-offer { padding: 10px 12px 10px 18px; }
+}
+
+/* A CHANGE TO A TASK, on a card in the chat as an offered task is (task-change.tsx). */
+.task-change ul { display: grid; gap: 4px; margin: 0; padding: 0; color: var(--exx-text); font-size: var(--size-body); line-height: 22px; list-style: none; overflow-wrap: anywhere; }

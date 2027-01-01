@@ -197,7 +197,7 @@ export function saveRoomOrder(choiceRaw: unknown, options: RoomOrderStorageOptio
 	try {
 		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		try {
-			fs.writeFileSync(tmp, `${JSON.stringify({ schemaVersion: 1, ...preference, updatedAt }, null, 2)}\n`, { mode: 0o600 });
+			fs.writeFileSync(tmp, `${JSON.stringify({ schemaVersion: 1, ...preference, updatedAt }, null, 2)}\n`, { mode: 0o600, flush: true });
 			fs.renameSync(tmp, file);
 		} catch (error) {
 			// The clean-up is a courtesy; it must never replace the failure that matters.

@@ -103,6 +103,11 @@ export function wordsConfirmed(place: DraftPlace, id: string, saved: string, rev
 	});
 }
 
+/** She opened the note as it is now with her words in it: from here on they are typed over what it says now. */
+export function wordsOver(place: DraftPlace, id: string, over: string): void {
+	changeNote(place, id, ({ problem: _problem, ...draft }) => (draft.words === undefined ? draft : { ...draft, over }));
+}
+
 /** Her words go without reaching the server: she put the note's own words back, emptied them, or discarded them. */
 export function dropWords(place: DraftPlace, id: string): void {
 	changeNote(place, id, ({ sending }) => ({ sending }));

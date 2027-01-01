@@ -1,135 +1,91 @@
-/* ALL ROOMS: each room is a door with its name on it and nothing else. What
-   waits inside is its light: the door stands ajar with lilac light when an
-   answer is ready, orange when the room needs the person; its handle breathes
-   while it answers. Pointing at a door opens it. */
-.landing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 44%), 1fr)); gap: 16px; }
-/* Only the doors in view are drawn. */
-.room-door { position: relative; display: block; min-width: 0; aspect-ratio: 5 / 6; border-radius: 12px 12px 3px 3px; overflow: hidden; background: var(--exx-door); perspective: 1000px; perspective-origin: 50% 42%; content-visibility: auto; }
-.room-door:has(.is-answer-ready) { --exx-door-room: var(--exx-unseen); }
-.room-door:has(.is-input-needed) { --exx-door-room: var(--exx-input-needed); }
-/* The room behind the door: its light is strongest at the gap and fades into the room. */
-.room-door::before { content: ""; position: absolute; inset: 0; background: linear-gradient(to left, var(--exx-door-room), color-mix(in srgb, var(--exx-door-room) 78%, var(--exx-door)) 60%); opacity: 0; transition: opacity .2s; }
-.room-door > .door-link { position: absolute; inset: 0; align-self: stretch; border-radius: inherit; cursor: pointer; outline: none; }
-.room-door > .door-link[aria-disabled] { cursor: default; }
-.room-door:has(> .door-link:focus-visible) { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
-/* The leaf lets clicks through to the one link under it; only its own controls take them. */
-.door-leaf { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 20.5px 25px 16px 18px; box-sizing: border-box; border-radius: inherit; background: var(--exx-door); transform-origin: 0 50%; transition: transform .32s cubic-bezier(.25, .8, .3, 1); pointer-events: none; }
-.door-leaf button { pointer-events: auto; }
-.door-leaf::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(to right, transparent 55%, rgba(0, 0, 0, .04)); opacity: 0; transition: opacity .32s; pointer-events: none; }
-.room-door:has(:is(.is-answer-ready, .is-input-needed)) { &::before { opacity: 1; } .door-leaf { transform: rotateY(11deg); } .door-leaf::after { opacity: .7; } }
-@media (hover: hover) {
-	.room-door:hover:not(.arranging, .cant-open) { &::before, .door-leaf::after { opacity: 1; } .door-leaf { transform: rotateY(19deg); } }
-}
-.landing .door-leaf h2 { flex: none; display: -webkit-box; margin: 0; padding-bottom: 2px; overflow: hidden; font-family: var(--exx-font-sans); font-size: 18px; font-weight: 500; line-height: 23px; overflow-wrap: anywhere; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
-.door-leaf > .persistent-agent-badge { align-self: flex-start; margin-top: 6px; }
-.landing .door-used { margin: 4px 0 0; color: var(--exx-text-muted); font-size: 12.5px; line-height: 17px; }
-.door-handle { position: absolute; right: 20px; top: calc(50% - 15px); width: 4px; height: 30px; border-radius: 2px; background: color-mix(in srgb, var(--exx-text) 26%, transparent); }
-.door-handle.is-answering { animation: door-answering 1.8s ease-in-out infinite alternate; }
-@keyframes door-answering { to { background: color-mix(in srgb, var(--exx-text) 75%, transparent); } }
-@media (prefers-reduced-motion: reduce) {
-	.door-handle.is-answering { animation: none; background: color-mix(in srgb, var(--exx-text) 60%, transparent); }
-	.door-leaf { transition: none; }
-}
-.landing .door-broken { margin-top: auto; padding-right: 22px; color: var(--exx-danger); font-size: 12.5px; line-height: 17px; }
-.room-door .card-gear-btn { position: absolute; right: 16px; bottom: 11px; }
-/* Under a door's memory lines the gear has a row of its own, so its finger-sized box never covers Maintain or the meter. */
-.room-door:has(.door-memory) .card-gear-btn { position: static; flex: none; align-self: flex-end; margin: 6px -9px -5px 0; }
+/* What a room says of itself on All rooms (room-row.tsx), and its open items. */
+:root { --exx-surface-tile: var(--exx-surface); }
+
+/* Open items, each with its tick (open-items.tsx). */
+.home-items { margin: 0; padding: 0; list-style: none; }
+.home-items li { position: relative; display: flex; align-items: flex-start; gap: 8px; min-height: 28px; box-sizing: border-box; padding: 4px 0; font-size: var(--size-body); line-height: 20px; }
+.home-item-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* The row's own way into the room, under its circle and its pencil. */
+.home-items :is(.home-tick, .home-item-words.is-editing) { position: relative; }
+/* The pencil shows where a pointer or the keyboard is; a finger has none, and changes the words in Memory. */
+/* Over the row's end, so the words have the whole width while nobody is there. */
+.home-item-pencil { position: absolute; top: 2px; right: 0; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: var(--exx-surface-tile); color: var(--exx-text-muted); opacity: 0; cursor: pointer; transition: opacity var(--move-small); }
+.home-items li:is(:hover, [data-near]) > .home-item-pencil, .home-item-pencil:focus-visible { opacity: 1; }
+.home-item-pencil:hover { background: color-mix(in srgb, var(--exx-text) 8%, var(--exx-surface-tile)); color: var(--exx-text); }
+@media (hover: none) { .home-item-pencil { display: none; } }
+/* Its words can be changed where they stand: the row takes the look of a box while they are. */
+.home-item-words.is-editing { display: grid; gap: 4px; }
+.home-item-words > textarea { width: 100%; padding: 0; border: 0; outline: none; background: none; box-shadow: none; color: inherit; font: inherit; line-height: inherit; resize: none; overflow: hidden; }
+.home-items li:has(textarea) { margin-inline: -8px; padding-inline: 8px; border-radius: 8px; background: color-mix(in srgb, var(--exx-text) 4%, transparent); box-shadow: inset 0 0 0 1px var(--exx-focus); }
+.home-item-words > small { color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+/* A block of its own, so the line through a done item stops at its words. */
+.home-item-words > small[role] { display: inline-block; width: 100%; white-space: normal; }
+.home-item-words > small[role="alert"] { color: var(--exx-danger); }
+.home-items li.is-done .home-item-words { color: var(--exx-text-muted); text-decoration: line-through; }
+.home-tick { flex: none; box-sizing: border-box; width: 16px; height: 16px; margin: 2px 0 0; padding: 0; border: 1.5px solid var(--exx-text-muted); border-radius: 50%; background: none; cursor: pointer; }
+.home-tick:not([aria-disabled="true"]):hover { border-color: var(--exx-text); }
+.home-tick[aria-checked="true"] { border-color: var(--exx-tick); background: var(--exx-tick) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 8.2l2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 14px no-repeat; }
+/* While its save is on its way the tick takes no other: it says so to the pointer too. */
+.home-tick[aria-disabled="true"] { cursor: progress; }
+
 .room-card-drag { display: grid; min-width: 0; }
 .room-card-drag.is-dragged { opacity: .35; }
-.home-search-none { grid-column: 1 / -1; margin: 24px 0; color: var(--exx-text-muted); font-size: 15px; }
+/* A finger gets its height round the small controls; their look stays. */
+@media (hover: none), (max-width: 760px) {
+	.home-items li { min-height: 36px; padding: 8px 0; }
+	.home-items .home-tick { position: relative; }
+	.home-tick::after { content: ""; position: absolute; inset: -10px -8px; }
+}
 
-/* On a shared server a room's memory is kept up by hand, so its door says what waits. */
-.door-memory { display: grid; justify-items: start; gap: 6px; margin-top: auto; margin-right: -7px; color: var(--exx-text-muted); font-size: 11px; line-height: 1.4; }
-/* Such a door is at least a door's shape (the spacer, 6/5 of its width) and grows with what it says, so a long
-   name over a full room's lines never pushes Maintain off it. */
-.room-door:has(.door-memory) { display: grid; aspect-ratio: auto; }
-.room-door:has(.door-memory)::after { content: ""; grid-area: 1 / 1; padding-bottom: 120%; }
-.room-door:has(.door-memory) > .door-leaf { position: relative; inset: auto; grid-area: 1 / 1; }
+/* On a shared server a room's memory is kept up by hand, so its row says what waits. */
+.door-memory { display: grid; justify-items: start; gap: 8px; width: 100%; margin: auto 0 0; padding-top: 12px; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+@media (max-width: 600px) { .door-memory { width: 100%; margin: 0; padding-top: 8px; } }
 .memory-meter { display: flex; flex-direction: column; gap: 2px; width: 100%; }
 .memory-meter-label { color: var(--exx-text-soft); font-variant-numeric: tabular-nums; }
 .memory-meter-track { width: 100%; height: 4px; margin-top: 2px; border-radius: 999px; background: color-mix(in srgb, var(--exx-text) 10%, transparent); overflow: hidden; }
 .memory-meter-fill { height: 100%; border-radius: inherit; background: var(--exx-text-soft); }
-.landing .persistent-agent-full-line { color: var(--exx-text); font-size: 12px; line-height: 1.4; }
+.landing .persistent-agent-full-line { color: var(--exx-text); font-size: var(--size-meta); line-height: 1.4; }
 .mem-soft .memory-meter-fill { background: var(--warning); }
 .mem-hard .memory-meter-fill { background: var(--error); }
 
 .persistent-agent-badge { justify-self: start; }
 /* Scoped under .landing so the short-window h2 steps below leave it alone. */
-.landing .persistent-agent-header h2 {
-	flex: 1;
-	font-family: var(--exx-font-sans);
-	font-size: 16px;
-	font-weight: 700;
-	line-height: 1.3;
-	margin: 0;
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
-.persistent-agent-id-row {
-	min-width: 0;
-}
-.persistent-agent-id {
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.35;
-}
-.persistent-agent-id.duplicate {
-	color: var(--fg-soft);
-	font-family: var(--exx-font-mono);
-}
 .persistent-agent-badge {
 	border: 1px solid color-mix(in srgb, var(--muted) 14%, transparent);
 	border-radius: 999px;
-	font-size: 10px;
-	font-weight: 700;
+	font-size: var(--size-meta);
+	font-weight: 500;
 	line-height: 1;
-	padding: 5px 8px;
+	padding: 5px 9px;
 	white-space: nowrap;
 	color: var(--muted);
 	background: color-mix(in srgb, var(--muted) 8%, transparent);
 }
 .persistent-agent-badge.mem-soft { color: var(--warning-text); background: color-mix(in srgb, var(--warning) 10%, transparent); border-color: color-mix(in srgb, var(--warning) 22%, transparent); }
 .persistent-agent-badge.mem-hard { color: var(--error-text); background: color-mix(in srgb, var(--error) 10%, transparent); border-color: color-mix(in srgb, var(--error) 24%, transparent); }
-.status-dot {
-	width: 9px;
-	height: 9px;
-	border-radius: 999px;
-	background: var(--muted);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 12%, transparent);
-	flex: 0 0 auto;
-}
-.status-dot.ready { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 13%, transparent); }
-.status-dot.live { background: var(--fg-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-soft) 12%, transparent); }
-.status-dot.missing { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 14%, transparent); }
-.status-dot.needs_absorb { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 14%, transparent); }
-.status-dot.standby { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 14%, transparent); }
-.status-dot.error { background: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 15%, transparent); }
 
-/* Archived rooms: one fold below the doors. */
-.archived-rooms { margin-top: 18px; }
-.archived-rooms-summary { display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 14px; cursor: pointer; }
+/* Archived rooms: one quiet line under the doors, and small pale doors behind it. What can be done with a room stands under its door once that is pressed. */
+.archived-rooms { margin-top: 8px; border-top: 1px solid var(--calm-edge); padding-top: 8px; }
+.archived-rooms-summary { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 var(--calm-inset); border: 0; background: none; color: var(--exx-text-muted); font: var(--type-small); cursor: pointer; }
 .archived-rooms-summary:hover { color: var(--exx-text); }
 .archived-rooms-summary[aria-expanded="false"] svg { transform: rotate(-90deg); }
-.archived-rooms-panel { display: flex; flex-direction: column; margin: 6px -16px 0; }
-.archived-room-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 44px; padding: 4px 8px 4px 16px; border-radius: 10px; outline: none; }
-.archived-room-row:is(:hover, :focus-within, :focus) { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
-.archived-room-main { display: flex; align-items: baseline; column-gap: 10px; min-width: 0; }
-.archived-room-main:has(.archived-room-armed) { display: block; padding: 8px 0; }
-.archived-room-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
-.archived-room-meta { flex: none; color: var(--exx-text-muted); font-size: 13px; }
-.archived-room-armed { display: block; margin-top: 2px; line-height: 18px; }
-.archived-room-actions { display: flex; flex-shrink: 0; align-items: center; gap: 4px; }
-.archived-room-actions .rs-btn { --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; }
-.archived-rooms-note { margin: 8px 0 0; color: var(--exx-text-muted); font-size: 13.5px; }
+.archived-rooms-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+/* The rooms picked to go together: the count and the button stay in sight over many doors. */
+.archived-rooms-picking { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-top: 4px; padding: 0 var(--calm-inset); border-radius: var(--exx-radius-control); background: var(--exx-surface); }
+/* No door shows between it and the page's top edge. */
+.archived-rooms-picking::before { content: ""; position: absolute; right: 0; bottom: 100%; left: 0; height: 32px; background: var(--bg); }
+.archived-room-pick { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; align-self: stretch; font: var(--type-row); cursor: pointer; }
+.archived-rooms input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--exx-on-edge); cursor: inherit; }
+.archived-rooms-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 20px 8px; margin-top: 16px; }
+.archived-room-row { position: relative; min-width: 0; }
+.archived-room-main { position: relative; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; width: 100%; margin: 0; padding: 4px 0; border: 0; border-radius: var(--calm-card); background: none; color: var(--exx-text-muted); font: inherit; text-align: center; cursor: pointer; }
+.archived-room-main > .room-mark { opacity: .5; filter: saturate(.6); transition: opacity var(--move-small), filter var(--move-small); }
+.archived-room-main:not(:disabled):is(:hover, [aria-expanded="true"], :has(:checked)) > .room-mark { opacity: 1; filter: none; }
+.archived-room-main > input[type="checkbox"] { position: absolute; top: 4px; left: calc(50% - 52px); }
+.archived-room-name { display: -webkit-box; max-width: 100%; margin-top: 8px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font: var(--type-small); overflow-wrap: anywhere; text-wrap: balance; }
+.archived-room-meta { color: var(--exx-text-muted); font: var(--type-meta); }
+.archived-rooms-picking > .archived-room-actions { display: flex; gap: 4px; }
+.archived-room-row > .archived-room-actions { position: absolute; z-index: 4; top: calc(100% + 4px); left: 50%; display: grid; min-width: 148px; scroll-margin: 16px; padding: 4px; translate: -50% 0; border: 1px solid var(--exx-menu-line); border-radius: 12px; background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow); & > .rs-btn { --btn-radius: 8px; } }
+@media (max-width: 600px) { .archived-rooms-panel { grid-template-columns: repeat(auto-fill, minmax(102px, 1fr)); } }
+.archived-rooms-note { margin: 8px 0 0; color: var(--exx-text-muted); font-size: var(--size-small); }
 .archived-rooms-retry { margin-left: 8px; }
-@media (hover: none), (max-width: 760px) { .archived-room-actions .rs-btn { --btn-h: var(--exx-btn-h); } }
-.room-danger-armed {
-	color: var(--error);
-	margin-top: 4px;
-}
-:root[data-theme="light"] .landing-card .launcher-path-input,
-:root[data-theme="light"] .landing-card .cli-command {
-	background: var(--bg-2);
-	border-color: var(--border-soft);
-	color: var(--fg);
-}

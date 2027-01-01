@@ -7,6 +7,9 @@
  * (connector-call-ends.ts). No imports: the page reads this file.
  */
 
+/** The gate's code for a change it kept back because the person had written and the model hadn't read it yet. No failure: the room reads the message and goes on. */
+export const PERSON_WROTE_ERROR = "person_wrote_first";
+
 export type ConnectorCallFailure =
 	| "cant-connect"
 	| "needs-sign-in"
@@ -18,13 +21,16 @@ export type ConnectorCallFailure =
 	| "no-permission"
 	| "refused"
 	| "no-such-tool"
+	| "only-reads"
+	| "only-reads-link"
 	| "removed"
 	| "bad-input"
 	| "connector-error"
+	| "account-away"
 	| "model-declined"
 	| "changed-since";
 
-const FAILURES: ReadonlySet<string> = new Set<ConnectorCallFailure>(["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused", "no-such-tool", "removed", "bad-input", "connector-error", "model-declined", "changed-since"]);
+const FAILURES: ReadonlySet<string> = new Set<ConnectorCallFailure>(["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused", "no-such-tool", "only-reads", "only-reads-link", "removed", "bad-input", "connector-error", "account-away", "model-declined", "changed-since"]);
 
 /** The failures of the way to the connector: reaching it, or its refusal of the key or sign-in. */
 const WAY_IN_FAILURES: ReadonlySet<ConnectorCallFailure> = new Set<ConnectorCallFailure>(["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused"]);
@@ -126,12 +132,20 @@ export function connectorFailureLine(failure: ConnectorCallFailure, connector: s
 			return { line: `${connector} turned the connection down.`, opensSettings: false };
 		case "no-such-tool":
 			return { line: `${connector} has no tool by that name.`, opensSettings: false };
+		// The person's own choice for their mail or calendar (everyday-apps/everyday-rights.ts), so it says what was chosen and where to change it.
+		case "only-reads":
+			return wayOn(`You chose Only read for ${connector}, so rooms can't change or send anything. You can let them act when you say yes: Rooms may, on its page in Settings, Connectors.`, `Rooms may only read ${connector}. Change this on the computer itself, in Settings, Connectors.`, `Rooms may only read ${connector}. Your admin can change it.`);
+		case "only-reads-link":
+			return { line: `${connector} is connected by its private link, which can only be read.`, opensSettings: false };
 		case "bad-input":
 			return { line: `${connector} couldn't take what the assistant sent.`, opensSettings: false };
 		case "removed":
 			return { line: `${connector} was removed, so the assistant can't use it.`, opensSettings: false };
 		case "model-declined":
 			return { line: `You said no, so ${connector} didn't get to use this room's model.`, opensSettings: false };
+		// Our own mail or calendar program answered, the account behind it didn't. After a silence in the middle of a change nobody knows what was done, so nothing is said of that.
+		case "account-away":
+			return wayOn(`${connector} can't be reached right now.`, `${connector} can't be reached right now. See why on the computer itself, in Settings, Connectors.`, `${connector} can't be reached right now.`);
 		case "changed-since":
 			return { line: `This answer started before ${connector} was changed. Ask again to use the change.`, opensSettings: false };
 		case "connector-error":
@@ -179,11 +193,16 @@ export function connectorFailureModelWords(failure: ConnectorCallFailure, named:
 			return `${named} was removed from the connectors, so no room can use it. ${shared ? "Only the admin of this server can add it again." : "It can only be added again in Settings, Connectors."}`;
 		case "model-declined":
 			return `The person said no to ${named} using this room's model, so the call didn't finish. Don't try it again unless the person asks.`;
+		case "only-reads":
+			return `The person lets rooms only read ${named}, so nothing was changed or sent. Say so in one sentence, and that they can let rooms act when they say yes under Rooms may, on its page in Settings, Connectors. If they wanted a text written, give it in your answer so they can copy it.`;
+		case "only-reads-link":
+			return `${named} is connected by a private link, which can only be read, so nothing was changed. For a new event use its prepare_event, and the person adds it with one press. An event that is there already can only be changed in the calendar itself, or here once it is connected with its account in place of the link: say so.`;
 		case "changed-since":
 			return `${named} was changed after this answer began, so this call went out with its old settings. Don't try it again in this answer; tell the person to ask again, and the next answer uses the saved settings.`;
 		case "no-such-tool":
 		case "bad-input":
 		case "connector-error":
+		case "account-away":
 			return null;
 	}
 }

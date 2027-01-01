@@ -14,9 +14,16 @@ export function remoteRequest(port: number, pathname: string, options: { method?
 			{ host: "::1", port, path: pathname, method: options.method ?? "GET", agent: false, headers: { Host: `[::1]:${port}`, ...options.headers } },
 			(res) => {
 				const chunks: Buffer[] = [];
-				res.on("data", (chunk) => chunks.push(chunk as Buffer));
+				const answer = () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), setCookie: ([] as string[]).concat(res.headers["set-cookie"] ?? []).join("; "), headers: res.headers });
+				res.on("data", (chunk) => {
+					chunks.push(chunk as Buffer);
+					// An answer that never ends, as the browser's live picture is, is known by its first part.
+					if (res.headers["content-type"] !== "application/octet-stream" || res.headers["content-length"] !== undefined || !pathname.split("?")[0].endsWith("/live")) return;
+					answer();
+					req.destroy();
+				});
 				res.on("error", reject);
-				res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), setCookie: ([] as string[]).concat(res.headers["set-cookie"] ?? []).join("; "), headers: res.headers }));
+				res.on("end", answer);
 			},
 		);
 		req.on("error", reject);

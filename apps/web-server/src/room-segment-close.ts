@@ -31,12 +31,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { parseSessionEntries, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { markSaidEarlier } from "./held-messages-store.js";
 import { addLearnedEntries, addSkippedEntries, addTypedEntries, readLearnedEntries, readSkippedEntries, readTypedEntries } from "./room-learned-mark.js";
 import { addMarks, readMarks } from "./room-segment-marks.js";
 import { settleOffTurnLocked } from "./memory-off-marks.js";
-import { adoptedIdIn, adoptionClaims, chatPartFiles, closedItemIdsFileOf, closedSegmentFiles, conversationRecord, conversationsWithSegments, forgottenWhole, readClosedItemIds, readClosedSegment, segmentsDir, updateWaits, type ClosedSegmentFile, type ClosedSegmentSession } from "./room-segments.js";
+import { adoptedIdIn, adoptionClaims, chatPartFiles, closedItemIdsFileOf, closedSegmentFiles, closedSegmentFilesOrThrow, conversationRecord, conversationsWithSegments, forgottenWhole, readClosedItemIds, readClosedSegment, segmentsDir, updateWaits, type ClosedSegmentFile, type ClosedSegmentSession } from "./room-segments.js";
 import { conversationForgotten } from "./forget-erase.js";
 import { buildPersistentAgentBootContext, fingerprintPersistentAgentBootContextL1b } from "./persistent-agent-boot.js";
 import type { CheckpointModelWindow } from "./persistent-agent-memory-types.js";
@@ -89,18 +89,11 @@ type Entry = { type: string; id: string; parentId: string | null; timestamp?: st
 /** Entries that set how the model runs and carry no words. */
 const STATE_TYPES = new Set(["model_change", "thinking_level_change", "session_info"]);
 
-/** The session file's entries in file order, its header apart; a line that does not parse is skipped, as the runtime does. */
+/** The session file's entries in file order, its header apart, read as the runtime reads them. */
 function readSessionFile(file: string): { header: Record<string, unknown> | null; entries: Entry[] } {
 	let header: Record<string, unknown> | null = null;
 	const entries: Entry[] = [];
-	for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
-		if (!line.trim()) continue;
-		let parsed: any;
-		try {
-			parsed = JSON.parse(line);
-		} catch {
-			continue;
-		}
+	for (const parsed of parseSessionEntries(fs.readFileSync(file, "utf-8")) as any[]) {
 		if (parsed?.type === "session") header = parsed;
 		else if (parsed && typeof parsed.id === "string") entries.push(parsed);
 	}
@@ -219,9 +212,9 @@ function seedEntries(plan: SeedPlan): Entry[] {
 const sha256 = (text: string): string => crypto.createHash("sha256").update(text, "utf-8").digest("hex");
 const seqName = (seq: number): string => String(seq).padStart(6, "0");
 
-/** The next segment number: one past every record the conversation's folder holds, adopted parts included. */
+/** The next segment number: one past every record the conversation's folder holds, adopted parts included. A folder that can't be listed now throws: taken for empty, the next part would be written over the first. */
 function nextSeq(roomDir: string, conversationId: string): number {
-	return closedSegmentFiles(roomDir, conversationId).reduce((max, file) => Math.max(max, file.seq), 0) + 1;
+	return closedSegmentFilesOrThrow(roomDir, conversationId).reduce((max, file) => Math.max(max, file.seq), 0) + 1;
 }
 
 /** Writes a file to a temporary name renamed into place. */
@@ -615,13 +608,14 @@ export function adoptConversationLocked(agentId: string, conversationId: string,
 
 /**
  * Locked, for one synchronous span: adoptConversationLocked for many conversations of one chat. What the room's records
- * say is read once, here, and kept up as each is adopted.
+ * say is read once, here, and kept up as each is adopted. `unread` takes those with a file that can't be read now,
+ * which may be readable at the next try.
  */
-export function adopterLocked(agentId: string, conversationId: string): (adoptedId: string) => SegmentClosed | null {
+export function adopterLocked(agentId: string, conversationId: string, unread?: Set<string>): (adoptedId: string) => SegmentClosed | null {
 	const instance = createPersistentAgentInstance(agentId);
 	const roomDir = instance.rootDir;
 	const dir = segmentsDir(roomDir, conversationId);
-	const newest = closedSegmentFiles(roomDir, conversationId).at(-1);
+	const newest = closedSegmentFilesOrThrow(roomDir, conversationId).at(-1);
 	// Every part of its own comes after the adopted ones, so the newest tells.
 	if (isSharedServer() || !dir || (newest && !adoptedIdIn(newest))) return () => null;
 	const taken = new Set(adoptionClaims(roomDir).keys());
@@ -640,6 +634,7 @@ export function adopterLocked(agentId: string, conversationId: string): (adopted
 	return (adoptedId) => {
 		if (adoptedId === conversationId || !segmentsDir(roomDir, adoptedId) || taken.has(adoptedId)) return null;
 		const record = conversationRecord(roomDir, adoptedId);
+		if (!record && fs.existsSync(instance.runtimeThreadPath(adoptedId))) unread?.add(adoptedId);
 		if (!record || forgottenWhole(record)) return null;
 		const runtime = record.runtime;
 		if (runtime?.kind !== "pi-session-jsonl" || typeof runtime.sessionFileRelPath !== "string" || typeof runtime.bootPromptSnapshotRelPath !== "string" || typeof runtime.sessionId !== "string") return null;
@@ -650,6 +645,7 @@ export function adopterLocked(agentId: string, conversationId: string): (adopted
 				stretchEndsAt = sessionPathOf(instance.resolveRootRelativePath(runtime.sessionFileRelPath, "persistent-agent Pi session path")).at(-1)?.id ?? null;
 			} catch {
 				// Missing, or too large or damaged to read: it costs this conversation its place, never the others theirs.
+				unread?.add(adoptedId);
 				return null;
 			}
 		}

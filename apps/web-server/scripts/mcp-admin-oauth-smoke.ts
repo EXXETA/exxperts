@@ -208,7 +208,7 @@ open(process.argv[process.argv.length - 1]);
 	}
 }
 
-main().catch((e) => {
+await main().catch((e) => {
 	console.error(e);
 	process.exit(1);
 });

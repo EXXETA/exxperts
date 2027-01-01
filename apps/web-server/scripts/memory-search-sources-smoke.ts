@@ -466,14 +466,18 @@ try {
 	// 4. The chunking.
 	// =====================================================================
 	const spokenLines = longTurns.filter((_, index) => index + 1 !== OVERSIZED_TURN).map((turn) => `${turn.speaker}: ${turn.text}`);
+	const oversizedBegins = `[from a long message that begins "Sentence 1 of the one turn that nobody could fit into a single chunk, said at"] `;
 	const oversizedPrefix = `${longTurns[OVERSIZED_TURN - 1]!.speaker}: `;
 	const pieces: string[] = [];
 	for (const doc of longDocs) {
 		assert(doc.text.length <= CONVERSATION_CHUNK_CHARS, `a chunk is at most ${CONVERSATION_CHUNK_CHARS} characters, got ${doc.text.length}`);
 		for (const line of doc.text.split("\n")) {
 			if (spokenLines.includes(line)) continue;
-			assert(line.startsWith(oversizedPrefix) && oversizedMessage.includes(line.slice(oversizedPrefix.length)), `a chunk breaks between messages, and only the one turn too long for a chunk may be broken into — this line is neither: "${line.slice(0, 60)}…"`);
-			pieces.push(line.slice(oversizedPrefix.length));
+			// Every piece but the first says how its message begins.
+			const piece = line.slice(oversizedPrefix.length).replace(oversizedBegins, "");
+			assert((piece === line.slice(oversizedPrefix.length)) === (pieces.length === 0), `piece ${pieces.length + 1} ${pieces.length === 0 ? "is the beginning itself" : "says how its message begins"}: "${line.slice(0, 160)}"`);
+			assert(line.startsWith(oversizedPrefix) && oversizedMessage.includes(piece), `a chunk breaks between messages, and only the one turn too long for a chunk may be broken into — this line is neither: "${line.slice(0, 60)}…"`);
+			pieces.push(piece);
 		}
 	}
 	assert(longDocs.flatMap((doc) => doc.text.split("\n")).length === spokenLines.length + pieces.length, "every turn of the conversation is in exactly one chunk, and the one that did not fit is in as many as it needed");
@@ -942,7 +946,7 @@ try {
 		{ label: "the second person's first message", from: ann, lined: true, plant: "PEWTERSPINDLE", wire: withMessageFrom("Ann", "The forms are in PEWTERSPINDLE."), read: "The forms are in PEWTERSPINDLE." },
 		{ label: "the line alone, as a message or a steer that picks no skill is saved", from: ben, lined: true, plant: "QUARTZLANTERN", wire: withMessageFrom(SENDER, "The pallets leave from QUARTZLANTERN."), read: "The pallets leave from QUARTZLANTERN." },
 		{ label: "behind a skill's note", from: ben, lined: true, plant: "HOLLYCASKET", wire: withSkillNote(skillOff, withMessageFrom(SENDER, "/grill-me Check the HOLLYCASKET plan.")), read: "[Picked the skill grill-me]\n\n/grill-me Check the HOLLYCASKET plan." },
-		{ label: "behind a cut's note", from: ben, lined: true, plant: "SAFFRONGIRDER", wire: withAnswerNote(cutNote, withMessageFrom(SENDER, "Use SAFFRONGIRDER instead.")), read: `${answerNoteText(cutNote)}\n\nUse SAFFRONGIRDER instead.` },
+		{ label: "behind a cut's note", from: ben, lined: true, plant: "SAFFRONGIRDER", wire: withAnswerNote(cutNote, withMessageFrom(SENDER, "Use SAFFRONGIRDER instead.")), read: "Use SAFFRONGIRDER instead." },
 		{ label: "behind an edit's note", from: ben, lined: true, plant: "TEALBRACKET", wire: withEditNote(keptSteps, withMessageFrom(SENDER, "Rename it TEALBRACKET.")), read: `${editNoteText(keptSteps)}\n\nRename it TEALBRACKET.` },
 		{
 			label: "behind the restored excerpt, a cut's, an edit's and a skill's notes, with the excerpt's close line pasted in the words",

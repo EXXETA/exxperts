@@ -40,14 +40,9 @@ describe("OAuthSelectorComponent", () => {
 		expect(isApiKeyLoginProvider("custom-api", oauthProviderIds, builtInProviderIds)).toBe(true);
 	});
 
-	it("shows stored OAuth auth distinctly in the API key selector", () => {
+	it("shows a connected Claude plan distinctly in the API key selector", () => {
 		const authStorage = AuthStorage.inMemory({
-			anthropic: {
-				type: "oauth",
-				access: "access-token",
-				refresh: "refresh-token",
-				expires: Date.now() + 60_000,
-			},
+			anthropic: { type: "claude_code" },
 		});
 		const selector = new OAuthSelectorComponent(
 			"login",

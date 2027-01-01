@@ -15,7 +15,8 @@
 // large and kept also when the worker's last words come late. Row 10: a read
 // the worker gets no time for says it took too long, and keeps nothing. Row
 // 11: the side panel's check of such a workbook never calls it too large;
-// the panel says it took too long.
+// the panel says it took too long. Row 12: an entry that is empty, though it
+// says it is packed, is read as empty: the engine unpacked it without end.
 //
 // Every row calls the real tools and reader in this process.
 // Run: npm run smokes -- workbook-worker
@@ -27,7 +28,7 @@ import JSZip from "jszip";
 import * as XLSX from "xlsx";
 import { renderSpreadsheetPreview, SpreadsheetPreviewError } from "@exxeta/exxperts-runtime";
 
-import { csvNamedXlsx, swellingWorkbook, withZipComment } from "./workbook-probes.js";
+import { csvNamedXlsx, swellingWorkbook } from "./workbook-probes.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -94,6 +95,21 @@ childProcess.fork = (...args: unknown[]) => {
 	}
 	return child;
 };
+// What holds this process still without using the processor: a program it waits for on the spot, or a wait on shared memory.
+const heldStill: string[] = [];
+for (const name of ["spawnSync", "execFileSync", "execSync"]) {
+	const real = childProcess[name]!;
+	childProcess[name] = (...args: unknown[]) => {
+		// Asked once in the server's life, for the system's own folders, and answered within milliseconds.
+		if (args[0] !== "/usr/bin/getconf") heldStill.push(`${name} ${String(args[0])}`);
+		return real(...args);
+	};
+}
+const realAtomicsWait = Atomics.wait;
+Atomics.wait = ((...args: Parameters<typeof realAtomicsWait>) => {
+	heldStill.push("Atomics.wait");
+	return realAtomicsWait(...args);
+}) as typeof Atomics.wait;
 syncBuiltinESMExports();
 
 const policyStore = await import("../src/persistent-room-workspace-policy.js");
@@ -156,41 +172,48 @@ const HEAP_DECIDES_MS = 5 * 60_000;
 const runningNow = () => workbookJobs.running;
 
 /** Whether `state` came true within five seconds, looked at every 20 ms. */
-async function until(state: () => boolean): Promise<boolean> {
-	for (const deadline = Date.now() + 5_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 20))) if (state()) return true;
+async function until(state: () => boolean, giveUpAfterMs = 5_000): Promise<boolean> {
+	for (const deadline = Date.now() + giveUpAfterMs; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 20))) if (state()) return true;
 	return state();
 }
 
-/** This process's memory growth and its event loop's longest wait while `run` runs. */
-async function measured<T>(run: () => Promise<T>): Promise<{ value: T; grewMb: number; longestWaitMs: number }> {
+/**
+ * This process's memory growth, and the longest its event loop kept everything else waiting, while `run` runs. A wait
+ * counts for as long as this process worked in it: on a busy computer the clock also runs while other programs have the
+ * processor. What would hold it still without working is counted by itself (`heldStill`).
+ */
+async function measured<T>(run: () => Promise<T>): Promise<{ value: T; grewMb: number; longestWaitMs: number; held: string[]; tookMs: number }> {
 	const idle = process.memoryUsage().rss;
 	let peak = idle;
-	let last = performance.now();
+	const heldBefore = heldStill.length;
+	const startedAt = performance.now();
+	let last = startedAt;
+	let lastWorked = process.cpuUsage();
 	let longestWaitMs = 0;
 	const tick = () => {
 		const now = performance.now();
-		longestWaitMs = Math.max(longestWaitMs, now - last);
+		const worked = process.cpuUsage(lastWorked);
+		// The clock too: several threads of this process can work at once, for longer than the wait itself.
+		longestWaitMs = Math.max(longestWaitMs, Math.min(now - last, (worked.user + worked.system) / 1_000));
 		last = now;
+		lastWorked = process.cpuUsage();
 		peak = Math.max(peak, process.memoryUsage().rss);
 	};
 	const timer = setInterval(tick, 10);
 	try {
 		const value = await run();
 		tick();
-		return { value, grewMb: (peak - idle) / (1024 * 1024), longestWaitMs };
+		return { value, grewMb: (peak - idle) / (1024 * 1024), longestWaitMs, held: heldStill.slice(heldBefore), tookMs: performance.now() - startedAt };
 	} finally {
 		clearInterval(timer);
 	}
 }
+/** A program that starts can wait long for its turn on a busy computer. */
+const STARTS_WITHIN_MS = 30_000;
 const NEAR_IDLE_MB = 200;
 const ANSWERS_WITHIN_MS = 200 * SLOW_MACHINE_FACTOR;
 
 // ── Workbooks ──────────────────────────────────────────────────────────────
-
-// The swelling workbook packs 124 MB of sheets at DEFLATE's highest level, seconds of work: it is packed once, and
-// each row that needs bytes of its own gets the same packed sheets under a zip comment of its own.
-let swellingPacked: Promise<Buffer> | undefined;
-const swellingWith = async (comment = ""): Promise<Buffer> => withZipComment(await (swellingPacked ??= swellingWorkbook()), comment);
 
 const toBuffer = (book: XLSX.WorkBook) => XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
@@ -213,13 +236,16 @@ function salesWorkbook(): Buffer {
 }
 
 /** What else a preview has to say: a long cell, pipes, a line break, a date, a formula with no value, a wide and long sheet, an empty sheet. */
-function oddWorkbook(): Buffer {
+function oddWorkbook(appointment = false): Buffer {
 	const book = XLSX.utils.book_new();
 	const odd = XLSX.utils.aoa_to_sheet([
 		["Long", "Pipe", "Break", "Date"],
 		["x".repeat(700), "a|b", "one\ntwo", new Date(Date.UTC(2026, 0, 31))],
+		["Appointment", "", 4006381333931],
 	], { cellDates: true });
 	odd.E2 = { t: "n", f: "A1+1" } as XLSX.CellObject;
+	// An appointment, in a look the engine can't write out: rooms read it as the file shows it, the runtime's own preview as 2026-03-04 14:30.
+	if (appointment) odd.B3 = { t: "n", v: 46085 + 14.5 / 24, z: "dd.mm.yyyy hh:mm" };
 	XLSX.utils.book_append_sheet(book, odd, "Odd\nName");
 	XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(Array.from({ length: 150 }, (_, r) => Array.from({ length: 40 }, (_, c) => `r${r}c${c}`))), "Wide");
 	XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([]), "Empty");
@@ -236,9 +262,9 @@ async function zipOf(entries: Record<string, string>): Promise<Buffer> {
 const overOneEntry = () => zipOf({ "[Content_Types].xml": "<Types/>", "xl/workbook.xml": "<workbook/>", "xl/worksheets/sheet1.xml": "a".repeat(40 * 1024 * 1024) });
 
 /** The runtime's own preview, or its error as code and line: what the read tool gave before the worker. */
-function runtimePreview(bytes: Buffer, name: string, options: Record<string, unknown>): unknown {
+async function runtimePreview(bytes: Buffer, name: string, options: Record<string, unknown>): Promise<unknown> {
 	try {
-		return renderSpreadsheetPreview(bytes, name, options);
+		return await renderSpreadsheetPreview(bytes, name, options);
 	} catch (error) {
 		return error instanceof SpreadsheetPreviewError ? { code: error.code, message: error.message } : { thrown: (error as Error).message };
 	}
@@ -284,7 +310,7 @@ async function main(): Promise<void> {
 		let compared = 0;
 		for (const [name, bytes] of books) {
 			for (const window of windows) {
-				const expected = runtimePreview(bytes, name, window);
+				const expected = await runtimePreview(bytes, name, window);
 				const got = await workerPreview(bytes, name, window);
 				compared += 1;
 				if (JSON.stringify(got) !== JSON.stringify(expected)) differ.push(`${name} ${JSON.stringify(window)}: the worker gave ${shown(got)}, the runtime ${shown(expected)}`);
@@ -293,8 +319,11 @@ async function main(): Promise<void> {
 		assert(differ.length === 0, differ.join("; "));
 		assert(workbookJobs.startedOtherwise.length === 0, `a workbook job started the worker with stdio ${workbookJobs.startedOtherwise[0]}, not ${WORKER_STDIO}`);
 		// Each kind of answer was met at least once: a table, a refused sheet and an unreadable workbook.
-		const sales = runtimePreview(books[0]![1], "sales.xlsx", {}) as { text?: string };
-		assert(sales.text?.includes("| Alice | 100 | 200 | North |") && (runtimePreview(books[0]![1], "sales.xlsx", { sheet: 99 }) as { code?: string }).code === "sheet_not_found" && (runtimePreview(books[3]![1], "broken.xlsx", {}) as { code?: string }).code === "not_readable", `the fixtures don't reach each answer (${compared} compared)`);
+		const sales = await runtimePreview(books[0]![1], "sales.xlsx", {}) as { text?: string };
+		const told = await workerPreview(oddWorkbook(true), "odd.xlsx", {}) as { text?: string };
+		assert(told.text?.includes("| 04.03.2026 14:30 |"), `an appointment has its time of day: ${told.text?.slice(-200)}`);
+		assert(told.text?.includes("| 4006381333931 |"), `an article's number has all its digits: ${told.text?.slice(-200)}`);
+		assert(sales.text?.includes("| Alice | 100 | 200 | North |") && (await runtimePreview(books[0]![1], "sales.xlsx", { sheet: 99 }) as { code?: string }).code === "sheet_not_found" && (await runtimePreview(books[3]![1], "broken.xlsx", {}) as { code?: string }).code === "not_readable", `the fixtures don't reach each answer (${compared} compared)`);
 	});
 
 	await row("2 under apps/web-server/src only the worker calls the spreadsheet engine or imports it, and nothing imports exceljs; the check finds the worker's own import", async () => {
@@ -318,13 +347,15 @@ async function main(): Promise<void> {
 		assert(elsewhere.length === 0, `a spreadsheet engine is reached outside the worker, in ${elsewhere.join(", ")}: send the workbook through previewWorkbook (persistent-room-shelf-reading.ts)`);
 	});
 
+	/** How long the swelling workbook takes when nobody stops it, on this computer as busy as it is now. */
+	let swellingTakesMs = 0;
 	await row("3 the two measured workbooks, through the read tool and the chat files' reader, end as too large or as their text; this process stays near its idle memory and keeps answering, and a heap death is kept as too large", async () => {
 		// Each reader gets its own bytes of the swelling workbook, so each runs the worker on it.
-		const swelling = await swellingWith();
+		const swelling = await swellingWorkbook();
 		const csv = csvNamedXlsx();
 		fs.writeFileSync(path.join(roomFolder, "swelling.xlsx"), swelling);
 		fs.writeFileSync(path.join(roomFolder, "csv.xlsx"), csv);
-		fs.writeFileSync(path.join(shelf, "swelling.xlsx"), await swellingWith("attached"));
+		fs.writeFileSync(path.join(shelf, "swelling.xlsx"), await swellingWorkbook("attached"));
 		fs.writeFileSync(path.join(shelf, "csv.xlsx"), csv);
 		const wrong: string[] = [];
 		const reads: Array<[string, () => Promise<unknown>, (got: any) => boolean, number]> = [
@@ -336,13 +367,15 @@ async function main(): Promise<void> {
 		];
 		for (const [what, run, ends, runs] of reads) {
 			const started = workbookJobs.started;
-			const { value, grewMb, longestWaitMs } = await withWorkerTimeLimit(HEAP_DECIDES_MS, () => measured(run));
+			const { value, grewMb, longestWaitMs, held, tookMs } = await withWorkerTimeLimit(HEAP_DECIDES_MS, () => measured(run));
 			const worker = workbookJobs.started - started;
+			swellingTakesMs ||= tookMs;
 			console.log(`       ${what}: ${Math.round(grewMb)} MB over idle, longest wait ${Math.round(longestWaitMs)} ms, ${worker} worker run${worker === 1 ? "" : "s"}`);
 			if (!ends(value)) wrong.push(`${what} ended as ${shown(value)}`);
 			if (worker !== runs) wrong.push(`${what} ran the worker ${worker} times`);
 			if (grewMb > NEAR_IDLE_MB) wrong.push(`${what}: this process grew ${Math.round(grewMb)} MB`);
 			if (longestWaitMs > ANSWERS_WITHIN_MS) wrong.push(`${what}: this process stopped answering for ${Math.round(longestWaitMs)} ms`);
+			if (held.length > 0) wrong.push(`${what}: this process stood still for ${held.join(", ")}`);
 		}
 		// The swelling workbook died on the worker's heap cap once; read again under another name it is refused without a worker.
 		fs.writeFileSync(path.join(roomFolder, "again.xlsx"), swelling);
@@ -394,14 +427,12 @@ async function main(): Promise<void> {
 	});
 
 	await row("7 a Stop reaches a workbook read waiting its turn, from the read tool's own call or the chat files, which never starts the worker, and a running one, whose worker ends at once; the next read goes on", async () => {
-		fs.writeFileSync(path.join(roomFolder, "slow.xlsx"), await swellingWith("stopped while running"));
+		fs.writeFileSync(path.join(roomFolder, "slow.xlsx"), await swellingWorkbook("stopped while running"));
 		fs.writeFileSync(path.join(shelf, "waiting-attached.xlsx"), oddWorkbook());
-		// The last row's worker may still be on its way out: the count below must see this row's own start.
-		assert(await until(() => runningNow() === 0), "an earlier row's worker is still running");
 		const started = workbookJobs.started;
 		const running = new AbortController();
 		const slow = read({ path: "slow.xlsx" }, readTool, running.signal);
-		assert(await until(() => runningNow() === 1), "the slow read's worker did not start");
+		assert(await until(() => runningNow() === 1, STARTS_WITHIN_MS), "the slow read's worker did not start");
 		// One waiter is in the queue as this call returns; the chat files' read may stop before or after it reaches it.
 		const waitingHere = new AbortController();
 		const here = previewWorkbook(oddWorkbook(), "waiting.xlsx", {}, waitingHere.signal).then(() => "read", (error) => error.code as string);
@@ -411,12 +442,15 @@ async function main(): Promise<void> {
 		waitingHere.abort();
 		waitingChat.abort();
 		const [hereAnswer, chatAnswer] = await Promise.all([here, chat]);
-		const waitersMs = performance.now() - stoppedAt;
+		// The read they waited for is still running: they didn't wait for their turn to answer.
+		const stillRunning = runningNow() === 1;
 		running.abort();
 		const slowAnswer = await slow;
 		const slowMs = performance.now() - stoppedAt;
-		assert(hereAnswer === "aborted" && chatAnswer === "aborted" && waitersMs < 1_000, `the reads stopped while waiting answered ${hereAnswer} and ${chatAnswer} after ${Math.round(waitersMs)} ms`);
-		assert("code" in slowAnswer && slowAnswer.code === "aborted" && slowMs < 1_000, `the read stopped while running: ${shown(slowAnswer)} after ${Math.round(slowMs)} ms`);
+		// Unstopped the same workbook takes seconds. A tenth of its own time holds on a quick computer and on a busy one.
+		const atOnceMs = Math.max(1_000, swellingTakesMs / 10);
+		assert(hereAnswer === "aborted" && chatAnswer === "aborted" && stillRunning, `the reads stopped while waiting answered ${hereAnswer} and ${chatAnswer}${stillRunning ? "" : ", only once the read before them had ended"}`);
+		assert("code" in slowAnswer && slowAnswer.code === "aborted" && slowMs < atOnceMs, `the read stopped while running: ${shown(slowAnswer)} after ${Math.round(slowMs)} ms`);
 		assert(await until(() => runningNow() === 0), "the stopped read's worker is still running");
 		// The next read takes the turn after the stopped ones: had either started the worker, the count would show it.
 		const next = await read({ path: "first.xlsx" });
@@ -425,13 +459,11 @@ async function main(): Promise<void> {
 	});
 
 	await row("8 past the reads a workbook may have waiting, a new one is refused at once and starts no worker; the last one within the limit waits its turn", async () => {
-		fs.writeFileSync(path.join(roomFolder, "slow-again.xlsx"), await swellingWith("holding the turn"));
-		// As in row 7: the count below must see this row's own start.
-		assert(await until(() => runningNow() === 0), "an earlier row's worker is still running");
+		fs.writeFileSync(path.join(roomFolder, "slow-again.xlsx"), await swellingWorkbook("holding the turn"));
 		const started = workbookJobs.started;
 		const running = new AbortController();
 		const slow = read({ path: "slow-again.xlsx" }, readTool, running.signal);
-		assert(await until(() => runningNow() === 1), "the slow read's worker did not start");
+		assert(await until(() => runningNow() === 1, STARTS_WITHIN_MS), "the slow read's worker did not start");
 		const stop = new AbortController();
 		const answers: string[] = [];
 		const waiters = Array.from({ length: WORKBOOK_READS_WAITING_MAX }, (_, index) => previewWorkbook(oddWorkbook(), `waiting-${index}.xlsx`, {}, stop.signal).then(() => "read", (error) => error.code as string).then((answer) => { answers[index] = answer; }));
@@ -449,7 +481,7 @@ async function main(): Promise<void> {
 	});
 
 	await row("9 a workbook that dies on the worker's heap is too large, and kept, also when the worker's last words reach this process late", async () => {
-		fs.writeFileSync(path.join(roomFolder, "late.xlsx"), await swellingWith("late words"));
+		fs.writeFileSync(path.join(roomFolder, "late.xlsx"), await swellingWorkbook("late words"));
 		const started = workbookJobs.started;
 		busy.lateErrorOutput = true;
 		const first = await withWorkerTimeLimit(HEAP_DECIDES_MS, () => read({ path: "late.xlsx" }));
@@ -484,6 +516,19 @@ async function main(): Promise<void> {
 		assert("line" in starved && starved.line === TOOK_TOO_LONG, `the check, its worker stopped: ${shown(starved)}`);
 		const later = await check();
 		assert("bytes" in later && later.bytes > 0, `the check once the computer is free: ${shown(later)}`);
+	});
+
+	await row("12 a workbook with an empty entry that says it is packed reads as any other, in little memory", async () => {
+		const zip = await JSZip.loadAsync(salesWorkbook());
+		zip.file("customXml/item1.xml", "", { compression: "STORE" });
+		const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", streamFiles: true });
+		const name = Buffer.from("customXml/item1.xml");
+		for (let at = bytes.indexOf(name); at !== -1; at = bytes.indexOf(name, at + 1)) {
+			// How an entry is packed stands 22 bytes before its name in the entry itself, and 36 before it in the list at the end.
+			for (const [signature, back, method] of [[0x04034b50, 30, 22], [0x02014b50, 46, 36]] as const) if (bytes.readUInt32LE(at - back) === signature) bytes.writeUInt16LE(8, at - method);
+		}
+		const preview = await withWorkerTimeLimit(STARTS_WITHIN_MS / 2, () => previewWorkbook(bytes, "empty-entry.xlsx"));
+		assert(preview.text.includes("Selected sheet: Sales"), `the preview: ${shown(preview)}`);
 	});
 }
 

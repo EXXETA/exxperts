@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web page in the chat</title>
+<script>
+"use strict";
+// The sealed frame a web page runs in under the answer that made it. It becomes that page as page-frame.html does, on
+// terms of its own (CHAT_PAGE_FRAME_SECURITY_HEADERS): here a page runs without anybody having opened it, so nothing in
+// it may load from anywhere, and a form only reaches the page's own script. A browser keeps this file for good with the terms it came on, so new terms need a change
+// here too, which gives it a new name.
+addEventListener("message", function take(event) {
+	if (event.source !== parent || typeof event.data !== "string") return;
+	removeEventListener("message", take);
+	// Once this event is over: a page written during it reads its own text in window.event, and with it what only the app may know.
+	const text = event.data;
+	setTimeout(() => {
+		document.open();
+		document.write(text);
+		document.close();
+	});
+});
+parent.postMessage({ pageFrame: "ready" }, "*");
+</script>
+</head>
+<body></body>
+</html>

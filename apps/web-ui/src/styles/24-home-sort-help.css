@@ -1,7 +1,4 @@
-/* ALL ROOMS: the sort symbol and New room stand at the title's end, on one middle line. */
-.landing-hero-head { display: flex; align-items: last baseline; justify-content: space-between; gap: 8px 16px; }
-.landing-hero-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.landing-hero-actions .home-new-room { --btn-pad: 12px; }
+/* ALL ROOMS: the sort symbol stands at the title's end. */
 /* An order that couldn't be saved is said under the sort symbol. */
 .landing-hero-actions:has(.room-sort-problem) { align-items: flex-start; }
 /* The arrange line is long: where it doesn't fit beside the title it takes its own row and its hint wraps, so Done stays on screen. */
@@ -29,7 +26,7 @@
 	background: transparent;
 	color: var(--muted);
 	font: inherit;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.2;
 	white-space: nowrap;
 }
@@ -38,33 +35,8 @@
 	position: absolute;
 	top: calc(100% + 4px);
 	right: 0;
-	min-width: 176px;
 	max-width: min(280px, calc(100vw - 32px));
 	z-index: 30;
-}
-.room-sort-option {
-	color: var(--fg-soft);
-}
-.room-sort-option:hover:not(:disabled),
-.room-sort-option:focus-visible {
-	background: color-mix(in srgb, var(--fg) 10%, transparent);
-	color: var(--fg);
-	outline: none;
-}
-.room-sort-option:disabled {
-	color: var(--dim);
-	cursor: progress;
-}
-/* The current order is marked, not merely highlighted: hover must not be able
-   to impersonate "this is what you have". */
-.room-sort-option.is-current {
-	color: var(--fg);
-	font-weight: 700;
-}
-.room-sort-option.is-current::after {
-	content: "✓";
-	font-weight: 700;
-	color: var(--success);
 }
 /* .landing-scoped to beat `.landing p` (0,1,1), which would take their
    colour, margin and width. */
@@ -72,7 +44,7 @@
 	margin: 2px 0 4px;
 	padding: 0 10px;
 	color: var(--error);
-	font-size: 11px;
+	font-size: var(--size-meta);
 	line-height: 1.35;
 }
 .landing .room-sort-menu-error.is-note { color: var(--muted); }
@@ -81,7 +53,7 @@
 	/* Never wider than half a phone: the title beside it keeps its room. */
 	max-width: min(320px, 46vw);
 	color: var(--muted);
-	font-size: 11.5px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 	text-align: right;
 }
@@ -103,7 +75,7 @@
 	background: var(--panel);
 	color: var(--fg); /* drawn inside the gear menu, whose muted colour it would inherit */
 	border: 1px solid var(--exx-edge-dialog);
-	border-radius: 14px;
+	border-radius: 12px;
 	max-width: 680px;
 	width: 100%;
 	max-height: 90vh;
@@ -119,7 +91,7 @@
 }
 .help-head h2 {
 	margin: 0;
-	font-size: 24px;
+	font-size: var(--size-title);
 	font-weight: 700;
 	letter-spacing: -0.01em;
 }
@@ -128,13 +100,13 @@
 .help-body {
 	overflow-y: auto;
 	padding: 24px 26px 28px;
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 1.55;
 	color: var(--fg-soft);
 	outline: none; /* it takes the focus when the guide opens, for the arrow keys; it is not a control */
 }
 .help-lede {
-	font-size: 19px;
+	font-size: var(--size-window);
 	line-height: 1.35;
 	color: var(--fg);
 	letter-spacing: -0.005em;
@@ -161,10 +133,10 @@
 	gap: 2px;
 	padding: 10px 12px;
 	border: 1px solid var(--exx-divider);
-	border-radius: 10px;
+	border-radius: 8px;
 	background: color-mix(in srgb, var(--fg) 3%, var(--panel));
 }
-.help-flow li + li::before {
+.help-flow li:where(:not(:first-child))::before {
 	content: "→";
 	position: absolute;
 	left: -17px;
@@ -174,7 +146,7 @@
 }
 .help-flow span {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.35;
 }
 .help-steps {
@@ -203,7 +175,7 @@
 	background: var(--fg);
 	color: var(--panel);
 	font-weight: 700;
-	font-size: 12px;
+	font-size: var(--size-meta);
 }
 .help-tiles {
 	list-style: none;
@@ -215,9 +187,9 @@
 }
 .help-tiles li {
 	padding: 12px 14px;
-	border-radius: 10px;
+	border-radius: 8px;
 	background: color-mix(in srgb, var(--fg) 4%, var(--panel));
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 /* A shared server has three: the last takes the row, so no hole is left. */
@@ -228,91 +200,4 @@
 .help-guide li { display: grid; grid-template-columns: 18px 1fr; gap: 16px; align-items: start; }
 .help-guide svg { margin-top: 2px; }
 .help-guide p { margin: 0; line-height: 1.5; }
-.help-guide strong { display: block; font-weight: 600; }
-/* A quiet aside, used by the Maintain screens. */
-.help-note {
-	font-size: 12px;
-	color: var(--muted);
-	font-style: italic;
-}
-
-/* Fixture gallery --------------------------------------------------- */
-.fixture-gallery {
-	display: flex;
-	flex-direction: column;
-	height: 100%;
-	background: var(--bg);
-	color: var(--fg);
-}
-.fixture-gallery-header {
-	background: var(--panel);
-	border-bottom: 1px solid color-mix(in srgb, var(--fg) 22%, transparent);
-	display: flex;
-	align-items: flex-start;
-	gap: 16px;
-	padding: 14px 18px;
-}
-.fixture-gallery-title {
-	flex: 0 0 260px;
-}
-.fixture-gallery-title h1 {
-	font-size: 24px;
-	line-height: 1;
-	margin: 0 0 8px;
-}
-.fixture-gallery-title p {
-	color: var(--fg-soft);
-	margin: 0;
-}
-.fixture-gallery-nav {
-	display: flex;
-	flex: 1 1 auto;
-	flex-wrap: wrap;
-	gap: 6px;
-	min-width: 0;
-}
-.fixture-gallery-nav .list-btn {
-	flex: 0 0 auto;
-	white-space: nowrap;
-}
-.fixture-gallery-header .theme-toggle {
-	flex: 0 0 auto;
-}
-.fixture-gallery-main {
-	flex: 1 1 auto;
-	min-height: 0;
-	overflow-y: auto;
-	padding: 18px;
-}
-.fixture-gallery-main > * {
-	width: 100%;
-	margin: 0;
-}
-.fixture-gallery-note {
-	font-size: 12px;
-}
-.fixture-gallery-stage {
-	position: relative;
-	border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
-	min-height: 720px;
-	overflow: hidden;
-}
-/* The sidebar toggle is fixed to the window in the app; in a preview it keeps
-   to the preview's corner instead of floating over the gallery. */
-.fixture-gallery-stage .sidebar-header .sidebar-toggle {
-	position: absolute;
-}
-.fixture-gallery-stage > .landing-shell,
-.fixture-gallery-stage > .app {
-	height: 720px;
-}
-
-
-/* The guide's closer keeps its place in the head (a 33 x 26 px box) at a
-   finger's 44 px: it reaches past the head's end and lines. */
-@media (hover: none), (max-width: 760px) {
-	.help-head > .rs-btn-icon {
-		margin-block: calc((26px - var(--exx-btn-h)) / 2);
-		margin-right: calc((33px - var(--exx-btn-h)) / 2);
-	}
-}
+.help-guide strong { display: block; font-weight: 500; }

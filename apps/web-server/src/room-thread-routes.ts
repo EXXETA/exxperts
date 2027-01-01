@@ -1,10 +1,12 @@
 import type { FastifyRequest } from "fastify";
+import { wayOf } from "../../web-ui/src/model-way.js";
 import { estimateTokens, switchFitNeededTokens } from "./token-estimate.js";
 import { SettingsManager, getAgentDir } from "@exxeta/exxperts-runtime";
 import { getPersistentAgentThread, markPersistentAgentThreadModelChosen, openPersistentAgentPiSessionManager, writePersistentAgentThread, createPersistentAgentPiSessionJsonlThreadRuntime, getPersistentAgentActiveTurnState, getRememberGeneration, SWITCH_WHILE_REMEMBERING_MESSAGE, switchPersistentAgentThreadModel, estimatePersistentAgentThreadContext, buildPersistentAgentBootContext, deletePersistentAgentThread, assertPersistentRoomNotHeldByAnotherProcess, getPersistentAgentRuntimeState, finishPersistentAgentTurn, writePersistentAgentMementoBoundary } from "./persistent-agents.js";
-import { roomToolListTokens } from "./persistent-room-tool-policy.js";
-import { assertKeepsNoMessages, LINE_WAITING, latestTurnKey, rememberRemovedIds, removedIdsOf, sentOnIdsOf, turnAskerOf } from "./persistent-agent-turns.js";
-import { isRoomChangeLine, withStoredRoomLines, isShared, isShownRoomLine, isStoredRoomLine, CONVERSATION_TOO_LARGE, legacyInsertIndex, memberAdditions, mergeSaveById, readMessageAuthor, readRemovedIds, REMOVED_IDS_CAP, keyOfId, removalsOfOthers, sameAuthor, storedFailureOwner, withFailureLinesOf, withoutFailureDetails, type MessageAuthor, type ThreadItem, type RoomChange, type SharedSave } from "./thread-items-by-id.js";
+import { roomToolListTokens } from "./room-tool-tokens.js";
+import { assertKeepsNoMessages, conversationMovedError, LINE_WAITING, latestTurnKey, rememberRemovedIds, removedIdsOf, sentOnIdsOf, turnAskerOf } from "./persistent-agent-turns.js";
+import { isRoomChangeLine, withAnswersKept, withStoredRoomLines, isScheduledRunItem, isShared, isShownRoomLine, isStoredRoomLine, CONVERSATION_TOO_LARGE, legacyInsertIndex, memberAdditions, mergeSaveById, readMessageAuthor, readRemovedIds, REMOVED_IDS_CAP, keyOfId, removalsOfOthers, sameAuthor, storedFailureOwner, withFailureLinesOf, withoutFailureDetails, type MessageAuthor, type ThreadItem, type RoomChange, type SharedSave } from "./thread-items-by-id.js";
+import { dismissStoppedQuestion } from "./stopped-question.js";
 import { readKeptLanding, readRunningTurn } from "./turn-pieces-store.js";
 import { withinLimit } from "./time-limit.js";
 import { heldIdFor, lineMayHoldMessages, readHeldMessages, readKnownLine } from "./room-held-words.js";
@@ -25,11 +27,12 @@ import { oneChatOn } from "./one-chat-switch.js";
 import { app } from "./server-app.js";
 import { browserSafeMementoBoundaryResponse, getUsablePersistentAgentStatusForNormalUse, persistentAgentNormalUseErrorReply } from "./room-status.js";
 import { effortOnModel, parseRoomModelPatch, type RegistryModel, roomModelLockPayload, roomModelRefusal, roomModelsPayload, webChatProviderLabel } from "./ai-models.js";
-import { resolveBoundaryFreshThreadModel, roomConversationModelForNewThread } from "./ai-profile-models.js";
+import { resolveBoundaryFreshThreadModel, roomModelForFirstSave } from "./ai-profile-models.js";
 import { readConsultHandoffQueue } from "./consult-handoff.js";
 import { overThreadItemCap, untakenTransfers } from "./persistent-agent-threads.js";
 import { isSharedServer, roomRoleOf, serverHooks } from "./server-hooks.js";
 import { remoteDevices, remoteRoomExposure } from "./request-checks.js";
+import { listRoomJobs } from "./room-jobs/jobs-store.js";
 import { answerIfAlreadyDeleted, forgetClearsOf, questionKeyOf, refuseUnlessClearsShown, refuseUnlessQuestionHolds, savedPagesStaying, staleForgetRequest } from "./persistent-agent-forget.js";
 import { unchosenEffortIn } from "./message-box-row.js";
 import { roomNumbers, startTextFit, startTextTokens } from "./room-shortening-numbers.js";
@@ -195,7 +198,7 @@ function mergeThreadSave(agentId: string, threadId: string, incoming: unknown, r
 	const shared = isSharedServer();
 	const saved = shared ? (withFailureLinesOf(pageItems, failureLineOwner(agentId, threadId, existingItems), new Set(existingItems.map((item: any) => String(item?.id ?? "")))) as unknown[]) : pageItems;
 	// A line a new room from this room writes (isStoredRoomLine) is the server's: a save from a window that hasn't shown it yet keeps it.
-	const byId = shared || removed.size > 0 || existingItems.some(isShared) || existingItems.some(isStoredRoomLine) || saved.some(isShownRoomLine) || saved.some((item: any) => item && typeof item === "object" && "landed" in item);
+	const byId = shared || removed.size > 0 || existingItems.some(isShared) || existingItems.some(isScheduledRunItem) || existingItems.some(isStoredRoomLine) || saved.some(isShownRoomLine) || saved.some((item: any) => item && typeof item === "object" && "landed" in item);
 	// Read once: the marker lives in a file, and a save carries many items.
 	const latest = byId ? latestTurnKey(agentId, threadId) : undefined;
 	const merged = byId ? mergeSaveById(existingItems, saved, removed, (key) => latest === key, shared, sharedSave) : saved;
@@ -203,7 +206,7 @@ function mergeThreadSave(agentId: string, threadId: string, incoming: unknown, r
 	const kept = removed.size > 0 ? existingItems.filter((item: any) => !removed.has(String(item?.id ?? ""))) : existingItems;
 	// Last, so a line goes after every landing a merge brought back.
 	const lines = withStoredRoomLines(existingItems, withLateSwitchLines(existingItems, mergeLandedAnswerTailIntoClientItems(kept, merged), removed), removed);
-	return shared ? lines : withJoinedConsultsKept(existingItems, lines);
+	return shared ? lines : withAnswersKept(existingItems, withJoinedConsultsKept(existingItems, lines), removed);
 }
 
 /**
@@ -380,12 +383,25 @@ function serverHeldIds(agentId: string, threadId: string): Map<string, { readonl
 // shelf route) and each tool result is cut near 50 KB by the runtime, so 64
 // MB holds over a thousand full tool results, far past the default 1 MiB a
 // long conversation reaches.
+/** Whether the room has another conversation open than this one, and one that is still there. */
+function openElsewhere(agentId: string, threadId: string): boolean {
+	const { state, activeThreadId } = getPersistentAgentRuntimeState(agentId);
+	if (state === "idle" || !activeThreadId || activeThreadId === threadId) return false;
+	const open = getPersistentAgentThread(agentId, activeThreadId);
+	return !!open && open.state !== "closed";
+}
+
 app.put("/api/persistent-agents/:id/threads/:threadId", { bodyLimit: 64 * 1024 * 1024 }, async (req, reply) => {
 	const idRaw = String((req.params as any).id ?? "").trim();
 	const threadId = String((req.params as any).threadId ?? "").trim();
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		const body = (req.body ?? {}) as any;
+		// A page that is behind (another window or the phone opened the room afresh meanwhile) never takes the room back to
+		// its own conversation: the two would take turns as the open one, each with a part of the messages. Its opening is
+		// refused, and it then opens the room as it is; its other saves keep their words and move nothing.
+		const movedOn = body.follows === true && !isSharedServer() && openElsewhere(status.id, threadId);
+		if (movedOn && body.origin === "launcher") throw conversationMovedError();
 		const effectiveWorkspacePolicy = resolvePersistentRoomEffectiveWorkspacePolicy(status.id, threadId);
 		const runtimeCwd = persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(effectiveWorkspacePolicy, REPO_ROOT);
 		// A save that raced a server-side landing merges the landed items in
@@ -401,9 +417,9 @@ app.put("/api/persistent-agents/:id/threads/:threadId", { bodyLimit: 64 * 1024 *
 		const items = mergeThreadSave(status.id, threadId, isSharedServer() ? withoutFailureDetails(body.items) : body.items, removedNow, sharedSave);
 		// The server decides the lock: a saved conversation keeps its own, a new
 		// one starts on the room's conversation model. A model the client names
-		// is not a choice (choices are made in Room settings, Model).
+		// is not a choice (choices are made in Room settings, General).
 		const existing = getPersistentAgentThread(status.id, threadId);
-		const model = existing?.model ?? roomConversationModelForNewThread(status.id);
+		const model = existing?.model ?? roomModelForFirstSave(status.id);
 		// A page's save names only the transfers it added: they join the stored queue, which a message may have taken
 		// meanwhile, and the server itself adds to (a room's answer it joined). One a message already carried stays out,
 		// whatever the page remembers; named twice, one stays. Only a message, or the person taking one out, empties it.
@@ -422,7 +438,7 @@ app.put("/api/persistent-agents/:id/threads/:threadId", { bodyLimit: 64 * 1024 *
 			// pointer; a standby save parks a conversation (the room-exit save,
 			// a late debounced persist) and must never steal the pointer from a
 			// newer one.
-			...(body.state === "standby" ? { keepRuntimeIfMoved: true } : {}),
+			...(body.state === "standby" || movedOn ? { keepRuntimeIfMoved: true } : {}),
 		});
 		// The page takes this answer as its conversation: shown to its person, as the conversation's read is.
 		return { ...written, thread: { ...written.thread, items: itemsShownTo(req, status.id, written.thread.items) } };
@@ -471,8 +487,10 @@ app.post("/api/persistent-agents/:id/threads/:threadId/switch-model", async (req
 		const liveHere = live && live.conversationId === threadId ? live : null;
 		let fit = conversationSwitchFit(status.id, threadId, target, runtimeCwd, liveHere);
 		// The name the app shows, as in every other sentence (a gateway's raw id tidied).
-		const name = rememberSentenceModelName(roomModelLockPayload(lock, registry, catalog)!);
 		const currentName = () => rememberSentenceModelName(roomModelLockPayload(thread.model, registry, catalog) ?? thread.model);
+		const modelName = rememberSentenceModelName(roomModelLockPayload(lock, registry, catalog)!);
+		// From one way to another of the same model, the name alone would say that nothing changed.
+		const name = lock.provider !== thread.model.provider && modelName === currentName() ? `${modelName} (${wayOf({ id: lock.provider, label: webChatProviderLabel(lock.provider) })})` : modelName;
 		// A one-chat room's chat is shortened for the pick before its switch (PickShortening), in its live session.
 		// A model the room is too small for, even with no chat, is refused as before: no shortening makes it fit.
 		const oneChat = !isSharedServer() && oneChatOn(status.id) && (fit.fits || freshFitOn(freshConversationNeeds(status.id, threadId, thread.model), target));
@@ -749,13 +767,14 @@ app.get("/api/persistent-agents/:id/threads/:threadId/model-options", async (req
 		const freshNeeds = freshConversationNeeds(status.id, threadId, thread.model);
 		// With no level chosen anywhere a conversation runs at the level its
 		// session restores, else at the machine's default, else the runtime's
-		// own (medium).
-		const chosen = effectiveConversationEffortChoice(status.id, threadId) ?? sessionRestoredEffort(status.id, thread, runtimeCwd) ?? unchosenEffortIn(runtimeCwd);
+		// own for that model.
+		const chosen = effectiveConversationEffortChoice(status.id, threadId) ?? sessionRestoredEffort(status.id, thread, runtimeCwd);
+		const unchosen = unchosenEffortIn(runtimeCwd);
 		const models = catalog.providers.flatMap((provider) => provider.conversation.flatMap((lock) => {
 			if (!catalog.availability(lock, "conversation").ok) return [];
 			const target = catalog.registry.find(lock.provider, lock.model);
 			if (!target) return [];
-			return [{ provider: lock.provider, model: lock.model, fits: switchNeeds ? switchFitOn(switchNeeds, target).fits : false, freshFits: freshFitOn(freshNeeds, target), effort: effortOnModel(target, chosen) }];
+			return [{ provider: lock.provider, model: lock.model, fits: switchNeeds ? switchFitOn(switchNeeds, target).fits : false, freshFits: freshFitOn(freshNeeds, target), effort: effortOnModel(target, chosen ?? unchosen(target)) }];
 		}));
 		return { agentId: status.id, conversationId: threadId, models };
 	} catch (e) {
@@ -767,35 +786,55 @@ app.get("/api/persistent-agents/:id/threads/:threadId/model-options", async (req
 const OWNER_EDITORS_ONLY = { error: "You can't change this. Only the room's owner and editors can.", code: "room_owner_editors_only" } as const;
 
 /** The tunnel's words to a device no longer paired (request-checks.ts) and to one set to viewing only (remote-routes.ts): change together. */
-const DEVICE_NOT_PAIRED = { error: "This device is not paired with Exxperts. Generate a pairing code on the computer and scan it with this device.", code: "remote_device_auth_required" } as const;
+const DEVICE_NOT_PAIRED = { error: "This device is not paired with exxperts. Generate a pairing code on the computer and scan it with this device.", code: "remote_device_auth_required" } as const;
 const DEVICE_VIEW_ONLY = { error: "This device is set to viewing only. Change it on the computer to interact remotely.", code: "remote_read_only" } as const;
 
 /** The refusal of a change whose asker may no longer use the room at all, read once it waited for the save lock. */
 const ROOM_ACCESS_GONE = { error: "You no longer have access to this room, so nothing was changed.", code: "room_access_gone" } as const;
+
+/** The refusal of a change once it waited, in the door's words. */
+export interface WaitedRefusal {
+	status: number;
+	body: { error: string; code?: string };
+}
+
+/**
+ * Why a paired device may no longer make a change, read now: it is unpaired, or set to viewing only. Undefined for the
+ * person at the computer, who always may, and for a device still set to change things. A shared server pairs none.
+ */
+export function deviceRefusedNow(req: FastifyRequest): WaitedRefusal | undefined {
+	const device = (req as { exxRemoteDevice?: { id: string } }).exxRemoteDevice;
+	if (device === undefined) return undefined;
+	const paired = remoteDevices.list().find((each) => each.id === device.id);
+	if (paired === undefined) return { status: 401, body: DEVICE_NOT_PAIRED };
+	return paired.capability === "full" ? undefined : { status: 403, body: DEVICE_VIEW_ONLY };
+}
+
+/** The refusal thrown, where what waited can only fail. */
+export function throwIfRefusedOnceWaited(req: FastifyRequest, roomId: string): void {
+	const refused = refusedOnceWaited(req, roomId);
+	if (refused) throw Object.assign(new Error(refused.body.error), { statusCode: refused.status, code: refused.body.code });
+}
 
 /**
  * Why a change only the room's owner and editors may make is refused once it has waited for the room's save lock, or
  * undefined when the asker may still make it. What the door decided from can change while the change waits, so each
  * such input is read again then: on a shared server, for a room whose own door doesn't go by its roles, that door
  * (roomDoorOnceWaited), else the role and the person's access to the room altogether (personMayUseRoom: anything but
- * yes is no); on the desktop, for a paired device, its pairing, its capability and
+ * yes is no); on the desktop, for a paired device, its pairing and its capability (deviceRefusedNow), and
  * whether the computer still shows the room to devices (remote-routes.ts, the preHandler's room layer; the route's
  * class can't change). The person at the computer always may.
  */
-export function refusedOnceWaited(req: FastifyRequest, roomId: string): { status: number; body: { error: string; code?: string } } | undefined {
+export function refusedOnceWaited(req: FastifyRequest, roomId: string): WaitedRefusal | undefined {
 	if (isSharedServer()) {
 		const ownDoor = ownDoorOnceWaited(req, roomId);
 		if (ownDoor !== undefined) return ownDoor ? undefined : { status: 403, body: ROOM_ACCESS_GONE };
 		if (roomRoleOf(req, roomId) === "member") return { status: 403, body: OWNER_EDITORS_ONLY };
 		return mayStillUseRoom(req, roomId) ? undefined : { status: 403, body: ROOM_ACCESS_GONE };
 	}
-	const device = (req as { exxRemoteDevice?: { id: string } }).exxRemoteDevice;
-	if (device === undefined) return undefined;
-	const paired = remoteDevices.list().find((each) => each.id === device.id);
-	if (paired === undefined) return { status: 401, body: DEVICE_NOT_PAIRED };
-	if (paired.capability !== "full") return { status: 403, body: DEVICE_VIEW_ONLY };
+	if ((req as { exxRemoteDevice?: unknown }).exxRemoteDevice === undefined) return undefined;
 	// A room hidden from devices meanwhile answers as the door answers it: as a room that doesn't exist.
-	return remoteRoomExposure.isHidden(roomId) ? { status: 404, body: { error: `persistent agent not found: ${roomId}` } } : undefined;
+	return deviceRefusedNow(req) ?? (remoteRoomExposure.isHidden(roomId) ? { status: 404, body: { error: `persistent agent not found: ${roomId}` } } : undefined);
 }
 
 /** The roomDoorOnceWaited slot's answer for a room whose own door doesn't go by its roles, or undefined; a throw is no. */
@@ -867,11 +906,23 @@ app.put<{ Params: { id: string }; Body: { upTo?: unknown } | null | undefined }>
 	}
 });
 
+// The question exxperts closed on, set aside by the person. Nothing is done or undone.
+app.post<{ Params: { id: string }; Body: { askedAt?: unknown } | null | undefined }>("/api/persistent-agents/:id/stopped-question/dismiss", async (req, reply) => {
+	try {
+		const status = getUsablePersistentAgentStatusForNormalUse(req.params.id.trim());
+		dismissStoppedQuestion(status.id, status.activeThread?.threadId, Number(req.body?.askedAt));
+		return { ok: true };
+	} catch (e) {
+		return persistentAgentNormalUseErrorReply(reply, e);
+	}
+});
+
 /** On the desktop, the saved summaries that stay, which Delete conversation's question names, and the key of that count. */
-function deletePreview(agentId: string, conversationId: string): { savedPages?: number; questionKey?: string } {
+function deletePreview(agentId: string, conversationId: string): { savedPages?: number; waiting?: number; questionKey?: string } {
 	if (!conversationId || isSharedServer()) return {};
 	const savedPages = savedPagesStaying(agentId, conversationId);
-	return { ...(savedPages > 0 ? { savedPages } : {}), questionKey: questionKeyOf(agentId, conversationId) };
+	const waiting = listRoomJobs(agentId).filter((job) => job.held && job.conversationId === conversationId && job.state === "needs_you").length;
+	return { ...(savedPages > 0 ? { savedPages } : {}), ...(waiting > 0 ? { waiting } : {}), questionKey: questionKeyOf(agentId, conversationId) };
 }
 
 app.post("/api/persistent-agents/:id/memento", async (req, reply) => {
@@ -887,6 +938,9 @@ app.post("/api/persistent-agents/:id/memento", async (req, reply) => {
 		// is quiet. A preview changes nothing; the desktop clears no notes. There the delete's `clears` carries the key of
 		// the saved summaries its question said stay (`questionKey`), and is refused while others stay, as a learn may save one.
 		const waitingNotes = isSharedServer() ? await serverHooks().waitingNotes?.(status.id) : undefined;
+		// The asker's right can go while the notes are read: asked again before the Forget stops anyone's answer.
+		const refusedFirst = refusedOnceWaited(req, status.id);
+		if (refusedFirst) return reply.code(refusedFirst.status).send(refusedFirst.body);
 		if (body.preview === true) return { clears: isSharedServer() ? forgetClearsOf(status.id, waitingNotes) ?? null : { notes: 0, proposals: 0, key: null }, ...deletePreview(status.id, String(body.conversationId ?? "")) };
 		const clearsShown = isSharedServer() ? (typeof body.clears === "string" ? body.clears : null) : undefined;
 		const questionShown = isSharedServer() ? undefined : typeof body.clears === "string" ? body.clears : null;
@@ -947,7 +1001,11 @@ app.post("/api/persistent-agents/:id/memento", async (req, reply) => {
 		const freshModel = resolveBoundaryFreshThreadModel(status.id, conversationId);
 		let result;
 		try {
-			result = await withRoomSaveLock(status.id, () => writePersistentAgentMementoBoundary(status.id, conversationId, new Date(), { runtimeCwd, requested: requestedConversationId, questionShown, ...(freshModel ? { freshModel } : {}), ...(clearsShown !== undefined ? { clearsShown, waitingNotes } : {}) }));
+			result = await withRoomSaveLock(status.id, () => {
+				// And again once it holds the lock. The answers it stopped stay stopped, so it fails as any Forget that fails here.
+				throwIfRefusedOnceWaited(req, status.id);
+				return writePersistentAgentMementoBoundary(status.id, conversationId, new Date(), { runtimeCwd, requested: requestedConversationId, questionShown, ...(freshModel ? { freshModel } : {}), ...(clearsShown !== undefined ? { clearsShown, waitingNotes } : {}) });
+			});
 		} catch (error) {
 			// The sessions were already disposed by the quiesce above; a page
 			// left holding its socket would silently dead-end on its next prompt.

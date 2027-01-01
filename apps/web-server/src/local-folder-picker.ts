@@ -13,7 +13,7 @@ const FOLDER_START_VARIABLE = "EXXPERTS_FOLDER_START";
  * platforms. An unknown purpose falls back to the workspace prompt, so a
  * stale or hostile client can never put text of its own into a native dialog.
  */
-export type FolderPickerPurpose = "workspace" | "data-folder" | "room-asks" | "save-to";
+export type FolderPickerPurpose = "workspace" | "data-folder" | "room-asks" | "save-to" | "watch";
 
 export const DEFAULT_FOLDER_PICKER_PROMPT = "Choose this room's folder";
 
@@ -26,6 +26,8 @@ const FOLDER_PICKER_PROMPTS = new Map<FolderPickerPurpose, string>([
 	["room-asks", "Choose a folder for this room"],
 	// Where a file from the conversation is saved: the room gets nothing from it.
 	["save-to", "Choose where to save it"],
+	// A room starts by itself when a file arrives there.
+	["watch", "Choose the folder new files arrive in"],
 ]);
 
 export function folderPickerPrompt(purpose: unknown): string {
@@ -142,6 +144,57 @@ function logWindowNote(stderr: string): Promise<void> {
 	return import("./server-app.js").then(({ app }) => app.log.warn(note)).catch(() => {});
 }
 
+/**
+ * Windows' present window for choosing a folder, the one other programs open: sharp at every size of the screen, dark
+ * where Windows is dark, open in the folder to start at, with the address line and the search. Windows PowerShell's own
+ * FolderBrowserDialog is the old small tree, blurred above 100 percent. This one takes its line and its start folder,
+ * has the same ShowDialog and SelectedPath, so the script uses either, and opens the old one where Windows refuses it.
+ * An interface's lines are Windows' own table, in its order, up to the last one used. No single quote in here either.
+ */
+const FOLDER_WINDOW = [
+	'[ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface Item {',
+	"  void BindToHandler(); void GetParent();",
+	"  void GetDisplayName(uint form, [MarshalAs(UnmanagedType.LPWStr)] out string name);",
+	"}",
+	'[ComImport, Guid("42F85136-DB7E-439C-85F1-E4075D135FC8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface Dialog {',
+	"  [PreserveSig] int Show(IntPtr owner);",
+	"  void SetFileTypes(); void SetFileTypeIndex(); void GetFileTypeIndex(); void Advise(); void Unadvise();",
+	"  void SetOptions(uint options); void GetOptions(out uint options);",
+	"  void SetDefaultFolder(Item folder); void SetFolder(Item folder); void GetFolder(); void GetCurrentSelection();",
+	"  void SetFileName(); void GetFileName();",
+	"  void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);",
+	"  void SetOkButtonLabel(); void SetFileNameLabel();",
+	"  void GetResult(out Item item);",
+	"}",
+	'[ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")] class OpenDialog {}',
+	'[DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] static extern void SHCreateItemFromParsingName(string path, IntPtr context, [MarshalAs(UnmanagedType.LPStruct)] Guid kind, out Item item);',
+	'[DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);',
+	"System.Windows.Forms.FolderBrowserDialog old; public string SelectedPath;",
+	// Sharp from the script's first window on; older than Windows 10 1607 has no such call.
+	"public Present(System.Windows.Forms.FolderBrowserDialog given) { old = given; try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { } }",
+	"public System.Windows.Forms.DialogResult ShowDialog(System.Windows.Forms.IWin32Window owner) {",
+	"  try {",
+	"    Dialog dialog = (Dialog)new OpenDialog();",
+	// Folders only, and only ones with a place on the disk.
+	"    uint options; dialog.GetOptions(out options); dialog.SetOptions(options | 0x20 | 0x40);",
+	"    dialog.SetTitle(old.Description);",
+	"    if (!string.IsNullOrEmpty(old.SelectedPath)) {",
+	"      try { Item start; SHCreateItemFromParsingName(old.SelectedPath, IntPtr.Zero, typeof(Item).GUID, out start); dialog.SetFolder(start); } catch { }",
+	"    }",
+	"    int answer = dialog.Show(owner.Handle);",
+	// What Windows says when the person closes the window without choosing.
+	"    if (answer == unchecked((int)0x800704C7)) return System.Windows.Forms.DialogResult.Cancel;",
+	"    if (answer != 0) Marshal.ThrowExceptionForHR(answer);",
+	"    Item item; dialog.GetResult(out item); item.GetDisplayName(0x80058000, out SelectedPath);",
+	"    return System.Windows.Forms.DialogResult.OK;",
+	"  } catch {",
+	"    System.Windows.Forms.DialogResult answer = old.ShowDialog(owner);",
+	"    SelectedPath = old.SelectedPath;",
+	"    return answer;",
+	"  }",
+	"}",
+].join("\n");
+
 // Prints "OK:<path>" or "CANCEL" so selection, cancellation, and failure are unambiguous.
 // The TopMost owner form alone did not keep the dialog from opening behind the browser, so
 // once the window shows, the script marks the window itself always on top and asks Windows
@@ -165,6 +218,8 @@ export function windowsChooseFolderEncodedCommand(prompt: string): string {
 		`$start = $env:${FOLDER_START_VARIABLE}`,
 		`Remove-Item -LiteralPath Env:${FOLDER_START_VARIABLE} -ErrorAction SilentlyContinue`,
 		"if ($start) { $dialog.SelectedPath = $start }",
+		// After the start folder has left the environment, which what Add-Type starts would get too.
+		`try { Add-Type -IgnoreWarnings -ErrorAction Stop -ReferencedAssemblies System.Windows.Forms -Namespace FolderPick -Name Present -MemberDefinition '${FOLDER_WINDOW}'; $dialog = New-Object FolderPick.Present $dialog } catch {}`,
 		"$owner = New-Object System.Windows.Forms.Form",
 		"$owner.TopMost = $true",
 		// A timer on the window's own thread: its ticks run while the window is open, and each looks for it until it is in front, five tries at most, or five seconds pass without it.

@@ -1,11 +1,14 @@
-// Generates build/icon.icns from the approved option-D composition: black
-// squircle tile (#0d0d0f to #1c1c26, 135deg), white "xx" in BandeinsStrange
-// Bold (the same face the web favicon uses, rendered from the font so every
-// size is crisp), Lila glow that tapers with size and drops out below 64px
+// Generates build/icon.icns and build/icon.ico from the approved option-D
+// composition: black squircle tile (#0d0d0f to #1c1c26, 135deg), white "xx"
+// drawn as a shape (the letters of the word mark, so every size is crisp and
+// no font is needed), Lila glow that tapers with size and drops out below 64px
 // (at tray/list sizes the glow just smears).
 //
 // Run from the REPO ROOT (playwright resolves from the root node_modules):
 //   npx tsx apps/desktop/scripts/generate-icon.mts
+// The browser tab's and the tray's pictures are kept in the repository, so
+// packaging leaves them alone; --pictures draws those again too, after a
+// change of the design.
 import { chromium } from "playwright";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -14,11 +17,6 @@ import { fileURLToPath } from "node:url";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(desktopRoot, "..", "..");
-const fontPath = path.join(repoRoot, "apps", "web-ui", "public", "fonts", "BandeinsStrange-Bold.otf");
-// Embedded as a data URL: a file:// src breaks on Windows (the backslash
-// path makes a malformed URL Chromium won't load) and is cross-origin from
-// about:blank anyway; base64 works identically on every host.
-const fontDataUrl = `data:font/otf;base64,${fs.readFileSync(fontPath).toString("base64")}`;
 const iconsetDir = path.join(desktopRoot, "build", "icon.iconset");
 const icnsPath = path.join(desktopRoot, "build", "icon.icns");
 
@@ -37,6 +35,22 @@ type RenderOpts = {
   badge?: boolean;
 };
 
+// The mark's "x", 1000 units to its em, y up from the baseline, and how far the
+// next one stands from it.
+const X_SHAPE = "M147 0 252 150H262L365 0H506L332 252V262L504 500H364L261 358H251L147 500H5L181 262V252L6 0Z";
+const X_ADVANCE = 511;
+/** "xx" in the middle of the canvas, `lift` px higher. The letters are a hair bolder than their shape, white ones on the
+ *  tile more so, or they look thin at small sizes: the widths are those of the pictures the mark has always had. */
+function markSvg(size: number, em: number, color: string, lift: number, onTile: boolean): string {
+  const bolder = onTile ? Math.min(1.1, 0.43 + 0.0116 * em) : 0.4;
+  const ascent = Math.round(em * 0.92);
+  const baseline = (size - em) / 2 + Math.floor((em - ascent - Math.round(em * 0.28)) / 2) + ascent - lift - bolder / 4;
+  const left = (size - (2 * X_ADVANCE * em) / 1000) / 2;
+  return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+    <g transform="translate(${left} ${baseline}) scale(${em / 1000} ${-em / 1000})" fill="${color}" stroke="${color}" stroke-width="${(bolder * 1000) / em}">
+      <path d="${X_SHAPE}"/><path d="${X_SHAPE}" transform="translate(${X_ADVANCE} 0)"/></g></svg>`;
+}
+
 function iconHtml(size: number, opts: RenderOpts = {}): string {
   const tile = Math.round(size * 0.8125);
   const radius = Math.round(tile * 0.223);
@@ -44,25 +58,21 @@ function iconHtml(size: number, opts: RenderOpts = {}): string {
     : size >= 256 ? `filter: drop-shadow(0 0 ${Math.round(size * 0.045)}px rgba(140,165,255,.55));`
     : size >= 64 ? `filter: drop-shadow(0 0 ${Math.round(size * 0.03)}px rgba(140,165,255,.45));`
     : "";
-  const glyphBox = opts.flatGlyph
-    ? `.tile { width: ${size}px; height: ${size}px; display: flex; align-items: center; justify-content: center; }
-       .glyph { font-family: Bandeins; font-size: ${Math.round(size * 0.62)}px; color: #000000; line-height: 1; }`
-    : `.tile { width: ${tile}px; height: ${tile}px; border-radius: ${radius}px;
-            background: linear-gradient(135deg, #0d0d0f, #1c1c26);
-            display: flex; align-items: center; justify-content: center; }
-       .glyph { font-family: Bandeins; font-size: ${Math.round(tile * 0.56)}px; color: #ffffff;
-             line-height: 1; transform: translateY(-${tile * 0.02}px); ${glow} }`;
+  const tileBox = opts.flatGlyph ? "" : `.tile { width: ${tile}px; height: ${tile}px; border-radius: ${radius}px; background: linear-gradient(135deg, #0d0d0f, #1c1c26); }`;
+  const mark = opts.flatGlyph
+    ? markSvg(size, Math.round(size * 0.62), "#000000", 0, false)
+    : markSvg(size, Math.round(tile * 0.56), "#ffffff", tile * 0.02, true);
   const dot = opts.badge
     ? `.dot { position: absolute; top: 0; right: 0; width: ${Math.round(size * 0.34)}px; height: ${Math.round(size * 0.34)}px;
              border-radius: 50%; background: ${opts.flatGlyph ? "#000000" : "#8CA5FF"}; }`
     : "";
   return `<!doctype html><html><head><style>
-    @font-face { font-family: Bandeins; src: url("${fontDataUrl}") format("opentype"); }
     html, body { margin: 0; background: transparent; }
     .canvas { width: ${size}px; height: ${size}px; display: flex; align-items: center; justify-content: center; position: relative; }
-    ${glyphBox}
+    ${tileBox}
+    .mark { position: absolute; inset: 0; ${glow} }
     ${dot}
-  </style></head><body><div class="canvas"><div class="tile"><span class="glyph">xx</span></div>${opts.badge ? '<div class="dot"></div>' : ""}</div></body></html>`;
+  </style></head><body><div class="canvas"><div class="tile"></div>${mark}${opts.badge ? '<div class="dot"></div>' : ""}</div></body></html>`;
 }
 
 // (iconset filename, pixel size) per Apple's naming; identical pixel sizes
@@ -87,15 +97,11 @@ fs.mkdirSync(iconsetDir, { recursive: true });
 // supported since Vista). 48 is Windows-specific (Explorer medium icons).
 const ICO_SIZES = [16, 32, 48, 64, 128, 256];
 
+const drawPictures = process.argv.includes("--pictures");
 const browser = await chromium.launch();
 async function render(size: number, opts: RenderOpts = {}): Promise<Buffer> {
-  // setContent suffices: the font is a same-document data URL, so no file://
-  // navigation (and no temp html file) is needed for it to load.
   const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
   await page.setContent(iconHtml(size, opts));
-  await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
-  const fontLoaded = await page.evaluate(() => (document as unknown as { fonts: { check(f: string): boolean } }).fonts.check("16px Bandeins"));
-  if (!fontLoaded) throw new Error(`BandeinsStrange did not load for size ${size}; refusing to render a fallback face.`);
   const shot = await page.screenshot({ omitBackground: true });
   await page.close();
   return shot;
@@ -110,25 +116,32 @@ for (const size of [...new Set([...ICONSET.map(([, s]) => s), ...ICO_SIZES])]) {
 // serve light and dark tabs; both filenames stay because index.html links
 // both). The macOS menu bar alone keeps a flat template glyph, per platform
 // convention.
-const webBrandDir = path.join(repoRoot, "apps", "web-ui", "public", "brand");
-const faviconTile = await render(128, { noGlow: true });
-fs.writeFileSync(path.join(webBrandDir, "favicon.png"), faviconTile);
-fs.writeFileSync(path.join(webBrandDir, "favicon-dark.png"), faviconTile);
-console.log(`[generate-icon] wrote ${path.join(webBrandDir, "favicon.png")} (+favicon-dark.png, same tile)`);
+if (drawPictures) {
+  const webBrandDir = path.join(repoRoot, "apps", "web-ui", "public", "brand");
+  const faviconTile = await render(128, { noGlow: true });
+  fs.writeFileSync(path.join(webBrandDir, "favicon.png"), faviconTile);
+  fs.writeFileSync(path.join(webBrandDir, "favicon-dark.png"), faviconTile);
+  console.log(`[generate-icon] wrote ${path.join(webBrandDir, "favicon.png")} (+favicon-dark.png, same tile)`);
 
-const assetsDir = path.join(desktopRoot, "assets");
-fs.mkdirSync(assetsDir, { recursive: true });
-fs.writeFileSync(path.join(assetsDir, "tray-template.png"), await render(36, { flatGlyph: true }));
-fs.writeFileSync(path.join(assetsDir, "tray-template-badge.png"), await render(36, { flatGlyph: true, badge: true }));
-// Badged tile for the Windows/Linux tray (the unbadged base is the payload
-// favicon; same composition, same generator).
-fs.writeFileSync(path.join(assetsDir, "tray-tile-badge.png"), await render(32, { noGlow: true, badge: true }));
-console.log(`[generate-icon] wrote tray-template.png, tray-template-badge.png, tray-tile-badge.png in ${assetsDir}`);
+  const assetsDir = path.join(desktopRoot, "assets");
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(path.join(assetsDir, "tray-template.png"), await render(36, { flatGlyph: true }));
+  fs.writeFileSync(path.join(assetsDir, "tray-template-badge.png"), await render(36, { flatGlyph: true, badge: true }));
+  // Badged tile for the Windows/Linux tray (the unbadged base is the payload
+  // favicon; same composition, same generator).
+  fs.writeFileSync(path.join(assetsDir, "tray-tile-badge.png"), await render(32, { noGlow: true, badge: true }));
+  console.log(`[generate-icon] wrote tray-template.png, tray-template-badge.png, tray-tile-badge.png in ${assetsDir}`);
+}
 await browser.close();
 
 for (const [name, size] of ICONSET) {
   fs.writeFileSync(path.join(iconsetDir, name), rendered.get(size)!);
 }
+// Linux takes a folder of pictures, each named by its size.
+const linuxIcons = path.join(desktopRoot, "build", "linux-icons");
+fs.rmSync(linuxIcons, { recursive: true, force: true });
+fs.mkdirSync(linuxIcons, { recursive: true });
+for (const [size, png] of rendered) fs.writeFileSync(path.join(linuxIcons, `${size}x${size}.png`), png);
 fs.writeFileSync(path.join(desktopRoot, "build", "icon-1024-preview.png"), rendered.get(1024)!);
 // iconutil exists only on macOS; the icns is only consumed by the mac build,
 // so on other hosts (the Windows runner needs just icon.ico) it is skipped.

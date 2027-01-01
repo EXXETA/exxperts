@@ -139,7 +139,7 @@ try {
 	assert(claude.conversation[0].model === "claude-opus-5-6" && claude.conversation[0].recommended === true && claude.memory.find((option: any) => option.recommended)?.model === "claude-opus-5-6", "each list marks its provider's recommended model");
 	pass("the model status lists every provider, ready or not, with its conversation and memory models and their recommended ones");
 
-	// --- The defaults survive a profile switch and a gateway delete ------------------------------
+	// --- A profile switch keeps the defaults, a removed gateway's waits ---------------------
 	const switched = await api("/api/persistent-agent-ai-profile", { method: "PUT", body: JSON.stringify({ profileId: "anthropic" }) });
 	assert(switched.status === 200, `the profile switch works, got ${switched.status}`);
 	let file = JSON.parse(fs.readFileSync(stateFile, "utf-8"));
@@ -148,27 +148,26 @@ try {
 	const deleted = await api("/api/persistent-agent-ai-profiles/openai-compatible", { method: "DELETE" });
 	assert(deleted.status === 200, `the gateway delete works, got ${deleted.status} ${JSON.stringify(deleted.body).slice(0, 200)}`);
 	file = JSON.parse(fs.readFileSync(stateFile, "utf-8"));
-	assert(!file.profileId && key(file.defaults?.memory) === "anthropic/claude-opus-5-5" && key(file.defaults?.conversation) === "openai-compatible/room-model", `deleting the gateway the pointer named drops the pointer and keeps the defaults, got ${JSON.stringify(file)}`);
+	assert(!file.profileId && key(file.defaults?.memory) === "anthropic/claude-opus-5-5" && key(file.defaults?.conversation) === "openai-compatible/room-model", `deleting the gateway drops the pointer and keeps both defaults, the one on it to be chosen anew, got ${JSON.stringify(file)}`);
 	rows = await api(`/api/persistent-agents/${agentId}/models`);
 	assert(key(rows.body.models.memory.stored) === "openai-compatible/maint-model" && rows.body.models.memory.reason === "not-offered" && rows.body.models.memory.effective === null, `a pick on the deleted gateway is kept and nothing runs in its place, got ${JSON.stringify(rows.body.models.memory)}`);
 	const memoryWork = await api(`/api/persistent-agents/${agentId}/checkpoint/estimate`);
 	assert(memoryWork.body.code === "model_unreachable" && memoryWork.body.details?.detail === "not-offered", `Remember refuses on a memory model no longer offered, got ${memoryWork.status} ${JSON.stringify(memoryWork.body)}`);
 	defaults = await api("/api/ai/defaults");
-	assert(defaults.body.defaults.conversation.reason === "not-offered" && defaults.body.defaults.conversation.effective === null && defaults.body.defaults.conversation.source === "default", `a default on the deleted gateway is not replaced, got ${JSON.stringify(defaults.body.defaults.conversation)}`);
-	pass("the defaults survive a profile switch and the delete of the gateway the pointer named, and picks on that gateway wait with the reason instead of falling back");
+	assert(defaults.body.defaults.conversation.effective === null && defaults.body.defaults.conversation.reason === "not-offered", `rooms on the default wait for the person's choice instead of going to the company that is left, got ${JSON.stringify(defaults.body.defaults.conversation)}`);
+	pass("the defaults survive a profile switch, a removed gateway's default waits for the person's choice, and rooms' picks on that gateway wait with the reason instead of falling back");
 
 	// --- A room whose pick is signed out refuses, end to end ---------------------------------
 	// ChatGPT is known to AI setup but signed out. A pick on it (written as an
 	// older sign-in left it; PUT refuses to set one) stops the room: a new
-	// conversation is refused, and no other model is used.
+	// conversation opens and waits with no model, and no other one is used.
 	fs.writeFileSync(path.join(agentsRoot, agentId, "runtime", "models.json"), JSON.stringify({ schemaVersion: 1, conversation: { provider: "openai-codex", model: "gpt-6-sol" }, updatedAt: new Date().toISOString() }, null, 2));
 	rows = await api(`/api/persistent-agents/${agentId}/models`);
 	assert(rows.body.models.conversation.effective === null && rows.body.models.conversation.reason === "signed-out", `the row marks the pick signed out, got ${JSON.stringify(rows.body.models.conversation)}`);
 	const threadId = "t-no-fallback";
 	const opened = await api(`/api/persistent-agents/${agentId}/threads/${threadId}`, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", items: [] }) });
-	assert(opened.status === 409 && opened.body.code === "provider_signed_out", `a new conversation is refused, got ${opened.status} ${JSON.stringify(opened.body)}`);
-	assert(!fs.existsSync(path.join(agentsRoot, agentId, "runtime", "threads", `${threadId}.json`)) && (await api(`/api/persistent-agents/${agentId}/status`)).body.runtime?.activeThreadId !== threadId, "and no conversation was written on another model");
-	pass("a room whose pick is signed out cannot start a conversation");
+	assert(opened.status === 200 && key(opened.body.thread.model) === "none/none", `a new conversation opens without a model, got ${opened.status} ${JSON.stringify(opened.body)}`);
+	pass("a room whose pick is signed out opens, and its conversation takes no other model");
 
 	console.log("ai defaults smoke passed");
 } catch (error) {

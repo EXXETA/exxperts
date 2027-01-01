@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
-import { PaneBack, PaneHeader } from "./pane-header";
+import { GroupHeader, PaneBack, PaneFoot, PaneHeader } from "./pane-header";
 import { SettingsEmpty } from "./settings-empty";
-import { SETTINGS_ICONS } from "./settings-icons";
 import { apiErrorCode, isServiceUnreachableLine } from "../api";
+import { formatAbsoluteTime } from "../message-time";
 import {
 	acceptSkillCandidate,
 	checkSkillUpdates,
@@ -25,22 +25,32 @@ import {
 	type SkillUpdateConfirm,
 	type SkillUpdatesCheck,
 } from "../skills-api";
+import { SKILL_UNSAVED_ROW, skillCopiedLine } from "../skill-edit-copy";
 import { confirmDialog } from "./confirm-dialog";
 import { SkillReview } from "./SkillReview";
 import { SkillDetailPage, skillAddedNotice, skillReplacedNotice, type SkillLibraryView } from "./skill-detail";
-import { ADD_SKILL_WAYS, BROWSE_FEATURED_LINK, CHECK_NOW, CHECKING_NOW, CLOSE_NOTICE, skillsLeftForYouLine, skillsUpdatedAutomaticallyLine, skillUpdateAllLine, type SkillNotUpdated, UPDATE_ALL, SKILL_BY_HAND_TAG, SKILL_DESCRIPTION_LABEL, SKILL_UNREADABLE_LINE, skillNameTakenByOtherLine, SKILL_NAME_MAX_LENGTH, SKILL_UPDATE_RECHECKED_LINE, SKILL_UPLOAD_MAX_BYTES, SKILLS_PAGE_LINE, skillChangedHereQuestion, skillTooBigLine, skillUpdatedNotice, skillUpdatesCheckedLine, skillUpdatesFailedLines, skillUpdatesFoundLine, UPDATE_SKILL, WRITE_SKILL_LEAD } from "../skill-source-copy";
+import { ADD_SKILL_WAYS, BROWSE_FEATURED_LINK, CHECK_NOW, CHECKING_NOW, CLOSE_NOTICE, skillsLeftForYouLine, skillsUpdatedAutomaticallyLine, skillUpdateAllLine, type SkillNotUpdated, UPDATE_ALL, SKILL_BY_HAND_TAG, SKILL_UNREADABLE_LINE, skillNameTakenByOtherLine, SKILL_NAME_MAX_LENGTH, SKILL_UPDATE_RECHECKED_LINE, SKILL_UPLOAD_MAX_BYTES, skillChangedHereQuestion, skillTooBigLine, skillUpdatedNotice, skillUpdatesCheckedLine, skillUpdatesFailedLines, skillUpdatesFoundLine, UPDATE_SKILL, WRITE_SKILL_LEAD } from "../skill-source-copy";
 import { SkillByHandTag, skillFromText } from "./skill-facts";
 import { SHARED_SERVER_ADMIN_LINE, sharedServerNonAdmin, showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
+import { PLUGINS_OFFERED } from "../../../web-server/src/plugins/plugins-offered";
+import { PLUGIN_WORDS } from "../plugin-words";
+import { type AddedPlugin, fetchPlugins, type PluginAddedAnswer, type PluginUpload } from "../plugins-api";
+import { AddedPlugins, FoundPlugins, PluginPage, switchPlugin } from "./plugin-list";
+import { PluginReview } from "./plugin-review";
 import { SkillImportFromRepo } from "./SkillImportFromRepo";
 import { SkillBrowseDirectory } from "./SkillBrowseDirectory";
 import { useEscapeKey } from "./use-escape-key";
 import { useUnsavedForm } from "./unsaved-form";
-import { PlusIcon } from "./icons";
-import { useSettingsLookNext } from "../settings-look";
+import { BackArrowIcon, CloseIcon, DownloadIcon, GlobeIcon, PencilIcon, PlusIcon, SearchIcon } from "./icons";
+import { RoomDoors } from "./settings-marks";
+import { SkillTile } from "./skill-tile";
 import { useQuietSkillCheck } from "../skills-quiet-check";
 import { useNeededFields } from "./settings-dialog";
 import { SKILL_DESCRIPTION_FIELD, SKILL_NAME_REFUSED_LINE, SKILL_PAGE_BACK_NAME } from "../skill-source-copy";
-import { BackArrowIcon, CloseIcon } from "./icons";
+import { updatePersistentRoomSkillSetting } from "../persistent-room-management-api";
+import { isTouchScreen } from "../platform";
+import { ADD_TO_THIS_ROOM, addInRoomLead, AddsToRoomContext, FOR_ALL_ROOMS, writeInRoomLead } from "../in-room-adding";
+import { plural, small, t } from "../words";
 
 /** The id a typed name is saved under. The write route fits the id it gets with the server's
  *  `fitSkillName` (skills-repo-fetch.ts) and refuses one that fitting changes. This is not that
@@ -57,10 +67,9 @@ function slugifySkillId(value: string): string {
 }
 
 /** Upload-skill modal (MR-P2): a drag-and-drop / click zone that routes the picked file
- *  into the existing review seam, plus the accepted-file requirements. In the new
- *  settings look it is drawn as the window's question dialog, with the window's close. */
-function SkillUploadModal({ onClose, onFile }: { onClose: () => void; onFile: (file: File) => void }) {
-	const lookNext = useSettingsLookNext();
+ *  into the existing review seam, plus the accepted-file requirements.
+ *  It is drawn as the window's question dialog, with the window's close. */
+export function SkillUploadModal({ onClose, onFile }: { onClose: () => void; onFile: (file: File) => void }) {
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [dragging, setDragging] = useState(false);
 	useEscapeKey(onClose);
@@ -72,13 +81,11 @@ function SkillUploadModal({ onClose, onFile }: { onClose: () => void; onFile: (f
 	// Portal to <body>: ancestor transforms/filters turn position:fixed into a
 	// containing-block trap, shrinking the overlay to a floating rectangle.
 	return createPortal(
-		<div className={lookNext ? "skill-upload-overlay settings-look-next" : "skill-upload-overlay"} role="dialog" aria-modal="true" aria-label="Upload skill" onClick={onClose}>
+		<div className="skill-upload-overlay settings-look-next" role="dialog" aria-modal="true" aria-label="Upload skill" onClick={onClose}>
 			<div className="skill-upload-modal" onClick={(e) => e.stopPropagation()}>
 				<div className="skill-upload-modal-head">
 					<h3>Upload skill</h3>
-					{lookNext
-						? <button type="button" className="rs-btn rs-btn-icon rs-btn-sm" aria-label="Close" onClick={onClose}><CloseIcon size={16} /></button>
-						: <button className="rs-btn rs-btn-icon" aria-label="Close" onClick={onClose}>✕</button>}
+					<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" aria-label="Close" onClick={onClose}><CloseIcon size={16} /></button>
 				</div>
 				<button
 					type="button"
@@ -88,9 +95,9 @@ function SkillUploadModal({ onClose, onFile }: { onClose: () => void; onFile: (f
 					onDragLeave={() => setDragging(false)}
 					onDrop={(e) => { e.preventDefault(); setDragging(false); pick(e.dataTransfer.files?.[0] ?? null); }}
 				>
-					{/* The new look's mark is the back arrow turned to point up. */}
-					<span className="skill-upload-drop-glyph" aria-hidden="true">{lookNext ? <BackArrowIcon size={16} /> : "⬆"}</span>
-					<span className="skill-upload-drop-label">Drag and drop or click to upload</span>
+					{/* The mark is the back arrow turned to point up. */}
+					<span className="skill-upload-drop-glyph" aria-hidden="true"><BackArrowIcon size={16} /></span>
+					<span className="skill-upload-drop-label">{isTouchScreen() ? "Choose a file" : "Drag and drop or click to upload"}</span>
 				</button>
 				<input
 					ref={inputRef}
@@ -100,11 +107,7 @@ function SkillUploadModal({ onClose, onFile }: { onClose: () => void; onFile: (f
 					onChange={(e) => { const file = e.target.files?.[0] ?? null; e.target.value = ""; pick(file); }}
 				/>
 				<div className="skill-upload-reqs">
-					{!lookNext && <span className="skill-upload-reqs-title">File requirements</span>}
-					{lookNext ? <ul><li>A skill's file ends in .md, .zip or .skill.</li></ul> : <ul>
-						<li><code>.md</code> file with the skill name and description in YAML frontmatter</li>
-						<li><code>.zip</code> or <code>.skill</code> file must include a <code>SKILL.md</code></li>
-					</ul>}
+					<ul><li>{PLUGINS_OFFERED ? "A skill's file ends in .md, .zip or .skill, a plugin's in .zip." : "A skill's file ends in .md, .zip or .skill."}</li></ul>
 				</div>
 			</div>
 		</div>,
@@ -114,8 +117,7 @@ function SkillUploadModal({ onClose, onFile }: { onClose: () => void; onFile: (f
 
 /** The Add skill menu: write it, upload a file, add from a repository, or browse the featured ones.
  *  Without onImportRepo and onBrowse the menu has no such item: a shared server refuses both. */
-function AddSkillMenu({ onWrite, onUpload, onImportRepo, onBrowse }: { onWrite: () => void; onUpload: () => void; onImportRepo?: () => void; onBrowse?: () => void }) {
-	const lookNext = useSettingsLookNext();
+export function AddSkillMenu({ onWrite, onUpload, onImportRepo, onBrowse }: { onWrite: () => void; onUpload: () => void; onImportRepo?: () => void; onBrowse?: () => void }) {
 	const [open, setOpen] = useState(false);
 	const wrapRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -128,31 +130,41 @@ function AddSkillMenu({ onWrite, onUpload, onImportRepo, onBrowse }: { onWrite: 
 			if (e.key === "Escape") setOpen(false);
 		}
 		document.addEventListener("mousedown", onDown);
-		if (!lookNext) document.addEventListener("keydown", onKey);
 		return () => {
 			document.removeEventListener("mousedown", onDown);
 			document.removeEventListener("keydown", onKey);
 		};
-	}, [open, lookNext]);
-	// In the new look the open menu is the top layer: one Escape closes it, not
+	}, [open]);
+	// The open menu is the top layer: one Escape closes it, not
 	// the window under it, and the keyboard goes back to the button.
 	useEscapeKey(() => {
 		setOpen(false);
 		if (wrapRef.current?.contains(document.activeElement)) buttonRef.current?.focus();
-	}, open && lookNext);
+	}, open);
+	// The keyboard comes in with it, on its first line, and the arrows go from line to line.
+	const lines = () => [...(wrapRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+	useEffect(() => { if (open) lines()[0]?.focus({ preventScroll: true }); }, [open]);
+	const keys = (event: React.KeyboardEvent) => {
+		const all = lines(), at = all.indexOf(event.target as HTMLElement);
+		const to = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? all.length - 1 : null;
+		if (event.key === "Tab") setOpen(false);
+		if (to === null) return;
+		event.preventDefault();
+		all[(to + all.length) % all.length]?.focus();
+	};
 	return (
 		<div className="skill-add-menu-wrap" ref={wrapRef}>
-			{/* In the new look an ordinary small button with a caret for its menu, as the button at the top of every page. */}
-			<button ref={buttonRef} className={lookNext ? "rs-btn rs-btn-sm" : "rs-btn"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-				{lookNext && <PlusIcon size={14} />}
+			{/* An ordinary small button with a caret for its menu, as the button at the top of every page. */}
+			<button ref={buttonRef} className="rs-btn rs-btn-sm" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+				<PlusIcon size={14} />
 				Add skill
 			</button>
 			{open && (
-				<div className="skill-add-menu" role="menu">
-					<button className="menu-item" role="menuitem" onClick={() => { setOpen(false); onWrite(); }}>{ADD_SKILL_WAYS.write}</button>
-					<button className="menu-item" role="menuitem" onClick={() => { setOpen(false); onUpload(); }}>{ADD_SKILL_WAYS.upload}</button>
-					{onImportRepo && <button className="menu-item" role="menuitem" onClick={() => { setOpen(false); onImportRepo(); }}>{ADD_SKILL_WAYS.repository}</button>}
-					{onBrowse && <button className="menu-item" role="menuitem" onClick={() => { setOpen(false); onBrowse(); }}>{ADD_SKILL_WAYS.featured}</button>}
+				<div className="skill-add-menu" role="menu" onKeyDown={keys}>
+					<button role="menuitem" onClick={() => { setOpen(false); onWrite(); }}><PencilIcon size={16} />{ADD_SKILL_WAYS.write}</button>
+					<button role="menuitem" onClick={() => { setOpen(false); onUpload(); }}><span className="icon-up"><DownloadIcon size={16} /></span>{ADD_SKILL_WAYS.upload}</button>
+					{onImportRepo && <button role="menuitem" onClick={() => { setOpen(false); onImportRepo(); }}><GlobeIcon size={16} />{ADD_SKILL_WAYS.repository}</button>}
+					{onBrowse && <button role="menuitem" onClick={() => { setOpen(false); onBrowse(); }}><SearchIcon size={16} />{ADD_SKILL_WAYS.featured}</button>}
 				</div>
 			)}
 		</div>
@@ -161,10 +173,12 @@ function AddSkillMenu({ onWrite, onUpload, onImportRepo, onBrowse }: { onWrite: 
 
 const WRITE_SKILL_TITLE = "Write a skill";
 
+const AT_COMPUTER = "You add and change skills at your computer.";
+
 /** Write-skill form (spec §3 path 1). Maps onto the POST validation: name → id + display
  *  name, description, instructions. The server records provenance source "local". */
-function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView; onCreated: (notice: string) => void; onCancel: () => void }) {
-	const lookNext = useSettingsLookNext();
+function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView; onCreated: (skill: SkillListItem, notice: string) => Promise<void>; onCancel: () => void }) {
+	const toRoom = useContext(AddsToRoomContext);
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 	const [instructions, setInstructions] = useState("");
@@ -180,11 +194,10 @@ function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView;
 	const instructionsNeeded = needed.field("instructions", instructions);
 
 	const id = slugifySkillId(name);
-	const canSave = Boolean(id) && description.trim() !== "" && instructions.trim() !== "" && !saving;
-	// A name with no letter or number has no saved form: the new look says why it can't be saved.
-	const refusedName = lookNext && name.trim() !== "" && !id;
+	// A name with no letter or number has no saved form: the line under it says why it can't be saved.
+	const refusedName = name.trim() !== "" && !id;
 
-	// The new look's Save stays pressable: pressed too early, it marks what is missing.
+	// Save stays pressable: pressed too early, it marks what is missing.
 	function press() {
 		if (needed.filled([[id, nameRef.current], [description, descriptionRef.current], [instructions, instructionsRef.current]])) void save();
 	}
@@ -193,8 +206,8 @@ function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView;
 		setSaving(true);
 		setError(null);
 		try {
-			await createSkill({ id, displayName: name.trim(), description: description.trim(), instructions: instructions.trim() });
-			onCreated(skillAddedNotice(view, name.trim()));
+			const skill = await createSkill({ id, displayName: name.trim(), description: description.trim(), instructions: instructions.trim() });
+			await onCreated(skill, skillAddedNotice(view, name.trim()));
 		} catch (e) {
 			setError(skillRefusalLine(e));
 		} finally {
@@ -204,12 +217,6 @@ function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView;
 
 	return (
 		<div className="ai-setup-block skill-write-block" aria-label="Write skill">
-			{!lookNext && (
-				<>
-					<h3>{WRITE_SKILL_TITLE}</h3>
-					<p className="ai-setup-copy">{WRITE_SKILL_LEAD}</p>
-				</>
-			)}
 			<div className="connector-form">
 				<label className="connector-form-field">
 					<span>Name</span>
@@ -220,32 +227,31 @@ function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView;
 					{nameNeeded.line}
 				</label>
 				<label className="connector-form-field">
-					<span>{lookNext ? SKILL_DESCRIPTION_FIELD.label : SKILL_DESCRIPTION_LABEL}</span>
+					<span>{SKILL_DESCRIPTION_FIELD.label}</span>
 					<input ref={descriptionRef} type="text" value={description} placeholder="Always cite sources before answering." {...descriptionNeeded.props} onChange={(e) => setDescription(e.target.value)} />
-					{descriptionNeeded.line || (lookNext && <span className="skill-field-help">{SKILL_DESCRIPTION_FIELD.help}</span>)}
+					{descriptionNeeded.line || <span className="skill-field-help">{SKILL_DESCRIPTION_FIELD.help}</span>}
 				</label>
 				<label className="connector-form-field">
 					<span>Instructions</span>
 					<textarea ref={instructionsRef} className="skill-write-instructions" value={instructions} {...instructionsNeeded.props} rows={12} placeholder={"When answering, cite the source of every factual claim.\nPrefer primary sources."} onChange={(e) => setInstructions(e.target.value)} />
 					{instructionsNeeded.line}
 				</label>
-				{error && <div className={lookNext ? "checkpoint-proposal-error skill-message skill-message-failed" : "checkpoint-proposal-error"}>{error}</div>}
-				{lookNext ? (
-					// The main action first, on the left edge; Cancel quiet after it.
-					<div className="settings-form-foot">
-						<button className="rs-btn rs-btn-primary" disabled={saving} onClick={press}>{saving ? "Saving…" : "Save skill"}</button>
-						<button className="rs-btn rs-btn-quiet" disabled={saving} onClick={onCancel}>Cancel</button>
-					</div>
-				) : (
-					<div className="settings-form-foot">
-						<button className="rs-btn" disabled={saving} onClick={onCancel}>Cancel</button>
-						<button className="rs-btn rs-btn-primary" disabled={!canSave} onClick={() => void save()}>{saving ? "Saving…" : "Save skill"}</button>
-					</div>
+				{error && (
+					<div className="checkpoint-proposal-error skill-message skill-message-failed">{error}</div> // not shown
 				)}
+				<PaneFoot>{toRoom ? writeInRoomLead(toRoom.room) : WRITE_SKILL_LEAD}</PaneFoot>
+				{/* The main action first, on the left edge; Cancel quiet after it. */}
+				<div className="settings-form-foot">
+					<button className="rs-btn rs-btn-primary" disabled={saving} onClick={press}>{saving ? "Saving…" : toRoom ? ADD_TO_THIS_ROOM : "Save skill"}</button>
+					<button className="rs-btn rs-btn-quiet" disabled={saving} onClick={onCancel}>Cancel</button>
+				</div>
 			</div>
 		</div>
 	);
 }
+
+/** What the page shows. A room's own settings open it on one of these, never on the list: the room has its own. */
+export type SkillsPageMode = Exclude<Mode, { kind: "list" }>;
 
 type Mode =
 	| { kind: "list" }
@@ -253,11 +259,23 @@ type Mode =
 	| { kind: "import-repo" }
 	| { kind: "browse" }
 	| { kind: "review"; candidate: SkillCandidate }
-	| { kind: "detail"; skill: SkillDetail };
+	/** `edit`: it opens for writing at once, and says this once it is left. */
+	| { kind: "detail"; skill: SkillDetail; edit?: string }
+	/** What an opened file holds, where it is more than one plugin; one of them, looked at; and an added one's own page. */
+	| { kind: "plugins"; found: PluginUpload }
+	| { kind: "plugin-review"; found: PluginUpload; name: string }
+	| { kind: "plugin"; plugin: AddedPlugin; notice: string | null };
+
+/** What an uploaded file leads to: the review of its skill, or the look at what it holds. */
+export async function openedFile(file: File): Promise<SkillsPageMode> {
+	const read = await uploadSkillFile(file);
+	if (!("plugins" in read)) return { kind: "review", candidate: read };
+	return read.plugins.length === 1 ? { kind: "plugin-review", found: read, name: read.plugins[0]!.name } : { kind: "plugins", found: read };
+}
 
 /** What a line above the library says: news to act on, something done or found fine, or something that failed. */
 type LineKind = "news" | "done" | "failed";
-/** A line after a check, or Update all's line, which the new look doesn't draw as a message yet. */
+/** A line after a check, or Update all's line. */
 type CheckLine = { kind: LineKind | "update-all"; text: string };
 
 /** The lines after a check: how many skills have an update, or none (named: the ones that can't update), unless a repository could not be asked; and the skills whose repository couldn't. */
@@ -285,7 +303,7 @@ function lastChecked(skills: SkillListItem[]): string | null {
 	const newest = checkable.flatMap((skill) => skill.update?.checkedAt ?? []).sort().at(-1);
 	if (!newest) return null;
 	const at = new Date(newest);
-	return Number.isNaN(at.getTime()) ? null : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+	return Number.isNaN(at.getTime()) ? null : formatAbsoluteTime(at.getTime());
 }
 
 /** The name of the button that updates one skill: the row's to a screen reader, the message's on screen. */
@@ -328,7 +346,7 @@ function AutoUpdateNotice({ notice, onClose, closing }: { notice: ReturnType<typ
 	);
 }
 
-/** Where a skill came from, in the settings look's one line of facts. Text cut with "…" ends on a whole letter, up to
+/** Where a skill came from, in the one line of facts. Text cut with "…" ends on a whole letter, up to
  *  a letter short of its box, so the box is brought in to it and what follows keeps its usual gap. */
 function FromText({ text }: { text: string }) {
 	const ref = useRef<HTMLSpanElement | null>(null);
@@ -364,23 +382,24 @@ function FromText({ text }: { text: string }) {
  *  use: one that can't be opened, or whose name another skill has, which says
  *  so under its name. */
 function SkillRow({ skill, showsRooms, onOpen, opening = false, onUpdate, updating = false }: { skill: SkillListItem; showsRooms: boolean; onOpen: () => void; opening?: boolean; onUpdate?: () => void; updating?: boolean }) {
-	const lookNext = useSettingsLookNext();
 	const name = skill.displayName || skill.name;
 	const rooms = skill.rooms.length;
-	const usedIn = rooms === 0 ? "No rooms" : rooms === 1 ? "1 room" : `${rooms} rooms`;
+	const usedIn = rooms === 0 ? "No rooms" : plural(rooms, "{n} room|{n} rooms");
 	const unusable = skill.unreadable ? SKILL_UNREADABLE_LINE : skill.nameTaken ? skillNameTakenByOtherLine(skill.nameTaken) : null;
 	const countsRooms = showsRooms && !unusable;
 	const from = skillFromText(skill.provenance?.source, skill.source, true);
 	const hasUpdate = skill.update?.state === "available";
+	// A file whose top is damaged reads as the dashes it begins with: its page says so.
 	const row = (
 		<button
 			type="button"
 			className="skill-row skill-table-row"
 			disabled={opening}
 			aria-busy={opening}
-			aria-label={[name, skill.disableModelInvocation && SKILL_BY_HAND_TAG.toLowerCase(), unusable, `from ${from}`, countsRooms && `used in ${usedIn.toLowerCase()}`].filter(Boolean).join(", ")}
+			aria-label={[name, skill.disableModelInvocation && small(SKILL_BY_HAND_TAG), skill.unsaved && small(SKILL_UNSAVED_ROW), unusable, t("from {place}", { place: from }), countsRooms && `used in ${small(usedIn)}`].filter(Boolean).join(", ")}
 			onClick={onOpen}
 		>
+			<SkillTile name={name} description={skill.description} />
 			<span className="skill-table-name" title={skill.description || undefined}>
 				<span className="skill-table-name-text">{name}</span>
 				{skill.disableModelInvocation && <SkillByHandTag />}
@@ -390,11 +409,11 @@ function SkillRow({ skill, showsRooms, onOpen, opening = false, onUpdate, updati
 			    table grid (display: contents); the phone layout folds it into a
 			    single dot-separated line under the name. */}
 			<span className="skill-table-facts">
-				{lookNext ? (skill.description ? <span className="skill-table-cell skill-table-for">{skill.description}</span> : <FromText text={from} />) : <span className="skill-table-cell skill-table-from">{from}</span>}
-				{showsRooms && !lookNext && <span className="skill-table-cell">{countsRooms ? usedIn : ""}</span>}
+				{(skill.unsaved ? <span className="skill-table-cell skill-table-for skill-table-unsaved">{SKILL_UNSAVED_ROW}</span> : skill.description && !/^-{3,}$/.test(skill.description) ? <span className="skill-table-cell skill-table-for">{skill.description}</span> : <FromText text={from} />)}
 			</span>
+			{countsRooms && !hasUpdate && rooms > 0 && <RoomDoors rooms={skill.rooms} />}
 			{onUpdate !== undefined && <span className={`skill-table-update-slot${hasUpdate ? " has-update" : ""}`} aria-hidden="true" />}
-			<span className={lookNext ? "skill-table-chevron disclosure-chevron" : "skill-table-chevron"} aria-hidden="true">{lookNext ? null : "›"}</span>
+			<span className="skill-table-chevron disclosure-chevron" aria-hidden="true"></span>
 		</button>
 	);
 	if (onUpdate === undefined) return row;
@@ -403,7 +422,7 @@ function SkillRow({ skill, showsRooms, onOpen, opening = false, onUpdate, updati
 			{row}
 			<span className="skill-row-update">
 				{hasUpdate && (
-					<button type="button" className={lookNext ? "rs-btn rs-btn-sm" : "rs-btn"} disabled={updating} aria-busy={updating} aria-label={updateSkillName(name)} onClick={onUpdate}>
+					<button type="button" className="rs-btn rs-btn-sm" disabled={updating} aria-busy={updating} aria-label={updateSkillName(name)} onClick={onUpdate}>
 						{updating ? "Updating…" : UPDATE_SKILL}
 					</button>
 				)}
@@ -412,7 +431,7 @@ function SkillRow({ skill, showsRooms, onOpen, opening = false, onUpdate, updati
 	);
 }
 
-export function SkillsPage({ serviceBack, focus }: { /** Counts the page's reconnects after an outage. */ serviceBack?: number; /** A skill whose page to open, from a room's Skills page. */ focus?: { name: string } | null }) {
+export function SkillsPage({ serviceBack, start, onConnector }: { /** Opens a plugin's connector on its own page. */ onConnector?: (name: string) => void; /** In a room's settings (in-room-adding.ts): what to show in place of the list. */ start?: SkillsPageMode; /** Counts the page's reconnects after an outage. */ serviceBack?: number }) {
 	const [keptSkills, setSkills] = useKeptState<SkillListItem[]>("skills", []);
 	const [loading, setLoading] = useState(true);
 	// Read before: what stood here stays while it is read again, and nothing on it can be used until that read answers.
@@ -422,10 +441,12 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	// This visit's first read has answered. Until then the kept list waits, and if that read fails it goes.
 	const [opened, setOpened] = useState(false);
 	const openedRef = useRef(false);
-	const waiting = !opened && loading && seen;
+	const toRoom = useContext(AddsToRoomContext);
+	// In a room nothing of the list shows, so nothing waits for it.
+	const waiting = !toRoom && !opened && loading && seen;
 	const skills = !opened && error !== null ? [] : keptSkills;
 	const [notice, setNotice] = useState<string | null>(null);
-	const [mode, setMode] = useState<Mode>({ kind: "list" });
+	const [mode, setMode] = useState<Mode>(start ?? { kind: "list" });
 	const [reviewBusy, setReviewBusy] = useState(false);
 	const [reviewError, setReviewError] = useState<string | null>(null);
 	const [replaceRefused, setReplaceRefused] = useState(false);
@@ -445,7 +466,6 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	// removes skills, for every room in the company, and nobody gets the featured
 	// directory or repository import, which it refuses for everyone.
 	const remoteClient = useRemoteClientContext();
-	const lookNext = useSettingsLookNext();
 	const view: SkillLibraryView = remoteClient.remote || sharedServerNonAdmin(remoteClient) ? "read-only" : remoteClient.sharedServer ? "company" : "own";
 	const readOnly = view === "read-only";
 	const offersRepoSources = showsComputerOnlyControls(remoteClient);
@@ -479,14 +499,6 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	useEffect(() => {
 		void refresh();
 	}, [refresh]);
-
-	// Each new focus opens that skill's page once.
-	const focusedRef = useRef<typeof focus>(null);
-	useEffect(() => {
-		if (!focus || focusedRef.current === focus) return;
-		focusedRef.current = focus;
-		void openDetail(focus.name);
-	}, [focus]);
 
 	/**
 	 * Reads the list again, and the open skill's page with it, without asking a
@@ -551,6 +563,7 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	}, [serviceBack]);
 
 	function backToList(notice?: string) {
+		if (toRoom) return toRoom.leave(notice);
 		setMode({ kind: "list" });
 		setReviewError(null);
 		if (notice) setNotice(notice);
@@ -566,22 +579,22 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 			return;
 		}
 		try {
-			const candidate = await uploadSkillFile(file);
+			const opened = await openedFile(file);
 			setReviewError(null);
 			setReplaceRefused(false);
-			setMode({ kind: "review", candidate });
+			setMode(opened);
 		} catch (e) {
 			setError(skillRefusalLine(e));
 		}
 	}
 
-	async function openDetail(name: string) {
+	async function openDetail(name: string, edit?: string) {
 		setNotice(null);
 		setOpeningName(name);
 		try {
 			const skill = await fetchSkill(name);
 			if (modeRef.current.kind === "list") listTop.current = pane()?.scrollTop ?? null;
-			setMode({ kind: "detail", skill });
+			setMode({ kind: "detail", skill, ...(edit ? { edit } : {}) });
 		} catch (e) {
 			setError((e as Error).message);
 		} finally {
@@ -755,7 +768,8 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 		setReviewBusy(true);
 		setReviewError(null);
 		try {
-			await acceptSkillCandidate(candidate);
+			const skill = await acceptSkillCandidate(candidate);
+			if (toRoom) return backToList(await toRoom.added(skill.name));
 			await refresh();
 			backToList((candidate.replaces ? skillReplacedNotice : skillAddedNotice)(view, candidate.name || candidate.id));
 		} catch (e) {
@@ -766,23 +780,53 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 		}
 	}
 
-	const firstSkill = lookNext && !readOnly && !first && skills.length === 0 && !error;
-	const header = (actions?: ReactNode) => <PaneHeader title="Skills" line={firstSkill || first ? undefined : lookNext ? "They show your rooms how you do things. Switch one on in a room's settings." : SKILLS_PAGE_LINE} actions={actions} />;
-	// In the new look a way to add a skill is a page of its own: the arrow back and its name, in place of the Skills title, its lead and Back to library.
+	/** One added from a repository or the featured ones, where the page stays for the next. */
+	function imported(name: string, replaced: boolean) {
+		if (toRoom) return void toRoom.added(name).then(setNotice);
+		setNotice((replaced ? skillReplacedNotice : skillAddedNotice)(view, name));
+		void refresh();
+	}
+
+	const [plugins, setPlugins] = useKeptState<AddedPlugin[]>("plugins", []);
+	const readPlugins = useCallback(async (): Promise<AddedPlugin[]> => {
+		if (!offersRepoSources) return [];
+		const read = await fetchPlugins().catch(() => null);
+		if (read) setPlugins(read);
+		return read ?? [];
+	}, [offersRepoSources]);
+	useEffect(() => { void readPlugins(); }, [readPlugins, keptSkills]);
+	/** Its own page comes next: that is where its rooms are chosen and its connectors signed in to. */
+	async function pluginAdded(added: PluginAddedAnswer, again: boolean) {
+		if (toRoom) {
+			const off = await switchPlugin(toRoom.id, { skills: added.skills, connectors: added.connectors.map(({ name }) => name) }, true);
+			return backToList([PLUGIN_WORDS.addedInRoom(added, toRoom.room, off.map((name) => added.connectors.find((one) => one.name === name)?.typed ?? name)), ...added.failed].join(" "));
+		}
+		const [read] = await Promise.all([readPlugins(), refresh()]);
+		const plugin = read.find((one) => one.id === added.id);
+		const said = [(again ? PLUGIN_WORDS.updatedNotice : PLUGIN_WORDS.addedNotice)(added), ...added.failed].join(" ");
+		if (plugin) setMode({ kind: "plugin", plugin, notice: said });
+		else backToList(said);
+	}
+
+	const firstSkill = !readOnly && !first && skills.length === 0 && !error;
+	// On a phone the page says in one line where skills are added, and nothing else until there is one.
+	const atComputer = readOnly && !remoteClient.sharedServer;
+	const header = (actions?: ReactNode) => <PaneHeader title="Skills" actions={actions} />;
+	// A way to add a skill is a page of its own: the arrow back and its name, in place of the Skills title and its lead.
 	const subPageBack = <PaneBack aria-label={SKILL_PAGE_BACK_NAME} onClick={() => backToList()} />;
-	const subPageTitles = { write: WRITE_SKILL_TITLE, "import-repo": ADD_SKILL_WAYS.repository, browse: ADD_SKILL_WAYS.featured };
+	const subPageTitles = { write: WRITE_SKILL_TITLE, "import-repo": ADD_SKILL_WAYS.repository, browse: ADD_SKILL_WAYS.featured, plugins: PLUGIN_WORDS.kicker };
 	// Update sits beside a row's open button only on the computer itself, and only while a skill has one.
 	const rowsUpdate = offersRepoSources && skills.some((skill) => skill.update?.state === "available");
 	const updatesWaiting = skills.filter((skill) => skill.update?.state === "available").length;
 	// Only the computer itself shows it: a phone or a shared server could not close it.
 	const autoNotice = offersRepoSources ? autoUpdateNotice(skills) : null;
-	const backToLibrary = <button className="rs-btn" onClick={() => backToList()}>Back to library</button>;
-	// In the new look a line above the table is a strip whose dot tells its kind; today's look keeps its plain line.
-	const messageClass = (today: string, kind: LineKind) => lookNext ? `${today} skill-message skill-message-${kind}` : today;
+	// A line above the table is a strip whose dot tells its kind.
+	const messageClass = (today: string, kind: LineKind) => `${today} skill-message skill-message-${kind}`; // not shown
 	// After a check that found one update, its message offers that update, as the row's Update does.
 	const withUpdate = skills.filter((skill) => skill.update?.state === "available");
-	const messageUpdate = lookNext && rowsUpdate && withUpdate.length === 1 ? withUpdate[0] : null;
+	const messageUpdate = rowsUpdate && withUpdate.length === 1 ? withUpdate[0] : null;
 	const browseFeatured = offersRepoSources ? () => setMode({ kind: "browse" }) : undefined;
+	const addMenu = <AddSkillMenu onWrite={() => setMode({ kind: "write" })} onUpload={() => setUploadOpen(true)} onImportRepo={offersRepoSources ? () => setMode({ kind: "import-repo" }) : undefined} onBrowse={browseFeatured} />;
 	const when = lastChecked(skills);
 	// The one check the person makes: it keeps the keyboard while it runs, so it is never disabled.
 	const checkedLine = offersRepoSources && skills.some(canBeChecked) && (
@@ -795,7 +839,6 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	if (mode.kind === "review") {
 		return (
 			<div className="landing skills-page" {...waitingWhile(waiting)}>
-				{!lookNext && header()}
 				<SkillReview
 					back={subPageBack}
 					candidate={mode.candidate}
@@ -809,12 +852,37 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 			</div>
 		);
 	}
+	if (mode.kind === "plugin-review") {
+		const toFound = mode.found.plugins.length > 1 ? () => setMode({ kind: "plugins", found: mode.found }) : () => backToList();
+		return (
+			<div className="landing skills-page">
+				<PluginReview key={mode.name} token={mode.found.token} name={mode.name} back={<PaneBack aria-label={mode.found.plugins.length > 1 ? PLUGIN_WORDS.backToFound : SKILL_PAGE_BACK_NAME} onClick={toFound} />} onAdded={(added, again) => void pluginAdded(added, again)} onCancel={toFound} />
+			</div>
+		);
+	}
+	if (mode.kind === "plugin") {
+		return (
+			<div className="landing skills-page">
+				<PluginPage
+					plugin={mode.plugin}
+					notice={mode.notice}
+					onBack={() => backToList()}
+					onSkill={(name) => void openDetail(name)}
+					onConnector={onConnector}
+					onNewer={(token) => setMode({ kind: "plugin-review", found: { token, source: "", plugins: [], elsewhere: [] }, name: mode.plugin.name })}
+					onRemoved={(line) => { void refresh(); backToList(line); }}
+				/>
+			</div>
+		);
+	}
 	if (mode.kind === "detail") {
 		return (
 			<div ref={pageRef} className="landing skills-page" {...waitingWhile(waiting)}>
 				{notice && <p className="cli-note" role="status">{notice}</p>}
 				<SkillDetailPage
+					key={mode.skill.name}
 					skill={mode.skill}
+					edit={readOnly ? undefined : { start: mode.edit, onChanged: () => reloadSkill(mode.skill.name), onCopied: (id, of) => { void refresh(); void openDetail(id, skillCopiedLine(of)); } }}
 					onBack={() => { setUpdateLine(null); backToList(); }}
 					onDeleted={(message) => { setError(null); void refresh(); backToList(message); }}
 					view={view}
@@ -822,6 +890,8 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 					updating={updatingName === mode.skill.name}
 					updateLine={updateLine?.name === mode.skill.name ? updateLine.text : null}
 					onAutoUpdate={offersRepoSources ? (on) => saveAutoUpdate(mode.skill.name, on) : undefined}
+					onRoom={view === "own" && offersRepoSources ? async (room, on) => { await updatePersistentRoomSkillSetting(room.id, on ? "enable" : "disable", mode.skill.name); await reloadSkill(mode.skill.name); } : undefined}
+					beside={toRoom ? FOR_ALL_ROOMS : undefined}
 				/>
 			</div>
 		);
@@ -829,11 +899,8 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 
 	return (
 		<div ref={pageRef} className="landing skills-page" {...waitingWhile(waiting)}>
-			{lookNext && mode.kind !== "list" ? <PaneHeader back={subPageBack} title={subPageTitles[mode.kind]} line={mode.kind === "write" ? WRITE_SKILL_LEAD : undefined} /> : header(mode.kind === "import-repo" || mode.kind === "browse"
-				? backToLibrary
-				: mode.kind === "write" || readOnly || firstSkill
-					? undefined
-					: <AddSkillMenu onWrite={() => setMode({ kind: "write" })} onUpload={() => setUploadOpen(true)} onImportRepo={offersRepoSources ? () => setMode({ kind: "import-repo" }) : undefined} onBrowse={browseFeatured} />)}
+			{mode.kind !== "list" ? <PaneHeader back={subPageBack} title={subPageTitles[mode.kind]} /> : header(readOnly || firstSkill ? undefined : addMenu)}
+			{toRoom && notice && <p className="added-in-room" role="status">{notice}</p>}
 			{uploadOpen && (
 				<SkillUploadModal
 					onClose={() => setUploadOpen(false)}
@@ -844,21 +911,30 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 			{mode.kind === "write" ? (
 				<WriteSkillForm
 					view={view}
-					onCreated={async (message) => { await refresh(); backToList(message); }}
+					onCreated={async (skill, message) => {
+						if (toRoom) return backToList(await toRoom.added(skill.name));
+						await refresh();
+						backToList(message);
+					}}
 					onCancel={() => backToList()}
 				/>
 			) : mode.kind === "import-repo" ? (
 				<section className="ai-setup-section" aria-label={ADD_SKILL_WAYS.repository}>
-					{!lookNext && <h3 className="web-search-fallback-heading">{ADD_SKILL_WAYS.repository}</h3>}
-					<SkillImportFromRepo back={subPageBack} onImported={(name, replaced) => { setNotice((replaced ? skillReplacedNotice : skillAddedNotice)(view, name)); void refresh(); }} />
+					<SkillImportFromRepo back={subPageBack} onImported={imported} onPlugin={(added, again) => void pluginAdded(added, again)} />
+					{toRoom && <PaneFoot>{addInRoomLead(toRoom.room)}</PaneFoot>}
+				</section>
+			) : mode.kind === "plugins" ? (
+				<section className="ai-setup-section" aria-label={PLUGIN_WORDS.kicker}>
+					<FoundPlugins plugins={mode.found.plugins} elsewhere={[]} source={mode.found.source} onOpen={(name) => setMode({ kind: "plugin-review", found: mode.found, name })} />
 				</section>
 			) : mode.kind === "browse" ? (
 				<section className="ai-setup-section" aria-label="Browse featured skill sources">
-					<SkillBrowseDirectory back={subPageBack} onImported={(name, replaced) => { setNotice((replaced ? skillReplacedNotice : skillAddedNotice)(view, name)); void refresh(); }} />
+					<SkillBrowseDirectory back={subPageBack} onImported={imported} />
+					{toRoom && <PaneFoot>{addInRoomLead(toRoom.room)}</PaneFoot>}
 				</section>
 			) : (
-				<section className={lookNext ? "ai-setup-section skill-library" : "ai-setup-section"} aria-label="Skills library">
-					{readOnly && <p className="cli-note">{remoteClient.sharedServer ? SHARED_SERVER_ADMIN_LINE : "Skills are uploaded and edited on the computer itself."}</p>}
+				<section className="ai-setup-section skill-library" aria-label="Skills library">
+					{readOnly && !atComputer && <p className="cli-note">{remoteClient.sharedServer ? SHARED_SERVER_ADMIN_LINE : "Skills are uploaded and edited on the computer itself."}</p>}
 					{notice && <p className={messageClass("cli-note", "done")} role="status">{notice}</p>}
 					{autoNotice && (autoNotice.updated.length > 0 || autoNotice.left.length > 0) && (
 						<AutoUpdateNotice notice={autoNotice} closing={closingNotice} onClose={() => void closeNotice(noticeShown(autoNotice))} />
@@ -886,24 +962,21 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 						</div>
 					)}
 					{updateLine && mode.kind === "list" && <div className={messageClass("checkpoint-proposal-error", "failed")}>{updateLine.text}</div>}
-					{error && <div className={messageClass("checkpoint-proposal-error", "failed")}><span>{error}</span>{lookNext && skills.length === 0 && <button type="button" className="rs-btn" onClick={() => void refresh()}>Try again</button>}</div>}
+					{error && <div className={messageClass("checkpoint-proposal-error", "failed")}><span>{error}</span>{skills.length === 0 && <button type="button" className="rs-btn" onClick={() => void refresh()}>Try again</button>}</div>}
 					{first && skills.length === 0 && <p className="ai-setup-copy loads-late">Loading…</p>}
 					{firstSkill && (
-						<SettingsEmpty icon={SETTINGS_ICONS.skills} line="A skill shows your rooms how you do something, like your monthly report">
-							<div className="first-step-ways">
-								<button type="button" onClick={() => setMode({ kind: "write" })}><strong>{ADD_SKILL_WAYS.write}</strong><span>In your own words</span></button>
-								<button type="button" onClick={() => setUploadOpen(true)}><strong>{ADD_SKILL_WAYS.upload}</strong><span>A skill you already have</span></button>
-								{offersRepoSources && <button type="button" onClick={() => setMode({ kind: "import-repo" })}><strong>{ADD_SKILL_WAYS.repository}</strong><span>Shared by someone, like on GitHub</span></button>}
-								{browseFeatured && <button type="button" onClick={browseFeatured}><strong>{ADD_SKILL_WAYS.featured}</strong><span>Ready-made skills</span></button>}
-							</div>
+						<SettingsEmpty line={`A skill shows your rooms how you do something, like your monthly report.${PLUGINS_OFFERED ? " Plugins, which bring several at once, are added here too." : ""}`}>
+							{addMenu}
 						</SettingsEmpty>
 					)}
-					{!first && skills.length === 0 && !error && (!lookNext || readOnly) && (
+					{!first && skills.length === 0 && !error && !atComputer && readOnly && (
 						<p className="settings-empty">
-							{readOnly ? "No skills yet." : view === "company" ? "No skills yet. Use Add skill to write or upload one." : `No skills yet. Use Add skill to write, upload, or import one${browseFeatured ? ", or " : "."}`}
+							{readOnly ? "No skills yet." : view === "company" ? "No skills yet. Use Add skill to write or upload one." : browseFeatured ? "No skills yet. Use Add skill to write, upload, or import one, or" : "No skills yet. Use Add skill to write, upload, or import one."}
 							{browseFeatured && <><button type="button" className="rs-text-btn pane-lead-link" onClick={browseFeatured}>{BROWSE_FEATURED_LINK}</button>.</>}
 						</p>
 					)}
+					<AddedPlugins plugins={offersRepoSources ? plugins : []} onOpen={(plugin) => { setNotice(null); setMode({ kind: "plugin", plugin, notice: null }); }} />
+					{plugins.length > 0 && offersRepoSources && skills.length > 0 && <div className="plugin-skills-head"><GroupHeader kicker={PLUGIN_WORDS.skills} /></div>}
 					{skills.length > 0 && (
 						<div className={`skill-rows skill-table${view === "company" ? " skill-table-no-rooms" : ""}${rowsUpdate ? " skill-table-updates" : ""}`}>
 							<div className="settings-table-head skill-table-head" aria-hidden="true">
@@ -916,7 +989,7 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 							{skills.map((skill) => (
 								<SkillRow
 									key={skill.name}
-									skill={skill}
+									skill={readOnly ? { ...skill, unsaved: undefined } : skill}
 									showsRooms={view !== "company"}
 									onOpen={() => void openDetail(skill.name)}
 									opening={openingName === skill.name}
@@ -925,6 +998,8 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 							))}
 						</div>
 					)}
+					{skills.length > 0 && <PaneFoot>{atComputer ? AT_COMPUTER : `They show your rooms how you do things. Open one to choose its rooms.${PLUGINS_OFFERED ? " Add skill takes plugins too." : ""}`}</PaneFoot>}
+					{atComputer && !first && !error && skills.length === 0 && <SettingsEmpty line={`No skills yet. ${AT_COMPUTER}`} />}
 				</section>
 			)}
 		</div>

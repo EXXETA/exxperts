@@ -1,5 +1,8 @@
 import { extname } from "node:path";
-import * as XLSX from "xlsx";
+import type * as Xlsx from "xlsx";
+
+// Loaded with the first workbook: its tables of old character sets take a tenth of the server's start, on days no one opens one too.
+let XLSX: typeof Xlsx;
 
 export const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_SPREADSHEET_MAX_ROWS = 30;
@@ -48,7 +51,7 @@ function normalizeStartRow(value: number | undefined): number {
 	return Math.floor(value);
 }
 
-function workbookSheetRange(sheet: XLSX.WorkSheet | undefined): XLSX.Range | null {
+function workbookSheetRange(sheet: Xlsx.WorkSheet | undefined): Xlsx.Range | null {
 	const ref = String(sheet?.["!ref"] ?? "").trim();
 	if (!ref) return null;
 	try {
@@ -58,7 +61,7 @@ function workbookSheetRange(sheet: XLSX.WorkSheet | undefined): XLSX.Range | nul
 	}
 }
 
-function rangeDimensions(range: XLSX.Range | null): { rows: number; columns: number } {
+function rangeDimensions(range: Xlsx.Range | null): { rows: number; columns: number } {
 	if (!range) return { rows: 0, columns: 0 };
 	return {
 		rows: Math.max(0, range.e.r - range.s.r + 1),
@@ -70,7 +73,7 @@ function sheetDisplayName(value: string): string {
 	return value.replace(/\r?\n/g, " ").slice(0, 80) || "(unnamed sheet)";
 }
 
-function resolveSpreadsheetSheetName(workbook: XLSX.WorkBook, requested: SpreadsheetPreviewOptions["sheet"]): string {
+function resolveSpreadsheetSheetName(workbook: Xlsx.WorkBook, requested: SpreadsheetPreviewOptions["sheet"]): string {
 	const sheetNames = workbook.SheetNames ?? [];
 	if (sheetNames.length === 0) {
 		throw new SpreadsheetPreviewError("empty_workbook", "Workbook does not contain readable sheets.");
@@ -92,12 +95,14 @@ function resolveSpreadsheetSheetName(workbook: XLSX.WorkBook, requested: Spreads
 	throw new SpreadsheetPreviewError("sheet_not_found", "Requested sheet was not found in the workbook.");
 }
 
-function spreadsheetCellText(cell: XLSX.CellObject | undefined): { text: string; formula: boolean; truncated: boolean } {
+function spreadsheetCellText(cell: Xlsx.CellObject | undefined): { text: string; formula: boolean; truncated: boolean } {
 	if (!cell) return { text: "", formula: false, truncated: false };
 	const formula = typeof (cell as any).f === "string" && (cell as any).f.length > 0;
 	let value = "";
-	if (typeof cell.w === "string") value = cell.w;
-	else if (cell.v instanceof Date) value = cell.v.toISOString().slice(0, 10);
+	// A narrow cell shows an article's number as 4.00638E+12: the room gets its digits.
+	if (typeof cell.w === "string") value = cell.t === "n" && Number.isSafeInteger(cell.v) && Math.abs(cell.v as number) < 1e15 && /^-?\d(?:\.\d+)?E\+\d+$/.test(cell.w) ? String(cell.v) : cell.w;
+	// A look the engine can't write out, such as dd.mm.yyyy hh:mm with bare points: the time of day belongs to it.
+	else if (cell.v instanceof Date) value = new Date(Math.round(cell.v.getTime() / 1000) * 1000).toISOString().slice(0, 16).replace("T", " ").replace(" 00:00", "");
 	else if (cell.v !== undefined && cell.v !== null) value = String(cell.v);
 	else if (formula) value = "[formula; no cached value]";
 	value = value.replace(/\r?\n/g, " ").trim();
@@ -119,17 +124,18 @@ function boundedSpreadsheetOutput(lines: string[]): { text: string; truncated: b
 	};
 }
 
-function sheetContainsFormula(sheet: XLSX.WorkSheet | undefined): boolean {
+function sheetContainsFormula(sheet: Xlsx.WorkSheet | undefined): boolean {
 	if (!sheet) return false;
 	return Object.entries(sheet).some(([address, cell]) => !address.startsWith("!") && typeof (cell as any)?.f === "string" && (cell as any).f.length > 0);
 }
 
-export function renderSpreadsheetPreview(
+export async function renderSpreadsheetPreview(
 	buffer: Buffer,
 	workbookDisplayName: string,
 	options: SpreadsheetPreviewOptions = {},
-): { text: string; details: Record<string, unknown> } {
-	let workbook: XLSX.WorkBook;
+): Promise<{ text: string; details: Record<string, unknown> }> {
+	XLSX ??= await import("xlsx");
+	let workbook: Xlsx.WorkBook;
 	try {
 		workbook = XLSX.read(buffer, {
 			type: "buffer",

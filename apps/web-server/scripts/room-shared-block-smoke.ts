@@ -169,11 +169,10 @@ try {
 			(fs as any).renameSync = rename;
 		}
 		assert([...readLearnedEntries(learned)].join() === "a" && [...readMarks(marked).learningOff].join() === "m1", "the old files read whole");
-		assert(leftovers().length === 1 && leftovers()[0]!.includes(".marks.json.tmp-"), `the stopped learned writes took their temporary files away, the marks write left its one, got ${JSON.stringify(leftovers())}`);
+		assert(leftovers().length === 0, `the stopped writes took their temporary files away, got ${JSON.stringify(leftovers())}`);
 		addLearnedEntries(learned, ["b"]);
 		addMarks(marked, "learningOff", ["m2"]);
 		assert([...readLearnedEntries(learned)].join() === "a,b" && [...readMarks(marked).learningOff].join() === "m1,m2", "the next add finishes");
-		for (const name of leftovers()) fs.rmSync(path.join(sessions, name));
 	});
 
 	await row("7 over a file they can't read, both refuse and write nothing; the readers refuse too", () => {

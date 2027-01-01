@@ -1,0 +1,79 @@
+/* A FILE OPEN FOR WRITING (components/file-edit). The page keeps the look it is read in, so that nothing moves when a
+   person begins and ends; only what is needed to write stands here. */
+
+.file-edit { outline: none; white-space: pre-wrap; overflow-wrap: break-word; font-variant-ligatures: none; caret-color: var(--exx-text); }
+.file-edit > :last-child { margin-bottom: 0; }
+.file-edit a[role="link"] { cursor: text; }
+/* A tight list's lines stand as close as the file shows them. */
+.file-edit :is(ul, ol):not(.is-loose) > li > p,
+.file-edit :is(ul, ol):not(.is-loose) > li > .file-edit-item > p { margin: 0; }
+.file-edit .file-edit-item > :is(ul, ol) { margin: 6px 0; }
+.file-edit .task-list-item { position: relative; }
+.file-edit .task-list-item > input[type="checkbox"] { position: absolute; top: calc((1lh - 16px) / 2 + 2px); left: 2px; line-height: inherit; cursor: pointer; }
+/* A cell's words stay on their line, and a space typed at their end is seen. */
+.file-edit :is(th, td) { white-space: pre; }
+/* A table wider than the page scrolls, as it does where it is read. There its frame is told how much of it is out of sight (Markdown.tsx), here it isn't. */
+.file-edit .md-table-frame:not([data-cards]) > .md-table-scroll { overflow-x: auto; }
+/* The line under a table's head is covered in the file's page (60-calm.css): here it isn't drawn. */
+.file-edit tr:first-child > th { border-bottom-color: transparent; }
+@container (max-width: 480px) { .file-edit .md-table-frame[data-long-names] td:first-child { min-width: 8em; white-space: normal; } }
+.file-edit .code-block-tools { min-height: 34px; box-sizing: border-box; user-select: none; }
+.file-edit pre code { white-space: pre; }
+/* What the page can't show as formatted text: a formula, a picture's address, HTML. */
+.file-edit .file-edit-written { padding: 0.14em 0.38em; border-radius: 5px; background: color-mix(in srgb, var(--exx-text) 7%, transparent); color: var(--exx-text-muted); font-family: var(--exx-font-mono); font-size: 0.88em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-edit .file-edit-as-written { color: var(--exx-text-muted); }
+.file-edit .file-edit-as-written code { white-space: pre-wrap; }
+.file-edit .ProseMirror-selectednode { outline: 2px solid var(--exx-focus); outline-offset: 1px; }
+.file-edit img.ProseMirror-separator { display: inline; width: 0; height: 0; margin: 0; border: 0; }
+.file-edit-empty::before { content: attr(data-says); float: left; height: 0; color: var(--exx-text-muted); pointer-events: none; }
+.file-plain.file-edit.is-aligned, .file-code.file-edit { white-space: pre; }
+.file-plain .file-code-line::before { content: none; }
+.file-text > .file-edit { min-height: 100%; box-sizing: border-box; }
+
+/* The tools stand on a strip of their own between the head and the page. */
+.file-edit-bar { gap: 4px; height: 40px; padding-block: 0; padding-left: 8px; }
+.artifact-viewer .file-edit-bar { height: 42px; margin: 0 12px 10px; padding: 0 6px; border-radius: 14px; background: var(--calm-lifted); box-shadow: var(--calm-lifted-shadow); }
+.artifact-viewer .file-edit-tools { gap: 3px; }
+.artifact-viewer .file-edit-tools .rs-btn-icon { --btn-radius: 9px; }
+.artifact-viewer .file-edit-tools .rs-btn[aria-pressed="true"] { --btn-edge-pressed: transparent; }
+.file-edit-tools { display: flex; flex: none; align-items: center; gap: 2px; }
+.file-edit-tools .room-name-button { min-width: 74px; }
+.file-edit-tools .room-name-button > svg { margin-left: auto; }
+.file-edit-tools [aria-pressed="true"] { background: color-mix(in srgb, var(--exx-text) 9%, transparent); color: var(--exx-text); }
+.file-edit-bar .room-menu { z-index: 40; }
+/* A skill says it at the end of its tools (skill-editor.tsx), a file under its name. */
+.file-edit-saved { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 0 6px; color: var(--exx-text-muted); font-size: var(--size-meta); white-space: nowrap; }
+.file-head-line > .file-edit-saved { min-width: 0; margin: 0; padding: 0; overflow: hidden; }
+/* A narrow head ends it with dots. */
+.file-head-line > .file-edit-saved > span { overflow: hidden; text-overflow: ellipsis; }
+.file-edit-saved:is(.is-not, .is-unsaved) { color: var(--exx-text); }
+/* Full while something isn't saved, faint once all is. */
+.file-edit-save.rs-btn { flex: none; }
+.file-edit-save.rs-btn[aria-disabled] { --btn-bg-hover: transparent; }
+.file-edit-draft { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+/* At the message box: the name may be long, and what it means is said whole. */
+.composer-unsaved > span { flex: 1; white-space: normal; overflow-wrap: anywhere; }
+.composer .composer-edit-line.composer-goes.composer-unsaved { margin-bottom: 8px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--calm-raised); color: var(--exx-text); font-size: var(--size-small); line-height: 18px; }
+/* Edit is said by its word, and by its mark where the head is narrow. */
+.file-edit-open > svg { display: none; }
+@container open-file (max-width: 480px) { .file-edit-open.file-edit-open > svg { display: block; } }
+.file-edit-address.assets-rename-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; font-size: var(--size-small); }
+.file-edit-line { margin: 0; padding: 8px 16px; color: var(--exx-text-muted); font-size: var(--size-small); }
+.file-edit-ask { display: flex; flex: none; flex-direction: column; gap: 10px; margin: 8px 12px; padding: 12px 14px; border-radius: 12px; background: var(--exx-surface-card); font-size: var(--size-small); line-height: 18px; }
+.file-edit-ask p { margin: 0; }
+.file-edit-ask > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (hover: hover) and (min-width: 761px) { .artifact-viewer-head .file-edit-save.rs-btn { --btn-h: 30px; margin-right: 2px; } }
+/* A finger's size to press, a mark's to look at. */
+@media (hover: none), (max-width: 760px) { .artifact-viewer-head .file-edit-save.rs-btn { border: 4px solid transparent; background-clip: padding-box; } }
+/* In a narrow panel what can be typed as well, or is seldom pressed, gives way: "1. " begins a numbered list. */
+.file-edit-bar { container: file-edit-bar / inline-size; position: relative; z-index: 5; }
+@container file-edit-bar (max-width: 470px) {
+	.file-edit-tools > :is([aria-label="Numbers"], [aria-label="Table"]:disabled, [aria-label="Redo"]) { display: none; }
+}
+/* Each tool a finger's height. */
+@media (hover: none), (max-width: 760px) {
+	.file-edit-bar, .artifact-viewer .file-edit-bar { height: 53px; }
+	.file-edit-tools { gap: 0; }
+	.file-edit-tools .rs-btn-icon { width: 38px; }
+	.file-edit-tools .room-name-button { min-width: 66px; }
+}

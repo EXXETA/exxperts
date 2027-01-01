@@ -15,7 +15,8 @@ import { isCheckpointDensity, validateApprovedRecentContextDraft } from "./persi
 import { CHECKPOINT_PROMPT_MIN_TOKEN_BUDGET, CHECKPOINT_PROMPT_OUTPUT_RESERVE_TOKENS, checkpointPromptRealTokenBudget } from "./persistent-agent-boot.js";
 import { assertPersistentAgentAcceptsCheckpoint, getPersistentAgentStatus } from "./persistent-agent-status.js";
 import { buildPersistentAgentCheckpointTranscriptSource } from "./persistent-agent-transcript.js";
-import { maintenanceDiagnosticsRecorder, mergeCheckpointCompressionUsage } from "./persistent-agent-maintenance-worker.js";
+import { addCallUsage } from "./call-usage.js";
+import { maintenanceDiagnosticsRecorder } from "./persistent-agent-maintenance-worker.js";
 
 /**
  * The output Remember asks its worker for. Low thinking spends up to 2,048
@@ -168,7 +169,7 @@ export async function buildCheckpointProposal(raw: any, generate: CheckpointComp
 			throwIfRememberCancelled(options?.signal);
 			attempts += 1;
 			const generated = await diagnostics.generate(text, model);
-			usage = mergeCheckpointCompressionUsage(usage, generated.usage);
+			usage = addCallUsage(usage, generated.usage);
 			return generated;
 		};
 		let generated: CheckpointCompressionGenerateResult;
@@ -280,7 +281,7 @@ export async function buildCheckpointProposal(raw: any, generate: CheckpointComp
 		// too long for the budget by our own count go with the memory's short view.
 		const readAndPlan = async (readPlan: RememberPartsPlan) => {
 			const notes = await readRememberParts({ agentId: instance.agentId, roomDir: instance.rootDir, conversationId, context, plan: readPlan, generate, model, onProgress: options?.onProgress, signal: options?.signal });
-			partsUsage = mergeCheckpointCompressionUsage(partsUsage, notes.usage);
+			partsUsage = addCallUsage(partsUsage, notes.usage);
 			const input = { notes: notes.notes, parts: readPlan.parts, tail: readPlan.tail, readCount: readPlan.readCount, unread: notes.unread };
 			let finalCall = buildRememberFinalPrompt(context, input);
 			if (estimateTokens(finalCall.prompt) > readPlan.budget) finalCall = buildRememberFinalPrompt({ ...context, l1b: rememberShortMemoryView(l1b) }, input);
@@ -318,7 +319,7 @@ export async function buildCheckpointProposal(raw: any, generate: CheckpointComp
 		unread = partNotes.unread.length;
 		readNotes = partNotes.notes;
 		finalPrompt = final.prompt;
-		result.usage = mergeCheckpointCompressionUsage(partsUsage, result.usage);
+		result.usage = addCallUsage(partsUsage, result.usage);
 		targetTokens = final.targetTokens;
 		const trimmedToolOutputs = transcriptSource.items.filter((item) => item.kind === "toolResult" && String(item.text ?? "").trim().length > CHECKPOINT_PROMPT_TOOL_RESULT_TEXT_CAP).length;
 		telemetry = rememberPartsTelemetry({ l1b, prompt: final.prompt, tailTranscript: final.tailTranscript, targetTokens, budget: parts.budget, elidedItemCount: trimmedToolOutputs });
@@ -347,7 +348,7 @@ export async function buildCheckpointProposal(raw: any, generate: CheckpointComp
 		try {
 			throwIfRememberCancelled(options?.signal);
 			const shorter = await diagnostics.generate(withRetryNotice(finalPrompt, "too-long", nextLowerDensity(densityRaw)), model);
-			result.usage = mergeCheckpointCompressionUsage(result.usage, shorter.usage);
+			result.usage = addCallUsage(result.usage, shorter.usage);
 			result.attempts += 1;
 			const shorterFields = parseCheckpointCompressionFields(shorter.text).fields;
 			if (!shorter.truncated && shorterFields.body) fields = titled(repairCheckpointFields({ ...shorterFields, title: shorterFields.title || fields.title }));
@@ -532,7 +533,7 @@ async function readRememberParts(input: {
 			throwIfRememberCancelled(stop.signal);
 			try {
 				const generated = await recorder.generate(prompt, input.model);
-				usage = mergeCheckpointCompressionUsage(usage, generated.usage);
+				usage = addCallUsage(usage, generated.usage);
 				if (generated.truncated) {
 					split = "plain";
 					// Its complete lines, kept for a stretch too small to halve.
@@ -582,7 +583,7 @@ async function readRememberParts(input: {
 			throwIfRememberCancelled(stop.signal);
 			try {
 				const shorter = await recorder.generate(buildRememberPartShortenPrompt(prompt, noteTokens), input.model);
-				usage = mergeCheckpointCompressionUsage(usage, shorter.usage);
+				usage = addCallUsage(usage, shorter.usage);
 				const text = shorter.text.trim();
 				if (!shorter.truncated && text && text.length < note.length) note = text;
 			} catch (error) {

@@ -27,7 +27,7 @@
  * a fake model and a synthetic question, offline, which is how the script
  * itself is proved (`--scripted-engine-line` makes the fake write engine text
  * into its entry, to prove that check). A real run names its sign-in as the bench does: the dir
- * RECALL_BENCH_AGENT_DIR names, or a read-only copy of ~/.exxperts/agent with
+ * RECALL_BENCH_AGENT_DIR names, or from ~/.exxperts/agent with
  * --sign-in-from-home; with neither it stops before any call.
  *
  *   npx tsx scripts/memory-bench/refusal-proof.mts --data scripts/memory-bench/data/longmemeval_s_cleaned.json

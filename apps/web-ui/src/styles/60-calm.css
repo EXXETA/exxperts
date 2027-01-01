@@ -1,0 +1,371 @@
+/* THE CALM APP: one ground for the whole window, one step of grey for what lies on it, one colour for the person's own
+   words and what is on. The name floats over the chat, the words fade out under it, the box is one line until it needs
+   more, and what is as usual isn't said. */
+
+/* Doubled, to stand over each theme's own values. */
+:root:root {
+	--calm-ground: #121212;
+	--calm-raised: #1c1c1c;
+	--calm-lifted: #282828;
+	--calm-lifted-shadow: none;
+	--calm-edge: rgba(255, 255, 255, .06);
+	--calm-own: #5b5fc7;
+	--calm-own-ink: #ffffff;
+	--calm-grey-said: #2f2f2f;
+	--calm-grey-on: #ededed;
+	--calm-grey-on-ink: #141414;
+	--calm-radius: 18px;
+	/* Where one writes is the clearest place on the page. */
+	--calm-box: #1f1f1f;
+	--calm-box-edge: rgba(255, 255, 255, .16);
+	--calm-box-shadow: none;
+	--exx-canvas: var(--calm-ground);
+	--exx-surface-side: var(--calm-ground);
+	--exx-surface: #171717;
+	--exx-surface-raised: #232323;
+	--exx-surface-hover: #2c2c2c;
+	--exx-surface-box: var(--calm-raised);
+	--exx-menu-bg: #1e1e1e;
+	--exx-on: var(--calm-own);
+	--exx-on-edge: var(--calm-own);
+	--exx-on-ink: var(--calm-own-ink);
+	--user-bubble: var(--calm-own);
+	--user-fg: var(--calm-own-ink);
+}
+:root:root[data-theme="light"] {
+	--calm-ground: #ffffff;
+	--calm-raised: #f4f4f4;
+	--calm-lifted: #ffffff;
+	--calm-lifted-shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 2px 10px rgba(0, 0, 0, .05);
+	--calm-edge: rgba(0, 0, 0, .06);
+	--calm-own: #5b5fc7;
+	--calm-grey-said: #e9e9e9;
+	--calm-grey-on: #1b1b1b;
+	--calm-grey-on-ink: #ffffff;
+	--calm-box: #ffffff;
+	--calm-box-edge: rgba(0, 0, 0, .17);
+	--calm-box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 6px 20px rgba(0, 0, 0, .05);
+	--exx-canvas: var(--calm-ground);
+	--exx-surface-side: var(--calm-ground);
+	--exx-surface: #ffffff;
+	--exx-surface-raised: #eeeeee;
+	--exx-surface-hover: #e4e4e4;
+	--exx-surface-box: var(--calm-raised);
+	--exx-menu-bg: #ffffff;
+	--exx-on: var(--calm-own);
+	--exx-on-edge: var(--calm-own);
+	--exx-on-ink: var(--calm-own-ink);
+	--user-bubble: var(--calm-own);
+	--user-fg: var(--calm-own-ink);
+}
+
+/* INSIDE ONE ROOM its door's colour stands where the app has its own: the person's words, what is on, what is chosen
+   (room-look.ts makes it readable). All rooms, Settings and every list of rooms keep the app's. */
+:root:root .in-room {
+	--calm-own: var(--room-own-dark);
+	--calm-own-ink: var(--room-own-ink);
+	--exx-on: var(--calm-own);
+	--exx-on-edge: var(--calm-own);
+	--exx-on-ink: var(--calm-own-ink);
+	--user-bubble: var(--calm-own);
+	--user-fg: var(--calm-own-ink);
+	--room-ink: oklch(.8 calc(.1 * var(--room-strength, 1)) var(--room-hue));
+	--exx-plan: var(--room-ink);
+	--exx-plan-shape: var(--room-ink);
+	--exx-link: var(--room-ink);
+	--exx-focus: var(--room-ink);
+	--focus-ring: 2px solid var(--exx-focus);
+	--exx-working: var(--room-ink);
+	--exx-unseen: var(--exx-plan-shape);
+	--ring-high: var(--exx-plan-shape);
+	--ring-low: color-mix(in oklab, var(--exx-plan-shape) 50%, var(--calm-ground));
+	/* A chart begins with the room's colour; the others are chosen to be told apart from it (chart-colours.ts). */
+	--chart-1: var(--room-own-dark);
+	--chart-2: var(--room-chart-2-dark);
+	--chart-3: var(--room-chart-3-dark);
+	--chart-4: var(--room-chart-4-dark);
+	--chart-5: var(--room-chart-5-dark);
+	--chart-6: var(--room-chart-6-dark);
+}
+:root:root[data-theme="light"] .in-room {
+	--calm-own: var(--room-own-light);
+	--exx-on-edge: var(--room-own-edge);
+	--room-ink: oklch(.46 calc(.115 * var(--room-strength, 1)) var(--room-hue));
+	--exx-plan-shape: var(--room-own-edge);
+	--chart-1: var(--room-own-edge);
+	--chart-2: var(--room-chart-2-light);
+	--chart-3: var(--room-chart-3-light);
+	--chart-4: var(--room-chart-4-light);
+	--chart-5: var(--room-chart-5-light);
+	--chart-6: var(--room-chart-6-light);
+}
+/* Grey for every room, where that was chosen (Settings, Appearance): the person's words lie on a step of the page's own
+   grey, and what is on is the page's strongest, as the main button is. A picture of the choice says its own. */
+:root:root[data-room-colours="grey"] .in-room:not([data-colours]), :root:root .in-room[data-colours="grey"] {
+	--exx-on: var(--calm-grey-on);
+	--exx-on-edge: var(--calm-grey-on);
+	--exx-on-ink: var(--calm-grey-on-ink);
+	--user-bubble: var(--calm-grey-said);
+	--user-fg: var(--exx-text);
+	--room-ink: var(--exx-text);
+	--exx-plan-shape: var(--calm-grey-on);
+}
+
+/* Send is what makes those words, so in a room it has their colour, and Stop after it the same. */
+.in-room .composer .send-btn:not(.stop-btn, .voice-talk-btn, :disabled) { background: var(--exx-on); box-shadow: inset 0 0 0 1px var(--exx-on-edge); color: var(--exx-on-ink); }
+.in-room .composer .send-btn:not(.stop-btn, .voice-talk-btn, :disabled):hover { background: color-mix(in srgb, var(--exx-on) 88%, var(--exx-text)); }
+
+/* What can be pressed has one shape: round at its ends. */
+:root:root .rs-btn:not(.rs-btn-icon) { --btn-radius: 999px; }
+
+/* THE LIST OF ROOMS */
+.rooms-sidebar { border-right: 1px solid var(--calm-edge); --side-here: color-mix(in srgb, var(--exx-text) 8%, transparent); --side-hover: color-mix(in srgb, var(--exx-text) 4%, transparent); }
+:is(.rooms-sidebar-row, .side-line) { border-radius: 10px; }
+
+/* THE ROOM'S BAR: no line and no ground. The name floats in the middle, its mark at the right. */
+@media (min-width: 761px) {
+	/* In the middle while there is room: else the name makes way for the buttons, which would be cut at the page's edge. */
+	.main > .topbar { position: relative; z-index: 6; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; height: 60px; min-height: 60px; padding: 0 12px; border-bottom: 0; background: none; pointer-events: none; }
+	.main > .topbar > .left { grid-column: 2; padding: 3px 8px 3px 7px; border-radius: 999px; background: var(--calm-raised); box-shadow: 0 0 0 1px var(--calm-edge), 0 6px 18px rgba(0, 0, 0, .12); pointer-events: auto; }
+	/* Said under the name: beside it, it would push the name out of the middle. Where the chat says it, it says it alone. */
+	.main > .topbar .room-opens { position: absolute; top: calc(100% + 4px); left: 50%; padding: 3px 12px; border-radius: 999px; background: var(--calm-raised); box-shadow: 0 0 0 1px var(--calm-edge); transform: translateX(-50%); }
+	.room-frame:has(.room-opening, .chat-on-its-way) .room-opens { display: none; }
+	.main > .topbar > .topbar-actions { grid-column: 3; justify-self: end; margin-right: 0; pointer-events: auto; }
+	/* In the app's own window the bar moves the window too: between the name and its marks it can always be taken. */
+	html.desktop-app:not(.room-window, .small-window) .workbench:not(.with-right-pane) > .main > .topbar > .topbar-actions { margin-left: 52px; }
+	@media (max-width: 1300px) { .workbench.with-right-pane > .main .way-back-words { display: none; } }
+	/* Pressed anywhere it opens the room's settings, so all of it answers the pointer. */
+	.main > .topbar > .left:has(button.room-name-button:is(:hover, [aria-expanded="true"])) { background: color-mix(in srgb, var(--exx-text) 5%, var(--calm-raised)); }
+	.topbar .rs-btn.room-name-button { --btn-pad: 5px; --btn-bg-hover: transparent; --btn-bg-press: transparent; }
+	.topbar + .messages-frame { margin-top: -60px; }
+	.topbar + .messages-frame > .messages { padding-top: 84px; scroll-padding-top: 68px; }
+	/* What was said earlier leaves softly before it comes to the name: no words run behind it. */
+	.topbar + .messages-frame .assistant-markdown .md-table-frame:not([data-more-left], [data-more-right], [data-cards]) thead th { top: -24px; box-shadow: 0 -24px var(--exx-surface-card), 0 -48px var(--exx-surface-card), 0 -64px var(--exx-surface-card); }
+	.topbar + .messages-frame::before { z-index: 4; height: 66px; background: linear-gradient(var(--bg) 50px, color-mix(in srgb, var(--bg) 60%, transparent) 58px, transparent); }
+	:is(.topbar-actions, .att-head) .rs-btn-icon.rs-btn-icon.rs-btn-icon { --btn-h: 36px; --btn-radius: 50%; --btn-bg: var(--calm-raised); --btn-bg-hover: color-mix(in srgb, var(--exx-text) 6%, var(--calm-raised)); --btn-fg: var(--exx-text-soft); width: 36px; outline: 1px solid var(--calm-edge); outline-offset: 0; &:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; } }
+}
+/* A long table's head stays while its rows go under it, softly too: a row cut in two looked like a fault. */
+.assistant-markdown .md-table-frame:not([data-more-left], [data-more-right], [data-cards]) thead th::after { content: ""; position: absolute; top: 100%; right: 0; left: 0; height: 10px; background: linear-gradient(var(--exx-surface-card), transparent); pointer-events: none; }
+/* The door is pressed as its name is: both open the room's settings. */
+.topbar > .left { position: relative; & > .topbar-home-btn { z-index: 1; } }
+.topbar button.room-name-button { position: static; }
+/* On a phone the whole line does, and a gear at its end says so. */
+.room-name-more { display: none; }
+@media (max-width: 760px) {
+	.topbar :is(.left, .title-stack, .room-name-holder) { flex: 1 1 auto; min-width: 0; }
+	.topbar .rs-btn.room-name-button { width: 100%; }
+	.topbar .room-name-button > .title { flex: 1 1 auto; text-align: start; }
+	.room-name-more { display: grid; flex: none; place-items: center; width: 32px; height: 32px; color: var(--exx-text-soft); }
+	/* The same here: the name takes its words' width, and never the whole line. */
+	html.desktop-app:not(.room-window, .small-window) .topbar > .left { flex: 0 1 auto; max-width: calc(100% - 64px); }
+}
+/* At its foot the chat runs down to the box, and only its last line goes softly: no band, no veil, no empty strip. */
+.messages-frame::after { content: ""; position: absolute; z-index: 1; right: 14px; bottom: 0; left: 0; height: 24px; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 28%, transparent) 40%, color-mix(in srgb, var(--bg) 68%, transparent) 75%, var(--bg)); pointer-events: none; }
+
+/* Another room's question hangs under the name, in the middle of the chat as the name is. */
+@supports (justify-self: anchor-center) {
+	@media (min-width: 761px) and (min-height: 561px) {
+		html[data-shows-bar][data-shows-bar][data-shows-bar] .room-asks-note.is-shown { position-anchor: --room-name; top: calc(58px + var(--win-line, 0px)); right: 0; left: 0; width: max-content; min-width: 0; max-width: 440px; justify-self: anchor-center; translate: none; padding: 5px 5px 5px 12px; border-radius: 16px; position-try-fallbacks: none; }
+	}
+}
+/* On a phone it takes two lines at most, and the chat begins under it. */
+@media (max-width: 760px) {
+	.room-asks-note.room-asks-note.is-shown > p { -webkit-line-clamp: 2; }
+	html[data-another-asks] .messages-frame > .messages { padding-top: 80px; scroll-padding-top: 72px; }
+}
+
+/* WHAT WAS SAID: the person's words in the room's colour, the room's on the page itself. */
+.bubble-row.user { --own-width: min(76%, 560px); }
+.bubble-col.user { max-width: var(--own-width); }
+.bubble.user, .bubble-col.user > .bubble.user { padding: 9px 15px; border-radius: 20px; }
+/* What else stands in them (a quoted line, a file, Show more) is read on their colour and not on the page's. */
+.bubble.user {
+	--exx-text: var(--user-fg);
+	--exx-text-soft: var(--user-fg);
+	--exx-text-muted: var(--user-fg);
+	--fg: var(--user-fg);
+	--fg-soft: var(--exx-text-soft);
+	--muted: var(--exx-text-muted);
+	--exx-link: var(--user-fg);
+	--exx-plan: var(--user-fg);
+	--exx-border-card: color-mix(in srgb, var(--user-fg) 30%, transparent);
+	--exx-divider: var(--exx-border-card);
+}
+/* The room's words lie on a step of grey, as wide as they need and no wider than one reads well. What needs the width, as a table, has the chat's, and the words around it stay as they were set: none moves when it comes. */
+.messages, .side-chat { --said-inset: 15px; @media (max-width: 760px) { --said-inset: 13px; } }
+.bubble.answer { width: fit-content; max-width: min(100%, 620px); padding: 10px var(--said-inset, 15px); border-radius: 20px; background: var(--calm-raised); }
+/* The side chat lies on that grey itself. */
+.side-chat-thread { --calm-raised: color-mix(in srgb, var(--exx-text) 8%, var(--exx-surface-box)); }
+.bubble.answer:has(table, pre, img, iframe, .figure-card) { max-width: 100%; & > .assistant-markdown > :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6, hr, div, section):not(:has(table, pre, img, iframe, .figure-card), .figure-card) { max-width: calc(620px - 2 * var(--said-inset, 15px)); } }
+/* A table in them has no frame of its own and runs from edge to edge, so it loses nothing to the bubble's own space. */
+.bubble.answer { --exx-surface-card: var(--calm-raised); }
+.bubble.answer .assistant-markdown > :is(.figure-table, .md-table-frame) { width: calc(100% + 2 * var(--said-inset, 15px)); max-width: none; margin-inline: calc(-1 * var(--said-inset, 15px)); border-width: 1px 0; border-radius: 0; }
+/* Where one begins or ends them it takes their corners. */
+.bubble.answer .assistant-markdown > :is(.figure-table, .md-table-frame) { &:first-child { margin-top: -10px; border-top: 0; border-radius: 20px 20px 0 0; } &:last-child { margin-bottom: -10px; border-bottom: 0; border-radius: 0 0 20px 20px; } &:only-child { border-radius: 20px; } }
+.bubble.answer .md-table-frame:not([data-cards]) :is(th, td):first-child { padding-left: var(--said-inset, 15px); }
+/* The small lines beside it start where its words do. */
+.wk-card, .wk-thought, .wk-job.is-told { width: 100%; margin-left: calc(var(--said-inset, 15px) - 15px); }
+/* ONE DISTANCE in a chat: between a question and its answer, an answer and the next question, and over and under a line or a card. The marks of a message stand beside it and take none of it. */
+.messages { --told-gap: 20px; gap: var(--told-gap); @media (hover: none) { --told-gap: 16px; } }
+:is(.messages, .kept-messages, .call-said-words) > .transcript-turn > * { margin-block: 0; }
+/* What the room says in several goes lies close together, and so do two lines. */
+:is(.messages, .kept-messages) > .transcript-turn > :is(.bubble-row:has(> .bubble-col > .answer) + .bubble-row:has(> .bubble-col > .answer), .quiet-line + .quiet-line, .quiet-line + .sr-only + .quiet-line) { margin-top: calc(8px - var(--told-gap)); }
+/* THE ROOM BESIDE A MESSAGE for its marks. A wide window has it beside the chat's column; as far as it is missing there, answers, tables and cards are that much narrower, for good: nothing changes as one points at them. */
+@media (hover: hover) {
+	.messages { padding-bottom: calc(36px + var(--phone-keyboard-lift, 0px)); }
+	.messages-frame { container: room-chat / inline-size; }
+	.bubble-row, .steps-beside { --beside: 78px; }
+	:is(.messages, .kept-messages) > .transcript-turn > :is(.bubble-row, .steps-beside), .messages > .transcript-turn > .queued-messages > .bubble-row { --beside: clamp(0px, 78px - max(8px, (100cqw - 30px - var(--chat-rail-width)) / 2), 78px); }
+	.bubble-row > .bubble-col:not(.user) > :is(.bubble, .made-files, .not-saved-files, .answer-yes) { box-sizing: border-box; max-width: calc(100% - var(--beside)); }
+	/* Waiting, sent or not sent, a message keeps one width. */
+	.bubble-row.user { --own-width: min(85%, 760px, 100% - var(--beside)); }
+}
+/* A file it made lies under them as they do: no frame, the same grey, close by. */
+.transcript-turn .bubble.answer ~ .made-files { margin-top: 8px; & > .made-card { border-color: transparent; border-radius: 20px; background: var(--calm-raised); } }
+.transcript-turn > :is(.learned-lines, .nothing-opened, .system-line.failure-line:not(.is-folded)), .transcript-turn > .queued-messages > .failure-line, .transcript-turn > .said-early > .nothing-opened { box-sizing: border-box; padding-inline: var(--said-inset); }
+.transcript-turn :is(.call-entry-head, .task-asked > button) { padding-inline: var(--said-inset); }
+/* WHAT THE APP TELLS IN A CHAT: a note, a task made or run, a file deleted, a stop, what was sent, refused or failed. One look for all: in the middle of the chat, small, one even grey, no word heavier or underlined, its sign before the first word and what can be done with it behind the last. */
+.transcript-turn { --told-width: min(480px, 100% - 12px); & .learned-line:has(> .learned-note-row > .line-undo) { --told-width: min(480px, 100% - 56px); } }
+.transcript-turn > :is(.learned-lines, .learned-line, .nothing-opened, .task-asked, .call-entry), .transcript-turn > .said-early > .nothing-opened, .transcript-turn :is(.answer-stop-line, .changes-line) { justify-content: center; align-items: center; text-align: center; }
+.transcript-turn :is(.learned-lines, .learned-line-head, .learned-act, .call-entry-head, .task-asked > button, .task-asked > div, .nothing-opened, .answer-stop-line, .changes-line, .changes-line-open),
+.transcript-turn :is(.wk-card[data-live="0"]:not(.wk-job), .wk-job.is-told) > .wk-head { font-size: var(--size-meta); line-height: 18px; text-align: center; text-wrap: balance; }
+.transcript-turn :is(.learned-line-head, .learned-act, .call-entry-head, .task-asked > button, .nothing-opened), .transcript-turn :is(.wk-card[data-live="0"]:not(.wk-job), .wk-job.is-told) > .wk-head { padding-block: 0; }
+.transcript-turn > .quiet-line > :is(.wk-card[data-live="0"]:not(.wk-job), .wk-job.is-told) > .wk-head { max-width: var(--told-width); margin-inline: auto; }
+.transcript-turn .wk-job.is-told .wk-lbl { display: inline; }
+.transcript-turn .quiet-line :is(.wk-head, .wk-job > .wk-head > .wk-label) > .wk-ic { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2.5px; translate: none; }
+.transcript-turn .task-asked > button { display: inline-block; }
+.transcript-turn .memory-line-sign { display: inline-block; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2.5px; & > svg { display: block; width: 14px; height: 14px; } & > .room-mark { display: block; margin: -1px; } }
+.transcript-turn .call-entry-head { justify-content: center; gap: 0; width: fit-content; max-width: var(--told-width); margin-inline: auto; & > .memory-line-sign { flex: none; } }
+/* A line and its word run on as one sentence, and break as one. */
+:is(.transcript-turn > .learned-lines, .transcript-turn .box-room-after-lines, .transcript-turn) > .learned-line { max-width: var(--told-width); margin-inline: auto; align-items: center; text-align: center; padding-block: 0; & > .learned-note-row { display: block; text-wrap: balance; } & > .learned-line-head, & > .learned-note-row > .learned-line-head { padding: 0; } & > .learned-note-row > .learned-line-head { display: inline; } & .memory-line-words { display: inline; } & > :is(p, form, .learned-notes, .sched-sure, .sched-line) { margin-inline: 0; } }
+.transcript-turn .task-line .memory-line-words { & > * { margin-inline-end: 0; } & > .memory-line-sign { margin-inline-end: 5px; } & b { color: inherit; font-weight: inherit; } }
+/* The way back, where the place a press leads to has none: a sign behind the words that takes no room, so nothing moves as it comes. */
+.line-undo { position: relative; display: inline-block; width: 0; height: 14px; vertical-align: -2.5px; & > button { position: absolute; top: -5px; left: 3px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--exx-text-muted); cursor: pointer; transition: opacity 120ms ease; &:hover { color: var(--exx-text); } &:focus-visible { outline: 2px solid var(--exx-focus); } } }
+@media (hover: hover) {
+	.line-undo > button { opacity: 0; }
+	.learned-line:is(:hover, :focus-within) .line-undo > button { opacity: 1; }
+	.transcript-turn .answer-stop-line > .rs-btn { opacity: 0; transition: opacity 120ms ease; }
+	.transcript-turn .bubble-row:is(:hover, :focus-within) .answer-stop-line > .rs-btn { opacity: 1; }
+}
+/* What else can be done with it is one more word of the line, a little darker, so it is found without a mark. */
+.transcript-turn :is(.learned-act:not(.task-offer *), .answer-stop-line > .rs-btn) { color: var(--exx-text-soft); text-decoration: none; &:is(:hover, :focus-visible) { color: var(--exx-text); } }
+.transcript-turn .learned-note-row > .learned-act { margin-inline-start: 10px; padding-block: 0; line-height: inherit; }
+.transcript-turn .answer-stop-line { margin-top: var(--told-gap); &:first-child { width: 100%; margin-top: 0; } & > .rs-btn { min-height: 0; height: auto; margin-inline-start: 10px; padding: 0; border: 0; background: none; font: inherit; } }
+.transcript-turn .bubble-col > .changes-line { margin-top: var(--told-gap); & > .changes-line-open { position: relative; min-height: 0; padding-block: 0; } }
+/* Steps that only led to the answer (work-card.tsx, TurnCard): nothing of them shows until the answer's menu opens them, under it. */
+.steps-beside { box-sizing: border-box; width: min(var(--chat-rail-width), 100%); }
+.transcript-turn > .steps-beside:not([data-open], .is-alone) { display: none; }
+/* Open, they are a card of the answer as a file of it is: no frame, the same grey, close under it. Its head closes it. */
+.steps-beside[data-open] > .wk-turn { box-sizing: border-box; width: fit-content; min-width: min(340px, 100%); max-width: calc(100% - var(--beside, 0px)); margin: 0; padding: 0 0 2px; border-radius: 20px; background: var(--calm-raised); }
+:is(.messages, .kept-messages) > .transcript-turn > .steps-beside[data-open] { margin-top: calc(8px - var(--told-gap)); }
+.transcript-turn > .steps-beside[data-open] > .wk-turn[data-live] > .wk-head { display: flex; align-items: center; gap: 8px; width: 100%; max-width: none; min-height: 40px; padding: 0 12px 0 var(--said-inset, 15px); text-align: start; & > .wk-label { color: var(--exx-text); } & > svg { flex: none; width: 14px; height: 14px; margin-left: auto; } }
+.transcript-turn > .steps-beside:not([data-open]) > .wk-turn > .wk-head { width: fit-content; min-height: 20px; margin-inline: auto; padding: 0; }
+/* Under an answer stopped before its first word there is no menu: a word under the stop line opens them, in the space there is. */
+:is(.messages, .kept-messages) > .transcript-turn > .steps-beside.is-alone:not([data-open]) { margin-top: calc(4px - var(--told-gap)); }
+@media (hover: hover) {
+	.steps-beside.is-alone:not([data-open]) { height: 0; & .wk-head { opacity: 0; transition: opacity 120ms ease; } }
+	.transcript-turn:is(:has(> :not(.bubble-row.user):hover), :has(> :not(.bubble-row.user) :focus-visible)) > .steps-beside .wk-head { opacity: 1; }
+}
+/* A picture that was sent stands over the words by itself, on the page. */
+.bubble-col.user > .user-attachment-thumbs { justify-content: flex-end; margin: 0 0 6px; }
+.bubble-col.user.others > .user-attachment-thumbs { justify-content: flex-start; }
+.bubble-col.user .user-attachment-thumb { border-radius: 16px; }
+.bubble-col.user .user-attachment-thumb-img { max-height: 240px; }
+/* A file's mark is drawn in the words' colour: its paper is the page's elsewhere, which is black on a light door's colour in the dark. */
+.bubble.user .file-mark { --kind: var(--user-fg); --exx-surface-card: transparent; }
+.bubble.user .user-attachment-chip { border-color: color-mix(in srgb, var(--user-fg) 40%, transparent); }
+/* While a question waits, Stop is the quieter thing to press: in full colour right under it, it was taken for the yes. */
+.above-composer-dock:has(.ask-panel) ~ .composer .stop-btn:not(:disabled) { background: color-mix(in srgb, var(--exx-text) 10%, transparent); box-shadow: none; & > span { background: var(--exx-text); } }
+
+/* An answer comes softly, once: what is said after its first words only joins it. */
+.bubble-row.is-new .bubble { animation: calm-comes .2s ease-out; }
+@keyframes calm-comes { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .bubble-row.is-new .bubble { animation: none; } }
+
+/* THE BOX: one line of text high. */
+.composer { padding-top: 3px; }
+.composer:not(.memory-ask-box) .composer-box {
+	--composer-control-size: 32px;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: end;
+	gap: 0 6px;
+	padding: 6px;
+	border-color: var(--calm-box-edge);
+	border-radius: 23px;
+	background: var(--calm-box);
+	box-shadow: var(--calm-box-shadow);
+	&:focus-within { box-shadow: var(--calm-box-shadow); }
+	& > * { grid-column: 1 / -1; }
+	& > .composer-box-bottom { display: contents; }
+	& > .composer-box-bottom > .composer-box-status { grid-column: 1; grid-row: 9; }
+	& > .composer-input { grid-column: 2; grid-row: 9; align-self: center; margin: 0; padding: 0; }
+	& > .composer-box-bottom > .composer-box-controls { grid-column: 3; grid-row: 9; gap: 4px; }
+	&.is-tall > .composer-input, &:has(> .composer-box-bottom > .voice-bar) > .composer-input { grid-column: 1 / -1; grid-row: 8; padding: 6px 10px 6px; }
+	/* While somebody dictates, the wave and what ends it stand under the words, beside Send. */
+	& > .composer-box-bottom > .voice-bar { grid-column: 1 / 3; grid-row: 9; }
+	& > .composer-input textarea { min-height: 32px; padding-block: 5px; line-height: 22px; }
+	& :is(.send-btn, .icon-btn, .room-menu-button, .voice-mic-btn) { border-radius: 50%; }
+}
+.composer .composer-box:has(textarea:focus) { border-color: color-mix(in srgb, var(--exx-text) 22%, transparent); }
+.composer-box .composer-box-controls > * { --composer-control-size: 32px; }
+.composer-box .rs-btn-icon.room-menu-button { --btn-h: 32px; --btn-radius: 50%; --btn-bg: color-mix(in srgb, var(--exx-text) 7%, transparent); width: 32px; min-width: 32px; }
+:root:root .composer:not(.memory-ask-box) .composer-box .room-menu { top: auto; right: auto; bottom: calc(100% + 12px); left: -6px; }
+
+/* A ROOM BEFORE ITS FIRST WORD: one question, and a few things to press, each a button of its own. */
+.empty-chat { gap: 24px; }
+.empty-chat-starters { display: grid; gap: 8px; width: min(420px, 100%); & button { grid-template-columns: 16px minmax(0, 1fr); width: 100%; margin: 0; padding: 6px 16px; border-radius: 22px; background: var(--calm-box); box-shadow: inset 0 0 0 1px var(--calm-box-edge); } }
+
+.room-name-door { display: grid; padding: 0; border: 0; border-radius: 16px; background: none; cursor: pointer; }
+
+/* THE BOX that asks all rooms, and the small chat's: the same box. */
+.memory-ask-box .composer-box { display: flex; flex-flow: row wrap; align-items: end; gap: 0 4px; min-height: 46px; padding: 6px; border-color: var(--calm-box-edge); border-radius: 23px; background: var(--calm-box); box-shadow: var(--calm-box-shadow); }
+.memory-ask-box .ask-under-row { display: contents; & > * { order: 3; } & > .ask-gap { display: none; } }
+.memory-ask-box .ask-under-row .rs-btn { --btn-h: 32px; --btn-radius: 999px; }
+.memory-ask-box.composer textarea { order: 2; flex: 1; width: auto; min-width: 120px; min-height: 32px; padding: 5px 6px; line-height: 22px; }
+.memory-ask-box.is-tall { & textarea { order: 0; flex: 1 0 100%; padding: 6px 10px; } & .ask-gap { display: block; order: 2; } }
+.memory-ask-box .send-btn { margin-left: 0; border-radius: 50%; }
+.memory-ask-box .ask-under-row > .model-pick-control { margin-bottom: 2px; }
+.memory-ask-box .voice-mic-btn { color: var(--exx-text-soft); }
+.memory-ask-ideas button { border-radius: 999px; background: none; box-shadow: inset 0 0 0 1px var(--calm-edge); color: var(--exx-text-soft); }
+/* No thanks reaches as near the card's edge as its focus ring has room for. */
+.landing .jobs.is-offer .job-buttons { margin-right: -10px; }
+.landing .jobs.is-offer { flex-wrap: nowrap; padding: 12px 14px; border-radius: var(--calm-radius); background: var(--calm-raised); box-shadow: inset 0 0 0 1px var(--calm-edge); }
+
+/* ON A PHONE */
+/* In the phone app the box's buttons are 44 high: the + stands in the middle of the line with them, and takes a finger as they do. */
+html.phone-app .composer:not(.memory-ask-box) .composer-box-status { display: flex; align-items: center; min-height: 44px; }
+html.phone-app .composer-box .rs-btn-icon.room-menu-button, html.phone-app .memory-ask-box .ask-under-row .rs-btn { position: relative; }
+html.phone-app .composer-box .rs-btn-icon.room-menu-button::before, html.phone-app .memory-ask-box .ask-under-row .rs-btn::before { content: ""; position: absolute; inset: -6px; }
+@media (max-width: 760px) {
+	/* The bars over a page are of its own ground. */
+	:root:root :is(.main > .topbar, .main > .room-places) { border-bottom: 0; box-shadow: none; }
+	/* A finger's height reaches past the line, which stays as low as it is. */
+	.memory-ask-box .ask-under-row > .model-pick-control { margin-block: -6px; }
+	/* A menu or a notice over the box stands before the chat's soft edge and a table's Copy (z-index 3). */
+	.composer { position: relative; z-index: 3; }
+	/* On a shared server Remember stands in the box, and a button an edition adds: the words have the line over them. */
+	.composer:not(.memory-ask-box) .composer-box:has(.composer-actions > :is(.checkpoint-split, .rs-btn-wraps)):not(:has(> .composer-box-bottom > .voice-bar)) {
+		& > .composer-input { grid-column: 1 / -1; grid-row: 8; padding: 6px 10px 6px; }
+		& > .composer-box-bottom { display: flex; grid-row: 9; align-items: flex-end; gap: 6px; min-width: 0; }
+		& > .composer-box-bottom > .composer-box-status { flex: none; }
+	}
+	.landing .jobs.is-offer { flex-wrap: wrap; }
+	.empty-chat-starters .empty-chat-icon { grid-row: auto; }
+}
+/* A hint too long for a narrow box ends in dots: both the box and its hint have to say so. */
+.composer-box textarea:placeholder-shown { text-overflow: ellipsis; }
+.composer-box textarea::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--exx-text-muted); }
+
+/* On a phone what a row is about comes before when it was. */
+@media (max-width: 760px) {
+	.sched-lists .list-row:not(.is-whole) .list-row-title { white-space: normal; }
+	.sched-lists .list-row:not(.is-whole) .list-row-title > span { white-space: normal; }
+}
+/* The models open over the box with a little air, so the two are read as two things. */
+.composer .model-pick-panel:not(.model-pick-sheet) { margin-bottom: 8px; }
+.rooms-sidebar .side-mark { border-radius: 50%; }
+/* What is said about a message stands right over its words, after the + in the box. */
+:is(.composer-ask-hint, .composer-edit-line, .composer-room-gone) { padding-left: 51px; }
+/* Longer words take the whole width of the box, over its buttons. */
+.composer:has(.composer-box.is-tall) :is(.composer-ask-hint, .composer-edit-line, .composer-room-gone) { padding-left: 23px; }

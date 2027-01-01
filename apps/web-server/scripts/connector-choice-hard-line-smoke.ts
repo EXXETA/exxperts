@@ -9,7 +9,7 @@
 // model and a real connector, as connector-refusal-ways-smoke.ts does. Row 5
 // turns on the shared-server switch, which stays on, so it runs last, after row 6.
 // Run: npx tsx apps/web-server/scripts/connector-choice-hard-line-smoke.ts
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -18,7 +18,8 @@ import { fileURLToPath } from "node:url";
 
 import { markedConnector } from "./smoke-marked-connector.js";
 import { modelGateway } from "./smoke-model-gateway.js";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -207,12 +208,7 @@ async function roomOpenAcrossAMove(): Promise<{ first: string; second: string; b
 		const saveEntries = (url: string) => fs.writeFileSync(connectorsFile, JSON.stringify({ mcpServers: { standin: standIn, moving: { url } } }), { mode: 0o600 });
 		saveEntries(first);
 		const port = await freePort();
-		server = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: webServerDir,
-			env: { ...process.env, ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv,
-		});
+		server = startSmokeServer({ env: { ...process.env, ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv });
 		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 		server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 		await waitForServer(server, `http://127.0.0.1:${port}`, 60_000);

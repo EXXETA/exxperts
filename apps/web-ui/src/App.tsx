@@ -1,142 +1,306 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { CreateRoomDialog, RoomsSidebar, type SidebarScreen } from "./components/rooms-sidebar";
-import { AttachmentsBrowser, PanelButton } from "./components/attachments-panel";
-import { findFolderFile, type FolderFileShown, type FoldersShown } from "./components/folder-files";
-import { PANEL_FILE_DRAG, type PanelFileDrag, readPanelFileDrag } from "./panel-file-drag";
-import { keepRoomPanelTab, MemoryPanel, readRoomPanelTab, type RoomPanelTab } from "./components/memory-tab";
-import { AssetViewerFooter, FolderFileFooter } from "./components/asset-viewer-footer";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import type { RoomLook } from "../../web-server/src/room-look-choice";
+import { lastWroteIn, openRoomWaits, whoseRoomLabel, withOpenRoomWords } from "./room-row-words";
+import type { RoomIdea } from "./components/room-ideas";
+import { CreateRoomDialog, RoomsSidebar, type SidebarRoomWays, type SidebarScreen } from "./components/rooms-sidebar";
+import { Finder } from "./components/finder";
+import { asksFirst, filesFirst, whenAsked } from "./files-first";
+import { useFinderJump } from "./finder-jump";
+import { PanelCountsOf } from "./room-panel-counts";
+import { useRoomModelComesAndGoes } from "./room-model-comes-and-goes";
+import { FirstRun } from "./components/first-run";
+import { FirstRunLater, useFirstJobLater } from "./components/first-run-later";
+import { AttachmentsBrowser, giveFocusToSideButton, PanelOpener } from "./components/attachments-panel";
+import { downloadFolderFile, findFolderFile, type FolderFileShown, type FilesAsShown, foldersRead, NOT_DOWNLOADED_LINE, notOpenedLine, readFoldersAhead, takeAction } from "./components/folder-files";
+import { PANEL_FILE_DRAG, type PanelFile, readPanelFileDrag } from "./panel-file-drag";
+import { setSettingsOpener } from "./components/settings-words";
+import { type GuidePlace, setGuidePlaceOpener } from "./guide-places";
+import { BrowserPanel } from "./components/room-browser";
+import { MemoryImportHost, roomForImport, saveAlong } from "./components/memory-import";
+import { MemoryPanel } from "./components/memory-tab";
+import type { FileAbout } from "./components/file-head";
+import { slidesForRoom } from "./slides-for-room";
+import { FileLine } from "./components/file-line";
+import { fileExtension } from "./components/file-peek";
+import { deleteFolderFile, folderFilesChanged, onLeftUnsaved, putBackFolderFile, renameFolderFile } from "./folder-changes";
+import { AssetViewerFooter, fileDownloadUrl, FolderFileFooter } from "./components/asset-viewer-footer";
 import { ToastStack, type ToastView } from "./components/toast-stack";
 import { isRoomFromRoomLine, NewRoomFromRoomDialog, RoomLinesContext, type RoomLinesActions } from "./components/new-room-from-room";
-import { NEW_ROOM_FROM_ROOM_ENTRY, NEW_ROOM_REFUSALS, UNDO_FAILED } from "./new-room-from-room-copy";
+import { NEW_ROOM_REFUSALS, UNDO_FAILED } from "./new-room-from-room-copy";
 import { useNewSince } from "./new-since";
 import { noticeTimeout } from "./notice-timeout";
+import { RoomAsksNote, type RoomThatAsks } from "./components/room-asks-note";
 import { readReviseConflicts, reviseConflictSentence } from "../../web-server/src/revise-conflict-notice";
 import { modelNotOnAccountSentence, providerAccountName } from "../../web-server/src/model-not-on-account";
 import { credentialGoneOf, credentialGoneWhy, credentialGoneWords, providerCredentialClause, roomModelUnavailableLine, sharedCredentialState, type CredentialKey } from "../../web-server/src/model-not-offered";
-import { connectorPlaced, pythonWaitOf } from "../../web-server/src/web-client-event-projection";
+import { browserStepNowOf, computerWaitOf, connectorPlaced, pythonWaitOf } from "../../web-server/src/web-client-event-projection";
 import { RECONNECT_QUIETLY_CLOSE_CODE } from "../../web-server/src/close-codes";
 import { deletableMessages } from "../../web-server/src/deletable-message";
 import { assetDisplayTitle, assetTemplateShortName, projectAssetRows, rowShelfFileName, shelfTruthForRoom, type AssetLedgerRowInput, type AssetRowView, type ShelfFileRowInput } from "./assets-panel";
-import { commitRoomFileDelete, fileToBase64, listRoomFiles, renameRoomFile, roomFileUrl, saveRoomFileToFolder, stageRoomFileDelete, undoRoomFileDelete, uploadRoomFile, type RoomShelfFile } from "./room-files-api";
+import { commitRoomFileDelete, fileNotAdded, fileToBase64, listRoomFiles, onRoomFilesChanged, renameRoomFile, roomFileUrl, saveRoomFileToFolder, stageRoomFileDelete, undoRoomFileDelete, uploadRoomFile, type RoomShelfFile } from "./room-files-api";
 import { chooseSystemFolder, fetchPersistentRoomWorkspaceDefault, NO_FOLDER_WINDOW_CODES, savePersistentRoomWorkspaceDefault } from "./persistent-room-workspace-api";
 import { shownRoomName } from "../../web-server/src/room-name";
 import { ROOM_FILES_PREFIX, roomControls, SHARED_ROOM_EDIT_WORDS, sharedRoomLabel } from "../../web-server/src/shared-room-label";
 import { ROOM_MODEL_READ_ONLY_LINE, RoomReadOnly, roomModelsDamagedSentence } from "./room-read-only";
 import { CONVERSATION_TOO_LARGE } from "../../web-server/src/thread-items-by-id";
-import { memoryChangedElsewhere, onMemoryChanged } from "./memory-entries-api";
-import { roomNotesMissed } from "./room-notes-now";
+import { fetchMemoryEntries, memoryChangedElsewhere, onMemoryChanged, onMemoryWritten } from "./memory-entries-api";
+import { readLinesAhead, roomNotesMissed } from "./room-notes-now";
+import { readRecentAhead } from "./memory-take-back";
+import { readArchiveAhead } from "./components/memory-notes";
 import { linkedRoomDef, noteBoxDef, noteViewDef, ROOMS_CHANGED_EVENT, roomTopbarControlsFor, type NotePerson } from "./room-additions";
 import { copyAnswer } from "./answer-copy";
 import { useCopiedFlag } from "./components/CopyButton";
 import { Dashboard } from "./components/Dashboard";
+import { UsageBack } from "./components/usage-parts";
 import { ScheduledPage } from "./components/scheduled-page";
-import { SHARED_USAGE_HEADING, SHARED_USAGE_LINE } from "./usage-words";
+import { readRoomSettingsAhead, readSettingsAhead } from "./settings-ahead";
+import { RoomJobsDock } from "./components/room-jobs";
+import { useReadCameDue, useRemindersKnown, useRoomsWithDue } from "./due-reminders";
+import { RemindersHere, RemindersInFrame } from "./components/due-reminders";
+import { AskAllRooms } from "./components/ask-all-rooms";
+import { ReportPane } from "./components/report-pane";
+import { ChangesPanel } from "./components/changes-panel";
+import type { FileStep } from "../../web-server/src/room-folder-shapes";
+import { backFromReport, leaveReport, useWantedReport } from "./open-report";
+import { OpenRoomFile } from "./everyday-apps/mail-files";
+import type { OpenedPlace } from "./components/file-previews/place-in-file";
+import type { FilePlace } from "../../web-server/src/file-place";
+import { SHARED_USAGE_HEADING, SHARED_USAGE_LINE, SHARED_USAGE_NAV_HOVER } from "./usage-words";
+import { PartBoundary } from "./components/app-error-boundary";
 import { InRoomChatShellView, newestFailureLineId, RoomFrame, stoppedNoticeShows, type ComposerNotes, type ConnectionStopped, type LastMessageEdit, type TeamNotes } from "./components/in-room-chat";
-import type { LearnedLines } from "./components/learned-line";
+import type { LearnedLines, LearnedPlace } from "./components/learned-line";
 import type { ForgottenRows } from "./components/forgotten-notes-row";
 import { BACK_TO_ROOMS_LABEL } from "./back-to-rooms-label";
+import { withSince } from "./clock";
 import { composerHint } from "./composer-hint";
-import { AskedAnswers, AskedRoom, type AskedEnd, type FailureLineActions, type LineDraft } from "./components/Message";
-import { BashModeChip } from "./components/BashModeChip";
+import { sentByTask } from "./components/scheduled-prompt-line";
+import { SayInRoom } from "./components/made-files";
+import { answerForYes } from "./yes-question";
+import { AskedAnswers, AskedRoom, type AskedEnd, type FailureLineActions, type LineDraft, NotDoneAnswer, QueuedBubbles, StoppedAnswer, YesToAnswer, type MessageAttachmentAccess } from "./components/Message";
 import { isMacPlatform, isTouchScreen, roomSettingsChordHint } from "./platform";
 import { confirmChoice, confirmDialog } from "./components/confirm-dialog";
+import { roomGroups } from "./home-room-order";
+import { roomIsBroken } from "./room-row-words";
 import { useHomeRoomOrder } from "./use-home-room-order";
-import { FILES_AND_MEMORY_LABEL, MEMORY_SWITCH_VIEW_ONLY, MEMORY_SWITCH_WHILE_ANSWERING, NOTHING_TO_MAINTAIN_SENTENCE, nothingToMaintain, rememberGone, ROOM_SETTINGS_LABEL, UNDO_SAVE_CONFIRM_BODY } from "./memory-surface-copy";
+import { CLEAR_SCREEN, CLEAR_SCREEN_LINE, MEMORY_PAUSED_UNTIL, MEMORY_SIGN_IN_ON_THE_COMPUTER, MEMORY_SWITCH_LABEL, MEMORY_SWITCH_OFF_MEANS, MEMORY_SWITCH_ON_MEANS, MEMORY_SWITCH_WHILE_ANSWERING, NOTHING_TO_MAINTAIN_SENTENCE, nothingToMaintain, rememberGone, ROOM_SETTINGS_LABEL, UNDO_SAVE_CONFIRM_BODY } from "./memory-surface-copy";
 import { type AppearancePreference, type ThemeMode } from "./components/product-shell";
+import { SettingsFoot } from "./components/settings-foot";
 import { SettingsOverlay, type SettingsSection } from "./components/settings-overlay";
+import { YourNameSection } from "./components/your-name-section";
 import { AppearancePane } from "./components/appearance-pane";
+import { followRoomColours } from "./room-colours";
+import { KeepAwakeRows } from "./components/keep-awake";
+import { wordsSayIt } from "../../desktop/src/picked";
+import { takeAsked, type Asked, type AskedFile } from "./desktop/asked";
+import { MenuBarRows } from "./desktop/menu-bar-rows";
+import { pickedFile } from "./desktop/picked-words";
+import { UpdateRow } from "./desktop/update-row";
+import { roomsInWindows, useRoomInSight } from "./desktop/room-in-sight";
+import { inRoomWindow, inSmallWindow, shell } from "./desktop/shell";
+import { useNewsOnIcon } from "./desktop/news-on-icon";
+import { useShellMenu } from "./desktop/shell-hooks";
+import { SmallWindowActions, useSmallWindow } from "./desktop/small-window";
+import { useAppMenu } from "./desktop/app-menu";
+import { backIntoApp, readBegun, RoomWindowActions, useBegunMessages, useRoomWindow, type BegunMessage } from "./desktop/room-window";
+import { answerIsNew, roomRow } from "./desktop/shell-rooms";
+import { ReportOfferLine } from "./components/report-offers";
 import { isSignInFailure } from "./sign-in-failure";
-import { PaneHeader } from "./components/pane-header";
+import { noteRooms } from "./room-look";
+import { FirstWords } from "./components/first-words";
+import { ChatNotHere, ChatOnItsWay, EmptyChat } from "./components/empty-chat";
+import { DoorEditorHost } from "./components/door-editor";
+import { RoomDoor } from "./components/room-door";
+import { PageRow, PaneHeader } from "./components/pane-header";
 import { sharedServerReleases, WhatsNewDialog, type WhatsNewSections } from "./components/whats-new-dialog";
-import { fetchRemoteClientContext, sharedServerRole, knownOnThisComputer, knownRemoteClientContext, mayBeOnSharedServer, pagePersonProtocols, personHasChanged, refreshRemoteClientContext, reloadForNewPerson, showsComputerOnlyControls, usePersonChanged, useRemoteClientContext } from "./remote-client-context";
+import { fetchRemoteClientContext, aiSetupLocked, sharedServerRole, knownOnThisComputer, knownRemoteClientContext, mayBeOnSharedServer, pagePersonProtocols, personHasChanged, refreshRemoteClientContext, reloadForNewPerson, showsComputerOnlyControls, usePersonChanged, useRemoteClientContext } from "./remote-client-context";
 import { RemoteAccessPage } from "./components/remote-access-page";
 import { StateProfileSection } from "./components/state-profile-section";
 import { GlobalInstructionsSection } from "./components/GlobalInstructionsSection";
 import { ConnectorsPage } from "./components/ConnectorsPage";
-import { WebSearchSettingsSection } from "./components/web-search-settings-section";
+import { EverydayConnectHost } from "./everyday-apps/connect-window";
+import { CopySection } from "./components/copy-section";
+import { PrivacySection } from "./components/privacy-section";
+import { RoomsMayDo, ROOMS_MAY_DO } from "./components/rooms-may-do";
+import { NotesByPage, NotesByPageRow } from "./components/notes-by-row";
+import { WebSearchPageRow, WebSearchSettingsSection } from "./components/web-search-settings-section";
+import { VoiceSettingsSection } from "./components/voice-settings-section";
+import { withCallLines, withCallTitle } from "./voice/call-line";
+import { onceClosed } from "./voice/call-away";
+import { cutCallLine, leaveCallLine } from "./voice/call-ended";
+import { titleOfCall } from "./voice/call-title";
+import { saidInCall } from "./voice/call-fold";
+import { roomAskOf } from "./voice/room-ask";
+import { useReadAloud } from "./voice/read-aloud";
+import { answerShown } from "./voice/room-ask";
+import { NotesWays } from "./call-notes/notes-entry";
+import { readNotesMark } from "../../web-server/src/call-notes/shapes";
+import { useCallNotes } from "./call-notes/use-call-notes";
+import { useVoice } from "./voice/use-voice";
 import { SkillsPage } from "./components/SkillsPage";
 import { Preview } from "./components/Preview";
+import { withoutWork } from "./components/launcher-room-card";
 import { ConnectionLostBanner, PersonChangedCover, SignedOutBanner } from "./components/connection-lost-banner";
 import { appendErrorLineOnce, CONNECT_DEADLINE_MS, createConnectionHealthState, msUntilWarn, OPEN_DWELL_MS, reduceConnectionHealth, type ConnectionHealthAction, type ConnectionHealthState } from "./connection-health";
 import { confirmForgetConversation, confirmThenForget } from "./forget-clears";
-import { CONVERSATION_NOT_DELETED, DELETE_CONVERSATION, FORGOTTEN_WORDS_NOTICE, OTHER_ROOM_CONVERSATION_DELETED } from "./forget-clears-words";
+import { CONVERSATION_DELETED_KEPT, CONVERSATION_DELETED_NOTICE, CONVERSATION_NOT_DELETED, DELETE_CONVERSATION, FORGOTTEN_WORDS_NOTICE, OTHER_ROOM_CONVERSATION_DELETED } from "./forget-clears-words";
 import { COPY_LEFT, type DeleteDone, DeleteFromHere, deleteExchange, type OpenRoom } from "./components/delete-messages";
 import { RoomSettingsModal, type SettingsPane } from "./components/RoomSettingsModal";
-import { ApiRequestError, apiErrorCode, apiFetch, fetchJson, isServiceUnreachableLine, isUnexplainedRequestFailure, withoutServiceLine } from "./api";
+import { ApiRequestError, apiErrorCode, apiFetch, COMES_LAST, fetchJson, isServiceUnreachableLine, isUnexplainedRequestFailure, ROOM_OPENS_WHEN_BACK, ServiceUnreachableError, withoutServiceLine, serverSentence } from "./api";
 import { askUntilAnswered, sameNoteWords, SAVE_ANSWER_LOST_SENTENCE, SAVE_NOT_LANDED_SENTENCE, saveAnswerLost, settleLostRunSave } from "./memory-save-answer";
 import { mayLeaveForm } from "./components/unsaved-form";
 import { modelNoticeFromError, offersCredentialButton, type ModelNotice, type ModelWait } from "./components/model-notice";
 import { canonicalModelName, modelDisplayName, modelOnProvider, providerDisplayName } from "./model-names";
+import { companyOf } from "./model-way";
 import type { ApprovalPreviewData } from "./approval-preview";
-import { answersHere, declinedAnswerOf, readAsker, readWaitingFor, refusedWait, withUnansweredApprovals, withViewOnlyApprovals } from "./components/Approval";
-import { closedCardLabel, confirmApprovalLabels } from "./card-answers";
+import { answersHere, atScreen, declinedAnswerOf, readAsker, readWaitingFor, refusedWait, withApprovalsAt, withUnansweredApprovals, withViewOnlyApprovals, withoutEndedAsks } from "./components/Approval";
+import { answeredNow, closedCardLabel, confirmApprovalLabels } from "./card-answers";
 import { roomAskFields, RoomAsksContext, roomAskReplies, roomAskState, type RoomAsks } from "./components/box-ask-rows";
-import { CHOOSE_FOLDER, DISMISS, FOLDER_CHOOSE_FAILED, NO_FOLDER_LINE, ROOM_ASK_KINDS, ROOM_FOLDER_REFUSED_LINE, roomNeedsAnswer } from "../../web-server/src/room-box/card-text";
-import { answeredAtComputer, AskPanel, inAskPanel } from "./components/ask-panel";
+import { CHANGEABLE_AT_COMPUTER, CHOOSE_FOLDER, FOLDER_CHOOSE_FAILED, ROOM_ASK_KINDS, ROOM_FOLDER_REFUSED_LINE, roomNeedsAnswer } from "../../web-server/src/room-box/card-text";
+import { answeredAtComputer, AskPanel, askPanelEscape, inAskPanel } from "./components/ask-panel";
+import { useRoomDoesNow } from "./components/work-card";
+import { doWithJob, readRoomJobsIfOneWaits, useAnsweredRooms, useRereadAsJobsMove } from "./room-jobs";
+import { dropHeldOf, type HeldMessage, heldPutAway, heldQuotes, type SendHeld, withHeld, withoutHeld } from "./held-send";
+import { ON_TASK_REFUSED_ASKING, ON_TASK_REFUSED_FILES, onTaskLine, readRoomTask, ROOM_ON_TASK_CODE, type RoomTask } from "./room-on-task";
+import { useAppKeys } from "./app-keys";
+import { withStoppedQuestion } from "./stopped-question";
+import { StoppedQuestionArea } from "./components/stopped-question";
+import { QUESTION_GONE, sendAnswer, type BoxAnswer } from "./job-answer-box";
+import { boxQuotes, joinQuotes, quotesField, quotesGone, quotesGoWith, quotesOf, readQuotesIn, setBoxQuotes } from "./reply-box";
+import { oneOfThemWent, useHeldAsksIn, useJobAsksIn } from "./room-jobs";
 import { pollWhileShown } from "./visible-poll";
-import { commandRunningNow, roomAskYes } from "./work-look";
+import { useRemoteAccessStatus } from "./remote-access-api";
+import { sendsWaitNow, useNoConnection, useSendsWait } from "./phone/connection";
+import { LOSS_SAID_AFTER_MS, setConnectionSaid } from "./connection-said";
+import { appMoves } from "./phone/back";
+import { LookRoom } from "./phone/look-room";
+import { browserWorksNow, commandRunningNow, roomAskYes, withBrowserNow } from "./work-look";
 import { formatAbsorbRunSaveError, logMaintenanceWarnings } from "./maintenance-warnings";
-import { appRouteHash, namesNoPage, parseAppRouteHash, type AppRoute } from "./app-route";
+import { appRouteHash, parseAppRouteHash, type AppRoute } from "./app-route";
+import { keepLastRoom, startsOnList } from "./open-start";
 import { isPlainRememberSentence, recentSessionsHeadsUp, REMEMBER_SAVED_REOPEN_SENTENCE, REMEMBER_SAVED_ELSEWHERE_SENTENCE, quickRememberNeedsPreview, rememberRefusedWholeSentence, rememberSendsTranscript, rememberRestartSentence } from "./remember-read";
-import { answerStopNote, couldNotShortenLine, EDIT_REFUSED_LINE, failureLine, heldLineShown, isAwayLimitStop, isGatewayFind, isRetryNote, lineBeforeChooseModel, lineWithMessage, memoryOfSend, MESSAGE_NOT_SENT_BELOW, messageSentAgain, messageWhereOf, NOT_SENT_AGAIN, overflowLineOf, providerSentence, retryNoteLine, isStopLine, STOPPED_FOR_NEXT_LINE, STOPPED_LINE, turnEndedLine, turnFailureLine, type CarriedFile, type FailureCause, type GatewayFind, type QuotaWay, type RetryFailure, type TurnFailure } from "./turn-failure-line";
-import { answeringSomeoneElseLine, homeTurnRunningLine, isTurnRunningNote, isTurnRunningRefusal, OPEN_TO_ANSWER_LINE, removalTurnRunningLine, ROOM_STILL_ANSWERING_SENTENCE, ROOM_TURN_RUNNING_LINE, TURN_RUNNING_LINE } from "./turn-running-words";
+import { wroteToRoom } from "./everyday-apps/another-question";
+import { finishWriting } from "./everyday-apps/mail-edit";
+import type { CardWords } from "../../web-server/src/everyday-apps/card-words";
+import { myZone } from "./my-zone";
+import { mayBeAWish, NOTHING_WENT, NOTHING_WENT_ROOM, thinksItGoes, thinksItSends, typedYes, YES_IS_ON_THE_CARD } from "./typed-yes";
+import { answerStopNote, couldNotShortenLine, EDIT_REFUSED_LINE, failureLine, isHeldLine, isAwayLimitStop, isGatewayFind, isRetryNote, lineBeforeChooseModel, lineWithMessage, memoryOfSend, MESSAGE_NOT_SENT, messageSentAgain, messageWhereOf, NOT_SENT_AGAIN, overflowLineOf, providerSentence, retryNoteLine, isStopLine, signInsClosedLine, STOPPED_FOR_NEXT_LINE, STOPPED_LINE, stoppedAnswerId, turnEndedLine, turnFailureLine, type CarriedFile, type FailureCause, type GatewayFind, type QuotaWay, type RetryFailure, type TurnFailure } from "./turn-failure-line";
+import { answeringSomeoneElseLine, homeLineHolds, homeTurnRunningLine, isTurnRunningNote, isTurnRunningRefusal, OPEN_TO_ANSWER_LINE, removalTurnRunningLine, ROOM_STILL_ANSWERING_SENTENCE, ROOM_TURN_RUNNING_LINE, TURN_RUNNING_LINE } from "./turn-running-words";
 import { estimateTokens, estimateTokensFromChars, modelTokenFactor } from "../../web-server/src/token-estimate";
 import { AbsorbRunActiveError, approveAbsorbRun, cancelAbsorbRun, fetchAbsorbRun, keepAbsorbRunEntries, resumeAbsorbRun, setAbsorbRunBudget, startAbsorbRun, editAbsorbRunEntry, chooseAbsorbRunBeside, moveAbsorbRunSortedNote, absorbBaseUrl, fetchAbsorbStatus, requestAbsorbDiscussionSignoff, requestAbsorbDiscussionTurn, withAbsorbStatusFields } from "./absorb-run-api";
 import { absorbRunFastPathBlockers, AUTOMATIC_APPLY_ON_SENTENCE, absorbRunIsWorking, KEEP_DEBOUNCE_MS, keepBatchAction, nextKeepIds, nextKeepTopics, RUN_POLL_INTERVAL_MS, RUN_POLL_LOST_SENTENCE, RUN_POLL_MAX_RETRIES, absorbRunNothingToSave, reviewRunFastPathBlockers, reviewRunIsWorking, reviewRunNothingToSave, reviewBudgetOnlyConfirmBody, discussionKeptSentence } from "./memory-v2-copy";
-import { closeSidebarOnPhone, SidebarDrawerBackdrop, usePhoneWidth } from "./sidebar-collapse";
-import { useEscapeKey } from "./components/use-escape-key";
+import { COMING_BACK_RETRY_MS, comingBack, dropIfDead, markWoke, mayHaveDropped, letGoOnceAway, putAway } from "./phone/wake";
+import { backFromRoom, onPhoneAccessAddress, PhoneBar, usePhoneShell } from "./phone/phone-bar";
+import { isPhoneWidth, usePhoneWidth } from "./phone-width";
+import { closeSidebarOnPhone, panelCovers, SidebarDrawerBackdrop, usePanelCovers, useSidebarGivesWay } from "./sidebar-collapse";
+import { closeTopLayer, useEscapeKey } from "./components/use-escape-key";
+import { type ChatPlace, placeIn, turnAtTop } from "./chat-place";
+import { turnCount } from "./draw-turns";
+import { KeptMessages } from "./components/kept-messages";
+import { draftsWent } from "./components/file-edit/file-draft";
+import { copyFileToRoom, FileToRoomDialog, type RoomToPick } from "./components/file-to-room";
+import { shownFileName } from "./components/file-line";
+import { leaveWayBack } from "./components/way-back";
+import { KeptPlace, keptPiece, useKeptPiece } from "./components/kept-place";
+import { readAhead, stopReadAhead, takeReadAhead, watchRoomLinks } from "./read-ahead";
+import { keepPanelBehind, lastRoomPicture, ownPanelPicture, type PageParts, pictureOfLeft, takeRoomPicture } from "./room-picture";
+import { PanelSlides } from "./components/panel-slides";
+import { PanelAsLeft } from "./components/still-picture";
+import { readPicturesAhead } from "./sent-pictures";
+import { dropAllKeptRooms, dropKeptRoom, dropKeptRoomsNotIn, filesKept, folderKept, keepFiles, keepFolder, keepRoom, onKeptChange, type KeptPart, keptDrops, keptEmptied, keptRoom, keptRoomFor, saidMoreSince, takeUpKeptRoom } from "./room-kept";
 import { type ReviewUndoState } from "./components/review-screen";
 import { approveReviewRun, cancelFirstReadAt, cancelReviewRun, editReviewRunEntry, fetchReviewRun, fetchReviewStatus, keepReviewRunEntries, requestFirstRead, reviewBase, requestReviewDiscussionSignoff, requestReviewDiscussionTurn, resumeReviewRun, ReviewRunActiveError, setReviewRunBudget, startReviewRun, type ReviewDiscussionMessage } from "./review-api";
 import { undoMemorySave } from "./memory-entries-api";
 import { afterCleared, earlierAfterReconnect, earlierItemsShown, earlierReplyStillWanted, earlierWithPartAgain, earlierWithReply, freshEarlier, heldUpToNewest } from "./earlier-parts";
 import { newRequestId } from "./components/room-memory-entries";
-import type { AbsorbAssessmentResponse, AbsorbAvailability, AbsorbDiscussionMessage, AbsorbRun, AuthStatusResponse, ChatItem, CheckpointApprovalResponse, EarlierMessages, EarlierMessagesAnswer, CheckpointProposalResponse, ContextHealthStatus, MemoryUndoResponse, PersistentAgentAiProfileSelectionStatus, PersistentAgentArchiveResponse, PersistentAgentCreateRequest, PersistentAgentCreateResponse, PersistentAgentId, PersistentAgentMementoBoundaryResponse, PersistentAgentPurgeResponse, PersistentAgentStatus, PersistentAgentThreadOrigin, PersistentAgentThreadRecord, ReviewAssessmentResponse, ReviewDepth, ReviewRun, RoomModelLock, RoomModelLockView, WebChatModelOption, WebChatModelStatus } from "./types";
-import { conversationSwitchRefusal, isMemorySwitchLine, switchConversationModel, withStoredSwitchLines, withSwitchLine, type ConversationSwitchNotice } from "./room-models-api";
+import type { RoomScreen, AbsorbAssessmentResponse, ArchivedPersistentAgentSummary, AbsorbAvailability, AbsorbDiscussionMessage, AbsorbRun, AuthStatusResponse, ChatItem, CheckpointApprovalResponse, EarlierMessages, EarlierMessagesAnswer, CheckpointProposalResponse, ContextHealthStatus, MemoryUndoResponse, PersistentAgentAiProfileSelectionStatus, PersistentAgentArchiveResponse, PersistentAgentCreateRequest, PersistentAgentCreateResponse, PersistentAgentId, PersistentAgentMementoBoundaryResponse, PersistentAgentPurgeResponse, PersistentAgentStatus, PersistentAgentThreadOrigin, PersistentAgentThreadRecord, ReviewAssessmentResponse, ReviewDepth, ReviewRun, RoomModelLock, RoomModelLockView, WebChatModelOption, WebChatModelStatus } from "./types";
+import { giveRoomAi, roomAnswersWith, RoomsAiProvider, type RoomsAi } from "./rooms-ai";
+import { NO_MODEL_YET, conversationSwitchRefusal, defaultGoesAlong, isMemorySwitchLine, switchConversationModel, withoutSwitchesAtStart, withStoredSwitchLines, withSwitchLine, type ConversationSwitchNotice } from "./room-models-api";
 import { archivePersistentRoom, fetchMemorySwitch, fetchPersistentRoomMaintenanceSettings, purgePersistentRoom, putMemorySwitch, updatePersistentRoomMaintenanceSettings, type PersistentRoomPurgeError } from "./persistent-room-management-api";
-import { createAssistantStreamState, isAssistantStreamActive, outputLimitNoticeForTurn, partDrawnAtOnce, reduceAssistantStream, seenOfOpenAnswer, type AssistantStreamAction, type AssistantStreamEffect, type AssistantStreamState } from "./assistant-stream";
+import { afterDrawn, createStreamPace } from "./stream-pace";
+import { createAssistantStreamState, isAssistantStreamActive, outputLimitNoticeForTurn, partDrawnAtOnce, reduceAssistantStream, REPEATED_ASKED_AGAIN_NOTICE, seenOfOpenAnswer, THOUGHT_ASKED_AGAIN_NOTICE, type AssistantStreamAction, type AssistantStreamEffect, type AssistantStreamState } from "./assistant-stream";
 import { readTurnEndedBy, STOP_CUT_ANSWER_SENTENCE } from "../../web-server/src/turn-ended-by";
 import { failureLineId, isAnswerPartId, keyOfId, type MessageSender, partialLineId, readLearnedSave, readMessageSenders, readShownNote, readShownPrompt } from "../../web-server/src/thread-items-by-id";
 import { thinkingTextStore } from "./thinking-text-store";
 import { askAgainOf, askAgainStep, type AskingRoom, consultAdded, consultItemId, consultStack, consultWaitsForAnswer, createConsultState, readHeldConsult, reduceConsult, shownConsultWarnings, type ConsultAction, type ConsultState } from "./consult-stream";
-import { createTaskState, reduceTask, type TaskAction, type TaskState } from "./task-stream";
 import { ConsultDock } from "./components/delegation-card";
-import { TaskRunView } from "./components/task-run-view";
-import { ArtifactViewer } from "./components/ArtifactViewer";
+import { AskableRooms, asksSeveral, labelledNames, roomsAskedAtStart, typedEarly } from "./asked-rooms";
+import { readRoundTable } from "../../web-server/src/round-table";
+import { ArtifactViewer, resolveRouteUrl } from "./components/ArtifactViewer";
 import { gettingReadyLine, ModelPickControl } from "./components/model-pick-control";
-import { MemorySwitch } from "./components/memory-switch";
+import { markedInChat } from "./components/reply-quote";
+import { SideChatPane } from "./components/side-chat";
+import { SideChatHere } from "./components/side-chat-here";
+import { dropSide, dropSideOfOthers, keepSideStanding, sideIsKept, sideStands, writeSide } from "./side-chat-store";
+import { keysToChat, useKeysBackToChat } from "./keys-to-chat";
+import { endTemporaryChat, sureToEnd, TemporaryChatStart, temporaryChatEnded, temporaryChatRequest } from "./components/temporary-chat";
 import { ModelSwitchWindow } from "./components/model-switch-window";
-import { CloseIcon, FileGlyph, GearIcon, PaperclipIcon } from "./components/icons";
-import { RoomMenu } from "./components/room-menu";
+import { BrainIcon, GearIcon, PaperclipIcon, PlusIcon, PointIcon, ReloadIcon, TrashIcon } from "./components/icons";
+import { RoomMenu, type RoomMenuItem } from "./components/room-menu";
 // The handoff grammar + queue helpers are the ONE shared source of truth, imported
 // straight from the server workspace's pure module (no node/server deps; vite
 // bundles it) so transfer here and the checkpoint formatter there agree exactly.
+import { SPENDING_LIMIT_CODE } from "../../web-server/src/spending-limit-words";
+import { SpendingNotice } from "./components/spending-limit";
+import { StagedFiles } from "./components/staged-files";
 import { ANSWERS_WAITING_FULL, CONSULT_HANDOFF_MAX_PENDING, consultJoinOf, readConsultHandoffQueue } from "../../web-server/src/consult-handoff";
 import { isSpecialistHandoffBlock } from "../../web-server/src/specialist-handoff";
-import { ANOTHER_ROOM, listedRoom, type MentionCandidateRoom, ROOM_GONE } from "./mention-popover";
-import { boxTakes, bubbleIdOf, offWins, EDIT_NEEDS_BOX, consultOf, consultText, EMPTY_BOX, NO_NOTE, QUEUE_REFUSED_FILES, QUEUE_REFUSED_TOO_LONG, SHORTENING_REFUSED_FILES, cutSettling, firstConsult, goesToLine, keptIds, laterIds, nextBatch, nextConsult, queuedBubbles, queuedForAnswer, readLineMessages, readMessageList, lineRefusalWords, type BoxDraft, type BoxNote, type Consult, type ListedMessage, type OutgoingMessage } from "./outgoing-messages";
-import { EARLIER_MESSAGE_KEPT_CODE, fitsHeldLimits, HELD_FULL_CODE, HELD_FULL_WORDS, HELD_SENT_ELSEWHERE_CODE, KEEPS_MESSAGES_CODE, MAX_HELD_MESSAGES, MAX_QUEUED_MESSAGE_CHARS, MESSAGE_TOO_LONG_CODE, MESSAGE_TOO_LONG_WORDS } from "../../web-server/src/held-message-limits";
+import { ANOTHER_ROOM, type MentionCandidateRoom, ROOM_GONE } from "./mention-popover";
+import { sendWaits } from "./send-waits";
+import { answerFollows, boxIsWordsAlone, boxTakes, bubbleIdOf, offWins, WAITS_FOR_CONNECTION_CAPTION, EDIT_NEEDS_BOX, consultOf, consultText, EMPTY_BOX, NO_NOTE, QUEUE_REFUSED_FILES, QUEUE_REFUSED_TOO_LONG, SHORTENING_REFUSED_FILES, cutSettling, firstConsult, goesToLine, laterIds, nextBatch, nextConsult, queuedBubbles, queuedForAnswer, readLineMessages, readMessageList, lineRefusalWords, type BoxDraft, type BoxNote, type Consult, type ListedMessage, type OutgoingMessage } from "./outgoing-messages";
+import { DISK_FULL_CODE, EARLIER_MESSAGE_KEPT_CODE, fitsHeldLimits, HELD_FULL_CODE, HELD_FULL_WORDS, HELD_SENT_ELSEWHERE_CODE, KEEPS_MESSAGES_CODE, MAX_HELD_MESSAGES, MAX_QUEUED_MESSAGE_CHARS, MESSAGE_TOO_LONG_CODE, MESSAGE_TOO_LONG_WORDS } from "../../web-server/src/held-message-limits";
 import { currentDraftStartedAt, messageDeclinesQuestion, useComposerEmpty } from "./question-keys";
-import { caughtUpThread, deriveTrailingConsultIds, endLiveThinking, frameItemId, failureKindOf, formatDirectResumeError, hasUserInput, hasUserVisibleTurn, leftByFailedAttempt, type MaintainTarget, newConversationId, nid, PendingRemovals, type PersistentAgentTarget, type PersistentAgentThread, type PersistentChatConfig, loadedThreadItems, reconnectedThread, type SessionUsage, shownLanding, stopWorkInFlight, threadRecordToLocalThread, threadSaveBody, withShownTurn, withoutDeletedItems, withoutStopLineUnderStoppedCard, ZERO_USAGE } from "./room-thread-items";
-import { clampRightPaneWidth, equalSplitPaneWidth, getDefaultKnowledgePaneWidth, KNOWLEDGE_PANE_WIDTH_STORAGE_KEY } from "./right-pane-width";
-import { folderGoneLine, WORKSPACE_NUDGE_STORAGE_PREFIX, type WorkspaceHint, workspaceHintOf } from "./workspace-nudge";
-import { releaseStaged, type SentMessage, STAGED_IMAGE_EXTENSIONS, type StagedAttachment, TEXT_FILE_EXTENSIONS } from "./composer-staging";
+import { caughtUpThread, deriveTrailingConsultIds, endLiveThinking, frameItemId, failureKindOf, formatDirectResumeError, hasUserInput, hasUserVisibleTurn, leftByFailedAttempt, type MaintainTarget, newConversationId, nid, PendingRemovals, type PersistentAgentTarget, type PersistentAgentThread, type PersistentChatConfig, loadedThreadItems, reconnectedThread, type SessionUsage, shownLanding, stopWorkInFlight, threadRecordToLocalThread, withLinesSince, threadSaveBody, withShownTurn, withoutDeletedItems, withoutStopLineUnderStoppedCard, ZERO_USAGE } from "./room-thread-items";
+import { BROWSER_PANE_WIDTH_STORAGE_KEY, browserPaneDefaultWidth, clampRightPaneWidth, clampSidePanelWidth, keepSidePanelWidth, readSidePanelWidth, equalSplitPaneWidth, getDefaultKnowledgePaneWidth, KNOWLEDGE_PANE_WIDTH_STORAGE_KEY } from "./right-pane-width";
+import { RoomMay } from "./components/room-may";
+import { readWorksIn, WorksIn, worksInKept } from "./components/works-in";
+import { keepAhead } from "./components/kept-state";
+import { commandsKey, readCommands } from "./room-commands";
+import { folderGoneLine, lacksFolder, NEEDS_FOLDER_LINE, taskNeedsFolder, type WorkspaceHint, workspaceHintOf } from "./workspace-nudge";
+import { BROWSER_WORKS, keepRoomPanelClosed, keepRoomPanelTab, panelHasUse, PanelRoom, panelStandsOpen, PlacesAtWork, readRoomPanelTab, type RoomPanelTab, roomPanelTabs, roomPanelWillOpen, useRoomPanel, writtenInPanel } from "./components/room-panel";
+import { releaseStaged, type SentMessage, STAGED_IMAGE_EXTENSIONS, type StagedAttachment, TEXT_FILE_EXTENSIONS, unlockedStaged } from "./composer-staging";
 import { useUnsentWords } from "./unsent-words";
-import { keepDrafts, keptDrafts, type RoomDraft } from "./composer-drafts";
+import { notesKept, onNotesKept, readNotesAhead, useNotesAhead } from "./phone/kept-notes";
+import { readPlacesAhead } from "./panel-ahead";
+import { useSendLeft } from "./phone/send-left";
+import { useWaysOn } from "./use-ways-on";
+import { noteAiAnswered, noteAiFailed, otherAiFor } from "./other-ai";
+import { setTaskWays } from "./task-ways";
+import { mayAskAgain } from "./for-now";
+import { BackToOwnAi } from "./components/back-to-own-ai";
+import { notesReadOf } from "./components/room-memory-entries";
+import { readMissedBefore, readMissedTurn } from "./missed-turn";
+import { wordable } from "./by-name";
+import { joined, keepWords, keptWords, oneDraftEach, placeOfBoth, type RoomDraft } from "./composer-drafts";
+import { showFolderNotice, useFolderNotice } from "./room-folder-choice";
+import { filesLeftLine } from "./delete-rooms";
+import { showSidebarNotice } from "./sidebar-notice";
 import { readEffortPayload } from "./room-effort";
-import { createPersistentAgent, fetchPersistentAgentStatus, fetchPersistentAgentStatuses } from "./room-list-api";
-import { AiProfileSwitcherSection, type CurrentModel, nameInput, NO_CURRENT_MODEL, type RegistryModel } from "./components/ai-profile-switcher";
-import { Landing, PageNotices, useArchivedRooms } from "./components/landing";
-import { forgetHomeRoom, HomePage } from "./components/memory-home";
-import { HomeRooms, type HomeRoomsValue } from "./home-rooms";
-import { AssetDeleteDialog, type ExportCollision, ExportCollisionDialog, FileDeleteDialog, SaveAsDialog } from "./components/room-file-dialogs";
+import { createPersistentAgent, fetchPersistentAgentStatus, fetchPersistentAgentStatuses, onRoomMade } from "./room-list-api";
+import { fetchRoomBeside, stopRoomBeside } from "./room-beside-api";
+import { claudeMovedLine, hasClaudeMoved } from "./components/claude-code-setup";
+import { ClosedSignInsNotice, everyAiClosed } from "./components/closed-sign-ins";
+import { AiProfileSwitcherSection, type CurrentModel, homeAiProfileStatus, nameInput, NO_CURRENT_MODEL, type RegistryModel } from "./components/ai-profile-switcher";
+import { Landing, useArchivedRooms } from "./components/landing";
+import { forgetHomeRoom } from "./home-items";
+import { HomeRooms, type HomeRoomsValue, roomNameOf } from "./home-rooms";
+import { AssetDeleteDialog, type ExportCollision, ExportCollisionDialog, SaveAsDialog } from "./components/room-file-dialogs";
+import { readTasksAhead } from "./components/task-offer";
 import { TaskStoreGcBanner, TaskStoreGcDialog, type TaskStoreGcView } from "./components/task-store-gc";
 import { ABSORB_LOADING_MESSAGES, ABSORB_WAITING_MESSAGES, type AbsorbWorkflowState, assessmentRetryFeedback, type CheckpointDensity, CLOSED_ABSORB_WORKFLOW, CLOSED_REVIEW_WORKFLOW, missingFirstRead, missingReviewFirstRead, REVIEW_LOADING_MESSAGES, REVIEW_WAITING_MESSAGES, reviewAssessmentRetryFeedback, type ReviewWorkflowState } from "./maintain-workflow-state";
-import { formatAbsorbWorkflowError, formatMaintenanceDraftError, formatRememberError, formatReviewApprovalError, formatReviewWorkflowError, REMEMBER_OTHER_CONVERSATION_OPEN, ROOM_MOVED_ON_SENTENCE, roomFilledBy, roomGoneOnAnotherPage } from "./maintenance-errors";
+import { formatAbsorbWorkflowError, formatMaintenanceDraftError, formatRememberError, formatReviewApprovalError, formatReviewWorkflowError, REMEMBER_OTHER_CONVERSATION_OPEN, noRoomAtAddress, ROOM_MOVED_ON_SENTENCE, roomFilledBy, roomGoneOnAnotherPage } from "./maintenance-errors";
 import { AbsorbWorkflowShell, MaintainChooserShell, type MaintainConfirm, MaintainConfirmDialog, ReviewWorkflowShell } from "./components/maintain-workflow-screens";
 import { type CheckpointApprovalEditFields, checkpointEditsKey, checkpointFieldsOf, CheckpointPreviewShell, CheckpointSplitButton, sameCheckpointFields } from "./components/remember-dialog";
 import { PERSISTENT_ROOM_FORGET_TOOL_NAME, PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME } from "../../web-server/src/persistent-room-tool-policy";
+import { usePageMark } from "./page-marks";
+import { lastName } from "./step-lines";
+import { asItCame, plural, said, t } from "./words";
 
-type MainView = "home" | "chat" | "dashboard" | "memory" | "scheduled";
+/** Where a file moved or copied to another room is, and which version of it went there. */
+type FileWent = { room: RoomToPick } & Awaited<ReturnType<typeof copyFileToRoom>>;
+const inBothRooms = (fileName: string, { room }: FileWent): string => `“${shownFileName(fileName)}” is in ${room.name} now, and still here too.`;
+
+type MainView = "home" | "chat" | "dashboard" | "scheduled";
 
 /**
  * This window's hold on the room's running turn. "reconnecting": the
@@ -163,7 +327,6 @@ const savesConversation = (link: TurnLink) => link !== "elsewhere" && link !== "
  */
 type FollowedTurn = { turnId: string; key: string | null; heldBeforeNext: ReadonlySet<string> | null };
 
-const ROOM_ELSEWHERE_SENTENCE = "This room is now open in another window.";
 
 /** Said in the working dot's place while the room shortens a long conversation. */
 const SHORTENING_LINE = "Shortening the conversation so far…";
@@ -171,10 +334,12 @@ const SHORTENING_LINE = "Shortening the conversation so far…";
 /** The room's lines a frame lists (room_change_line, notes_waiting), each in this page's person's words, read leniently. */
 function roomLinesOf(raw: unknown): ChatItem[] {
 	return (Array.isArray(raw) ? raw : []).flatMap((line: any) => {
-		if (line?.kind !== "system" || typeof line.id !== "string" || !line.id || typeof line.text !== "string" || !line.text) return [];
+		if (line?.kind !== "system" || typeof line.id !== "string" || !line.id || typeof line.text !== "string") return [];
+		const callNotes = readNotesMark(line.callNotes);
+		if (!line.text && !callNotes) return [];
 		const note = readShownNote(line.note);
 		const learned = readLearnedSave(line.learned);
-		return [{ kind: "system" as const, id: line.id, text: line.text, level: "info" as const, ...(typeof line.ts === "number" && Number.isFinite(line.ts) ? { ts: line.ts } : {}), ...(note ? { note } : {}), ...(line.stopTold === true ? { stopTold: true as const } : {}), ...(line.stopMine === true ? { stopMine: true as const } : {}), ...(learned ? { learned } : {}) }];
+		return [{ kind: "system" as const, id: line.id, text: line.text, level: "info" as const, ...(typeof line.ts === "number" && Number.isFinite(line.ts) ? { ts: line.ts } : {}), ...(note ? { note } : {}), ...(line.stopTold === true ? { stopTold: true as const } : {}), ...(line.stopMine === true ? { stopMine: true as const } : {}), ...(learned ? { learned } : {}), ...(callNotes ? { callNotes } : {}) }];
 	});
 }
 
@@ -212,16 +377,32 @@ const tryAgainSendsBox = (line: FailureLineTried): boolean => !line.messageAbove
 const SWITCH_ANSWERING_RETRY_MS = 30_000;
 // How often a switch whose answer was lost asks again where the conversation stands.
 const SWITCH_READ_RETRY_MS = 1_000;
+/** How much typing an app that ends without a word may lose. */
+const KEEP_WORDS_EVERY_MS = 2_000;
+/** The window is still being made larger or smaller, and the list of rooms may fold for it. */
+const PANE_RESTS_MS = 250;
+/** Where a file let go of is meant for another room, or for no chat at all: it goes nowhere, and least of all into the open room. */
+const NOT_THIS_ROOM = ".side-chat, .rooms-sidebar";
+/** How long a new room's first job stands in the chat before it is sent, until the box shows it instead. */
+const FIRST_WORDS_WAIT_MS = 4_000;
 // How soon the Memory switch is read again after a read that failed.
 const MEMORY_SWITCH_RETRY_MS = 5_000;
-// How long a notice about another room stays above the box.
-const ROOM_NOTICE_MS = 8_000;
+// How long the note that another room asks something stays.
+const ROOM_ASKS_NOTE_MS = 10_000;
+/** Reads of the Memory switch asked for this close together are one. */
+const MEMORY_SWITCH_READS_JOIN_MS = 250;
+/** How long the room list may still name this page's own lock on a room it has left. */
+const OWN_LOCK_LINGERS_MS = 5_000;
 
 type ApprovalChatItem = Extract<ChatItem, { kind: "approval" }>;
 /** A question of a turn being caught up, with the id of the item it came after, or null when nothing came before it. */
 type ReattachAsk = { ask: ApprovalChatItem; after: string | null };
 /** One opening of the Create a room dialog: the address move its room was asked at, once asked. */
-type CreateDialog = { askedAtMove: number | null };
+type CreateDialog = { askedAtMove: number | null; startName?: string; /** What the room does first, from an idea the person picked. */ startJob?: string; /** The door that idea was shown with. */ startLook?: RoomLook };
+/** The finder's archived rooms until they are read. */
+const NO_ARCHIVED: ArchivedPersistentAgentSummary[] = [];
+/** What All rooms draws while the first room opens. One value, so the page is not drawn anew for it. */
+const NO_ROOMS_YET: PersistentAgentStatus[] = [];
 
 /**
  * The questions after `cut`, each with the nearest item before it that is
@@ -230,6 +411,8 @@ type CreateDialog = { askedAtMove: number | null };
  * thoughts come back under new ids, and a line may not come back at all.
  */
 /** Copy on the page of a room you can no longer open: says "Copied" for a moment once the message is on the clipboard. */
+const watchHidden = (hear: () => void) => { document.addEventListener("visibilitychange", hear); return () => document.removeEventListener("visibilitychange", hear); };
+
 function CopyDraftButton({ text }: { text: string }) {
 	const [copied, markCopied] = useCopiedFlag();
 	// Both words take the same cell and the hidden one keeps its width, so the button never changes size.
@@ -245,7 +428,7 @@ function CopyDraftButton({ text }: { text: string }) {
 
 /** A room's file as the Attachments' row projection takes it (projectAssetRows). */
 function shelfFileRowOf(file: RoomShelfFile): ShelfFileRowInput {
-	return { name: file.name, bytes: file.bytes, mtimeMs: file.mtimeMs, origin: file.origin, ...(file.madeAt ? { madeAt: file.madeAt } : {}), extension: file.extension, ...(file.unreadable ? { unreadable: file.unreadable } : {}) };
+	return { name: file.name, bytes: file.bytes, mtimeMs: file.mtimeMs, origin: file.origin, ...(file.from ? { from: file.from } : {}), ...(file.madeAt ? { madeAt: file.madeAt } : {}), extension: file.extension, ...(file.unreadable ? { unreadable: file.unreadable } : {}) };
 }
 
 /** A linked room's Room files as Attachments rows: here the room's files have no runs of their own (those are the room's), so each is a plain file, the room's AI's too. */
@@ -253,9 +436,10 @@ function linkedRoomRowsOf(files: readonly RoomShelfFile[], sharedServer: boolean
 	return projectAssetRows([], { threadTaskIds: new Set(), sharedServer, now: new Date() }, files.map((file) => ({ ...shelfFileRowOf(file), origin: "user" as const })));
 }
 
-/** The name of the room's own file a step wrote or edited, from its details; null for any other step. */
+/** The name of the room's own file a step wrote or edited, or of the first it took from a mail, from its details; null for any other step. */
 function roomFileChanged(details: unknown): string | null {
-	const name = details && typeof details === "object" ? (details as Record<string, unknown>).roomFile : undefined;
+	const { roomFile, madeFiles } = (details && typeof details === "object" ? details : {}) as { roomFile?: unknown; madeFiles?: Array<{ roomFile?: unknown } | null> };
+	const name = roomFile ?? (Array.isArray(madeFiles) ? madeFiles.find((file) => file?.roomFile)?.roomFile : undefined);
 	return typeof name === "string" && name ? name : null;
 }
 
@@ -288,7 +472,7 @@ function placeTurnAsksAgain(items: readonly ChatItem[], asks: readonly ReattachA
  * bubble and its text).
  */
 type LastMessageEditState =
-	| { phase: "editing"; id: string; text: string }
+	| { phase: "editing"; id: string; text: string; /** The conversation it stands in. */ of?: string; /** Its words as they stand now, once changed. */ draft?: string }
 	| { phase: "sent"; replaces: string; oldIds: string[]; newId: string; text: string };
 
 /** The asked room's name as the chat shows it; none once the page no longer lists the room. */
@@ -301,8 +485,8 @@ function askedEnd(state: ConsultState, roomGone: boolean): AskedEnd | undefined 
 	if (state.phase !== "stopped" && state.phase !== "failed") return undefined;
 	const room = askedRoomName(state, roomGone) ?? ANOTHER_ROOM;
 	// The server's words for a room that has gone name its id: they are never shown.
-	const why = state.errorMessage && !(state.targetRoomId && state.errorMessage.includes(state.targetRoomId)) ? state.errorMessage : null;
-	const failed = roomGone ? `${ROOM_GONE}.` : state.overflow ? `${room}'s memory is too long to ask right now.` : (state.failureRead === "listed" && why) || `${room} couldn't answer.`;
+	const why = state.errorMessage && !(state.targetRoomId && state.errorMessage.includes(state.targetRoomId)) ? said(state.errorMessage) : null;
+	const failed = roomGone ? `${ROOM_GONE}.` : state.overflow ? `${room}'s memory is too long to ask right now.` : (state.failureRead === "listed" && why) || t("{room} couldn't answer.", { room });
 	const line = state.phase === "stopped" ? (state.errorCode && why) || "Stopped." : failed;
 	return { line, again: askAgainOf(state, roomGone) !== null };
 }
@@ -353,6 +537,15 @@ function earlierPartItems(read: () => ChatItem[]): ChatItem[] {
 	}
 }
 
+/** So few turns may leave the chat's window unfilled. */
+const SHORT_PART_TURNS = 6;
+/** The part before a conversation's own messages, for a room not visited yet: the page shows both at once. Null where there is none. */
+async function newestEarlier(agentId: PersistentAgentId, conversationId: string, signal: AbortSignal): Promise<EarlierMessages | null> {
+	const { segment, more } = await fetchJson<EarlierMessagesAnswer>(`/api/persistent-agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(conversationId)}/earlier`, { signal });
+	const fresh = freshEarlier(`${agentId}\0${conversationId}`);
+	return segment && earlierWithReply(fresh, fresh, { seq: segment.seq, items: earlierPartItems(() => loadedThreadItems(segment.items)), ...(segment.adopted ? { adopted: true as const, ...(segment.from ? { from: segment.from } : {}) } : {}) }, more);
+}
+
 /** What a delete took, by room and the conversation that held it (`room\0conversation`), in the order the page saw them. */
 type PageDeletes = { holder: string; ids: ReadonlySet<string> }[];
 
@@ -381,6 +574,9 @@ function afterStoppedRun(run: { discardedByForget?: true; error?: string | null 
 	// The run says why it was thrown away (a note forgotten, a message deleted): its screen says the same.
 	return run.discardedByForget ? { ...cleared, step: "forgotten" as const, assessment: null, error: run.error || null } : { ...cleared, step: "assessment" as const, error: stoppedLine };
 }
+const ROOM_NOT_THERE = "This room is no longer here. It may have been archived or deleted.";
+/** How often a page without a connection looks for it again while a room waits to open. */
+const ROOM_WAITS_LOOK_MS = 1_500;
 const MEMORIZE_STOPPED_LINE = "This memory update was stopped. Nothing was saved.";
 const TIDY_STOPPED_LINE = "This tidy was stopped. Nothing was saved.";
 
@@ -391,18 +587,17 @@ export function App() {
 	// were. `mobileNav` seeds the phone collapse: a generic open (the gear's
 	// Settings item) starts on the section list, a targeted open goes straight
 	// to its section.
-	const [settingsOverlay, setSettingsOverlay] = useState<{ section: SettingsSection; mobileNav: boolean } | null>(null);
+	const [settingsOverlay, setSettingsOverlay] = useState<{ section: SettingsSection; mobileNav: boolean; /** Where this opening began: going on inside keeps the window, and with it the keyboard's place. */ began?: "nav" | "section"; /** The room whose settings, opened from What rooms may do, were closed just now. */ backFrom?: PersistentAgentId } | null>(null);
 	// The provider row AI setup scrolls to when it opens for a sign-in; a new
 	// object each time, so the same provider asked twice scrolls twice.
-	const [aiSetupFocus, setAiSetupFocus] = useState<{ providerId: string } | null>(null);
+	const [aiSetupFocus, setAiSetupFocus] = useState<{ providerId: string; now?: true } | null>(null);
 	useEffect(() => { if (!settingsOverlay) setAiSetupFocus(null); }, [settingsOverlay]);
-	// The skill whose page Settings, Skills opens on, from a room's Skills page.
-	const [skillsFocus, setSkillsFocus] = useState<{ name: string } | null>(null);
-	useEffect(() => { if (settingsOverlay?.section !== "skills") setSkillsFocus(null); }, [settingsOverlay?.section]);
 	// The connector whose page Settings, Connectors opens on and checks, from a failed step's Open in Settings; a new object each time, so a second press checks again.
 	const [connectorsFocus, setConnectorsFocus] = useState<{ name: string } | null>(null);
+	const [connectorsList, setConnectorsList] = useState(0);
+	const [voiceFirst, setVoiceFirst] = useState(0);
 	useEffect(() => { if (settingsOverlay?.section !== "connectors") setConnectorsFocus(null); }, [settingsOverlay?.section]);
-	// Settings → Instructions holds a free-text draft and the overlay renders
+	// Settings → General → Instructions for all rooms holds a free-text draft and the overlay renders
 	// only the active section, so every way out of that section (close,
 	// another section, a fresh open over it) asks once before the draft goes,
 	// the way the room modal asks for the room's own text.
@@ -412,24 +607,33 @@ export function App() {
 	const registerGlobalInstructionsSave = useCallback((save: () => Promise<boolean>) => { globalInstructionsSaveRef.current = save; }, []);
 	// Save and close (or leave) runs the pane's own save; a failed save stays
 	// on the pane, which shows its error.
+	const [editAgain, setEditAgain] = useState(0);
 	const confirmLeavingGlobalInstructions = async (verb: "Close" | "Leave"): Promise<boolean> => {
-		if (!(await mayLeaveForm(verb))) return false;
+		if (!(await mayLeaveForm(verb))) {
+			setEditAgain((count) => count + 1);
+			return false;
+		}
 		if (!globalInstructionsDirtyRef.current) return true;
 		const choice = await confirmChoice({
 			title: "Unsaved changes",
-			body: "The global instructions have unsaved changes.",
-			confirmLabel: `Save and ${verb.toLowerCase()}`,
-			alternateLabel: `${verb} without saving`,
+			body: "Your instructions for every room have unsaved changes.",
+			confirmLabel: verb === "Leave" ? t("Save and leave") : t("Save and close"),
+			alternateLabel: verb === "Leave" ? t("Leave without saving") : t("Close without saving"),
 			cancelLabel: "Keep editing",
 		});
-		if (choice === "cancel") return false;
+		if (choice === "cancel") {
+			setEditAgain((count) => count + 1);
+			return false;
+		}
 		if (choice === "alternate") return true;
 		return (await globalInstructionsSaveRef.current?.()) ?? false;
 	};
 	const openSettings = (section?: SettingsSection): void => {
 		void (async () => {
 			if (!(settingsOverlay && section === settingsOverlay.section) && !(await confirmLeavingGlobalInstructions("Leave"))) return;
-			setSettingsOverlay(section ? { section, mobileNav: false } : { section: "appearance", mobileNav: true });
+			// Opened by a key, a menu or a notice, no pointer came before the press.
+			if (!settingsOverlay) await readSettingsAhead();
+			setSettingsOverlay((now) => section ? { section, mobileNav: false, ...(now ? { began: now.began ?? (now.mobileNav ? "nav" : "section") } : {}) } : { section: "general", mobileNav: true });
 			// Opening settings re-asks for sign-in and profile state, so the pane
 			// never needs a refresh control of its own: it is simply current when
 			// it appears, and the focus listener keeps it current after that.
@@ -440,6 +644,8 @@ export function App() {
 	// For what is made once and kept (the room's asks): the newest openSettings, whose leave check reads the overlay as it is now.
 	const openSettingsRef = useRef(openSettings);
 	openSettingsRef.current = openSettings;
+	useEffect(() => setSettingsOpener((section) => openSettingsRef.current(section)), []);
+	useEffect(() => onPhoneAccessAddress(() => openSettingsRef.current("remote"), () => { void confirmLeavingGlobalInstructions("Close").then((may) => { if (may) setSettingsOverlay(null); }); }), []);
 	// The one-time What's new window after an update. Asked once per app load;
 	// the server decides whether there is anything to show. The seen POST is
 	// loopback-only ("local" in the remote route policy), so on a remote
@@ -509,6 +715,13 @@ export function App() {
 			return "system";
 		}
 	});
+	// A room's own window looks as the app's.
+	useEffect(() => {
+		if (!inSmallWindow()) return;
+		const follow = ({ key, newValue }: StorageEvent) => { if (key === "exxperts.appearance" && (newValue === "light" || newValue === "dark" || newValue === "system")) setAppearance(newValue); };
+		window.addEventListener("storage", follow);
+		return () => window.removeEventListener("storage", follow);
+	}, []);
 	const [systemDark, setSystemDark] = useState(() => (typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)").matches : true));
 	useEffect(() => {
 		if (typeof window.matchMedia !== "function") return;
@@ -520,6 +733,8 @@ export function App() {
 	const theme: ThemeMode = appearance === "system" ? (systemDark ? "dark" : "light") : appearance;
 	const [items, setItems] = useState<ChatItem[]>([]);
 	// The questions asked on the current connection: only these can still be answered.
+	// The runs of due reminders this window has told.
+	const remindedRef = useRef<Set<string>>(new Set());
 	const liveApprovalIdsRef = useRef<Set<string>>(new Set());
 	const [liveApprovalIds, setLiveApprovalIds] = useState<ReadonlySet<string>>(() => new Set());
 	// A room's cards whose press was sent and waits for the server's reply, with the value pressed: any frame for that card, or a lost connection, ends the wait.
@@ -532,10 +747,31 @@ export function App() {
 	}, []);
 	// A device that can only view shows each card waiting, with no answers: what it sends counts for nothing.
 	const viewOnly = clientContext.capability === "read-only";
+	// Which of the person's screens took the room, while it did (turnLink "elsewhere").
+	const [roomScreen, setRoomScreen] = useState<RoomScreen | null>(null);
+	// Another of the person's screens has the running answer, while this one stays in the room: it shows the answer from the
+	// saved conversation, saves nothing over it, and keeps what is written here until the answer ends.
+	const [beside, setBesideState] = useState(false);
+	const besideRef = useRef(false);
+	/** The person's messages that wait in the other screen's answer. */
+	const [besideQueued, setBesideQueued] = useState<ReadonlyArray<{ id: string; text: string }>>([]);
+	/** What the room's browser on that screen waits for the person to do ("" once they took it over there); null while it waits for nothing. */
+	const [besideBrowser, setBesideBrowser] = useState<string | null>(null);
+	const setBeside = (answer: unknown) => {
+		const { screen, queued } = (answer ?? {}) as { screen?: RoomScreen; queued?: unknown };
+		setBesideQueued(readMessageList(queued));
+		if (!screen) setBesideBrowser(null);
+		if (!screen && !besideRef.current) return;
+		besideRef.current = !!screen;
+		setBesideState(!!screen);
+		setRoomScreen(screen ?? null);
+		setMessagesWait(!!screen);
+	};
 	const shownItems = useMemo(() => {
+		if (roomScreen) return withApprovalsAt(items, roomScreen);
 		const shown = withUnansweredApprovals(items, liveApprovalIds);
 		return viewOnly ? withViewOnlyApprovals(shown) : shown;
-	}, [items, liveApprovalIds, viewOnly]);
+	}, [items, liveApprovalIds, viewOnly, roomScreen]);
 	const [composerResetNonce, setComposerResetNonce] = useState(0);
 	const closedByFullSaveRef = useRef(false);
 	// V6 iterate affordance: a one-shot composer prefill. Set together with a
@@ -550,8 +786,18 @@ export function App() {
 		boxAskingRef.current = roomId;
 		setBoxAskingShown(roomId);
 	}, []);
+	// The long job's question the box answers, as the box last told it, kept with its draft when the person leaves the room.
+	const boxAnswersRef = useRef<BoxAnswer | null>(null);
+	const [boxAnswersJob, setBoxAnswersJob] = useState<string | null>(null);
+	const setBoxAnswers = useCallback((question: BoxAnswer | null) => {
+		boxAnswersRef.current = question;
+		setBoxAnswersJob(question?.name ?? null);
+	}, []);
+	const sayQuestionGone = useCallback(() => setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: QUESTION_GONE })), []);
 	// The line above the box after an Edit it could not take (EDIT_NEEDS_BOX); a new key for each try.
-	const [boxNotice, setBoxNotice] = useState<{ key: number; words: string; mark?: string } | null>(null);
+	const [boxNotice, setBoxNotice] = useState<{ key: number; words: string; mark?: string; /** The question these words are about, by its card: they go with it, and stand under no later one. */ about?: string } | null>(null);
+	// A yes the person wrote, still in the box because only the card's button counts.
+	const yesInBox = useRef<{ about: string; text: string } | null>(null);
 	// The people picked in the box, as the box last told them, kept with its draft when the person leaves the room.
 	const boxNoteRef = useRef<BoxNote>(NO_NOTE);
 	const setBoxNote = useCallback((note: BoxNote) => {
@@ -566,6 +812,8 @@ export function App() {
 	// Captured on a plain leave, restored on the next open/resume; forget flows
 	// (Memento, rest) deliberately drop it, and archiving clears the entry.
 	const roomDraftsRef = useRef(new Map<PersistentAgentId, RoomDraft>());
+	// Home and the list say what stands unsent in a room: they are drawn again once the room left has parked its box.
+	const [, setBoxesParked] = useState(0);
 	// The drafts the page before a reload kept, put back among this page's once; a room opening waits for them.
 	const draftsBackRef = useRef<Promise<void> | null>(null);
 	// When each room was made, as the newest room list said. A room made again elsewhere at a gone room's address has a
@@ -584,7 +832,10 @@ export function App() {
 	// message, or a level pick that never reaches the wire, is worse than a
 	// control that is briefly unavailable. What the user is TOLD is a different
 	// question entirely: see connectionWarning below and connection-health.ts.
-	const [connected, setConnected] = useState(false);
+	const [socketUp, setSocketUp] = useState(false);
+	// Which conversation the open connection is for. A room shows one paint before its own connection is made: until then
+	// the one still open is the page's before it, which would take a message sent at once and lose it.
+	const [socketFor, setSocketFor] = useState<string | null>(null);
 	// True from closing one socket until its replacement opens, or closes for
 	// real: then the reconnect ladder speaks. Never while the room is trying
 	// again after a lost connection. Entering a room is such a swap
@@ -624,9 +875,15 @@ export function App() {
 	// server's status says.
 	const [catchingUp, setCatchingUpState] = useState(false);
 	const catchingUpRef = useRef(false);
+	/** The room whose chat was caught up with last: of one that opens, only the list knows what it does. State, not a ref: it is drawn with the questions that came before it, never ahead of them. */
+	const [caughtUpWith, setCaughtUpWith] = useState<PersistentAgentId | null>(null);
 	const setCatchingUp = (value: boolean) => {
 		catchingUpRef.current = value;
 		setCatchingUpState(value);
+	};
+	const caughtUpHere = () => {
+		setCaughtUpWith(persistentChatRef.current?.agentId ?? null);
+		setCatchingUp(false);
 	};
 	// The only connection state the user is ever shown: a sustained, confirmed
 	// inability to reach the engine, past a grace window, after retries that
@@ -641,6 +898,7 @@ export function App() {
 	// A 401 the redirect did not act on (it never goes twice within 15 s): the
 	// session ended, and the banner says so with a way to sign in.
 	const [sessionEnded, setSessionEnded] = useState(false);
+	useEffect(() => { if (sessionEnded) dropAllKeptRooms(); }, [sessionEnded]);
 	// Whether the first failed attempt of this outage has already asked.
 	const signInProbedRef = useRef(false);
 	// Each check has a number; only the newest one's answer counts, so an older one that comes back late cannot undo it.
@@ -666,6 +924,11 @@ export function App() {
 	// affordance or a tab re-focus starts a new cycle). The pill copy follows
 	// this so it never claims "Reconnecting" while nothing is trying.
 	const [roomReconnectState, setRoomReconnectState] = useState<"idle" | "reconnecting" | "failed">("idle");
+	// The open room dials a server that doesn't answer; not a room that stopped for another reason, which is "failed" too.
+	const [roomDials, setRoomDials] = useState(false);
+	const [lossSaid, setLossSaid] = useState(false);
+	/** The page has spoken of the loss that the next "ready" ends. */
+	const lossToldRef = useRef(false);
 	// The provider the open conversation is locked to, once the server said it
 	// is signed out ("" when the server did not name it); null otherwise.
 	// The provider the room was refused for at opening, with its key's state when it is a key connection.
@@ -678,6 +941,9 @@ export function App() {
 	// another model.
 	// The refused model's name when the refusal gave one: a conversation's own model can differ from the room's pick.
 	const [roomModelNotOffered, setRoomModelNotOffered] = useState<false | { model?: string; damaged?: true }>(false);
+	// What stopped the room is put right and it dials again: it is opening, no longer stopped, until the server refuses
+	// anew or the connection fails.
+	const [stopPutRight, setStopPutRight] = useState(false);
 	// Another window moved this room to a new conversation: this one offers Reload, and sends nothing until then.
 	const [roomMovedOn, setRoomMovedOn] = useState(false);
 	const [turnLink, setTurnLinkState] = useState<TurnLink>("live");
@@ -689,13 +955,34 @@ export function App() {
 		setFollowedTurnState(followed);
 	};
 	/** Whether a save now goes to the room's conversation: the link allows it and no answer is held only from its newest message on. */
-	const savesNow = () => savesConversation(turnLinkRef.current) && followedTurnRef.current === null;
+	const savesNow = () => savesConversation(turnLinkRef.current) && followedTurnRef.current === null && !besideRef.current;
 	// Counts the waits through a dropped connection: a check begun in one wait never ends a later one.
 	const reconnectWaitRef = useRef(0);
+	// The room's own scheduled task has it ("answering" for the task's time): what is written waits on this page.
+	const [roomTask, setRoomTaskState] = useState<RoomTask | null>(null);
+	const roomTaskRef = useRef<RoomTask | null>(null);
+	// The next opening follows a task: no connection was lost, so none is announced as back.
+	const afterTaskRef = useRef(false);
+	const setRoomTask = (task: RoomTask | null) => {
+		if (task) afterTaskRef.current = true;
+		roomTaskRef.current = task;
+		setRoomTaskState(task);
+	};
+	// A reminder has the room for a moment only: the line over the box, with Stop, is for a task that takes longer.
+	const [taskTakesTime, setTaskTakesTime] = useState(false);
+	useEffect(() => {
+		if (roomTask === null) return;
+		const timer = window.setTimeout(() => setTaskTakesTime(true), 3_000);
+		return () => { window.clearTimeout(timer); setTaskTakesTime(false); };
+	}, [roomTask !== null]);
+	/** On a shared server nothing waits on a page: the room's line does that. */
+	const keepsForTask = () => roomTaskRef.current !== null && knownRemoteClientContext()?.sharedServer !== true;
 	const setTurnLink = (link: TurnLink) => {
+		if (link !== "answering") setRoomTask(null);
 		if (link === "reconnecting" && turnLinkRef.current !== "reconnecting") reconnectWaitRef.current += 1;
 		turnLinkRef.current = link;
 		setTurnLinkState(link);
+		if (link !== "elsewhere") setRoomScreen(null);
 	};
 	// A turn failed on the sign-in (a key that is gone or refused, a failed
 	// refresh) while the socket stayed up: the same one notice, until a
@@ -720,12 +1007,6 @@ export function App() {
 	};
 	// The message that can no longer be edited, by its bubble's id: the server said so when the room opened, the conversation was shortened since, or an edit of it was refused. A newer message is not held by it.
 	const [editBlockedId, setEditBlockedId] = useState<string | null>(null);
-	// An answer that starts meanwhile (another window), or the connection lost, ends an open edit as it was.
-	// A sent edit the server neither took nor refused when the room is idle again (it answered the prompt with an error) is over too: nothing stays dimmed.
-	useEffect(() => {
-		if (busy || (!connected && !quietSwap)) cancelEdit();
-		if (!busy && lastEditRef.current?.phase === "sent") setLastEdit(null);
-	}, [busy, connected, quietSwap]);
 	const [sessionVersion, setSessionVersion] = useState(0);
 	const [usage, setUsage] = useState<SessionUsage>(ZERO_USAGE);
 	const [contextHealth, setContextHealth] = useState<ContextHealthStatus | null>(null);
@@ -790,17 +1071,20 @@ export function App() {
 	// V5: the right pane is a single slot with two possible occupants — the
 	// approval preview and the artifact viewer. One state value = last-click-wins
 	// by construction; the pane header always names the occupant.
+	type ChangesShown = { kind: "changes"; roomId: string; steps: readonly FileStep[]; /** The job's report it was opened from. */ over?: { kind: "report"; jobId: string } };
 	type RightPaneOccupant =
 		| { kind: "preview"; data: ApprovalPreviewData }
 		// `roomId`: a file of another room than the open one, a linked room's Room files (room-additions.ts).
 		// `folderFile`: a file of the room's folders at the computer, drawn from its bytes (folder-files.tsx).
-		| { kind: "artifactViewer"; taskId: string; templateLabel: string; artifact: { relativePath: string; extension: string }; asset?: AssetRowView; /** Opened from the room's Files, which it goes back to. */ fromFiles?: true; roomId?: string; folderFile?: FolderFileShown }
+		| { kind: "artifactViewer"; taskId: string; templateLabel: string; artifact: { relativePath: string; extension: string }; asset?: AssetRowView; /** Opened from the room's Files, which it goes back to. */ fromFiles?: true; /** Opened from the list of all an answer changed, which it goes back to. */ fromChanges?: ChangesShown; roomId?: string; folderFile?: FolderFileShown; /** Bumped when the person took an earlier version: the file is drawn again. */ again?: number; /** Opened at a place an answer rests on. */ place?: OpenedPlace; /** Opened as the earlier picture of this one in Files. */ newer?: string; }
+		// A finished long job's report. `from`: the page it was opened from; `over`: the room's panel stood there and comes back.
+		| { kind: "report"; jobId: string; from?: AppRoute; words?: string; over?: true }
+		// All an answer or a job did to files (changes-panel.tsx).
+		| ChangesShown
+		// A question asked beside the chat, which the chat never holds (side-chat.tsx).
+		| { kind: "side" }
 		// The room's Files and Memory.
-		| { kind: "attachments" }
-		// The run view: the live task's stream in the
-		// same pane slot; renders from taskState and swaps to the artifact viewer
-		// in place when the run ends.
-		| { kind: "taskRun"; taskId: string };
+		| { kind: "attachments" };
 	const [rightPane, setRightPane] = useState<RightPaneOccupant | null>(null);
 	// Synchronous mirror for the WS handlers (toast suppression / run-view swap
 	// read the pane at event time, not at closure-capture time).
@@ -811,40 +1095,63 @@ export function App() {
 	const folderFileTurn = useRef(0);
 	useEffect(() => { folderFileTurn.current += 1; }, [rightPane]);
 	const [artifactMaximized, setArtifactMaximized] = useState(false);
+	const artifactMaximizedRef = useRef(artifactMaximized);
+	artifactMaximizedRef.current = artifactMaximized;
+	// What stood beside the chat before a file took its place: a look at one leaves the room as it was.
+	const paneBeforeFileRef = useRef(rightPane);
+	if (rightPane?.kind !== "artifactViewer") paneBeforeFileRef.current = rightPane;
 	const attachmentsScrollRef = useRef(0);
-	const foldersShownRef = useRef<FoldersShown | null>(null);
-	// Bumped when a finished revise rewrote the bytes behind the OPEN viewer's
-	// files/<name> route — the URL doesn't change, so the frame key must.
+	const foldersShownRef = useRef<FilesAsShown | null>(null);
+	// Bumped when the bytes behind the OPEN viewer's file changed: the address
+	// doesn't, so the frame key must.
 	const [viewerReloadNonce, setViewerReloadNonce] = useState(0);
-	const [exportNotice, setExportNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-	// New room from this room: the dialog open on a room, with a name filled in from the card; and what Undo couldn't do.
-	const [newRoomDialog, setNewRoomDialog] = useState<{ roomId: PersistentAgentId; name?: string } | null>(null);
+	/** `waits`: told where rooms are left, it stays until a room shows it. */
+	const [exportNotice, setExportNotice] = useState<{ kind: "success" | "error"; text: string; waits?: boolean } | null>(null);
+	useEffect(() => onLeftUnsaved((name, loose) => setExportNotice(loose ? { kind: "error", text: `Your changes in ${name} aren't saved yet, and this browser has no room to keep them. Leave this page open: it goes on trying.`, waits: true } : { kind: "success", text: `Your changes in ${name} aren't saved yet. They are kept here: open the file and press Edit to go on.`, waits: true })), []);
+	// Copy this room: the dialog open on a room, with a name filled in from the card; and what Undo couldn't do.
+	const [newRoomDialog, setNewRoomDialog] = useState<{ roomId: PersistentAgentId } | null>(null);
 	// An Undo the server refused: its words, and whether it only has to wait (a quiet notice) or failed (an error).
 	const [newRoomNotice, setNewRoomNotice] = useState<{ text: string; wait: boolean } | null>(null);
 	// Desktop app only: the done-moment also reaches the OS notification
 	// center when the window is hidden (close-to-tray) or unfocused, where the
 	// room's Answer ready mark cannot be seen. Clicking navigates to exxperts://focus, the
-	// sandboxed page's one channel for asking the shell to show the window;
-	// the notification comes from the open room, so the window is already
-	// showing the right place.
+	// sandboxed page's one channel for asking the shell to show the window,
+	// and goes to what it told of (`at`).
 	// A `tag` makes a later notification with the same tag replace this one, from any window.
 	// A room's questions notify under the room's tag alone: two windows show one, and a later wait replaces it.
 	const answerWaitTag = (agentId: PersistentAgentId) => `needs-answer:${agentId}`;
 	// It says whether a notification was raised.
-	const notifyDesktop = (title: string, body: string, tag?: string): boolean => {
-		if (!document.documentElement.classList.contains("desktop-app")) return false;
+	const notifyDesktop = (title: string, body: string, tag?: string, at?: AppRoute, silent = false): boolean => {
+		// The small window's room is told by the app's own window, which has every room.
+		if (!document.documentElement.classList.contains("desktop-app") || inSmallWindow()) return false;
 		if (!document.hidden && document.hasFocus()) return false;
 		if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
-		const n = new Notification(title, tag ? { body, tag } : { body });
+		const n = new Notification(title, { body, ...(tag ? { tag } : {}), silent });
 		n.onclick = () => {
 			window.focus();
 			window.location.href = "exxperts://focus";
+			if (at) void followRoute(at);
 		};
 		// Badge signal: the shell marks the tray; intercepted navigation, the
-		// page never actually leaves.
-		window.location.href = "exxperts://task-done";
+		// page never actually leaves. While the page is still loading it would
+		// cancel that load, and the app's start fails on it: it waits until then.
+		const badge = () => { window.location.href = "exxperts://task-done"; };
+		if (document.readyState === "complete") badge();
+		else window.addEventListener("load", () => window.setTimeout(badge), { once: true });
 		return true;
 	};
+	/** Without a sound: nothing waits for the person. A later answer in the same room takes this one's place. */
+	const tellEnded = (agentId: PersistentAgentId, name: string | undefined, failed: boolean) => {
+		const room = shownRoomName(name) || "This room";
+		notifyDesktop(failed ? `${room} couldn't finish` : `${room} finished a response`, failed ? "Open the room to see why." : "The answer is saved in the room's conversation.", `finished:${agentId}`, { screen: "room", agentId }, true);
+	};
+	/** An answer in the room open here is told where nobody can see it: this window is closed or covered, and no other one shows the room. A call says it aloud. */
+	async function tellEndedOutOfSight(chat: { agentId: PersistentAgentId; displayName?: string }, failed: boolean): Promise<void> {
+		if (voice.callWith === chat.agentId) return;
+		if (!document.hidden && (document.hasFocus() || !(await shell()?.covered?.().catch(() => false)))) return;
+		const itsWindow = (await roomsInWindows())?.get(chat.agentId);
+		if (!itsWindow || itsWindow === "hidden") tellEnded(chat.agentId, chat.displayName, failed);
+	}
 	// Smoke hook for the desktop shell's end-to-end notification check; inert
 	// in the browser (the gate above no-ops without the desktop-app class).
 	(window as unknown as { __exxDesktopNotify?: typeof notifyDesktop }).__exxDesktopNotify = notifyDesktop;
@@ -854,8 +1161,11 @@ export function App() {
 	// Unified delete (files-management slice): the informed-confirm prompt, the
 	// undo-window toast (bytes go when it does), and the Save… filename step.
 	// The toast carries its room so a room switch can still commit honestly.
-	const [fileDeleteConfirm, setFileDeleteConfirm] = useState<{ fileName: string; reason: string } | null>(null);
-	const [fileDeleteNotice, setFileDeleteNotice] = useState<{ agentId: string; name: string; token: string; until: number } | null>(null);
+	/** A file of the room's folders just deleted: it waits 30 days, the notice is the quick way back. */
+	const [folderDeleteNotice, setFolderDeleteNotice] = useState<{ roomId: string; name: string; token: string } | null>(null);
+	// `went`: the file is in another room now, under that name there; Undo takes it out of there again. Copied, it never left: no token.
+	const [fileDeleteNotice, setFileDeleteNotice] = useState<{ agentId: string; name: string; token: string | null; until: number; went?: FileWent } | null>(null);
+	const [fileToMove, setFileToMove] = useState<string | null>(null);
 	const [saveAsPrompt, setSaveAsPrompt] = useState<{ shelfName: string } | null>(null);
 	// Which room's shelf listing has actually loaded — the projection treats the
 	// shelf as truth (deleted files drop their rows) only once it knows it.
@@ -871,7 +1181,21 @@ export function App() {
 	const [roomShelfFiles, setRoomShelfFiles] = useState<RoomShelfFile[]>([]);
 	const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([]);
 	const stagedAttachmentsRef = useRef<StagedAttachment[]>([]);
-	useEffect(() => { stagedAttachmentsRef.current = stagedAttachments; }, [stagedAttachments]);
+	// Before the box hears that its files are in and sends what was pressed.
+	useLayoutEffect(() => { stagedAttachmentsRef.current = stagedAttachments; }, [stagedAttachments]);
+	// The files in the box of each room the person left, as its words are kept: they are there again when the room is.
+	const stagedAwayRef = useRef(new Map<PersistentAgentId, StagedAttachment[]>());
+	/** Changes the files in a room's box, on screen or left. */
+	const changeStaged = useCallback((agentId: PersistentAgentId, change: (files: StagedAttachment[]) => StagedAttachment[]) => {
+		if (persistentChatRef.current?.agentId === agentId) setStagedAttachments(change);
+		else stagedAwayRef.current.set(agentId, change(stagedAwayRef.current.get(agentId) ?? []));
+	}, []);
+	/** While a room opens, its frame stands and takes the files: that room, or null while its own id isn't known yet. */
+	const frameTakesRef = useRef<{ agentId: PersistentAgentId | null } | null>(null);
+	// How many files could not be added: a message that waited for one of them stays in the box.
+	const [filesNotIn, setFilesNotIn] = useState(0);
+	/** Counts the person's Stops, for a message with files that waits in the box. */
+	const [stops, setStops] = useState(0);
 	// Store-wide GC (contract §4): assessed once per app load; the safety valve
 	// stays silent below its threshold. Not on a shared server: it lists every
 	// room's tasks, so it is not asked for there.
@@ -895,12 +1219,25 @@ export function App() {
 	const preview = rightPane?.kind === "preview" ? rightPane.data : null;
 	// Clearing keeps the room's Attachments: a dropped connection is no reason to
 	// lose them, and leaving the room closes them itself.
-	const setPreview = (data: ApprovalPreviewData | null) => setRightPane((pane) => (data ? { kind: "preview", data } : pane?.kind === "attachments" || (pane?.kind === "artifactViewer" && pane.fromFiles) ? pane : null));
+	/** What stands at the right of the chat once what is open there closes: the side chat it was opened over, or nothing. */
+	const besideNow = (): RightPaneOccupant | null => (sideUnder.current !== null && sideUnder.current === persistentChatRef.current?.agentId && sideIsKept(sideUnder.current) ? { kind: "side" } : null);
+	/** The room whose side chat lies under what is open. */
+	const sideUnder = useRef<PersistentAgentId | null>(null), kindBefore = useRef<string | undefined>(undefined);
+	useLayoutEffect(() => {
+		const kind = rightPane?.kind, before = kindBefore.current;
+		kindBefore.current = kind;
+		if (!kind || kind === "side") sideUnder.current = null;
+		else if (before === "side") sideUnder.current = persistentChatRef.current?.agentId ?? null;
+	}, [rightPane?.kind]);
+	const setPreview = (data: ApprovalPreviewData | null) => setRightPane((pane) => (data ? { kind: "preview", data } : pane?.kind === "attachments" || (pane?.kind === "artifactViewer" && pane.fromFiles) ? pane : besideNow()));
 
 	// The room settings wheel in the topbar opens the same modal the launcher
 	// card's wheel opens. Declared here because the Escape handler below has to
 	// yield to it.
 	const [roomSettingsOpen, setRoomSettingsOpen] = useState(false);
+	/** The last press that asked for what a room may do, which its settings then show. */
+	/** This computer has no folder window: the path is typed in the room's settings. */
+	const [rightsTyped, setRightsTyped] = useState(0);
 	const [roomSettingsPane, setRoomSettingsPane] = useState<SettingsPane | undefined>(undefined);
 	// The room's "Remember without the preview" switch, for the Remember
 	// button's tooltip: read on entering the room and whenever Room settings
@@ -920,14 +1257,19 @@ export function App() {
 	// until dismissed — one Escape, one layer.
 	// As an Escape layer it keeps that Escape from the room's own keys too: the
 	// composer's Stop and a waiting question's deny.
-	const paneTakesEscape = rightPane?.kind === "artifactViewer" || rightPane?.kind === "taskRun" || rightPane?.kind === "attachments";
+	useKeysBackToChat(rightPane?.kind === "attachments" || rightPane?.kind === "artifactViewer" || rightPane?.kind === "report" || rightPane?.kind === "changes" || rightPane?.kind === "side");
+	const paneTakesEscape = rightPane?.kind === "artifactViewer" || rightPane?.kind === "changes" || rightPane?.kind === "report" || (rightPane?.kind === "attachments" && !panelStandsOpen());
 	useEscapeKey(() => {
 		// A dialog that is not in this component's state (the expanded
 		// diagram viewer) owns Escape the same way: one Escape, one layer.
 		if (document.querySelector('[aria-modal="true"]')) return;
+		// The room asks something and Esc stands on its Not now: the question comes first.
+		if (document.querySelector('.ask-panel[data-box-empty="1"]') && askPanelEscape(false)) return;
 		if (artifactMaximized) setArtifactMaximized(false);
+		else if (browserFull) setBrowserFull(false);
+		else if (rightPane?.kind === "report" && rightPane.from) leaveReport(rightPane.from, rightPane.jobId);
 		else closePaneFile();
-	}, paneTakesEscape && !assetDeleteConfirm && !exportCollision && !fileDeleteConfirm && !saveAsPrompt && !roomSettingsOpen);
+	}, paneTakesEscape && !assetDeleteConfirm && !exportCollision && !saveAsPrompt && !roomSettingsOpen, rightPane?.kind === "report" && !!rightPane.from);
 	const [conversationId, setConversationId] = useState<string>(() => newConversationId());
 	const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
 	const [modelStatus, setModelStatus] = useState<WebChatModelStatus | null>(null);
@@ -939,6 +1281,12 @@ export function App() {
 	const aiProfileStatusRef = useRef(aiProfileStatus);
 	aiProfileStatusRef.current = aiProfileStatus;
 	const [persistentAgentStatuses, setPersistentAgentStatuses] = useState<PersistentAgentStatus[]>([]);
+	const persistentAgentStatusesRef = useRef(persistentAgentStatuses);
+	persistentAgentStatusesRef.current = persistentAgentStatuses;
+	/** The list as it stood when the open room's connection was last lost. */
+	const [statusesBeforeLoss, setStatusesBeforeLoss] = useState<PersistentAgentStatus[] | null>(null);
+	// Before anything draws a room: its colour is given from the whole list, so no two rooms share one while there are enough.
+	noteRooms(persistentAgentStatuses);
 	// Whether the open room has nothing in memory yet, for the socket's handlers: set from the room's status each render.
 	const roomMemoryEmptyRef = useRef(false);
 	const [persistentAgentStatus, setPersistentAgentStatus] = useState<PersistentAgentStatus | null>(null);
@@ -960,7 +1308,7 @@ export function App() {
 	/** A room's name as its top bar shows it, or "" for a room not listed. */
 	const roomFrameName = (agentId: string, status = roomStatusOf(agentId)): string => {
 		const name = shownRoomName(status?.displayName);
-		return name ? sharedRoomLabel(name, status?.sharing) : "";
+		return name ? whoseRoomLabel(name, status?.sharing) : "";
 	};
 	// Rooms observed finishing a response WITHOUT us
 	// inside (left mid-generation, or found in flight from outside). When a
@@ -985,28 +1333,49 @@ export function App() {
 		void refreshAuthStatus();
 		void refreshAiProfileStatus();
 	};
+	/** An AI's saved key was closed when it was last read: an answer may mean it opened since. */
+	const sawClosedAiRef = useRef(false);
+	sawClosedAiRef.current = aiProfileStatus?.profiles.some((profile) => profile.provider.closed) === true;
 	const [backgroundReadyRooms, setBackgroundReadyRooms] = useState<ReadonlySet<PersistentAgentId>>(new Set());
 	// Rooms with a purge in flight: the delete endpoint may be
 	// retrying for a few seconds after an in-room delete, and the card must not
 	// offer a door into a room that is about to stop existing.
 	const [purgingRooms, setPurgingRooms] = useState<ReadonlySet<PersistentAgentId>>(new Set());
-	// A room whose answer waits for this person: its notice, for a screen reader alone, inside another room for
-	// ROOM_NOTICE_MS once a room is on screen, or less if the wait ends or the room is opened, one room at a time; the
-	// dot beside the room's name says it to the eye. Per room, what its current wait has had: its notice and its system
-	// notification. A room is dropped once its wait ends, and a new question in the open room starts a new wait, so a
-	// wait raises each once and a later wait in the same room again.
-	const [answerWaitNotice, setAnswerWaitNotice] = useState<{ agentId: PersistentAgentId; displayName: string } | null>(null);
+	// A room whose answer waits for this person: its note (room-asks-note.tsx), only heard where the list of rooms stands
+	// beside the page and says it, for ROOM_ASKS_NOTE_MS, or less if the wait ends or the room is opened, one room at a
+	// time; what the list says stays. Per room, what its current wait has had: its note, its system
+	// notification, and the question they were for. A room is dropped once its wait ends, and another question starts a
+	// new wait, so a question raises each once and a later one in the same room again.
+	const [answerWaitNotice, setAnswerWaitNotice] = useState<RoomThatAsks | null>(null);
 	const answerWaitNoticeRef = useRef(answerWaitNotice);
-	const showAnswerWaitNotice = (notice: { agentId: PersistentAgentId; displayName: string } | null) => {
+	const showAnswerWaitNotice = (notice: RoomThatAsks | null) => {
 		answerWaitNoticeRef.current = notice;
 		setAnswerWaitNotice(notice);
 	};
-	const answerWaitsToldRef = useRef(new Map<PersistentAgentId, { notice: boolean; notified: boolean }>());
+	const answerWaitsToldRef = useRef(new Map<PersistentAgentId, { notice: boolean; notified: boolean; asks?: string }>());
 	const [persistentThread, setPersistentThread] = useState<PersistentAgentThread | null>(null);
 	const [persistentChat, setPersistentChat] = useState<PersistentChatConfig>(null);
+	const connectionKey = `${persistentChat?.agentId ?? ""} ${conversationId}`;
+	const connected = socketUp && socketFor === connectionKey;
+	// An answer that starts meanwhile (another window), a reminder that comes, or the connection lost, ends an open edit: what was changed goes into the message box.
+	// A sent edit the server neither took nor refused when the room is idle again (it answered the prompt with an error) is over too: nothing stays dimmed.
+	useEffect(() => {
+		if (busy || (!connected && !quietSwap)) {
+			const edit = lastEditRef.current;
+			cancelEdit();
+			if (edit?.phase === "editing" && edit.of === persistentChat?.conversationId && edit.draft?.trim() && edit.draft.trim() !== edit.text.trim()) wordsToBox(edit.draft.trim());
+		}
+		if (!busy && lastEditRef.current?.phase === "sent") setLastEdit(null);
+	}, [busy, connected, quietSwap]);
 	// The new room dialog belongs to the room it was opened on: once another room or Home is shown, it is closed.
 	const shownRoomId = persistentChat?.agentId ?? null;
-	useEffect(() => { setNewRoomDialog((open) => (open && open.roomId !== shownRoomId ? null : open)); }, [shownRoomId]);
+	const newRoomOnceShown = useRef<{ roomId: PersistentAgentId; move: number } | null>(null);
+	useEffect(() => {
+		const wish = newRoomOnceShown.current;
+		const asked = wish && wish.roomId === shownRoomId && wish.move === addressMovesRef.current ? shownRoomId : null;
+		if (shownRoomId !== null) newRoomOnceShown.current = null;
+		setNewRoomDialog((open) => (asked ? { roomId: asked } : open && open.roomId !== shownRoomId ? null : open));
+	}, [shownRoomId]);
 	// The chat's earlier messages, which a later release keeps apart from the conversation: held here apart from `items`,
 	// so no save carries them, and asked for one part at a time as the reader nears the top. None on a shared server yet.
 	const [earlier, setEarlier] = useState<EarlierMessages | null>(null);
@@ -1018,6 +1387,14 @@ export function App() {
 	earlierRef.current = earlier;
 	const earlierAskedRef = useRef<string | null>(null);
 	const pageDeletesRef = useRef<PageDeletes>([]);
+	// For the room that opens next: where the person stood in it, and the earlier parts they had read to get there.
+	const [openAt, setOpenAt] = useState<{ conversationId: string; place: ChatPlace } | null>(null);
+	const earlierBackRef = useRef<EarlierMessages | null>(null);
+	// The open room's messages as they are drawn, for its copy as it is left (room-kept.ts).
+	const drawnRef = useRef<KeptPart[]>([]);
+	// When this page last left each room: for a moment the list still names the lock it held there.
+	const leftAtRef = useRef(new Map<PersistentAgentId, number>());
+	const justLeft = (agentId: PersistentAgentId): boolean => Date.now() - (leftAtRef.current.get(agentId) ?? 0) < OWN_LOCK_LINGERS_MS;
 	const loadEarlier = useCallback(() => {
 		const at = earlierRef.current;
 		if (!at?.more) return;
@@ -1113,7 +1490,11 @@ export function App() {
 	// held it: it leaves the conversation and each earlier part, each part losing only what its own conversation lost, as
 	// an earlier one read in place may hold the same ids. Kept, so a reply for earlier messages asked before it leaves it out too.
 	const dropDeleted = useCallback((agentId: string, conversationId: string, removed: Readonly<Record<string, readonly string[]>>) => {
+		quotesGone(Object.values(removed).flat());
+		// What was asked on the side may repeat what was deleted.
+		dropSide(agentId);
 		for (const [holder, ids] of Object.entries(removed)) if (ids.length) pageDeletesRef.current.push({ holder: `${agentId}\0${holder}`, ids: new Set(ids) });
+		dropKeptRoom(agentId);
 		const chat = persistentChatRef.current;
 		if (chat?.agentId !== agentId || chat.conversationId !== conversationId) return;
 		const goneFrom = (part: { from?: string }) => new Set(removed[part.from ?? conversationId] ?? []);
@@ -1129,6 +1510,11 @@ export function App() {
 	const earlierKey = persistentChat && !clientContext.sharedServer ? `${persistentChat.agentId}\0${persistentChat.conversationId}` : null;
 	useEffect(() => {
 		earlierAskedRef.current = null;
+		const kept = earlierBackRef.current;
+		earlierBackRef.current = null;
+		// The person stood in an earlier part as they left: the parts they had read came back with the room, and each is read
+		// again as after a reconnect, so one a delete changed meanwhile loses the same.
+		if (earlierKey && kept?.key === earlierKey) return catchUpEarlier();
 		setEarlier(earlierKey ? freshEarlier(earlierKey) : null);
 	}, [earlierKey]);
 	// Shown once, above the conversation (earlier-parts.ts).
@@ -1168,15 +1554,13 @@ export function App() {
 		}
 		setNoFolderPick((now) => (now && now.roomId !== workspaceNudgeAgentId ? null : now));
 	}, [workspaceNudgeAgentId]);
-	// The same policy fetch answers a second question: does this room's
-	// workspace default have Bash on? That fact gates the composer's
-	// command-mode chip; until the first answer the room list says.
-	const [roomBash, setRoomBash] = useState<{ roomId: string; on: boolean } | null>(null);
-	// Bumped when a room's yes lands, or a way back under it (Turn off, Remove, Undo), so the chip and the hint read the room again.
+	// Bumped when a room's yes lands, or a way back under it (Turn off, Remove, Undo), so the hint reads the room again.
 	const [roomSettingsChanged, setRoomSettingsChanged] = useState(0);
 	// Bumped when an answer in the room shown ends, so the Files panel reads its open folders again.
 	const [answersEnded, setAnswersEnded] = useState(0);
 	const phoneWidth = usePhoneWidth();
+	/** In a window zoomed in so far that one of the two has room, the panel lies over the chat. */
+	const panelLies = usePanelCovers() && !phoneWidth;
 	useEffect(() => {
 		// Another room's hint goes; this room's stays until an answer replaces
 		// it, so a re-check that fails never hides a folder still missing.
@@ -1187,11 +1571,11 @@ export function App() {
 			void fetchPersistentRoomWorkspaceDefault(workspaceNudgeAgentId)
 				.then((response) => {
 					if (cancelled) return;
-					setRoomBash({ roomId: workspaceNudgeAgentId, on: response.policy?.workspaceAccessMode === "localFiles" && response.policy?.bashEnabled === true });
-					setWorkspaceHint(workspaceHintOf(workspaceNudgeAgentId, response));
+					const hint = workspaceHintOf(workspaceNudgeAgentId, response);
+					keepFolder(workspaceNudgeAgentId, hint);
+					setWorkspaceHint(hint);
 				})
-				// The hint is a nicety and the chip fails to hidden: a failed
-				// lookup leaves both as they stand.
+				// The hint is a nicety: a failed lookup leaves it as it stands.
 				.catch(() => {});
 		};
 		check();
@@ -1206,11 +1590,35 @@ export function App() {
 			document.removeEventListener("visibilitychange", recheck);
 		};
 		// roomSettingsOpen: closing the settings modal re-checks, so a workspace
-		// set through the gear icon retires a hint that was never dismissed,
-		// and the chip appears or disappears with a Bash toggle saved there.
-	}, [workspaceNudgeAgentId, roomSettingsOpen, roomSettingsChanged]);
-	// Choose folder… on the no-folder line opens the computer's window and saves the pick as the room's own folder, as Folder settings does.
-	async function chooseFolderForNudge(roomId: PersistentAgentId): Promise<void> {
+		// set through the gear icon retires a hint that was never dismissed.
+	}, [workspaceNudgeAgentId, roomSettingsOpen, roomSettingsChanged, answersEnded]);
+	/** What the room's folder lacks, as read now or, until that is back, as this page last read it; unset before the first time. */
+	const folderIn = (roomId: PersistentAgentId): WorkspaceHint | null | undefined => (workspaceHint?.roomId === roomId ? workspaceHint : folderKept(roomId));
+	/** The person has chosen no folder yet: an empty room offers it. */
+	const offersFolder = (roomId: PersistentAgentId): boolean => { const kind = folderIn(roomId)?.kind; return kind === "no-folder" || kind === "own-folder"; };
+	/** Over the message box: a folder the person set up that is gone or refused, said until another is chosen. In the room's frame too, so that nothing moves as the room comes. */
+	const folderGone = (roomId: PersistentAgentId): ReactNode => {
+		const hint = folderIn(roomId);
+		return hint && (hint.kind === "folder-gone" || hint.kind === "folder-refused") && !clientContext.sharedServer && !phoneApp ? (
+			<div className="room-workspace-nudge" role="note">
+				<span className="room-workspace-nudge-text">{hint.kind === "folder-gone" ? folderGoneLine(hint.folderName, computerOnlyControls) : said(ROOM_FOLDER_REFUSED_LINE)}</span>
+				<div className="room-workspace-nudge-actions">
+					{computerOnlyControls ? <button className="rs-btn rs-btn-sm" type="button" title="Choose the folder this room works in" onClick={() => void chooseFolderForNudge(roomId)}>Choose folder</button> : <span>{said(CHANGEABLE_AT_COMPUTER)}</span>}
+				</div>
+			</div>
+		) : null;
+	};
+	/** The lines over the message box stand aside while the panel says what the folder lacks, or shows a web page: from the press on, not once the panel has read (33-assets.css). */
+	const linesAside = (roomId: PersistentAgentId, tab: RoomPanelTab | null): boolean => !clientContext.sharedServer && (tab === "computer" || (tab === "files" && computerOnlyControls && lacksFolder(folderIn(roomId))));
+	/** Under the newest message: what was asked needs a folder, and the room has none. */
+	const needsFolder = (status: PersistentAgentStatus | undefined, roomId: PersistentAgentId, items: readonly ChatItem[]): ReactNode => folderIn(roomId)?.kind === "no-folder" && !clientContext.sharedServer && !viewOnly && roomControls(status?.sharing).changes && taskNeedsFolder(items) ? (
+		<div className="chat-needs" role="note">
+			<span>{noFolderPick?.roomId === roomId && noFolderPick.state === "refused" ? <span role="alert">{noFolderPick.line}</span> : NEEDS_FOLDER_LINE}</span>
+			<button className="rs-btn rs-btn-sm" type="button" disabled={noFolderPick?.roomId === roomId && noFolderPick.state === "choosing"} onClick={() => void chooseFolderForNudge(roomId)}>{said(CHOOSE_FOLDER)}</button>
+		</div>
+	) : null;
+	// Choose folder… on the no-folder line opens the computer's window and saves the pick as the room's own folder, as the window "What it may do" does. `known`: one of the room's folders, picked from its list.
+	async function chooseFolderForNudge(roomId: PersistentAgentId, known?: string): Promise<void> {
 		const folderWindow = new AbortController();
 		noFolderWindowRef.current = { roomId, controller: folderWindow };
 		// An answer changes the line only while it is still this press's: after a move, or a newer press, it changes nothing.
@@ -1218,7 +1626,7 @@ export function App() {
 		setNoFolderPick({ roomId, press: folderWindow, state: "choosing" });
 		let path: string;
 		try {
-			const chosen = await chooseSystemFolder("workspace", folderWindow.signal);
+			const chosen = known ? { cancelled: false as const, path: known } : await chooseSystemFolder("workspace", folderWindow.signal);
 			if (chosen.cancelled) {
 				settle(null);
 				return;
@@ -1228,34 +1636,33 @@ export function App() {
 			// The room was left: its window closed, and the line there was left as it was.
 			if (folderWindow.signal.aborted) return;
 			const code = (e as { code?: unknown } | null)?.code;
-			if (!computerOnlyControls || (typeof code === "string" && NO_FOLDER_WINDOW_CODES.has(code))) {
-				// No window here (a computer without one, or a page away from the computer): Folder settings, where the path is typed or the page says where the folder is changed.
+			if (computerOnlyControls && typeof code === "string" && NO_FOLDER_WINDOW_CODES.has(code)) {
+				// A computer without that window: there the path is typed.
 				settle(null);
-				openRoomSettings("workspace");
+				openMayDo(true);
 				return;
 			}
-			settle({ roomId, press: folderWindow, state: "refused", line: FOLDER_CHOOSE_FAILED });
+			if (!computerOnlyControls) return settle({ roomId, press: folderWindow, state: "refused", line: `${said(CHANGEABLE_AT_COMPUTER)}.` });
+			settle({ roomId, press: folderWindow, state: "refused", line: said(FOLDER_CHOOSE_FAILED) });
 			return;
 		} finally {
 			if (noFolderWindowRef.current?.controller === folderWindow) noFolderWindowRef.current = null;
 		}
 		try {
-			const response = await savePersistentRoomWorkspaceDefault(roomId, { root: path });
+			const response = await savePersistentRoomWorkspaceDefault(roomId, { root: path, fromList: known !== undefined });
+			showFolderNotice(null);
 			settle(null);
 			// The Files panel reads the room's folders again.
 			setRoomSettingsChanged((changes) => changes + 1);
 			if (persistentChatRef.current?.agentId !== roomId) return;
-			setRoomBash({ roomId, on: response.policy?.workspaceAccessMode === "localFiles" && response.policy?.bashEnabled === true });
-			setWorkspaceHint(workspaceHintOf(roomId, response));
+			const hint = workspaceHintOf(roomId, response);
+			keepFolder(roomId, hint);
+			setWorkspaceHint(hint);
 		} catch (e) {
-			settle({ roomId, press: folderWindow, state: "refused", line: (e as Error).message || "Couldn't save the folder. Try again." });
+			const gone = known && (e as { code?: unknown }).code === "root_not_found";
+			if (gone) setRoomSettingsChanged((changes) => changes + 1);
+			settle({ roomId, press: folderWindow, state: "refused", line: gone ? t("{folder} wasn’t found", { folder: lastName(known) }) : (e as Error).message || "Couldn't save the folder. Try again." });
 		}
-	}
-	function dismissWorkspaceNudge(): void {
-		if (workspaceHint) {
-			try { localStorage.setItem(WORKSPACE_NUDGE_STORAGE_PREFIX + workspaceHint.roomId, "1"); } catch {}
-		}
-		setWorkspaceHint(null);
 	}
 	// Name and provider move as one value: the face shows the name alone, the
 	// tooltip adds the provider, and the two can never drift apart.
@@ -1296,6 +1703,8 @@ export function App() {
 	/** Bumped after a reconnect: the room looks up its Remember again. */
 	const [rememberLookupNonce, setRememberLookupNonce] = useState(0);
 	const [checkpointApprovalResult, setCheckpointApprovalResult] = useState<CheckpointApprovalResponse | null>(null);
+	const checkpointSavedRef = useRef(false);
+	checkpointSavedRef.current = checkpointApprovalResult !== null;
 	const [checkpointQuickRequested, setCheckpointQuickRequested] = useState(false);
 	const [checkpointQuickBlockedReasons, setCheckpointQuickBlockedReasons] = useState<string[] | null>(null);
 	const [maintainChooserOpen, setMaintainChooserOpen] = useState(false);
@@ -1346,16 +1755,45 @@ export function App() {
 	const absorbKeepTimerRef = useRef<number | null>(null);
 	const absorbKeepInFlightRef = useRef(false);
 	const absorbKeepQueuedRef = useRef<string[] | null>(null);
-	// The room whose memory shows over Home or All rooms, on a device that may only look, which cannot open a room
-	// (every way in saves its conversation); it closes with Escape, as the panel in a room does.
+	// On a device that may only look, which cannot open a room (every way in saves its conversation): the room it reads
+	// (phone/look-room.tsx), and the one whose memory shows; that closes with Escape, as the panel in a room does.
 	const onlyLooks = clientContext.remote && clientContext.capability !== "full";
+	const [lookingAt, setLookingAt] = useState<PersistentAgentId | null>(null);
 	const [memoryHereFor, setMemoryHereFor] = useState<PersistentAgentId | null>(null);
-	useEffect(() => { setMemoryHereFor(null); }, [view]);
+	// The notes a line in a room's reading page led to: its Memory opens with them marked.
+	const [memoryHereAt, setMemoryHereAt] = useState<(LearnedPlace & { n: number }) | undefined>(undefined);
+	useEffect(() => { setMemoryHereFor(null); }, [view, lookingAt]);
 	useEscapeKey(() => setMemoryHereFor(null), memoryHereFor !== null);
 	// The tab the panel beside the chat shows, the last one used on this device.
-	const [panelTab, setPanelTab] = useState<RoomPanelTab>(readRoomPanelTab);
+	const [chosenPanelTab, setPanelTab] = useState<RoomPanelTab>(() => readRoomPanelTab(undefined));
+	/** A temporary chat notes nothing, so it has no Memory beside it. */
+	const temporaryHere = roomStatusOf(persistentChat?.agentId)?.temporary === true;
+	const panelTab = temporaryHere && chosenPanelTab === "memory" ? "files" : chosenPanelTab;
+	// The room begins to use its browser: once there is a page to look at, so never before the person agreed to open one,
+	// the panel shows it once for each answer where there is room beside the chat, and always when it is their turn there. A panel the person has open on something else stays as it is until then.
+	const browserStep = items.filter((item): item is Extract<ChatItem, { kind: "tool" }> => item.kind === "tool" && item.name === "browser" && item.status === "running").at(-1);
+	const browserStepId = browserStep?.id;
+	const browserPageShows = browserStep?.pageShows === true;
+	const browserHandsOver = browserStep?.args?.action === "hand_over";
+	const browserShownFor = useRef<string | null>(null);
+	/** The room showed its browser, the person opened nothing: closed, the keys go back to where they were, not to the panel's button. */
+	const roomOpenedPanel = useRef(false);
+	useEffect(() => { if (rightPane === null) roomOpenedPanel.current = false; }, [rightPane]);
+	useEffect(() => {
+		if (!browserStepId || (!browserPageShows && !browserHandsOver) || inLinkedRoom || clientContext.sharedServer) return;
+		const answer = items.filter((item) => item.kind === "user").at(-1)?.id ?? "";
+		const firstOfAnswer = browserShownFor.current !== answer;
+		browserShownFor.current = answer;
+		// The memory and the list of files beside the chat give way, one press away as before. An open file stays, and so do words begun there.
+		const resting = rightPaneRef.current?.kind === "attachments" && panelTab !== "computer" && !memoryAt && !writtenInPanel();
+		if (!browserHandsOver && (!firstOfAnswer || (rightPaneRef.current !== null && !resting) || window.innerWidth < 1100)) return;
+		setArtifactMaximized(false);
+		setPanelTab("computer");
+		roomOpenedPanel.current = true;
+		setRightPane({ kind: "attachments" });
+	}, [browserStepId, browserPageShows, browserHandsOver]);
 	// The save a learn's line's See opens the Memory tab's Changes at, counted so a second See lands again; null for every other way in.
-	const [memoryChangesAt, setMemoryChangesAt] = useState<{ saveId: string; n: number } | null>(null);
+	const [memoryAt, setMemoryAt] = useState<(LearnedPlace & { n: number }) | null>(null);
 	// Memorize's "Choose another model": the room's settings at its Memory model, over the Memorize screen.
 	const [absorbModelSettingsOpen, setAbsorbModelSettingsOpen] = useState(false);
 	const [absorbLoadingIndex, setAbsorbLoadingIndex] = useState(0);
@@ -1371,15 +1809,67 @@ export function App() {
 	const reviewKeepTimerRef = useRef<number | null>(null);
 	const reviewKeepInFlightRef = useRef(false);
 	const reviewKeepQueuedRef = useRef<string[] | null>(null);
-	const [rightPaneWidth, setRightPaneWidth] = useState<number>(() => {
+	/** The width the person gave an open file, or null: then it has half of what the list of rooms leaves. */
+	const [paneWidthWanted, setPaneWidthWanted] = useState<number | null>(() => {
 		try {
 			const raw = localStorage.getItem(KNOWLEDGE_PANE_WIDTH_STORAGE_KEY);
 			const parsed = raw ? Number(raw) : NaN;
-			if (Number.isFinite(parsed) && parsed > 0) return clampRightPaneWidth(parsed);
+			if (Number.isFinite(parsed) && parsed > 0) return parsed;
 		} catch {}
-		return getDefaultKnowledgePaneWidth();
+		return null;
 	});
+	/** As the window has room for it now. */
+	const [rightPaneWidth, setRightPaneWidth] = useState<number>(() => (paneWidthWanted === null ? getDefaultKnowledgePaneWidth() : clampRightPaneWidth(paneWidthWanted)));
 	const [resizingRightPane, setResizingRightPane] = useState(false);
+	// A page needs more room than a list of files: the browser has a width of its own, the chat's rest until the person
+	// drags the divider with it open.
+	const [browserPaneWidth, setBrowserPaneWidth] = useState<number | null>(() => {
+		try {
+			return Number(localStorage.getItem(BROWSER_PANE_WIDTH_STORAGE_KEY)) || null;
+		} catch {
+			return null;
+		}
+	});
+	const [sidePanelWidth, setSidePanelWidth] = useState(readSidePanelWidth);
+	const [browserFull, setBrowserFull] = useState(false);
+	// The last message a spending limit held back, in the server's words.
+	const [spendingRefused, setSpendingRefused] = useState<{ text: string; at: number } | null>(null);
+	useEffect(() => { setSpendingRefused(null); }, [persistentChat?.agentId]);
+	/** What the panel's places open with is read as it opens (readPanelAhead). */
+	const readPanelAheadRef = useRef<() => void>(() => {});
+	const panelOpenIn = rightPane?.kind === "attachments" ? persistentChat?.agentId : undefined;
+	useEffect(() => { if (panelOpenIn) readPanelAheadRef.current(); }, [panelOpenIn]);
+	const browserInPane = rightPane?.kind === "attachments" && panelTab === "computer" && !inLinkedRoom && clientContext?.sharedServer !== true;
+	useEffect(() => { if (!browserInPane) setBrowserFull(false); }, [browserInPane]);
+	// The panel gives way to the chat as that begins, and comes back with the room for both. The browser at work and words being written stay, over the chat.
+	const panelGaveWay = useRef<string>();
+	useEffect(() => {
+		const chat = persistentChatRef.current?.agentId;
+		if (!panelLies) {
+			if (panelGaveWay.current && panelGaveWay.current === chat) setRightPane((pane) => pane ?? { kind: "attachments" });
+			panelGaveWay.current = undefined;
+			return;
+		}
+		if (rightPaneRef.current?.kind !== "attachments" || browserInPane || writtenInPanel()) return;
+		panelGaveWay.current = chat;
+		setRightPane(null);
+	}, [panelLies]);
+	// Left with the browser open, the room shows it again once the person is back and it is still at work; closed by them, it stays closed.
+	const browserStood = useRef(false);
+	useEffect(() => () => { if (browserStood.current) browserShownFor.current = null; }, [persistentChat?.agentId]);
+	useEffect(() => { browserStood.current = browserInPane; });
+	// The panel has one width in all its places, the one the person gave it, and a wider one only while the browser is open in
+	// it, which needs the room: going from place to place, or from room to room, the chat's words stay where they are.
+	// The rooms with their browser open, as its Browser last said, so the next room's frame is as wide as the room.
+	const [pagesOpen, setPagesOpen] = useState<ReadonlySet<string>>(new Set());
+	const onBrowserPage = useCallback((roomId: string, open: boolean) => setPagesOpen((now) => {
+		if (now.has(roomId) === open) return now;
+		const next = new Set(now);
+		if (open) next.add(roomId); else next.delete(roomId);
+		return next;
+	}), []);
+	const [browserHeld, setBrowserHeld] = useState(false);
+	const browserSized = browserInPane && persistentChat !== null && pagesOpen.has(persistentChat.agentId);
 	// Only a real divider drag makes the width a preference worth keeping;
 	// defaults and window-resize clamps are not the user speaking.
 	const rightPaneUserSizedRef = useRef(false);
@@ -1390,6 +1880,8 @@ export function App() {
 	const persistTimerRef = useRef<number | null>(null);
 
 	const wsRef = useRef<WebSocket | null>(null);
+	/** The room that connection is for, null for the pages' own. */
+	const wsRoomRef = useRef<string | null>(null);
 	// The ways back under a room's yes wait on this connection's replies; a new connection settles the old one's as not done.
 	const roomAskRepliesRef = useRef(roomAskReplies(() => false));
 	// Synchronous mirror of roomReconnectState for the WS handlers (the
@@ -1412,6 +1904,7 @@ export function App() {
 	const reconnectTimerRef = useRef<number | null>(null);
 	// "Connected again" after an outage; the toast clears itself.
 	const [reconnectedNotice, setReconnectedNotice] = useState<number | null>(null);
+	const [conversationDeletedNotice, setConversationDeletedNotice] = useState<number | null>(null);
 	// The room stood down to wait on a sign-in or another model, not on the
 	// connection: the ready that ends the wait is no reconnect to announce.
 	const roomWaitsOnChoiceRef = useRef(false);
@@ -1466,7 +1959,7 @@ export function App() {
 	const retrievalActivityIdRef = useRef<string | null>(null);
 	// The thinking items of the message being written, by content block: one each,
 	// so each keeps its own words (blocks in a row are drawn as one row, ThoughtGroup).
-	const thinkingRowByBlockRef = useRef<Map<number, { id: string; startedAt: number }>>(new Map());
+	const thinkingRowByBlockRef = useRef<Map<number, { id: string; startedAt: number; /** When the answer or a step began under it. */ over?: number }>>(new Map());
 	const itemsRef = useRef(items);
 	// All assistant text flows through one explicit state machine — see
 	// assistant-stream.ts. The refs here are only the host glue: the machine
@@ -1480,9 +1973,6 @@ export function App() {
 	// docked card / folded pill render.
 	const [consultState, setConsultState] = useState<ConsultState>(createConsultState);
 	const consultStateRef = useRef<ConsultState>(consultState);
-	// The specialist-task card state machine (visuals V4) — see task-stream.ts.
-	const [taskState, setTaskState] = useState<TaskState>(createTaskState);
-	const taskStateRef = useRef<TaskState>(taskState);
 	// Consult MR-5 pending-transfer queue (§2, §2.3): handoff blocks that ride the
 	// user's NEXT prompt (not a memory-write path — the block enters the session
 	// JSONL like any user text). The ref is the synchronous source the send path
@@ -1564,11 +2054,69 @@ export function App() {
 		applyPendingHandoffs(blocks, deriveTrailingConsultIds(items, blocks.length));
 	}
 	const streamTickRafRef = useRef<number | null>(null);
+	const [streamPace] = useState(createStreamPace);
 	const streamTickTimerRef = useRef<number | null>(null);
 	// True between turn_reattach and turn_reattach_replay_done: the frames in
 	// that window are catch-up for text the user already generated while away,
 	// so the reveal drains instantly instead of re-animating it at reading pace.
 	const reattachReplayDrainRef = useRef(false);
+	/** From a sign on another page back to its room. */
+	const goToRoom = (agentId: string) => {
+		void (async () => {
+			if (settingsOverlay && !(await confirmLeavingGlobalInstructions("Close"))) return;
+			setSettingsOverlay(null);
+			if (persistentChatRef.current?.agentId !== agentId || view !== "chat") await followRoute({ screen: "room", agentId });
+		})();
+	};
+	// Dictating into the box, and talking with the room (voice/use-voice.tsx).
+	const voice = useVoice({
+		conversationId: persistentChat ? conversationId : "",
+		roomId: persistentChat?.agentId ?? "",
+		roomName: shownRoomName(persistentAgentStatuses.find((status) => status.id === persistentChat?.agentId)?.displayName || persistentChat?.displayName) || "this room",
+		// Calls and dictation are the open chat's: one microphone, and no doubt which room hears it.
+		sharedServer: clientContext.sharedServer,
+		remote: clientContext.remote,
+		busy,
+		ask: busy ? roomAskOf(items, liveApprovalIds, (...answer) => resolveApproval(...answer)) : null,
+		covered: settingsOverlay !== null,
+		provider: persistentChat?.model.provider ?? "",
+		linked: () => wsRef.current?.readyState === WebSocket.OPEN,
+		shown: () => answerShown(items),
+		items,
+		texts: () => itemsRef.current.flatMap((item) => (item.kind === "user" || item.kind === "assistant" ? [item.text] : [])),
+		answering: () => busyRef.current,
+		inRoom: () => persistentChatRef.current !== null,
+		box: () => textareaRef.current,
+		replaying: () => reattachReplayDrainRef.current,
+		send: sendSpoken,
+		stopAnswer: () => { if (busyRef.current && !turnCancellingRef.current) stopTurn(); },
+		openSettings: () => openSettings("voice"),
+		leaves: () => {
+			const chat = persistentChatRef.current;
+			if (!chat || closedByFullSaveRef.current || !savesNow() || onlyLooks) return null;
+			return { roomId: chat.agentId, roomName: shownRoomName(persistentAgentStatuses.find((status) => status.id === chat.agentId)?.displayName || chat.displayName) || "this room", conversationId: chat.conversationId, provider: chat.model.provider, model: chat.model.model, memoryOff: memoryShownOff.current, items: itemsRef.current, answering: busyRef.current, left: onceClosed(wsRef.current) };
+		},
+		keepFor: ({ roomId, conversationId }, text) => {
+			const parked = roomDraftsRef.current.get(roomId), box = parked?.box ?? EMPTY_BOX;
+			roomDraftsRef.current.set(roomId, { box: { ...box, text: [box.text, text].filter((words) => words.trim()).join(" ") }, conversationId: parked?.conversationId ?? conversationId });
+		},
+		goTo: goToRoom,
+		called: (call, away) => {
+			if (away && persistentChatRef.current?.conversationId !== away.conversationId) {
+				// Hung up in another room, its line goes into its own room's chat.
+				void leaveCallLine(call, away, (update) => { if (persistentChatRef.current?.conversationId === away.conversationId) setItems(update); }).catch(() => {});
+				return;
+			}
+			setItems((items) => withCallLines(items, call));
+			const chat = persistentChatRef.current, said = saidInCall(itemsRef.current, call.since);
+			if (!chat || said.length === 0) return;
+			void titleOfCall(chat.agentId, said, { provider: chat.model.provider, model: chat.model.model }).then((title) => {
+				// Gone to another room meanwhile, the call keeps the line it has.
+				if (title && persistentChatRef.current?.conversationId === chat.conversationId) setItems((items) => withCallTitle(items, call.since, title));
+			}, () => {});
+		},
+	});
+	const aloud = useReadAloud({ available: voice.available, remote: clientContext.remote, voiceInUse: voice.inUse, conversationId: persistentChat ? conversationId : "", covered: settingsOverlay !== null });
 	// The cooking turn's start, from the turn_reattach frame, for the same
 	// window: segments the replay rebuilds are dated by the turn, not by the
 	// moment this session caught up.
@@ -1580,6 +2128,8 @@ export function App() {
 	const reattachAsksRef = useRef<ReattachAsk[]>([]);
 	// How far the server's clock runs ahead of this browser's, as the reattach frame or the last live step's start showed it.
 	const serverClockAheadRef = useRef(0);
+	/** A failed question the server holds for its sender, until the list of held messages has come. */
+	const returnedQuestionRef = useRef<string | null>(null);
 	const streamErrorLineIdRef = useRef<string | null>(null);
 	// One output-limit line per turn. Turn frames replay on reattach, so
 	// the guard has to survive the same message_end arriving twice.
@@ -1601,6 +2151,8 @@ export function App() {
 	const turnKeyRef = useRef<string | null>(null);
 	// The last turn's end said the server's stop cut it: such an answer keeps the connection-lost note at the close.
 	const turnCutByStopRef = useRef(false);
+	/** How the newest attempt of the answer under way ended. */
+	const attemptEndedRef = useRef<string | null>(null);
 	// The newest message this page sent, or this person's own that the line started: the view follows it down as a send.
 	const [sentHere, setSentHere] = useState<string | null>(null);
 	// The person pressed Stop in this turn: what the server hands back after it is theirs, never sent on.
@@ -1629,16 +2181,24 @@ export function App() {
 	// learns: each message says what the person saw as they sent it (memoryShownOff), and one sent under "off" is never learned.
 	// A held message sent again is sent anew: the switch as it is then decides, as for any message.
 	const [memorySwitchReads, setMemorySwitchReads] = useState(0);
+	const memorySwitchReadRef = useRef<string | null>(null);
 	const memoryShownOff = useRef(false);
 	// The page's last message as it left, by its id: one the room hands back to wait keeps its Memory decision. A Try again's
 	// decision is the room's, which the page doesn't know, so it waits as off: nothing can show it was said with Memory on.
 	const lastSentOff = useRef<{ id: string; off: boolean } | null>(null);
 	useEffect(() => {
 		setMemorySwitch((current) => (current?.agentId === memorySwitchRoom ? current : null));
-		if (!memorySwitchRoom) return;
+		if (!memorySwitchRoom) {
+			memorySwitchReadRef.current = null;
+			return;
+		}
 		let live = true;
 		let retry: number | undefined;
-		fetchMemorySwitch(memorySwitchRoom as PersistentAgentId).then(
+		// The first read of a room goes at once. A room that has just opened asks for more within moments, as it connects
+		// and as its models arrive: those are one read, after the last of them.
+		const again = memorySwitchReadRef.current === memorySwitchRoom;
+		memorySwitchReadRef.current = memorySwitchRoom;
+		const read = () => fetchMemorySwitch(memorySwitchRoom as PersistentAgentId).then(
 			(read) => {
 				if (live) setMemorySwitch({ agentId: memorySwitchRoom, on: read.on, ...(read.paused ? { paused: read.paused } : {}) });
 			},
@@ -1646,8 +2206,26 @@ export function App() {
 				if (live) retry = window.setTimeout(() => setMemorySwitchReads((n) => n + 1), MEMORY_SWITCH_RETRY_MS);
 			},
 		);
+		if (again) retry = window.setTimeout(() => void read(), MEMORY_SWITCH_READS_JOIN_MS);
+		else void read();
 		return () => { live = false; window.clearTimeout(retry); };
 	}, [memorySwitchRoom, memorySwitchChatModel, memorySwitchReads]);
+	// Notes from a recording (call-notes/use-call-notes.tsx).
+	const callNotes = useCallNotes({
+		roomId: persistentChat?.agentId ?? "",
+		roomName: shownRoomName(persistentAgentStatuses.find((status) => status.id === persistentChat?.agentId)?.displayName || persistentChat?.displayName) || "this room",
+		may: voice.available && computerOnlyControls && !onlyLooks,
+		learns: memorySwitch?.on === true,
+		service: persistentChat ? companyOf({ id: persistentChat.model.provider, label: providerLabelOf(persistentChat.model.provider) ?? "" }) : "",
+		goTo: goToRoom,
+		attach: (file) => void stageAttachment(file, true),
+		propose: (words) => {
+			wordsToBox(words);
+			focusBoxAfterPress();
+		},
+	});
+	const readsRef = useRef(callNotes.reads);
+	readsRef.current = callNotes.reads;
 	// One flip of a room at a time: a late answer never puts back a chat line a newer flip took away.
 	const memoryFlips = useRef(new Set<string>());
 	async function flipMemory(agentId: string, next: boolean): Promise<void> {
@@ -1693,7 +2271,7 @@ export function App() {
 		}
 	}
 	// A person's unsent words: the one owner of the messages that left the box and are not in the conversation (unsent-words.ts).
-	const { outgoing, outgoingRef, line, lineRef, lineDraftRef, editingHeld, showLine, dispatchOutgoing, sending, sendTaken, notSent, sendRefused, earlySendsRefused, editHeld, heldBeingEdited, endHeldEdit, holdQueued, holdPageOnlyMessages, takeBackQueued, steerWithdrawn, editNotAsked, lineEditSent, sentToLine, lineJoined, heldChanged, ownLineTurnStarted, settleReady, notSentWords, forgetRoom } = useUnsentWords({
+	const { outgoing, outgoingRef, line, lineRef, lineDraftRef, editingHeld, showLine, dispatchOutgoing, heldCopiesOf, keepQueued, waitForRoom, showWaiting, leaveFor, leftFor, leftWords, takeBackLeft, waitsOnlyHere, sendsToKeep, sendsBack, onItsWay, sending, sendTaken, notSent, sendRefused, earlySendsRefused, earlySendsWait, editHeld, heldBeingEdited, heldStayed, endHeldEdit, holdQueued, editIntoBox, holdPageOnlyMessages, takeBackQueued, steerWithdrawn, editNotAsked, lineEditSent, sentToLine, lineJoined, heldChanged, ownLineTurnStarted, settleReady, notSentWords, forgetRoom } = useUnsentWords({
 		ws: wsRef,
 		chat: persistentChatRef,
 		box: { read: () => currentBox(), set: (box) => { setComposerPrefill(box); setComposerResetNonce((value) => value + 1); } },
@@ -1703,6 +2281,7 @@ export function App() {
 		items: { read: () => itemsRef.current, drop: (id) => { const drop = (s: ChatItem[]) => s.filter((item) => item.id !== id); itemsRef.current = drop(itemsRef.current); setItems(drop); }, handBack: (ids) => handBack(itemsRef.current.filter((item) => ids.includes(item.id)), undefined, true) },
 		fetchThread: (room, conversation) => fetchPersistentAgentThread(room as PersistentAgentId, conversation),
 		memoryShownOff,
+		onTask: () => keepsForTask(),
 	});
 	// The room's socket belongs to a conversation, not to its model: a model
 	// that changes under an open conversation (the ready frame, a switch, an
@@ -1713,7 +2292,7 @@ export function App() {
 	// The projected asset rows, mirrored for callbacks created before the memo
 	// (openArtifactViewer attaches the row to whatever entry path opened it).
 	const assetRowsRef = useRef<AssetRowView[]>([]);
-	const openAssetRowRef = useRef<((row: AssetRowView, fromFiles?: boolean, fromRoomId?: string) => void) | null>(null);
+	const openAssetRowRef = useRef<((row: AssetRowView, fromFiles?: boolean, fromRoomId?: string, place?: FilePlace) => void) | null>(null);
 	// Assets panel data: fetch the room-wide REST list (rows survive Memento
 	// and checkpoint — both only mint a new conversation). The stale-guard is per-room; a thread switch within the
 	// same room keeps the rows it already has.
@@ -1724,7 +2303,7 @@ export function App() {
 			return;
 		}
 		try {
-			const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(chat.agentId)}/tasks`);
+			const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(chat.agentId)}/tasks`, COMES_LAST);
 			if (!res.ok) return;
 			const data = await res.json().catch(() => null);
 			const current = persistentChatRef.current;
@@ -1748,7 +2327,9 @@ export function App() {
 			const files = await listRoomFiles(chat.agentId);
 			const current = persistentChatRef.current;
 			if (!current || current.agentId !== chat.agentId) return;
+			keepFiles(chat.agentId, files);
 			setRoomShelfFiles(files);
+			setStagedAttachments((staged) => unlockedStaged(staged, files));
 			setRoomFilesKnownFor(chat.agentId);
 			setRoomFilesFailed(false);
 		} catch {
@@ -1756,13 +2337,18 @@ export function App() {
 			setRoomFilesFailed(true);
 		}
 	}, []);
+	useEffect(() => onRoomFilesChanged(() => void refreshRoomFiles()), [refreshRoomFiles]);
 	// Stage a file for the next message (📎 or a composer drop): upload to the
 	// shelf now — attaching copies the file onto the desk and parses it once —
 	// and show the chip with the honest parse result. Every file lands; one the
 	// room can't read says why in its note.
-	const stageAttachment = useCallback(async (file: File) => {
-		const chat = persistentChatRef.current;
-		if (!chat) return;
+	const stageAttachment = useCallback(async (file: File, asFile = false) => {
+		// What the app itself brings (`asFile`) is for the room it was asked in.
+		const inFrame = asFile ? null : frameTakesRef.current;
+		const agentId = inFrame ? inFrame.agentId : persistentChatRef.current?.agentId;
+		if (!agentId) return inFrame ? setExportNotice({ kind: "error", text: fileNotAdded(file.name, null) }) : undefined;
+		// The room can't hear a recording itself: in the desktop app its words can become notes.
+		if (!asFile && !inFrame && readsRef.current?.(file)) return;
 		const stageId = nid();
 		const extension = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
 		// A picture previews from the local bytes right away — the tile does not
@@ -1770,29 +2356,31 @@ export function App() {
 		// what the browser already holds.
 		const isImage = file.type.startsWith("image/") || STAGED_IMAGE_EXTENSIONS.has(extension);
 		const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
-		setStagedAttachments((s) => [...s, { name: "", stageId, bytes: file.size, extension, status: "uploading", parseNote: file.name, ...(previewUrl ? { previewUrl } : {}) }]);
+		changeStaged(agentId, (s) => [...s, { name: "", stageId, bytes: file.size, extension, status: "uploading", parseNote: file.name, ...(previewUrl ? { previewUrl } : {}) }]);
 		try {
-			const uploaded = await uploadRoomFile(chat.agentId, file.name, await fileToBase64(file));
-			// The row may have been cleared while the upload was in flight (a room
-			// switch): the entry is gone, so its preview is released here instead.
-			if (previewUrl && !stagedAttachmentsRef.current.some((entry) => entry.stageId === stageId)) URL.revokeObjectURL(previewUrl);
-			setStagedAttachments((s) => s.map((entry) => (entry.stageId === stageId ? {
+			const uploaded = await uploadRoomFile(agentId, file.name, await fileToBase64(file));
+			// A picture the room can't read, as a phone's HEIC, stands as a card, which has its note.
+			const shown = uploaded.unreadable ? undefined : previewUrl;
+			if (previewUrl && !shown) URL.revokeObjectURL(previewUrl);
+			changeStaged(agentId, (s) => s.map((entry) => (entry.stageId === stageId ? {
 				name: uploaded.name,
 				stageId,
 				bytes: uploaded.bytes,
 				extension: uploaded.extension,
 				status: "ready" as const,
-				parseNote: uploaded.parseNote ?? (uploaded.kind === "text" ? "" : uploaded.kind),
+				parseNote: uploaded.unreadable === "locked" ? "has a password" : uploaded.parseNote ?? (uploaded.kind === "text" ? "" : uploaded.kind),
+				...(uploaded.unreadable === "locked" ? { locked: true as const } : {}),
 				...(typeof uploaded.pages === "number" ? { pages: uploaded.pages } : {}),
-				...(previewUrl ? { previewUrl } : {}),
+				...(shown ? { previewUrl: shown } : {}),
 			} : entry)));
 			void refreshRoomFiles();
 		} catch (e) {
 			if (previewUrl) URL.revokeObjectURL(previewUrl);
-			setStagedAttachments((s) => s.filter((entry) => entry.stageId !== stageId));
-			setExportNotice({ kind: "error", text: (e as Error).message || "The file could not be added." });
+			changeStaged(agentId, (s) => s.filter((entry) => entry.stageId !== stageId));
+			if (persistentChatRef.current?.agentId === agentId) setFilesNotIn((count) => count + 1);
+			setExportNotice({ kind: "error", text: fileNotAdded(file.name, e) });
 		}
-	}, [refreshRoomFiles]);
+	}, [refreshRoomFiles, changeStaged]);
 	// A file pasted into the composer (a screenshot, a copied
 	// picture, a document copied from the file manager) stages through the
 	// SAME path the 📎 uses: same upload, same chip, same notes. The only
@@ -1836,14 +2424,15 @@ export function App() {
 	// A drop outside the composer lands on the shelf quietly: no chip, no
 	// message pairing — the manifest lists it on the room's next request.
 	const addFileToShelfQuietly = useCallback(async (file: File) => {
-		const chat = persistentChatRef.current;
-		if (!chat) return;
+		const inFrame = frameTakesRef.current;
+		const agentId = inFrame ? inFrame.agentId : persistentChatRef.current?.agentId;
+		if (!agentId) return inFrame ? setExportNotice({ kind: "error", text: fileNotAdded(file.name, null) }) : undefined;
 		try {
-			const uploaded = await uploadRoomFile(chat.agentId, file.name, await fileToBase64(file));
+			const uploaded = await uploadRoomFile(agentId, file.name, await fileToBase64(file));
 			setExportNotice({ kind: "success", text: linkedWords ? linkedWords.ownFileAdded(uploaded.name) : `${uploaded.name} is in this room's Files.` });
-			void refreshRoomFiles();
+			if (persistentChatRef.current?.agentId === agentId) void refreshRoomFiles();
 		} catch (e) {
-			setExportNotice({ kind: "error", text: (e as Error).message || "The file could not be added." });
+			setExportNotice({ kind: "error", text: fileNotAdded(file.name, e) });
 		}
 	}, [refreshRoomFiles, linkedWords]);
 	// Whole-window drag-and-drop (files UI slice): dropped on the composer it
@@ -1853,36 +2442,44 @@ export function App() {
 	// keeps priority (its handlers stopPropagation before this one runs on
 	// window, and we skip its subtree explicitly).
 	useEffect(() => {
-		if (!persistentChat) return;
 		const isInside = (target: EventTarget | null, selector: string): boolean =>
 			target instanceof Element && target.closest(selector) !== null;
 		// A file dragged from the Files panel carries only the app's own type, and is taken only by the message box.
 		const panelFile = (event: DragEvent): boolean => event.dataTransfer?.types.includes(PANEL_FILE_DRAG) === true;
 		const onDragOver = (event: DragEvent) => {
+			if (!persistentChat && !frameTakesRef.current) return;
 			if (panelFile(event)) {
-				if (!isInside(event.target, ".composer-box")) return;
+				if (!isInside(event.target, ".composer-box") || frameTakesRef.current) return;
 				event.preventDefault();
 				event.dataTransfer!.dropEffect = "copy";
 				return;
 			}
 			if (!event.dataTransfer?.types.includes("Files")) return;
 			event.preventDefault();
+			if (isInside(event.target, NOT_THIS_ROOM)) {
+				event.dataTransfer.dropEffect = "none";
+				delete document.documentElement.dataset.drop;
+				return;
+			}
 			// Where the drop would go, for the styles to show.
 			if (!isInside(event.target, ".skill-upload-drop")) document.documentElement.dataset.drop = isInside(event.target, ".attachments-panel") ? "files" : "message";
 		};
-		const onDragLeave = (event: DragEvent) => { if (event.relatedTarget === null) delete document.documentElement.dataset.drop; };
+		// Into a page inside this one too, such as a file's.
+		const onDragLeave = (event: DragEvent) => { if (event.relatedTarget === null || isInside(event.relatedTarget, "iframe")) delete document.documentElement.dataset.drop; };
 		const onDrop = (event: DragEvent) => {
+			if (!persistentChat && !frameTakesRef.current) return;
 			delete document.documentElement.dataset.drop;
 			if (panelFile(event)) {
 				event.preventDefault();
-				if (!isInside(event.target, ".composer-box")) return;
+				if (!persistentChat || !isInside(event.target, ".composer-box") || frameTakesRef.current) return;
 				const dropped = readPanelFileDrag(event.dataTransfer!.getData(PANEL_FILE_DRAG));
-				if (dropped) panelFileToBoxRef.current(dropped);
+				if (dropped && dropped.room !== persistentChat.agentId) setExportNotice({ kind: "error", text: `“${(dropped.kind === "chat" ? dropped.name : dropped.path).split(/[\\/]/).pop()}” is another room’s file. To have it here, choose “Move to another room…” beside it there.` });
+				else if (dropped) panelFileToBoxRef.current(dropped);
 				return;
 			}
 			if (!event.dataTransfer?.types.includes("Files")) return;
 			event.preventDefault();
-			if (isInside(event.target, ".skill-upload-drop")) return;
+			if (isInside(event.target, `.skill-upload-drop, ${NOT_THIS_ROOM}`)) return;
 			const files = Array.from(event.dataTransfer.files ?? []);
 			if (files.length === 0) return;
 			const toComposer = !isInside(event.target, ".attachments-panel");
@@ -1917,7 +2514,8 @@ export function App() {
 	const assetsPanelAgentRef = useRef<string | null>(null);
 	useEffect(() => {
 		if ((persistentChat?.agentId ?? null) !== assetsPanelAgentRef.current) {
-			assetsPanelAgentRef.current = persistentChat?.agentId ?? null;
+			const left = assetsPanelAgentRef.current, back = persistentChat?.agentId ?? null;
+			assetsPanelAgentRef.current = back;
 			setAssetLedgerRows([]);
 			setRoomShelfFiles([]);
 			// knownFor must reset WITH the listing: left standing, a re-entered
@@ -1925,9 +2523,10 @@ export function App() {
 			// authoritative "the shelf is empty" claim that filters every file
 			// row until (unless) the refetch lands.
 			setRoomFilesKnownFor(null);
-			// The staged row belongs to the room being left; its previews go with it.
-			releaseStaged(stagedAttachmentsRef.current);
-			setStagedAttachments([]);
+			// The files in the box stay with the room being left.
+			if (left && stagedAttachmentsRef.current.length > 0) stagedAwayRef.current.set(left, stagedAttachmentsRef.current);
+			setStagedAttachments((back && stagedAwayRef.current.get(back)) || []);
+			if (back) stagedAwayRef.current.delete(back);
 		}
 		// This effect is declared before the ref-sync effect below — sync the ref
 		// here too (idempotent) so the fetch sees the room we just switched to.
@@ -1942,21 +2541,27 @@ export function App() {
 		if (!persistentChat) setRoomSettingsOpen(false);
 	}, [persistentChat]);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
-	const panelFileToBoxRef = useRef<(dropped: PanelFileDrag) => void>(() => {});
+	const panelFileToBoxRef = useRef<(dropped: PanelFile) => void>(() => {});
 	// The rooms a consult can name, as last rendered, for the send path.
 	const mentionCandidatesRef = useRef<MentionCandidateRoom[]>([]);
 	const attachFileInputRef = useRef<HTMLInputElement>(null);
 	const workbenchRef = useRef<HTMLDivElement>(null);
+	// A file takes the panel's place, and the room comes back with the panel: read while the page still stands as it was.
+	if (rightPane?.kind === "artifactViewer" && persistentChat) keepPanelBehind(persistentChat.agentId, workbenchRef.current);
 
 	useEffect(() => {
 		document.documentElement.dataset.theme = theme;
+		// The page's colour as the browser and the desktop app's window see it: the theme chosen here, not the computer's.
+		for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = theme === "dark" ? "#161616" : "#fafafa";
 	}, [theme]);
 	useEffect(() => {
 		try {
 			localStorage.setItem("exxperts.appearance", appearance);
 			localStorage.removeItem("exxperts.theme");
 		} catch {}
+		shell()?.appearanceChosen?.();
 	}, [appearance]);
+	useEffect(followRoomColours, []);
 
 	useEffect(() => {
 		refreshAuthStatus(); // includes the model-status refresh
@@ -1973,7 +2578,8 @@ export function App() {
 			refreshSetupStatusRef.current();
 		};
 		window.addEventListener("focus", onFocus);
-		return () => window.removeEventListener("focus", onFocus);
+		const stopHearing = onRoomMade(() => void refreshPersistentAgentStatusRef.current());
+		return () => { window.removeEventListener("focus", onFocus); stopHearing(); };
 	}, []);
 
 	// The three start-up reads keep an answer only when it is OK: a refusal's
@@ -1994,7 +2600,7 @@ export function App() {
 
 	async function refreshModelStatus(options?: { rethrow?: boolean }) {
 		try {
-			const res = await apiFetch("/api/persistent-agent-room/model-status");
+			const res = await apiFetch("/api/persistent-agent-room/model-status", COMES_LAST);
 			if (!res.ok) throw new Error(`The model status could not be read (${res.status}).`);
 			setModelStatus(await res.json() as WebChatModelStatus);
 		} catch (e) {
@@ -2017,7 +2623,7 @@ export function App() {
 		let details: unknown;
 		try {
 			const body = await res.json();
-			if (body?.error) message = String(body.error);
+			message = serverSentence(body) ?? message;
 			if (typeof body?.code === "string") code = body.code;
 			details = body?.details;
 		} catch {}
@@ -2025,8 +2631,8 @@ export function App() {
 		return new ApiRequestError(isTurnRunningRefusal(code) ? ROOM_TURN_RUNNING_LINE : message, res.status, code, details);
 	}
 
-	async function fetchPersistentAgentThread(agentId: PersistentAgentId, threadId: string): Promise<PersistentAgentThreadRecord> {
-		const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(threadId)}`);
+	async function fetchPersistentAgentThread(agentId: PersistentAgentId, threadId: string, signal?: AbortSignal): Promise<PersistentAgentThreadRecord> {
+		const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(threadId)}`, signal && { signal });
 		if (!res.ok) throw await persistentAgentResponseError(res, `Failed to load persistent-agent thread (${res.status})`);
 		const body = await res.json() as { thread: PersistentAgentThreadRecord };
 		return body.thread;
@@ -2101,6 +2707,7 @@ export function App() {
 			window.clearTimeout(persistTimerRef.current);
 			persistTimerRef.current = null;
 		}
+		dropKeptRoom(agentId);
 		const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/memento`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -2111,7 +2718,7 @@ export function App() {
 	}
 
 	// Room exit: leaving the persistent-agent room experience for the launcher.
-	async function closePersistentAgentRoom(thread: PersistentAgentThread, origin: PersistentAgentThreadOrigin, consultHeld: boolean): Promise<PersistentAgentThread | null> {
+	async function closePersistentAgentRoom(thread: PersistentAgentThread, origin: PersistentAgentThreadOrigin, keeps: boolean): Promise<PersistentAgentThread | null> {
 		const keepIt = async (): Promise<PersistentAgentThread> => {
 			const standbyThread: PersistentAgentThread = { ...thread, state: "standby" };
 			setPersistentThread(standbyThread);
@@ -2121,9 +2728,11 @@ export function App() {
 		};
 		// On a shared server another page may be on this conversation, empty or not: the leave keeps it, and the next open resumes it.
 		// So does a consult card, which asks nothing of the conversation: the server holds the consult until the conversation ends.
+		// So does a call that goes on without the page, before a word was said in it.
+		// So does the line of a recording's notes, before anything was asked about them.
 		// So does a new room's first conversation, which holds where it came from, its Undo and the quote.
 		// And another room's answer waiting for the next message, whose block the conversation alone keeps.
-		if (knownRemoteClientContext()?.sharedServer === true || consultHeld || hasUserInput(thread.items) || hasUserVisibleTurn(thread.items) || thread.items.some(isRoomFromRoomLine) || (queueForSave(thread)?.length ?? 0) > 0) return keepIt();
+		if (knownRemoteClientContext()?.sharedServer === true || keeps || hasUserInput(thread.items) || hasUserVisibleTurn(thread.items) || thread.items.some((item) => isRoomFromRoomLine(item) || (item.kind === "system" && item.callNotes)) || (queueForSave(thread)?.length ?? 0) > 0) return keepIt();
 		const status = (await freshRoomStatus(thread.agentId)) ?? null;
 		const activeThreadMatches = status?.runtime.activeThreadId === thread.conversationId;
 		// Turns the page no longer holds: a part the server set aside (room-segment-close.ts) keeps the conversation.
@@ -2161,8 +2770,10 @@ export function App() {
 	// handlers, hence the typeof.
 	async function refreshPersistentAgentStatus(onFetched?: (statuses: PersistentAgentStatus[]) => void) {
 		const readNumber = ++statusReadsBegunRef.current;
+		// A room open now, or opened since this read began: what the read then finds is not a room left behind.
+		const roomOpenOrOpened = () => persistentChatRef.current !== null || [...roomOpenedAtReadRef.current.values()].some((at) => at >= readNumber);
 		try {
-			const statuses = await fetchPersistentAgentStatuses();
+			const [statuses, inWindows] = await Promise.all([fetchPersistentAgentStatuses(), roomsInWindows()]);
 			const activeStatuses = Array.isArray(statuses) ? statuses : [];
 			setRoomListAnswered(true);
 			// An older list landing late still holds a gone room's stamp: only the newest read compares.
@@ -2173,6 +2784,7 @@ export function App() {
 					if (seen !== undefined && seen !== status.createdAt) dropRoomWords(status.id, "room");
 					roomStampsRef.current.set(status.id, status.createdAt);
 				}
+				dropKeptRoomsNotIn(activeStatuses);
 			}
 			setPersistentAgentStatuses(activeStatuses);
 			// The open linked room's status, which no list holds, read with it.
@@ -2190,43 +2802,59 @@ export function App() {
 			// The room open now, which may differ from the one open when the read began.
 			const openRoomId = persistentChatRef.current?.agentId;
 			const told = answerWaitsToldRef.current;
-			const waiting = activeStatuses.filter((status) => status.waitsForYou === true);
+			// A question exxperts closed on is told by Home and the lists: no answer to it can be given any more.
+			const waiting = activeStatuses.filter((status) => status.waitsForYou === true && !status.stoppedQuestion);
 			// The open room's entry is kept: its own card frames start its waits, and a read begun before one of them would drop it.
 			for (const id of [...told.keys()]) if (id !== openRoomId && !waiting.some((status) => status.id === id)) told.delete(id);
 			let notice = answerWaitNoticeRef.current && told.has(answerWaitNoticeRef.current.agentId) && answerWaitNoticeRef.current.agentId !== openRoomId ? answerWaitNoticeRef.current : null;
 			// The open room shows its own card; a wait that begins there is told once the person has left it.
 			for (const status of waiting) {
 				if (status.id === openRoomId) continue;
-				const room = told.get(status.id) ?? { notice: false, notified: false };
+				const before = told.get(status.id);
+				// Another question than the one told: the first was answered in another window.
+				const room = before && !(before.asks && status.asks && before.asks !== status.asks) ? before : { notice: false, notified: false };
+				room.asks = status.asks ?? room.asks;
 				told.set(status.id, room);
+				if (room !== before && notice?.agentId === status.id) notice = null;
 				const displayName = shownRoomName(status.displayName) || "This room";
-				if (!room.notified) room.notified = notifyDesktop(roomNeedsAnswer(displayName), OPEN_TO_ANSWER_LINE, answerWaitTag(status.id));
+				// Asked in the window the person works in, it is before them; once they have left that, it is told.
+				if (!room.notified && inWindows?.get(status.id) !== "used") room.notified = notifyDesktop(said(roomNeedsAnswer(displayName)), OPEN_TO_ANSWER_LINE, answerWaitTag(status.id), { screen: "room", agentId: status.id });
 				if (!room.notice && !notice) {
 					room.notice = true;
-					notice = { agentId: status.id, displayName };
+					notice = { agentId: status.id, displayName, asks: status.asks };
 				}
 			}
 			if (notice !== answerWaitNoticeRef.current) showAnswerWaitNotice(notice);
 			for (const status of activeStatuses) {
+				// A reminder is told wherever its room is open: a window of it may have taken the mark away before this read.
+				const landed = status.unseenLandedAnswer, itsWindow = inWindows?.get(status.id);
+				const reminder = landed?.reminder ? { ...landed.reminder, turnId: landed.turnId } : status.reminded;
+				if (reminder && !remindedRef.current.has(reminder.turnId)) {
+					remindedRef.current.add(reminder.turnId);
+					backgroundCookingRoomsRef.current.delete(status.id);
+					if (itsWindow !== "used") notifyDesktop(reminder.name, `Your reminder in ${shownRoomName(status.displayName) || "this room"}.`, `reminder:${reminder.id}`, { screen: "room", agentId: status.id });
+				}
 				if (persistentChat?.agentId === status.id || (roomOpenedAtReadRef.current.get(status.id) ?? 0) >= readNumber) continue;
-				if (status.activeThread?.inFlight) {
+				// A scheduled run's mark is written before its lock goes.
+				if (status.activeThread?.inFlight || (status.activeLock?.surface === "scheduler" && backgroundCookingRoomsRef.current.has(status.id))) {
 					backgroundCookingRoomsRef.current.add(status.id);
 					continue;
 				}
-				const watchedCooking = backgroundCookingRoomsRef.current.has(status.id);
-				if (watchedCooking) backgroundCookingRoomsRef.current.delete(status.id);
-				const settledCompleted = watchedCooking && status.activeThread?.activeTurn?.lastTerminalReason === "completed";
+				// In the desktop app, an answer that landed in one of its other windows, or on the phone, is no news. A room in no
+				// window stays noted until its answer's mark is there.
+				if (inWindows && !itsWindow && !landed) continue;
+				const watchedCooking = backgroundCookingRoomsRef.current.delete(status.id) && (!itsWindow || itsWindow === "hidden");
+				const endedAs = watchedCooking ? status.activeThread?.activeTurn?.lastTerminalReason : undefined, settledCompleted = endedAs === "completed";
 				// Slice 3: the server-side unseen marker badges rooms that finished
 				// while NO session was watching — a fresh app load included, which
 				// the session-local memory above cannot cover.
 				const landedUnseen = status.unseenLandedAnswer?.terminalReason === "completed";
-				if (settledCompleted || landedUnseen) badgeReadyNow.add(status.id);
-				if (settledCompleted) {
+				if ((settledCompleted || landedUnseen)) badgeReadyNow.add(status.id);
+				if ((settledCompleted || endedAs === "failed") && !landed?.reminder) {
 					// The done moment, observed live: no notice in the app, where the room's row and card say Answer
 					// ready; in the desktop shell it reaches the OS notification center and tray badge when the window is
 					// hidden or unfocused.
-					const displayName = shownRoomName(status.displayName) || "This room";
-					notifyDesktop(`${displayName} finished a response`, "The answer is saved in the room's conversation.");
+					tellEnded(status.id, status.displayName, !settledCompleted);
 				}
 			}
 			// The badge must not outlive the answer: a marker cleared through a
@@ -2246,7 +2874,8 @@ export function App() {
 			});
 			const primaryStatus = activeStatuses[0] ?? null;
 			setPersistentAgentStatus(primaryStatus);
-			if (persistentChat) return;
+			// On its way from one room to the next, the page has no room to park here: the move opens one now.
+			if (persistentChat || passingHomeRef.current || roomOpenOrOpened()) return;
 			const currentThreadStatus = persistentThread ? activeStatuses.find((candidate) => candidate.id === persistentThread.agentId) ?? null : null;
 			const resumableStatus = currentThreadStatus ?? activeStatuses.find((candidate) => (candidate.runtime.state === "standby" || candidate.runtime.state === "active") && !!candidate.runtime.activeThreadId) ?? null;
 			if (!resumableStatus) {
@@ -2259,14 +2888,18 @@ export function App() {
 			if (resumableStatus.activeThread?.inFlight) return;
 			if ((resumableStatus.runtime.state === "standby" || resumableStatus.runtime.state === "active") && resumableStatus.runtime.activeThreadId && (!persistentThread || persistentThread.agentId === resumableStatus.id)) {
 				const record = await fetchPersistentAgentThread(resumableStatus.id, resumableStatus.runtime.activeThreadId);
+				if (roomOpenOrOpened()) return;
 				const localThread = { ...threadRecordToLocalThread(record, shownRoomName(resumableStatus.displayName) || resumableStatus.id), state: "standby" as const };
 				const preparedBoundary = resumableStatus.activeThread?.preparedByBoundary ?? (resumableStatus.activeThread?.preparedByCheckpoint ? "checkpoint" : null);
+				// Left behind by a page that is gone. One another screen has open is that screen's, and a phone that may only look saves nothing.
+				const leftActive = resumableStatus.runtime.state === "active" && !resumableStatus.activeLock && knownRemoteClientContext()?.capability !== "read-only";
+				// Refused where a scheduled task has started in the room meanwhile: the next look puts it right.
 				if (preparedBoundary) {
-					if (resumableStatus.runtime.state === "active") void savePersistentAgentThread(localThread, "standby", preparedBoundary, localThread.items);
+					if (leftActive) void savePersistentAgentThread(localThread, "standby", preparedBoundary, localThread.items).catch(() => {});
 					setPersistentThread(null);
 				} else {
 					setPersistentThread(localThread);
-					if (resumableStatus.runtime.state === "active") void savePersistentAgentThread(localThread, "standby", "unknown", localThread.items);
+					if (leftActive) void savePersistentAgentThread(localThread, "standby", "unknown", localThread.items).catch(() => {});
 				}
 			} else if (resumableStatus.runtime.state === "idle" && persistentThread?.agentId === resumableStatus.id) {
 				setPersistentThread(null);
@@ -2279,6 +2912,7 @@ export function App() {
 		// A new room can take a gone room's address: words the page held for that room are not the new room's.
 		dropRoomWords(created.agent.agentId, "room");
 		roomStampsRef.current.delete(created.agent.agentId);
+		if (persistentAgentStatuses.length === 0) await saveAlong({ id: created.agent.agentId, name: created.agent.displayName });
 		await refreshPersistentAgentStatus();
 		return created;
 	}
@@ -2297,7 +2931,10 @@ export function App() {
 			window.clearTimeout(persistTimerRef.current);
 			persistTimerRef.current = null;
 		}
-		dropRoomWords(chat.agentId, "room");
+		if (how === "archived") {
+			parkBox(chat.agentId, undefined, true, true);
+			putRoomAway(chat.agentId);
+		} else dropRoomWords(chat.agentId, "room");
 		suppressReconnectRef.current = true;
 		try { wsRef.current?.close(); } catch {}
 		setRoomSettingsOpen(false);
@@ -2311,14 +2948,17 @@ export function App() {
 		void refreshPersistentAgentStatus();
 	}
 
+	/** At once, for it takes nothing away: a notice says so, with its Undo. */
 	async function archivePersistentAgentRoom(agentId: PersistentAgentId, confirmation: string): Promise<PersistentAgentArchiveResponse> {
 		const roomName = shownRoomName(roomStatusOf(agentId)?.displayName) || agentId;
 		const leavingBoundRoom = persistentChat?.agentId === agentId;
 		if (leavingBoundRoom && persistentRoomInFlight) {
 			// Leaving now would detach the turn into background cooking, and the
 			// archive would then refuse on that — say it while the pane can show it.
-			throw new Error("The assistant is still responding in this room. Stop it or let it finish before deleting.");
+			throw new Error("The assistant is still responding in this room. Stop it or let it finish before archiving.");
 		}
+		const callEnds = voice.feed.hangUp(agentId);
+		await callEnds;
 		if (leavingBoundRoom) {
 			if (persistTimerRef.current) {
 				window.clearTimeout(persistTimerRef.current);
@@ -2326,7 +2966,7 @@ export function App() {
 			}
 			// Park the draft the way finishLeaveRoom does: if the archive fails,
 			// the room survives — and so should what was typed into it.
-			parkBox(agentId);
+			parkBox(agentId, undefined, true, true);
 			// Deliberate close — no auto-reconnect, no standby save for a room
 			// that is about to be archived.
 			suppressReconnectRef.current = true;
@@ -2339,6 +2979,7 @@ export function App() {
 			setBusy(false);
 			setView("home");
 		}
+		const draft = roomDraftsRef.current.get(agentId);
 		let response: PersistentAgentArchiveResponse;
 		try {
 			for (let attempt = 0; ; attempt++) {
@@ -2346,7 +2987,7 @@ export function App() {
 					response = await archivePersistentRoom(agentId, { confirmation });
 					break;
 				} catch (e) {
-					const stillOurLock = leavingBoundRoom && (e as PersistentRoomPurgeError).reason === "room_lock" && attempt < 20;
+					const stillOurLock = (leavingBoundRoom || callEnds) && (e as PersistentRoomPurgeError).reason === "room_lock" && attempt < 20;
 					if (!stillOurLock) throw e;
 					await new Promise((resolve) => setTimeout(resolve, 250));
 				}
@@ -2356,16 +2997,18 @@ export function App() {
 				// The danger pane died with the room view; the Home banner is the
 				// surface that survives. The refresh also clears the card's stale
 				// activeLock so Maintain does not stay wrongly blocked.
-				setPersistentResumeError(isTurnRunningRefusal((e as PersistentRoomPurgeError).reason) ? removalTurnRunningLine("archived", roomName) : `${roomName} was NOT deleted: ${(e as Error).message}`);
+				setPersistentResumeError(isTurnRunningRefusal((e as PersistentRoomPurgeError).reason) ? removalTurnRunningLine("archived", roomName) : `${roomName} wasn't archived: ${(e as Error).message}`);
 				void refreshPersistentAgentStatus();
 			}
 			throw e;
 		}
-		dropRoomWords(agentId, "room");
+		putRoomAway(agentId);
 		clearBackgroundActivityBadge(agentId);
 		setPersistentAgentStatuses((statuses) => statuses.filter((status) => status.id !== agentId));
 		setPersistentAgentStatus((status) => status?.id === agentId ? null : status);
 		if (persistentThread?.agentId === agentId) setPersistentThread(null);
+		setHomeStatusLine(null);
+		showSidebarNotice({ text: `Archived “${roomName}”.`, sub: "It keeps everything.", undo: { does: "restore", roomId: agentId, reopen: leavingBoundRoom, putBack: () => { if (draft && !roomDraftsRef.current.has(agentId)) roomDraftsRef.current.set(agentId, draft); } } });
 		await refreshPersistentAgentStatus();
 		return response;
 	}
@@ -2382,11 +3025,15 @@ export function App() {
 	async function purgePersistentAgentRoom(agentId: PersistentAgentId, confirmation: string): Promise<PersistentAgentPurgeResponse> {
 		const roomName = shownRoomName(roomStatusOf(agentId)?.displayName) || agentId;
 		const leavingBoundRoom = persistentChat?.agentId === agentId;
-		if (leavingBoundRoom && persistentRoomInFlight) {
+		// A temporary chat ends in the middle of an answer too: the server stops that first.
+		const temporary = roomStatusOf(agentId)?.temporary === true;
+		if (leavingBoundRoom && persistentRoomInFlight && !temporary) {
 			// Leaving now would detach the turn into background cooking, and the
 			// purge would then refuse on that — say it while the pane can show it.
 			throw new Error("The assistant is still responding in this room. Stop it or let it finish before deleting.");
 		}
+		const callEnds = voice.feed.hangUp(agentId);
+		await callEnds;
 		if (leavingBoundRoom) {
 			if (persistTimerRef.current) {
 				window.clearTimeout(persistTimerRef.current);
@@ -2394,7 +3041,7 @@ export function App() {
 			}
 			// Park the draft the way finishLeaveRoom does: if the purge fails,
 			// the room survives — and so should what was typed into it.
-			parkBox(agentId);
+			parkBox(agentId, undefined, true, true);
 			// Deliberate close — no auto-reconnect, no standby save for a room
 			// that is about to stop existing.
 			suppressReconnectRef.current = true;
@@ -2408,14 +3055,17 @@ export function App() {
 			setView("home");
 		}
 		setPurgingRooms((rooms) => new Set(rooms).add(agentId));
-		let response: PersistentAgentPurgeResponse;
+		let response: PersistentAgentPurgeResponse, folderLeft: string | true | undefined;
 		try {
 			for (let attempt = 0; ; attempt++) {
 				try {
-					response = await purgePersistentRoom(agentId, confirmation);
+					if (temporary) {
+						({ folderLeft } = await endTemporaryChat(agentId));
+						response = { agentId, purgedAt: Date.now(), status: "purged", removedTaskFolders: 0, removedBackgroundRuns: 0, failed: [] };
+					} else response = await purgePersistentRoom(agentId, confirmation);
 					break;
 				} catch (e) {
-					const stillOurLock = leavingBoundRoom && (e as PersistentRoomPurgeError).reason === "room_lock" && attempt < 20;
+					const stillOurLock = (leavingBoundRoom || callEnds) && (e as PersistentRoomPurgeError).reason === "room_lock" && attempt < 20;
 					if (!stillOurLock) throw e;
 					await new Promise((resolve) => setTimeout(resolve, 250));
 				}
@@ -2441,10 +3091,12 @@ export function App() {
 		setPersistentAgentStatuses((statuses) => statuses.filter((status) => status.id !== agentId));
 		setPersistentAgentStatus((status) => status?.id === agentId ? null : status);
 		if (persistentThread?.agentId === agentId) setPersistentThread(null);
+		setHomeStatusLine(temporary ? temporaryChatEnded(folderLeft) : [`${roomName} is deleted.`, filesLeftLine(response)].filter(Boolean).join(" "));
 		if (response.failed.length > 0) {
 			// The danger pane closes (or is already gone) on success, so refused
 			// leftovers report on the Home banner; the archived rows have their
 			// own note and call the endpoint directly, never through here.
+			setHomeStatusLine(null);
 			setPersistentResumeError(`${roomName} was deleted, but ${response.failed.length} item${response.failed.length === 1 ? "" : "s"} on this machine could not be removed.`);
 		}
 		await refreshPersistentAgentStatus();
@@ -2496,8 +3148,8 @@ export function App() {
 	const maintainSaving = absorbWorkflow.step === "approving" || reviewWorkflow.step === "approving";
 	const roomTurnInFlight = (agentId?: string) => persistentAgentStatuses.some((status) => status.id === agentId && status.activeThread?.inFlight === true);
 	useEffect(() => {
-		const turnElsewhere = persistentAgentStatuses.some((status) => status.activeThread?.inFlight && status.id !== persistentChat?.agentId);
-		const lockShownOnHome = (view === "home" || view === "memory") && persistentAgentStatuses.some((status) => !!status.activeLock && status.id !== persistentChat?.agentId);
+		const turnElsewhere = persistentAgentStatuses.some((status) => (status.activeThread?.inFlight || status.activeLock?.surface === "scheduler") && status.id !== persistentChat?.agentId);
+		const lockShownOnHome = view === "home" && persistentAgentStatuses.some((status) => !!status.activeLock && status.id !== persistentChat?.agentId);
 		if (!maintainSaving && !turnElsewhere && !lockShownOnHome) return;
 		const id = window.setInterval(() => {
 			if (!maintainSaving && !turnElsewhere && document.hidden) return;
@@ -2506,21 +3158,29 @@ export function App() {
 		return () => window.clearInterval(id);
 	}, [persistentAgentStatuses, persistentChat, maintainSaving, view]);
 
-	// Nothing tells this page that a scheduled task has run in a room nobody is in. While another room has one switched
-	// on, a page in view reads the list every few seconds, and refreshes once an answer has landed that it doesn't know
-	// of. Never the refresh itself: it reads, and may save, a whole conversation.
-	const tasksElsewhere = persistentAgentStatuses.some((status) => status.id !== persistentChat?.agentId && status.scheduleSummary.enabledCount > 0);
+	// Nothing tells this page that a scheduled task has run in a room nobody is in, nor what the person's phone did: a room
+	// made there, or a message. While another room has a task switched on, or a phone may reach this computer or is this page,
+	// a page in view reads the list every few seconds, and refreshes once it holds something it doesn't know of. Never the
+	// refresh itself: it reads, and may save, a whole conversation.
+	const phoneAccess = useRemoteAccessStatus()?.enabled === true;
+	const noConnection = useNoConnection(), sendsWait = useSendsWait();
+	useNotesAhead(persistentChat?.agentId, (roomId) => fetchMemoryEntries(roomId).then(notesReadOf));
+	const tasksElsewhere = clientContext.remote || phoneAccess || persistentAgentStatuses.some((status) => status.id !== persistentChat?.agentId && status.scheduleSummary.enabledCount > 0);
+	// The list of rooms says who needs the person, and a question may be answered in another window or on the phone:
+	// while a room there works or waits, the list is read as often as its jobs are.
+	const roomsListed = view === "home";
+	const movesElsewhere = roomsListed && persistentAgentStatuses.some((status) => status.id !== persistentChat?.agentId && (status.waitsForYou === true || status.activeThread?.inFlight === true));
 	const listedStatusesRef = useRef(persistentAgentStatuses);
 	listedStatusesRef.current = persistentAgentStatuses;
-	useEffect(() => {
-		if (!tasksElsewhere) return;
-		return pollWhileShown(() => {
-			void fetchPersistentAgentStatuses().then((statuses) => {
-				const known = new Map(listedStatusesRef.current.map((status) => [status.id, status.unseenLandedAnswer?.turnId]));
-				if (statuses.some(({ id, unseenLandedAnswer: landed }) => landed && id !== persistentChatRef.current?.agentId && landed.turnId !== known.get(id))) void refreshPersistentAgentStatusRef.current();
-			}).catch(() => {});
-		}, 5_000);
-	}, [tasksElsewhere]);
+	const refreshIfNews = () => void fetchPersistentAgentStatuses().then((statuses) => {
+		const known = new Map(listedStatusesRef.current.map((status) => [status.id, status]));
+		const isNews = ({ id, unseenLandedAnswer: landed, reminded, lastMessage, waitsForYou, asks }: PersistentAgentStatus) => {
+			const listed = known.get(id);
+			return !listed || (reminded && reminded.turnId !== listed.reminded?.turnId) || (id !== persistentChatRef.current?.agentId && ((waitsForYou === true) !== (listed.waitsForYou === true) || asks !== listed.asks || (landed && landed.turnId !== listed.unseenLandedAnswer?.turnId) || lastMessage?.words !== listed.lastMessage?.words));
+		};
+		if (statuses.length !== known.size || statuses.some(isNews)) void refreshPersistentAgentStatusRef.current();
+	}).catch(() => {});
+	useEffect(() => (tasksElsewhere || movesElsewhere ? pollWhileShown(refreshIfNews, movesElsewhere ? 1_500 : 5_000) : undefined), [tasksElsewhere, movesElsewhere]);
 
 	// A room still answering where this window cannot follow: its status is
 	// read every 5 s, as Rooms reads a room answering in the background, and
@@ -2529,27 +3189,104 @@ export function App() {
 	// The server writes the landing in the same step that ends the turn, so
 	// the answer is in the conversation by then. A read that fails says
 	// nothing: the next one asks again. One opening runs at a time.
+	// So does the screen another one took the room from, once the answer there is over: with none running, both can have the room.
+	const waitsToReturn = turnLink === "answering" || (turnLink === "elsewhere" && !clientContext.sharedServer) ? turnLink : null;
 	useEffect(() => {
 		const chat = persistentChat;
-		if (turnLink !== "answering" || !chat) return;
+		if (!waitsToReturn || !chat) return;
 		const id = window.setInterval(() => {
 			void freshRoomStatus(chat.agentId).then((status) => {
-				if (!status || status.activeThread?.inFlight === true) return;
+				if (!status || status.activeThread?.inFlight === true || status.activeLock?.surface === "scheduler" || (waitsToReturn === "elsewhere" && document.hidden)) return;
 				const sameRoom = persistentChatRef.current?.agentId === chat.agentId && persistentChatRef.current.conversationId === chat.conversationId;
-				if (turnLinkRef.current !== "answering" || !sameRoom || roomReconnectStateRef.current !== "failed") return;
+				if (turnLinkRef.current !== waitsToReturn || !sameRoom || roomReconnectStateRef.current !== "failed") return;
 				const roomConversation = status.activeThread?.threadId;
 				// Its opening belongs to this room and conversation: once the person is elsewhere it ends.
 				if (roomConversation && roomConversation !== chat.conversationId) void reloadMovedRoom(true, true, () => persistentChatRef.current?.agentId === chat.agentId && persistentChatRef.current.conversationId === chat.conversationId);
 				else retryRoomReconnectNow();
 			}).catch(() => {});
-		}, 5_000);
+		}, waitsToReturn === "elsewhere" || roomTask ? 2_000 : 5_000);
 		return () => window.clearInterval(id);
-	}, [turnLink, persistentChat]);
+	}, [waitsToReturn, persistentChat, roomTask !== null]);
+
+	// Both screens are the person's: the one left behind goes on showing what is said and answered at the other, from the
+	// saved conversation. It saves nothing itself (savesNow).
+	useEffect(() => {
+		const chat = persistentChat;
+		if ((turnLink !== "elsewhere" && !beside) || !chat || clientContext.sharedServer) return;
+		let atFirst: string | null = null;
+		return pollWhileShown(() => {
+			void fetchPersistentAgentThread(chat.agentId, chat.conversationId).then((record) => {
+				if ((turnLinkRef.current !== "elsewhere" && !besideRef.current) || persistentChatRef.current?.conversationId !== chat.conversationId) return;
+				const saved = withoutEndedAsks(loadedThreadItems(record.items)), deleted = new Set<string>(Array.isArray(record.deleted) ? record.deleted : []);
+				const copy = JSON.stringify(record.items);
+				atFirst ??= copy;
+				setItems((now) => {
+					// The other screen has saved since: its copy is the whole of it, and what only this one still had, an answered
+					// question too, is over.
+					const next = copy !== atFirst || waitedLandingIn(saved, turnKeyRef.current) !== null ? saved : reconnectedThread({ items: saved, queue: [] }, { items: now, queue: [] }, deleted, () => undefined).items;
+					return JSON.stringify(next) === JSON.stringify(now) ? now : next;
+				});
+			}).catch(() => {});
+		}, beside ? 1_000 : 2_000);
+	}, [turnLink, beside, persistentChat, clientContext.sharedServer]);
+
+	// The room's browser waits for the person there: no frame says so here, the room's own state does.
+	const besideRoom = beside ? persistentChat?.agentId : undefined;
+	useEffect(() => {
+		if (!besideRoom) return;
+		return pollWhileShown(() => {
+			void freshRoomStatus(besideRoom).then((status) => { if (besideRef.current && persistentChatRef.current?.agentId === besideRoom) setBesideBrowser(status?.waitsInBrowser ?? null); }).catch(() => {});
+		}, 2_000);
+	}, [besideRoom]);
+
+	// A window the room was taken from has no connection to hear on: it asks what runs on the other screen, so it says what
+	// the room does or waits for there, lists what waits in line, and can stop it.
+	const [answersThere, setAnswersThere] = useState(false);
+	const takenChat = turnLink === "elsewhere" && !clientContext.sharedServer ? persistentChat : null;
+	useEffect(() => {
+		if (!takenChat) return;
+		const { agentId, conversationId } = takenChat;
+		let over = false;
+		const stopAsking = pollWhileShown(() => {
+			void fetchRoomBeside(agentId, conversationId).then(({ beside: there, waitsInBrowser }) => {
+				if (over) return;
+				setAnswersThere(there !== null);
+				setBesideQueued(readMessageList(there?.queued));
+				setBesideBrowser(waitsInBrowser);
+				if (there) setRoomScreen(there.screen);
+			}).catch(() => {});
+		}, 2_000);
+		return () => {
+			over = true;
+			stopAsking();
+			setAnswersThere(false);
+			setBesideQueued([]);
+			setBesideBrowser(null);
+		};
+	}, [takenChat?.agentId, takenChat?.conversationId]);
+	// The room list says the same as the room.
+	useEffect(() => { if (answersThere) void refreshPersistentAgentStatusRef.current(); }, [answersThere, besideBrowser]);
+	// A room goes on in a new conversation when its last one was deleted, here or from another window: its line in the list,
+	// which holds the last answer's words, is read again.
+	const listedConversationRef = useRef<{ agentId: string; conversationId: string } | null>(null);
+	useEffect(() => {
+		const before = listedConversationRef.current;
+		if (!persistentChat) return;
+		listedConversationRef.current = { agentId: persistentChat.agentId, conversationId: persistentChat.conversationId };
+		if (before?.agentId === persistentChat.agentId && before.conversationId !== persistentChat.conversationId) void refreshPersistentAgentStatusRef.current();
+	}, [persistentChat?.agentId, persistentChat?.conversationId]);
 
 	useEffect(() => { itemsRef.current = items; }, [items]);
 	// No deps on purpose: the function closes over most of the room state, so
 	// only the newest render's instance is safe to call from stale contexts.
 	useEffect(() => { refreshPersistentAgentStatusRef.current = refreshPersistentAgentStatus; });
+	useRereadAsJobsMove(() => void refreshPersistentAgentStatusRef.current());
+	const openRoomJobAsks = useJobAsksIn(persistentChat?.agentId);
+	const heldAsks = useHeldAsksIn(persistentChat?.agentId);
+	useEffect(() => {
+		const yes = yesInBox.current;
+		if (yes && yes.about !== heldAsks && oneOfThemWent(yes.about)) yesWasPressed(yes.about);
+	}, [heldAsks]);
 	useEffect(() => { persistentChatRef.current = persistentChat; }, [persistentChat]);
 	useEffect(() => { busyRef.current = busy; }, [busy]);
 	useEffect(() => { turnCancellingRef.current = turnCancelling; }, [turnCancelling]);
@@ -2695,8 +3432,21 @@ export function App() {
 			const drag = rightPaneDragRef.current;
 			if (!drag) return;
 			const next = clampRightPaneWidth(drag.startWidth + drag.startX - e.clientX, workbenchRef.current?.clientWidth);
+			if (browserSized) {
+				setBrowserPaneWidth(next);
+				try { localStorage.setItem(BROWSER_PANE_WIDTH_STORAGE_KEY, String(next)); } catch {}
+				return;
+			}
+			if (rightPaneRef.current?.kind === "attachments" || rightPaneRef.current?.kind === "side") {
+				const width = clampSidePanelWidth(drag.startWidth + drag.startX - e.clientX, workbenchRef.current?.clientWidth);
+				setSidePanelWidth(width);
+				keepSidePanelWidth(width);
+				return;
+			}
 			rightPaneUserSizedRef.current = true;
+			setPaneWidthWanted(next);
 			setRightPaneWidth(next);
+			try { localStorage.setItem(KNOWLEDGE_PANE_WIDTH_STORAGE_KEY, String(next)); } catch {}
 		};
 		const onUp = () => setResizingRightPane(false);
 		window.addEventListener("mousemove", onMove);
@@ -2705,27 +3455,39 @@ export function App() {
 			window.removeEventListener("mousemove", onMove);
 			window.removeEventListener("mouseup", onUp);
 		};
-	}, [resizingRightPane]);
+	}, [resizingRightPane, browserSized]);
 
 	useEffect(() => {
-		const onResize = () => setRightPaneWidth((current) => clampRightPaneWidth(current, workbenchRef.current?.clientWidth));
+		let rests: number | undefined;
+		const onResize = () => {
+			const host = () => workbenchRef.current?.clientWidth;
+			setRightPaneWidth((current) => clampRightPaneWidth(current, host()));
+			window.clearTimeout(rests);
+			// Made wide again, the window gives back what it took, once the list of rooms has folded or unfolded for it.
+			rests = window.setTimeout(() => {
+				if (!host()) return;
+				setRightPaneWidth(paneWidthWanted === null ? equalSplitPaneWidth(host()) : clampRightPaneWidth(paneWidthWanted, host()));
+			}, PANE_RESTS_MS);
+		};
 		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, []);
-
-	useEffect(() => {
-		if (!rightPaneUserSizedRef.current) return;
-		try { localStorage.setItem(KNOWLEDGE_PANE_WIDTH_STORAGE_KEY, String(clampRightPaneWidth(rightPaneWidth))); } catch {}
-	}, [rightPaneWidth]);
+		return () => {
+			window.clearTimeout(rests);
+			window.removeEventListener("resize", onResize);
+		};
+	}, [paneWidthWanted]);
 
 	// Default open size: split the workbench evenly with the chat. Runs on each
 	// open until the user drags the divider (then their width wins, above).
-	useEffect(() => {
+	// Before the page is drawn, so the panel slides open to this width at once.
+	useLayoutEffect(() => {
 		if (!rightPane || rightPaneUserSizedRef.current) return;
 		let stored: string | null = null;
 		try { stored = localStorage.getItem(KNOWLEDGE_PANE_WIDTH_STORAGE_KEY); } catch {}
 		if (stored) return;
-		setRightPaneWidth(equalSplitPaneWidth(workbenchRef.current?.clientWidth));
+		const width = equalSplitPaneWidth(workbenchRef.current?.clientWidth);
+		// Never the same width again: with an older change of the page still waiting, each such call draws it once more, the
+		// panel counts as opened anew each time, and React ends the page after fifty rounds.
+		if (width !== rightPaneWidth) setRightPaneWidth(width);
 	}, [rightPane]);
 
 	// ------------------------------------------------------------------
@@ -2840,23 +3602,6 @@ export function App() {
 		return state;
 	}
 
-	// The task sibling of dispatchConsult: the only effect is the task_abort
-	// frame; `dropped` is host-loggable stale-event tracing.
-	function dispatchTask(action: TaskAction): TaskState {
-		const { state, effects } = reduceTask(taskStateRef.current, action);
-		taskStateRef.current = state;
-		setTaskState(state);
-		for (const effect of effects) {
-			if (effect.kind === "send_abort") {
-				const ws = wsRef.current;
-				if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "task_abort", taskId: effect.taskId }));
-			} else if (effect.kind === "dropped") {
-				console.info("[task] event dropped", { reason: effect.reason, taskId: effect.taskId });
-			}
-		}
-		return state;
-	}
-
 	// Synchronous flush: everything the machine has received lands in the
 	// transcript now (itemsRef too — exit paths persist right after calling
 	// this), with no interrupt note. Safe to call when idle.
@@ -2965,9 +3710,22 @@ export function App() {
 		}
 		if (streamTickTimerRef.current !== null) return;
 		if (streamTickRafRef.current === null) {
+			// A slow computer rests between steps, on a timer: asking for frames would have the page drawn again for nothing.
+			const rest = streamPace.rest(performance.now());
+			if (rest > 0) {
+				streamTickTimerRef.current = window.setTimeout(() => {
+					streamTickTimerRef.current = null;
+					scheduleStreamTick();
+				}, rest);
+				return;
+			}
 			streamTickRafRef.current = window.requestAnimationFrame(() => {
 				streamTickRafRef.current = null;
-				dispatchStream({ type: "tick", now: performance.now(), mode: "paced" });
+				const now = performance.now();
+				// The step before asked for this frame while it was itself still being drawn.
+				if (streamPace.rest(now) > 0) return scheduleStreamTick();
+				dispatchStream({ type: "tick", now, mode: "paced" });
+				afterDrawn(() => { const drawn = performance.now(); streamPace.stepped(drawn, drawn - now); });
 			});
 		}
 	}
@@ -2991,6 +3749,8 @@ export function App() {
 		const onPageHide = () => {
 			keepUnsentWords();
 			flushAssistantStream();
+			const cut = voice.feed.cutOff();
+			if (cut?.room) cutCallLine(cut.call, cut.room);
 			const chat = persistentChatRef.current;
 			if (!chat || closedByFullSaveRef.current || !savesNow() || savesHeldFor(chat.agentId, chat.conversationId)) return;
 			try {
@@ -2999,7 +3759,7 @@ export function App() {
 					headers: { "content-type": "application/json" },
 					keepalive: true,
 					// Its answer is never read, so it clears no removal: a later save names them again.
-					body: threadSaveBody({ state: "active", origin: "unknown", model: chat.model, items: itemsRef.current, pendingHandoffs: queueForSave(chat), ...pendingRemovalsRef.current.toSave(chat.agentId, chat.conversationId) }),
+					body: threadSaveBody({ state: "active", origin: "unknown", model: chat.model, items: cut && !cut.room ? withCallLines(itemsRef.current, cut.call) : itemsRef.current, pendingHandoffs: queueForSave(chat), ...pendingRemovalsRef.current.toSave(chat.agentId, chat.conversationId) }),
 				});
 			} catch {}
 		};
@@ -3010,6 +3770,15 @@ export function App() {
 			if (!keepUnsentWords() && asksBeforeLeaving) event.preventDefault();
 		};
 		void draftsBack();
+		// An app that is ended, or a computer that goes off, says nothing first: what changed in the box is kept as it stands.
+		let keptBox = "";
+		const keeping = window.setInterval(() => {
+			const parked = [...roomDraftsRef.current].map(([room, { box }]) => `${room} ${box.text}`);
+			const box = [persistentChatRef.current?.agentId, ...sendsToKeep().map(({ id }) => id), textareaRef.current?.value, ...parked].join("\n");
+			if (box === keptBox) return;
+			keptBox = box;
+			keepUnsentWords();
+		}, KEEP_WORDS_EVERY_MS);
 		document.addEventListener("visibilitychange", onVisibilityChange);
 		window.addEventListener("pagehide", onPageHide);
 		window.addEventListener("beforeunload", onBeforeUnload);
@@ -3017,6 +3786,7 @@ export function App() {
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 			window.removeEventListener("pagehide", onPageHide);
 			window.removeEventListener("beforeunload", onBeforeUnload);
+			window.clearInterval(keeping);
 		};
 	}, []);
 
@@ -3033,11 +3803,12 @@ export function App() {
 	// reports a window covered by another app as hidden, and a longer delay
 	// scheduled then outlived the uncovering (measured: 24 s late after a
 	// 36 s outage). A background tab's timers are throttled by the browser
-	// anyway, and the loop gives up after two minutes of outage; the banner
-	// then offers Reconnect. The attempt cap is a backstop only.
+	// anyway, and after two minutes of outage the loop slows down and the line
+	// over the message box says so. The attempt cap is a backstop only.
 	const RECONNECT_MAX_ATTEMPTS = 60;
 	const RECONNECT_GIVE_UP_MS = 120_000;
 	const RECONNECT_MAX_DELAY_MS = 5_000;
+	const RECONNECT_SLOW_DELAY_MS = 10_000;
 	// A shared server comes back by itself (a long stop, an upgrade), so a
 	// room there keeps trying past the give-up, about every 15 s plus a random
 	// spread: every open room dialling at once is what a returning server
@@ -3049,17 +3820,16 @@ export function App() {
 	const SLEPT_LONG_ENOUGH_MS = 30_000;
 
 	// Said on the answer when the connection was lost and the turn is known to have ended with it.
-	const CONNECTION_LOST_NOTE = "Response interrupted: the connection was lost.";
+	const CONNECTION_LOST_NOTE = "Response interrupted: the connection was lost."; // not shown
 	// Older builds wrote this on a `room_cooking` refusal: a saved one still goes once the answer is back.
 	const CONNECTION_LOST_COOKING_NOTE = "Connection lost - the response continues in the background and will be here when you return.";
 	/** The line a turn's answer gets when the connection was lost before it had any text (thinking, or a step). */
 	const isConnectionLostLine = (item: ChatItem) => item.kind === "system" && (item.text === CONNECTION_LOST_NOTE || item.text === CONNECTION_LOST_COOKING_NOTE);
 
-	function setRoomReconnect(state: "idle" | "reconnecting" | "failed") {
+	function setRoomReconnect(state: "idle" | "reconnecting" | "failed", dials = false) {
 		roomReconnectStateRef.current = state;
 		setRoomReconnectState(state);
-		// The room stopped trying: only now is the answer known to be cut off here.
-		if (state === "failed" && turnLinkRef.current === "reconnecting") endReconnectingTurn(CONNECTION_LOST_NOTE);
+		setRoomDials(dials);
 	}
 
 	/** A turn this window waited on through a dropped connection is over here: with `note`, the answer says why. */
@@ -3321,22 +4091,23 @@ export function App() {
 			setRoomReconnect("idle");
 			return;
 		}
+		// Without a time of its own it follows a failed connection.
+		if (delayMs === undefined) setStopPutRight(false);
 		if (reconnectStartedAtRef.current === null) reconnectStartedAtRef.current = Date.now();
 		const sharedServer = knownRemoteClientContext()?.sharedServer === true;
 		const outageMs = Date.now() - reconnectStartedAtRef.current;
 		// On a shared server running out of attempts or time on a lost
 		// connection does not end the trying.
 		const gaveUp = !sharedServer && (reconnectAttemptRef.current >= RECONNECT_MAX_ATTEMPTS || outageMs >= RECONNECT_GIVE_UP_MS);
-		if (gaveUp) {
-			setRoomReconnect("failed");
-			return;
-		}
-		setRoomReconnect("reconnecting");
+		// It goes on more slowly then: started again an hour later, the server is found without a press.
+		setRoomReconnect(gaveUp ? "failed" : "reconnecting", true);
+		// A phone's page nobody looks at comes back once it is looked at (onReconnectVisibility).
+		if (putAway()) return;
 		const climb = Math.min(RECONNECT_MAX_DELAY_MS, 1000 * 2 ** Math.min(reconnectAttemptRef.current, 10));
 		// The early retries are spread too, plus or minus half: a server back after a short restart is not dialled by every room in step.
 		const delay = delayMs ?? (sharedServer
 			? outageMs >= RECONNECT_GIVE_UP_MS ? RECONNECT_SHARED_DELAY_MS + Math.random() * RECONNECT_SHARED_SPREAD_MS : climb * (0.5 + Math.random())
-			: climb);
+			: gaveUp ? RECONNECT_SLOW_DELAY_MS : comingBack() ? COMING_BACK_RETRY_MS : climb);
 		reconnectTimerRef.current = window.setTimeout(() => {
 			reconnectTimerRef.current = null;
 			reconnectAttemptRef.current += 1;
@@ -3344,7 +4115,7 @@ export function App() {
 		}, delay);
 	}
 
-	// Manual Reconnect button + tab-becomes-visible: start a fresh attempt
+	// "Try now" + tab-becomes-visible: start a fresh attempt
 	// cycle right away instead of waiting out a long backoff.
 	function retryRoomReconnectNow() {
 		reconnectAttemptRef.current = 0;
@@ -3432,6 +4203,7 @@ export function App() {
 			if (ends) flushAssistantStream();
 			// This tab's copy, after that flush, less what only this tab held of a deleted answer (its thinking), which the saved copy can't name.
 			dropThinkingOf(itemsRef.current, deletedIds);
+			const held = new Set(itemsRef.current.map((item) => item.id));
 			const local = withoutDeletedItems(itemsRef.current, deletedIds);
 			const merged = fetchedHasNewLanding
 				? { items: fetched.items.filter((item) => !removed.has(item.id)), queue: savedQueue }
@@ -3450,32 +4222,35 @@ export function App() {
 			const reply = followed === null || followedLanded ? await savePersistentAgentThread(liveThread, "active", "unknown", liveThread.items, shared ? queueForSave(chat) : merged.queue) : null;
 			// The person may have changed, the app ended, or another room or conversation opened while the save was out: nothing goes on from it.
 			if (unmountedRef.current || personHasChanged() || !stillThisRoom()) return;
-			if (followedLanded) setFollowedTurn(null);
-			if (ends && turnLinkRef.current === "reconnecting") endReconnectingTurn(null);
-			if (reply) {
-				// What the room shows is the conversation as the server merged it.
-				liveThread.items = threadRecordToLocalThread(reply, chat.displayName).items;
-				// On a shared server the queue is the stored one the save answered with, which another page's message may have taken.
-				if (shared) applyStoredTransfers(readConsultHandoffQueue(reply.pendingHandoffs), liveThread.items);
-				else applyPendingHandoffs(merged.queue, deriveTrailingConsultIds(liveThread.items, merged.queue.length));
-			} else applyPendingHandoffs(merged.queue, deriveTrailingConsultIds(liveThread.items, merged.queue.length));
-			// resetLiveUiState clears the composer — carry a draft typed while
-			// offline across the rebind.
-			const draft = currentBox();
-			resetLiveUiState(true, true);
-			// The reset keeps Remember's dialog and the note typed in it, and stops its following: the room asks the
-			// server again how its Remember stands (still reading, finished, or cut by a restart), so the dialog shows the truth.
-			checkpointProposalAbortRef.current?.abort();
-			checkpointProposalAbortRef.current = null;
-			setRememberLookupNonce((n) => n + 1);
-			if (boxHolds(draft)) setComposerPrefill(draft);
-			setItems(liveThread.items);
-			catchUpEarlier();
-			setPersistentThread(liveThread);
-			setPersistentChat({ agentId: liveThread.agentId, displayName: liveThread.displayName, conversationId: liveThread.conversationId, model: liveThread.model });
-			setCurrentModel(liveThread.model);
-			keepConsultRef.current = true;
-			setSessionVersion((v) => v + 1);
+			// On screen in the same step as the box is read, as a resume: a key typed before React drew it would be lost.
+			flushSync(() => {
+				if (followedLanded) setFollowedTurn(null);
+				if (ends && turnLinkRef.current === "reconnecting") endReconnectingTurn(null);
+				if (reply) {
+					// What the room shows is the conversation as the server merged it.
+					liveThread.items = threadRecordToLocalThread(reply, chat.displayName).items;
+					// On a shared server the queue is the stored one the save answered with, which another page's message may have taken.
+					if (shared) applyStoredTransfers(readConsultHandoffQueue(reply.pendingHandoffs), liveThread.items);
+					else applyPendingHandoffs(merged.queue, deriveTrailingConsultIds(liveThread.items, merged.queue.length));
+				} else applyPendingHandoffs(merged.queue, deriveTrailingConsultIds(liveThread.items, merged.queue.length));
+				// resetLiveUiState clears the composer — carry a draft typed while
+				// offline across the rebind.
+				const draft = currentBox();
+				resetLiveUiState(true, true);
+				// The reset keeps Remember's dialog and the note typed in it, and stops its following: the room asks the
+				// server again how its Remember stands (still reading, finished, or cut by a restart), so the dialog shows the truth.
+				checkpointProposalAbortRef.current?.abort();
+				checkpointProposalAbortRef.current = null;
+				setRememberLookupNonce((n) => n + 1);
+				if (boxHolds(draft)) setComposerPrefill(draft);
+				setItems((now) => withLinesSince(liveThread.items, now, held));
+				catchUpEarlier();
+				setPersistentThread(liveThread);
+				setPersistentChat({ agentId: liveThread.agentId, displayName: liveThread.displayName, conversationId: liveThread.conversationId, model: liveThread.model });
+				setCurrentModel(liveThread.model);
+				keepConsultRef.current = true;
+				setSessionVersion((v) => v + 1);
+			});
 			// Still "reconnecting": the new socket's ready frame is the true end
 			// of the cycle (the room lock can still bounce this session).
 		} catch (e) {
@@ -3497,7 +4272,7 @@ export function App() {
 		clearSocketTimers();
 		try { wsRef.current?.close(); } catch {}
 		if (replacing) {
-			setConnected(false);
+			setSocketUp(false);
 			if (roomReconnectStateRef.current === "idle") setSocketSwapping(true);
 		}
 		suppressReconnectRef.current = false;
@@ -3519,6 +4294,26 @@ export function App() {
 			// retry must not fire a version bump into it.
 			cancelScheduledHomeReconnect();
 			homeReconnectAttemptRef.current = 0;
+		}
+
+		// Between two rooms Home's own connection would be made only to be dropped: the next room makes its own, and a
+		// move that ends with no room open makes Home's (settleMove).
+		if (!persistentChat && passingHomeRef.current) {
+			wsRef.current = null;
+			setSocketUp(false);
+			setSocketSwapping(true);
+			return;
+		}
+
+		// A call went on with this room while another was open: its connection closes first.
+		const callClears = persistentChat ? voice.feed.clears() : null;
+		if (callClears) {
+			wsRef.current = null;
+			setSocketUp(false);
+			setSocketSwapping(true);
+			let stale = false;
+			void callClears.then(() => { if (!stale) setSessionVersion((v) => v + 1); });
+			return () => { stale = true; };
 		}
 
 		// In dev (Vite on :5173) connect directly to the web server (:8787)
@@ -3548,8 +4343,9 @@ export function App() {
 		// Scheme follows the page: https (remote mode's TLS stage) needs wss,
 		// plain http (loopback and the tunnel's http stage) keeps ws.
 		const wsScheme = location.protocol === "https:" ? "wss" : "ws";
-		const ws = new WebSocket(`${wsScheme}://${wsHost}/ws?${wsParams.toString()}`, pagePersonProtocols());
+		const ws = filesFirst(new WebSocket(`${wsScheme}://${wsHost}/ws?${wsParams.toString()}`, pagePersonProtocols()));
 		wsRef.current = ws;
+		wsRoomRef.current = persistentChat?.agentId ?? null;
 		setWaitingNotes([]);
 		roomAskRepliesRef.current.closed();
 		roomAskRepliesRef.current = roomAskReplies((frame) => {
@@ -3609,7 +4405,8 @@ export function App() {
 				connectDeadlineTimerRef.current = null;
 			}
 			setSocketSwapping(false);
-			setConnected(true);
+			setSocketUp(true);
+			setSocketFor(connectionKey);
 			noteConnectionOpen();
 			// Came into view while connecting: the URL said hidden.
 			// Where rooms give notes it is said in any case, as the URL's "visible" tells the server nothing of a
@@ -3657,6 +4454,7 @@ export function App() {
 			const quietly = !deliberate && event.code === RECONNECT_QUIETLY_CLOSE_CODE && !busyRef.current && !turnCancellingRef.current;
 			noteConnectionClosed(deliberate || quietly);
 			if (stale) return;
+			setStatusesBeforeLoss(persistentAgentStatusesRef.current);
 			// Closed to make way for the next socket, its close can land before
 			// wsRef points there: the chrome stays as it is, for the effect that
 			// makes that socket to cover the swap.
@@ -3664,7 +4462,7 @@ export function App() {
 				// A replacement that failed is a loss like any other: from here the chrome says so.
 				setSocketSwapping(false);
 				if (!quietly) endQuietSwap();
-				setConnected(false);
+				setSocketUp(false);
 			}
 			roomAskRepliesRef.current.closed();
 			setCatchingUp(false);
@@ -3702,11 +4500,10 @@ export function App() {
 			if (!serverStopping && busyRef.current && !turnCancellingRef.current) {
 				// A blip: the server keeps the turn running when the page drops,
 				// and the reconnect replays it. Nothing was cut, so nothing is said
-				// or saved: what arrived goes on appearing at the normal pace, Stop
-				// stays (unavailable while offline) and one quiet line says the
-				// room is reconnecting. The replay picks up from what is on screen
-				// then (turn_reattach). Only a reconnect that gives up says the
-				// connection was lost.
+				// or saved: what arrived goes on appearing at the normal pace, and
+				// once the loss lasts one quiet line says that it can't be seen
+				// whether the answer still runs. The replay picks up from what is
+				// on screen then (turn_reattach), however long that took.
 				setTurnLink("reconnecting");
 			} else if (!answerEndedInStop && !onlyRevealing) {
 				markCurrentAssistantInterrupted(turnInterruptedNoteRef.current ?? CONNECTION_LOST_NOTE);
@@ -3726,8 +4523,13 @@ export function App() {
 		// An error on a socket that is already being replaced says nothing about
 		// the live one, and a failed connect always follows with a close, which
 		// is where the health accounting lives.
-		ws.onerror = () => { if (wsRef.current === ws) setConnected(false); };
+		ws.onerror = () => { if (wsRef.current === ws) setSocketUp(false); };
 
+		function caughtUp() {
+			if (wsRef.current !== ws) return;
+			caughtUpHere();
+			voice.feed.ready();
+		}
 		function applyHeldReplay() {
 			const held = heldReplay;
 			heldReplay = null;
@@ -3739,6 +4541,7 @@ export function App() {
 			// it settles the health run without waiting out the dwell timer.
 			if (wsRef.current === ws) noteConnectionSettled();
 			const msg = JSON.parse(raw.data);
+			readQuotesIn(msg);
 			if (msg.type === "turn_reattach" && wsRef.current === ws) {
 				heldReplay = [msg];
 				replaySocket = ws;
@@ -3751,11 +4554,22 @@ export function App() {
 			}
 			handleFrame(msg);
 		};
+		/** How this connection's room is read again for an answer the page missed (missed-turn.ts). */
+		const readsAgain = (chat: NonNullable<PersistentChatConfig>) => ({
+			shown: () => itemsRef.current,
+			read: async () => {
+				const record = await fetchPersistentAgentThread(chat.agentId, chat.conversationId);
+				return { items: savedWithoutRetriedParts(chat, loadedThreadItems(record.items)), deleted: [...pendingRemovalsRef.current.all(chat.agentId, chat.conversationId), ...(Array.isArray(record.deleted) ? record.deleted : [])] };
+			},
+			still: () => !unmountedRef.current && !personHasChanged() && wsRef.current === ws && persistentChatRef.current?.conversationId === chat.conversationId,
+			change: (update: (shown: ChatItem[]) => ChatItem[]) => { itemsRef.current = update(itemsRef.current); setItems(update); },
+		});
 		function handleFrame(msg: any) {
 			if (msg.type === "turn_reattach") lastTurnSeq = 0;
 			if (typeof msg.seq === "number") {
 				if (msg.seq !== 1 && msg.seq <= lastTurnSeq) return;
 				lastTurnSeq = msg.seq;
+				voice.feed.seq = msg.seq;
 			}
 			// The server is stopping: it declines every open question, so from here no card takes a click.
 			// Read before ready too, since a connection still opening when the stop began gets it first.
@@ -3775,23 +4589,30 @@ export function App() {
 				// successor's reconnect ladder.
 				if (wsRef.current !== ws) return;
 				setRoomReadyCount((count) => count + 1);
+				setReadyRoom(persistentSocketKey);
 				roomNotesMissed();
 				cancelScheduledReconnect();
 				endQuietSwap();
 				setSignedOut(null);
 				setRoomModelNotOffered(false);
+				setStopPutRight(false);
 				setMessagesWait(msg.takesMessages === false);
+				setBeside(msg.beside);
 				reconnectAttemptRef.current = 0;
 				reconnectStartedAtRef.current = null;
 				// No replay follows this ready: the turn waited on is over.
 				if (turnLinkRef.current === "reconnecting" && persistentChatRef.current && msg.reattaching !== true) void endReconnectingTurnWithoutReplay(persistentChatRef.current.agentId, ws);
 				// Nor does one for an answer this window holds only in part (its Stop went as the connection failed): its landing is read.
 				else if (followedTurnRef.current && msg.reattaching !== true) void showFollowedLanding(ws, followedTurnRef.current.turnId);
-				if (msg.reattaching !== true) setCatchingUp(false);
+				if (msg.reattaching !== true) caughtUpHere();
+				const lossTold = lossToldRef.current;
+				lossToldRef.current = false;
 				if (roomReconnectStateRef.current !== "idle") {
 					setRoomReconnect("idle");
-					if (!roomWaitsOnChoiceRef.current) setReconnectedNotice(Date.now());
+					// A loss that was over before the page spoke of it has no end to tell.
+					if (lossTold && !roomWaitsOnChoiceRef.current && !afterTaskRef.current) setReconnectedNotice(Date.now());
 				}
+				afterTaskRef.current = false;
 				roomWaitsOnChoiceRef.current = false;
 				if (msg.model?.label) setCurrentModelFromName({ model: msg.model.model, modelLabel: String(msg.model.label), provider: msg.model.provider });
 				// The server binds on its own model (the saved lock, or the room's
@@ -3824,6 +4645,9 @@ export function App() {
 					const held = msg.consult as { consultId?: unknown; phase?: unknown } | null | undefined;
 					if (stop && !(held?.consultId === stop && held.phase === "streaming")) consultEndedHere(stop, joined.some((item) => item.kind === "consult" && item.consultId === stop));
 				}
+				// An answer that ended between this page's read and this ready is on neither: it is read again (a shared server's ready brings it).
+				if (readyChat && msg.conversationId === readyChat.conversationId && msg.reattaching !== true && !Array.isArray(msg.items) && turnLinkRef.current !== "reconnecting" && !followedTurnRef.current) void readMissedTurn({ taken: msg.taken, withdrawn: msg.withdrawn, ...readsAgain(readyChat) }).finally(voice.feed.ready);
+				else if (msg.reattaching !== true) voice.feed.ready();
 				const settled = settleReady(ws, msg, readyChat, editLineMessage);
 				if (readyChat && msg.conversationId === readyChat.conversationId) tellForgottenWords(ws, readyChat.agentId, settled.forgotten, msg.forgetNotice);
 				if (readyChat && msg.conversationId === readyChat.conversationId) sayHeldCauses(msg.held);
@@ -3856,7 +4680,7 @@ export function App() {
 				return;
 			}
 			if (msg.type === "steer_waiting" || msg.type === "steer_cut" || msg.type === "steer_refused") {
-				if (wsRef.current === ws) steerRouted(msg.type, String(msg.id ?? ""), msg.quiet === true, readAsker(msg.answering), typeof msg.reason === "string" ? msg.reason : undefined);
+				if (wsRef.current === ws) steerRouted(msg.type, String(msg.id ?? ""), msg.quiet === true, readAsker(msg.answering), typeof msg.reason === "string" ? msg.reason : undefined, typeof msg.message === "string" ? msg.message : undefined);
 				return;
 			}
 			if (msg.type === "steer_withdrawn") {
@@ -3891,10 +4715,22 @@ export function App() {
 				setItems(drop);
 				return;
 			}
+			// Sent in place of several waiting messages, one of which another window had sent already: these words went.
+			if (msg.type === "prompt_words") {
+				if (wsRef.current !== ws || typeof msg.id !== "string" || typeof msg.text !== "string") return;
+				const put = (items: ChatItem[]) => items.map((item) => (item.kind === "user" && item.id === msg.id ? { ...item, text: msg.text } : item));
+				itemsRef.current = put(itemsRef.current);
+				setItems(put);
+				return;
+			}
 			if (msg.type === "returned_prompt_outcome") {
 				if (wsRef.current !== ws || msg.kept === true || typeof msg.id !== "string") return;
 				sendTaken(msg.id);
-				takeAwayReturnedQuestion(msg.id, msg.held === true);
+				// Held for its sender, it comes in the list that follows at once: it leaves the conversation in the same picture.
+				if (msg.held === true && !outgoingRef.current.some((message) => message.from === msg.id)) {
+					returnedQuestionRef.current = msg.id;
+					window.setTimeout(() => { if (wsRef.current === ws) takeAwayHeldQuestion(); }, 1000);
+				} else takeAwayReturnedQuestion(msg.id, msg.held === true);
 				return;
 			}
 			// The room's waiting line changed: a message joined, was edited or withdrawn, or its turn began.
@@ -3918,6 +4754,7 @@ export function App() {
 			if (msg.type === "held_changed") {
 				if (wsRef.current === ws) {
 					heldChanged(msg.held, msg.unheld);
+					takeAwayHeldQuestion();
 					sayHeldCauses(msg.held);
 				}
 				return;
@@ -3938,6 +4775,8 @@ export function App() {
 			// The room's memory changed elsewhere (a Forget on a note): every screen showing it reads it again.
 			if (msg.type === "memory_changed") {
 				if (wsRef.current === ws && typeof msg.agentId === "string") memoryChangedElsewhere(msg.agentId);
+				// Learning moved too, where a message or another window asked for it.
+				if (wsRef.current === ws && msg.agentId === persistentChatRef.current?.agentId) setMemorySwitchReads((n) => n + 1);
 				return;
 			}
 			// The room's pending transfers changed on the server (a page's save, or a message that took them): this page holds the same.
@@ -4003,9 +4842,39 @@ export function App() {
 				// have been read before the delete.
 				const deletedHere = pageDeletesRef.current.filter((each) => each.holder === `${chat.agentId}\0${chat.conversationId}`).flatMap((each) => [...each.ids]);
 				const removed = new Set([...pendingRemovalsRef.current.all(chat.agentId, chat.conversationId), ...(Array.isArray(msg.editedAway) ? msg.editedAway : []), ...(Array.isArray(msg.deleted) ? msg.deleted : []), ...deletedHere]);
-				const items = caughtUpThread(loadedThreadItems(msg.items), itemsRef.current, removed, typeof msg.before === "string" ? msg.before : undefined);
-				itemsRef.current = items;
-				setItems(items);
+				// A question this page only watched is over with the answer; how it was answered comes with the other screen's own save.
+				const watched = besideRef.current;
+				const saved = knownRemoteClientContext()?.sharedServer ? loadedThreadItems(msg.items) : withoutEndedAsks(loadedThreadItems(msg.items));
+				const before = typeof msg.before === "string" ? msg.before : undefined;
+				const caughtUp = (shown: ChatItem[]) => caughtUpThread(saved, watched ? shown.filter((item) => item.kind !== "approval" || !answersHere(item)) : shown, removed, before);
+				itemsRef.current = caughtUp(itemsRef.current);
+				setItems(caughtUp);
+				// The answer may have made files.
+				void refreshRoomFiles();
+				return;
+			}
+			// A long job's report saved, a file added or renamed: here or on the person's other screen.
+			if (msg.type === "files_changed") {
+				if (wsRef.current === ws) void refreshRoomFiles();
+				return;
+			}
+			// The room's AI named it: the name and the door change wherever they stand, and its folder went along.
+			if (msg.type === "room_renamed") {
+				if (wsRef.current !== ws) return;
+				void refreshPersistentAgentStatus();
+				void refreshRoomFiles();
+				setRoomSettingsChanged((changes) => changes + 1);
+				// A look into the folder just as it moved found nothing there, and a file's card would go on calling it gone.
+				if (persistentChatRef.current) folderFilesChanged(persistentChatRef.current.agentId);
+				return;
+			}
+			// "Work here": the page names the folder from the press on, also where a window missed it.
+			if (msg.type === "room_works_there") {
+				const chat = persistentChatRef.current;
+				if (wsRef.current !== ws || !chat || typeof msg.folder !== "string") return;
+				const { folder, stays } = msg as unknown as { folder: string; stays?: true };
+				if (stays) return showFolderNotice({ text: t("{folder} can’t be used any more.", { folder }), sub: "The room works where it did before.", failed: true });
+				setRoomSettingsChanged((changes) => changes + 1);
 				return;
 			}
 			// A delete in any window of the room, this one included: what it took leaves this window at once.
@@ -4018,6 +4887,23 @@ export function App() {
 			}
 			if (msg.type === "room_takes_messages") {
 				if (wsRef.current === ws) setMessagesWait(msg.now === false);
+				return;
+			}
+			// Stop was pressed on another of the person's screens: this one stops its answer as at its own press.
+			if (msg.type === "stop_asked") {
+				if (wsRef.current !== ws || !roomAnswering() || turnCancellingRef.current) return;
+				stopTurn();
+				// Whoever pressed looks at the other screen: what waited stays listed on both, not in a box they can't see.
+				stoppedWithRef.current = null;
+				return;
+			}
+			if (msg.type === "answering_beside") {
+				if (wsRef.current !== ws) return;
+				// What this page still had to save goes now, how a question was answered, say: from here on it saves nothing.
+				const own = persistentChatRef.current;
+				if (msg.beside && own && savesNow() && !closedByFullSaveRef.current && !savesHeldFor(own.agentId, own.conversationId)) void savePersistentAgentThread(own, "active", "unknown", itemsRef.current, queueForSave(own)).catch(() => {});
+				setBeside(msg.beside);
+				void refreshPersistentAgentStatus();
 				return;
 			}
 			if (msg.type === "segment_closed") {
@@ -4070,7 +4956,7 @@ export function App() {
 				turnInterruptedNoteRef.current = null;
 				const reattachUserText = typeof msg.userText === "string" ? msg.userText.trim() : "";
 				// A keyed turn names its question: its id, its bubble's words (also when empty) and its file chips.
-				const keyedQuestion = typeof msg.promptId === "string" && msg.promptId ? { id: msg.promptId as string, shown: readShownPrompt({ text: msg.userText, files: msg.promptFiles })! } : null;
+				const keyedQuestion = typeof msg.promptId === "string" && msg.promptId ? { id: msg.promptId as string, shown: readShownPrompt({ text: msg.userText, files: msg.promptFiles, call: msg.promptCall })! } : null;
 				if (keyedQuestion) turnKeyRef.current = keyedQuestion.id;
 				// A new answer that names no question (a Try again) is no send of this page's, so a refusal of one never ends it.
 				else if (msg.startsAnswer === true) turnKeyRef.current = null;
@@ -4144,7 +5030,7 @@ export function App() {
 					if (keyedQuestion) {
 						const { id, shown } = keyedQuestion;
 						if (!next.some((it) => it.id === id) && (shown.text.trim() || shown.files.length)) {
-							next = [...next, { kind: "user" as const, id, text: shown.text, ...(shown.files.length ? { attachments: shown.files } : {}), ...(reattachStartedAt === null ? {} : { ts: reattachStartedAt }) }];
+							next = [...next, { kind: "user" as const, id, text: shown.text, ...(shown.files.length ? { attachments: shown.files } : {}), ...(shown.call ? { call: shown.call } : {}), ...(reattachStartedAt === null ? {} : { ts: reattachStartedAt }) }];
 						}
 						return next;
 					}
@@ -4161,6 +5047,9 @@ export function App() {
 				reattachAsksRef.current = turnAsksToPlaceAgain(itemsRef.current, cutOf(itemsRef.current));
 				itemsRef.current = update(itemsRef.current);
 				setItems(update);
+				// The answer before this one ended while the page opened the room: neither its read nor this replay has it.
+				const reattachChat = persistentChatRef.current;
+				if (msg.startsAnswer !== true && anchorItemId && keyedQuestion && reattachChat && msg.conversationId === reattachChat.conversationId) void readMissedBefore({ anchor: anchorItemId, prompt: keyedQuestion.id, ...readsAgain(reattachChat) });
 				return;
 			}
 			if (msg.type === "turn_reattach_replay_done") {
@@ -4178,14 +5067,20 @@ export function App() {
 				if (streamStateRef.current.replaySeen) dispatchStream({ type: "replay_seen", seen: null });
 				// Live tokens from here on are dated by the clock again.
 				reattachStartedAtRef.current = null;
-				if (wsRef.current === ws) setCatchingUp(false);
+				// The questions that wait come right behind it, and until they are here nothing goes out: a message written while
+				// the room opened would go past one. A server from before says nothing of them.
+				if (msg.questionsNext !== true) caughtUp();
+				return;
+			}
+			if (msg.type === "turn_reattach_questions_done") {
+				caughtUp();
 				return;
 			}
 			if (msg.type === "error") {
 				// A message this page sent to the room's line, refused before the line took it: it shows not sent, with its words and files.
 				// A message of files alone has no words to list, so its send is found by its files.
 				if (wsRef.current === ws && typeof msg.id === "string" && sentToLine(msg.id)) {
-					lineRefused(msg.id, typeof msg.message === "string" && msg.message ? msg.message : lineRefusalWords(undefined));
+					lineRefused(msg.id, typeof msg.message === "string" && msg.message ? said(msg.message) : lineRefusalWords(undefined));
 					return;
 				}
 				// Whether this refusal answers a Try again, read before the line below ends its wait.
@@ -4204,13 +5099,18 @@ export function App() {
 				// refusal until the answer lands, so the ladder stands down; the
 				// notice says so, nothing is added to the conversation or saved,
 				// and the room opens again once its status says the answer ended.
-				if (msg.code === "room_cooking") {
+				if (msg.code === "room_cooking" || msg.code === ROOM_ON_TASK_CODE) {
 					if (wsRef.current !== ws) return;
 					suppressReconnectRef.current = true;
 					cancelScheduledReconnect();
 					flushAssistantStream();
 					// Before the ladder's state: a failed one would call the waited-on answer cut.
 					setTurnLink("answering");
+					setRoomTask(msg.code === ROOM_ON_TASK_CODE ? readRoomTask(msg) : null);
+					if (keepsForTask()) {
+						showWaiting();
+						earlySendsWait(ws);
+					}
 					setRoomReconnect("failed");
 					dropConnectionLostNote();
 					// This window no longer follows the answer: a thought it shows stops ticking.
@@ -4233,7 +5133,7 @@ export function App() {
 					if (Array.isArray(msg.held)) heldChanged(msg.held);
 					// Where this refusal ends the room's opening or its rebind, the server closes the connection next and reads
 					// nothing more on it: what the page offers goes as it would at the close.
-					setConnected(false);
+					setSocketUp(false);
 					suppressReconnectRef.current = true;
 					cancelScheduledReconnect();
 					// Stopped, not idle: the notice stays, and the room dials again
@@ -4241,6 +5141,10 @@ export function App() {
 					// picked.
 					setRoomReconnect("failed");
 					roomWaitsOnChoiceRef.current = true;
+					// This refusal takes the place of the one before: a room signed out of an AI that is then removed says that.
+					setSignedOut(null);
+					setRoomModelNotOffered(false);
+					setStopPutRight(false);
 					if (msg.code === "provider_signed_out") setSignedOut({ provider: typeof msg.provider === "string" ? msg.provider : "", ...(msg.credentialKey ? { key: msg.credentialKey as CredentialKey } : {}) });
 					else setRoomModelNotOffered(msg.reason === "damaged" ? { damaged: true } : typeof msg.model === "string" ? { model: msg.model } : {});
 					flushAssistantStream();
@@ -4266,7 +5170,7 @@ export function App() {
 					continuedLineRef.current = null;
 					setBusy(false);
 					busyRef.current = false;
-					if (lineId) sendAgainFromLine(lineId);
+					if (lineId && !sendHandedBack(lineId)) sendAgainFromLine(lineId);
 					return;
 				}
 				// What this message stood for went from another window while it waited: those words are in the conversation already,
@@ -4277,6 +5181,7 @@ export function App() {
 					const refusedId = typeof msg.id === "string" ? msg.id : undefined;
 					const sent = refusedId !== undefined && msg.sentOn !== true ? itemsRef.current.find((item): item is Extract<ChatItem, { kind: "user" }> => item.kind === "user" && item.id === refusedId) : undefined;
 					sendTaken(refusedId);
+					heldStayed();
 					if (sent) handBack([sent], undefined, true);
 					setBusy(false);
 					busyRef.current = false;
@@ -4301,8 +5206,11 @@ export function App() {
 					if ((msg.scheduledAnswer === true || msg.next === true) && sent && !sent.attachments?.length) {
 						handBack([sent], undefined, true);
 						sendTaken(sent.id);
+						const off = lastSentOff.current?.id === sent.id ? lastSentOff.current.off : memoryShownOff.current;
+						// Sent in the moment the room went to its task: it waits for the task's end like those written since.
+						if (keepsForTask()) return waitForRoom(sent.text, off, sent.id);
 						// Under its own id: the room holds a message sent in place of held ones under it, in their place.
-						dispatchOutgoing({ type: "add", id: sent.id, text: sent.text, state: msg.next === true ? "later" : "next", memoryOff: lastSentOff.current?.id === sent.id ? lastSentOff.current.off : memoryShownOff.current });
+						dispatchOutgoing({ type: "add", id: sent.id, text: sent.text, state: msg.next === true ? "later" : "next", memoryOff: off });
 						if (msg.next === true) {
 							setMessagesWait(true);
 							setBusy(false);
@@ -4337,6 +5245,7 @@ export function App() {
 					suppressReconnectRef.current = true;
 					cancelScheduledReconnect();
 					setTurnLink("elsewhere");
+					setRoomScreen(msg.to === "phone" || msg.to === "computer" ? msg.to : "window");
 					setRoomReconnect("failed");
 					flushAssistantStream();
 					// This window no longer follows the turn: a thought it shows stops ticking.
@@ -4369,7 +5278,7 @@ export function App() {
 					flushAssistantStream();
 					setBusy(false);
 					busyRef.current = false;
-					const text = typeof msg.message === "string" && msg.message ? msg.message : `${persistentChatRef.current?.displayName || "This room"} holds as many remembered conversations as it can. Memorize them from Maintain on its card in Rooms to start a new conversation.`;
+					const text = typeof msg.message === "string" && msg.message ? said(msg.message) : `${persistentChatRef.current?.displayName || "This room"} holds as many remembered conversations as it can. Memorize them from Maintain on its card in Rooms to start a new conversation.`;
 					// A save refused on the way out has already said so on the Rooms page; both stay.
 					void finishLeaveRoom().then(() => setPersistentResumeError((current) => current ? `${current} ${text}` : text));
 					return;
@@ -4402,7 +5311,7 @@ export function App() {
 				// coming) so the transcript does not keep a chip running forever.
 				flushAssistantStream();
 				// Refused before the room began the turn, by its id: the message is not sent, which its own item shows, so its line drops that nothing was lost.
-				const refusedId = (msg.code === "room_settings_not_applied" || msg.code === "room_files_unreadable" || msg.code === EARLIER_MESSAGE_KEPT_CODE || msg.code === HELD_FULL_CODE || msg.code === MESSAGE_TOO_LONG_CODE) && typeof msg.id === "string" && itemsRef.current.some((item) => item.kind === "user" && item.id === msg.id) ? (msg.id as string) : null;
+				const refusedId = (msg.code === "room_settings_not_applied" || msg.code === "room_files_unreadable" || msg.code === EARLIER_MESSAGE_KEPT_CODE || msg.code === HELD_FULL_CODE || msg.code === MESSAGE_TOO_LONG_CODE || msg.code === DISK_FULL_CODE || msg.code === SPENDING_LIMIT_CODE) && typeof msg.id === "string" && itemsRef.current.some((item) => item.kind === "user" && item.id === msg.id) ? (msg.id as string) : null;
 				// A turn refused on the sign-in: the one notice, not the raw line.
 				if (isSignInFailure(String(msg.message ?? ""))) {
 					noteTurnSignInFailure(String(msg.message), undefined, msg.credentialKey);
@@ -4410,14 +5319,18 @@ export function App() {
 				} else {
 					// A failure that repeats on every reconnect attempt (a bind that
 					// cannot succeed) says so once, not once per attempt.
-					const line = { kind: "system" as const, id: nid(), text: refusedId ? String(msg.message).replace(" Nothing was lost.", "") : msg.message, level: "error" as const };
-					if (refusedId) refusedSend(refusedId, (s) => appendErrorLineOnce(stopWorkInFlight(s), line));
+					const line = { kind: "system" as const, id: nid(), text: refusedId ? String(msg.message).replace(" Nothing was lost.", "") : withSince(msg.message, msg.since), level: "error" as const };
+					// The notice above the message box says it, with the way on: a second line in the chat would say it twice.
+					if (refusedId && msg.code === SPENDING_LIMIT_CODE) {
+						refusedSend(refusedId, stopWorkInFlight);
+						setSpendingRefused((was) => ({ text: String(msg.message), at: (was?.at ?? 0) + 1 }));
+					} else if (refusedId) refusedSend(refusedId, (s) => appendErrorLineOnce(stopWorkInFlight(s), line));
 					else setItems((s) => appendErrorLineOnce(stopWorkInFlight(s), line));
 				}
 				setBusy(false);
 				busyRef.current = false;
 				if (turnCancellingRef.current) {
-					markCurrentAssistantInterrupted(turnInterruptedNoteRef.current ?? "Response interrupted.");
+					markCurrentAssistantInterrupted(turnInterruptedNoteRef.current ?? "Response interrupted."); // not shown
 					setTurnCancelling(false);
 					turnCancellingRef.current = false;
 					setTurnInterruptedNote(null);
@@ -4433,7 +5346,9 @@ export function App() {
 					output: u.output + (msg.output ?? 0),
 					cacheRead: u.cacheRead + (msg.cacheRead ?? 0),
 					cacheWrite: u.cacheWrite + (msg.cacheWrite ?? 0),
-					cost: u.cost + (msg.cost ?? 0),
+					// A subscription's answer has no price: the provider's list price for it is money nobody pays.
+					cost: u.cost + (msg.paid === false ? 0 : msg.cost ?? 0),
+					inPlan: u.inPlan || msg.paid === false,
 					totalTokens: msg.totalTokens ?? u.totalTokens,
 					// A turn that took several round trips paid for each of them and
 					// left only one conversation behind. The reading beside the
@@ -4448,26 +5363,29 @@ export function App() {
 			// A room's card stays open in a new state: a folder window's line, or a yes that couldn't be saved. Its press has had its reply.
 			if (msg.type === "ui_request_update") {
 				settlePress(String(msg.id ?? ""));
-				setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id && !it.done ? { ...it, ...roomAskState(msg), shownAt: Date.now() } : it)));
+				const shownAt = Date.now();
+				setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id && !it.done ? { ...it, ...roomAskState(msg), shownAt } : it)));
 				return;
 			}
 			// Stop answered a question for the person (in this window or another): its card stops asking, and its preview goes as an answer's does.
 			if (msg.type === "ui_request_closed") {
+				const pressed = pressesRef.current.get(String(msg.id ?? ""));
+				if (msg.reason === "answered" && pressed && pressed !== "decline") yesWasPressed(String(msg.id));
 				settlePress(String(msg.id ?? ""));
 				if (liveApprovalIdsRef.current.delete(String(msg.id ?? ""))) {
 					setLiveApprovalIds(new Set(liveApprovalIdsRef.current));
-					setRightPane((cur) => (cur?.kind === "preview" ? null : cur));
+					setRightPane((cur) => (cur?.kind === "preview" ? besideNow() : cur));
 				}
 				// The server closes only a question it never took an answer to, so a click the page already showed as the answer did not count.
-				if (msg.reason === "stopped") setItems((s) => withoutStopLineUnderStoppedCard(s.map((it) => (it.kind === "approval" && it.requestId === msg.id ? { ...it, done: undefined, stopped: true } : it))));
+				if (msg.reason === "stopped") setItems((s) => withoutStopLineUnderStoppedCard(s.map((it) => (it.kind === "approval" && it.requestId === msg.id ? { ...it, done: undefined, stopped: true, ...answeredNow(it) } : it))));
 				// Its turn ended first: a click still on its way didn't count. A connector's form can also end because its connector stopped waiting.
-				if (msg.reason === "unanswered" || msg.reason === "withdrawn") setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id ? { ...it, done: undefined, unanswered: msg.reason === "withdrawn" ? "withdrawn" : true } : it)));
+				if (msg.reason === "unanswered" || msg.reason === "withdrawn") setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id ? { ...it, done: undefined, unanswered: msg.reason === "withdrawn" ? "withdrawn" : true, ...answeredNow(it) } : it)));
 				// The person's message declined it: the card reads as their no.
-				if (msg.reason === "declined") setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id && !it.done ? { ...it, done: declinedAnswerOf(it) } : it)));
+				if (msg.reason === "declined") setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id && !it.done ? { ...it, done: declinedAnswerOf(it), ...answeredNow(it) } : it)));
 				// A folder the person chose in the computer's window ended the folder card, or the server took an answer and says what it took.
 				// Its word wins over a label the page set itself; sent again after a reconnect, it says the same, to a card a save brought back open too.
 				if (msg.reason === "chosen" || msg.reason === "answered") {
-					setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id ? { ...it, done: closedCardLabel(it, msg) } : it)));
+					setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id ? { ...it, done: closedCardLabel(it, msg), ...answeredNow(it) } : it)));
 				}
 				return;
 			}
@@ -4485,7 +5403,7 @@ export function App() {
 			// that follows can start a reconnect, and nothing more is saved to it.
 			if (msg.type === "room_access_ended") {
 				const chat = persistentChatRef.current;
-				if (wsRef.current === ws && chat) leaveRefusedRoom(chat.agentId, String(msg.message ?? ""));
+				if (wsRef.current === ws && chat) leaveRefusedRoom(chat.agentId, said(String(msg.message ?? "")));
 				return;
 			}
 			// This page's answer to a question in another person's answer did not count: the card says who answers it.
@@ -4493,6 +5411,12 @@ export function App() {
 				settlePress(String(msg.id ?? ""));
 				const waitingFor = readWaitingFor(msg.waitingFor);
 				if (waitingFor) setItems((s) => s.map((it) => (it.kind === "approval" && it.requestId === msg.id ? { ...it, waitingFor: refusedWait(waitingFor) } : it)));
+				return;
+			}
+			// The room looks at the slides its script made: this page draws them.
+			if (msg.type === "draw_slides") {
+				const roomId = persistentChatRef.current?.agentId;
+				void (roomId ? slidesForRoom(roomId, msg) : Promise.resolve(null)).catch(() => null).then((value) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ui_response", id: msg.id, value })); });
 				return;
 			}
 			if (msg.type === "ui_request") {
@@ -4513,10 +5437,11 @@ export function App() {
 					const waitingFor = readWaitingFor(msg.waitingFor);
 					// Whose answer asked, on a shared server: kept with the card, so it says who answered when it is opened again.
 					const askedBy = readAsker(msg.askedBy);
-					// The body is the card's own fixed title: a folder or commands card's never carries a path or the room's reason. A card sent again was notified already.
+					// The question's own words stay in the room: they can name what stands in the person's files or mail. A card sent again was notified already.
 					const openRoomId = persistentChatRef.current?.agentId;
-					const notifies = msg.kind === "site" || msg.kind === "outside" || msg.kind === "folder" || msg.kind === "commands";
-					const notified = msg.again !== true && !waitingFor && notifies && notifyDesktop(roomNeedsAnswer(shownRoomName(persistentChatRef.current?.displayName) || "This room"), msg.title ?? "", openRoomId && answerWaitTag(openRoomId));
+					// The answer rests until then: Files shows what it made so far.
+					if (openRoomId) folderFilesChanged(openRoomId);
+					const notified = msg.again !== true && !waitingFor && notifyDesktop(said(roomNeedsAnswer(shownRoomName(persistentChatRef.current?.displayName) || "This room")), OPEN_TO_ANSWER_LINE, openRoomId && answerWaitTag(openRoomId), openRoomId ? { screen: "room", agentId: openRoomId } : undefined);
 					// A new question here is a new wait: its notice comes once the person has left the room, and its notification then unless it came now.
 					if (msg.again !== true && !waitingFor && openRoomId) answerWaitsToldRef.current.set(openRoomId, { notice: false, notified });
 					// A replayed question was already declined when the page left; one asked after the stop's notice is declined by the stop.
@@ -4552,6 +5477,8 @@ export function App() {
 							...(waitingFor ? { waitingFor: before?.waitingFor && "refused" in before.waitingFor ? refusedWait(waitingFor) : waitingFor } : {}),
 							...(askedBy ? { askedBy: waitingFor ? askedBy : { ...askedBy, here: true as const } } : {}),
 							openedAt: before?.openedAt ?? shownAt,
+							// A page that came back to the question counts the wait from when the room asked, not from its own return.
+							waitsFrom: before?.waitsFrom ?? Math.min(before?.openedAt ?? shownAt, typeof msg.askedAt === "number" && Number.isFinite(msg.askedAt) ? msg.askedAt - serverClockAheadRef.current : shownAt),
 							shownAt,
 							...(typeof msg.askedAt === "number" && Number.isFinite(msg.askedAt) ? { askedAt: msg.askedAt } : before?.askedAt !== undefined ? { askedAt: before.askedAt } : {}),
 						};
@@ -4566,6 +5493,10 @@ export function App() {
 			}
 			if (msg.type === "consult_delta") {
 				dispatchConsult({ type: "delta", consultId: String(msg.consultId ?? ""), delta: String(msg.delta ?? "") });
+				return;
+			}
+			if (msg.type === "consult_table") {
+				dispatchConsult({ type: "table", consultId: String(msg.consultId ?? ""), table: readRoundTable(msg.table) });
 				return;
 			}
 			if (msg.type === "consult_end") {
@@ -4607,121 +5538,29 @@ export function App() {
 				readConsultFailureRoom(consultId);
 				return;
 			}
-			if (msg.type === "task_started") {
-				dispatchTask({
-					type: "started",
-					taskId: String(msg.taskId ?? ""),
-					template: String(msg.template ?? ""),
-					templateVersion: Number.isFinite(Number(msg.templateVersion)) && Number(msg.templateVersion) >= 1 ? Math.floor(Number(msg.templateVersion)) : null,
-					templateLabel: String(msg.templateLabel ?? msg.template ?? ""),
-					...(msg.title ? { title: String(msg.title) } : {}),
-					model: msg.model ?? null,
-					// Named by the server for a revise run (taste pass) and replayed on
-					// reconnect, so the target file's row shows "updating…" even for a
-					// client that joined mid-run.
-					...(Array.isArray(msg.reviseTargetNames) ? { reviseTargetNames: msg.reviseTargetNames.map((name: unknown) => String(name)) } : {}),
-				});
-				return;
-			}
-			if (msg.type === "task_delta") {
-				dispatchTask({ type: "delta", taskId: String(msg.taskId ?? ""), delta: String(msg.delta ?? "") });
-				return;
-			}
-			if (msg.type === "task_end") {
-				const endTaskId = String(msg.taskId ?? "");
-				// The handoff flip (revise-in-place slice): the server already
-				// persisted the slimmed block on the thread's pending queue; the
-				// frame mirrors it so THIS tab's send path composes it onto the
-				// next prompt without a reload. Sent once per task (task frames
-				// never replay), so no dedupe is needed.
-				if (typeof msg.handoff === "string" && msg.handoff) {
-					applyPendingHandoffs([...pendingHandoffsRef.current, msg.handoff], pendingConsultItemIdsRef.current);
-				}
-				// Two-writers guard (revise-in-place): a refused overwrite is
-				// narrated as a visible system line — same voice as away notices,
-				// and now the SAME sentence the server puts in the room's context
-				// (one shared builder, so the two can no longer drift).
-				const reviseConflicts = readReviseConflicts(msg.reviseConflicts);
-				if (reviseConflicts.length > 0) {
-					setItems((s) => [...s, ...reviseConflicts.map((conflict) => ({ kind: "system" as const, id: nid(), text: reviseConflictSentence(conflict) }))]);
-				}
-				const next = dispatchTask({
-					type: "end",
-					taskId: endTaskId,
-					template: String(msg.template ?? ""),
-					text: String(msg.text ?? ""),
-					artifacts: Array.isArray(msg.artifacts) ? msg.artifacts : [],
-					...(Array.isArray(msg.thumbnails) ? { thumbnails: msg.thumbnails } : {}),
-					generatedAt: String(msg.generatedAt ?? ""),
-					...(msg.usage ? { usage: msg.usage } : {}),
-				});
-				void refreshAssetRows();
-				void refreshRoomFiles();
-				// Done-moment: if the user is watching
-				// the run view, swap it for the artifact viewer in place.
-				if (next.taskId === endTaskId && next.phase === "done") {
-					const first = next.artifacts[0] ?? null;
-					const pane = rightPaneRef.current;
-					// Revise-in-place: an open viewer on files/<name> keeps its URL when
-					// the run rewrites that name's bytes — bump the reload nonce so the
-					// frame remounts and refetches instead of showing pre-revision bytes.
-					const rewrittenShelfNames = new Set<string>([
-						...next.reviseTargetNames,
-						...next.artifacts.filter((a) => a.relativePath.startsWith("files/")).map((a) => a.relativePath.slice("files/".length)),
-					]);
-					if (pane?.kind === "artifactViewer" && pane.artifact.relativePath.startsWith("files/") && rewrittenShelfNames.has(pane.artifact.relativePath.slice("files/".length))) {
-						setViewerReloadNonce((n) => n + 1);
-					}
-					if (pane?.kind === "taskRun" && pane.taskId === endTaskId) {
-						if (first) {
-							openArtifactViewer(endTaskId, next.templateLabel ?? "visual", { relativePath: first.relativePath, extension: first.extension });
-						} else {
-							setRightPane(null);
-						}
-					}
-				}
-				return;
-			}
-			if (msg.type === "task_error") {
-				const errorTaskId = String(msg.taskId ?? "");
-				// Same flip as task_end: even an ending that didn't finish announces
-				// itself on the next prompt — the room must not keep promising a
-				// file that never arrived.
-				if (typeof msg.handoff === "string" && msg.handoff) {
-					applyPendingHandoffs([...pendingHandoffsRef.current, msg.handoff], pendingConsultItemIdsRef.current);
-				}
-				dispatchTask({
-					type: "error",
-					taskId: errorTaskId,
-					message: String(msg.message ?? "The task did not finish."),
-					...(Array.isArray(msg.artifacts) ? { artifacts: msg.artifacts } : {}),
-				});
-				void refreshAssetRows();
-				void refreshRoomFiles();
-				return;
-			}
 			if (msg.type === "task_away_notice") {
 				// Rung-2 honesty: tasks that ended with nobody listening. Arrives
 				// right after ready, so it lands after resume's setItems.
 				const notices: Array<{ title?: string; outcome?: string; reviseConflicts?: unknown }> = Array.isArray(msg.notices) ? msg.notices : [];
+				// Kept in the chat, so in English as every line of it: Message.tsx says them in the person's language.
 				const lines = notices.flatMap((notice) => {
-					const title = String(notice.title ?? "").trim() || "A specialist task";
+					const title = String(notice.title ?? "").trim() || "A specialist task"; // not shown
 					const outcome = (() => {
 						switch (String(notice.outcome ?? "")) {
-							case "ok": return `While you were away: “${title}” finished: it's waiting in Files.`;
-							case "aborted": return `While you were away: “${title}” was stopped. What it made so far is in Files.`;
-							case "orphaned": return `While you were away: “${title}” was interrupted when the app closed. What it made so far is in Files.`;
-							default: return `While you were away: “${title}” didn't finish.`;
+							case "ok": return `While you were away: “${title}” finished: it's waiting in Files.`; // not shown
+							case "aborted": return `While you were away: “${title}” was stopped. What it made so far is in Files.`; // not shown
+							case "orphaned": return `While you were away: “${title}” was interrupted when the app closed. What it made so far is in Files.`; // not shown
+							default: return `While you were away: “${title}” didn't finish.`; // not shown
 						}
 					})();
 					// A refused overwrite is the one away outcome the generic line
 					// would misreport: "it's waiting in Attachments" is true, but not that
 					// it is waiting under a DIFFERENT name because the original
-					// changed. Same sentence as the live path.
+					// changed.
 					return [outcome, ...readReviseConflicts(notice.reviseConflicts).map(reviseConflictSentence)];
 				});
 				const moreCount = Number(msg.moreCount ?? 0);
-				if (moreCount > 0) lines.push(`…and ${moreCount} earlier task${moreCount === 1 ? "" : "s"}.`);
+				if (moreCount > 0) lines.push(`…and ${moreCount} earlier task${moreCount === 1 ? "" : "s"}.`); // not shown
 				if (lines.length > 0) setItems((s) => [...s, ...lines.map((text) => ({ kind: "system" as const, id: nid(), text }))]);
 				void refreshAssetRows();
 				void refreshRoomFiles();
@@ -4736,12 +5575,19 @@ export function App() {
 		const onReconnectVisibility = () => {
 			if (document.visibilityState !== "visible") {
 				pageHiddenAtRef.current = Date.now();
+				if (persistentChatRef.current && putAway()) letGoOnceAway(ws);
 				return;
 			}
 			const hiddenFor = pageHiddenAtRef.current === null ? 0 : Date.now() - pageHiddenAtRef.current;
 			pageHiddenAtRef.current = null;
-			// A room another window took comes back only through Open here, and one still answering once its answer lands.
-			if (!savesConversation(turnLinkRef.current)) return;
+			if (hiddenFor >= SLEPT_LONG_ENOUGH_MS) applyConnectionHealth({ type: "woke", now: Date.now() });
+			if (mayHaveDropped(hiddenFor)) {
+				markWoke();
+				if (ws.readyState === WebSocket.OPEN) dropIfDead(ws, () => { if (persistentChatRef.current) retryRoomReconnectNow(); else scheduleHomeReconnect(0); });
+			}
+			// A room another window took comes back only through Open here, and one still answering once its answer lands. One
+			// already on its way back when the phone was put away dials now (scheduleRoomReconnect left it to this).
+			if (!savesConversation(turnLinkRef.current) && roomReconnectStateRef.current !== "reconnecting") return;
 			if (roomReconnectStateRef.current !== "idle") { retryRoomReconnectNow(); return; }
 			// The same sleep/wake problem outside a room: a laptop that slept with
 			// Home open comes back to a dead socket and a timer that never fired.
@@ -4759,10 +5605,12 @@ export function App() {
 			if (homeReconnectTimerRef.current === null) scheduleHomeReconnect();
 		};
 		document.addEventListener("visibilitychange", onReconnectVisibility);
+		window.addEventListener("online", onReconnectVisibility);
 		document.addEventListener("visibilitychange", sayConversationSeen);
 
 		return () => {
 			document.removeEventListener("visibilitychange", onReconnectVisibility);
+			window.removeEventListener("online", onReconnectVisibility);
 			document.removeEventListener("visibilitychange", sayConversationSeen);
 			// A pending reconnect belongs to this room binding; a room switch or
 			// unmount must not let it fire into the next one.
@@ -4784,10 +5632,6 @@ export function App() {
 			consultKeptRef.current = keepConsultRef.current;
 			if (!keepConsultRef.current) dispatchConsult({ type: "reset" });
 			keepConsultRef.current = false;
-			// A running task SURVIVES server-side (option 4): reset only forgets
-			// this client's view — the reconnect replay rebuilds it from the
-			// room's registry (task_started + accumulated tail).
-			dispatchTask({ type: "reset" });
 			try { ws.close(); } catch {}
 		};
 	}, [sessionVersion, conversationId, persistentSocketKey]);
@@ -4796,11 +5640,11 @@ export function App() {
 	// that provider is signed in: a sign-in in this window refreshes the model
 	// status, and one made elsewhere (another tab, the CLI) is noticed when this
 	// window comes back to the front. Another room or conversation starts clean.
-	useEffect(() => { setSignedOut(null); setRoomModelNotOffered(false); setTurnSignedOut(null); }, [persistentSocketKey]);
+	useEffect(() => { setSignedOut(null); setRoomModelNotOffered(false); setTurnSignedOut(null); setStopPutRight(false); setReadyRoom(null); }, [persistentSocketKey]);
 	useEffect(() => {
 		if (signedOutProvider === null) return;
 		const ready = modelStatus?.providers?.some((provider) => provider.ready && (signedOutProvider === "" || provider.id === signedOutProvider));
-		if (ready) retryRoomReconnectNow();
+		if (ready) { setStopPutRight(true); retryRoomReconnectNow(); }
 	}, [modelStatus, signedOutProvider]);
 	// An empty conversation that stopped with its room (the room's model could
 	// not run) dials again once the room can run: another model picked in Room
@@ -4808,7 +5652,7 @@ export function App() {
 	const stoppedRoomStatus = signedOutProvider !== null || roomModelNotOffered ? roomStatusOf(persistentChat?.agentId) : undefined;
 	const stoppedRoomCanRun = !!stoppedRoomStatus?.models?.conversation.effective && stoppedRoomStatus.activeThread?.followsConversationPick === true;
 	useEffect(() => {
-		if (stoppedRoomCanRun) retryRoomReconnectNow();
+		if (stoppedRoomCanRun) { setStopPutRight(true); retryRoomReconnectNow(); }
 	}, [stoppedRoomCanRun]);
 	useEffect(() => {
 		if (signedOutProvider === null) return;
@@ -4832,7 +5676,7 @@ export function App() {
 
 	function retrievalActivityText(): string {
 		const owner = persistentChatRef.current?.displayName?.trim();
-		return owner ? `${owner} is checking relevant context…` : "Checking relevant context…";
+		return owner ? `${owner} is checking relevant context…` : "Checking relevant context…"; // not shown
 	}
 
 	function noteRetrievalActivity() {
@@ -4852,7 +5696,8 @@ export function App() {
 	 * first frame on. A step that already runs takes only whole arguments, and
 	 * a settled one keeps its state.
 	 */
-	function placeToolStep(toolId: string, name: string, args: Record<string, unknown>, status: "writing" | "running", serverItemId?: string) {
+	function placeToolStep(toolId: string, name: string, given: Record<string, unknown>, status: "writing" | "running", serverItemId?: string) {
+		const args = wordable(given);
 		// The first id seen for a call stays its id: the server's, named on the call's frames in a keyed turn.
 		const keepHidden = () => hiddenRoutineToolByIdRef.current.set(toolId, { name, args, itemId: hiddenRoutineToolByIdRef.current.get(toolId)?.itemId ?? serverItemId });
 		if (isRoutineRetrievalTool(name)) {
@@ -4899,12 +5744,23 @@ export function App() {
 		const row = thinkingRowByBlockRef.current.get(block);
 		if (!row) return;
 		if (update.type === "thinking_delta") {
+			delete row.over;
 			thinkingTextStore.append(row.id, typeof update.delta === "string" ? update.delta : "");
 			return;
 		}
 		if (typeof update.content === "string") thinkingTextStore.set(row.id, update.content);
-		const dropped = !thinkingTextStore.get(row.id).trim() && at - row.startedAt < 1000;
-		setItems((s) => s.flatMap((it) => (it.id !== row.id || it.kind !== "thinking" ? [it] : dropped ? [] : [{ ...it, ms: Math.max(0, at - it.ts) }])));
+		const end = row.over ?? at, dropped = !thinkingTextStore.get(row.id).trim() && end - row.startedAt < 1000;
+		setItems((s) => s.flatMap((it) => (it.id !== row.id || it.kind !== "thinking" ? [it] : dropped ? [] : [{ ...it, ms: Math.max(0, end - it.ts) }])));
+	}
+
+	/** Many AIs behind a gateway say that their thinking is over only at the end of everything. It is over where the answer or a step begins. */
+	function noteThinkingOver() {
+		const at = Date.now();
+		for (const row of thinkingRowByBlockRef.current.values()) {
+			if (row.over !== undefined) continue;
+			row.over = at;
+			setItems((s) => (s.some((it) => it.id === row.id && it.kind === "thinking" && it.ms === undefined) ? s.map((it) => (it.id === row.id && it.kind === "thinking" ? { ...it, ms: Math.max(0, at - it.ts) } : it)) : s));
+		}
 	}
 
 	/**
@@ -4927,6 +5783,7 @@ export function App() {
 		if (typeof update.name !== "string" || !update.name) return;
 		const name = update.name;
 		const args = typeof update.query === "string" && update.query ? { query: update.query } : null;
+		voice.feed.toolBegins(name, args ?? {});
 		if (!itemsRef.current.some((it) => it.id === itemId)) dispatchStream({ type: "break", now: performance.now() });
 		setItems((s) => {
 			if (!s.some((it) => it.id === itemId)) return [...s, { kind: "tool", id: itemId, name, args: args ?? {}, status: "running", startedAt: at }];
@@ -4960,6 +5817,8 @@ export function App() {
 		// Shortening may start after the turn's end (the conversation grew past the line), so only its own end clears it.
 		if (ev.type === "compaction_start" || ev.type === "compaction_end") {
 			setShortening(ev.type === "compaction_start");
+			// The message too long for the chat is asked again now that it is shorter: the failed attempt's line goes, as an answer may follow.
+			if (ev.type === "compaction_end" && ev.result && ev.willRetry) dropTurnFailureLine();
 			// Only a shortening that wrote its summary inside or after a turn blocks the newest bubble; one before her message cut
 			// only what came before it, and the room's own cut keeps the newest message in its kept tail. While one runs,
 			// `shortening` hides the pencil.
@@ -4972,11 +5831,13 @@ export function App() {
 			noteThinking(update);
 			return;
 		}
+		if (update?.type === "text_start" || update?.type === "toolcall_start") noteThinkingOver();
 
 		// A tool call as the model writes it: the step shows from its first frame and its label grows.
 		if (update && /^toolcall_(start|delta|end)$/.test(String(update.type ?? ""))) {
 			if (typeof update.id === "string" && update.id && typeof update.name === "string" && update.name && update.preview && typeof update.preview === "object") {
 				placeToolStep(update.id, update.name, update.preview as Record<string, unknown>, update.type === "toolcall_end" ? "running" : "writing", frameItemId(update));
+				voice.feed.toolBegins(update.name, update.preview as Record<string, unknown>);
 			}
 			return;
 		}
@@ -4994,11 +5855,13 @@ export function App() {
 		}
 
 		if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") {
+			voice.feed.text(String(ev.assistantMessageEvent.delta ?? ""));
 			dispatchStream({ type: "delta", text: ev.assistantMessageEvent.delta ?? "", now });
 			return;
 		}
 
 		if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_end") {
+			voice.feed.textEnd();
 			dispatchStream({ type: "text_end", blockText: extractAssistantTextFromUpdate(ev), now });
 			return;
 		}
@@ -5036,8 +5899,13 @@ export function App() {
 		}
 
 		if (ev.type === "message_end" && ev.message?.role === "assistant") {
+			attemptEndedRef.current = ev.message.stopReason ?? null;
 			// An answer came through: the key or sign-in works.
-			if (ev.message.stopReason !== "error" && ev.message.stopReason !== "aborted") setTurnSignedOut(null);
+			if (ev.message.stopReason !== "error" && ev.message.stopReason !== "aborted") {
+				setTurnSignedOut(null);
+				noteAiAnswered({ provider: String(ev.message.provider ?? ""), model: String(ev.message.model ?? "") });
+				if (sawClosedAiRef.current) refreshSetupStatusRef.current();
+			}
 			// A turn the provider refused (bad key, disabled model, quota) carries
 			// stopReason "error" and usually no content — without this line the
 			// room would stay silent where the reply should have been.
@@ -5069,6 +5937,9 @@ export function App() {
 				if (notOffered) console.warn("[exxperts] the provider no longer offers the model:", detail);
 				const turnModel = { model: String(ev.message.model ?? ""), provider: String(ev.message.provider ?? "") };
 				failedTurnModelNameRef.current = modelDisplayName(turnModel);
+				noteAiFailed(turnModel, notOnAccount ? "not-on-account" : notOffered ? "not-offered" : failure ?? "other", (ev as { quotaWay?: QuotaWay }).quotaWay);
+				// Home and Settings say it too.
+				if (failure === "sign-ins-closed") void refreshAiProfileStatus();
 				// The server reads a key's state from the same failure; the workspace 400 is the one case the matcher above leaves out.
 				const credentialKey = (ev as { credentialKey?: CredentialKey }).credentialKey;
 				// Any other failure: one plain line for the cause the server read; the raw words go to the console.
@@ -5102,7 +5973,8 @@ export function App() {
 					alreadyShown: outputLimitNoticeShownRef.current,
 				});
 				if (outputLimitNotice) {
-					outputLimitNoticeShownRef.current = true;
+					// Asked again by the app, the second answer may earn a line of its own.
+					outputLimitNoticeShownRef.current = outputLimitNotice !== REPEATED_ASKED_AGAIN_NOTICE && outputLimitNotice !== THOUGHT_ASKED_AGAIN_NOTICE;
 					setItems((s) => {
 						// A reattach replays the turn's frames over a transcript that
 						// may already hold this line (it was persisted before the
@@ -5116,10 +5988,11 @@ export function App() {
 					});
 				}
 			}
-			dispatchStream({ type: "message_end", finalText: extractAssistantText(ev.message), stopReason: ev.message.stopReason, now, ...(typeof ev.echoOf === "string" && ev.echoOf ? { echoOf: ev.echoOf } : {}) });
+			dispatchStream({ type: "message_end", finalText: extractAssistantText(ev.message), stopReason: ev.message.stopReason, ...(ev.message.repeatedItself === true ? { shortened: true } : {}), now, ...(typeof ev.echoOf === "string" && ev.echoOf ? { echoOf: ev.echoOf } : {}) });
 
 			// The steps the model started while writing take their whole arguments; a provider that sent no start makes them now.
 			const content = ev.message.content as any[] | undefined;
+			voice.feed.tools(content);
 			if (Array.isArray(content)) {
 				for (const c of content) {
 					if (c?.type === "toolCall") placeToolStep(String(c.id ?? c.toolCallId ?? ""), String(c.name ?? ""), c.arguments ?? c.args ?? {}, "running");
@@ -5187,10 +6060,29 @@ export function App() {
 			return;
 		}
 
+		// The room's own computer on its way: the step that asked for it says how far it is.
+		const computerWait = ev.type === "tool_execution_update" ? computerWaitOf(ev.details) : null;
+		if (computerWait) {
+			const itemId = toolByIdRef.current.get(ev.toolCallId);
+			if (itemId) setItems((s) => s.map((it) => (it.id === itemId && it.kind === "tool" && (it.status === "writing" || it.status === "running") ? { ...it, details: { ...(it.details ?? {}), computerWait } } : it)));
+			return;
+		}
+
+		// The room's browser has a page to look at, or the room waits for the person to give it back.
+		const browserNow = ev.type === "tool_execution_update" ? browserStepNowOf(ev.details) : null;
+		if (browserNow) {
+			const itemId = toolByIdRef.current.get(ev.toolCallId);
+			const at = typeof ev.details.at === "number" ? Math.min(Date.now(), ev.details.at - serverClockAheadRef.current) : Date.now();
+			if (itemId) setItems((s) => s.map((it) => (it.id === itemId && it.kind === "tool" ? withBrowserNow(it, browserNow, at) : it)));
+			return;
+		}
+
 		// A step's end, by the same clock as its start: its row shows how long it took.
 		if (ev.type === "tool_execution_end" && typeof ev.endedAt === "number") {
 			const endedAt = Math.min(Date.now(), ev.endedAt - serverClockAheadRef.current);
 			const itemId = toolByIdRef.current.get(ev.toolCallId);
+			voice.feed.toolEnds();
+			readRoomJobsIfOneWaits();
 			if (itemId) setItems((s) => s.map((it) => (it.id === itemId && it.kind === "tool" && it.startedAt !== undefined ? { ...it, endedAt: Math.max(it.startedAt, endedAt) } : it)));
 			return;
 		}
@@ -5218,6 +6110,9 @@ export function App() {
 			setItems((s) => stopWorkInFlight(withoutRetryNotes(s).filter((item) => !isTurnRunningNote(item))));
 			// The server says why a turn ended early, so the line is the same in every window that watched it.
 			const endedBy = readTurnEndedBy((ev as { endedBy?: unknown }).endedBy);
+			const failed = endedBy === "failed" || (!endedBy && attemptEndedRef.current === "error");
+			if ((failed || (!endedBy && attemptEndedRef.current === "stop")) && !turnCancellingRef.current && !reattachReplayDrainRef.current && persistentChatRef.current) void tellEndedOutOfSight(persistentChatRef.current, failed);
+			attemptEndedRef.current = null;
 			if (endedBy === "next" && cutQuietRef.current) {
 				// Cut before anything showed: the message joins the question, with no line.
 				cutQuietRef.current = false;
@@ -5227,7 +6122,7 @@ export function App() {
 				setTurnInterruptedNote(null);
 				turnInterruptedNoteRef.current = null;
 			} else if (turnCancellingRef.current || endedBy) {
-				markCurrentAssistantInterrupted(endedBy ? turnEndedLine(endedBy) : turnInterruptedNoteRef.current ?? "Response interrupted.");
+				markCurrentAssistantInterrupted(endedBy ? turnEndedLine(endedBy) : turnInterruptedNoteRef.current ?? "Response interrupted."); // not shown
 				setTurnCancelling(false);
 				turnCancellingRef.current = false;
 				setTurnInterruptedNote(null);
@@ -5401,10 +6296,9 @@ export function App() {
 		}
 	}
 
-	/** Retry notes after the last message: at most one while a retry runs (`keepId`), none once the turn ends. */
+	/** Retry notes: at most one while a retry runs (`keepId`), none once the turn ends, also above a message sent meanwhile. */
 	function withoutRetryNotes(items: ChatItem[], keepId?: string): ChatItem[] {
-		const lastUser = items.map((item) => item.kind).lastIndexOf("user");
-		return items.filter((item, index) => index <= lastUser || item.kind !== "system" || item.id === keepId || !isRetryNote(String(item.text ?? "")));
+		return items.filter((item) => item.kind !== "system" || item.id === keepId || !isRetryNote(String(item.text ?? "")));
 	}
 
 	/**
@@ -5419,11 +6313,18 @@ export function App() {
 		const tail = current.slice(at + 1, next < 0 ? undefined : next);
 		if (!tail.every(leftByFailedAttempt)) return;
 		const line = tail.filter((item) => item.kind === "system" && item.level === "error").pop();
-		// On the desktop the line is its one sender's: it says their message is below, not sent.
-		const heldWords = knownRemoteClientContext()?.sharedServer === true ? undefined : MESSAGE_NOT_SENT_BELOW;
+		// On the desktop the line is its one sender's: it stands under their message and says it wasn't sent.
+		const heldWords = knownRemoteClientContext()?.sharedServer === true ? undefined : MESSAGE_NOT_SENT;
 		// Marked with its held copy's id, so that copy's cause is not said again (sayHeldCauses) and a Try again pressed
 		// before the room opened sends that copy.
 		handBack([current[at]!, ...tail.filter((item) => item.kind !== "system")], (s) => s.map((item) => (line && item.id === line.id && item.kind === "system" ? { ...lineWithMessage(item, held ? "held" : "back", heldWords), returnedId: heldId } : item)), true);
+	}
+
+	/** The failed question the server said it holds for its sender, once the list of held messages has it. */
+	function takeAwayHeldQuestion(): void {
+		const id = returnedQuestionRef.current;
+		returnedQuestionRef.current = null;
+		if (id !== null) takeAwayReturnedQuestion(id, true);
 	}
 
 	/**
@@ -5453,8 +6354,8 @@ export function App() {
 				continue;
 			}
 			const model = { provider, model: typeof cause.model?.model === "string" ? cause.model.model : persistentChatRef.current?.model.model ?? "" };
-			const said = failureLineOf("", model, typeof cause.failure === "string" ? (cause.failure as TurnFailure) : undefined, cause.quotaWay, { text: typeof text === "string" ? text : "" }, true, isGatewayFind(cause.gatewayFind) ? cause.gatewayFind : undefined);
-			const line: ChatItem = { kind: "system", id: nid(), level: "error", ...lineWithMessage(said, "held", shared ? undefined : MESSAGE_NOT_SENT_BELOW), returnedId: id, ...(shared ? { passing: true as const } : {}) };
+			const failed = failureLineOf("", model, typeof cause.failure === "string" ? (cause.failure as TurnFailure) : undefined, cause.quotaWay, { text: typeof text === "string" ? text : "" }, true, isGatewayFind(cause.gatewayFind) ? cause.gatewayFind : undefined);
+			const line: ChatItem = { kind: "system", id: nid(), level: "error", ...lineWithMessage(failed, "held", shared ? undefined : MESSAGE_NOT_SENT), returnedId: id, ...(shared ? { passing: true as const } : {}) };
 			itemsRef.current = [...itemsRef.current, line];
 			setItems((s) => [...s, line]);
 		}
@@ -5528,7 +6429,7 @@ export function App() {
 	function startEdit(id: string): void {
 		const bubble = itemsRef.current.find((item) => item.id === id);
 		if (!bubble || bubble.kind !== "user") return;
-		setLastEdit({ phase: "editing", id, text: bubble.text });
+		setLastEdit({ phase: "editing", id, text: bubble.text, of: persistentChatRef.current?.conversationId });
 	}
 
 	/** Cancel: everything as it was. A sent edit is the server's to take or refuse. */
@@ -5542,7 +6443,7 @@ export function App() {
 		if (was?.phase !== "editing" || !text.trim()) return false;
 		// Refused here as the room would refuse it, and the words stay.
 		if (tooLongHere(text)) {
-			setBoxNotice((notice) => ({ key: (notice?.key ?? 0) + 1, words: MESSAGE_TOO_LONG_WORDS }));
+			setBoxNotice((notice) => ({ key: (notice?.key ?? 0) + 1, words: said(MESSAGE_TOO_LONG_WORDS) }));
 			return false;
 		}
 		return sendMessage(text, { attachments: [], memoryOff: false }, { replaces: was.id, text: was.text });
@@ -5630,7 +6531,7 @@ export function App() {
 		if (!ws || ws.readyState !== WebSocket.OPEN) return;
 		setTurnCancelling(true);
 		turnCancellingRef.current = true;
-		const note = options.leaveAfter ? "Response interrupted because you left the room." : STOPPED_LINE;
+		const note = options.leaveAfter ? "Response interrupted because you left the room." : STOPPED_LINE; // not shown
 		setTurnInterruptedNote(note);
 		turnInterruptedNoteRef.current = note;
 		ws.send(JSON.stringify({ type: "abort" }));
@@ -5640,6 +6541,35 @@ export function App() {
 	const send = (text: string): boolean => sendFromBox(text, false);
 	const sendNowFromBox = (text: string): boolean => sendFromBox(text, true);
 
+	/** What the person said goes as a message of its own, with the box's files; the words typed in the box stay there. `completes`: the message they only paused in, which it replaces. */
+	function sendSpoken(text: string, completes?: string): boolean {
+		if (roomAnswering() || messagesWait || catchingUpRef.current || turnLinkRef.current !== "live") return false;
+		if (completes) {
+			// The page still draws the stopped answer: a moment later it can tell whether the message may be replaced.
+			if (busy) return false;
+			const half = editableMessageId();
+			if (half && itemsRef.current.some((item) => item.id === half && item.kind === "user" && item.text === completes)) return sendMessage(text, { attachments: [], memoryOff: false }, { replaces: half, text: completes });
+		}
+		const box = currentBox();
+		if (!sendMessage(text, null)) return false;
+		// What it replied to has gone with it, as the box's files have.
+		if (boxHolds(box)) setComposerPrefill({ ...box, quotes: [] });
+		return true;
+	}
+
+	/** The question offered once an app is connected: asked in the room behind the windows, or put in its box where the room can't take it now. */
+	function askFromConnect(text: string): void {
+		setSettingsOverlay(null);
+		setRoomSettingsOpen(false);
+		if (!sendSuggested(text) && !boxHolds(currentBox())) setComposerPrefill({ ...EMPTY_BOX, text });
+	}
+
+	/** Words pressed go alone: what the box holds, its files and any waiting transfer stay for the person's own message. */
+	function sendSuggested(text: string): boolean {
+		if (roomAnswering() || messagesWait || catchingUpRef.current || turnLinkRef.current !== "live") return false;
+		return sendMessage(text, { attachments: [], memoryOff: false });
+	}
+
 	/** Whether the room answers now, as the send path must know it before the next render. */
 	function roomAnswering(): boolean {
 		return busyRef.current || turnCancellingRef.current || roomInFlightRef.current;
@@ -5647,23 +6577,43 @@ export function App() {
 
 	/** What the box holds now: its text and the room on its label. */
 	function currentBox(): BoxDraft {
-		return { text: textareaRef.current?.value ?? "", asking: boxAskingRef.current, note: boxNoteRef.current };
+		// What Enter was pressed on while the room opens is unsent until it goes, so it is kept with the rest.
+		const text = withHeld(persistentChatRef.current?.agentId, textareaRef.current?.value ?? "");
+		return { text, asking: boxAskingRef.current, note: boxNoteRef.current, answers: text.trim() ? boxAnswersRef.current : null, begun: currentDraftStartedAt() ?? undefined, quotes: boxQuotes() };
+	}
+
+	/** Puts words meant for this room under what stands in the box. A question to another room or a long job's answer there becomes a message to this one: Enter would send these words there too. */
+	function wordsToBox(words: string): void {
+		const box = currentBox();
+		setComposerPrefill({ ...box, asking: null, answers: null, text: [box.text, words].filter((each) => each.trim()).join("\n\n") });
+		setComposerResetNonce((value) => value + 1);
 	}
 
 	function boxHolds(box: BoxDraft): boolean {
-		return !!box.text.trim() || box.asking !== null;
+		return !!box.text.trim() || box.asking !== null || !!box.quotes?.length;
 	}
 
 	/** Leaving a room: what its box holds waits for the next open. A box no longer mounted parks nothing and clears nothing; one hidden behind a pass's frame still parks.
 	 *  Not `leaving` (a page that may go away while the room stays open): only `drafts` is written, and Home's words still go. */
-	function parkBox(agentId: PersistentAgentId, drafts = roomDraftsRef.current, leaving = true): void {
+	function parkBox(agentId: PersistentAgentId, drafts = roomDraftsRef.current, leaving = true, gone = false): void {
 		if (!textareaRef.current) return;
-		const box = currentBox();
+		if (leaving) { voice.feed.leave(gone); aloud.stop(); }
+		// What Enter was pressed on while the room opened is in it with what it replies to.
+		const now = currentBox(), box: BoxDraft = { ...now, quotes: joinQuotes(heldQuotes(agentId), now.quotes) };
+		// Sent in this room's own frame, gone back to before it was left, those words are with the frame's too: once is enough.
+		const inFrame = [...frameDraftsRef.current].find(([, typed]) => draftRoomOf(typed.to, typed.linked) === agentId && withoutHeld(agentId, typed.words) !== typed.words);
+		if (leaving && inFrame) {
+			const [key, { base, words }] = inFrame, own = withoutHeld(agentId, box.text);
+			box.text = !own.trim() || own === base ? words : `${own}\n${words}`;
+			frameDraftsRef.current.delete(key);
+		}
+		if (leaving) heldPutAway(agentId);
 		const held = heldDraftRef.current?.agentId === agentId ? heldDraftRef.current : null;
 		if (held && !leaving) {
 			drafts.set(agentId, held.draft);
 			return;
 		}
+		if (leaving) setBoxesParked((times) => times + 1);
 		if (leaving && sendFromHomeRef.current?.agentId === agentId) sendFromHomeRef.current = null;
 		if (held) {
 			// Left before Home's words had gone: what the box holds waits parked for the room's next open, and the draft
@@ -5686,29 +6636,49 @@ export function App() {
 		const open = persistentChatRef.current;
 		if (open) parkBox(open.agentId, drafts, false);
 		const placed = parkFrameWords(drafts);
-		return keepDrafts(drafts) && placed;
+		// What waits for a phone's connection is on this page alone: it comes back as begun, above what stands in the box.
+		const waits = new Map([...leftWords()].map(([room, { conversation, messages }]) => [room, { conversation, words: messages.map((message) => message.text) }]));
+		if (open && sendsWaitNow()) {
+			const words = waitsOnlyHere();
+			if (words.length) waits.set(open.agentId, { conversation: open.conversationId, words });
+		}
+		for (const [room, { conversation, words }] of waits) {
+			const begun = drafts.get(room);
+			const box = begun?.box ?? EMPTY_BOX;
+			drafts.set(room, { box: { ...box, text: [...words, box.text].filter((each) => each.trim()).join("\n\n") }, conversationId: begun?.conversationId ?? conversation });
+		}
+		// Before the list of rooms is there, the address tells a temporary chat.
+		return keepWords(drafts, sendsToKeep(), (room) => { const status = roomStatusOf(room); return status ? status.temporary === true : /^temporary-chat(?:-\d+)?$/.test(room); }) && placed;
 	}
 
 	function draftsBack(): Promise<void> {
-		return draftsBackRef.current ??= keptDrafts().then((kept) => {
-			for (const [agentId, draft] of kept) if (!roomDraftsRef.current.has(agentId)) roomDraftsRef.current.set(agentId, draft);
+		return draftsBackRef.current ??= keptWords().then(async ({ drafts, sends }) => {
+			sendsBack(sends);
+			const here = new Map([...roomDraftsRef.current].filter(([agentId]) => drafts.some(([room]) => room === agentId)));
+			for (const [agentId, draft] of await oneDraftEach([...here, ...drafts], conversationForgotten)) {
+				// Written on while that was asked.
+				const since = roomDraftsRef.current.get(agentId);
+				roomDraftsRef.current.set(agentId, since && since !== here.get(agentId) ? joined(since, draft) : draft);
+			}
 		});
 	}
 
-	// On a shared server another page may have pressed Forget meanwhile: a draft this page parked in a conversation
+	// On a shared server another page may have pressed Forget meanwhile, and so it may since a window was closed: a draft this page parked in a conversation
 	// Forget closed goes with it, and true says so. A read that fails keeps the draft.
 	async function parkedDraftForgotten(agentId: PersistentAgentId): Promise<boolean> {
 		await draftsBack();
 		const parked = roomDraftsRef.current.get(agentId);
-		if (knownRemoteClientContext()?.sharedServer !== true || !parked?.conversationId) return false;
+		if ((knownRemoteClientContext()?.sharedServer !== true && !parked?.left) || !parked?.conversationId || !await conversationForgotten(agentId, parked.conversationId)) return false;
+		roomDraftsRef.current.delete(agentId);
+		return true;
+	}
+	async function conversationForgotten(agentId: PersistentAgentId, conversationId: string): Promise<boolean> {
 		try {
-			const record = await fetchPersistentAgentThread(agentId, parked.conversationId);
-			if (record.state === "closed" && record.closedReason === "memento") {
-				roomDraftsRef.current.delete(agentId);
-				return true;
-			}
-		} catch {}
-		return false;
+			const record = await fetchPersistentAgentThread(agentId, conversationId);
+			return record.state === "closed" && record.closedReason === "memento";
+		} catch {
+			return false;
+		}
 	}
 
 	/**
@@ -5727,6 +6697,12 @@ export function App() {
 			sendFromHomeRef.current = { agentId, words: landing.send, box: landing.box.text, draft: landing.after, move: addressMovesRef.current };
 		}
 		return landing.box;
+	}
+
+	/** The first job a new room was made with, which waits in its box until something is said there. */
+	function firstJobIn(items: readonly ChatItem[]): BoxDraft | null {
+		const job = items.flatMap((item) => (item.kind === "system" && item.startedFrom?.firstJob) || []).at(0);
+		return job ? { ...EMPTY_BOX, text: job } : null;
 	}
 
 	/**
@@ -5765,10 +6741,10 @@ export function App() {
 		}, "");
 	}
 
-	/** The person's other rooms a consult can name, by id, with their names. */
-	function otherRooms(): Map<string, string> {
+	/** The person's other rooms a consult can name, by id, with their names; also several of them joined (asked-rooms.ts). */
+	function otherRooms(): AskableRooms {
 		const here = persistentChatRef.current?.agentId;
-		return new Map(mentionCandidatesRef.current.filter((room) => room.id !== here).map((room) => [room.id, room.displayName]));
+		return new AskableRooms(mentionCandidatesRef.current.filter((room) => room.id !== here).map((room) => [room.id, room.displayName]));
 	}
 
 	/**
@@ -5778,6 +6754,7 @@ export function App() {
 	 */
 	// After the person's Edit on a held message, the box's message replaces it (`replacesHeld`): the room drops it once it takes this one.
 	function sendFromBox(text: string, now: boolean): boolean {
+		if (answerJob(boxAnswersRef.current, text)) return true;
 		const replaces = heldBeingEdited() ?? undefined;
 		// What the room would refuse as the message enters is refused here, and the words stay in the box.
 		const refusal = sendRefusal(text, replaces);
@@ -5785,10 +6762,110 @@ export function App() {
 			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: refusal }));
 			return false;
 		}
+		const saidTwice = (about: string) => yesInBox.current?.about === about && yesInBox.current.text.trim() === text.trim();
+		// Any message is a no to the open question, and this one says yes: the card stays, and the words too.
+		if (panelAsks.length > 0 && !panelAsks.some(answeredAtComputer) && stagedAttachments.length === 0 && !replaces) {
+			const goesOut = panelAsks[0]!.parts !== undefined;
+			const words = typedYes(text, goesOut) ? YES_IS_ON_THE_CARD : goesOut && thinksItGoes(text) ? (mayBeAWish(text) ? NOTHING_WENT_ROOM : NOTHING_WENT) : null;
+			if (words && !(words === NOTHING_WENT_ROOM && saidTwice(panelAsks[0]!.requestId))) {
+				yesInBox.current = { about: panelAsks[0]!.requestId, text };
+				setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words, about: panelAsks[0]!.requestId }));
+				return false;
+			}
+		}
+		if (persistentChat && panelAsks.length === 0 && heldAsks && thinksItSends(text) && !saidTwice(heldAsks)) {
+			yesInBox.current = { about: heldAsks, text };
+			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: NOTHING_WENT_ROOM, about: heldAsks }));
+			return false;
+		}
+		yesInBox.current = null;
+		if (panelAsks[0]) sendWordsWritten(panelAsks[0]);
+		if (persistentChat) wroteToRoom(persistentChat.agentId, panelAsks[0]);
+		aloud.stop();
+		if (keepsForTask()) {
+			if (replaces || !text.trim() || queueRefusal(text, null)) return false;
+			waitForRoom(text.trim(), memoryShownOff.current);
+			return true;
+		}
 		if (lineTakesMessage()) return sendToLine(text, undefined, replaces);
-		if (!roomAnswering() && !messagesWait) return sendMessage(text, null, undefined, undefined, replaces);
+		// Without a connection its words wait on this page; one with files goes as it is, for the bubble keeps their names.
+		if (!roomAnswering() && !messagesWait && !(sendsWaitNow() && stagedAttachments.length === 0)) {
+			const sent = sendMessage(text, null, undefined, undefined, replaces);
+			if (sent) voice.feed.typed(text);
+			return sent;
+		}
 		if (queueRefusal(text, null)) return false;
 		return queueMessage(text, now, null, undefined, replaces);
+	}
+
+	/**
+	 * What the person sent with Enter before the room could take it (held-send.ts), oldest first, each a message of its
+	 * own: the first starts an answer, the others wait for it as if written during it. What the box holds by now stays.
+	 * None leaves before the room is ready on this connection, so none is on one that is about to be replaced.
+	 */
+	function sendHeld(messages: readonly HeldMessage[]): ReturnType<SendHeld> {
+		const box: BoxDraft = { ...currentBox(), text: textareaRef.current?.value ?? "" };
+		const goes = ({ words, answers, replaces, early, quotes }: HeldMessage): boolean => {
+			// It replies to what it did as Enter was pressed; the box has its own by now, which `box` puts back.
+			setBoxQuotes(quotes);
+			if (answers) return answerJob(answers, words);
+			const refusal = sendRefusal(words, replaces ?? undefined);
+			if (refusal) {
+				setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: refusal }));
+				return false;
+			}
+			// Begun with another room's name while this one still opened: that room is asked. Where it can't be, the words are in the box, with its label.
+			const asks = early && persistentChat && !inLinkedRoom ? roomsAskedAtStart("", words, mentionCandidatesRef.current, persistentChat.agentId, knownRemoteClientContext() !== null && !mayBeOnSharedServer(), clientContext.sharedServer !== true) : null;
+			if (asks) {
+				if (asks.rest && !keepsForTask() && requestConsult(asks.rooms, asks.rest)) return true;
+				typedEarly(persistentChat!.agentId, "");
+				return false;
+			}
+			if (persistentChat) wroteToRoom(persistentChat.agentId, panelAsks[0]);
+			aloud.stop();
+			if (keepsForTask()) {
+				if (replaces || queueRefusal(words, null)) return false;
+				waitForRoom(words, memoryShownOff.current);
+				return true;
+			}
+			if (lineTakesMessage()) return sendToLine(words, undefined, replaces ?? undefined);
+			if (roomAnswering() || messagesWait) return !queueRefusal(words, null) && queueMessage(words, false, null, undefined, replaces ?? undefined);
+			// Files put in the box since are for what is written there now.
+			const sent = sendMessage(words, stagedAttachmentsRef.current.length > 0 ? { attachments: [], memoryOff: memoryShownOff.current } : null, undefined, undefined, replaces ?? undefined);
+			if (sent) voice.feed.typed(words);
+			return sent;
+		};
+		let went = 0, waits = false;
+		while (went < messages.length) {
+			waits = (catchingUp || catchingUpRef.current) && !keepsForTask();
+			if (waits || !goes(messages[went]!)) break;
+			went += 1;
+		}
+		setBoxQuotes(box.quotes);
+		if (went > 0) {
+			const back = waits ? [] : messages.slice(went);
+			setComposerPrefill({ ...box, quotes: joinQuotes(...back.map((message) => message.quotes), box.quotes), text: [...back.map((message) => message.words), box.text].filter((words) => words.trim()).join("\n\n") });
+			setComposerResetNonce((value) => value + 1);
+		}
+		return { went, waits };
+	}
+
+	/** The box's words go to a long job as the answer to its question, unless they come with a file or for another room. */
+	function answerJob(question: BoxAnswer | null, text: string): boolean {
+		const roomId = persistentChat?.agentId;
+		if (!roomId || boxAskingRef.current !== null || stagedAttachments.length > 0 || boxQuotes().length > 0) return false;
+		return sendAnswer(question, roomId, text, (error) => {
+			const together = (box: BoxDraft): BoxDraft => ({ ...box, text: [text, box.text].filter((words) => words.trim()).join("\n\n"), ...(box.text.trim() ? {} : { answers: question }) });
+			// The person may be in another room by now: the words wait in the one they were written in.
+			if (persistentChatRef.current?.agentId !== roomId || !textareaRef.current) {
+				const parked = roomDraftsRef.current.get(roomId);
+				roomDraftsRef.current.set(roomId, { box: together(parked?.box ?? EMPTY_BOX), conversationId: parked?.conversationId ?? null });
+				return;
+			}
+			setComposerPrefill(together(currentBox()));
+			setComposerResetNonce((value) => value + 1);
+			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: error.message }));
+		});
 	}
 
 	/**
@@ -5798,8 +6875,8 @@ export function App() {
 	 */
 	function sendRefusal(text: string, replaces?: string): string | null {
 		const held = outgoingRef.current.filter((message) => message.state === "held" && message.id !== replaces).length;
-		if (held >= MAX_HELD_MESSAGES) return HELD_FULL_WORDS;
-		if (tooLongHere(text)) return MESSAGE_TOO_LONG_WORDS;
+		if (held >= MAX_HELD_MESSAGES) return said(HELD_FULL_WORDS);
+		if (tooLongHere(text)) return said(MESSAGE_TOO_LONG_WORDS);
 		return null;
 	}
 
@@ -5853,6 +6930,7 @@ export function App() {
 		if (!payload || !ws || ws.readyState !== WebSocket.OPEN || catchingUpRef.current || closedByFullSaveRef.current || turnLinkRef.current !== "live") return false;
 		if (!fitsHeldLimits(outgoingRef.current, payload)) return false;
 		const id = held?.id ?? nid();
+		quotesGoWith(id, { box: !held && !consult });
 		const started = currentDraftStartedAt();
 		const declined = itemsRef.current.filter((item): item is Extract<ChatItem, { kind: "approval" }> => item.kind === "approval" && answersHere(item) && liveApprovalIdsRef.current.has(item.requestId) && messageDeclinesQuestion(item.openedAt, started));
 		const memoryOff = offWins(held, { memoryOff: shownOff });
@@ -5866,20 +6944,20 @@ export function App() {
 		// While a cut for another message settles, this one waits for the new answer; while a Stop settles, it goes as the next one.
 		// Both wait on this page, which keeps them in place of the held message they were edited from.
 		// With no answer running and the room taking none now, it waits as well, and goes once the room does.
-		const pageWaits = (!roomAnswering() && messagesWait) || cutSettling(outgoingRef.current) ? "later" : turnCancellingRef.current ? "next" : null;
+		const pageWaits = (!roomAnswering() && (messagesWait || sendsWaitNow())) || cutSettling(outgoingRef.current) ? "later" : turnCancellingRef.current ? "next" : null;
 		if (pageWaits) {
 			dispatchOutgoing({ type: "add", id, text: payload, state: pageWaits, memoryOff, ...(replaces ? { replaces } : {}) });
 			return true;
 		}
 		dispatchOutgoing({ type: "add", id, text: payload, state: "routing", memoryOff });
-		const goesNow = now && !lineHoldsMessage();
+		const goesNow = now && !lineHoldsMessage() && !onItsWay(turnKeyRef.current);
 		const shown = goesNow ? freezeAnswer() : answerShownChars();
-		ws.send(JSON.stringify({ type: "steer", id, text: payload, shown, ...(declined.length ? { declines: true } : {}), ...(goesNow ? { now: true } : {}), ...(held?.sendOn ? { sendOn: true } : {}), ...(replaces ? { replacesHeld: replaces } : {}), ...(memoryOff ? { memoryOff: true } : {}) }));
+		ws.send(JSON.stringify({ type: "steer", id, text: payload, timeZone: myZone(), ...quotesField(id), shown, ...(declined.length ? { declines: true } : {}), ...(goesNow ? { now: true } : {}), ...(held?.sendOn ? { sendOn: true } : {}), ...(replaces ? { replacesHeld: replaces } : {}), ...(memoryOff ? { memoryOff: true } : {}) }));
 		return true;
 	}
 
 	/** Why files can't go now. */
-	const filesWaitWords = (): string => (roomAnswering() ? QUEUE_REFUSED_FILES : SHORTENING_REFUSED_FILES);
+	const filesWaitWords = (): string => (keepsForTask() ? ON_TASK_REFUSED_FILES : roomAnswering() ? QUEUE_REFUSED_FILES : SHORTENING_REFUSED_FILES);
 	/**
 	 * Why the box cannot queue its message while the room answers, or null: a
 	 * queued message carries words only, so files wait in the box for the
@@ -5890,6 +6968,7 @@ export function App() {
 	function queueRefusal(text: string, asking: string | null): string | null {
 		// The room's line takes files too, and keeps a message as long as a queued one.
 		if (asking === null && lineTakesMessage()) return text.trim().length > MAX_QUEUED_MESSAGE_CHARS ? QUEUE_REFUSED_TOO_LONG : null;
+		if (asking !== null && keepsForTask()) return ON_TASK_REFUSED_ASKING;
 		if (stagedAttachmentsRef.current.length > 0 && asking === null) return filesWaitWords();
 		const kept = asking === null ? text.trim() : consultText({ roomId: asking, question: text.trim() });
 		return fitsHeldLimits(outgoingRef.current, kept) ? null : QUEUE_REFUSED_TOO_LONG;
@@ -5943,15 +7022,16 @@ export function App() {
 		const ws = wsRef.current;
 		if (!roomAnswering()) {
 			// It goes by itself once the room takes messages again.
-			if (!target.consult && messagesWait) return true;
-			const sendsOn = target.consult ? [] : keptIds(outgoingRef.current, [target.id]);
-			const sent = target.consult ? handleConsultRequest(target.consult.roomId, target.consult.question, target.memoryOff === true) : sendMessage(target.text, { attachments: [], memoryOff: target.memoryOff, sendsOn });
+			if (!target.consult && (messagesWait || sendsWaitNow())) return true;
+			const sendsOn = target.consult ? [] : heldCopiesOf(outgoingRef.current, [target.id]);
+			const sent = target.consult ? handleConsultRequest(target.consult.roomId, target.consult.question, target.memoryOff === true) : sendMessage(target.text, { attachments: [], memoryOff: target.memoryOff, sendsOn, quotesOf: target.id });
 			if (sent) dispatchOutgoing({ type: "gone", ids: [target.id] }, sendsOn);
 			return true;
 		}
 		// While the socket catches up the answer on screen is not the replayed one yet: a cut there would cut it at nothing.
-		// An answer this person can't stop runs on, and the message waits for its end.
-		if (turnCancellingRef.current || catchingUpRef.current || stopRefusedRef.current || !ws || ws.readyState !== WebSocket.OPEN) return true;
+		// An answer this person can't stop runs on, and the message waits for its end. So it does behind a message the room
+		// has not taken yet, as without a connection: a cut there would stop no answer, only throw that message away.
+		if (onItsWay(turnKeyRef.current) || turnCancellingRef.current || catchingUpRef.current || stopRefusedRef.current || !ws || ws.readyState !== WebSocket.OPEN) return true;
 		const shown = freezeAnswer();
 		stopForNext(shown === 0);
 		dispatchOutgoing({ type: "now", id: target.id });
@@ -5961,7 +7041,7 @@ export function App() {
 
 	/** Where the server put a message sent while the room answered (steer-route.ts SteerRouted). */
 	/** `answering`: the answer is another person's, so only they add to it; the message is not sent, with a line saying whose. */
-	function steerRouted(type: "steer_waiting" | "steer_cut" | "steer_refused", id: string, quiet: boolean, answering?: { name: string | null }, reason?: string): void {
+	function steerRouted(type: "steer_waiting" | "steer_cut" | "steer_refused", id: string, quiet: boolean, answering?: { name: string | null }, reason?: string, words?: string): void {
 		const known = outgoingRef.current.some((message) => message.id === id);
 		if (type === "steer_waiting") {
 			thawAnswer();
@@ -5986,7 +7066,12 @@ export function App() {
 		// Refused as it entered, past the held limits: not sent, with why. Its words are not put back in the box.
 		if (reason === "held-full" || reason === "too-long") {
 			notSent([{ id, text: message.text, memoryOff: message.memoryOff }]);
-			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: reason === "held-full" ? HELD_FULL_WORDS : MESSAGE_TOO_LONG_WORDS }));
+			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: said(reason === "held-full" ? HELD_FULL_WORDS : MESSAGE_TOO_LONG_WORDS) }));
+			return;
+		}
+		if (reason === DISK_FULL_CODE && words) {
+			notSent([{ id, text: message.text, memoryOff: message.memoryOff }]);
+			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: said(words) }));
 			return;
 		}
 		if (answering) {
@@ -5995,7 +7080,7 @@ export function App() {
 			setItems((s) => [...s.filter((item) => !isTurnRunningNote(item)), line]);
 			return;
 		}
-		if (stopByPersonRef.current) dispatchOutgoing({ type: "held", messages: [{ id, text: message.text, memoryOff: message.memoryOff }] });
+		if (stopByPersonRef.current) dispatchOutgoing({ type: "held", messages: [{ id, text: message.text, memoryOff: message.memoryOff }], unlisted: true });
 		else dispatchOutgoing({ type: "next", messages: [message] });
 	}
 
@@ -6006,7 +7091,9 @@ export function App() {
 		const itemId = bubbleIdOf(id);
 		const words = text.trim() || outgoingRef.current.find((message) => message.id === id)?.text || "";
 		if (!words) return;
-		const update = (s: ChatItem[]) => [...s.filter((item) => item.id !== itemId), { kind: "user" as const, id: itemId, text: words, ts: Date.now(), steered: true as const, ...(afterAnswer ? { afterAnswer: true as const } : {}) }];
+		// Read once: React may run an update again at each render, and a time that moves would never let the page settle.
+		const ts = Date.now();
+		const update = (s: ChatItem[]) => [...s.filter((item) => item.id !== itemId), { kind: "user" as const, id: itemId, text: words, ts, steered: true as const, ...(afterAnswer ? { afterAnswer: true as const } : {}) }];
 		itemsRef.current = update(itemsRef.current);
 		setItems(update);
 	}
@@ -6029,7 +7116,7 @@ export function App() {
 			return;
 		}
 		const known = messages.filter((message) => outgoingRef.current.some((candidate) => candidate.id === message.id));
-		if (stopByPersonRef.current) dispatchOutgoing({ type: "held", messages: known });
+		if (stopByPersonRef.current) dispatchOutgoing({ type: "held", messages: known, unlisted: true });
 		else dispatchOutgoing({ type: "next", messages: known });
 	}
 
@@ -6160,7 +7247,7 @@ export function App() {
 	}
 	// Whether the room takes a message now: no answer running or stopping, the conversation open, no model change waiting, the link live.
 	function roomTakesMessageNow(): boolean {
-		return !(busyRef.current || turnCancellingRef.current || closedByFullSaveRef.current || modelChangePendingFor(persistentChatRef.current)) && wsRef.current?.readyState === WebSocket.OPEN;
+		return !(busyRef.current || turnCancellingRef.current || closedByFullSaveRef.current || modelChangePendingFor(persistentChatRef.current)) && wsRef.current?.readyState === WebSocket.OPEN && wsRoomRef.current === (persistentChatRef.current?.agentId ?? null);
 	}
 
 	// `again`: a message a failure line sends again, with the files it carried, leaving the box, its files and any queued transfer as they are.
@@ -6168,7 +7255,7 @@ export function App() {
 	// `held`: a held message sent on keeps its id; `sendOn`: the room holds it, so it never goes twice. `replaces`: the held
 	// message the box's words were edited from, which the room drops once it takes this one.
 	// `sendsOn`: the held messages it is sent in place of, which the server lets go as it takes it.
-	function sendMessage(text: string, again: { attachments: ReadonlyArray<{ name: string; bytes: number; extension: string }>; memoryOff: boolean; againOf?: string; sendsOn?: readonly string[] } | null, edit?: { replaces: string; text: string }, held?: { id: string; sendOn: boolean }, replaces?: string): boolean {
+	function sendMessage(text: string, again: { attachments: ReadonlyArray<{ name: string; bytes: number; extension: string }>; memoryOff: boolean; againOf?: string; sendsOn?: readonly string[]; quotesOf?: string } | null, edit?: { replaces: string; text: string }, held?: { id: string; sendOn: boolean }, replaces?: string): boolean {
 		if (!roomTakesMessageNow()) return false;
 		const fromBox = again === null;
 		const payload = text.trim();
@@ -6199,17 +7286,24 @@ export function App() {
 		if (!knownOnThisComputer()) takePendingTransfers(pending);
 		// The bubble's id keys the turn: the server names the turn's items from it, and lands the bubble as shown.
 		const promptId = held?.id ?? nid();
+		quotesGoWith(promptId, { box: fromBox, of: [again?.againOf ?? edit?.replaces ?? again?.quotesOf] });
 		const sentOff = Boolean(again?.againOf) || offWins(again ?? undefined, { memoryOff: memoryShownOff.current });
 		lastSentOff.current = { id: promptId, off: sentOff };
 		setSentHere(promptId);
+		aloud.stop();
 		const shownFiles = carried.map((entry) => ({ name: entry.name, bytes: entry.bytes, extension: entry.extension }));
 		// Kept until the room names it: its turn begins, or a ready lists it; else it is not sent.
-		sending(promptId, { text: payload, files: shownFiles.map((file) => file.name), memoryOff: sentOff });
-		setItems((s) => [...s, {
+		sending(promptId, { text: payload, files: shownFiles.map((file) => file.name), memoryOff: sentOff, inPlaceOf: again?.sendsOn });
+		// Read once, as in takeSteerIn: the lists take each room's newest message from here, and a moving time crashed the page.
+		const sentAt = Date.now(), inCall = voice.feed.since;
+		// A held message sent on may stand in the saved chat already: a window saved it as sent, and lost the room before it
+		// could take it out again.
+		setItems((s) => [...(held ? s.filter((item) => item.id !== promptId) : s), {
 			kind: "user",
 			id: promptId,
 			text: payload,
-			ts: Date.now(),
+			ts: sentAt,
+			...(inCall ? { call: inCall } : {}),
 			...(shownFiles.length > 0 ? { attachments: shownFiles } : {}),
 		}]);
 		if (readyAttachments.length > 0) {
@@ -6227,7 +7321,7 @@ export function App() {
 		// is sticky on its own and applies the room's level at bind and before
 		// every turn; the composer's only job is to say when the user CHOOSES,
 		// which the effort frame does.
-		ws.send(JSON.stringify({ type: "prompt", text: wireBody, ...(fromBox ? { transfers: pending } : {}), id: promptId, shown: { text: payload, files: shownFiles }, ...(edit ? { edit } : {}), ...(held?.sendOn ? { sendOn: true } : {}), ...(replaces ? { replacesHeld: replaces } : {}), ...(again?.sendsOn?.length ? { sendsOn: again.sendsOn } : {}), ...memoryOfSend(again?.againOf, !!again?.memoryOff || memoryShownOff.current) }));
+		ws.send(JSON.stringify({ type: "prompt", text: wireBody, timeZone: myZone(), ...(fromBox ? { transfers: pending } : {}), id: promptId, ...quotesField(promptId), shown: { text: payload, files: shownFiles, ...(inCall ? { call: inCall } : {}) }, ...(voice.feed.sending ? { voice: true } : voice.feed.goesOn() ? { onCall: true } : {}), ...(edit ? { edit } : {}), ...(held?.sendOn ? { sendOn: true } : {}), ...(replaces ? { replacesHeld: replaces } : {}), ...(again?.sendsOn?.length ? { sendsOn: again.sendsOn } : {}), ...memoryOfSend(again?.againOf, !!again?.memoryOff || memoryShownOff.current) }));
 		turnKeyRef.current = promptId;
 		if (edit) {
 			// Dimmed until the server takes the edit: the bubble and everything after it, up to this new one, but another room's
@@ -6244,11 +7338,11 @@ export function App() {
 		return true;
 	}
 
-	/** A message's wire text: a note per file that rides with it, then its words. Zero file content rides along; the room reads on demand via its shelf tools. A new room's quote reads the file's name back from the note (ATTACHED_NOTE in apps/web-server/src/room-from-room.ts, which must change with it). */
+	/** A message's wire text: a note per file that rides with it, then its words. Zero file content rides along; the room reads on demand via its shelf tools. A new room's quote reads the file's name back from the note (ATTACHED_NOTE in apps/web-server/src/room-web-reader.ts, which must change with it). */
 	function withAttachmentNotes(files: ReadonlyArray<{ name: string; extension: string; pages?: number; parseNote?: string }>, words: string): string {
 		const notes = files.map((entry) => {
-			const measure = typeof entry.pages === "number" ? `${entry.pages} page${entry.pages === 1 ? "" : "s"}` : entry.parseNote || entry.extension.replace(/^\./, "") || "file";
-			return `[FILE ATTACHED: ${entry.name} · ${measure} · now in this room's Files; read it with read_file when relevant]`;
+			const measure = typeof entry.pages === "number" ? plural(entry.pages, "{n} page|{n} pages") : entry.parseNote || entry.extension.replace(/^\./, "") || "file";
+			return `[FILE ATTACHED: ${entry.name} · ${measure} · now in this room's Files; read it with read_file when relevant]`; // not shown
 		});
 		return notes.length > 0 ? [notes.join("\n"), words].filter(Boolean).join("\n\n") : words;
 	}
@@ -6301,12 +7395,13 @@ export function App() {
 			: held.files.map((file) => ({ ...file, pages: listedPages(file.name), parseNote: undefined }));
 		const pending = fromBox ? pendingHandoffsRef.current : [];
 		const id = held?.id ?? nid();
+		quotesGoWith(id, { box: fromBox });
 		const memoryOff = offWins(held, { memoryOff: memoryShownOff.current });
 		dispatchOutgoing({ type: "add", id, text: payload, state: "line", memoryOff });
 		// Its files and transfers stay this page's until the line takes the message (line_joined).
 		sending(id, { text: payload, files: carried.map((file) => file.name), staged: ready, transfers: pending, line: true, memoryOff });
 		// `line`: the server keeps it for the line even when the answer it met has ended meanwhile.
-		ws.send(JSON.stringify({ type: "prompt", text: withAttachmentNotes(carried, payload), ...(pending.length ? { transfers: pending } : {}), id, line: true, shown: { text: payload, files: carried.map(({ name, bytes, extension }) => ({ name, bytes, extension })) }, ...(held?.sendOn ? { sendOn: true } : {}), ...(replaces ? { replacesHeld: replaces } : {}), ...(memoryOff ? { memoryOff: true } : {}) }));
+		ws.send(JSON.stringify({ type: "prompt", text: withAttachmentNotes(carried, payload), timeZone: myZone(), ...(pending.length ? { transfers: pending } : {}), id, ...quotesField(id), line: true, shown: { text: payload, files: carried.map(({ name, bytes, extension }) => ({ name, bytes, extension })) }, ...(held?.sendOn ? { sendOn: true } : {}), ...(replaces ? { replacesHeld: replaces } : {}), ...(memoryOff ? { memoryOff: true } : {}) }));
 		if (!fromBox) return true;
 		// The box empties at once.
 		if (ready.length > 0) {
@@ -6353,7 +7448,7 @@ export function App() {
 		const wire = withAttachmentNotes(entry.files.map((file) => ({ ...file, pages: listedPages(file.name) })), text);
 		// The line takes new words only as long as a waiting message may be, with the files' notes (changeLineEntry).
 		if (wire.length > MAX_QUEUED_MESSAGE_CHARS) {
-			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: MESSAGE_TOO_LONG_WORDS }));
+			setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: said(MESSAGE_TOO_LONG_WORDS) }));
 			return false;
 		}
 		lineEditSent(id, { text, room: persistentChatRef.current?.agentId ?? "", conversation: persistentChatRef.current?.conversationId ?? "", memoryOff: memoryShownOff.current });
@@ -6392,6 +7487,7 @@ export function App() {
 	}
 
 	function startTurnOnPage(): void {
+		voice.feed.silence();
 		forgetStoppedTurnRead();
 		setTurnSignedOut(null);
 		// The previous answer may still be appearing: its rest goes on screen
@@ -6426,15 +7522,49 @@ export function App() {
 	}
 
 	/**
+	 * A press on Try again whose message went back as not sent meanwhile: that message's own Try again, once. The message above
+	 * the line is then an earlier one, which nobody asked again. False when the line's message was not handed back.
+	 */
+	function sendHandedBack(lineId: string): boolean {
+		const line = itemsRef.current.find((item) => item.id === lineId);
+		if (line?.kind !== "system" || !line.returnedId) return false;
+		const held = outgoingRef.current.find((message) => message.notSent && (message.id === line.returnedId || message.from === line.returnedId));
+		if (held) queuedActionRef.current("send", held.id);
+		return true;
+	}
+
+	/**
+	 * Whether a message's files are all in the room's Attachments, before it is sent again with them. As a room opens the
+	 * page may not have listed them yet: they are read first, so one that is gone is never left out without a word.
+	 * A second press while they are read does nothing.
+	 */
+	const readingFilesRef = useRef(false);
+	function onceFilesKnown(files: readonly CarriedFile[], go: (allThere: boolean) => void): void {
+		const known = attachmentAccessRef.current.existingNames;
+		const chat = persistentChatRef.current;
+		if (files.length === 0 || known || !chat) return go(files.every((file) => known?.has(file.name)));
+		if (readingFilesRef.current) return;
+		readingFilesRef.current = true;
+		const answered = (allThere: boolean) => {
+			readingFilesRef.current = false;
+			if (persistentChatRef.current?.agentId === chat.agentId && persistentChatRef.current.conversationId === chat.conversationId) go(allThere);
+		};
+		// A private chat's room files are listed apart (linkedFiles): theirs are taken as there, as before.
+		listRoomFiles(chat.agentId).then((listed) => answered(files.every((file) => file.name.startsWith(ROOM_FILES_PREFIX) || listed.some((each) => each.name === file.name))), () => answered(false));
+	}
+
+	/**
 	 * The message above a line, sent again whole with its files: for a line saved before Try again continued, or a conversation that moved on from the failure.
 	 * One that cannot go whole (a file gone from the room's Attachments, a transfer that rode with it): its line says it cannot be sent again as it was.
 	 */
 	function sendAgainFromLine(lineId: string): void {
-		const again = messageSentAgain(itemsRef.current, lineId, attachmentAccessRef.current.existingNames);
-		// It names the message it sends again: as Try again, it follows the switch as that message first reached the assistant, which the room kept.
-		if (again && sendMessage(again.text, { attachments: again.attachments, againOf: again.id, memoryOff: false })) return;
-		setItems((s) => s.map((item) => (item.id !== lineId || item.kind !== "system" ? item : lineWithMessage({ ...item, parts: { cause: item.parts?.cause ?? item.text, wayOn: NOT_SENT_AGAIN } }, "above"))));
-		textareaRef.current?.focus();
+		const again = messageSentAgain(itemsRef.current, lineId);
+		onceFilesKnown(again?.attachments ?? [], (allThere) => {
+			// It names the message it sends again: as Try again, it follows the switch as that message first reached the assistant, which the room kept.
+			if (again && allThere && sendMessage(again.text, { attachments: again.attachments, againOf: again.id, memoryOff: false })) return;
+			setItems((s) => s.map((item) => (item.id !== lineId || item.kind !== "system" ? item : lineWithMessage({ ...item, parts: { cause: item.parts?.cause ?? item.text, wayOn: NOT_SENT_AGAIN } }, "above"))));
+			textareaRef.current?.focus();
+		});
 	}
 
 	// A line whose message is held offers no Try again: the message's own sends it. Try again on any other newest line sends
@@ -6473,8 +7603,7 @@ export function App() {
 		if (line?.kind !== "system" || newestFailureLineId(itemsRef.current) !== line.id) return;
 		// The ready showed the line's message not sent: the press is that message's own Try again, never the box's.
 		if (line.messageHeld) {
-			const held = outgoingRef.current.find((message) => message.notSent && message.id === line.returnedId);
-			if (held) queuedActionRef.current("send", held.id);
+			sendHandedBack(line.id);
 			return;
 		}
 		// Words typed since the press are a draft, not what was pressed for.
@@ -6509,7 +7638,7 @@ export function App() {
 			memoryOff,
 			requestedAt: new Date().toISOString(),
 			// Whose room it is, as the server names it once the consult starts (shared-room-label.ts).
-			targetDisplayName: targetStatus && shownRoomName(targetStatus.displayName) ? sharedRoomLabel(shownRoomName(targetStatus.displayName), targetStatus.sharing) : ANOTHER_ROOM,
+			targetDisplayName: asksSeveral(targetRoomId) ? otherRooms().get(targetRoomId) ?? ANOTHER_ROOM : targetStatus && shownRoomName(targetStatus.displayName) ? sharedRoomLabel(shownRoomName(targetStatus.displayName), targetStatus.sharing) : ANOTHER_ROOM,
 			asOfCheckpointAt: targetStatus?.memoryStatus?.lastCheckpointAt ?? null,
 		});
 		// Accepted iff the reducer adopted this consult (a rejected second consult
@@ -6636,22 +7765,20 @@ export function App() {
 		dispatchConsult({ type: "dismiss" });
 	}
 
+	const placesOpened = useRef(0);
+	const placeOpened = (place: FilePlace): OpenedPlace => ({ place, turn: ++placesOpened.current });
+
 	// Assets panel (rung 3): open a ledger row in the right-pane viewer — the
-	// reconstituted done-card. The live running row opens the run view instead;
-	// other rows without artifacts are not clickable.
-	function openAssetRow(row: AssetRowView, fromFiles?: boolean, fromRoomId?: string) {
-		// Clicking the already-selected row closes the pane (same as the header
-		// X); a running task keeps running server-side either way.
-		if (rightPane && (rightPane.kind === "artifactViewer" || rightPane.kind === "taskRun") && rightPane.taskId === row.taskId && (rightPane.kind === "taskRun" || rightPane.roomId === fromRoomId)) {
+	// reconstituted done-card. Rows without artifacts are not clickable.
+	function openAssetRow(row: AssetRowView, fromFiles?: boolean, fromRoomId?: string, place?: FilePlace) {
+		// Clicking the already-selected row closes the pane, as the header's X does.
+		if (rightPane && rightPane.kind === "artifactViewer" && rightPane.taskId === row.taskId && rightPane.roomId === fromRoomId) {
+			// Another place in the open file, or the same one again: it stays open and goes there.
+			if (place) { setRightPane({ ...rightPane, place: placeOpened(place) }); return; }
 			closePaneFile();
 			return;
 		}
-		if (row.running) {
-			setArtifactMaximized(false);
-			setRightPane({ kind: "taskRun", taskId: row.taskId });
-			return;
-		}
-		if (row.artifacts.length === 0) return;
+		if (row.artifacts.length === 0 || asksFirst(() => openAssetRow(row, fromFiles, fromRoomId, place))) return;
 		setArtifactMaximized(false);
 		// User-added rows (files UI slice) have no ledger record to stamp.
 		if (!row.userFileName) markAssetRowViewed(row.taskId);
@@ -6663,57 +7790,135 @@ export function App() {
 			asset: row,
 			...(fromFiles ? { fromFiles: true as const } : {}),
 			...(fromRoomId ? { roomId: fromRoomId } : {}),
+			...(place ? { place: placeOpened(place) } : {}),
 		});
 	}
 
+	/** A picture of the room's Files in the place of the one that is open. */
+	function openPictureRow(name: string, newer?: string): void {
+		const row = assetRowsRef.current.find((candidate) => rowShelfFileName(candidate) === name), pane = rightPaneRef.current;
+		if (!row) return;
+		setRightPane({ kind: "artifactViewer", taskId: row.taskId, templateLabel: "file", artifact: { relativePath: row.artifacts[0].relativePath, extension: row.artifacts[0].extension }, asset: row, ...(pane?.kind === "artifactViewer" && pane.fromFiles ? { fromFiles: true as const } : {}), ...(pane?.kind === "artifactViewer" && pane.fromChanges ? { fromChanges: pane.fromChanges } : {}), ...(newer ? { newer } : {}) });
+	}
+
 	// A file of the room's folders opens in the viewer from the panel; its click again closes it, as a chat file's does.
-	function openFolderFile(file: FolderFileShown) {
+	function openFolderFile(file: FolderFileShown, place?: FilePlace) {
 		const pane = rightPaneRef.current;
-		if (pane?.kind === "artifactViewer" && pane.folderFile?.path === file.path) {
+		if (place && pane?.kind === "artifactViewer" && pane.folderFile?.path === file.path) {
+			setRightPane({ ...pane, place: placeOpened(place) });
+			return;
+		}
+		if (asksFirst(() => openFolderFile(file, place))) return;
+		if (pane?.kind === "artifactViewer" && pane.folderFile?.path === file.path && file.showChanges === undefined) {
 			closePaneFile();
 			return;
 		}
 		setArtifactMaximized(false);
-		const dot = file.name.lastIndexOf(".");
-		setRightPane({ kind: "artifactViewer", taskId: "folder", templateLabel: "file", artifact: { relativePath: file.name, extension: dot > 0 ? file.name.slice(dot) : "" }, fromFiles: true, folderFile: file });
+		setRightPane({ kind: "artifactViewer", taskId: "folder", templateLabel: "file", artifact: { relativePath: file.name, extension: fileExtension(file.name) }, fromFiles: true, ...(pane?.kind === "changes" ? { fromChanges: pane } : {}), folderFile: file, ...(place ? { place: placeOpened(place) } : {}) });
+	}
+
+	const folderFileDeleted = (roomId: string, name: string, token: string) => setFolderDeleteNotice({ roomId, name, token });
+
+	// Rename and Delete in the line under an open folder file's head, as on its row.
+	async function renameOpenFolderFile(file: FolderFileShown, newName: string) {
+		try {
+			const renamed = await renameFolderFile(file.roomId, file.path, newName);
+			setRightPane((pane) => (pane?.kind === "artifactViewer" && pane.folderFile?.path === file.path
+				? { ...pane, artifact: { relativePath: renamed.name, extension: fileExtension(renamed.name) }, folderFile: { ...pane.folderFile, path: renamed.path, name: renamed.name } }
+				: pane));
+		} catch (e) {
+			setExportNotice({ kind: "error", text: (e as Error).message || "The file could not be renamed." });
+		}
+	}
+
+	async function deleteOpenFolderFile(file: FolderFileShown) {
+		try {
+			const { token } = await deleteFolderFile(file.roomId, file.path);
+			const pane = rightPaneRef.current;
+			if (pane?.kind === "artifactViewer" && pane.folderFile?.path === file.path) closePaneFile();
+			folderFileDeleted(file.roomId, file.name, token);
+		} catch {
+			setExportNotice({ kind: "error", text: "That didn't work. The file is as it was." });
+		}
+	}
+
+	async function undoFolderDelete() {
+		const notice = folderDeleteNotice;
+		setFolderDeleteNotice(null);
+		if (!notice) return;
+		await putBackFolderFile(notice.roomId, notice.token).catch(() => setExportNotice({ kind: "error", text: "The file could not be put back." }));
+	}
+
+	/** The file beside the chat closes: the panel it was opened over stands there again. On a phone that is a page of its own, so the chat shows. */
+	function closeFileBesideChat(): void {
+		if (asksFirst(closeFileBesideChat)) return;
+		setArtifactMaximized(false);
+		setRightPane(!phoneWidth && paneBeforeFileRef.current?.kind === "attachments" ? { kind: "attachments" } : besideNow());
 	}
 
 	// The file on show leaves the pane: back to the Attachments it opened from, if any.
 	function closePaneFile() {
+		if (asksFirst(closePaneFile)) return;
 		const pane = rightPaneRef.current;
 		setArtifactMaximized(false);
+		const before = pane?.kind === "artifactViewer" ? pane.fromChanges : pane?.kind === "changes" ? pane.over : undefined;
+		if (before) return setRightPane(before);
 		const toFiles = pane?.kind === "artifactViewer" && pane.fromFiles;
 		// On its Files tab, whichever tab the panel was left on: a file an answer's card opened says Back to Files too.
 		if (toFiles) choosePanelTab("files");
-		setRightPane(toFiles ? { kind: "attachments" } : null);
+		setRightPane(toFiles || (pane?.kind === "report" && pane.over) ? { kind: "attachments" } : besideNow());
+	}
+
+	/** A question beside the chat: about `marked`, or with "" about the chat as it is. Pressed with the keys in it, they go back to the chat's box. */
+	function openSideChat(marked: string) {
+		const room = persistentChatRef.current;
+		if (!room || asksFirst(() => openSideChat(marked))) return;
+		if (rightPaneRef.current?.kind === "side" && !marked && document.activeElement?.closest(".side-chat")) return void keysToChat();
+		closeSidebarOnPhone();
+		setArtifactMaximized(false);
+		writeSide(room.agentId, room.conversationId, marked ? { marked } : {});
+		setSideAsked((times) => times + 1);
+		setRightPane({ kind: "side" });
 	}
 
 	function choosePanelTab(tab: RoomPanelTab) {
+		roomOpenedPanel.current = false;
 		setPanelTab(tab);
-		keepRoomPanelTab(tab);
-		setMemoryChangesAt(null);
+		keepRoomPanelTab(tab, persistentChatRef.current?.agentId);
+		setMemoryAt(null);
 	}
 
-	/** A learn's line's See, and "and N more" under an answer that took notes out: the panel beside the chat on the Memory tab, its Changes at that save. */
-	function seeLearnedSave(saveId: string) {
-		if (inLinkedRoom) return;
+	/** "Memory updated" under an answer, and "and N more" under one that took notes out: the panel beside the chat on the Memory tab, those notes marked. */
+	function seeLearned(place: LearnedPlace) {
+		if (inLinkedRoom || asksFirst(() => seeLearned(place))) return;
 		closeSidebarOnPhone();
 		setArtifactMaximized(false);
-		// Not choosePanelTab, which clears the save: the count must grow, so a second See after Notes, Removed or a search lands again.
+		// Not choosePanelTab, which clears the place: the count must grow, so a second press after All changes or a search leads there again.
 		setPanelTab("memory");
-		keepRoomPanelTab("memory");
-		setMemoryChangesAt((shown) => ({ saveId, n: (shown?.n ?? 0) + 1 }));
+		keepRoomPanelTab("memory", persistentChatRef.current?.agentId);
+		setMemoryAt((shown) => ({ ...place, n: (shown?.n ?? 0) + 1 }));
 		setRightPane({ kind: "attachments" });
 	}
 
-	/** The panel beside the chat, on the tab used last. */
-	function openSidePanel() {
+	/** The panel beside the chat, on this tab. */
+	function openSidePanel(tab: RoomPanelTab) {
+		if (asksFirst(() => openSidePanel(tab))) return;
 		closeSidebarOnPhone();
 		setArtifactMaximized(false);
 		attachmentsScrollRef.current = 0;
-		foldersShownRef.current = null;
-		choosePanelTab(panelTab);
+		choosePanelTab(tab);
+		keepRoomPanelClosed(false, persistentChatRef.current?.agentId);
 		setRightPane({ kind: "attachments" });
+	}
+
+	/** Closed by the person, so closed in the next room too. */
+	function closeSidePanel() {
+		panelGaveWay.current = undefined;
+		keepRoomPanelClosed(true, persistentChatRef.current?.agentId);
+		// Out of the browser the keys go to the message box (useKeysBackToChat): the room may be asking something there.
+		if (!browserInPane && !roomOpenedPanel.current) giveFocusToSideButton();
+		setRightPane(besideNow());
+		setMemoryAt(null);
 	}
 
 	// Per-task delete (contract §4): orphan rows only; the server re-verifies
@@ -6725,7 +7930,7 @@ export function App() {
 			const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(chat.agentId)}/tasks/${encodeURIComponent(row.taskId)}`, { method: "DELETE" });
 			const data = await res.json().catch(() => null);
 			if (!res.ok) {
-				setExportNotice({ kind: "error", text: data?.error || "That didn't work — the files are unchanged." });
+				setExportNotice({ kind: "error", text: serverSentence(data) ?? "That didn't work — the files are unchanged." });
 				return;
 			}
 			setExportNotice({ kind: "success", text: "Deleted." });
@@ -6747,11 +7952,11 @@ export function App() {
 			const res = await apiFetch(`/api/persistent-agents/${encodeURIComponent(chat.agentId)}/tasks/${encodeURIComponent(row.taskId)}/removed`, { method: "POST" });
 			const data = await res.json().catch(() => null);
 			if (!res.ok) {
-				setExportNotice({ kind: "error", text: data?.error || "That didn't work — the list is unchanged." });
+				setExportNotice({ kind: "error", text: serverSentence(data) ?? "That didn't work — the list is unchanged." });
 				return;
 			}
 			setRemoveNotice({ taskId: row.taskId });
-			if ((rightPane?.kind === "artifactViewer" || rightPane?.kind === "taskRun") && rightPane.taskId === row.taskId) closePaneFile();
+			if (rightPane?.kind === "artifactViewer" && rightPane.taskId === row.taskId) closePaneFile();
 			void refreshAssetRows();
 		} catch {
 			setExportNotice({ kind: "error", text: "That didn't work — the list is unchanged." });
@@ -6773,50 +7978,55 @@ export function App() {
 	// Unified delete: Delete on an Attachments card.
 	// Stage opens the undo window (the file leaves shelf, panel and manifest at
 	// once); the toast's expiry commits (bytes + reading cache go); Undo brings
-	// it back. Room-made files and files the room read this session get the
-	// informed confirm first — their loss costs more than a re-upload.
-	async function performFileDelete(fileName: string) {
+	// it back. One press for every file: the way back is the notice, not a question.
+	async function performFileDelete(fileName: string, went?: FileWent) {
 		const chat = persistentChatRef.current;
 		if (!chat) return;
 		let token: string;
 		// The server keeps the file a minute from the Delete (SHELF_TRASH_TTL_MS, persistent-room-shelf.ts): Undo ends before that, however late the answer comes.
 		const until = Date.now() + 50_000;
 		try {
-			token = await stageRoomFileDelete(chat.agentId, fileName);
+			token = await stageRoomFileDelete(chat.agentId, fileName, went?.version);
 		} catch (e) {
-			setExportNotice({ kind: "error", text: (e as Error).message || "That didn't work — the file is unchanged." });
+			setExportNotice({ kind: "error", text: went ? inBothRooms(fileName, went) : (e as Error).message || "That didn't work — the file is unchanged." });
 			return;
 		}
+		if (went) draftsWent(chat.agentId, token, went.room.id, `files/${went.as}`);
 		// A second delete inside the first one's window: the older staged delete
 		// commits now (its own token, its own held bytes) — one visible toast, no
 		// lost promise; each window's bytes are independent server-side.
 		setFileDeleteNotice((prev) => {
-			if (prev) void commitRoomFileDelete(prev.agentId, prev.name, prev.token);
-			return { agentId: chat.agentId, name: fileName, token, until };
+			if (prev?.token) void commitRoomFileDelete(prev.agentId, prev.name, prev.token);
+			return { agentId: chat.agentId, name: fileName, token, until, ...(went ? { went } : {}) };
 		});
 		// A chip staged in the composer names this file; keeping it would make
 		// the next Send ask the room to read a file that no longer exists.
-		releaseStaged(stagedAttachmentsRef.current.filter((entry) => entry.name === fileName));
-		setStagedAttachments((s) => s.filter((entry) => entry.name !== fileName));
-		const pane = rightPaneRef.current;
+		changeStaged(chat.agentId, (s) => {
+			releaseStaged(s.filter((entry) => entry.name === fileName));
+			return s.filter((entry) => entry.name !== fileName);
+		});
+		const pane = persistentChatRef.current?.agentId === chat.agentId ? rightPaneRef.current : null;
 		if (pane?.kind === "artifactViewer" && pane.artifact?.relativePath === `files/${fileName}`) closePaneFile();
 		void refreshRoomFiles();
 		void refreshAssetRows();
 	}
 
-	function requestFileDelete(row: AssetRowView, fileName: string) {
-		const roomMade = !row.userFileName;
-		const readThisSession = itemsRef.current.some((it) => it.kind === "tool" && it.name === "read_file" && String((it.args as { name?: unknown } | undefined)?.name ?? "") === fileName);
-		if (roomMade || readThisSession) {
-			setFileDeleteConfirm({
-				fileName,
-				reason: roomMade
-					? "The room made this file; deleting takes it out of the room."
-					: "The room read this file earlier in this conversation; deleting removes its copy.",
+	async function putFileInRoom(fileName: string, room: RoomToPick, keep: boolean) {
+		setFileToMove(null);
+		const chat = persistentChatRef.current;
+		if (!chat) return;
+		try {
+			const went = { room, ...(await copyFileToRoom(chat.agentId, fileName, room.id)) };
+			// Gone to another room meanwhile: the file is in both, and nothing is taken out of a room out of sight.
+			if (persistentChatRef.current?.agentId !== chat.agentId) return;
+			if (!keep) return void await performFileDelete(fileName, went);
+			setFileDeleteNotice((prev) => {
+				if (prev?.token) void commitRoomFileDelete(prev.agentId, prev.name, prev.token);
+				return { agentId: chat.agentId, name: fileName, token: null, until: Date.now() + 50_000, went };
 			});
-			return;
+		} catch (e) {
+			setExportNotice({ kind: "error", text: (e as Error).message || "That didn't work. The file is still here." });
 		}
-		void performFileDelete(fileName);
 	}
 
 	async function undoFileDelete() {
@@ -6825,12 +8035,24 @@ export function App() {
 		if (!notice) return;
 		// Past its last moment, on a page that stood still (a computer that slept): the server may have let the file go.
 		if (Date.now() >= notice.until) {
-			void commitRoomFileDelete(notice.agentId, notice.name, notice.token).catch(() => {});
+			if (notice.token) void commitRoomFileDelete(notice.agentId, notice.name, notice.token).catch(() => {});
 			setExportNotice({ kind: "error", text: "The file could not be restored." });
 			return;
 		}
 		try {
-			const restored = await undoRoomFileDelete(notice.agentId, notice.name, notice.token);
+			const restored = notice.token ? await undoRoomFileDelete(notice.agentId, notice.name, notice.token) : notice.name;
+			// Back here first: were this to fail, the file would be in both rooms and never in none.
+			if (notice.went) {
+				const { room, as, version } = notice.went, there = await stageRoomFileDelete(room.id, as, version).catch((e: unknown) => {
+					// Changed there since: it stays, as nothing else holds what was written.
+					if ((e as { code?: string }).code !== "file_changed") throw e;
+				});
+				if (there) {
+					draftsWent(room.id, there, notice.agentId, `files/${restored}`);
+					await commitRoomFileDelete(room.id, as, there);
+				}
+				else return void setExportNotice({ kind: "error", text: inBothRooms(restored, notice.went) });
+			}
 			if (restored !== notice.name) setExportNotice({ kind: "success", text: `Restored as “${restored}” — the old name was taken meanwhile.` });
 		} catch (e) {
 			setExportNotice({ kind: "error", text: (e as Error).message || "The file could not be restored." });
@@ -6847,16 +8069,21 @@ export function App() {
 		if (!chat) return;
 		try {
 			const result = await renameRoomFile(chat.agentId, fileName, newName);
-			if (!result.unchanged && result.collided) {
-				setExportNotice({ kind: "success", text: `Renamed to “${result.name}” — that name was taken.` });
+			if (result.collided) {
+				setExportNotice(result.unchanged ? { kind: "error", text: `That name is taken. The file is still called “${result.name}”.` } : { kind: "success", text: `Renamed to “${result.name}” — that name was taken.` });
 			}
 			// A staged composer chip still carries the old name; patch it so the
 			// next Send names the file the shelf actually holds.
 			if (!result.unchanged) {
-				setStagedAttachments((s) => s.map((entry) => (entry.name === fileName ? { ...entry, name: result.name, extension: result.name.includes(".") ? result.name.slice(result.name.lastIndexOf(".")).toLowerCase() : "" } : entry)));
+				changeStaged(chat.agentId, (s) => s.map((entry) => (entry.name === fileName ? { ...entry, name: result.name, extension: result.name.includes(".") ? result.name.slice(result.name.lastIndexOf(".")).toLowerCase() : "" } : entry)));
 			}
-			const pane = rightPaneRef.current;
-			if (pane?.kind === "artifactViewer" && pane.artifact?.relativePath === `files/${fileName}`) closePaneFile();
+			// Another room may be open by now, with a file of the same name.
+			const pane = persistentChatRef.current?.agentId === chat.agentId ? rightPaneRef.current : null;
+			// An open file stays open under its new name.
+			if (pane?.kind === "artifactViewer" && !pane.roomId && pane.artifact.relativePath === `files/${fileName}`) {
+				const artifact = { relativePath: `files/${result.name}`, extension: fileExtension(result.name) };
+				setRightPane({ ...pane, artifact, ...(pane.asset ? { asset: { ...pane.asset, ...(pane.asset.userFileName ? { userFileName: result.name, taskId: `file:${result.name}` } : {}), artifacts: pane.asset.artifacts.map((each) => (each.relativePath === `files/${fileName}` ? { ...each, ...artifact } : each)) } } : {}), ...(pane.taskId.startsWith("file:") ? { taskId: `file:${result.name}` } : {}) });
+			}
 		} catch (e) {
 			setExportNotice({ kind: "error", text: (e as Error).message || "The file could not be renamed." });
 		}
@@ -6984,6 +8211,20 @@ export function App() {
 		return proposal;
 	}
 
+	// A note or open item changed, on Home or in a room: the lists' own counts are read again, so that no two places on one screen differ.
+	useEffect(() => {
+		let soon: number | undefined;
+		const read = () => {
+			window.clearTimeout(soon);
+			soon = window.setTimeout(() => void refreshPersistentAgentStatusRef.current(), 150);
+		};
+		const stops = [onMemoryChanged(read), onMemoryWritten(read)];
+		// Changed elsewhere while this page was out of sight: Home reads its items again then, and the counts with them.
+		const back = () => { if (document.visibilityState === "visible") read(); };
+		document.addEventListener("visibilitychange", back);
+		return () => { for (const stop of stops) stop(); window.clearTimeout(soon); document.removeEventListener("visibilitychange", back); };
+	}, []);
+
 	// A Forget in another window discards the entry this dialog holds: the dialog drops it and says why, so Save is
 	// never offered for words that are gone. Another entry shown since keeps its place.
 	useEffect(() => {
@@ -7014,7 +8255,7 @@ export function App() {
 		let details: unknown;
 		try {
 			const body = await res.json();
-			if (body?.error) message = String(body.error);
+			message = serverSentence(body) ?? message;
 			if (typeof body?.code === "string") code = body.code;
 			if (body?.details !== undefined) details = body.details;
 		} catch {}
@@ -7412,7 +8653,7 @@ export function App() {
 			let code: string | undefined;
 			try {
 				const body = await res.json();
-				if (body?.error) message = String(body.error);
+				message = serverSentence(body) ?? message;
 				if (typeof body?.code === "string") code = body.code;
 			} catch {}
 			// A proxy's 502 with no word of its own is a lost answer, as the network's is.
@@ -7468,7 +8709,7 @@ export function App() {
 		}
 		setCheckpointApprovalLoading(true);
 		try {
-			const approvedFields = { sessionArc: proposal.fields.sessionArc, body: proposal.fields.body, parked: proposal.fields.parked?.trim() || "None" };
+			const approvedFields = { sessionArc: proposal.fields.sessionArc, body: proposal.fields.body, parked: proposal.fields.parked?.trim() || "None" }; // not shown
 			const savedHereBefore = checkpointSavesSentRef.current.has(checkpointSaveKey(targetChat));
 			let approval: CheckpointApprovalResponse;
 			try {
@@ -7493,7 +8734,7 @@ export function App() {
 			// "automatically" is deliberate: the saved line must disclose that no
 			// human reviewed this entry before it was written.
 			const refusedWhole = rememberRefusedWholeSentence(proposal);
-			let savedNote = refusedWhole ? refusedWhole.replace(/^Saved\./, "Saved to memory automatically.") : "Saved to memory automatically.";
+			let savedNote = refusedWhole ? refusedWhole.replace(/^[^.]*\./, t("Saved to memory automatically.")) : "Saved to memory automatically.";
 			// The manual path shows the sessions-cap heads-up in the preview; the
 			// auto path has no preview, so it rides the saved line instead.
 			const headsUp = recentSessionsHeadsUp(approval.recentContextEntryCount);
@@ -7531,6 +8772,9 @@ export function App() {
 
 	/** `keepTyped`: a reconnect keeps the dialog as it was and what the person typed and chose in it. */
 	function resetCheckpointInput(keepTyped = false) {
+		// The page that says what was saved stays until the person closes it: the room's connection is made anew right
+		// after a save, and a try that fails then is no reason to start the dialog over.
+		if (keepTyped && checkpointSavedRef.current) return;
 		if (!keepTyped) {
 			setCheckpointPreviewOpen(false);
 			setCheckpointRememberText("");
@@ -7589,7 +8833,8 @@ export function App() {
 		// The effort shown belongs to the room being left: the next room's ready
 		// frame brings its own sticky level and its own model's capability.
 		if (!rebind) setRoomEffort(null);
-		setPreview(null);
+		// The same room again, after a reminder or a lost connection: a file or a report open beside the chat stays.
+		if (!rebind || rightPaneRef.current?.kind === "preview") setPreview(null);
 		setCurrentModelState(NO_CURRENT_MODEL);
 		setComposerPrefill(EMPTY_BOX);
 		setComposerResetNonce((value) => value + 1);
@@ -8993,7 +10238,7 @@ export function App() {
 	}
 
 
-	async function openPersistentAgent(target: PersistentAgentTarget, stillWanted: () => boolean = () => true) {
+	async function openPersistentAgent(target: PersistentAgentTarget, stillWanted: () => boolean = () => true): Promise<void> {
 		const label = shownRoomName(target.displayName) || "Exxpert";
 		// The server decides a new conversation's model (the room's conversation
 		// row); the resolved row only fills the room's header until the saved
@@ -9001,18 +10246,17 @@ export function App() {
 		const targetStatus = roomStatusOf(target.id) ?? null;
 		const conversationRow = targetStatus?.models?.conversation ?? target.models?.conversation ?? null;
 		const shownModel = conversationRow?.effective ?? null;
-		if (!shownModel) {
+		const role = sharedServerRole(clientContext);
+		if (!shownModel && role) {
 			// The room's model cannot run (the server's sentence names it and the
-			// way out), or nothing is signed in at all.
-			const role = sharedServerRole(clientContext);
-			setPersistentResumeError(conversationRow?.refusal ?? (role === "member"
+			// way out), or the server has none at all.
+			setPersistentResumeError(conversationRow?.refusal ? said(conversationRow.refusal) : (role === "member"
 				? "No AI model is set up on this server yet. Ask your admin to add one in Settings, AI models, then open the room again."
-				: role === "admin"
-					? "No AI model is set up yet. Add an API key or a gateway in Settings, AI models, then open the room again."
-					: "No AI provider is signed in. Sign in in Settings, AI models, then open the room again."));
+				: "No AI model is set up yet. Add an API key or a gateway in Settings, AI models, then open the room again."));
 			return;
 		}
-		const model: WebChatModelOption = { provider: shownModel.provider, model: shownModel.model, label: shownModel.label };
+		// On this computer it opens all the same, for its files, memory and browser: the notice above its message box says what is missing.
+		const model: WebChatModelOption = shownModel ? { provider: shownModel.provider, model: shownModel.model, label: shownModel.label } : NO_MODEL_YET;
 		// An empty prepared boundary thread (post-checkpoint/Memento) is retired
 		// before a fresh entry.
 		const preparedThreadId = targetStatus && (targetStatus.runtime.state === "standby" || targetStatus.runtime.state === "active") ? targetStatus.runtime.activeThreadId : null;
@@ -9021,6 +10265,7 @@ export function App() {
 			try {
 				await discardEmptyPreparedBoundaryThread(target.id, preparedThreadId);
 			} catch (e) {
+				if (stillWanted() && waitsForConnection(target.id, e)) return;
 				if (stopOnRoomRefusal(target.id, e)) return;
 				// It keeps someone's messages, held or waiting, so it stays: the conversation opens as it is.
 				if (apiErrorCode(e) === KEEPS_MESSAGES_CODE && targetStatus) {
@@ -9064,12 +10309,18 @@ export function App() {
 				savedModel = { provider: record.model.provider, model: record.model.model, label: record.model.label || record.model.model };
 			}
 		} catch (e) {
-			if (!stillWanted()) return;
+			if (!stillWanted() || waitsForConnection(target.id, e)) return;
 			// The server rejected the new conversation (no provider can run it,
 			// or the room's state moved). Entering
 			// anyway would drop the user's first message into a thread the server
 			// never accepted — surface the rejection on the launcher instead.
 			if (stopOnRoomRefusal(target.id, e)) return;
+			// Another window opened the room first: this page joins the conversation it began.
+			if (apiErrorCode(e) === "conversation_moved") {
+				const now = await freshRoomStatus(target.id).catch(() => undefined);
+				if (!stillWanted()) return;
+				if (now?.runtime.activeThreadId) return openPersistentAgentResume(now, stillWanted);
+			}
 			setPersistentResumeError((e as Error).message);
 			await refreshPersistentAgentStatus();
 			return;
@@ -9078,21 +10329,27 @@ export function App() {
 		// waiting in the room, and the next leave from it discards it. Nothing here deletes it: this answer cannot
 		// know what was said there since.
 		if (!stillWanted()) return;
-		const savedDraft = openingBox(target.id);
-		// The room binds in one go once the server holds its conversation, as a resume does: until then Home keeps
-		// its connection, and here the room's one connection replaces it.
-		resetLiveUiState();
-		// Same carry pattern as the offline-rebind rescue: resetLiveUiState just
-		// cleared the composer, so re-seed it with this room's parked draft.
-		if (savedDraft) setComposerPrefill(savedDraft);
-		setConversationId(nextConversationId);
-		setItems(startedWith);
-		setPersistentThread({ ...nextThread, model: savedModel, items: startedWith });
-		setPersistentChat({ agentId: nextThread.agentId, displayName: nextThread.displayName, conversationId: nextThread.conversationId, model: savedModel });
-		// A fresh conversation starts with an empty pending-transfer queue.
-		applyPendingHandoffs([], new Set());
-		setCurrentModel(savedModel);
-		setView("chat");
+		// In one step, as a resume. The move past Home ends with this very screen, which is no later choice of the person.
+		passingHomeRef.current = false;
+		flushSync(() => {
+			const savedDraft = openingBox(target.id) ?? firstJobIn(startedWith);
+			// The room binds in one go once the server holds its conversation, as a resume does: until then Home keeps
+			// its connection, and here the room's one connection replaces it.
+			resetLiveUiState();
+			// Same carry pattern as the offline-rebind rescue: resetLiveUiState just
+			// cleared the composer, so re-seed it with this room's parked draft.
+			if (savedDraft) setComposerPrefill(savedDraft);
+			setConversationId(nextConversationId);
+			setOpenAt(null);
+			takeUpKeptRoom(target.id);
+			setItems(startedWith);
+			setPersistentThread({ ...nextThread, model: savedModel, items: startedWith });
+			setPersistentChat({ agentId: nextThread.agentId, displayName: nextThread.displayName, conversationId: nextThread.conversationId, model: savedModel });
+			// A fresh conversation starts with an empty pending-transfer queue.
+			applyPendingHandoffs([], new Set());
+			setCurrentModel(savedModel);
+			setView("chat");
+		});
 	}
 
 	// A switch made in the model panel. With a live socket the
@@ -9108,7 +10365,14 @@ export function App() {
 		setPersistentChat((chat) => chat && chat.conversationId === conversationId && differs(chat.model) ? { ...chat, model: next } : chat);
 		if (notice?.id) setItems((s) => withSwitchLine(s, notice));
 		const ws = wsRef.current;
-		if (!ws || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) setSessionVersion((v) => v + 1);
+		if (!ws || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
+			// What the room was refused for was the AI it left.
+			if (signedOutProviderRef.current !== null || roomModelNotOffered) {
+				setStopPutRight(true);
+				setRoomReconnect("reconnecting");
+			}
+			setSessionVersion((v) => v + 1);
+		}
 	}
 
 	// Opening a room consumes its background-generation badge (community #14):
@@ -9136,6 +10400,7 @@ export function App() {
 		if (forgetSentForRef.current === chat.conversationId || checkpointSavesSentRef.current.has(checkpointSaveKey(chat))) return;
 		suppressReconnectRef.current = true;
 		try { wsRef.current?.close(); } catch {}
+		dropKeptRoom(chat.agentId);
 		if (forgot) clearForgottenWork(chat.agentId);
 		// Always the room's own conversation: a page opening a prepared one afresh would make another and move every page again.
 		// Its opening belongs to this room and conversation: once the person is elsewhere it ends.
@@ -9164,15 +10429,60 @@ export function App() {
 		try {
 			const status = await freshRoomStatus(chat.agentId);
 			if (!wanted()) return;
-			if (!status) throw new Error("This room is no longer available. Reload the Rooms page and try again.");
+			if (!status) throw new Error(ROOM_NOT_THERE);
 			await (resumeOnly ? openPersistentAgentResume(status, wanted) : openRoomFromAddress(status, wanted));
 		} catch (e) {
-			if (!stillWanted()) return;
+			if (!stillWanted() || waitsForConnection(chat.agentId, e)) return;
 			setPersistentResumeError((e as Error).message);
 			setView("home");
 			await refreshPersistentAgentStatus();
 		}
 	}
+
+	// A room asked for while there is no connection: the page says so, once, and opens it when the server answers again. A
+	// move the person makes meanwhile ends the wait and takes the line with it.
+	const [roomWaits, setRoomWaits] = useState<{ agentId: PersistentAgentId; move: number } | null>(null);
+	// On a phone the room's own frame stays meanwhile, with what this page kept of the chat and a box to write in.
+	const [frameWaits, setFrameWaits] = useState<PersistentAgentId | null>(null);
+	const waitingMoveRef = useRef(-1);
+	function openWhenBack(agentId: PersistentAgentId): void {
+		if (phoneApp) {
+			waitingMoveRef.current = addressMovesRef.current;
+			passTo(agentId, roomFrameName(agentId), false);
+			setFrameWaits(agentId);
+			setView("home");
+			setRoomWaits({ agentId, move: addressMovesRef.current });
+			return;
+		}
+		setPersistentResumeError(ROOM_OPENS_WHEN_BACK);
+		setView("home");
+		setRoomWaits({ agentId, move: addressMovesRef.current });
+	}
+	/** The opening failed for want of a connection, and it waits for one. Not a room's private side, which no list holds. */
+	function waitsForConnection(agentId: PersistentAgentId, error: unknown): boolean {
+		if (!(error instanceof ServiceUnreachableError) || !persistentAgentStatuses.some((status) => status.id === agentId)) return false;
+		openWhenBack(agentId);
+		return true;
+	}
+	useEffect(() => {
+		if (!roomWaits) return;
+		let timer = 0, over = false;
+		const ends = () => {
+			setRoomWaits((now) => (now === roomWaits ? null : now));
+			setPersistentResumeError((line) => (line === ROOM_OPENS_WHEN_BACK ? null : line));
+		};
+		const look = async () => {
+			const wanted = () => !over && addressMovesRef.current === roomWaits.move;
+			const back = wanted() && await fetchPersistentAgentStatuses().then(() => true, () => false);
+			if (over) return;
+			if (wanted() && !back) { timer = window.setTimeout(() => void look(), ROOM_WAITS_LOOK_MS); return; }
+			ends();
+			if (wanted()) openRoomById(roomWaits.agentId);
+		};
+		timer = window.setTimeout(() => void look(), ROOM_WAITS_LOOK_MS);
+		return () => { over = true; window.clearTimeout(timer); };
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [roomWaits]);
 
 	// `stillWanted` false after the save: the person moved on. The room stays active with nobody in it, which the next status refresh parks.
 	async function openPersistentAgentResume(status: PersistentAgentStatus, stillWanted: () => boolean = () => true) {
@@ -9188,12 +10498,16 @@ export function App() {
 			return;
 		}
 		try {
-			const record = await fetchPersistentAgentThread(status.id, threadId);
+			const readFrom = keptDrops();
+			const ahead = await takeReadAhead<PersistentAgentThreadRecord>(status.id, threadId)?.catch(() => null);
+			const record = ahead ?? await fetchPersistentAgentThread(status.id, threadId);
 			if (!stillWanted()) return;
-			// On a shared server Home can be behind another page's Forget or Remember: a closed conversation means the room went on, so it opens as it is now.
-			if (record.state === "closed" && knownRemoteClientContext()?.sharedServer === true) {
+			keepAsRead(status, record, readFrom);
+			// The list can be behind another page's Forget or Remember: a closed conversation means the room went on, so it opens as it is now.
+			if (record.state === "closed") {
 				const now = await freshRoomStatus(status.id);
-				if (now && now.runtime.activeThreadId && now.runtime.activeThreadId !== threadId) return openRoomFromAddress(now, stillWanted);
+				if (!stillWanted()) return;
+				if (now && now.runtime.activeThreadId !== threadId && (now.runtime.activeThreadId || knownRemoteClientContext()?.sharedServer !== true)) return openRoomFromAddress(now, stillWanted);
 			}
 			const thread = threadRecordToLocalThread(record, shownRoomName(status.displayName) || "Exxpert");
 			const liveThread = { ...thread, state: "live" as const };
@@ -9201,24 +10515,39 @@ export function App() {
 			// before the first save, so a stale ref from a prior room can't leak in.
 			const restoredQueue = readConsultHandoffQueue(record.pendingHandoffs);
 			applyPendingHandoffs(restoredQueue, deriveTrailingConsultIds(liveThread.items, restoredQueue.length));
-			await savePersistentAgentThread(liveThread, "active", "launcher", liveThread.items, queueForSave(liveThread));
+			// Shown as the server answers it: a scheduled task may have ended since the conversation was read.
+			const saved = await savePersistentAgentThread(liveThread, "active", "launcher", liveThread.items, queueForSave(liveThread));
+			liveThread.items = threadRecordToLocalThread(saved, liveThread.displayName).items;
 			// The draft as parked now: the check may park the room's box again (a room opening again from inside it),
 			// so the newest one goes in, unless Forget closed the conversation it was typed in.
 			const forgotten = await parkedDraftForgotten(status.id);
 			if (!stillWanted()) return;
 			if (forgotten) roomDraftsRef.current.delete(status.id);
-			const savedDraft = openingBox(status.id);
-			resetLiveUiState();
-			if (savedDraft) setComposerPrefill(savedDraft);
-			setPersistentThread(null);
-			setPersistentChat(null);
-			setConversationId(liveThread.conversationId);
-			setItems(liveThread.items);
-			setPersistentThread(liveThread);
-			setPersistentChat({ agentId: liveThread.agentId, displayName: liveThread.displayName, conversationId: liveThread.conversationId, model: liveThread.model });
-			setCurrentModel(liveThread.model);
-			setView("chat");
-			setSessionVersion((v) => v + 1);
+			// On screen in the same step as the box is read: a key typed before React drew it would go into the box just read.
+			// The move past Home ends with this very screen, which is no later choice of the person.
+			passingHomeRef.current = false;
+			flushSync(() => {
+				const savedDraft = openingBox(status.id) ?? firstJobIn(liveThread.items);
+				resetLiveUiState();
+				if (savedDraft) setComposerPrefill(savedDraft);
+				setPersistentThread(null);
+				setPersistentChat(null);
+				setConversationId(liveThread.conversationId);
+				setItems(liveThread.items);
+				setPersistentThread(liveThread);
+				setPersistentChat({ agentId: liveThread.agentId, displayName: liveThread.displayName, conversationId: liveThread.conversationId, model: liveThread.model });
+				setCurrentModel(liveThread.model);
+				// Where the person stood, or where they have scrolled to meanwhile in its frame.
+				const kept = keptRoom(status.id);
+				const back = kept?.conversationId === liveThread.conversationId ? kept : undefined;
+				setOpenAt(back ? { conversationId: back.conversationId, place: saidMoreSince(back, liveThread.items) ? "end" : back.place } : null);
+				// The earlier parts it showed are there from its first drawing: a moment later they would push its newest words down.
+				earlierBackRef.current = back?.earlier ? { ...back.earlier, generation: freshEarlier(back.earlier.key).generation } : null;
+				if (earlierBackRef.current) setEarlier(earlierBackRef.current);
+				takeUpKeptRoom(status.id);
+				setView("chat");
+				setSessionVersion((v) => v + 1);
+			});
 			// Entering a still-cooking room takes two awaited
 			// round trips between the clear at the top and the room binding
 			// here; a status poll in that gap re-enrolls the room as "cooking
@@ -9226,15 +10555,14 @@ export function App() {
 			// answer the user is about to watch land. Clear again now that the room is committed.
 			clearBackgroundActivityBadge(status.id);
 		} catch (e) {
-			if (!stillWanted()) return;
+			if (!stillWanted() || waitsForConnection(status.id, e)) return;
 			if (stopOnRoomRefusal(status.id, e)) return;
-			// On a shared server someone else may have moved the room on while this page opened it: it opens the room's
-			// conversation now, never one afresh, which would move every page again.
-			if (knownRemoteClientContext()?.sharedServer === true) {
-				const now = (await fetchPersistentAgentStatuses().catch(() => [])).find((candidate) => candidate.id === status.id);
-				if (!stillWanted()) return;
-				if (now?.runtime.activeThreadId && now.runtime.activeThreadId !== threadId) return openPersistentAgentResume(now, stillWanted);
-			}
+			// Another window, or on a shared server someone else, may have moved the room on while this page opened it: it opens
+			// the room's conversation now. On a shared server never one afresh, which would move every page again.
+			const now = await freshRoomStatus(status.id).catch(() => undefined);
+			if (!stillWanted()) return;
+			if (now?.runtime.activeThreadId && now.runtime.activeThreadId !== threadId) return openPersistentAgentResume(now, stillWanted);
+			if (now && !now.runtime.activeThreadId && knownRemoteClientContext()?.sharedServer !== true) return openPersistentAgent(now, stillWanted);
 			setPersistentResumeError(isTurnRunningRefusal(apiErrorCode(e)) ? homeTurnRunningLine(shownRoomName(status.displayName)) : formatDirectResumeError(e));
 			setView("home");
 			await refreshPersistentAgentStatus();
@@ -9381,11 +10709,12 @@ export function App() {
 				const key = `${agentId}\n${conversationId}`;
 				if (refusal === null) switchOutcomeUnknownRef.current.add(key);
 				// The newest refusal takes the place of the same words just before it, so a pick refused again says it once.
-				const said = (e as Error).message;
+				// Kept in the chat, so in English as every line of it.
+				const refused = asItCame((e as Error).message);
 				if (stillOpen()) setItems((s) => {
 					const last = s[s.length - 1];
-					const kept = last?.kind === "system" && last.level === "error" && last.text === said ? s.slice(0, -1) : s;
-					return [...kept, { kind: "system", id: nid(), text: said, level: "error" }];
+					const kept = last?.kind === "system" && last.level === "error" && last.text === refused ? s.slice(0, -1) : s;
+					return [...kept, { kind: "system", id: nid(), text: refused, level: "error" }];
 				});
 				// Until a read says where the conversation stands, the switch stays
 				// on the wire, Send waits and nothing is saved: the stored model and
@@ -9474,11 +10803,14 @@ export function App() {
 			const shared = knownRemoteClientContext()?.sharedServer === true;
 			if (!currentChat || currentChat.agentId !== targetChat.agentId) throw new Error(shared ? "The room moved on before this could be forgotten. Please reopen the room and try again." : OTHER_ROOM_CONVERSATION_DELETED);
 			if (result.agentId !== targetChat.agentId) throw new Error(shared ? "The forget response does not match the current room." : OTHER_ROOM_CONVERSATION_DELETED);
+			setRoomSettingsOpen(false);
 			await bindToMementoRuntime(result, targetChat);
+			if (!shared) setConversationDeletedNotice((was) => (was ?? 0) + 1);
 			void refreshPersistentAgentStatus();
 		} catch (e) {
+			setRoomSettingsOpen(false);
 			refused();
-			setItems((s) => [...s, { kind: "system", id: nid(), text: (e as Error).message, level: "error" }]);
+			setItems((s) => [...s, { kind: "system", id: nid(), text: asItCame((e as Error).message), level: "error" }]);
 		}
 	}
 
@@ -9550,19 +10882,47 @@ export function App() {
 		}),
 		takenBack: (stepId, takenBack) => setItems((s) => s.map((it) => (it.kind === "tool" && it.id === stepId ? { ...it, takenBack } : it))),
 		removedHere: (path) => roomAskRepliesRef.current.removedHere(path),
+		openMayDo: () => openMayDo(),
+		openWorkspace: () => {
+			closeSidebarOnPhone();
+			setArtifactMaximized(false);
+			setPanelTab("computer");
+			setRightPane({ kind: "attachments" });
+		},
+		browserBeside: browserInPane,
+		browserHeld,
 		openConnector: (connectorId) => {
 			setConnectorsFocus({ name: connectorId });
 			openSettingsRef.current("connectors");
 		},
-	}), [presses]);
+	}), [presses, browserInPane, browserHeld]);
+
+	/** The button did what the words in the box asked for. Left there, the next Enter would ask the room for it a second time. */
+	function yesWasPressed(about: string) {
+		const yes = yesInBox.current;
+		if (yes?.about !== about) return;
+		yesInBox.current = null;
+		const box = currentBox();
+		if (box.asking !== null || box.text.trim() !== yes.text.trim()) return;
+		setComposerPrefill(EMPTY_BOX);
+		setComposerResetNonce((value) => value + 1);
+	}
+
+	/** A card goes without Done: what was written on it goes to the computer first, which keeps it. */
+	function sendWordsWritten(ask: { requestId: string; words?: CardWords }) {
+		const words = finishWriting(ask), ws = wsRef.current;
+		if (words && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ui_response", id: ask.requestId, value: { words, leaving: true } }));
+	}
 
 	const resolveApproval = useCallback((requestId: string, value: any, label: string) => {
 		// Clear the right pane only when it currently shows the approval preview —
 		// leave an artifact viewer (or any other occupant) the user is reading in
 		// place. The preview payload carries no per-approval identity, so pane kind
 		// is the only available discriminant.
-		setRightPane((cur) => (cur?.kind === "preview" ? null : cur));
+		setRightPane((cur) => (cur?.kind === "preview" ? besideNow() : cur));
 		if (!liveApprovalIdsRef.current.has(requestId)) return;
+		const asked = itemsRef.current.find((it): it is Extract<ChatItem, { kind: "approval" }> => it.kind === "approval" && it.requestId === requestId);
+		if (asked && value === "decline") sendWordsWritten(asked);
 		liveApprovalIdsRef.current.delete(requestId);
 		setLiveApprovalIds(new Set(liveApprovalIdsRef.current));
 		const ws = wsRef.current;
@@ -9573,7 +10933,7 @@ export function App() {
 		if (pressesRef.current.has(requestId)) return;
 		setItems((s) =>
 			s.map((it) =>
-				it.kind === "approval" && it.requestId === requestId ? { ...it, done: label } : it,
+				it.kind === "approval" && it.requestId === requestId ? { ...it, done: label, ...answeredNow(it) } : it,
 			),
 		);
 	}, []);
@@ -9587,34 +10947,11 @@ export function App() {
 	// versa) swaps the occupant — one slot, last click wins. Whatever the entry
 	// path (thread item, Assets row), the viewer gets the SAME
 	// reconstituted done-card chrome: the asset
-	// row rides along when the ledger has it, with a card-state fallback for
-	// the beat between task_end and the panel refetch landing.
+	// row rides along when the ledger has it.
 	const openArtifactViewer = useCallback((taskId: string, templateLabel: string, artifact: { relativePath: string; extension: string }) => {
 		setArtifactMaximized(false);
 		markAssetRowViewed(taskId);
 		let asset = assetRowsRef.current.find((candidate) => candidate.taskId === taskId && candidate.artifacts.length > 0);
-		if (!asset) {
-			const task = taskStateRef.current;
-			if (task.taskId === taskId && task.phase === "done" && task.artifacts.length > 0) {
-				asset = {
-					taskId,
-					title: assetDisplayTitle(task.title || "Specialist task", task.artifacts),
-					iconLabel: "",
-					running: false,
-					unread: false,
-					failed: false,
-					orphan: false,
-					subline: "",
-					inConversation: false,
-					originLine: "",
-					templateId: task.template ?? "",
-					templateVersion: task.templateVersion ?? 1,
-					summary: task.summary,
-					generatedAt: task.generatedAt ?? "",
-					artifacts: task.artifacts.map((a) => ({ relativePath: a.relativePath, bytes: a.bytes, extension: a.extension })),
-				};
-			}
-		}
 		if (!asset) {
 			// Transferred thread items from before the ledger existed still get
 			// the same chrome — the item carries everything the viewer needs.
@@ -9624,7 +10961,6 @@ export function App() {
 					taskId,
 					title: assetDisplayTitle(item.title || "Specialist task", item.artifacts),
 					iconLabel: "",
-					running: false,
 					unread: false,
 					failed: false,
 					orphan: false,
@@ -9679,7 +11015,7 @@ export function App() {
 			const result = await saveRoomFileToFolder(roomId, name, targetDir, resolution, exportName !== name ? exportName : undefined);
 			if ("conflict" in result) {
 				setExportCollision({
-					fileName: exportName,
+					fileName: result.name,
 					place: "the chosen folder",
 					onReplace: () => void saveViewerFileToFolder(name, "overwrite", exportName),
 					onKeepBoth: () => void saveViewerFileToFolder(name, "rename", exportName),
@@ -9690,22 +11026,23 @@ export function App() {
 			const isHtml = exportName.toLowerCase().endsWith(".html");
 			// Filename, not the full path — with Keep
 			// both it was suffixed, and that is what the user has to learn here.
-			setExportNotice({ kind: "success", text: `Saved “${savedName}”.` + (isHtml ? " Note: once saved, HTML files open outside the app's protections." : "") });
+			setExportNotice({ kind: "success", text: t("Saved “{name}”.", { name: savedName }) + (isHtml ? " " + t("Note: once saved, HTML files open outside the app's protections.") : "") });
 		} catch (e) {
 			setExportNotice({ kind: "error", text: (e as Error).message || "Could not save the file." });
 		}
 	}, []);
 
-	// Its time runs only while a room is on screen, the only place it is said; once gone it stays told, so it does not
-	// come back for this wait.
+	// All rooms says which room asks, Scheduled for its tasks and the sidebar beside it for the rest: the note would only cover their heads.
+	const onRoomLists = view === "home" || view === "scheduled";
+	// Its time runs only while it shows; once gone it stays told, so it does not come back for this question.
 	useEffect(() => {
-		if (!answerWaitNotice || view !== "chat") return;
-		return noticeTimeout(() => showAnswerWaitNotice(null), ROOM_NOTICE_MS);
-	}, [answerWaitNotice, view]);
+		if (!answerWaitNotice || onRoomLists) return;
+		return noticeTimeout(() => showAnswerWaitNotice(null), ROOM_ASKS_NOTE_MS);
+	}, [answerWaitNotice, onRoomLists]);
 	useEffect(() => {
-		if (!exportNotice) return;
+		if (!exportNotice || (exportNotice.waits && onRoomLists)) return;
 		return noticeTimeout(() => setExportNotice(null), 6000);
-	}, [exportNotice]);
+	}, [exportNotice, onRoomLists]);
 	useEffect(() => {
 		if (!removeNotice) return;
 		return noticeTimeout(() => setRemoveNotice(null), 6000);
@@ -9715,6 +11052,18 @@ export function App() {
 	useEffect(() => {
 		setRemoveNotice(null);
 	}, [persistentChat?.agentId]);
+	useEffect(() => {
+		if (!folderDeleteNotice) return;
+		return noticeTimeout(() => setFolderDeleteNotice((current) => (current === folderDeleteNotice ? null : current)), 10_000);
+	}, [folderDeleteNotice]);
+	useEffect(() => setFolderDeleteNotice(null), [persistentChat?.agentId]);
+	const folderNotice = useFolderNotice();
+	useEffect(() => (folderNotice ? noticeTimeout(() => showFolderNotice(null), 10_000) : undefined), [folderNotice]);
+	// It is about what was just done: the next message or question takes its place.
+	let newest = items.length - 1;
+	while (newest >= 0 && items[newest]!.kind !== "user" && items[newest]!.kind !== "approval") newest -= 1;
+	const newestId = items[newest]?.id;
+	useEffect(() => showFolderNotice(null), [persistentChat?.agentId, newestId]);
 	// Unified delete: the toast IS the undo window — its expiry commits the
 	// staged delete (bytes + reading cache go), exactly as the toast promised.
 	useEffect(() => {
@@ -9722,19 +11071,19 @@ export function App() {
 		const notice = fileDeleteNotice;
 		return noticeTimeout(() => {
 			setFileDeleteNotice((current) => (current === notice ? null : current));
-			void commitRoomFileDelete(notice.agentId, notice.name, notice.token).catch(() => {
+			if (notice.token) void commitRoomFileDelete(notice.agentId, notice.name, notice.token).catch(() => {
 				// The expiry sweep on the next files listing finishes a failed commit.
 			});
-		}, 6000, notice.until);
+		}, 12_000, notice.until);
 	}, [fileDeleteNotice]);
 	// A room switch inside the window keeps the promise: the delete commits in
 	// the room it was made in (the notice carries its agentId).
 	useEffect(() => {
-		setFileDeleteConfirm(null);
+		setFileToMove(null);
 		setSaveAsPrompt(null);
 		setFileDeleteNotice((current) => {
 			if (current && current.agentId !== persistentChat?.agentId) {
-				void commitRoomFileDelete(current.agentId, current.name, current.token).catch(() => {});
+				if (current.token) void commitRoomFileDelete(current.agentId, current.name, current.token).catch(() => {});
 				return null;
 			}
 			return current;
@@ -9744,21 +11093,24 @@ export function App() {
 	// Assets panel projection: ledger rows + the live task + the thread's
 	// transferred ids → the cards' row view-models (pure, smoke-tested).
 	const threadTaskIds = useMemo(() => new Set(items.filter((it): it is Extract<ChatItem, { kind: "task" }> => it.kind === "task").map((it) => it.taskId)), [items]);
-	const shelfFileRows = useMemo<ShelfFileRowInput[]>(() => roomShelfFiles.map(shelfFileRowOf), [roomShelfFiles]);
+	// A linked room's Room files: its room's listing, read when the linked room opens and each time its Attachments open.
+	const linkedFilesRoomId = inLinkedRoom && linkedRoom ? linkedRoom.roomId : null;
+	// As this page last read them until they are read again: a picture in the chat and the list in the panel then stand as the room opens, and nothing moves.
+	const shelfFiles = persistentChat && roomFilesKnownFor !== persistentChat.agentId && !linkedFilesRoomId ? filesKept(persistentChat.agentId) : undefined;
+	const shelfFileRows = useMemo<ShelfFileRowInput[]>(() => (shelfFiles ?? roomShelfFiles).map(shelfFileRowOf), [shelfFiles, roomShelfFiles]);
 	const assetRows = useMemo(() => {
 		// The shelf listing is the panel's truth once loaded for THIS room
 		// (unified delete: a deleted file's row disappears instantly); before
 		// that the projection makes no shelf claims (shelfTruthForRoom).
 		const shelfTruth = shelfTruthForRoom(persistentChat?.agentId, roomFilesKnownFor, roomShelfFiles.map((file) => file.name));
 		return projectAssetRows(assetLedgerRows, {
-			liveTask: taskState.phase === "running" && taskState.taskId ? { taskId: taskState.taskId, title: taskState.title ?? "", templateId: taskState.template ?? "", reviseTargetNames: taskState.reviseTargetNames } : null,
 			threadTaskIds,
 			liveConversationId: persistentChat?.conversationId,
 			...(shelfTruth ? { shelfTruth } : {}),
 			sharedServer: clientContext.sharedServer,
 			now: new Date(),
 		}, shelfFileRows);
-	}, [assetLedgerRows, taskState, threadTaskIds, persistentChat?.agentId, persistentChat?.conversationId, shelfFileRows, roomShelfFiles, roomFilesKnownFor, clientContext.sharedServer]);
+	}, [assetLedgerRows, threadTaskIds, persistentChat?.agentId, persistentChat?.conversationId, shelfFileRows, roomShelfFiles, roomFilesKnownFor, clientContext.sharedServer]);
 	assetRowsRef.current = assetRows;
 	// One toast home (taste pass): every transient notice becomes an entry in
 	// ONE stack above the composer, oldest first so a newer notice pushes the
@@ -9769,6 +11121,10 @@ export function App() {
 		return noticeTimeout(() => setReconnectedNotice(null), 3000);
 	}, [reconnectedNotice]);
 	useEffect(() => {
+		if (conversationDeletedNotice === null) return;
+		return noticeTimeout(() => setConversationDeletedNotice(null), 6000);
+	}, [conversationDeletedNotice]);
+	useEffect(() => {
 		if (newRoomNotice === null) return;
 		const timer = window.setTimeout(() => setNewRoomNotice(null), 8000);
 		return () => window.clearTimeout(timer);
@@ -9777,7 +11133,10 @@ export function App() {
 		const list: ToastView[] = [];
 		if (newRoomNotice) list.push({ id: "new-room", tone: newRoomNotice.wait ? "neutral" : "error", text: newRoomNotice.text });
 		if (reconnectedNotice !== null) list.push({ id: `reconnected:${reconnectedNotice}`, tone: "success", text: "Connected again." });
+		if (conversationDeletedNotice !== null) list.push({ id: `conversation-deleted:${conversationDeletedNotice}`, tone: "success", text: CONVERSATION_DELETED_NOTICE, sub: CONVERSATION_DELETED_KEPT });
 		if (exportNotice) list.push({ id: "export", tone: exportNotice.kind, text: exportNotice.text });
+		if (voice.toast) list.push(voice.toast);
+		if (aloud.toast) list.push(aloud.toast);
 		if (removeNotice) {
 			list.push({
 				id: `remove:${removeNotice.taskId}`,
@@ -9787,17 +11146,29 @@ export function App() {
 				action: { label: "Undo", onClick: () => void undoRemoveAssetRow(removeNotice.taskId) },
 			});
 		}
+		if (folderNotice) list.push({ id: "room-folder", tone: folderNotice.failed ? "error" : "success", text: folderNotice.text, sub: folderNotice.sub, ...(folderNotice.action ? { action: { label: folderNotice.action.label, onClick: folderNotice.action.run } } : {}) });
+		if (folderDeleteNotice) {
+			list.push({
+				id: `delete:${folderDeleteNotice.token}`,
+				tone: "success",
+				text: `Deleted “${folderDeleteNotice.name}”.`,
+				sub: "Kept under Files for 30 days.",
+				action: { label: "Undo", onClick: () => void undoFolderDelete() },
+			});
+		}
 		if (fileDeleteNotice) {
 			list.push({
-				id: `delete:${fileDeleteNotice.token}`,
+				id: `delete:${fileDeleteNotice.token ?? fileDeleteNotice.until}`,
 				tone: "success",
-				text: `Deleted “${fileDeleteNotice.name}”.`,
-				sub: "Gone for good when this notice goes.",
+				...(fileDeleteNotice.went ? {
+					text: fileDeleteNotice.token ? t("“{file}” is now in {room}.", { file: shownFileName(fileDeleteNotice.name), room: fileDeleteNotice.went.room.name }) : t("“{file}” is also in {room}.", { file: shownFileName(fileDeleteNotice.name), room: fileDeleteNotice.went.room.name }),
+					...(fileDeleteNotice.went.as !== fileDeleteNotice.name ? { sub: `It is called “${shownFileName(fileDeleteNotice.went.as)}” there, as that room has one of its name.` } : {}),
+				} : { text: `Deleted “${fileDeleteNotice.name}”.`, sub: "Gone for good when this notice goes." }),
 				action: { label: "Undo", onClick: () => void undoFileDelete() },
 			});
 		}
 		return list;
-	}, [reconnectedNotice, exportNotice, removeNotice, fileDeleteNotice, newRoomNotice]);
+	}, [reconnectedNotice, conversationDeletedNotice, exportNotice, voice.toast, aloud.toast, removeNotice, fileDeleteNotice, folderDeleteNotice, folderNotice, newRoomNotice]);
 
 	// A room by its id opens as its card opens it, from its fresh status; one that has gone sends the person Home with the reason.
 	function openRoomById(agentId: string): void {
@@ -9813,10 +11184,12 @@ export function App() {
 		}).catch(() => {});
 	}
 	async function openRoomInMove(agentId: string, stillWanted: () => boolean): Promise<void> {
-		const status = await freshRoomStatus(agentId).catch(() => undefined);
+		let unanswered: unknown;
+		const status = await freshRoomStatus(agentId).catch((error) => { unanswered = error; return undefined; });
 		if (!stillWanted()) return;
 		if (status) return openRoomFromAddress(status, stillWanted);
-		setPersistentResumeError("This room is no longer available. Reload the Rooms page and try again.");
+		if (waitsForConnection(agentId, unanswered)) return;
+		setPersistentResumeError(ROOM_NOT_THERE);
 		setView("home");
 	}
 
@@ -9864,26 +11237,21 @@ export function App() {
 	}
 
 	// The lines' actions call this render's functions, which read whether an answer runs now.
-	const roomMovesRef = useRef({ openRoomById, undoNewRoom });
-	roomMovesRef.current = { openRoomById, undoNewRoom };
+	const roomMoves = { openRoomById, undoNewRoom, refreshPersistentAgentStatus };
+	const roomMovesRef = useRef(roomMoves);
+	roomMovesRef.current = roomMoves;
 	const roomLines = useMemo<RoomLinesActions>(() => ({
 		openRoom: (agentId) => roomMovesRef.current.openRoomById(agentId),
-		...(viewOnly ? {} : { undo: (fromId: string, made?: string) => void roomMovesRef.current.undoNewRoom(fromId, made) }),
-		setUpRoom: (topic) => { if (persistentChat) setNewRoomDialog({ roomId: persistentChat.agentId, name: topic }); },
-		notNow: (itemId, topic) => {
-			if (!persistentChat) return;
-			setItems((s) => s.filter((it) => it.id !== itemId));
-			void apiFetch(`/api/persistent-agents/${encodeURIComponent(persistentChat.agentId)}/new-room-card/not-now`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic }) }).catch(() => {});
-		},
-	// The actions read this render's room; the lines re-render with it.
-	}), [persistentChat, viewOnly]);
+		made: () => void roomMovesRef.current.refreshPersistentAgentStatus(),
+		...(viewOnly ? {} : {
+			undo: (fromId: string, made?: string) => void roomMovesRef.current.undoNewRoom(fromId, made),
+		}),
+	}), [viewOnly]);
 	// The chip in a message opens the file exactly as its Attachments card does (taste
 	// pass), so the two entry points can never drift: find the row that stands
 	// for that shelf file and take the row's own path. A ref keeps the handler
 	// identity stable for the memoised transcript while still calling the
 	// CURRENT openAssetRow (which closes over live right-pane state).
-	// A linked room's Room files: its room's listing, read when the linked room opens and each time its Attachments open.
-	const linkedFilesRoomId = inLinkedRoom && linkedRoom ? linkedRoom.roomId : null;
 	const attachmentsOpen = rightPane?.kind === "attachments" || (rightPane?.kind === "artifactViewer" && !!rightPane.fromFiles);
 	useEffect(() => {
 		if (!linkedFilesRoomId) return;
@@ -9907,7 +11275,7 @@ export function App() {
 	// Reads only refs, so it is created once: the reply markdown memoises its
 	// component map on this identity, and a fresh function per shelf refresh
 	// would re-parse every reply in the transcript.
-	const openShelfFileByName = useCallback((name: string, fromRoom?: string) => {
+	const openShelfFileByName = useCallback((name: string, fromRoom?: string, place?: FilePlace) => {
 		const linked = linkedRoomFilesRef.current;
 		const openLinked = async (shelfName: string): Promise<void> => {
 			if (!linked) return;
@@ -9919,7 +11287,7 @@ export function App() {
 				setLinkedRoomFiles({ roomId: linked.roomId, files, failed: false });
 				row = linkedRoomRowsOf(files, linked.sharedServer).find((candidate) => rowShelfFileName(candidate) === shelfName);
 			}
-			if (row) openAssetRowRef.current?.(row, undefined, linked.roomId);
+			if (row) openAssetRowRef.current?.(row, undefined, linked.roomId, place);
 		};
 		// A picture's address names its room: the room a linked room reads opens there, any room but the open one nothing.
 		if (fromRoom !== undefined && fromRoom !== persistentChatRef.current?.agentId) {
@@ -9932,10 +11300,21 @@ export function App() {
 			return;
 		}
 		const row = assetRowsRef.current.find((candidate) => rowShelfFileName(candidate) === name);
-		if (row) openAssetRowRef.current?.(row);
+		if (row) openAssetRowRef.current?.(row, undefined, undefined, place);
 	}, []);
 	const attachmentAccess = useMemo(() => ({
 		onOpen: openShelfFileByName,
+		// A file already open would be closed by a second press: it is opened anew instead.
+		onOpenLarge: (open: () => void | Promise<void>) => {
+			if (rightPaneRef.current?.kind === "artifactViewer") { rightPaneRef.current = null; setRightPane(null); }
+			void Promise.resolve(open()).then(() => setArtifactMaximized(true));
+		},
+		onCloseFile: () => {
+			if (rightPaneRef.current?.kind !== "artifactViewer") return false;
+			setArtifactMaximized(false);
+			if (!artifactMaximizedRef.current) setRightPane(paneBeforeFileRef.current);
+			return true;
+		},
 		// The thumbnail an image attachment shows is the file itself, served
 		// inline by the room files route (the browser carries the session
 		// cookie); no room, no route.
@@ -9943,24 +11322,81 @@ export function App() {
 		// Only claim a file is gone once the room's listing has actually loaded, and a linked room's room's too.
 		...(persistentChat && roomFilesKnownFor === persistentChat.agentId && (!linkedFilesRoomId || linkedFiles)
 			? { existingNames: new Set([...roomShelfFiles.map((file) => file.name), ...(linkedFiles?.files.map((file) => `${ROOM_FILES_PREFIX}${file.name}`) ?? [])]) }
-			: {}),
+			: shelfFiles ? { existingNames: new Set(shelfFiles.map((file) => file.name)) } : {}),
+		inLinkedRoom: linkedFilesRoomId !== null,
+		...(persistentChat ? { roomId: persistentChat.agentId, listed: new Map((shelfFiles ?? roomShelfFiles).map((file) => [file.name, file])) } : {}),
 		...(persistentChat && computerOnlyControls ? {
-			onOpenFolderFile: async (path: string) => {
+			onOpenFolderFile: async (path: string, showChanges?: boolean, place?: FilePlace) => {
 				const turn = ++folderFileTurn.current;
 				const file = await findFolderFile(persistentChat.agentId, path);
-				if (persistentChatRef.current?.agentId === file.roomId && folderFileTurn.current === turn) openFolderFile(file);
+				if (persistentChatRef.current?.agentId === file.roomId && folderFileTurn.current === turn) openFolderFile({ ...file, showChanges }, place);
+			},
+			onSeeChanges: function onSeeChanges(steps: readonly FileStep[]): void {
+				if (asksFirst(() => onSeeChanges(steps))) return;
+				const pane = rightPaneRef.current;
+				setArtifactMaximized(false);
+				if (pane?.kind === "changes" && pane.steps[0]?.id === steps[0]?.id) return setRightPane(besideNow());
+				setRightPane({ kind: "changes", roomId: persistentChat.agentId, steps, ...(pane?.kind === "report" ? { over: { kind: "report" as const, jobId: pane.jobId } } : {}) });
 			},
 		} : {}),
-	}), [openShelfFileByName, computerOnlyControls, persistentChat?.agentId, roomFilesKnownFor, roomShelfFiles, linkedFiles, linkedFilesRoomId]);
+	}), [openShelfFileByName, computerOnlyControls, persistentChat?.agentId, roomFilesKnownFor, roomShelfFiles, shelfFiles, linkedFiles, linkedFilesRoomId]);
 	// For the room's socket, whose handlers outlive the render that opened it.
 	const attachmentAccessRef = useRef(attachmentAccess);
 	attachmentAccessRef.current = attachmentAccess;
-	const selectedAssetTaskId = rightPane?.kind === "taskRun" || (rightPane?.kind === "artifactViewer" && !rightPane.roomId) ? rightPane.taskId : null;
-	const attachmentRows = assetRows.filter((row) => row.artifacts.length > 0 || row.running);
-	// Another room has other Attachments.
+	const selectedAssetTaskId = rightPane?.kind === "artifactViewer" && !rightPane.roomId ? rightPane.taskId : null;
+	const attachmentRows = assetRows.filter((row) => row.artifacts.length > 0);
+	// Another room has other Attachments: its panel stands as the person left theirs, on the tab they chose.
+	useSidebarGivesWay(rightPane !== null && view === "chat", () => {
+		if (rightPane?.kind === "attachments") keepRoomPanelClosed(true, persistentChatRef.current?.agentId);
+		setRightPane(null);
+	});
+	const [sideAsked, setSideAsked] = useState(0);
+	// Something else in its place, or nothing: it waits, but doesn't come back by itself with the room.
+	useEffect(() => { if (persistentChat && rightPane?.kind !== "side") keepSideStanding(persistentChat.agentId, false); }, [rightPane]);
+	useEffect(() => { if (persistentChat) dropSideOfOthers(persistentChat.agentId, persistentChat.conversationId); }, [persistentChat?.agentId, persistentChat?.conversationId]);
+	const [panePlaced, setPanePlaced] = useState(0);
+	const placePanel = (open: boolean) => setRightPane((pane) => (sideStands(persistentChat?.agentId) ? { kind: "side" } : open ? { kind: "attachments" } : pane?.kind === "attachments" || pane?.kind === "side" || pane?.kind === "report" || pane?.kind === "changes" || (pane?.kind === "artifactViewer" && pane.fromFiles) ? null : pane));
+	useRoomPanel({
+		roomId: persistentChat?.agentId ?? null,
+		offered: !inLinkedRoom,
+		knows: persistentChat ? panelHasUse(roomStatusOf(persistentChat.agentId)) : undefined,
+		stands: (roomId) => panelStandsFor.current?.agentId === roomId && panelStandsFor.current.stands,
+		onEscape: closeSidePanel,
+		onArrive: (open) => {
+			setPanePlaced((times) => times + 1);
+			setPanelTab(readRoomPanelTab(persistentChat?.agentId));
+			setMemoryAt(null);
+			placePanel(open);
+			const ahead = placeAheadRef.current;
+			if (!ahead) return;
+			placeAheadRef.current = null;
+			setPlaceAhead(null);
+			if (ahead.agentId === persistentChat?.agentId && ahead.place !== "chat") openSidePanel(ahead.place);
+		},
+		// What is open in it, a file, a note being written or the browser at work, stays as the window changes.
+		onWindow: (open) => { if (rightPaneRef.current === null ? open : rightPaneRef.current.kind === "attachments" && !browserInPane && !writtenInPanel()) placePanel(open); },
+	});
+	// A question about the page waits here, asked while the person was elsewhere maybe: what a yes would send or pay stands
+	// on that page, so it comes back beside the question, once for each visit. What the person has open otherwise stays.
+	const pageAskId = items.reduce<string | undefined>((found, item) => (item.kind === "approval" && item.page !== undefined && !item.done && liveApprovalIds.has(item.requestId) ? item.requestId : found), undefined);
+	const pageAskShownIn = useRef<string | null>(null);
 	useEffect(() => {
-		setRightPane((pane) => (pane?.kind === "attachments" || (pane?.kind === "artifactViewer" && pane.fromFiles) ? null : pane));
-	}, [persistentChat?.agentId]);
+		const room = persistentChat?.agentId ?? null;
+		if (pageAskShownIn.current !== room) pageAskShownIn.current = null;
+		if (!room || !pageAskId || pageAskShownIn.current || inLinkedRoom || clientContext.sharedServer || window.innerWidth < 1100) return;
+		pageAskShownIn.current = room;
+		if (rightPaneRef.current !== null && !(rightPaneRef.current.kind === "attachments" && panelTab === "memory" && !memoryAt)) return;
+		setArtifactMaximized(false);
+		setPanelTab("computer");
+		roomOpenedPanel.current = true;
+		setRightPane({ kind: "attachments" });
+	}, [persistentChat?.agentId, pageAskId]);
+	// After the panel of a room just opened took its place, so the report stands in it.
+	useWantedReport(view === "chat" && !inLinkedRoom ? persistentChat?.agentId ?? null : null, ({ jobId, from, words }) => {
+		closeSidebarOnPhone();
+		setArtifactMaximized(false);
+		setRightPane((pane) => ({ kind: "report", jobId, ...(from ? { from } : {}), ...(words ? { words } : {}), ...(pane?.kind === "attachments" || (pane?.kind === "report" && pane.over) ? { over: true as const } : {}) }));
+	});
 
 	const empty = items.length === 0;
 	const currentThreadHasUserInput = hasUserInput(items);
@@ -9984,19 +11420,20 @@ export function App() {
 	const [sendToTeamAnswer, setSendToTeamAnswer] = useState<string | null>(null);
 	// Each time the room's live connection is ready again: what a lost connection left unread is read again.
 	const [roomReadyCount, setRoomReadyCount] = useState(0);
+	/** The room that has answered since it was opened. */
+	const [readyRoom, setReadyRoom] = useState<string | null>(null);
 	const [proposeOpen, setProposeOpen] = useState(false);
 	const notesRoomId = persistentChat?.agentId ?? null;
-	// A learn's line: See opens the Memory tab's Changes at its save; Undo only where this page may change things; its
-	// notes only while the room's connection is up and caught up, so that it hears of a Forget (the server has it then).
-	const seeLearnedSaveRef = useRef(seeLearnedSave);
-	seeLearnedSaveRef.current = seeLearnedSave;
+	// A learn's line: a press opens the Memory tab with its notes marked; what it says of them is read only while the room's connection is up and caught up, so that it hears of a Forget (the server has it then).
+	const seeLearnedRef = useRef(seeLearned);
+	seeLearnedRef.current = seeLearned;
 	const learnedLines = useMemo((): LearnedLines | undefined => (
-		notesRoomId ? { roomId: notesRoomId, live: connected && !catchingUp, onSee: (saveId) => seeLearnedSaveRef.current(saveId) } : undefined
+		notesRoomId ? { roomId: notesRoomId, live: connected && !catchingUp, onSee: (place) => seeLearnedRef.current(place) } : undefined
 	), [notesRoomId, connected, catchingUp]);
 	const decidesNotes = roomControls(currentPersistentStatus?.sharing).changes;
 	const notesConversationId = persistentChat?.conversationId ?? null;
 	const forgottenRows = useMemo((): ForgottenRows | undefined => (
-		notesRoomId && notesConversationId ? { roomId: notesRoomId, conversationId: notesConversationId, canChange: !viewOnly && decidesNotes, connected: roomReadyCount, onSee: (saveId) => seeLearnedSaveRef.current(saveId) } : undefined
+		notesRoomId && notesConversationId ? { roomId: notesRoomId, conversationId: notesConversationId, canChange: !viewOnly && decidesNotes, connected: roomReadyCount, onSee: (saveId) => seeLearnedRef.current({ saves: [saveId] }) } : undefined
 	), [notesRoomId, notesConversationId, viewOnly, decidesNotes, roomReadyCount]);
 	const teamNotes = useMemo((): TeamNotes | undefined => {
 		const NoteView = noteViewDef();
@@ -10018,12 +11455,34 @@ export function App() {
 	// What the room chrome may SAY about the connection. During the blink of a
 	// socket swap it says nothing has changed, because nothing meaningfully has;
 	// everything that GATES an action keeps reading `connected` itself.
-	const connectedForChrome = connected || socketSwapping || quietSwap;
-	const serverInFlightRelevant = Boolean(persistentChat && currentActiveThreadStatus?.inFlight && (busy || turnCancelling || !connected || catchingUp));
+	const opensAfterStop = stopPutRight && roomReconnectState !== "failed";
+	const connectedForChrome = socketUp || socketSwapping || quietSwap || opensAfterStop;
+	const roomLost = !!persistentChat && roomDials && !connectedForChrome;
+	useEffect(() => {
+		setLossSaid(false);
+		if (!roomLost) return;
+		const timer = window.setTimeout(() => { lossToldRef.current = true; setLossSaid(true); }, LOSS_SAID_AFTER_MS);
+		return () => window.clearTimeout(timer);
+	}, [roomLost, persistentChat?.agentId]);
+	const roomLossSaid = roomLost && lossSaid;
+	// In a room its own line says it, elsewhere the one at the page's foot.
+	const connectionSaid = persistentChat ? roomLossSaid : showConnectionLost;
+	useEffect(() => setConnectionSaid(connectionSaid), [connectionSaid]);
+	// The list as it was read before the connection went says nothing of an answer the page saw end after that.
+	const statusKnown = busy || connected || persistentAgentStatuses !== statusesBeforeLoss;
+	// Nor does the one read while the room's task ran: until the room is open again, what it says runs is that task.
+	const readDuringTask = afterTaskRef.current || currentPersistentStatus?.activeLock?.surface === "scheduler";
+	const serverInFlightRelevant = Boolean(persistentChat && statusKnown && (busy || !readDuringTask) && currentActiveThreadStatus?.inFlight && (busy || turnCancelling || !connected || catchingUp));
 	const persistentRoomRunning = Boolean(persistentChat && (busy || (serverInFlightRelevant && currentActiveThreadStatus?.working)));
 	const persistentRoomCancelling = Boolean(persistentChat && (turnCancelling || (serverInFlightRelevant && currentActiveThreadStatus?.cancelling)));
+	// A conversation keeps its own model, so its AI taken away or connected again changes nothing it would notice by
+	// itself: it dials again, and the server says that it stopped, or lets it go on.
+	useRoomModelComesAndGoes({ room: persistentSocketKey, lock: persistentChat?.model, status: aiProfileStatus, stopped: roomModelNotOffered ? "not-offered" : signedOutProvider !== null ? "signed-out" : null, live: connected && !persistentRoomRunning, dialAgain: retryRoomReconnectNow });
 	const persistentRoomInFlight = Boolean(persistentChat && (persistentRoomRunning || persistentRoomCancelling || serverInFlightRelevant));
-	const newFrom = useNewSince(persistentChat?.agentId ?? null, clientContext.person?.id ?? "", shownItems, persistentRoomInFlight);
+	// Read only while the panel stands open, as an answer's every word passes here.
+	const [runsNow, browsesNow] = persistentRoomInFlight && rightPane?.kind === "attachments" ? [commandRunningNow(items) !== null, browserWorksNow(items)] : [false, false];
+	const placesAtWork = useMemo(() => ({ computer: browsesNow && !runsNow ? BROWSER_WORKS : undefined }), [runsNow, browsesNow]);
+	const newFrom = useNewSince(persistentChat?.agentId ?? null, clientContext.person?.id ?? "", shownItems, busy || turnCancelling);
 	// Stepping back into a running answer: until its replay is in, Send and Stop wait, as the replay sets the turn's own state.
 	const catchingUpOnAnswer = catchingUp && serverInFlightRelevant;
 	// The turn's chrome (Stop, the composer placeholder, Send, Remember)
@@ -10033,6 +11492,7 @@ export function App() {
 	// A turn that went on in another window is stopped there: here the way
 	// back is Open here. Through a dropped connection Stop stays, unavailable.
 	const stopShown = (persistentRoomInFlight && turnLink !== "elsewhere") || turnLink === "reconnecting";
+	const roomDoesNow = useRoomDoesNow(shownItems, busy || stopShown);
 	// A pick getting the chat ready before its switch (the room learns or shortens it first): Stop ends it, as it ends an answer.
 	const readyingHere = persistentChat && readyingPick?.agentId === persistentChat.agentId && readyingPick.conversationId === persistentChat.conversationId ? readyingPick : null;
 	const pickReadying = Boolean(readyingHere && !persistentRoomInFlight);
@@ -10049,7 +11509,7 @@ export function App() {
 	const consultAheadRef = useRef<"asked" | "answering" | null>(null);
 	// Messages queued for the answer go once it has ended: the ones it stopped for as the next message, then a consult once the room is idle.
 	useEffect(() => {
-		if (busy || messagesWait || turnCancelling || !connected || turnLink !== "live" || closedByFullSaveRef.current || roomMovedOn || modelChangePendingFor(persistentChatRef.current)) return;
+		if (busy || messagesWait || sendsWait || turnCancelling || !connected || turnLink !== "live" || closedByFullSaveRef.current || roomMovedOn || modelChangePendingFor(persistentChatRef.current)) return;
 		// A consult Send now chose goes before the messages left waiting behind it, and they wait until it has answered.
 		const first = firstConsult(outgoing);
 		if (first?.consult) {
@@ -10062,17 +11522,19 @@ export function App() {
 		if (consultAheadRef.current === "asked" && consultState.phase === "streaming") consultAheadRef.current = "answering";
 		if (consultAheadRef.current === "answering" && consultState.phase !== "streaming") consultAheadRef.current = null;
 		if (consultAheadRef.current) return;
-		const batch = nextBatch(outgoing);
+		const batch = nextBatch(outgoing, (id) => quotesOf(id).length > 0);
 		if (batch) {
 			// Their held copies go as the room takes the message, not as it leaves: a server stopped before that keeps them.
-			const sendsOn = keptIds(outgoing, batch.ids);
-			if (sendMessage(batch.text, { attachments: [], memoryOff: batch.memoryOff, sendsOn })) dispatchOutgoing({ type: "gone", ids: batch.ids }, sendsOn);
+			const sendsOn = heldCopiesOf(outgoing, batch.ids);
+			if (sendMessage(batch.text, { attachments: [], memoryOff: batch.memoryOff, sendsOn, quotesOf: batch.ids[0] })) dispatchOutgoing({ type: "gone", ids: batch.ids }, sendsOn);
 			return;
 		}
 		// Queued behind a message the answer stopped for, and no new answer ran: they go next.
 		const later = laterIds(outgoing);
 		if (later.length) {
-			if (!roomInFlightRef.current) dispatchOutgoing({ type: "promote", ids: later });
+			// On a phone they were written one by one while it had no connection: each stays a message of its own, and the
+			// ones after the first join its answer.
+			if (!roomInFlightRef.current) dispatchOutgoing({ type: "promote", ids: phoneApp ? later.slice(0, 1) : later });
 			return;
 		}
 		const consult = nextConsult(outgoing);
@@ -10080,7 +11542,7 @@ export function App() {
 		if (!consult?.consult || roomInFlightRef.current || consultState.phase !== "none") return;
 		if (handleConsultRequest(consult.consult.roomId, consult.consult.question, consult.memoryOff === true)) dispatchOutgoing({ type: "gone", ids: [consult.id] });
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [outgoing, busy, messagesWait, turnCancelling, connected, turnLink, roomMovedOn, persistentRoomInFlight, switchesTick, consultState.phase]);
+	}, [outgoing, busy, messagesWait, sendsWait, turnCancelling, connected, turnLink, roomMovedOn, persistentRoomInFlight, switchesTick, consultState.phase]);
 	// The new answer runs: what was queued behind the message it answers goes to it as queued messages do.
 	useEffect(() => {
 		const ws = wsRef.current;
@@ -10089,7 +11551,7 @@ export function App() {
 		// Not before the message or the consult the answer stopped for has gone: the turn still running is the stopped one.
 		if (later.length === 0 || nextBatch(outgoing) || firstConsult(outgoing)) return;
 		dispatchOutgoing({ type: "steer", ids: later.map((message) => message.id) });
-		for (const message of later) ws.send(JSON.stringify({ type: "steer", id: message.id, text: message.text, shown: answerShownChars(), ...(message.memoryOff ? { memoryOff: true } : {}) }));
+		for (const message of later) ws.send(JSON.stringify({ type: "steer", id: message.id, text: message.text, timeZone: myZone(), ...quotesField(message.id), shown: answerShownChars(), ...(message.memoryOff ? { memoryOff: true } : {}) }));
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [outgoing, busy, turnCancelling, turnLink]);
 	// The box emptied (cleared, or its message sent): it no longer holds the words of a held message being edited.
@@ -10108,6 +11570,7 @@ export function App() {
 		// An editor's words stay with their room: none go into another room's box.
 		lineDraftRef.current = null;
 		showLine([]);
+		if (persistentChat) return () => keepQueued(persistentChat.agentId, persistentChat.conversationId);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [persistentChat?.agentId, persistentChat?.conversationId]);
 	// The save that filled the room closed this conversation on the server: no message box, only the ways on.
@@ -10135,18 +11598,93 @@ export function App() {
 	useEffect(() => {
 		setModelSwitchAsk(null);
 		setModelPanelOpen(false);
-		setBoxNotice(null);
 	}, [persistentChat?.agentId, persistentChat?.conversationId]);
+	// Before the effects of the box that opens with it, which may say at once that its words' question is gone.
+	useLayoutEffect(() => { setBoxNotice(null); yesInBox.current = null; }, [persistentChat?.agentId, persistentChat?.conversationId]);
 	/** Stops a pick getting the chat ready: the switch then answers that the chat stays on its model. */
 	function stopPick(): void {
 		const ws = wsRef.current;
 		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "abort" }));
 	}
+	// What waited for the answer as the person pressed Stop, by id, until that answer has ended.
+	const stoppedWithRef = useRef<{ conversationId: string; ids: readonly string[] } | null>(null);
+	// Their Stop took those out of the queue: with the box empty they are what the person goes on with, so their words are
+	// back in it, in the order they were written. Words typed meanwhile stay the box's, and the messages stand above it.
+	useEffect(() => {
+		const stopped = stoppedWithRef.current;
+		if (!stopped || busy || turnCancelling || !connected || catchingUp) return;
+		if (persistentChat?.conversationId !== stopped.conversationId) { stoppedWithRef.current = null; return; }
+		const left = outgoing.filter((message) => stopped.ids.includes(message.id));
+		if (left.some((message) => message.state !== "held")) return;
+		stoppedWithRef.current = null;
+		if (left.length === 0 || boxHolds(currentBox()) || stagedAttachmentsRef.current.length > 0) return;
+		// One written before them still stands unsent above the box: from the box they would go out ahead of it.
+		if (outgoing.some((message) => message.state === "held" && !stopped.ids.includes(message.id))) return;
+		// A question to another room, files, and one sent with Memory off while it now is on go only as they were.
+		if (left.some((message) => message.notSent || message.files?.length || consultOf(message, otherRooms()) || message.memoryOff !== memoryShownOff.current)) return;
+		editIntoBox(left);
+	}, [outgoing, busy, turnCancelling, connected, catchingUp, persistentChat?.conversationId]);
+	/** The keys go to the box, unless the person writes somewhere else. A touch screen would open its keyboard over the answer. */
+	function focusBoxAfterPress(): void {
+		const at = document.activeElement;
+		if (isTouchScreen() || (at !== textareaRef.current && at instanceof HTMLElement && (at.isContentEditable || at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement))) return;
+		textareaRef.current?.focus();
+	}
+	/** The box of a room that is still being drawn: on a slow computer it comes some frames later, or is drawn once more. Ends once it has had the keys for a moment, or at the person's next press. */
+	function focusBoxOnceThere(stillWanted: () => boolean): void {
+		const until = performance.now() + 5_000;
+		let had = 0, pressed = false;
+		const press = () => { pressed = true; };
+		for (const kind of ["pointerdown", "keydown"] as const) window.addEventListener(kind, press, { once: true, capture: true });
+		const look = () => {
+			const now = performance.now();
+			if (pressed || !stillWanted() || now > until || (had > 0 && now - had > 400)) {
+				for (const kind of ["pointerdown", "keydown"] as const) window.removeEventListener(kind, press, { capture: true });
+				return;
+			}
+			const box = textareaRef.current;
+			if (!box || document.activeElement !== box) {
+				focusBoxAfterPress();
+				had = 0;
+			} else if (had === 0) had = now;
+			window.requestAnimationFrame(look);
+		};
+		window.requestAnimationFrame(look);
+	}
+	/**
+	 * Try again under an answer the person stopped: their message again. It takes its own old place only while nothing was
+	 * answered yet, since that takes out all that follows it. Words already written stay, and the message goes again below
+	 * them; Edit on the message is the way to replace them.
+	 */
+	function tryStoppedAgain(stoppedId: string): void {
+		const at = itemsRef.current.map((item) => item.kind).lastIndexOf("user");
+		const asked = itemsRef.current[at];
+		const answered = itemsRef.current.slice(at + 1).some((item) => item.kind === "assistant" && item.text.trim() !== "");
+		if (asked?.kind === "user" && !answered && editableMessageId() === asked.id) sendMessage(asked.text, { attachments: [], againOf: asked.id, memoryOff: false }, { replaces: asked.id, text: asked.text });
+		else {
+			const again = messageSentAgain(itemsRef.current, stoppedId);
+			onceFilesKnown(again?.attachments ?? [], (allThere) => {
+				if (again && allThere) sendMessage(again.text, { attachments: again.attachments, againOf: again.id, memoryOff: false });
+				else setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: NOT_SENT_AGAIN }));
+			});
+		}
+		focusBoxAfterPress();
+	}
+	/** What waits here stays unsent: the queued messages, and one with a file in the box. */
+	function holdWaiting() {
+		setStops((count) => count + 1);
+		holdQueued();
+	}
 	function stopTurn() {
 		// One Stop ends the answer and nothing queued goes on by itself: every queued message stays held, and the box keeps what is typed.
 		stopByPersonRef.current = true;
-		holdQueued();
+		const stoppedChat = persistentChatRef.current;
+		// Stopped while the room waits to ask again: the message asked comes back unsent, and the ones after it stay behind it.
+		stoppedWithRef.current = stoppedChat && !retryNoticeIdRef.current ? { conversationId: stoppedChat.conversationId, ids: outgoingRef.current.filter((message) => message.state !== "held" && message.state !== "line").map((message) => message.id) } : null;
+		focusBoxAfterPress();
+		holdWaiting();
 		void abortCurrentTurn();
+		voice.feed.silence(true);
 		if (!turnCancellingRef.current) return;
 		// Stop is felt on the click: what has arrived shows at once. An open
 		// card stays until the server says Stop answered it, so a click that
@@ -10157,21 +11695,67 @@ export function App() {
 	// The leave under way: every way out of a room (Rooms, an address, Back) joins it, so a room is saved, closed and
 	// its box parked once.
 	const leavingRoomRef = useRef<Promise<boolean> | null>(null);
+	// It is over once the page has drawn it: until then a press on the same room would take it for still open.
+	const [leavesEnded, setLeavesEnded] = useState(0);
+	useLayoutEffect(() => { leavingRoomRef.current = null; }, [leavesEnded]);
 	// Resolves true when the leave actually happened (or nothing needed
 	// leaving), and false only when a leave could not happen, so a caller
 	// chaining a navigation (a room notice's Open) can stand down
 	// without reading state that only settles on the next render.
 	function goHome(): Promise<boolean> {
-		leavingRoomRef.current ??= leaveRoom().finally(() => {
-			leavingRoomRef.current = null;
-		});
+		leavingRoomRef.current ??= leaveRoom().finally(() => setLeavesEnded((ended) => ended + 1));
 		return leavingRoomRef.current;
+	}
+	/** What a room's panel shows on this tab has been read. Memory on a shared server may stay closed to a person, and says so. */
+	const panelRead = (agentId: PersistentAgentId, tab: string | null): boolean =>
+		tab === "memory" ? notesKept(agentId) !== undefined || roomStatusOf(agentId)?.notes === 0 || clientContext.sharedServer === true
+		: tab !== "files" || (filesKept(agentId) !== undefined && (!computerOnlyControls || foldersRead(agentId)));
+	/** The open room's copy (room-kept.ts), from what is on screen as the person presses, before anything covers it. None of
+	 *  a room this page holds only in part, of one another window has, or of a private side. */
+	function keepOpenRoom(): void {
+		const chat = persistentChatRef.current;
+		if (!chat) return;
+		const parts = drawnRef.current;
+		if (!savesNow() || linkedRoomRef.current?.status.id === chat.agentId || parts.every((part) => part.items.length === 0)) {
+			dropKeptRoom(chat.agentId);
+			if (linkedRoomRef.current?.status.id !== chat.agentId) takeRoomPicture(chat.agentId, workbenchRef.current, (tab) => panelRead(chat.agentId, tab));
+			return;
+		}
+		const chatBox = workbenchRef.current?.querySelector<HTMLElement>(".messages") ?? null;
+		const place = placeIn(chatBox) ?? "end";
+		const below = workbenchRef.current?.querySelector<HTMLElement>(".above-composer-dock")?.offsetHeight ?? 0;
+		// Also at the end of a short newest part, under the one before it.
+		const first = turnAtTop(chatBox)?.turn, inEarlier = first !== undefined && !parts.at(-1)!.items.some((item) => item.id === first);
+		keepRoom({ agentId: chat.agentId, conversationId: chat.conversationId, createdAt: roomStatusOf(chat.agentId)?.createdAt, parts, place, below, ...(inEarlier && earlierRef.current ? { earlier: earlierRef.current } : {}) });
+		takeRoomPicture(chat.agentId, workbenchRef.current, (tab) => panelRead(chat.agentId, tab));
+	}
+	/** A room's conversation as the server just gave it takes the place of the page's copy: what a person sees while the
+	 *  room opens is then what the room shows. `readFrom`: keptDrops() as the read began. */
+	function keepAsRead(status: PersistentAgentStatus, record: PersistentAgentThreadRecord, readFrom: number, before?: EarlierMessages | null): void {
+		if (keptDrops() !== readFrom || persistentChatRef.current?.agentId === status.id) return;
+		if (record.state === "closed") return dropKeptRoom(status.id);
+		const kept = keptRoom(status.id);
+		const same = kept?.conversationId === record.threadId ? kept : undefined;
+		const items = loadedThreadItems(record.items);
+		const held = same?.parts.at(-1)?.items;
+		// The same messages: the ones on screen stay as they are drawn.
+		if (held && held.length === items.length && held.every((item, index) => item.id === items[index]!.id && ("text" in item ? item.text : "") === ("text" in items[index]! ? (items[index] as { text?: string }).text : ""))) return;
+		const live = new Set(items.map((item) => item.id)), earlier = same ? same.earlier : before ?? undefined;
+		const older = same ? same.parts.slice(0, -1) : (before?.parts ?? []).map((part) => ({ ...part, items: earlierItemsShown(part, live) }));
+		const parts = afterCleared([...older, { seq: -1, items: viewOnly ? withViewOnlyApprovals(items) : items }], status.oneChat ? status.clearedUpTo : undefined);
+		keepRoom({ agentId: status.id, conversationId: record.threadId, createdAt: status.createdAt, parts, place: same && !saidMoreSince(same, items) ? same.place : "end", below: same?.below, ...(earlier ? { earlier } : {}) });
 	}
 	async function leaveRoom(): Promise<boolean> {
 		// A conversation the save that filled the room closed leaves the way Back to rooms does: nothing is saved into it.
 		if (closedByFullSaveRef.current) return restAfterCheckpoint();
-		// Another window has the room, or its answer goes on without this one, or this one holds it only in part: leaving saves nothing over its conversation.
-		if (!savesNow()) {
+		keepOpenRoom();
+		// The lists hold the room as it was before it was open: until they are read again, they say what its chat knows.
+		if (persistentChat && persistentRoomInFlight && !turnCancelling) {
+			const waits = openRoomWaits(itemsRef.current) !== null || openRoomJobAsks;
+			setPersistentAgentStatuses((statuses) => statuses.map((status) => (status.id === persistentChat.agentId ? { ...status, waitsForYou: waits, activeLock: status.activeLock ?? { surface: "web", acquiredAt: Date.now() }, stepNow: undefined, activeThread: { ...status.activeThread!, inFlight: true, working: true } } : status)));
+		}
+		// Another window has the room, or its answer goes on without this one, this one holds it only in part, or this phone may only look now: leaving saves nothing over its conversation.
+		if (!savesNow() || onlyLooks) {
 			await finishLeaveRoom({ detachInFlight: true });
 			return true;
 		}
@@ -10186,6 +11770,8 @@ export function App() {
 			// socket closes: the server lands the answer by appending to the
 			// saved thread file (the landing supersedes any partial tail saved
 			// here, so what is persisted now only needs the user's message).
+			// What of the answer still arrives until then is the server's to write: here it became a message of its own.
+			answerFreezeRef.current = { backlog: [], cut: true };
 			try { await savePersistentAgentThread(persistentChat, "active", "home", itemsRef.current, queueForSave(persistentChat)); } catch {}
 			backgroundCookingRoomsRef.current.add(persistentChat.agentId);
 			await finishLeaveRoom({ detachInFlight: true });
@@ -10200,15 +11786,12 @@ export function App() {
 			// A turn the user already stopped is genuinely cancelling — leaving
 			// now keeps the stop semantics instead of detaching a doomed turn.
 			await abortCurrentTurn({ leaveAfter: true });
-			if (turnCancellingRef.current || isAssistantStreamActive(streamStateRef.current)) markCurrentAssistantInterrupted(turnInterruptedNoteRef.current ?? "Response interrupted because you left the room.");
+			if (turnCancellingRef.current || isAssistantStreamActive(streamStateRef.current)) markCurrentAssistantInterrupted(turnInterruptedNoteRef.current ?? "Response interrupted because you left the room."); // not shown
 			setTurnCancelling(false);
 			turnCancellingRef.current = false;
 			setTurnInterruptedNote(null);
 			turnInterruptedNoteRef.current = null;
 		}
-		// Leaving no longer stops a running specialist —
-		// the worker survives in the room-scoped registry and the rail's pulsing
-		// row greets the user on return. No guard dialog; nothing to warn about.
 		await finishLeaveRoom();
 		return true;
 	}
@@ -10232,7 +11815,7 @@ export function App() {
 			// so the room's chrome stays quiet as for a swap while the leave saves: the person has left it. Send waits.
 			suppressReconnectRef.current = true;
 			closeSocketForNext();
-			setConnected(false);
+			setSocketUp(false);
 			if (roomReconnectStateRef.current === "idle") setSocketSwapping(true);
 			if (options.detachInFlight) {
 				// The server's landing write parks the thread; a fresh status
@@ -10241,7 +11824,7 @@ export function App() {
 			} else {
 				const liveThread: PersistentAgentThread = { ...persistentChat, state: "live", items: itemsRef.current };
 				try {
-					await closePersistentAgentRoom(liveThread, "home", consultHeld);
+					await closePersistentAgentRoom(liveThread, "home", consultHeld || voice.feed.goesOn());
 				} catch (e) {
 					// The chat closes on the next line, so a line in it would never be
 					// read: the failed save is said on Home, where the person lands. A
@@ -10256,6 +11839,9 @@ export function App() {
 			// frame during a pass), and what is typed in it while the save above runs is the room's too. A leave that ends
 			// after the room was left already parks nothing.
 			if (persistentChatRef.current?.agentId === persistentChat.agentId) parkBox(persistentChat.agentId);
+			// Its copy ends with what came while the leave ran, unless something took it away meanwhile.
+			const kept = keptRoom(persistentChat.agentId);
+			if (kept?.conversationId === persistentChat.conversationId && drawnRef.current.length > 0) keepRoom({ ...kept, parts: drawnRef.current.map((part) => ({ ...part, items: part.items.map((item) => (item.kind === "assistant" && item.streaming ? { ...item, streaming: false } : item)) })) });
 			// The room is left: no turn of it is waited on here any more.
 			setTurnLink("live");
 			setFollowedTurn(null);
@@ -10266,6 +11852,7 @@ export function App() {
 			resetMaintainWorkflows();
 			setBusy(false);
 		}
+		if (releasingAgentId) leftAtRef.current.set(releasingAgentId, Date.now());
 		if (releasingAgentId) leftRoomRef.current = { id: releasingAgentId, at: Date.now() };
 		if (releasingAgentId && !options.detachInFlight) {
 			setPersistentAgentStatuses((statuses) => statuses.map((s) => (s.id === releasingAgentId ? { ...s, activeLock: null } : s)));
@@ -10278,6 +11865,7 @@ export function App() {
 	// connection says nothing a browser can read, so this answer comes from the room's normal requests.
 	function stopOnRoomRefusal(agentId: PersistentAgentId, error: unknown): boolean {
 		if (apiErrorCode(error) !== "room_not_yours") return false;
+		dropKeptRoom(agentId);
 		leaveRefusedRoom(agentId, (error as Error).message);
 		return true;
 	}
@@ -10287,6 +11875,7 @@ export function App() {
 	function leaveRefusedRoom(agentId: PersistentAgentId, sentence: string): void {
 		// A late answer: the person is in another room now, and this says nothing about it.
 		const open = persistentChatRef.current;
+		dropKeptRoom(agentId);
 		if (open && open.agentId !== agentId) return;
 		const home = homeWordsRef.current.get(agentId);
 		// A box that holds Home's words while the room's draft waits apart parks them with the Home words already
@@ -10308,7 +11897,10 @@ export function App() {
 			const error = await persistentAgentResponseError(res, `Failed to read the room (${res.status})`);
 			// The person may have gone on while the answer came: by Back or Forward, or to another screen from the one
 			// this read waits on. The address alone cannot say so, as leaving a room rewrites it.
-			if (addressMovesRef.current === askedAtMove && shownHashRef.current === appRouteHash(waitsOn)) stopOnRoomRefusal(agentId, error);
+			if (addressMovesRef.current === askedAtMove && shownHashRef.current === appRouteHash(waitsOn)) {
+				// An old link or bookmark: without a word it looked as if the link had opened Home on purpose.
+				if (!stopOnRoomRefusal(agentId, error) && (res.status === 404 || res.status === 410)) setHomeStatusLine(noRoomAtAddress(res.status === 410));
+			}
 		} catch {}
 	}
 
@@ -10323,19 +11915,27 @@ export function App() {
 	const shownRoom = linkedRoomTeam ? shownRoomName(linkedRoomTeam.displayName) || linkedRoomTeam.id : activeDisplay;
 	// The window title names the room a person is in, for window finders and
 	// time trackers; Home and Settings keep the app's name. The desktop window follows it.
-	const windowTitle = view === "chat" && !settingsOverlay && shownRoom ? `${shownRoom} - exxperts` : "exxperts";
+	const callRoomName = voice.callWith ? shownRoomName(persistentAgentStatuses.find((status) => status.id === voice.callWith)?.displayName) : "";
+	const windowTitle = callRoomName ? `On a call: ${callRoomName} - exxperts` : view === "chat" && !settingsOverlay && shownRoom ? `${shownRoom} - exxperts` : "exxperts";
 	useEffect(() => {
 		document.title = windowTitle;
 	}, [windowTitle]);
 	// The modal tracks the LIVE status for this room the same way the launcher's
 	// does — it renders off persistentAgentStatuses, and opening refetches so it
 	// starts from what the server says right now.
+	/** What the room at hand may do, in its settings: its folder, programs, websites and the person's other files. */
+	function openMayDo(typesPath?: unknown): void {
+		setRightsTyped((before) => (typesPath === true ? before + 1 : 0));
+		openRoomSettings("may-do");
+	}
 	function openRoomSettings(pane?: SettingsPane): void {
 		// A linked room has no settings of its own (they are its room's): no way in opens them, the keyboard's included.
 		if (inLinkedRoom) return;
+		fromMayDoList.current = null;
+		const roomId = persistentChatRef.current?.agentId;
 		setRoomSettingsPane(pane);
-		setRoomSettingsOpen(true);
 		void refreshPersistentAgentStatus();
+		void (roomId ? readRoomSettingsAhead(roomId) : Promise.resolve()).then(() => { if (persistentChatRef.current?.agentId === roomId) setRoomSettingsOpen(true); });
 	}
 	// The one line for a failed attempt, from its words: said live and again on the way in, so both read the same.
 	// The message is still above until the server hands it back. `message`: what the person sent, with its
@@ -10348,9 +11948,12 @@ export function App() {
 		const overflow = contextOverflow
 			? overflowLineOf({ modelName: name, words, messageOverWindow: messageOverWindow(message, turnModel), memoryEmpty: roomMemoryEmptyRef.current, windowSetInSetup: windowSetInAiSetup(turnModel), shared })
 			: undefined;
-		const details = providerSentence(words);
+		// The monthly limit and closed sign-ins are the app's own: no provider said anything.
+		const details = failure === "spending-limit" || failure === "sign-ins-closed" ? undefined : providerSentence(words);
 		const parts = overflow
 			? overflow.parts
+			: failure === "sign-ins-closed"
+				? signInsClosedLine(words)
 			: notOnAccount
 				? lineBeforeChooseModel(modelNotOnAccountSentence(name, turnModel.provider))
 				: notOffered
@@ -10428,45 +12031,56 @@ export function App() {
 		console.warn("[exxperts] the turn failed on the provider's sign-in:", detail);
 		setTurnSignedOut({ provider: provider || persistentChatRef.current?.model.provider || "", ...(key ? { key } : {}) });
 	}
-	const stoppedProvider = signedOutProvider ?? turnSignedOutProvider;
-	// The stop's own frame names a key connection's state: the socket's
-	// refusal (no credential at all) and a turn's failure (a key refused while
-	// still saved). Without it (an older server), the auth list tells: the
-	// sign-in providers are always on it, and one missing from it (a key
-	// provider or a gateway whose key was removed) holds a key.
-	const stoppedKey = signedOut !== null ? signedOut.key : turnSignedOut?.key;
-	const stoppedSignsIn = !stoppedKey && (!stoppedProvider || !authStatus || authStatus.providers.find((provider) => provider.id === stoppedProvider)?.oauth === true);
-	const stoppedGone = stoppedKey ? credentialGoneOf(stoppedKey) : stoppedSignsIn ? "signed-out" : signedOutProvider !== null ? "key-missing" : "key-refused";
-	const stoppedWords = credentialGoneWords(stoppedGone);
-	// A provider whose key was removed can leave the model list; its name then
-	// comes from the names table, and only an unknown id reads as "This
-	// conversation's provider".
-	const stoppedProviderLabel = stoppedProvider ? modelStatus?.providers?.find((provider) => provider.id === stoppedProvider)?.label ?? (providerDisplayName(stoppedProvider) !== stoppedProvider ? providerDisplayName(stoppedProvider) : null) : null;
+	/** The AI of a room that is signed out, as the sign-ins read last say: known before the room opens and refuses with it, so
+	 *  its line over the message box stands from the first moment and doesn't push the chat up later. */
+	const outAhead = (lock: RoomModelLock | null | undefined): string | null => (lock && authStatus && modelStatus?.providers?.find((provider) => provider.id === lock.provider)?.ready === false ? lock.provider : null);
+	const stoppedAhead = persistentSocketKey !== null && readyRoom !== persistentSocketKey && signedOut === null && !roomModelNotOffered && !stopPutRight && roomReconnectState === "idle" ? outAhead(persistentChat?.model) : null;
+	const stoppedProvider = signedOutProvider ?? turnSignedOutProvider ?? stoppedAhead;
 	// On a shared server the key's button is the admin's alone, and nobody signs in there: without it, the line names
 	// the way on that is left.
 	const stoppedRole = sharedServerRole(clientContext);
-	const stoppedKeyButton = offersCredentialButton(stoppedRole, stoppedGone === "signed-out");
-	// A refused key, and a provider a shared server has no button for, are
-	// the service's word ("Anthropic did not accept the saved key"), never
-	// the row's ("Claude API key").
-	const stoppedSubject = ((stoppedGone === "key-refused" || !stoppedKeyButton) && stoppedProvider ? providerAccountName(stoppedProvider) : undefined) ?? stoppedProviderLabel ?? "This conversation's provider";
-	const stoppedCause = stoppedGone === "key-no-workspace"
-		? `${modelDisplayName({ model: persistentChat?.model.model, modelLabel: persistentChat?.model.label, provider: persistentChat?.model.provider }) || "This conversation's model"} ${credentialGoneWhy(stoppedGone)}`
-		: stoppedRole && !stoppedKeyButton ? `${stoppedSubject} ${sharedCredentialState(stoppedGone)}` : providerCredentialClause(stoppedSubject, stoppedGone);
+	/**
+	 * What a room stopped on its sign-in or key says. `key`: the stop's own frame names a key connection's state: the
+	 * socket's refusal (no credential at all) and a turn's failure (a key refused while still saved). Without it, the auth
+	 * list tells: the sign-in providers are always on it, and one missing from it (a key provider or a gateway whose key
+	 * was removed) holds a key. `none`: the AI has no credential at all.
+	 */
+	const stopOn = (provider: string | null, key: CredentialKey | undefined, none: boolean, model: { model?: string; label?: string; provider?: string } | undefined, chooses: boolean) => {
+		const signsIn = !key && (!provider || !authStatus || authStatus.providers.find((one) => one.id === provider)?.oauth === true);
+		const gone = key ? credentialGoneOf(key) : signsIn ? "signed-out" : none ? "key-missing" : "key-refused";
+		const words = credentialGoneWords(gone);
+		// A provider whose key was removed can leave the model list; its name then
+		// comes from the names table, and only an unknown id reads as "This
+		// conversation's provider".
+		const label = provider ? modelStatus?.providers?.find((one) => one.id === provider)?.label ?? (providerDisplayName(provider) !== provider ? providerDisplayName(provider) : null) : null;
+		const keyButton = offersCredentialButton(stoppedRole, gone === "signed-out");
+		// A refused key, and a provider a shared server has no button for, are
+		// the service's word ("Anthropic did not accept the saved key"), never
+		// the row's ("Claude API key").
+		const subject = ((gone === "key-refused" || !keyButton) && provider ? providerAccountName(provider) : undefined) ?? label ?? "This conversation's provider";
+		const cause = gone === "key-no-workspace"
+			? `${modelDisplayName({ model: model?.model, modelLabel: model?.label, provider: model?.provider }) || "This conversation's model"} ${credentialGoneWhy(gone)}`
+			: stoppedRole && !keyButton ? `${subject} ${sharedCredentialState(gone)}` : providerCredentialClause(subject, gone);
+		const wayOn = keyButton
+			? gone === "key-no-workspace" ? "" : " " + t("{again} to continue this conversation.", { again: said(words.again) })
+			: !chooses ? ` ${ROOM_MODEL_READ_ONLY_LINE}`
+			: ` ${stoppedRole === "member" ? "Choose another model to continue this conversation, or tell your admin." : "Choose another model to continue this conversation."}`;
+		// At the computer the button says the rest.
+		const here = keyButton && !clientContext.remote && clientContext.sharedServer !== true && gone !== "key-no-workspace";
+		return {
+			signsIn: gone === "signed-out",
+			line: `${said(`${cause}.`)}${here ? "" : clientContext.remote ? ` ${t("{again} at the computer.", { again: said(words.again) })}` : wayOn}`,
+			...(keyButton && !clientContext.remote ? { button: said(words.button) } : {}),
+		};
+	};
 	// Someone who can only chat changes no model (roomControls): no button offers it, and the line says who can.
 	const choosesModel = roomControls(currentPersistentStatus?.sharing).changes;
-	const stoppedWayOn = stoppedKeyButton
-		? stoppedGone === "key-no-workspace" ? "" : ` ${stoppedWords.again} to continue this conversation.`
-		: !choosesModel ? ` ${ROOM_MODEL_READ_ONLY_LINE}`
-		: ` Choose another model to continue this conversation${stoppedRole === "member" ? ", or tell your admin" : ""}.`;
-	// Settings, Skills, at a skill's page when a room names one.
-	function openSkillsLibrary(skillName?: string): void {
-		setSkillsFocus(skillName ? { name: skillName } : null);
-		openSettings("skills");
-	}
+	const stopped = stopOn(stoppedProvider, signedOut !== null ? signedOut.key : turnSignedOut?.key, signedOutProvider !== null || stoppedAhead !== null, persistentChat?.model, choosesModel);
 	// Settings, AI setup, at the signed-out provider's row, to sign in again.
-	function openSignIn(providerId: string): void {
-		setAiSetupFocus(providerId ? { providerId } : null);
+	// `now`: the sign-in or the key's field opens at once, and Settings closes once it is given.
+	function openSignIn(providerId: string, now = false): void {
+		afterSignInRef.current = null;
+		setAiSetupFocus(providerId ? { providerId, ...(now ? { now: true as const } : {}) } : null);
 		openSettings("ai-setup");
 	}
 	// Memento applied from inside the open room: the server has already closed
@@ -10494,45 +12108,90 @@ export function App() {
 	// modal here declares aria-modal — so the chord no-ops instead of
 	// stacking overlays. Same fresh-render ref seam as refreshSetupStatusRef:
 	// the mount-scoped listener must call the CURRENT render's openers.
-	// Back and Forward move between Home, a room, Maintain, Memory and the
-	// dashboard as on a normal website: each change of screen is a history
+	// Back and Forward move between a page, a room and Maintain
+	// as on a normal website: each change of screen is a history
 	// entry, and the address names the screen, so a reload on a room opens it.
 	const maintainAgentId = absorbWorkflow.target?.agentId ?? reviewWorkflow.target?.agentId ?? (maintainChooserOpen ? maintainTarget?.agentId : undefined);
-	// Where the person is once no room or Maintain is shown: Memory and the dashboard stay, anything else is Home.
-	const restingRoute: AppRoute = view === "memory" || view === "scheduled" || view === "dashboard" ? { screen: view } : { screen: "home" };
+	// Where the person is once no room or Maintain is shown: Scheduled and Usage stay, anything else is All rooms.
+	const restingRoute: AppRoute = view === "scheduled" || view === "dashboard" ? { screen: view } : { screen: "home" };
 	const shownRoute: AppRoute = maintainAgentId ? { screen: "maintain", agentId: maintainAgentId }
 		: refusedRoom ? { screen: "room", agentId: refusedRoom.agentId }
 		: linkedNotOpened ? { screen: "room", agentId: linkedNotOpened, linked: true }
+		: lookingAt ? { screen: "room", agentId: lookingAt }
+		: view !== "chat" && frameWaits ? { screen: "room", agentId: frameWaits }
 		: view === "chat" && persistentChat ? (linkedRoom?.status.id === persistentChat.agentId ? { screen: "room", agentId: linkedRoom.roomId, linked: true } : { screen: "room", agentId: persistentChat.agentId })
 		: restingRoute;
 	const shownHash = appRouteHash(shownRoute);
 	// The listed room the screen shows, which the sidebar marks as open.
 	const sidebarRoomId = shownRoute.screen === "room" && !shownRoute.linked ? shownRoute.agentId : null;
+	// A move that left a room is on its way past Home, and no entry is written for it. To another room, that room's
+	// frame shows meanwhile (`passingTo`); to Maintain, Home shows for a moment.
+	const passingHomeRef = useRef(false);
+	const toldStatuses = useMemo(() => (connectionSaid || noConnection ? persistentAgentStatuses.map(withoutWork) : persistentAgentStatuses), [persistentAgentStatuses, connectionSaid, noConnection]);
+	const answeredStatuses = useAnsweredRooms(toldStatuses);
+	const phoneApp = usePhoneShell(answeredStatuses, sidebarRoomId);
+	useReadCameDue(persistentAgentStatuses, clientContext.sharedServer);
+	const dueRooms = useRoomsWithDue();
+	useNewsOnIcon(answeredStatuses, backgroundReadyRooms, dueRooms, sidebarRoomId);
+	const roomToKeep = view === "chat" && persistentChat && !linkedRoom && !inSmallWindow() && roomStatusOf(persistentChat.agentId)?.temporary === undefined ? persistentChat.agentId : null;
+	useEffect(() => { if (roomToKeep) keepLastRoom(roomToKeep); }, [roomToKeep]);
 	// The saved order of the rooms, drawn by the Rooms page and the sidebar. Every rule about it (an arrival at each
 	// change of screen, withheld on the Rooms page until that arrival's read settles, reads and saves never
 	// overlapping, a save from an earlier visit remembered and not drawn, a failed save remembered too) lives in
 	// home-room-order.ts.
-	const homeRoomOrder = useHomeRoomOrder(shownHash, sidebarRoomId, { statuses: persistentAgentStatuses, refresh: refreshPersistentAgentStatus });
+	// A move from room to room passes All rooms without showing it, which is no change of screen.
+	const orderScreenRef = useRef(shownHash);
+	if (!passingHomeRef.current || shownRoute.screen !== "home") orderScreenRef.current = shownHash;
+	const homeRoomOrder = useHomeRoomOrder(orderScreenRef.current, sidebarRoomId, { statuses: persistentAgentStatuses, refresh: refreshPersistentAgentStatus, wrote: persistentChat ? lastWroteIn(persistentChat.agentId, items) : null });
+	const remindersKnown = useRemindersKnown(persistentAgentStatuses, clientContext.sharedServer === true);
+	const roomOrderShown = useMemo(() => (remindersKnown ? homeRoomOrder.view : { ...homeRoomOrder.view, order: null, listed: null }), [homeRoomOrder.view, remindersKnown]);
 	// The archived rooms, read for the Rooms page's section and the sidebar, and again each time the person comes to
 	// All rooms after the first screen (`homeArrivals`, counted below); a pass through it on the way to a room is not.
 	const [homeArrivals, setHomeArrivals] = useState(0);
 	const archivedRooms = useArchivedRooms(persistentAgentStatuses.length, serviceBack, roomsChanged, homeArrivals);
-	// What the sidebar asked of the Rooms page: arrange mode, or Archived open at a room. The page clears each once done.
-	const [arrangeRequested, setArrangeRequested] = useState(false);
+	// What the sidebar asked of the Rooms page: Archived open at a room. The page clears it once done.
 	const [archivedFocus, setArchivedFocus] = useState<PersistentAgentId | null>(null);
 	// Create a room, from the Rooms page's card or the sidebar's + New room, on any screen.
 	// The Create a room dialog open now, if any: each opening is its own, so a late answer is matched to the dialog that asked.
 	const [createDialog, setCreateDialog] = useState<CreateDialog | null>(null);
+	// Room settings asked for from a row of the sidebar, for a room that isn't the open one.
+	const [listSettingsRoom, setListSettingsRoom] = useState<PersistentAgentId | null>(null);
+	const listSettingsPane = useRef<SettingsPane | undefined>(undefined);
+	/** The room whose settings What rooms may do opened in its place: closed, they lead back to it. */
+	const fromMayDoList = useRef<PersistentAgentId | null>(null);
+	const openMayDoFromList = (roomId: PersistentAgentId): void => {
+		void refreshPersistentAgentStatus();
+		void readRoomSettingsAhead(roomId).then(() => {
+			fromMayDoList.current = roomId;
+			setSettingsOverlay(null);
+			// The room at hand has its own window, which tells its chat what was changed.
+			if (roomId === persistentChatRef.current?.agentId && view === "chat" && !inLinkedRoom) { setRoomSettingsPane("may-do"); setRoomSettingsOpen(true); } else setListSettingsRoom(roomId);
+		});
+	};
+	const backToMayDoList = (): void => {
+		const room = fromMayDoList.current;
+		fromMayDoList.current = null;
+		if (room) setSettingsOverlay({ section: "rooms-may-do", mobileNav: false, backFrom: room });
+	};
 	const openCreateDialog = () => setCreateDialog({ askedAtMove: null });
+	const createFromIdea = ({ name, job, look }: RoomIdea) => setCreateDialog({ askedAtMove: null, startName: name, startJob: job, startLook: look });
+	// The first run asks for its room from the page: it counts as one dialog that is always open.
+	const firstRunAsk = useRef<CreateDialog>({ askedAtMove: null });
+	const firstJobLater = useFirstJobLater();
+	// The first room is on its way: the first run stays until the room shows, so All rooms never flashes between them.
+	const [firstRoomOpening, setFirstRoomOpening] = useState(false);
 	const ALL_ROOMS_ADDRESS = appRouteHash({ screen: "home" });
 	// The address the page was loaded on, or one followed before the first room list came, opened once the rooms are known.
-	const routeOnLoadRef = useRef<AppRoute | null>(parseAppRouteHash(window.location.hash));
+	// "start": it names no page, and whether that is All rooms only the list says (open-start.ts).
+	const routeOnLoadRef = useRef<AppRoute | "start" | null>(parseAppRouteHash(window.location.hash) ?? "start");
 	// Until a room's address has opened that room, Home is not shown for a moment on the way: the room's id while it opens.
-	const [openingRoomFromAddress, setOpeningRoomFromAddress] = useState<string | null>(() => routeOnLoadRef.current?.screen === "room" ? routeOnLoadRef.current.agentId : null);
+	const [openingRoomFromAddress, setOpeningRoomFromAddress] = useState<string | null>(() => routeOnLoadRef.current !== "start" && routeOnLoadRef.current?.screen === "room" ? routeOnLoadRef.current.agentId : null);
 	useEffect(() => {
 		if (!openingRoomFromAddress) return;
-		const giveUp = window.setTimeout(() => setOpeningRoomFromAddress(null), 5_000);
-		return () => window.clearTimeout(giveUp);
+		// All rooms after 5 s without the room list. A room that is on its way over a slow line keeps saying so instead: its opening ends this itself.
+		let until = performance.now() + 60_000;
+		const giveUp = window.setInterval(() => { if (document.hidden) until = performance.now() + 60_000; else if (routeOnLoadRef.current || performance.now() > until) setOpeningRoomFromAddress(null); }, 5_000);
+		return () => window.clearInterval(giveUp);
 	}, [openingRoomFromAddress]);
 	// Each entry the app makes carries its place in the history (appIndex). Set by Back or Forward: the address shown
 	// then and the place it came from. The address already moved: a screen that went elsewhere, or found nothing
@@ -10540,32 +12199,106 @@ export function App() {
 	// it was, every entry kept.
 	const historyIndexRef = useRef<number>(typeof window.history.state?.appIndex === "number" ? window.history.state.appIndex : 0);
 	const fromHistoryRef = useRef<{ shown: string; index: number } | null>(null);
-	// A move that left a room is on its way past Home, and no entry is written for it. To another room, that room's
-	// frame shows meanwhile (`passingTo`); to Maintain, Home shows for a moment.
-	const passingHomeRef = useRef(false);
 	// A move from inside a room to another room, by the room it goes to: from the click until that room shows or the move
 	// settles, that room's frame shows (`passingFrame`), as the leading tools switch a conversation in place; the leave still ends
 	// before the opening starts. `view` stays as the leave and the opening set it, so a refused leave shows the room
 	// again and an opening that fails lands on Home with its sentence.
 	// `from`: the room being left, covered by the frame until its leave has ended (`left`). `linked`: the room's linked
 	// conversation (a shared room's private side), whose own id the opening learns.
-	const [passingTo, setPassingTo] = useState<{ agentId: PersistentAgentId; linked: boolean; name: string; since: number; from: PersistentAgentId | null; left: boolean } | null>(null);
+	/** A place pressed on a phone while its room still opens: marked at once, and gone to when the room is there. */
+	const [placeAhead, setPlaceAhead] = useState<{ agentId: PersistentAgentId; since: number; place: "chat" | RoomPanelTab } | null>(null);
+	const placeAheadRef = useRef(placeAhead);
+	placeAheadRef.current = placeAhead;
+	const [passingTo, setPassingTo] = useState<{ agentId: PersistentAgentId; linked: boolean; name: string; since: number; from: PersistentAgentId | null; left: boolean; panelStands: boolean; pageLeft: (() => () => void) | null } | null>(null);
+	/** The room last gone to, and whether the panel stood open in the one left: it stays as it stands (useRoomPanel). */
+	const panelStandsFor = useRef<{ agentId: PersistentAgentId; stands: boolean } | null>(null);
 	/** Where a room's parked words are kept: by the room's own id, or by its linked conversation's once that is known.
 	 *  The ref, so the first render's copy the page-hide listener holds knows it too. */
 	const draftRoomOf = (agentId: PersistentAgentId, linked: boolean): PersistentAgentId | null => {
 		const known = linkedRoomRef.current;
 		return !linked ? agentId : known?.roomId === agentId ? known.status.id : null;
 	};
+	useSendLeft({ may: phoneApp && connected && !sendsWait, left: leftWords(), open: passingTo?.agentId ?? persistentChat?.agentId ?? null, taken: takeBackLeft });
+	const ways = useWaysOn({
+		chat: persistentChat, outgoing, takesNow: connected && !catchingUp && !persistentRoomInFlight && turnLink === "live" && roomTakesMessageNow(), switching: modelChangePending, send: (id) => queuedActionRef.current("send", id),
+		has: { providers: modelStatus?.providers, auth: authStatus, profiles: aiProfileStatus }, stopped: stoppedProvider, signsIn: stopped.signsIn,
+		may: clientContext.sharedServer !== true && !onlyLooks, mayChoose: choosesModel, remote: clientContext.remote, say: (words) => setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words })), nameOf: (lock) => modelDisplayName(lock) || "the room's AI", pick: pickConversationModel,
+	});
+	// A task on Home, on Scheduled or in its room goes on from there (task-ways.ts).
+	const afterSignInRef = useRef<(() => void) | null>(null);
+	const taskWaysMay = clientContext.sharedServer !== true && !onlyLooks;
+	useEffect(() => {
+		setTaskWays(taskWaysMay ? {
+			other: (ai) => otherAiFor(ai, ai.key ? "signed-out" : ai.cause, { providers: modelStatus?.providers, auth: authStatus, profiles: aiProfileStatus }),
+			use: async (roomId, ai, to) => {
+				const conversationId = roomStatusOf(roomId)?.activeThread?.threadId;
+				if (!conversationId) throw new Error("Open the room to choose another AI.");
+				await switchConversationModel(roomId, conversationId, to.lock);
+				if (to.sameCompany) void defaultGoesAlong({ provider: ai.provider, model: ai.model }, to.lock);
+				else ways.wentOn({ conversation: conversationId, from: { provider: ai.provider, model: ai.model }, name: modelDisplayName({ provider: ai.provider, model: ai.model, modelLabel: ai.label }) || ai.model, to: to.lock, toName: to.name, ...mayAskAgain(ai.cause, ai.quotaWay) });
+				void refreshPersistentAgentStatus();
+			},
+			signIn: (provider, then) => { openSignIn(provider, true); afterSignInRef.current = then; },
+		} : null);
+	});
+	useSendLeft({ may: !phoneApp && !noConnection, left: ways.elsewhere, open: passingTo?.agentId ?? persistentChat?.agentId ?? null, taken: ways.taken });
 	// Each move toward a room: the frame's box takes the keys again, also when the press was on the room it already goes to.
 	const [frameAsked, setFrameAsked] = useState(0);
-	/** A move toward a room starts: from inside a room, or while a pass shows, it is a pass to that room; the same room
-	 *  asked again keeps its pass and the frame's box as it is. */
+	/** The room's panel will stand open on its memory. */
+	const opensOn = (agentId: PersistentAgentId, tab: RoomPanelTab): boolean => roomPanelWillOpen((passingTo?.panelStands ?? rightPaneRef.current !== null) || panelHasUse(roomStatusOf(agentId)) === true) && !sideStands(agentId) && readRoomPanelTab(agentId) === tab;
+	const opensOnMemory = (agentId: PersistentAgentId): boolean => opensOn(agentId, "memory");
+	/** Nothing but the room itself is whole: the frame would show less, and then change. */
+	const ONLY_THE_ROOM: PageParts = { now: () => false, on: () => () => {} };
+	/** Files not seen yet come only with the room, which takes this long on a busy computer. */
+	const FILES_WITHIN_MS = 1_000;
+	/** How long a chat waits for the notes beside it, so that both change at once. */
+	const PANEL_WITHIN_MS = 200;
+	/** A short newest part waits longer for the one before it, which would push it down: that its chat is on its way is said meanwhile. */
+	const BEFORE_WITHIN_MS = 1_500;
+	/** What a room's frame still waits for: its messages, which come with its notes (readRoomAhead), or the notes alone where the messages are here. */
+	const partsOf = (status: PersistentAgentStatus): PageParts => {
+		const { id, runtime, lastMessage, notes } = status;
+		const messages = () => keptRoomFor(roomStatusOf(id), justLeft(id)) !== null;
+		if (runtime.activeThreadId && lastMessage && !messages()) return { now: messages, on: onKeptChange };
+		return {
+			now: () => (!opensOnMemory(id) || notes === 0 || notesKept(id) !== undefined) && !asksForFolder(status),
+			on: (hear) => { const stops = [onNotesKept(hear), onKeptChange(hear)]; return () => stops.forEach((stop) => stop()); },
+			within: PANEL_WITHIN_MS,
+		};
+	};
+	/**
+	 * The room says something this page hasn't got: it writes, or an answer came. Its last messages would stand at their end
+	 * and jump to where the answer begins as the room comes, so nothing but the room itself ends the picture of what is left.
+	 */
+	const saysMore = ({ id, activeThread, unseenLandedAnswer }: PersistentAgentStatus): boolean => {
+		const said = keptRoom(id)?.parts.at(-1)?.items.filter((item) => item.kind === "user" || item.kind === "assistant").at(-1);
+		return activeThread?.inFlight === true || unseenLandedAnswer !== undefined || said?.kind === "user";
+	};
+	/** Its Files haven't been seen yet: the frame has no picture of them, only the room itself. */
+	const filesToCome = (agentId: PersistentAgentId): boolean => opensOn(agentId, "files") && ownPanelPicture(agentId, "files") === null;
+	/** An empty room offers a folder where it has none, and this page doesn't know yet. */
+	const asksForFolder = ({ id, lastMessage }: PersistentAgentStatus): boolean => computerOnlyControls && !viewOnly && !lastMessage && folderKept(id) === undefined;
+	const [, setFolderReads] = useState(0);
+	/** A move toward a room starts, from a room or a page: that room's frame shows from the press; the same room asked again
+	 *  keeps its pass and the frame's box as it is. */
 	const passTo = (agentId: PersistentAgentId, name: string, leaving: boolean, linked = false): void => {
 		const from = leaving ? persistentChatRef.current?.agentId ?? null : null;
 		setFrameAsked((count) => count + 1);
+		// The frame's box takes the keys as it shows. They leave the row pressed now: taken out of the page with them in it,
+		// the sidebar has the browser work the whole room left behind out once more, before it can be put away.
+		const pressed = document.activeElement;
+		if (!isTouchScreen() && pressed instanceof HTMLElement && pressed.closest(".sidebar")) pressed.blur();
+		// A second press while the first room still opens finds no panel of a room: what the first one found holds.
+		const panelStands = passingTo ? passingTo.panelStands : from !== null && rightPaneRef.current !== null;
+		panelStandsFor.current = { agentId, stands: panelStands };
+		const to = linked ? undefined : roomStatusOf(agentId);
+		const pageLeft = passingTo || phoneWidth ? null
+			: !lastRoomPicture() && !leaving ? pictureOfLeft(document.querySelector(".landing-shell > .landing"))
+			: to ? pictureOfLeft(leaving ? workbenchRef.current : document.querySelector(".landing-shell > .landing"), filesToCome(agentId) ? { ...ONLY_THE_ROOM, within: FILES_WITHIN_MS } : saysMore(to) ? ONLY_THE_ROOM : partsOf(to))
+			: null;
 		setPassingTo((passing) => {
 			if (passing && passing.agentId === agentId && passing.linked === linked) return passing;
-			return leaving || passing ? { agentId, linked, name, since: performance.now(), from: passing?.from ?? from, left: passing?.left ?? false } : null;
+			return { agentId, linked, name, since: performance.now(), from: passing?.from ?? from, left: passing?.left ?? false, panelStands, pageLeft };
 		});
 	};
 	// What the person typed in a frame's box, by the room it is for, until that room takes it: the frame's box takes the
@@ -10591,14 +12324,29 @@ export function App() {
 		}
 		return placed;
 	}
+	/** What a room's box holds unsent, as the lists say it. Left while the room was still opening, the words are with its frame. */
+	const unsentIn = (roomId: PersistentAgentId): string => (frameDraftsRef.current.get(frameDraftKey(roomId, false))?.words ?? roomDraftsRef.current.get(roomId)?.box.text ?? "");
 	/** A room's unsent words go: its parked draft and what was typed in a frame for its box. A Forget or a Discard
 	 *  (`conversation`) takes only those, never what waits for the room's private side, a conversation of its own; a
 	 *  room that went (`room`) takes its private side's too, and what Home showed for it. */
 	function dropRoomWords(agentId: PersistentAgentId, what: "conversation" | "room"): void {
+		dropHeldOf(agentId);
+		dropKeptRoom(agentId);
 		roomDraftsRef.current.delete(agentId);
 		if (heldDraftRef.current?.agentId === agentId) heldDraftRef.current = null;
-		if (what === "room") { homeWordsRef.current.delete(agentId); forgetHomeRoom(agentId); }
+		if (what === "room") {
+			homeWordsRef.current.delete(agentId);
+			forgetHomeRoom(agentId);
+			// The files put in its box too: a new room at the same address would send them, or another file of that name.
+			changeStaged(agentId, (files) => { releaseStaged(files); return []; });
+			stagedAwayRef.current.delete(agentId);
+		}
 		for (const [key, typed] of frameDraftsRef.current) if (draftRoomOf(typed.to, typed.linked) === agentId || (what === "room" && typed.to === agentId)) frameDraftsRef.current.delete(key);
+	}
+	/** An archived room leaves the lists and Home; its unsent words wait for its restore, and go when it is deleted. */
+	function putRoomAway(agentId: PersistentAgentId): void {
+		dropKeptRoom(agentId);
+		forgetHomeRoom(agentId);
 	}
 	/** An archived room's Delete forever is on its way: the words the page holds for the room now go once it is gone, and
 	 *  nothing put there after, for a new room made at its address before the answer came. */
@@ -10621,6 +12369,10 @@ export function App() {
 		const draftRoom = draftRoomOf(agentId, linked);
 		if (!draftRoom) return "";
 		if (draftRoom === persistentChatRef.current?.agentId && textareaRef.current) return currentBox().text;
+		// On a shared server another page may have pressed Forget on the conversation these words were typed in, which the
+		// opening asks (parkedDraftForgotten): the frame doesn't show them while the list names another one.
+		const parkedIn = roomDraftsRef.current.get(draftRoom)?.conversationId;
+		if (clientContext.sharedServer && parkedIn && roomStatusOf(draftRoom)?.runtime.activeThreadId !== parkedIn) return "";
 		return homeLanding(draftRoom).box.text;
 	};
 	// The room left stays drawn behind the frame until its leave has ended.
@@ -10648,7 +12400,6 @@ export function App() {
 		}
 	}, [view, persistentChat, passingTo, linkedRoom]);
 	const nothingThereRef = useRef(false);
-	const ignorePopRef = useRef(false);
 	// Where a Back the screen refused went: a Leave right after lands there, as Back would have, adding no entry.
 	const refusedBackRef = useRef<{ hash: string; index: number } | null>(null);
 	const shownHashRef = useRef(shownHash);
@@ -10673,13 +12424,18 @@ export function App() {
 		passHeldHomeRef.current = false;
 		setHomeArrivals((count) => count + 1);
 	}, [shownHash, routeSettled]);
-	useEffect(() => {
+	// With the drawing, not after it: a move begun in between was taken for this screen's own arrival and lost, and the
+	// person stood at All rooms.
+	const hashDrawnRef = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		const newScreen = hashDrawnRef.current !== shownHash;
+		hashDrawnRef.current = shownHash;
 		if (routeOnLoadRef.current) {
 			if (shownHash === ALL_ROOMS_ADDRESS) return;
 			routeOnLoadRef.current = null;
 		}
 		if (passingHomeRef.current && shownHash === ALL_ROOMS_ADDRESS) return;
-		if (window.location.hash === shownHash || (shownHash === appRouteHash({ screen: "memory" }) && namesNoPage(window.location.hash))) {
+		if (window.location.hash === shownHash) {
 			fromHistoryRef.current = null;
 			nothingThereRef.current = false;
 			return;
@@ -10687,14 +12443,20 @@ export function App() {
 		// The person went to a screen while a move was on its way past Home: theirs is the later move, with an entry of its
 		// own, and no frame of the room the move went to stays.
 		if (passingHomeRef.current) {
+			// The same screen drawn once more, as the opening before this move settles: Back pressed the moment a room opened.
+			if (!newScreen) return;
 			passingHomeRef.current = false;
-			setPassingTo(null);
+			endPass();
+			connectHome();
 			addressMovesRef.current += 1;
 			fromHistoryRef.current = null;
 			nothingThereRef.current = false;
 		}
 		const popped = fromHistoryRef.current;
 		if (popped !== null) {
+			// Back or Forward pressed the moment a room opened: its move is still on its way, and what draws here is the
+			// opening before it settling. Taken for a move the room refused, the person's next Back went one place too far.
+			if (!newScreen && settledMoveRef.current !== addressMovesRef.current) return;
 			const stayed = popped.shown === shownHash && !nothingThereRef.current;
 			const back = popped.index - historyIndexRef.current;
 			fromHistoryRef.current = null;
@@ -10718,9 +12480,9 @@ export function App() {
 	}, [shownHash, routeSettled]);
 	/** Moves `by` entries to the one at `index`, whose screen is already shown: its popstate is not a route. */
 	function goWithoutRoute(by: number, index: number): void {
-		ignorePopRef.current = true;
+		appMoves.now = true;
 		// Never left on: a return that never arrives must not swallow the person's next Back.
-		window.setTimeout(() => { ignorePopRef.current = false; }, 1_000);
+		window.setTimeout(() => { appMoves.now = false; }, 1_000);
 		historyIndexRef.current = index;
 		window.history.go(by);
 	}
@@ -10730,18 +12492,109 @@ export function App() {
 		void followRoute({ screen: "room", agentId });
 		parkHomeWords(agentId, words, send);
 	};
+	// A new room's first job, from the press until it is sent: it stands in the chat as sent, not in the box of a page that goes.
+	const [firstWords, setFirstWords] = useState<{ agentId: PersistentAgentId; words: string; at: number } | null>(null);
+	useEffect(() => {
+		if (!firstWords) return;
+		// A room that takes long to open, and one the person types in, show the box as it is.
+		const show = () => setFirstWords(null);
+		const late = window.setTimeout(show, FIRST_WORDS_WAIT_MS);
+		window.addEventListener("beforeinput", show, true);
+		return () => { window.clearTimeout(late); window.removeEventListener("beforeinput", show, true); };
+	}, [firstWords]);
+	/** A message begun in another window of the desktop app goes on in this one's box, after what stands there. */
+	function landBegun(agentId: PersistentAgentId, { box, files }: BegunMessage): void {
+		const together = (has: BoxDraft): BoxDraft => (boxHolds(has) ? { ...has, text: [has.text, box.text].filter((words) => words.trim()).join("\n\n"), quotes: joinQuotes(has.quotes, box.quotes), ...placeOfBoth(has, box) } : box);
+		// In the box at once: the room may be left on the next line, and leaving reads what the box holds.
+		if (persistentChatRef.current?.agentId === agentId && textareaRef.current) flushSync(() => putInBox(together(currentBox())));
+		else {
+			const parked = roomDraftsRef.current.get(agentId);
+			roomDraftsRef.current.set(agentId, { box: together(parked?.box ?? EMPTY_BOX), conversationId: parked?.conversationId ?? null });
+		}
+		if (files.length === 0) return;
+		const pictures = files.map((file) => (STAGED_IMAGE_EXTENSIONS.has(file.extension) ? { ...file, previewUrl: roomFileUrl(agentId, file.name) } : file));
+		changeStaged(agentId, (staged) => [...staged, ...pictures]);
+	}
+	/** What was begun in a room's box here, its files that are up too. The box is empty then: it goes on in another window. */
+	function takeBegun(agentId: PersistentAgentId): BegunMessage | null {
+		const open = persistentChatRef.current?.agentId === agentId && !!textareaRef.current;
+		const box = open ? currentBox() : roomDraftsRef.current.get(agentId)?.box ?? EMPTY_BOX;
+		const files = (open ? stagedAttachmentsRef.current : stagedAwayRef.current.get(agentId) ?? []).filter((entry) => entry.status === "ready" && entry.name);
+		if (!boxHolds(box) && files.length === 0) return null;
+		if (open) putInBox(EMPTY_BOX);
+		else if (roomDraftsRef.current.delete(agentId)) setBoxesParked((times) => times + 1);
+		if (files.length > 0) {
+			releaseStaged(files);
+			changeStaged(agentId, (staged) => staged.filter((entry) => !files.includes(entry)));
+		}
+		return { box, files };
+	}
+	function putInBox(box: BoxDraft): void {
+		setComposerPrefill(box);
+		setComposerResetNonce((value) => value + 1);
+	}
+	// The desktop app: its icon's menu asks this page for the rooms, and a question from its small window is sent here as
+	// words written on Home are, on the open this page's own address makes.
+	const smallWindow = inSmallWindow();
+	useShellMenu(backgroundReadyRooms, {
+		open: (roomId, unsent, files) => { if (files?.length) putFilesInBox(roomId, files); if (unsent) writeToRoom(roomId, unsent, false); else void followRoute({ screen: "room", agentId: roomId }); },
+		back: (roomId, words) => {
+			const begun = readBegun(words);
+			if (begun) landBegun(begun.room ?? roomId, begun);
+			void followRoute({ screen: "room", agentId: roomId });
+		},
+		allRooms: () => void followRoute({ screen: "home" }),
+		settings: () => openSettings(),
+		looked: refreshIfNews,
+	});
+	const askedRef = useRef<Asked | null>(null);
+	const putFilesInBox = (roomId: string, files: readonly AskedFile[]) => changeStaged(roomId, (staged) => [...staged, ...files.map((file) => ({ ...file, stageId: nid(), status: "ready" as const }))]);
+	const smallWindowRef = useRef(routeOnLoadRef.current !== "start" && routeOnLoadRef.current?.screen === "room" ? routeOnLoadRef.current.agentId : null);
+	// Before the rooms are read, which opens the one in the address.
+	useEffect(() => {
+		const asked = askedRef.current = smallWindow ? takeAsked() : null;
+		if (!asked) return;
+		if (asked.files) putFilesInBox(asked.roomId, asked.files);
+		if (asked.call) return;
+		parkHomeWords(asked.roomId, asked.words, true);
+		setFirstWords({ agentId: asked.roomId, words: asked.words, at: Date.now() });
+	}, []);
+	// Asked aloud: the room is called as soon as it is there, and what was pointed at goes with the first words said.
+	useEffect(() => {
+		const asked = askedRef.current;
+		if (!asked?.call || persistentChat?.agentId !== asked.roomId || (asked.files && stagedAttachments.length === 0) || catchingUpRef.current || turnLink !== "live") return;
+		askedRef.current = null;
+		voice.call();
+	}, [persistentChat, connected, catchingUp, turnLink, stagedAttachments]);
+	// A room in a window of its own is that small window kept: the same chat alone, with the window's own buttons.
+	const roomWindow = inRoomWindow();
+	useSmallWindow(smallWindow && !roomWindow);
+	useRoomWindow(roomWindow);
+	useRoomInSight(persistentChat?.agentId ?? null);
+	useBegunMessages({ take: takeBegun, land: landBegun }, roomWindow && persistentChat && !catchingUp && turnLink === "live" ? persistentChat.agentId : null);
+	// The small window is one room's chat. Where that can't open, or closes, the app's own window says why, with the words that never went.
+	const smallWindowRoom = smallWindow && !openingRoomFromAddress ? persistentChat?.agentId ?? "" : null;
+	useEffect(() => {
+		if (smallWindowRoom !== "") return;
+		const away = window.setTimeout(() => roomWindow ? shell()?.rooms.backToApp(smallWindowRef.current) : shell()?.ask.openInApp(smallWindowRef.current, askedRef.current?.words, JSON.stringify(askedRef.current?.files ?? [])), 0);
+		return () => window.clearTimeout(away);
+	}, [smallWindowRoom]);
 	useEffect(() => {
 		const written = sendFromHomeRef.current;
 		// The refs: the room's own socket has replaced the one before it, which the states of this render may still describe.
-		if (!written || persistentChat?.agentId !== written.agentId || catchingUpRef.current || turnLink !== "live" || wsRef.current?.readyState !== WebSocket.OPEN) return;
+		if (!written || persistentChat?.agentId !== written.agentId || (askedRef.current?.files && stagedAttachments.length === 0) || catchingUpRef.current || turnLink !== "live" || wsRef.current?.readyState !== WebSocket.OPEN) return;
 		sendFromHomeRef.current = null;
+		setFirstWords(null);
 		if (written.move !== addressMovesRef.current || currentBox().text !== written.box || !sendFromBox(written.words, false)) return;
+		askedRef.current = null;
+		// Enter on Home's words while the room opened: they have gone now.
+		dropHeldOf(written.agentId);
 		// The person's own draft in that box, put back once the words from Home have gone.
 		const { draft } = written;
 		if (heldDraftRef.current?.agentId === written.agentId) heldDraftRef.current = null;
 		setComposerPrefill(draft);
 		setComposerResetNonce((value) => value + 1);
-	}, [persistentChat, connected, catchingUp, turnLink]);
+	}, [persistentChat, connected, catchingUp, turnLink, stagedAttachments]);
 	// Review memory on an overflow line: the room is left the way Home leaves it, then Maintain opens on Review for it.
 	// Maintain waits for no room to be open, so Review starts once the leave has rendered.
 	const reviewAfterLeaveRef = useRef<MaintainTarget | null>(null);
@@ -10763,13 +12616,47 @@ export function App() {
 		setMaintainTarget(target);
 		void startPruneMemoryWorkflow(target);
 	}, [persistentChat]);
+	// What a phone may do is changed at the computer while the phone's page is open. The computer ends its connection as it
+	// does, so each loss and each return asks again. The room it is in goes on as a page to read, and opens again with full access.
+	useEffect(() => { if (clientContext.remote) void refreshRemoteClientContext(); }, [connected, clientContext.remote]);
 	useEffect(() => {
+		const root = document.documentElement;
+		root.classList.toggle("looks-only", onlyLooks);
+		const open = persistentChatRef.current;
+		if (onlyLooks && open) {
+			setLookingAt(open.agentId);
+			void goHome();
+		} else if (!onlyLooks && lookingAt) {
+			const status = roomStatusOf(lookingAt);
+			// The page to read stands until the room is there.
+			void asMove(async (stillWanted) => { if (status) await openRoomFromAddress(status, stillWanted); if (stillWanted()) setLookingAt(null); });
+		}
+	}, [onlyLooks]);
+	/** All rooms, or a person's only room; null while the rooms aren't read. A room open in another window is that window's. */
+	const startRoute = (): AppRoute | null => {
+		if (startsOnList()) return { screen: "home" };
+		if (!roomListAnswered) return null;
+		const [only, more] = persistentAgentStatuses.filter((status) => status.exists && !status.temporary);
+		return only && !more && !roomIsBroken(only) && only.activeLock?.surface !== "web" ? { screen: "room", agentId: only.id } : { screen: "home" };
+	};
+	const startRouteRef = useRef(startRoute);
+	startRouteRef.current = startRoute;
+	const hiddenAtStart = useSyncExternalStore(watchHidden, () => document.hidden && routeOnLoadRef.current === "start");
+	useEffect(() => {
+		if (routeOnLoadRef.current === "start") {
+			// Nobody sees it yet, as when the computer starts it by itself: a room opened now would count its new answer as read.
+			const start = startRoute();
+			if (!start || (hiddenAtStart && start.screen === "room")) return;
+			routeOnLoadRef.current = start;
+			window.history.replaceState(window.history.state, "", appRouteHash(start));
+			setOpeningRoomFromAddress(start.screen === "room" ? start.agentId : null);
+		}
 		const route = routeOnLoadRef.current;
 		if (!route || route.screen === "home") return;
-		if (route.screen === "memory" || route.screen === "scheduled" || route.screen === "dashboard") {
+		if (route.screen === "scheduled" || route.screen === "dashboard") {
 			routeOnLoadRef.current = null;
-			// An address the page had before becomes today's, with no entry of its own; one that names no page stays as typed.
-			if (!namesNoPage(window.location.hash)) window.history.replaceState(window.history.state, "", appRouteHash(route));
+			// An address the page had before becomes today's, with no entry of its own.
+			window.history.replaceState(window.history.state, "", appRouteHash(route));
 			setView(route.screen);
 			return;
 		}
@@ -10787,11 +12674,25 @@ export function App() {
 		if (route.screen === "room") void (route.linked ? openLinkedRoom(status, stillWanted) : openRoomFromAddress(status, stillWanted)).finally(() => setOpeningRoomFromAddress(null));
 		else if (maintainGone()) void openRoomFromAddress(status, stillWanted);
 		else openMaintainChooser({ agentId: status.id, displayName: shownRoomName(status.displayName) || status.id });
-	}, [persistentAgentStatuses]);
+	}, [persistentAgentStatuses, roomListAnswered, hiddenAtStart]);
+	// Usage has a page of its own on a shared server alone. Anywhere else it is a page of Settings: loaded at its address, that opens over All rooms once the server has said which it is.
+	useLayoutEffect(() => {
+		if (view !== "dashboard" || !knownOnThisComputer()) return;
+		window.history.replaceState(window.history.state, "", appRouteHash({ screen: "home" }));
+		setView("home");
+		openSettings("usage");
+	}, [view, clientContext]);
 	// A room opens from its address as its card opens it: a conversation waiting there is resumed. An empty
 	// one a save or Forget prepared is retired for a fresh one, unless another window has the room open on it,
 	// or the person is a member of the room, who can only chat: retiring it would change the room.
-	const openRoomFromAddress = (status: PersistentAgentStatus, stillWanted?: () => boolean): Promise<void> => {
+	const openRoomFromAddress = async (listed: PersistentAgentStatus, stillWanted?: () => boolean, /** The list was read for this very move. */ readNow = false): Promise<void> => {
+		// Asked of the server's answer: an address opens its room before this page has drawn with it.
+		const { remote, capability } = knownRemoteClientContext() ?? await fetchRemoteClientContext();
+		if (stillWanted?.() === false) return;
+		if (remote && capability !== "full") return setLookingAt(listed.id);
+		// The list may be from before another device began the room's conversation. Starting one beside it would leave that one's question with nobody to answer it.
+		const status = readNow || listed.runtime.activeThreadId ? listed : (await freshRoomStatus(listed.id).catch(() => undefined)) ?? listed;
+		if (stillWanted?.() === false) return;
 		// An empty conversation whose model can't run opens as it is, with its notice and the way to another model.
 		const prepared = !!(status.activeThread?.preparedByBoundary ?? status.activeThread?.preparedByCheckpoint) && !!status.models?.conversation.effective;
 		const shownElsewhere = status.activeLock?.surface === "web";
@@ -10799,6 +12700,52 @@ export function App() {
 		const waiting = (!prepared || shownElsewhere || chatsOnly) && (status.runtime.state === "standby" || status.runtime.state === "active") && !!status.runtime.activeThreadId;
 		return waiting ? openPersistentAgentResume(status, stillWanted) : openPersistentAgent(status, stillWanted);
 	};
+	// The room under the pointer, or the one just pressed, is read before it opens (read-ahead.ts), so its messages are
+	// there with its frame. Only read: opening it, and all that changes it, waits for the press and for the room left.
+	const readRoomAhead = (agentId: PersistentAgentId, pressed: boolean): void => {
+		const status = roomStatusOf(agentId);
+		const threadId = status?.runtime.activeThreadId;
+		if (!status?.exists || agentId === persistentChatRef.current?.agentId || (status.activeLock && !status.answeringDetached && !justLeft(agentId))) return;
+		const readFrom = keptDrops(), signedInFrom = keptEmptied();
+		// Its memory too, where its panel will open on it: the chat waits a moment for it, so that both change at once.
+		const notesHere = opensOnMemory(agentId) ? Promise.all([readNotesAhead(agentId, () => fetchMemoryEntries(agentId)), readRecentAhead(agentId), readArchiveAhead(agentId)]).catch(() => undefined) : null;
+		// Whether it has a folder too, and when it asks, which stand under the message box: an empty room's suggestions hang on it, and the line under an answer that asks for one.
+		const folderHere = !computerOnlyControls || viewOnly || folderKept(agentId) !== undefined ? null : Promise.all([readCommands(agentId).then((commands) => {
+			if (keptEmptied() !== signedInFrom) return;
+			keepAhead(commandsKey(agentId), commands);
+			keepFolder(agentId, workspaceHintOf(agentId, commands.folder));
+			setFolderReads((count) => count + 1);
+		}), readWorksIn(agentId).then((places) => {
+			if (keptEmptied() !== signedInFrom) return;
+			keepAhead(worksInKept(agentId), places);
+			setFolderReads((count) => count + 1);
+		})]).catch(() => undefined);
+		// And its files, where the panel will open on them.
+		const onFiles = opensOn(agentId, "files"), readFiles = () => (filesKept(agentId) ? null : listRoomFiles(agentId).then((files) => { if (keptDrops() === readFrom && !filesKept(agentId)) keepFiles(agentId, files); }).catch(() => undefined));
+		const shelfHere = onFiles ? readFiles() : null;
+		const foldersHere = onFiles && computerOnlyControls ? readFoldersAhead(agentId).catch(() => undefined) : null;
+		if (!threadId) return;
+		void readAhead(agentId, threadId, pressed, async (signal) => {
+			const began = performance.now(), record = await fetchPersistentAgentThread(agentId, threadId, signal);
+			const items = loadedThreadItems(record.items);
+			// A newest part this short stands under the one before it.
+			let before: EarlierMessages | null = null;
+			const beforeHere = turnCount(items) > SHORT_PART_TURNS || clientContext.sharedServer ? null : newestEarlier(agentId, threadId, signal).then((read) => { before = read; }).catch(() => undefined);
+			// Whether the files its answers made are still there stands on their chips.
+			const filesHere = shelfHere ?? (items.some((item) => item.kind === "tool" || (item.kind === "user" && item.attachments?.length)) ? readFiles() : null);
+			const within = (what: Promise<unknown>, ms: number) => Promise.race([what, new Promise((resolve) => setTimeout(resolve, ms))]);
+			await Promise.all([
+				within(Promise.all([notesHere, folderHere, foldersHere, filesHere, readTasksAhead(agentId, items), readPicturesAhead(agentId, items).catch(() => undefined)]), PANEL_WITHIN_MS),
+				beforeHere && within(beforeHere, Math.max(PANEL_WITHIN_MS, began + BEFORE_WITHIN_MS - performance.now())),
+			]);
+			keepAsRead(status, record, readFrom, before);
+			readLinesAhead(agentId, items.flatMap((item) => (item.kind === "system" && item.learned?.saveId && !item.learned.upgrade ? [item.learned.saveId] : [])));
+			return record;
+		})?.catch(() => undefined);
+	};
+	const readRoomAheadRef = useRef(readRoomAhead);
+	readRoomAheadRef.current = readRoomAhead;
+	useEffect(() => watchRoomLinks((agentId, pressed) => readRoomAheadRef.current(agentId, pressed), stopReadAhead), []);
 	// A room's linked room (room-additions.ts) opens as a room opens from its address, found, or made if the person
 	// has none yet. When it can't be, its own screen says so: opening the room in its place would put what the
 	// person meant for the linked room in front of everyone. A page that gives rooms none opens the room.
@@ -10823,18 +12770,61 @@ export function App() {
 	const applyRouteRef = useRef<(route: AppRoute) => Promise<void>>(async () => {});
 	// Counts Back, Forward and followed addresses, so a read can tell it was overtaken.
 	const addressMovesRef = useRef(0);
+	/** The last of them that has ended. */
+	const settledMoveRef = useRef(0);
+	// What lay behind Settings as Usage was opened from it: the way back leads there, with Settings over it as before.
+	const usageFromRef = useRef<AppRoute | null>(null);
+	const backFromUsage = (): void => {
+		const from = usageFromRef.current;
+		usageFromRef.current = null;
+		void (from ? followRoute(from) : Promise.resolve()).then(() => openSettingsRef.current());
+	};
 	/** A move to `route` (Back, Forward, a sidebar row or link) that, once settled, lets the address follow the screen, also when the opening failed. Refs and a state setter only, so the first render's copy serves the history listener. */
-	function followRoute(route: AppRoute): Promise<void> {
+	function followRoute(route: AppRoute | null): Promise<void> {
+		// An address that names no page, Home's before 0.18 among them.
+		route ??= startRouteRef.current() ?? { screen: "home" };
+		// A room's own window shows that room alone: another one, chosen in the search there, opens in the app's own window.
+		if (inRoomWindow() && route.screen === "room" && !route.linked && smallWindowRef.current && route.agentId !== smallWindowRef.current) return Promise.resolve(backIntoApp(smallWindowRef.current, route.agentId));
+		// Usage opens in Settings over the screen there is, whose address comes back.
+		if (route.screen === "dashboard" && knownOnThisComputer()) {
+			openSettingsRef.current("usage");
+			// All rooms, still held as the page's first address, would keep Usage's in its place.
+			const first = routeOnLoadRef.current;
+			if (first && first !== "start" && first.screen === "home") routeOnLoadRef.current = null;
+			setRouteSettled((count) => count + 1);
+			return Promise.resolve();
+		}
 		const move = applyRouteRef.current(route);
 		const thisMove = addressMovesRef.current;
 		return move.finally(() => settleMove(thisMove));
 	}
+	// A link in an answer to a place of the app (guide-places.ts), pressed.
+	const openPlaceRef = useRef<(place: GuidePlace) => void>(() => {});
+	openPlaceRef.current = (place) => {
+		const [where, page] = place.split("/") as [string, string | undefined];
+		if (where === "settings") openSettings(page as SettingsSection);
+		else if (where === "room-settings") openRoomSettings(page === "may-do" && clientContext.sharedServer ? undefined : page as SettingsPane);
+		else if (where === "room") { choosePanelTab(page === "workspace" ? "computer" : page as RoomPanelTab); setRightPane({ kind: "attachments" }); }
+		else void followRoute({ screen: ({ rooms: "home", scheduled: "scheduled", usage: "dashboard" } as const)[place as "rooms" | "scheduled" | "usage"] });
+	};
+	useEffect(() => setGuidePlaceOpener((place) => openPlaceRef.current(place)), []);
+	function endPass(): void {
+		setPassingTo(null);
+		setFrameWaits(null);
+	}
+	/** No room open at the end of a move: the page makes the connection of its own that the move left out. */
+	function connectHome(): void {
+		if (!persistentChatRef.current && wsRef.current === null) setSessionVersion((v) => v + 1);
+	}
 	/** The end of move `thisMove`: the address may follow the screen again. An older move settling says nothing of the newer one still running. */
 	function settleMove(thisMove: number): void {
 		if (addressMovesRef.current !== thisMove) return;
+		settledMoveRef.current = thisMove;
 		passingHomeRef.current = false;
-		setPassingTo(null);
+		// A room that waits for the connection keeps its frame until it opens, or the person goes elsewhere.
+		if (waitingMoveRef.current !== thisMove) endPass();
 		setRouteSettled((count) => count + 1);
+		connectHome();
 	}
 	/**
 	 * A room the person opens other than by its address (a card's Enter or Resume, Memory's link, a toast's Open, a
@@ -10855,9 +12845,10 @@ export function App() {
 		const stillWanted = () => addressMovesRef.current === thisMove;
 		setRefusedRoom(null);
 		setLinkedNotOpened(null);
-		// An address still waiting for the rooms (below) is overtaken. One for Home waits for nothing and is left as it is.
-		const waitingRoute = routeOnLoadRef.current?.screen;
-		if (waitingRoute === "room" || waitingRoute === "maintain") {
+		setLookingAt(null);
+		// An address still waiting for the rooms (below) is overtaken. One for a page waits for nothing and is left as it is.
+		const waitingRoute = routeOnLoadRef.current;
+		if (waitingRoute === "start" || waitingRoute?.screen === "room" || waitingRoute?.screen === "maintain") {
 			routeOnLoadRef.current = null;
 			setOpeningRoomFromAddress(null);
 		}
@@ -10873,12 +12864,17 @@ export function App() {
 		if (routeRoom !== undefined && view === "chat" && persistentChat?.agentId === routeRoom && !leavingRoomRef.current) return;
 		const leaving = view === "chat";
 		if (route.screen === "room") passTo(route.agentId, roomFrameName(route.agentId), leaving, !!route.linked);
-		else if (!leaving) setPassingTo(null);
+		else if (!leaving) endPass();
+		// The next room is read while the room left is saved, never opened before that has ended. The room being left again:
+		// what the server says of it changes with the leave, so it is read after.
+		const besideLeave = leaving && route.screen === "room" && !route.linked && persistentChatRef.current?.agentId !== route.agentId;
+		if (route.screen === "room" && !route.linked) readRoomAhead(route.agentId, true);
+		const listed = besideLeave ? fetchPersistentAgentStatuses().catch(() => null) : null;
 		if (leaving) {
 			passingHomeRef.current = route.screen !== "home";
 			if (!(await goHome())) return;
 			// A pass's frame stays over the room left until it is gone, also when the person chose another screen meanwhile.
-			if (route.screen !== "room" && stillWanted()) setPassingTo(null);
+			if (route.screen !== "room" && stillWanted()) endPass();
 		}
 		if (!stillWanted()) return;
 		if (route.screen === "room" || route.screen === "maintain") {
@@ -10887,10 +12883,13 @@ export function App() {
 			if (!roomListAnswered) {
 				routeOnLoadRef.current = route;
 				if (route.screen === "room") setOpeningRoomFromAddress(route.agentId);
+				// And on the same screen: under any other, Home too, the address was taken back and the room never opened.
+				setView("home");
 				return;
 			}
 			// Leaving changed what the list says of the room left, which a later move may be going back to.
-			const statuses = leaving ? await fetchPersistentAgentStatuses().catch(() => persistentAgentStatuses) : persistentAgentStatuses;
+			// A room made since the last list, as a notification's link can name, is not in it yet either.
+			const statuses = leaving || !persistentAgentStatuses.some((candidate) => candidate.id === route.agentId) ? (await listed) ?? await fetchPersistentAgentStatuses().catch(() => persistentAgentStatuses) : persistentAgentStatuses;
 			if (!stillWanted()) return;
 			const status = statuses.find((candidate) => candidate.id === route.agentId);
 			if (!status) {
@@ -10901,7 +12900,7 @@ export function App() {
 			if (route.screen === "room" && route.linked) await openLinkedRoom(status, stillWanted);
 			else if (route.screen === "room" || maintainGone()) {
 				setLinkedRoom(null);
-				await openRoomFromAddress(status, stillWanted);
+				await openRoomFromAddress(status, stillWanted, statuses !== persistentAgentStatuses);
 			} else openMaintainChooser({ agentId: status.id, displayName: shownRoomName(status.displayName) || status.id });
 			return;
 		}
@@ -10911,8 +12910,15 @@ export function App() {
 		if (typeof window.history.state?.appIndex !== "number") window.history.replaceState(entryState(historyIndexRef.current), "");
 		const onPop = (event: PopStateEvent) => {
 			// The return from a refused move: already where the screen is.
-			if (ignorePopRef.current) {
-				ignorePopRef.current = false;
+			if (appMoves.now) {
+				appMoves.now = false;
+				return;
+			}
+			// With Settings open, Back and Forward close it first, as Escape does (on a phone the pane goes back to the
+			// list), and the page behind stays where it is. An address typed or followed has no place yet and goes on.
+			const place = event.state?.appIndex;
+			if (typeof place === "number" && place !== historyIndexRef.current && document.querySelector(".settings-dialog") && closeTopLayer()) {
+				goWithoutRoute(historyIndexRef.current - place, historyIndexRef.current);
 				return;
 			}
 			refusedBackRef.current = null;
@@ -10927,6 +12933,53 @@ export function App() {
 		window.addEventListener("popstate", onPop);
 		return () => window.removeEventListener("popstate", onPop);
 	}, []);
+
+	const sideOffered = view === "chat" && persistentChat !== null && !viewOnly && !inLinkedRoom && !clientContext.sharedServer;
+	useAppKeys({
+		...(sideOffered ? { side: () => openSideChat(markedInChat()) } : {}),
+		...(viewOnly ? {} : { newRoom: () => { closeSidebarOnPhone(); openCreateDialog(); } }),
+		...(view === "chat" && persistentChat && !inLinkedRoom ? { panel: () => {
+			const open = rightPane;
+			if (open && open.kind !== "attachments" && open.kind !== "side") return closePaneFile();
+			if (open?.kind !== "attachments") {
+				openSidePanel(memoryTabRoom ? readRoomPanelTab(persistentChat?.agentId) : "files");
+				requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('.room-places [aria-selected="true"], .att-head .panel-tab[aria-selected="true"]')].find((tab) => tab.getClientRects().length > 0)?.focus());
+				return;
+			}
+			// As its own button does, but the keys go on to the message box (useKeysBackToChat): the same key opens it again.
+			keepRoomPanelClosed(true, persistentChatRef.current?.agentId);
+			setRightPane(null);
+			setMemoryAt(null);
+		} } : {}),
+		uncoverChat: () => {
+			if (artifactMaximized) setArtifactMaximized(false);
+			if (browserFull) setBrowserFull(false);
+			// Up to this width what is beside the chat lies over it.
+			if (rightPane && panelCovers()) setRightPane(null);
+		},
+	});
+
+	// The desktop app's menus say what is open and do what the page can (desktop/app-menu.ts).
+	const menuRoom = view === "chat" && persistentChat && !inLinkedRoom ? persistentChat.agentId : null;
+	useAppMenu({
+		rooms: useMemo(() => roomGroups(persistentAgentStatuses.filter((status) => !roomIsBroken(status)), roomOrderShown.order ?? roomOrderShown.listed, roomOrderShown.lastUsed, false).yours.map((status) => roomRow(status, backgroundReadyRooms.has(status.id) || answerIsNew(status))), [persistentAgentStatuses, roomOrderShown, backgroundReadyRooms]),
+		openRoom: menuRoom,
+		place: menuRoom && rightPane?.kind === "attachments" ? panelTab : null,
+		places: roomPanelTabs(clientContext),
+		...(clientContext.sharedServer ? {} : { side: rightPane?.kind === "side" }),
+		page: view === "home" ? "rooms" : view === "scheduled" ? "scheduled" : null,
+		makesRooms: !viewOnly,
+		changesRoom: !viewOnly && roomControls(currentPersistentStatus?.sharing).changes,
+	}, {
+		newRoom: () => { closeSidebarOnPhone(); openCreateDialog(); },
+		settings: () => openSettings(),
+		roomSettings: () => openRoomSettings(),
+		addFiles: () => attachFileInputRef.current?.click(),
+		side: () => { if (rightPane?.kind === "side") setRightPane(besideNow()); else if (sideOffered) openSideChat(markedInChat()); },
+		place: (place) => { if (rightPane?.kind === "attachments" && panelTab === place) closeSidePanel(); else openSidePanel(place); },
+		openRoom: (agentId) => void followRoute({ screen: "room", agentId }),
+		page: (page) => void followRoute({ screen: page === "rooms" ? "home" : "scheduled" }),
+	});
 
 	const settingsChordRef = useRef<(event: KeyboardEvent) => void>(() => {});
 	settingsChordRef.current = (event: KeyboardEvent) => {
@@ -10961,23 +13014,34 @@ export function App() {
 	// The Settings sections host the existing pages unchanged; the overlay only
 	// frames them. Web search stays its own section because it already is its
 	// own component; the Remote access section is absent on remote devices.
+	const roomsAi: RoomsAi = {
+		rooms: !settingsOverlay ? [] : persistentAgentStatuses.flatMap((status) => roomAnswersWith(status, roomNameOf(status)) ?? []),
+		use: async (room, lock) => {
+			await giveRoomAi(room, lock, (conversationId, model, notice) => { if (persistentChatRef.current?.conversationId === conversationId) adoptSwitchedConversationModel(conversationId, model, notice); });
+			void refreshPersistentAgentStatus();
+		},
+	};
 	const settingsOverlayNode = settingsOverlay ? (
-		<SettingsOverlay
-			key={settingsOverlay.mobileNav ? "nav" : "section"}
+		<RoomsAiProvider value={roomsAi}><SettingsOverlay
+			key={settingsOverlay.began ?? (settingsOverlay.mobileNav ? "nav" : "section")}
 			active={settingsOverlay.section}
 			initialMobileNav={settingsOverlay.mobileNav}
-			onSelect={(section) => { void (async () => { if (section === settingsOverlay.section || await confirmLeavingGlobalInstructions("Leave")) setSettingsOverlay({ section, mobileNav: false }); })(); }}
+			editAgain={editAgain}
+			onSelect={(section) => { void (async () => { if (section === settingsOverlay.section || await confirmLeavingGlobalInstructions("Leave")) setSettingsOverlay((now) => ({ section, mobileNav: false, began: now?.began ?? (now?.mobileNav ? "nav" : "section") })); })(); }}
 			onClose={() => { void (async () => { if (await confirmLeavingGlobalInstructions("Close")) setSettingsOverlay(null); })(); }}
+			// The phone app has these in its More, beside Settings.
+			foot={phoneApp ? undefined : <SettingsFoot {...(clientContext.sharedServer ? { usage: { hint: SHARED_USAGE_NAV_HOVER, onOpen: () => { void (async () => { if (!(await confirmLeavingGlobalInstructions("Close"))) return; setSettingsOverlay(null); if (view !== "dashboard") usageFromRef.current = parseAppRouteHash(window.location.hash); void followRoute({ screen: "dashboard" }); })(); } } } : {})} />}
 			sections={[
 				{
 					id: "ai-setup",
 					label: "AI models",
 					content: (
 						<div className="landing ai-setup-page">
-							<AiProfileSwitcherSection status={aiProfileStatus} authStatus={authStatus} onRefresh={() => { void refreshAiProfileStatus(); void refreshPersistentAgentStatus(); }} onRefreshAuth={refreshAuthStatus} onSignedIn={() => setTurnSignedOut(null)} focus={aiSetupFocus} serviceBack={serviceBack} />
+							<AiProfileSwitcherSection status={aiProfileStatus} authStatus={authStatus} onRefresh={() => { void refreshAiProfileStatus(); void refreshPersistentAgentStatus(); }} onRefreshAuth={refreshAuthStatus} onSignedIn={() => { setTurnSignedOut(null); afterSignInRef.current?.(); afterSignInRef.current = null; if (aiSetupFocus?.now) { setAiSetupFocus(null); setSettingsOverlay(null); } }} focus={aiSetupFocus} serviceBack={serviceBack} more={<>{!clientContext.sharedServer && <NotesByPageRow refreshKey={(aiProfileStatus?.profiles ?? []).filter((profile) => profile.ready).map((profile) => profile.id).join()} onOpen={() => openSettings("notes-by")} />}<WebSearchPageRow onOpen={() => openSettings("web-search")} /></>} />
 						</div>
 					),
 				},
+				...(clientContext.sharedServer ? [] : [{ id: "usage" as const, label: "Usage", title: "What you've used, and what it cost", content: <div className="landing dashboard-page"><Dashboard onLeave={() => setSettingsOverlay(null)} /></div> }]),
 				{
 					id: "instructions",
 					label: "Instructions",
@@ -10988,17 +13052,19 @@ export function App() {
 						</div>
 					),
 				},
-				{ id: "skills", label: "Skills", title: "Know-how your rooms can use", content: <SkillsPage serviceBack={serviceBack} focus={skillsFocus} /> },
+				{ id: "skills", label: "Skills", title: "Know-how your rooms can use", content: <SkillsPage serviceBack={serviceBack} onConnector={(name) => { setConnectorsFocus({ name }); openSettings("connectors"); }} /> },
 				{
 					id: "connectors",
 					label: "Connectors",
 					title: "External tools your rooms can reach",
+					again: () => setConnectorsList((count) => count + 1),
 					content: (
 						<div className="landing ai-setup-page connectors-page">
-							<ConnectorsPage serviceBack={serviceBack} focus={connectorsFocus} onOpenRoom={(agentId) => { setSettingsOverlay(null); window.location.hash = appRouteHash({ screen: "room", agentId }); }} />
+							<ConnectorsPage serviceBack={serviceBack} focus={connectorsFocus} toList={connectorsList} onOpenRoom={(agentId) => { setSettingsOverlay(null); window.location.hash = appRouteHash({ screen: "room", agentId }); }} />
 						</div>
 					),
 				},
+				...(clientContext.sharedServer ? [] : [{ id: "notes-by" as const, label: "Taking notes", content: <NotesByPage /> }]),
 				{
 					id: "web-search",
 					label: "Web search",
@@ -11009,17 +13075,31 @@ export function App() {
 						</div>
 					),
 				},
+				...(clientContext.sharedServer ? [] : [{ id: "privacy" as const, label: "Privacy and data", content: <PrivacySection onOpen={openSettings} atComputer={computerOnlyControls} importRoom={roomForImport(persistentAgentStatuses)} /> }, { id: "rooms-may-do" as const, label: ROOMS_MAY_DO, content: <RoomsMayDo rooms={roomGroups(persistentAgentStatuses, roomOrderShown.order ?? roomOrderShown.listed, roomOrderShown.lastUsed, false).yours} back={settingsOverlay.backFrom} onOpen={openMayDoFromList} mayChange={computerOnlyControls} onChanged={() => { setRoomSettingsChanged((count) => count + 1); void refreshPersistentAgentStatus(); }} /> }]),
+				{ id: "all-rooms-row", label: "Instructions", content: <PageRow opens="instructions" label="Instructions for all rooms" sub="Every room follows them, as well as its own." onOpen={() => openSettings("instructions")} /> },
+				...(computerOnlyControls && !clientContext.sharedServer ? [{ id: "your-name" as const, label: "Your name", content: <YourNameSection /> }] : []),
 				{ id: "appearance", label: "Appearance", content: <AppearancePane appearance={appearance} onSetAppearance={setAppearance} /> },
+				...(clientContext.sharedServer ? [] : [{ id: "awake" as const, label: "Staying awake", content: <div className="landing ai-setup-page"><PaneHeader title="Staying awake" /><div className="settings-rows"><KeepAwakeRows /></div></div> }]),
+				...(shell() ? [{ id: "menu-bar" as const, label: "Menu bar", content: <MenuBarRows /> }, { id: "updates" as const, label: "Updates", content: <UpdateRow /> }] : []),
+				...(voice.available && !clientContext.remote ? [{
+					id: "voice" as const,
+					label: "Voice",
+					title: "Dictate, or talk to a room and hear it answer",
+					again: () => setVoiceFirst((count) => count + 1),
+					content: <VoiceSettingsSection onTalkKeyChange={voice.setTalkKey} toFirst={voiceFirst} />,
+				}] : []),
+				...(phoneApp ? [{ id: "remote" as const, label: "This phone", content: <div className="landing ai-setup-page remote-access-shell"><PaneHeader title="This phone" /><RemoteAccessPage /></div> }] : []),
 				...(computerOnlyControls ? [{
 					id: "remote" as const,
 					label: "Phone access",
 					content: (
 						<div className="landing ai-setup-page remote-access-shell">
-							<PaneHeader title="Phone access" line="Use exxperts on your phone, over Tailscale. Nothing goes through a cloud." />
+							<PaneHeader title="Phone access" />
 							<RemoteAccessPage />
 						</div>
 					),
 				}] : []),
+				...(computerOnlyControls && !clientContext.sharedServer ? [{ id: "copy" as const, label: "Copy and move", title: "Your rooms in one file, to keep or to take along", content: <CopySection onRoomsCame={() => void refreshPersistentAgentStatus()} onOpenRoom={(agentId) => { setSettingsOverlay(null); window.location.hash = appRouteHash({ screen: "room", agentId }); }} onOpenAccounts={() => openSettings("ai-setup")} /> }] : []),
 				// Local-only like Remote access: switching restarts this computer's
 				// server and rotates the sign-in token, which a remote device can
 				// neither survive nor complete.
@@ -11034,76 +13114,233 @@ export function App() {
 					),
 				}] : []),
 			]}
-		/>
+		/></RoomsAiProvider>
 	) : null;
 	// While the banner says the connection is lost, Home's strip does not say
 	// the same outage again in its own words: a line that is only the service
 	// sentence is not shown, and one that gives it as the reason shows the rest.
 	// The reconnect does the same to the line itself.
-	const homeStripLine = showConnectionLost ? withoutServiceLine(persistentResumeError) : persistentResumeError;
+	const homeError = persistentResumeError && homeLineHolds(persistentResumeError, persistentAgentStatuses) ? persistentResumeError : null;
+	const homeStripLine = !showConnectionLost && !noConnection ? homeError : homeError === ROOM_OPENS_WHEN_BACK ? null : withoutServiceLine(homeError);
 	// A room made from Create a room opens the way its card's Enter would, on the room's conversation model, from
 	// wherever the dialog was opened; without a model that can run it is listed and waits. It is called through a
 	// ref, so it reads the screen as it is when the answer comes: a dialog closed before then (another one may be
 	// open), or a move made since the room was asked for, leaves the screen where the person took it. The opening is
 	// a move (`asMove`): a later move overtakes it, and it passes Home without an entry there.
-	async function openCreatedRoom(created: PersistentAgentCreateResponse | null, dialog: CreateDialog): Promise<void> {
-		const asking = createDialog === dialog;
+	// `firstJob` goes to the room as its first message once it is open; a room not opened now keeps it in its box.
+	async function openCreatedRoom(created: PersistentAgentCreateResponse | null, dialog: CreateDialog, firstJob: string): Promise<void> {
+		const asking = createDialog === dialog || dialog === firstRunAsk.current;
 		const wanted = asking && dialog.askedAtMove === addressMovesRef.current;
 		if (asking) setCreateDialog(null);
+		firstJobLater.setWords("");
 		void refreshPersistentAgentStatus();
 		const status = created?.status;
-		if (!wanted || !status?.models?.conversation.effective) return;
+		if (!wanted || !status) {
+			if (status && firstJob) parkHomeWords(status.id, firstJob, false);
+			return;
+		}
+		// A room whose model can't answer is refused as its door is, with the reason: never a dialog that closes on nothing.
+		const answers = Boolean(status.models?.conversation.effective);
 		const leaving = view === "chat";
 		await asMove(async (stillWanted) => {
+			if (firstJob) parkHomeWords(status.id, firstJob, answers);
+			if (firstJob && answers) setFirstWords({ agentId: status.id, words: firstJob, at: Date.now() });
 			passTo(status.id, roomFrameName(status.id, status), leaving);
 			if (leaving) {
 				passingHomeRef.current = true;
 				if (!(await goHome()) || !stillWanted()) return;
 			}
 			await openPersistentAgent(status, stillWanted);
+			// The dialog gave the keys back to the button that opened it: the new room is there to be written to.
+			focusBoxOnceThere(stillWanted);
 		});
+	}
+	/** From the finder: made and gone to at once. Where the person's name isn't known, the window that asks for it opens. */
+	async function startTemporaryChat(): Promise<void> {
+		const request = await temporaryChatRequest();
+		if (!request) return openCreateDialog();
+		try {
+			const { agent } = await createPersistentAgentRoom(request);
+			await followRoute({ screen: "room", agentId: agent.agentId });
+			focusBoxOnceThere(() => true);
+		} catch (error) {
+			setPersistentResumeError(`The temporary chat could not be started: ${(error as Error).message}`);
+		}
 	}
 	const openCreatedRoomRef = useRef(openCreatedRoom);
 	openCreatedRoomRef.current = openCreatedRoom;
-	const createRoomNode = createDialog ? <CreateRoomDialog onCreate={(request) => { createDialog.askedAtMove = addressMovesRef.current; return createPersistentAgentRoom(request); }} onClose={() => setCreateDialog(null)} onCreated={(created) => void openCreatedRoomRef.current(created, createDialog)} /> : null;
+	const createRoomNode = createDialog ? <CreateRoomDialog startName={createDialog.startName} startJob={createDialog.startJob} startLook={createDialog.startLook} roomNames={persistentAgentStatuses.map((status) => status.displayName ?? "")} onCreate={(request) => { createDialog.askedAtMove = addressMovesRef.current; return createPersistentAgentRoom(request); }} onClose={() => setCreateDialog(null)} onCreated={(created, firstJob) => void openCreatedRoomRef.current(created, createDialog, firstJob)} /> : null;
+	// The first run, drawn on the page while no room exists: connecting an AI on the person's own computer, then the
+	// first job. A shared server's people, a view-only phone, and a default that can't answer keep the page's own steps.
+	const aiReadiness = homeAiProfileStatus(modelStatus, aiProfileStatus);
+	const claudeMoved = hasClaudeMoved(authStatus) ? { line: claudeMovedLine(clientContext.remote), ...(clientContext.remote ? {} : { onSignIn: () => openSignIn("anthropic", true) }) } : undefined;
+	const closedNotice = everyAiClosed(aiProfileStatus) && !clientContext.sharedServer && <ClosedSignInsNotice away={clientContext.remote} onOpened={() => refreshSetupStatusRef.current()} onSettings={() => openSettings("ai-setup")} />;
+	const noAiHere = aiReadiness === "no-model" && !clientContext.sharedServer && !viewOnly && !aiSetupLocked(clientContext);
+	/** Over the message box of a room whose AI is signed out or has no key: the open one, and one still opening. */
+	const signedOutNotice = (provider: string, stop: ReturnType<typeof stopOn>, chooses: boolean, other: ReturnType<typeof ways.ofNotice>, signsIn?: () => void): ConnectionStopped => ({
+		line: provider === "anthropic" && claudeMoved ? claudeMoved.line : stop.line,
+		...(stop.button ? { onSignIn: () => { signsIn?.(); openSignIn(provider, true); }, signInLabel: stop.button } : {}),
+		...(other ?? (noAiHere ? { onChooseModel: () => openSignIn(""), chooseModelLabel: "Use another AI" } : chooses ? { onChooseModel: openModelPanel } : {})),
+		failed: true,
+	});
+	const firstRunStep = clientContext.sharedServer || viewOnly ? null : aiReadiness === "no-model" && !aiSetupLocked(clientContext) ? "connect" : aiReadiness === "ready" ? "job" : null;
+	const firstRunNode = firstRunStep && (firstRoomOpening || persistentAgentStatuses.length === 0) ? firstRunStep === "job" && firstJobLater.later ? (
+		<FirstRunLater onNewRoom={() => setCreateDialog({ askedAtMove: null, startJob: firstJobLater.words() })} onAsk={() => firstJobLater.setLater(false)} />
+	) : (
+		<FirstRun
+			step={firstRunStep}
+			covered={settingsOverlay !== null}
+			onConnected={async () => { await Promise.all([refreshAuthStatus(), refreshAiProfileStatus()]); }}
+			onMoreWays={() => openSettings("ai-setup")}
+			startJob={firstJobLater.words()}
+			onWords={firstJobLater.setWords}
+			onLater={() => firstJobLater.setLater(true)}
+			onBringRooms={computerOnlyControls ? () => openSettings("copy") : null}
+			onCreate={async (request) => {
+				firstRunAsk.current.askedAtMove = addressMovesRef.current;
+				setFirstRoomOpening(true);
+				try {
+					return await createPersistentAgentRoom(request);
+				} catch (e) {
+					setFirstRoomOpening(false);
+					throw e;
+				}
+			}}
+			onCreated={(created, firstJob) => void openCreatedRoomRef.current(created, firstRunAsk.current, firstJob).finally(() => setFirstRoomOpening(false))}
+		/>
+	) : undefined;
 	// The one sidebar, drawn by each screen beside its content. Its rows and links go where their address goes, so
 	// leaving a room, a refused or locked room, and Back and Forward behave as for an address. Maintain's chooser
 	// closes first and then goes (`onGo`).
-	const roomsSidebar = (screen: SidebarScreen, onGo: (route: AppRoute) => void = (route) => void followRoute(route)) => (
-		<RoomsSidebar
-			screen={screen}
-			statuses={persistentAgentStatuses}
-			backgroundReadyRooms={backgroundReadyRooms}
-			order={homeRoomOrder.view}
-			failedSave={homeRoomOrder.failedSave}
-			onChooseOrder={homeRoomOrder.choose}
-			onArrange={() => { setArrangeRequested(true); onGo({ screen: "home" }); }}
-			archived={archivedRooms}
-			onGo={onGo}
-			onOpenArchived={(roomId) => { setArchivedFocus(roomId); onGo({ screen: "home" }); }}
-			onNewRoom={openCreateDialog}
-			theme={theme}
-			appearance={appearance}
-			onSetAppearance={setAppearance}
-			onSettings={openSettings}
-		/>
-	);
-	// One What's new, on whatever page the app opens, a room included; never over the room's opening screen.
-	const whatsNewNode = whatsNew && !openingRoomFromAddress ? <WhatsNewDialog sections={whatsNew.sections} onClose={dismissWhatsNew} /> : null;
-	const withConnectionBanner = (content: ReactNode): ReactNode => (
+	const roomWays: SidebarRoomWays = {
+		draftOf: unsentIn,
+		openSettings: (roomId, pane) => (roomId === persistentChat?.agentId && view === "chat" ? openRoomSettings(pane) : (void readRoomSettingsAhead(roomId).then(() => { fromMayDoList.current = null; listSettingsPane.current = pane; setListSettingsRoom(roomId); }), void refreshPersistentAgentStatus())),
+		end: async (roomId) => { if (await sureToEnd(roomId)) await purgePersistentAgentRoom(roomId, ""); },
+		refresh: () => refreshPersistentAgentStatus(),
+		purging: roomWordsToDrop,
+	};
+	// Copy this room, from its settings: the window stands over that room, so it is gone to first. None on a shared server or a device that only looks.
+	const newRoomFrom = (status: PersistentAgentStatus) => (!status.exists || status.temporary || clientContext.sharedServer || viewOnly ? undefined : () => {
+		if (status.id === persistentChatRef.current?.agentId && view === "chat") return setNewRoomDialog({ roomId: status.id });
+		setListSettingsRoom(null);
+		void followRoute({ screen: "room", agentId: status.id });
+		newRoomOnceShown.current = { roomId: status.id, move: addressMovesRef.current };
+	});
+	const listSettingsStatus = listSettingsRoom ? roomStatusOf(listSettingsRoom) : null;
+	const listSettingsNode = listSettingsStatus ? <RoomSettingsModal status={listSettingsStatus} mayDo={computerOnlyControls ? {} : clientContext.sharedServer ? undefined : "at-computer"} initialPane={fromMayDoList.current === listSettingsStatus.id ? "may-do" : listSettingsPane.current} onClose={() => { setListSettingsRoom(null); backToMayDoList(); }} onArchive={archivePersistentAgentRoom} onPurge={purgePersistentAgentRoom} onRefresh={refreshPersistentAgentStatus} onNewRoom={newRoomFrom(listSettingsStatus)} onMementoForget={() => dropRoomWords(listSettingsStatus.id, "conversation")} onOpenRoom={(roomId) => { setSettingsOverlay(null); void followRoute({ screen: "room", agentId: roomId }); }} /> : null;
+	const sidebarPiece = useKeptPiece(), pageMark = usePageMark("page");
+	const roomsSidebar = (screen: SidebarScreen, onGo: (route: AppRoute) => void = (route) => void followRoute(route)) => {
+		sidebarShown = sidebarFor(screen, onGo);
+		return <KeptPlace piece={sidebarPiece} />;
+	};
+	// Drawn once for every screen, as the last of them asked for it in this render, and moved into the one shown: going
+	// from screen to screen it keeps its scroll, its focus and what is open in it, and nothing is made or read again.
+	let sidebarShown: ReactNode = null;
+	// `pass`: the next room's frame, kept as it is from the press until that room shows, with the room left hidden beside
+	// it and then nothing.
+	const withSidebar = (screen: ReactNode, pass: ReactNode = null, connectRoom: ComponentProps<typeof EverydayConnectHost>["room"] = null): ReactNode => (
 		<>
-			{sessionEnded && clientContext.sharedServer ? <SignedOutBanner /> : showConnectionLost && <ConnectionLostBanner />}
-			{whatsNewNode}
-			{content}
-			{createRoomNode}
-			{settingsOverlayNode}
-			{personChanged && <PersonChangedCover kind={personChanged} onReload={reloadForNewPerson} />}
+			<Fragment key="pass">{pass}</Fragment>
+			<Fragment key="screen">{screen}</Fragment>
+			{/* The windows over any screen, in one place whatever is behind them: one opened while a room is still opening
+			    keeps what is typed in it when that room takes the screen. */}
+			<Fragment key="windows">
+				{whatsNewNode}
+				{createRoomNode}
+				{listSettingsNode}
+				{settingsOverlayNode}
+				<EverydayConnectHost room={settingsOverlay ? null : connectRoom} />
+				<MemoryImportHost />
+				<DoorEditorHost rooms={persistentAgentStatuses} onSaved={refreshPersistentAgentStatus} />
+				{finderNode}
+				{!onlyLooks && <HomeRooms.Provider value={homeRooms((roomId) => void followRoute({ screen: "room", agentId: roomId }))}>
+					<AskAllRooms place={shownHash} order={roomOrderShown} onNewRoom={createFromIdea} />
+				</HomeRooms.Provider>}
+				{personChanged && <PersonChangedCover kind={personChanged} onReload={reloadForNewPerson} />}
+			</Fragment>
+			<Fragment key="call">{voice.elsewhere}{callNotes.windows}</Fragment>
+			{sidebarShown && <Fragment key="sidebar">{keptPiece(sidebarPiece, sidebarShown)}</Fragment>}
+			{(!onRoomLists || pass) && (
+				<RoomAsksNote
+					key="asks"
+					atFoot={phoneWidth && !!rightPane && !passingTo}
+					onlyHeard={sidebarShown !== null && !phoneWidth && !phoneApp && !smallWindow}
+					note={answerWaitNotice && answerWaitNotice.agentId !== (passingTo?.agentId ?? persistentChat?.agentId) && answerWaitNotice.agentId !== voice.callWith ? answerWaitNotice : null}
+					onOpen={(agentId) => {
+						showAnswerWaitNotice(null);
+						leaveWayBack(persistentChat && !inLinkedRoom ? { roomId: persistentChat.agentId, name: shownRoomName(currentPersistentStatus?.displayName) || persistentChat.agentId } : null, agentId);
+						void followRoute({ screen: "room", agentId });
+					}}
+					onClose={() => showAnswerWaitNotice(null)}
+				/>
+			)}
 		</>
 	);
+	const sidebarFor = (screen: SidebarScreen, onGo: (route: AppRoute) => void) => (
+		<PartBoundary what="The list of rooms" className="sidebar" drawnFrom={persistentAgentStatuses}>
+		<RoomsSidebar
+			screen={screen}
+			statuses={withOpenRoomWords(answeredStatuses, persistentChat?.agentId, items, clearedHere?.agentId === persistentChat?.agentId ? clearedHere?.upTo : undefined)}
+			backgroundReadyRooms={backgroundReadyRooms}
+			openRoomRead={!passingTo && caughtUpWith === persistentChat?.agentId}
+			openRoomDoes={openRoomWaits(shownItems) === "input-needed" || openRoomJobAsks ? "input-needed" : !(persistentRoomRunning || (connected && turnLink === "live" && !messagesWait && !sendsWait && !closedByFullSave && !roomMovedOn && answerFollows(outgoing))) || connectionSaid ? null : openRoomWaits(shownItems) === "yours" || roomDoesNow?.yours ? "yours" : "answering"}
+			callWith={voice.callWith}
+			callAsks={voice.callAsks}
+			order={roomOrderShown}
+			failedSave={homeRoomOrder.failedSave}
+			onChooseOrder={homeRoomOrder.choose}
+			onGo={onGo}
+			onNewRoom={openCreateDialog}
+			ways={roomWays}
+			theme={theme}
+			onSettings={openSettings}
+		/>
+		</PartBoundary>
+	);
+	// One What's new, on whatever page the app opens, a room included; never over the room's opening screen.
+	const whatsNewNode = whatsNew && !openingRoomFromAddress && !smallWindow ? <WhatsNewDialog sections={whatsNew.sections} onClose={dismissWhatsNew} /> : null;
+	const lookedAt = lookingAt ? roomStatusOf(lookingAt) : undefined;
+	const finderNode = (
+		<Finder
+			rooms={persistentAgentStatuses}
+			ready={backgroundReadyRooms}
+			// A room still opening is the one on screen: its box takes words already.
+			here={passingTo?.agentId ?? (view === "chat" && !inLinkedRoom ? persistentChat?.agentId ?? null : null)}
+			onGo={(route) => {
+				closeSidebarOnPhone();
+				// The room already open, with its browser or files over the whole chat: going to the room is going to its chat.
+				if (panelCovers() && route.screen === "room" && route.agentId === persistentChatRef.current?.agentId) setRightPane((pane) => (pane?.kind === "attachments" ? null : pane));
+				return followRoute(route);
+			}}
+			archived={archivedRooms.rooms ?? NO_ARCHIVED}
+			onArchived={(roomId) => { setArchivedFocus(roomId); closeSidebarOnPhone(); void followRoute({ screen: "home" }); }}
+			onSettings={() => openSettings()}
+			onSettingsPage={(section) => openSettings(section)}
+			onTheme={setAppearance}
+			onNewRoom={(startName) => setCreateDialog({ askedAtMove: null, startName })}
+			{...(clientContext.sharedServer ? {} : { onTemporaryChat: () => void startTemporaryChat() })}
+			onLook={(roomId) => setLookingAt(roomId)}
+			onMemory={(roomId) => { if (view === "home") setMemoryHereFor(roomId); else void followRoute({ screen: "home" }).then(() => window.setTimeout(() => setMemoryHereFor(roomId))); }}
+			leaveSettings={async () => { if (settingsOverlay && !(await confirmLeavingGlobalInstructions("Close"))) return false; setSettingsOverlay(null); return true; }}
+		/>
+	);
+	const withConnectionBanner = (content: ReactNode, pass?: ReactNode): ReactNode => withSidebar(
+		<>
+			{sessionEnded && clientContext.sharedServer ? <SignedOutBanner /> : showConnectionLost && !phoneApp && <ConnectionLostBanner />}
+			{content}
+			<PhoneBar screen={restingRoute.screen} away={!!lookedAt || !!passingTo || !!openingRoomFromAddress || !!maintainAgentId} onGo={(route) => void followRoute(route)} onSettings={openSettings} appearance={appearance} onSetAppearance={setAppearance} />
+		</>,
+		pass,
+	);
+	/** What Home and All rooms draw their rooms from. */
+	const homeRooms = (open: HomeRoomsValue["open"]): HomeRoomsValue => ({ statuses: answeredStatuses, ready: backgroundReadyRooms, open, write: writeToRoom, draftOf: (roomId) => unsentIn(roomId).trim(), waitsOf: (roomId) => leftFor(roomId).length });
+	/** Maintain from a room's tile; where it can't open, the page says why. */
+	const openMaintainOrSay = (target: MaintainTarget): void => { if (!openMaintainChooser(target)) setPersistentResumeError(maintainBlockedReason(target.agentId) ?? "Maintain is not available for this room right now."); };
 	// Consult MR-3 candidate rooms for the composer @-mention popover. The list is
 	// already archived-free (the server filters archived rooms); the current room
 	// is excluded inside the popover logic.
-	const mentionCandidates: MentionCandidateRoom[] = persistentAgentStatuses.map((status) => ({
+	// A temporary chat knows nothing another room could ask it for.
+	const mentionCandidates: MentionCandidateRoom[] = persistentAgentStatuses.filter((status) => !status.temporary).map((status) => ({
 		id: status.id,
 		// A room shared with this person says whose it is, in the picker and wherever the box names the room it asks.
 		displayName: sharedRoomLabel(shownRoomName(status.displayName) || status.id, status.sharing),
@@ -11159,6 +13396,7 @@ export function App() {
 		editing: editingId ? { id: editingId, text: editingText } : null,
 		sentId: editSentId,
 		onEdit: (id) => editActionsRef.current.startEdit(id),
+		onDraft: (text) => { if (lastEditRef.current?.phase === "editing") lastEditRef.current = { ...lastEditRef.current, draft: text }; },
 		onCancel: () => editActionsRef.current.cancelEdit(),
 		onSend: (text) => { editActionsRef.current.sendEdit(text); },
 	} : undefined, [inRoom, editableId, editHintId, editingId, editingText, editSentId]);
@@ -11171,12 +13409,34 @@ export function App() {
 	const chatParts = useMemo(() => [...shownEarlier, { seq: -1, items: shownItems }], [shownEarlier, shownItems]);
 	const onScreen = useMemo(() => (earlierOpen || !oneChat ? chatParts : afterCleared(chatParts, clearedUpTo)), [chatParts, clearedUpTo, earlierOpen, oneChat]);
 	const cleared = onScreen !== chatParts;
-	// On the desktop a line that says its message is below goes with that message (its Remove); a shared server's lines are its sender's alone.
-	const notSentIds = useMemo(() => new Set(outgoing.flatMap((message) => (message.notSent ? [message.id, ...(message.from ? [message.from] : [])] : []))), [outgoing]);
-	const drawn = useMemo(() => (clientContext.sharedServer === true ? onScreen : onScreen.map((part) => ({ ...part, items: part.items.filter((item) => heldLineShown(item, notSentIds)) }))), [onScreen, notSentIds, clientContext.sharedServer]);
+	useFinderJump({
+		roomId: view === "chat" && !inLinkedRoom ? persistentChat?.agentId ?? null : null,
+		openNotes: () => { closeSidebarOnPhone(); setArtifactMaximized(false); choosePanelTab("memory"); setRightPane({ kind: "attachments" }); },
+		uncoverChat: () => { setArtifactMaximized(false); if (panelCovers()) setRightPane(null); },
+		openFile: (file) => {
+			if (!persistentChat) return false;
+			// On show already: a second press would close it.
+			if (rightPane?.kind === "artifactViewer" && (file.path === undefined ? rightPane.artifact.relativePath === `files/${file.name.text}` : rightPane.folderFile?.path.replace(/\\/g, "/").endsWith(`/${file.path}`))) return true;
+			if (file.path !== undefined) { void attachmentAccess.onOpenFolderFile?.(file.path).catch(() => {}); return true; }
+			if (!attachmentAccess.existingNames) return false;
+			openShelfFileByName(file.name.text);
+			return true;
+		},
+		cleared,
+		showCleared: () => setEarlierOpen(true),
+		more: oneChat && !!earlier?.more,
+		loadEarlier,
+	});
+	// On the desktop a line about a message not sent stands under that message and goes with it (its Remove); a shared server's lines are its sender's alone.
+	const saidFrom = useMemo(() => (clientContext.sharedServer === true || earlier?.more ? onScreen : withoutSwitchesAtStart(onScreen)), [onScreen, clientContext.sharedServer, earlier?.more]);
+	const drawn = useMemo(() => (clientContext.sharedServer === true ? saidFrom : saidFrom.map((part) => ({ ...part, items: part.items.filter((item) => !isHeldLine(item)) }))), [saidFrom, clientContext.sharedServer]);
+	// A new room whose AI was changed before its first words is still a new room.
+	const chatEmpty = empty || (cleared && drawn.at(-1)!.items.length === 0) || saidFrom.every((part) => part.items.length === 0);
+	drawnRef.current = drawn;
 	const clearScreen = (upTo: string | undefined) => {
 		if (!persistentChat || !upTo) return;
 		setClearedHere({ agentId: persistentChat.agentId, upTo });
+		dropKeptRoom(persistentChat.agentId);
 		// One that doesn't save stays cleared for this visit.
 		void apiFetch(`/api/persistent-agents/${encodeURIComponent(persistentChat.agentId)}/cleared-screen`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ upTo }) }).catch(() => undefined);
 	};
@@ -11202,7 +13462,7 @@ export function App() {
 			const at = clearedUpTo ? all.findIndex((item) => item.id === clearedUpTo) : -1;
 			if (at >= 0 && !kept.includes(all[at]!)) clearScreen(all.slice(0, at).filter((item) => kept.includes(item)).at(-1)?.id);
 		} catch (e) {
-			if (stillHere()) setItems((s) => [...s, { kind: "system", id: nid(), text: (e as Error).message, level: "error" }]);
+			if (stillHere()) setItems((s) => [...s, { kind: "system", id: nid(), text: asItCame((e as Error).message), level: "error" }]);
 		}
 	};
 	// Kept the same between renders, so the transcript is not drawn again for each streamed word.
@@ -11213,19 +13473,89 @@ export function App() {
 		void deleteWith((room, openRoom) => deleteExchange(room, openRoom, id, part?.from ?? room.conversationId));
 	};
 	const deleteFromHere = useCallback((id: string, holder: string | undefined) => deleteFromRef.current(id, holder), []);
+	/** What the chat and its panel share. A room on its way in or out is not drawn: its frame or All rooms stands there, as wide. */
+	const sharedWidth = (): number | undefined => [...document.querySelectorAll<HTMLElement>(":is(.workbench, .landing):not(.page-left)")].find((each) => each.offsetWidth > 0)?.offsetWidth;
+	const panelWidthOf = (browser: boolean): number => (browser ? clampRightPaneWidth(browserPaneWidth ?? browserPaneDefaultWidth(sharedWidth()), sharedWidth()) : clampSidePanelWidth(sidePanelWidth, sharedWidth()));
+	/** The side chat stands where the panel does, and needs a little more than a column of notes. */
+	const sideWidth = (): number => Math.max(panelWidthOf(false), clampSidePanelWidth(400, sharedWidth()));
+	const roomPlaces = roomPanelTabs(clientContext, temporaryHere);
 	// The next room's frame while a pass runs, as its own screen draws it, quiet, with its box taking the keys: over the
 	// room left from the click, while its leave runs, then where Home would be until the next room shows.
+	const filesGoneTo = (agentId: PersistentAgentId, linked: boolean): readonly StagedAttachment[] => {
+		const room = draftRoomOf(agentId, linked);
+		return (room && (room === persistentChatRef.current?.agentId ? stagedAttachmentsRef.current : stagedAwayRef.current.get(room))) || [];
+	};
+	/** Whether the box of the room gone to, left before or still standing, holds words alone, without a file. */
+	const boxGoneToIsWords = (agentId: PersistentAgentId, linked: boolean): boolean => {
+		const room = draftRoomOf(agentId, linked);
+		if (!room) return true;
+		const open = room === persistentChatRef.current?.agentId;
+		return filesGoneTo(agentId, linked).length === 0 && boxIsWordsAlone(open && textareaRef.current ? currentBox() : homeLanding(room).box);
+	};
+	frameTakesRef.current = passingTo ? { agentId: draftRoomOf(passingTo.agentId, passingTo.linked) } : null;
 	const passingStart = passingTo ? frameStart(passingTo.agentId, passingTo.linked) : "";
+	// Nobody ever wrote there: its welcome shows at once. Else its chat is on its way.
+	const passingWelcome = (fill: (words: string) => void): ReactNode => {
+		if (!passingTo) return null;
+		const opens = roomStatusOf(passingTo.agentId);
+		const unwritten = !!opens && !opens.lastMessage && !opens.lastUsedAt && !opens.clearedUpTo;
+		return unwritten && opens.temporary ? <TemporaryChatStart /> : unwritten ? <EmptyChat inFrame id={opens.id} name={passingTo.name} notes={opens.notes} onSay={() => false} onFill={fill} {...(computerOnlyControls && !viewOnly && offersFolder(opens.id) ? { onFolder: () => {} } : {})} /> : frameHolds ? <ChatNotHere id={passingTo.agentId} name={passingTo.name} /> : <ChatOnItsWay id={passingTo.agentId} name={passingTo.name} since={passingTo.since} />;
+	};
+	// Without a connection the frame is the room for now: what this page kept to read, and what is written waits under it.
+	const frameHolds = phoneApp && !!passingTo && !passingTo.linked && (noConnection || frameWaits === passingTo.agentId);
+	const heldIn = frameHolds ? roomStatusOf(passingTo.agentId) : undefined, holdsFor = heldIn?.runtime.activeThreadId;
+	const leftHere = heldIn ? leftFor(heldIn.id) : [];
+	const leftBubbles = (fill: (words: string) => void): ReactNode => leftHere.length === 0 ? null : <QueuedBubbles
+		messages={leftHere.map(({ id, text }) => ({ id, text, held: false, takeBack: true, chord: false, sendsNow: false, caption: WAITS_FOR_CONNECTION_CAPTION, notSent: false, sendWords: "", files: [] }))}
+		boxHolds
+		actions={{ onSendNow: () => {}, onRemove: takeBackLeft, onEdit: (id) => {
+			const words = takeBackLeft(id);
+			if (words !== null && passingTo) fill([words, frameDraftsRef.current.get(frameDraftKey(passingTo.agentId, false))?.words ?? passingStart].filter((each) => each.trim()).join("\n\n"));
+		} }}
+	/>;
+	/** The room's files for the messages in its frame, where nothing can be pressed. */
+	const filesInFrame = (roomId: PersistentAgentId): MessageAttachmentAccess => {
+		const files = filesKept(roomId);
+		return { roomId, onOpen: () => {}, fileUrl: (name) => roomFileUrl(roomId, name), ...(files ? { existingNames: new Set(files.map((file) => file.name)), listed: new Map(files.map((file) => [file.name, file])) } : {}), ...(computerOnlyControls ? { onOpenFolderFile: async () => {} } : {}) };
+	};
+	const roomsWaitingBut = (roomId: PersistentAgentId | undefined): number => persistentAgentStatuses.filter((status) => status.id !== roomId && (status.waitsForYou === true || dueRooms.has(status.id))).length;
+	const passingTab = passingTo && !passingTo.linked && !sideStands(passingTo.agentId) && roomPanelWillOpen(passingTo.panelStands || panelHasUse(roomStatusOf(passingTo.agentId)) === true) ? readRoomPanelTab(passingTo.agentId) : null;
+	const passingAnswers = !!passingTo && !passingTo.linked && !clientContext.sharedServer && !frameHolds && roomStatusOf(passingTo.agentId)?.activeThread?.inFlight === true;
+	const passingStatus = passingTo && !passingTo.linked ? roomStatusOf(passingTo.agentId) : undefined, passingModel = passingStatus?.messageBox?.model ?? passingStatus?.models?.conversation.chosen;
+	const passingOut = !frameHolds && !passingAnswers ? outAhead(passingModel) : null, passingChooses = roomControls(passingStatus?.sharing).changes;
+	const passingStopped = passingOut !== null && passingModel ? signedOutNotice(passingOut, stopOn(passingOut, undefined, true, passingModel, passingChooses), passingChooses, passingChooses ? ways.ofNotice("signed-out", passingModel) : undefined) : undefined;
+	const passingBack = passingStatus?.activeThread && passingModel && !passingStopped && !viewOnly ? ways.backIn(passingStatus.activeThread.threadId, passingModel) : null;
 	const passingFrame = passingTo ? (
 		<RoomFrame
+			linesAside={linesAside(passingTo.agentId, passingTab)}
+			answering={passingAnswers}
+			panelWidth={sideStands(passingTo.agentId) && !passingTo.linked ? sideWidth() : passingTab ? panelWidthOf(passingTab === "computer" && !clientContext.sharedServer && pagesOpen.has(passingTo.agentId)) : null}
+			{...(phoneWidth && !passingTo.linked ? { places: { current: placeAhead?.since === passingTo.since ? placeAhead.place : "chat", places: roomPlaces, onGo: (place: "chat" | RoomPanelTab) => setPlaceAhead({ agentId: passingTo.agentId, since: passingTo.since, place }) } } : {})}
 			key={passingTo.since}
+			pageLeft={passingTo.pageLeft}
+			id={passingTo.linked ? "" : passingTo.agentId}
+			roomsWaiting={roomsWaitingBut(passingTo.agentId)}
+			stopped={passingStopped}
+			dock={passingTo.linked ? undefined : <>{!passingStopped && folderGone(passingTo.agentId)}{passingBack && <BackToOwnAi {...passingBack} />}<ReportOfferLine still roomId={passingTo.agentId} /><SpendingNotice still roomId={passingTo.agentId} /><RemindersInFrame roomId={passingTo.agentId} chatHere={() => { const opens = roomStatusOf(passingTo.agentId); return !opens?.lastMessage || keptRoomFor(opens, justLeft(passingTo.agentId) || frameHolds) !== null; }} /></>}
+			worksIn={computerOnlyControls && !passingTo.linked && passingStatus?.temporary !== true ? <WorksIn roomId={passingTo.agentId} folder={folderIn(passingTo.agentId)} /> : undefined}
+			roomMay={computerOnlyControls && !passingTo.linked && passingStatus?.temporary !== true ? <RoomMay roomId={passingTo.agentId} /> : undefined}
+			panelTab={sideStands(passingTo.agentId) ? null : readRoomPanelTab(passingTo.agentId)}
+			notes={passingTo.linked || !roomStatusOf(passingTo.agentId) ? undefined : <PanelCountsOf roomId={passingTo.agentId} notes={roomStatusOf(passingTo.agentId)!.notes}><MemoryPanel still status={roomStatusOf(passingTo.agentId)!} strip={{ filesLabel: "Files", onTab: () => {} }} onClose={() => {}} /></PanelCountsOf>}
+			model={roomStatusOf(passingTo.agentId)?.messageBox}
+			voice={voice.composer !== undefined}
+			nameOpens={!passingTo.linked && !viewOnly && !smallWindow && roomControls(roomStatusOf(passingTo.agentId)?.sharing).changes}
 			name={passingTo.name}
 			since={passingTo.since}
 			asked={frameAsked}
-			onHome={() => void followRoute({ screen: "home" })}
+			onHome={() => (phoneApp ? backFromRoom((route) => void followRoute(route)) : void followRoute({ screen: "home" }))}
+			messages={passingTo.linked ? undefined : (fill) => firstWords?.agentId === passingTo.agentId ? <div className="messages"><FirstWords words={firstWords.words} at={firstWords.at} /></div> : <KeptMessages otherwise={passingWelcome(fill)} name={passingTo.name} kept={() => keptRoomFor(roomStatusOf(passingTo.agentId), justLeft(passingTo.agentId) || frameHolds)} after={leftBubbles(fill)} afterCount={leftHere.length} answering={passingAnswers} person={clientContext.person?.id ?? ""} deletes={roomStatusOf(passingTo.agentId)?.oneChat === true && !clientContext.sharedServer && !viewOnly && roomControls(roomStatusOf(passingTo.agentId)?.sharing).changes} access={filesInFrame} needs={(items) => needsFolder(roomStatusOf(passingTo.agentId), passingTo.agentId, items)} />}
+			onSend={holdsFor ? (words) => leaveFor(passingTo.agentId, holdsFor, words, heldIn?.messageBox?.memory?.on === false) : undefined}
 			box={{
 				start: passingStart,
-				placeholder: composerHint({ room: passingTo.name, asking: null, asToday: false, connected: true, reconnect: "idle", reconnectingTurn: false, elsewhere: false, switchingTo: null, stopping: false, stepAsks: false, answering: false, keys: isTouchScreen() ? "touch" : isMacPlatform() ? "mac" : "windows" }),
+				placeholder: composerHint({ room: passingTo.name, asking: null, asToday: !!passingStopped, connected: true, dials: false, lossSaid: false, elsewhere: false, switchingTo: null, stopping: false, stepAsks: false, answering: passingAnswers, keys: isTouchScreen() ? "touch" : isMacPlatform() ? "mac" : "windows", narrow: phoneWidth }),
+				files: filesGoneTo(passingTo.agentId, passingTo.linked),
+				wordsAlone: () => boxGoneToIsWords(passingTo.agentId, passingTo.linked),
+				onFiles: stagePastedFiles,
 				onWords: (words) => {
 					const key = frameDraftKey(passingTo.agentId, passingTo.linked);
 					const typed = frameDraftsRef.current.get(key);
@@ -11235,8 +13565,26 @@ export function App() {
 		/>
 	) : null;
 
-	// A person without a room finds their first steps on All rooms, not an empty Home.
-	if (view === "home" || (view === "memory" && roomListAnswered && persistentAgentStatuses.length === 0)) {
+	// From a page the room's frame shows from the press too; All rooms' own branch, below, shows it for itself.
+	const passScreen = () => (
+		<div className="app">
+			<SidebarDrawerBackdrop />
+			{/* The room gone to is marked from the press, while the room left still saves. */}
+			{roomsSidebar({ page: "room", roomId: passingTo?.agentId ?? null, leaving: covering ? persistentChat?.agentId ?? null : null })}
+			{passingFrame}
+		</div>
+	);
+	if (passingFrame && view !== "home" && view !== "chat") return withConnectionBanner(null, passScreen());
+
+	if (lookedAt && view !== "chat") {
+		return withConnectionBanner(
+			<>
+				<LookRoom key={lookedAt.id} status={lookedAt} read={() => freshRoomStatus(lookedAt.id)} sidebar={roomsSidebar({ page: "home" })} onMemory={(place) => { setMemoryHereAt((shown) => place && { ...place, n: (shown?.n ?? 0) + 1 }); setMemoryHereFor(lookedAt.id); }} onBack={() => backFromRoom((route) => void followRoute(route))} />
+				{memoryHereFor === lookedAt.id && <MemoryPanel status={lookedAt} at={memoryHereAt} onClose={() => setMemoryHereFor(null)} />}
+			</>,
+		);
+	}
+	if (view === "home") {
 		if (refusedRoom) {
 			return withConnectionBanner(
 				<div className="room-refused">
@@ -11267,19 +13615,14 @@ export function App() {
 				</div>
 			);
 		}
-		if (openingRoomFromAddress) {
-			const openingName = shownRoomName(roomStatusOf(openingRoomFromAddress)?.displayName);
-			return withConnectionBanner(<div className="app-opening-room" role="status">{openingName ? `Opening ${openingName}…` : "Opening the room…"}</div>);
+		// The only room, in the same picture as the list that names it: All rooms never shows on the way to it.
+		const start = routeOnLoadRef.current === "start" && !hiddenAtStart ? startRoute() : null;
+		const opening = openingRoomFromAddress ?? (start?.screen === "room" ? start.agentId : null);
+		if (opening) {
+			const openingName = shownRoomName(roomStatusOf(opening)?.displayName);
+			return withConnectionBanner(<div className="app-opening-room" role="status">{openingName && <RoomDoor id={opening} name={openingName} size={64} />}<p>{openingName ? `Opening ${openingName}…` : "Opening the room…"}</p></div>);
 		}
-		if (passingFrame) {
-			return withConnectionBanner(
-				<div className="app">
-					<SidebarDrawerBackdrop />
-					{roomsSidebar({ page: "room", roomId: passingTo?.agentId ?? null })}
-					{passingFrame}
-				</div>
-			);
-		}
+		if (passingFrame) return withConnectionBanner(null, passScreen());
 		if (absorbWorkflowOpen) {
 			const absorbModelSettingsRoom = absorbModelSettingsOpen && absorbWorkflow.target ? roomStatusOf(absorbWorkflow.target!.agentId) ?? null : null;
 			return withConnectionBanner(
@@ -11287,7 +13630,7 @@ export function App() {
 					{maintainConfirm && <MaintainConfirmDialog confirm={maintainConfirm} onClose={() => setMaintainConfirm(null)} />}
 					<AbsorbWorkflowShell state={absorbWorkflow} turnWait={absorbWorkflow.step === "approving" && roomTurnInFlight(absorbWorkflow.target?.agentId)} loadingMessage={ABSORB_LOADING_MESSAGES[absorbLoadingIndex]} waitingMessage={ABSORB_WAITING_MESSAGES[absorbWaitingIndex]} keepIds={absorbKeepDraft ?? absorbWorkflow.run?.demotion.keepIds ?? []} onStopAbandonedRun={() => void stopAbandonedAbsorbRun()} onAbort={abortAbsorbWorkflow} onDiscuss={startAbsorbDiscussion} onSendDiscussionMessage={sendAbsorbDiscussionMessage} onGenerateFromDiscussion={generateAbsorbProposalFromDiscussion} onGenerate={() => void generateAbsorbProposal()} onBackToAssessment={backToAbsorbAssessment} onReassess={reassessAbsorb} onDraftWithoutDiscussion={() => void generateAbsorbProposal({ withoutDiscussion: true })} onRestart={restartMaintain} onCancelRun={confirmCancelAbsorbRun} onToggleRunKeep={toggleAbsorbRunKeep} onToggleRunKeepTopic={toggleAbsorbRunKeepTopic} onRaiseRunBudget={raiseAbsorbRunBudget} onRaiseLimitBeforeRun={(tokens) => void raiseAbsorbLimitBeforeRun(tokens)} onReviewFirst={reviewFirstFromAbsorb} onEditRunEntry={editAbsorbRunEntryText} onChooseRunBeside={chooseAbsorbRunBesideNote} onMoveRunSorted={moveAbsorbRunSorted} onApproveRun={approveAbsorbRunUpdate} onRunBackToAssessment={() => void absorbRunBackToAssessment()} onResumeRun={() => void resumeAbsorbRunAfterStop()} onUndo={undoAbsorbSave} onChooseModel={() => setAbsorbModelSettingsOpen(true)} onSignIn={(provider) => openSignIn(provider)} returnLabel={BACK_TO_ROOMS_LABEL} />
 					{absorbModelSettingsRoom && (
-						<RoomSettingsModal status={absorbModelSettingsRoom} initialPane="model" onClose={() => setAbsorbModelSettingsOpen(false)} onArchive={archivePersistentAgentRoom} onPurge={purgePersistentAgentRoom} onRefresh={refreshPersistentAgentStatus} onOpenSkillsLibrary={openSkillsLibrary} onOpenConnectors={() => openSettings("connectors")} />
+						<RoomSettingsModal status={absorbModelSettingsRoom} initialPane="model" onClose={() => setAbsorbModelSettingsOpen(false)} onArchive={archivePersistentAgentRoom} onPurge={purgePersistentAgentRoom} onRefresh={refreshPersistentAgentStatus} onOpenRoom={(roomId) => void followRoute({ screen: "room", agentId: roomId })} />
 					)}
 				</>
 			);
@@ -11299,15 +13642,15 @@ export function App() {
 					{maintainConfirm && <MaintainConfirmDialog confirm={maintainConfirm} onClose={() => setMaintainConfirm(null)} />}
 					<ReviewWorkflowShell state={reviewWorkflow} turnWait={reviewWorkflow.step === "approving" && roomTurnInFlight(reviewWorkflow.target?.agentId)} loadingMessage={REVIEW_LOADING_MESSAGES[reviewLoadingIndex]} waitingMessage={REVIEW_WAITING_MESSAGES[reviewWaitingIndex]} keepIds={reviewKeepDraft ?? reviewWorkflow.run?.demotion.keepIds ?? []} onStopAbandonedRun={() => void stopAbandonedReviewRun()} onAbort={abortReviewWorkflow} onDiscuss={startReviewDiscussion} onSendDiscussionMessage={sendReviewDiscussionMessage} onContinueFromDiscussion={() => void startReviewTidyFromDiscussion()} onContinueWithoutDiscussion={() => void startReviewTidy({ withoutDiscussion: true })} onContinue={() => void startReviewTidy()} onBackToAssessment={backToReviewAssessment} onReassess={() => void reassessReview()} onRestart={restartMaintain} onSetDepth={setReviewDepth} onCancelRun={confirmCancelReviewRun} onToggleRunKeep={toggleReviewRunKeep} onToggleRunKeepTopic={toggleReviewRunKeepTopic} onRaiseRunBudget={raiseReviewRunBudget} onEditRunEntry={editReviewRunEntryText} onSaveRun={approveReviewRunUpdate} onTryTopicsLeft={() => void startReviewTidy({ topicsLeftOf: reviewWorkflow.run })} onCloseEmptyRun={() => void closeEmptyReviewRun()} onRunBackToAssessment={() => void reviewRunBackToAssessment()} onResumeRun={() => void resumeReviewRunAfterStop()} onUndo={undoReviewSave} onChooseModel={() => setAbsorbModelSettingsOpen(true)} onSignIn={(provider) => openSignIn(provider)} returnLabel={BACK_TO_ROOMS_LABEL} />
 					{reviewModelSettingsRoom && (
-						<RoomSettingsModal status={reviewModelSettingsRoom} initialPane="model" onClose={() => setAbsorbModelSettingsOpen(false)} onArchive={archivePersistentAgentRoom} onPurge={purgePersistentAgentRoom} onRefresh={refreshPersistentAgentStatus} onOpenSkillsLibrary={openSkillsLibrary} onOpenConnectors={() => openSettings("connectors")} />
+						<RoomSettingsModal status={reviewModelSettingsRoom} initialPane="model" onClose={() => setAbsorbModelSettingsOpen(false)} onArchive={archivePersistentAgentRoom} onPurge={purgePersistentAgentRoom} onRefresh={refreshPersistentAgentStatus} onOpenRoom={(roomId) => void followRoute({ screen: "room", agentId: roomId })} />
 					)}
 				</>
 			);
 		}
 		if (maintainChooserOpen && maintainTarget) {
 			return withConnectionBanner(
-				<div className="landing-shell with-product-sidebar">
-					{roomsSidebar({ page: "memory" }, (route) => {
+				<div ref={pageMark} className="landing-shell with-product-sidebar">
+					{roomsSidebar({ page: "home" }, (route) => {
 						closeMaintainChooser();
 						if (route.screen === "room") { const status = roomStatusOf(route.agentId); if (status) void asMove((stillWanted) => openRoomFromAddress(status, stillWanted)); }
 						else if (route.screen !== "maintain") setView(route.screen);
@@ -11322,30 +13665,11 @@ export function App() {
 				{gcReviewOpen && gcAssessment && <TaskStoreGcDialog assessment={gcAssessment} busy={gcBusy} onConfirm={() => void confirmTaskStoreGc()} onClose={() => setGcReviewOpen(false)} />}
 				{/* No "finished a response" note here or inside another room: the
 				    room's own card and row say Answer ready. */}
-				<Landing roomsKnown={roomListAnswered} sidebar={roomsSidebar({ page: view === "memory" ? "memory" : "home" })} roomOrder={homeRoomOrder.view} roomOrderFailedSave={homeRoomOrder.failedSave} onChooseRoomOrder={homeRoomOrder.choose} arrangeRequested={arrangeRequested} onArrangeStarted={() => setArrangeRequested(false)} onNewRoom={openCreateDialog} createRoomOpen={createDialog !== null} archived={archivedRooms} archivedFocus={archivedFocus} onArchivedFocused={() => setArchivedFocus(null)} onOpenSettings={openSettings} onOpenSkillsLibrary={openSkillsLibrary} onOpenRoom={(roomId) => (onlyLooks ? setMemoryHereFor(roomId) : void followRoute({ screen: "room", agentId: roomId }))} onMaintainPersistentAgent={(target) => { if (!openMaintainChooser(target)) setPersistentResumeError(maintainBlockedReason(target.agentId) ?? "Maintain is not available for this room right now."); }} onArchiveRoom={archivePersistentAgentRoom} onPurgeRoom={purgePersistentAgentRoom} onArchivedPurging={roomWordsToDrop} onMementoForget={(agentId) => { dropRoomWords(agentId, "conversation"); }} modelStatus={modelStatus} persistentAgentStatuses={persistentAgentStatuses} persistentResumeError={homeStripLine} homeStatusLine={homeStatusLine} onRefreshPersistentAgent={refreshPersistentAgentStatus} aiProfileStatus={aiProfileStatus} backgroundReadyRooms={backgroundReadyRooms} purgingRooms={purgingRooms} />
+				<HomeRooms.Provider value={homeRooms((roomId) => (onlyLooks ? setLookingAt(roomId) : void followRoute({ screen: "room", agentId: roomId })))}>
+					<Landing claudeMoved={claudeMoved} closedNotice={closedNotice} atComputer={computerOnlyControls} roomsKnown={roomListAnswered} sidebar={roomsSidebar({ page: "home" })} roomOrder={roomOrderShown} roomOrderFailedSave={homeRoomOrder.failedSave} onChooseRoomOrder={homeRoomOrder.choose} onNewRoom={openCreateDialog} onRoomIdea={createFromIdea} createRoomOpen={createDialog !== null} firstRun={firstRunNode} firstJobAsked={!firstJobLater.later} archived={archivedRooms} archivedFocus={archivedFocus} onArchivedFocused={() => setArchivedFocus(null)} onOpenSettings={openSettings} onOpenRoom={(roomId) => (onlyLooks ? setLookingAt(roomId) : void followRoute({ screen: "room", agentId: roomId }))} onMaintainPersistentAgent={openMaintainOrSay} onArchiveRoom={archivePersistentAgentRoom} onPurgeRoom={purgePersistentAgentRoom} onArchivedPurging={roomWordsToDrop} onMementoForget={(agentId) => { dropRoomWords(agentId, "conversation"); }} modelStatus={modelStatus} persistentAgentStatuses={firstRoomOpening ? NO_ROOMS_YET : answeredStatuses} persistentResumeError={homeStripLine} homeStatusLine={homeStatusLine} onRefreshPersistentAgent={refreshPersistentAgentStatus} aiProfileStatus={aiProfileStatus} backgroundReadyRooms={backgroundReadyRooms} purgingRooms={purgingRooms} />
+				</HomeRooms.Provider>
 				{memoryHereFor && roomStatusOf(memoryHereFor) && <MemoryPanel status={roomStatusOf(memoryHereFor)!} onClose={() => setMemoryHereFor(null)} />}
 			</>
-		);
-	}
-
-	if (view === "memory") {
-		// Read anew: an answer or an open item may name a room deleted in another window since.
-		const openRoom = (roomId: PersistentAgentId) => (onlyLooks ? setMemoryHereFor(roomId) : void asMove(async (stillWanted) => {
-			const status = await freshRoomStatus(roomId).catch(() => undefined);
-			if (!stillWanted()) return;
-			if (status) return openRoomFromAddress(status, stillWanted);
-			setPersistentResumeError("This room is no longer available. Reload the Rooms page and try again.");
-			setView("home");
-		}).catch(() => {}));
-		const memoryHereRoom = memoryHereFor ? roomStatusOf(memoryHereFor) ?? null : null;
-		const noAi = !!modelStatus?.providers && !modelStatus.providers.some((provider) => provider.ready);
-		return withConnectionBanner(
-			<>
-				<HomeRooms.Provider value={{ statuses: persistentAgentStatuses, ready: backgroundReadyRooms, open: openRoom, write: writeToRoom }}>
-					<HomePage sidebar={roomsSidebar({ page: "memory" })} notices={<PageNotices error={homeStripLine} status={homeStatusLine} />} onConnectAi={noAi && sharedServerRole(clientContext) !== "member" ? () => openSettings("ai-setup") : undefined} />
-				</HomeRooms.Provider>
-				{memoryHereRoom && <MemoryPanel status={memoryHereRoom} onClose={() => setMemoryHereFor(null)} />}
-			</>,
 		);
 	}
 
@@ -11353,42 +13677,72 @@ export function App() {
 
 	if (view === "dashboard") {
 		return withConnectionBanner(
-			<div className="landing-shell with-product-sidebar">
+			<div ref={pageMark} className="landing-shell with-product-sidebar">
 				{roomsSidebar({ page: "dashboard" })}
-				<div className="landing dashboard-page">
+				<div role="main" className="landing dashboard-page">
 					<section className="landing-hero">
 						<h1>{clientContext.sharedServer ? SHARED_USAGE_HEADING : "Usage."}</h1>
 						<p>{clientContext.sharedServer ? SHARED_USAGE_LINE : "What your exxperts cost, locally measured."}</p>
 					</section>
-					<Dashboard />
+					<UsageBack.Provider value={phoneApp ? null : backFromUsage}><Dashboard /></UsageBack.Provider>
 				</div>
 			</div>
 		);
 	}
 
 	const rightPaneVisible = Boolean(rightPane);
-	const artifactPaneMaximized = artifactMaximized && rightPane?.kind === "artifactViewer";
+	const artifactPaneMaximized = (artifactMaximized && (rightPane?.kind === "artifactViewer" || rightPane?.kind === "report")) || (browserFull && browserInPane) || (rightPaneVisible && panelLies);
 	// Maximized: no inline style — the .artifact-pane-maximized class drives a
 	// single-track grid. The width travels as a custom property (consumed by the
 	// .with-right-pane grid rule) rather than an inline grid-template-columns,
-	// so the <=900px stacked layout keeps winning while the pane is open.
+	// so the phone's stacked layout keeps winning while the pane is open.
 	const workbenchStyle = rightPaneVisible && !artifactPaneMaximized
-		? ({ "--right-pane-width": `${rightPaneWidth}px` } as CSSProperties)
+		? ({ "--right-pane-width": `${rightPane?.kind === "attachments" ? panelWidthOf(browserSized) : rightPane?.kind === "side" ? sideWidth() : rightPaneWidth}px` } as CSSProperties)
 		: undefined;
 
 	// The Memory tab is offered where Room settings is: a room of this server's own, not a linked one.
 	const memoryTabRoom = currentPersistentStatus?.exists && !inLinkedRoom ? currentPersistentStatus : null;
+	/** Read as the pointer or the keyboard comes to the panel's button, and once it is open: each place then shows whole as it is pressed. */
+	const readPanelAhead = () => {
+		if (!memoryTabRoom) return;
+		const room = memoryTabRoom.id;
+		void Promise.all([readNotesAhead(room, () => fetchMemoryEntries(room)), readRecentAhead(room), readArchiveAhead(room)]).catch(() => undefined);
+		if (roomFolders) readPlacesAhead(room, foldersShownRef);
+	};
+	readPanelAheadRef.current = readPanelAhead;
+	// Whose panel stands beside the chat; its gear opens that room's settings.
+	const changesRoom = memoryTabRoom !== null && !viewOnly && roomControls(memoryTabRoom.sharing).changes;
+	// The room's folders are the computer's: never on a paired device or a shared server.
+	// Its own folder may take the room's new name (`version`).
+	const roomFolders = persistentChat && computerOnlyControls && !linkedWords ? {
+		roomId: persistentChat.agentId,
+		version: `${roomSettingsChanged}:${roomSettingsOpen}:${workspaceHint?.roomId !== persistentChat.agentId ? "none" : workspaceHint.kind === "works" ? workspaceHint.path : workspaceHint.kind}:${currentPersistentStatus?.displayName ?? ""}`,
+		answersEnded,
+		ways: {
+			onChooseFolder: () => void chooseFolderForNudge(persistentChat.agentId),
+			choosing: noFolderPick?.roomId === persistentChat.agentId && noFolderPick.state === "choosing",
+			chooseFailed: noFolderPick?.roomId === persistentChat.agentId && noFolderPick.state === "refused" ? noFolderPick.line : null,
+			onChanged: () => setRoomSettingsChanged((count) => count + 1),
+			onDeleted: folderFileDeleted,
+		},
+		onRightsChanged: () => { setRoomSettingsChanged((count) => count + 1); void refreshPersistentAgentStatus(); },
+		shown: foldersShownRef,
+	} : null;
+	const worksIn = roomFolders && !temporaryHere ? <WorksIn key={roomFolders.roomId} roomId={roomFolders.roomId} folder={folderIn(roomFolders.roomId)} ways={{ ...roomFolders.ways, shown: foldersShownRef, version: `${roomFolders.version}:${answersEnded}`, onWorkIn: (path) => void chooseFolderForNudge(roomFolders.roomId, path) }} /> : undefined;
+	const roomMay = worksIn && roomFolders ? <RoomMay key={roomFolders.roomId} roomId={roomFolders.roomId} version={roomFolders.version} answering={persistentRoomInFlight} onChanged={roomFolders.onRightsChanged} onAll={openMayDo} /> : undefined;
+	const roomsToMoveTo: RoomToPick[] = persistentAgentStatuses.filter((status) => status.exists && status.id !== persistentChat?.agentId).sort((a, b) => (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? "")).map((status) => ({ id: status.id, name: shownRoomName(status.displayName) || status.id }));
 	const filesPanel = (
 		<AttachmentsBrowser
-			{...(memoryTabRoom ? { onMemoryTab: () => choosePanelTab("memory") } : {})}
+			{...(memoryTabRoom ? { onOtherTab: choosePanelTab } : {})}
 			rows={attachmentRows}
-			{...(persistentChat ? { roomId: persistentChat.agentId } : {})}
+			{...(persistentChat ? { roomId: persistentChat.agentId, filesRead: roomFilesKnownFor === persistentChat.agentId || shelfFiles !== undefined } : {})}
 			selectedTaskId={selectedAssetTaskId}
 			onOpen={(row) => openAssetRow(row, true)}
-			onClose={() => setRightPane(null)}
+			onClose={closeSidePanel}
 			{...(roomFilesFailed && persistentChat && roomFilesKnownFor !== persistentChat.agentId ? { onRetry: () => void refreshRoomFiles() } : {})}
-			onDeleteFile={requestFileDelete}
+			onDeleteFile={(_row, fileName) => void performFileDelete(fileName)}
 			onRenameFile={(row, fileName, newName) => void renameFileRow(row, fileName, newName)}
+			{...(!clientContext.sharedServer && !linkedWords && roomsToMoveTo.length > 0 ? { onMoveFile: setFileToMove } : {})}
 			onRemove={(row) => void removeAssetRow(row)}
 			onAddFiles={(files) => { for (const file of files) void addFileToShelfQuietly(file); }}
 			verbs={linkedWords ? "delete" : roomControls(currentPersistentStatus?.sharing).changes ? "rename and delete" : "none"}
@@ -11404,28 +13758,60 @@ export function App() {
 					onOpen: (row: AssetRowView) => openAssetRow(row, true, linkedFilesRoomId),
 				},
 			} : {})}
-			// The room's folders are the computer's: never on a paired device or a shared server.
-			{...(persistentChat && computerOnlyControls && !linkedWords ? {
-				folders: {
-					roomId: persistentChat.agentId,
-					version: `${roomSettingsChanged}:${roomSettingsOpen}:${workspaceHint?.roomId === persistentChat.agentId ? workspaceHint.kind : "none"}`,
-					answersEnded,
-					ways: {
-						onChooseFolder: () => void chooseFolderForNudge(persistentChat.agentId),
-						choosing: noFolderPick?.roomId === persistentChat.agentId && noFolderPick.state === "choosing",
-						chooseFailed: noFolderPick?.roomId === persistentChat.agentId && noFolderPick.state === "refused" ? noFolderPick.line : null,
-						onFolderSettings: () => openRoomSettings("workspace"),
-					},
-					shown: foldersShownRef,
-				},
-			} : {})}
+			{...(roomFolders ? { folders: roomFolders } : {})}
 			scrollTop={attachmentsScrollRef}
-			listed={roomShelfFiles}
+			listed={shelfFiles ?? roomShelfFiles}
 			onOpenFolderFile={openFolderFile}
 		/>
 	);
+	// A question of the room's that waits for this person's answer, which the browser and the computer point to.
+	const browserAsks = rightPane?.kind === "attachments" && shownItems.some((item) => item.kind === "approval" && inAskPanel(item) && (roomScreen ? !!item.waitingFor && "screen" in item.waitingFor : liveApprovalIds.has(item.requestId)));
+	// The words go in the box after what is already there, for the person to finish and send.
+	const askFromBrowser = (words: string) => {
+		const box = currentBox();
+		setComposerPrefill({ ...box, text: box.text.trim() ? `${box.text.trimEnd()}\n${words}` : words });
+		setComposerResetNonce((value) => value + 1);
+		// On a phone the panel covers the box.
+		if (panelCovers()) setRightPane(null);
+	};
+	// Looking at the picture another was made from: one press leads back to it, as long as it is there.
+	const newerPicture = rightPane?.kind === "artifactViewer" && rightPane.newer && roomShelfFiles.some((file) => file.name === rightPane.newer) ? [{ label: "Newer picture", name: rightPane.newer, onOpen: () => openPictureRow(rightPane.newer!) }] : [];
+	/** What an open file's head says and offers (file-head.tsx): a file of the room's folders, and one of the room's own. */
+	const aboutFolderFile = (file: FolderFileShown) => (versions: FileAbout["versions"]): FileAbout => {
+		const finder = file.system === "windows" ? "Explorer" : "Finder";
+		return {
+			name: file.name,
+			facts: <FileLine bytes={file.bytes} at={file.changedMs} timed />,
+			versions,
+			...(file.system ? { showIn: finder, onShow: () => void takeAction(file.roomId, file.path, "show").catch(() => setExportNotice({ kind: "error", text: notOpenedLine("show", finder) })) } : { onDownload: () => void downloadFolderFile(file.roomId, file.path).catch(() => setExportNotice({ kind: "error", text: NOT_DOWNLOADED_LINE })) }),
+			...(file.changes ? { onRename: (name: string) => void renameOpenFolderFile(file, name), onDelete: () => void deleteOpenFolderFile(file) } : {}),
+		};
+	};
+	/** A chat file of this room that the person may rename, delete and write in, once it is there. */
+	const changesAsset = (asset: AssetRowView, artifact: { relativePath: string }, fromRoomId?: string): boolean => !fromRoomId && !linkedWords && roomControls(currentPersistentStatus?.sharing).changes && roomShelfFiles.some((file) => `files/${file.name}` === artifact.relativePath);
+	const aboutAsset = (asset: AssetRowView, artifact: { relativePath: string }, fromRoomId?: string) => (versions: FileAbout["versions"]): FileAbout => {
+		const name = artifact.relativePath.startsWith("files/") ? artifact.relativePath.slice("files/".length) : null;
+		const listed = name && !fromRoomId ? roomShelfFiles.find((file) => file.name === name) : undefined;
+		const route = resolveRouteUrl(asset.taskId, artifact.relativePath, fromRoomId ?? persistentChat?.agentId);
+		const changes = !fromRoomId && listed !== undefined;
+		const verbs = linkedWords ? "delete" : roomControls(currentPersistentStatus?.sharing).changes ? "rename and delete" : "none"; // not shown
+		return {
+			name: artifact.relativePath.split("/").pop() ?? asset.title,
+			others: [
+				...(listed?.madeFrom ? [{ label: "Earlier picture", name: listed.madeFrom, onOpen: () => openPictureRow(listed.madeFrom!, name!) }] : []),
+				...newerPicture,
+			],
+			facts: <FileLine bytes={listed?.bytes ?? asset.artifacts.find((each) => each.relativePath === artifact.relativePath)?.bytes} did={asset.from === "mail" ? "From a mail" : asset.from === "folder" ? "From a folder" : asset.from === "app" ? "From an app" : asset.userFileName && asset.from !== "job" ? "Added by you" : "Made by the room"} at={Date.parse(asset.generatedAt)} timed />,
+			versions,
+			downloadUrl: "url" in route ? fileDownloadUrl(route.url) : null,
+			...(changes && verbs === "rename and delete" ? { onRename: (newName: string) => void renameFileRow(asset, name!, newName) } : {}),
+			...(changes && verbs !== "none" ? { onDelete: () => void performFileDelete(name!) } : {}),
+		};
+	};
 	const rightPaneSlot = (
 		<>
+			<PanelSlides workbench={workbenchRef} placed={panePlaced} holds={isPhoneWidth() || phoneApp || artifactPaneMaximized || covering ? null : !rightPane ? "" : rightPane.kind === "attachments" ? (browserSized ? "browser" : "panel") : rightPane.kind} />
+			{memoryTabRoom && <PanelAsLeft key={memoryTabRoom.id} id={memoryTabRoom.id} tab={rightPane?.kind === "attachments" && !phoneWidth && panelTab !== "memory" ? panelTab : null} />}
 			{rightPaneVisible && !artifactPaneMaximized && (
 				<div
 					className="pane-resizer"
@@ -11445,38 +13831,61 @@ export function App() {
 					}}
 				/>
 			)}
-			{rightPane?.kind === "attachments" && (panelTab === "memory" && memoryTabRoom
-				? <MemoryPanel key={memoryTabRoom.id} atCount={memoryChangesAt?.n} status={memoryTabRoom} answering={persistentRoomInFlight} learning={memoryShown?.on} at={memoryChangesAt?.saveId} strip={{ filesLabel: "Files", onTab: choosePanelTab }} onClose={() => { setRightPane(null); setMemoryChangesAt(null); }} />
-				: filesPanel)}
+			{rightPane?.kind === "attachments" && <PartBoundary what={panelTab === "files" ? t("This room's files") : panelTab === "memory" ? t("This room's memory") : t("This room's browser")} className="attachments-panel" drawnFrom={panelTab} onClose={() => setRightPane(besideNow())}><PanelCountsOf roomId={memoryTabRoom?.id} files={attachmentRows.length} notes={memoryTabRoom?.notes}><PanelRoom.Provider value={{ temporary: temporaryHere, asks: browserAsks }}><PlacesAtWork.Provider value={placesAtWork}>{panelTab === "memory" && memoryTabRoom
+				? <MemoryPanel key={memoryTabRoom.id} status={memoryTabRoom} answering={persistentRoomInFlight} learning={memoryShown?.on} onSize={() => openRoomSettings("memory")} at={memoryAt ?? undefined} strip={{ filesLabel: "Files", onTab: choosePanelTab }} onClose={closeSidePanel} />
+				: panelTab === "computer" && memoryTabRoom && clientContext?.sharedServer !== true
+					? <BrowserPanel key={memoryTabRoom.id} roomId={memoryTabRoom.id} roomName={shownRoomName(memoryTabRoom.displayName) || memoryTabRoom.id} answering={persistentRoomInFlight} runs={runsNow} now={roomLossSaid ? undefined : roomDoesNow?.words} asking={browserAsks} talking={voice.inUse} full={browserFull} onFull={setBrowserFull} onAsk={(words) => { if (boxHolds(currentBox()) || !sendSuggested(words)) askFromBrowser(words); }} onPage={onBrowserPage} onHeld={setBrowserHeld} onTab={choosePanelTab} onClose={closeSidePanel} />
+					: filesPanel}</PlacesAtWork.Provider></PanelRoom.Provider></PanelCountsOf></PartBoundary>}
+			{rightPane?.kind === "side" && persistentChat && (
+				<PartBoundary what="The side chat" className="attachments-panel" drawnFrom={persistentChat.agentId} onClose={() => setRightPane(besideNow())}><SideChatPane key={persistentChat.agentId} roomId={persistentChat.agentId} conversationId={persistentChat.conversationId} asked={sideAsked} writing={() => { const newest = itemsRef.current.at(-1); return newest?.kind === "assistant" && newest.streaming ? newest.text : ""; }} onHide={() => setRightPane(besideNow())} onClose={() => setRightPane(besideNow())} /></PartBoundary>
+			)}
 			{preview && <Preview content={preview.content} title={preview.title} type={preview.type} onClose={() => setPreview(null)} />}
-			{rightPane?.kind === "taskRun" && taskState.phase !== "none" && taskState.taskId === rightPane.taskId && (
-				<TaskRunView
-					state={taskState}
-					onStop={() => dispatchTask({ type: "abort_requested" })}
-					onClose={() => { setArtifactMaximized(false); setRightPane(null); }}
+			{rightPane?.kind === "report" && (
+				<PartBoundary what="This report" className="attachments-panel" drawnFrom={rightPane.jobId} onClose={closePaneFile}><ReportPane
+					key={rightPane.jobId}
+					jobId={rightPane.jobId}
+					words={rightPane.words}
+					{...(rightPane.from ? { backLabel: backFromReport(rightPane.from), onBack: () => leaveReport(rightPane.from!, rightPane.jobId) } : phoneWidth ? { backLabel: backFromReport(undefined), onBack: closePaneFile } : {})}
 					maximized={artifactMaximized}
 					onToggleMaximize={() => setArtifactMaximized((m) => !m)}
-				/>
+					onClose={closePaneFile}
+				/></PartBoundary>
+			)}
+			{rightPane?.kind === "changes" && (
+				<PartBoundary what="This list" className="attachments-panel" drawnFrom={rightPane.steps[0]?.id ?? ""} onClose={() => setRightPane(besideNow())}><ChangesPanel
+					key={rightPane.steps[0]?.id}
+					roomId={rightPane.roomId}
+					steps={rightPane.steps}
+					onOpenFile={(path, showChanges) => attachmentAccess.onOpenFolderFile?.(path, showChanges) ?? Promise.resolve()}
+					{...(rightPane.over ? { onBack: closePaneFile, backLabel: "Back to the report" } : phoneWidth ? { onBack: closePaneFile, backLabel: "Back to the chat" } : {})}
+					onClose={() => setRightPane(besideNow())}
+				/></PartBoundary>
 			)}
 			{rightPane?.kind === "artifactViewer" && (
-				<ArtifactViewer
+				<PartBoundary what="This file" className="attachments-panel" drawnFrom={rightPane.artifact.relativePath} onClose={closeFileBesideChat}><ArtifactViewer
 					taskId={rightPane.taskId}
 					templateLabel={rightPane.templateLabel}
 					artifact={rightPane.artifact}
 					maximized={artifactMaximized}
 					onToggleMaximize={() => setArtifactMaximized((m) => !m)}
-					onClose={() => { setArtifactMaximized(false); setRightPane(null); }}
+					onClose={closeFileBesideChat}
 					roomId={rightPane.roomId ?? persistentChat?.agentId}
-					reloadNonce={viewerReloadNonce}
-					{...(rightPane.fromFiles ? { onBack: closePaneFile } : {})}
-					{...(rightPane.folderFile ? { folderFile: rightPane.folderFile, assetTitle: rightPane.folderFile.name, actions: (onAsWritten?: () => void) => <FolderFileFooter file={rightPane.folderFile!} {...(onAsWritten ? { onAsWritten } : {})} /> } : {})}
+					reloadNonce={viewerReloadNonce + (rightPane.again ?? 0)}
+					versionsAt={answersEnded}
+					{...(rightPane.place ? { place: rightPane.place } : {})}
+					{...(rightPane.fromFiles ? { onBack: closePaneFile, ...(rightPane.fromChanges ? { backLabel: "Back to what changed" } : {}) } : {})}
+					{...(rightPane.folderFile ? { folderFile: rightPane.folderFile, assetTitle: rightPane.folderFile.name, actions: (onAsWritten: (() => void) | undefined, menu: RoomMenuItem[]) => <FolderFileFooter menu={menu} file={rightPane.folderFile!} {...(onAsWritten ? { onAsWritten } : {})} />, about: aboutFolderFile(rightPane.folderFile), showChanges: rightPane.folderFile.showChanges === true, onWentBack: () => setRightPane({ ...rightPane, again: (rightPane.again ?? 0) + 1, folderFile: { ...rightPane.folderFile!, showChanges: false } }) } : {})}
 					{...(rightPane.asset ? {
 						assetTitle: rightPane.asset.title,
+						about: aboutAsset(rightPane.asset, rightPane.artifact, rightPane.roomId),
+						mayChange: changesAsset(rightPane.asset, rightPane.artifact, rightPane.roomId),
+						onWentBack: () => setRightPane({ ...rightPane, again: (rightPane.again ?? 0) + 1 }),
 						originLine: rightPane.asset.originLine,
 						files: rightPane.asset.artifacts,
-						onSelectFile: (file: { relativePath: string; extension: string }) => setRightPane({ ...rightPane, artifact: { relativePath: file.relativePath, extension: file.extension } }),
-						actions: (onAsWritten?: () => void) => (
+						onSelectFile: (file: { relativePath: string; extension: string }) => whenAsked(() => setRightPane({ ...rightPane, artifact: { relativePath: file.relativePath, extension: file.extension }, place: undefined })),
+						actions: (onAsWritten: (() => void) | undefined, menu: RoomMenuItem[]) => (
 							<AssetViewerFooter
+								menu={menu}
 								{...(onAsWritten ? { onAsWritten } : {})}
 								taskId={rightPane.taskId}
 								artifact={rightPane.artifact}
@@ -11488,16 +13897,25 @@ export function App() {
 							/>
 						),
 					} : {})}
-				/>
+				/></PartBoundary>
 			)}
 		</>
 	);
 
 	// Send now on a queued message cuts the running answer: someone who may not stop it gets none, and the message waits its turn.
 	const lineHolds = clientContext.sharedServer === true && line.length > 0;
-	const shownQueued = queuedBubbles(outgoing, otherRooms(), !(stopShown && !stopOffered) && !lineHolds, clientContext.sharedServer === true && goesToLine(persistentRoomRunning, answeringOtherRef.current, line.length), answeringFor?.name ?? null, editingHeld)
+	// Its own task has the room: what is written waits on this page.
+	const taskKeepsWords = roomTask !== null && clientContext.sharedServer !== true;
+	// Why the newest message wasn't sent, until something is said after it: older ones only say that they weren't.
+	const newestFailure = clientContext.sharedServer === true ? undefined : items.find((item) => item.id === newestFailureLineId(items));
+	const failedNow = newestFailure?.kind === "system" && isHeldLine(newestFailure) ? newestFailure : null;
+	// A phone without a connection can send nothing now.
+	const shownQueued = queuedBubbles(outgoing, otherRooms(), !(stopShown && !stopOffered) && !lineHolds && !noConnection, clientContext.sharedServer === true && goesToLine(persistentRoomRunning, answeringOtherRef.current, line.length), answeringFor?.name ?? null, editingHeld)
 		// With no answer to cut, one waiting for the room to take messages goes by itself.
-		.map((each) => messagesWait && !busy && !each.held && !each.asking ? { ...each, sendsNow: false, chord: false } : each);
+		.map((each) => (messagesWait || taskKeepsWords) && !busy && !each.held && !each.asking ? { ...each, sendsNow: false, chord: false } : each)
+		.map((each) => (noConnection && !each.held ? { ...each, caption: WAITS_FOR_CONNECTION_CAPTION } : each))
+		.map((each) => (each.held ? { ...each, caption: ways.caption(each.id) ?? each.caption } : each))
+		.map((each) => (failedNow && failedNow.returnedId !== undefined && each.notSent && (each.id === failedNow.returnedId || outgoing.some((message) => message.id === each.id && message.from === failedNow.returnedId)) ? { ...each, failed: failedNow } : each));
 	const heldHere = heldPickFor(persistentChat);
 	const switchingLock = persistentChat ? (heldHere?.lock ?? switchingToRef.current.get(`${persistentChat.agentId}\n${persistentChat.conversationId}`)) : undefined;
 	const switchingToName = modelChangePending && switchingLock ? modelDisplayName(switchingLock) : null;
@@ -11506,29 +13924,56 @@ export function App() {
 	// The questions the panel above the box shows, asked on this connection and still open, in the order they came.
 	const panelAsks = shownItems.filter((item): item is Extract<ChatItem, { kind: "approval" }> => item.kind === "approval" && inAskPanel(item) && answersHere(item) && liveApprovalIds.has(item.requestId));
 	// A room's own card waits: the no-folder line hides, so two Choose buttons never show together.
+	// The room gave its browser over and goes on once it has it back.
+	const browserWaitsNow = persistentRoomRunning && (openRoomWaits(shownItems) === "yours" || !!roomDoesNow?.yours);
+	// Beside the chat the browser has Hand back in sight and the chat's line says what it means: neither the bar nor the box says it again.
+	const browserCallsHere = browserWaitsNow && (!browserInPane || phoneWidth);
+	// Its words point at the card's button, so they go with that card: "nothing has gone out" under a mail that went would have it sent twice.
+	const boxNoticeShown = boxNotice?.about === undefined || boxNotice.about === heldAsks || panelAsks.some((ask) => ask.requestId === boxNotice.about) ? boxNotice : null;
 	const roomAskWaiting = stepAsksNow && panelAsks.some((ask) => ROOM_ASK_KINDS.has(ask.uiKind));
 	// The notice and the model control name a model no longer offered alike.
 	const notOfferedName = roomModelNotOffered && !roomModelNotOffered.damaged ? roomModelNotOffered.model ?? currentPersistentStatus?.models?.conversation.chosen?.name : undefined;
+	// Only this answer's: one an earlier answer left without an answer waits nowhere.
+	const besideAsks = (beside || answersThere) && shownItems.slice(shownItems.map((item) => item.kind).lastIndexOf("user") + 1).some((item) => item.kind === "approval" && item.waitingFor !== undefined && "screen" in item.waitingFor);
+	// Stop reaches the answer from any of the person's screens, and as every Stop it leaves what waits here unsent.
+	const onStopThere = answersThere && persistentChat ? () => { holdWaiting(); void stopRoomBeside(persistentChat.agentId, persistentChat.conversationId).catch(() => {}); } : beside ? () => { if (wsRef.current?.readyState !== WebSocket.OPEN) return; holdWaiting(); wsRef.current.send(JSON.stringify({ type: "stop_beside" })); } : undefined;
+	const openHereToo = answersThere ? { onOpenHere: () => void reloadMovedRoom() } : {};
+	// A refused room asks again whenever its window comes to the front: its line went for that moment and came back.
+	const refusedStands: { stands?: true } = stoppedAhead !== null || signedOutProvider !== null || roomModelNotOffered ? { stands: true } : {};
 	const connectionStopped: ConnectionStopped | undefined = closedByFullSave
 		? { line: recentSessionsHeadsUp(checkpointApprovalResult?.recentContextEntryCount, persistentChat?.displayName) ?? "", onReturnHome: () => void restAfterCheckpoint(), onMemorize: () => void memorizeAfterCheckpoint() }
-		: turnLink === "elsewhere"
-		? { line: ROOM_ELSEWHERE_SENTENCE, onOpenHere: () => void reloadMovedRoom() }
+		: turnLink === "elsewhere" && !answersThere
+		? { line: `This room is now open ${atScreen(roomScreen ?? "window")}.`, onOpenHere: () => void reloadMovedRoom() }
+		: besideAsks
+		? { line: `This question waits ${atScreen(roomScreen ?? "window")}.`, onOpenHere: () => void reloadMovedRoom(), openHereLabel: "Answer here", onStopThere }
+		: (beside || answersThere) && besideBrowser !== null
+		? { line: `The room waits for you in its browser ${atScreen(roomScreen ?? "window")}${besideBrowser ? `: ${besideBrowser}` : "."}`, ...openHereToo, onStopThere }
+		: beside || answersThere
+		? { line: `Answering ${atScreen(roomScreen ?? "window")}.`, ...openHereToo, onStopThere }
+		: roomTask
+		? { line: onTaskLine(roomTask, taskKeepsWords), answering: true, ...(taskTakesTime ? {} : { unsaid: true }), ...(roomTask.runId && persistentChat && !viewOnly && roomControls(currentPersistentStatus?.sharing).changes ? { onStopThere: () => { void doWithJob({ roomId: persistentChat.agentId, id: roomTask.runId!, scheduled: true }, { do: "stop" }).catch(() => {}); } } : {}) }
 		: turnLink === "answering"
 		? { line: ROOM_STILL_ANSWERING_SENTENCE, answering: true }
 		: roomMovedOn
 		? { line: ROOM_MOVED_ON_SENTENCE, onReload: () => void reloadMovedRoom() }
+		: opensAfterStop && turnSignedOutProvider === null
+		? undefined
+		: noAiHere && (stoppedProvider === "" || (stoppedProvider === null && roomModelNotOffered))
+			? { line: "No AI is connected, so this room can't answer.", onSignIn: () => openSignIn(""), signInLabel: "Connect AI", ...refusedStands }
 		: stoppedProvider !== null
-		? { line: `${stoppedCause}.${stoppedWayOn}`, ...(stoppedKeyButton ? { onSignIn: () => openSignIn(stoppedProvider), signInLabel: stoppedWords.button } : {}), ...(choosesModel ? { onChooseModel: openModelPanel } : {}), failed: true }
+		? { ...signedOutNotice(stoppedProvider, stopped, choosesModel, ways.ofNotice("signed-out"), ways.afterSignIn), ...refusedStands }
 		: roomModelNotOffered && roomModelNotOffered.damaged
-			// Both rows are chosen again in Room settings, Model: the message box's panel changes one conversation only.
-			? { line: roomModelsDamagedSentence(choosesModel), ...(choosesModel ? { onChooseModel: () => openRoomSettings("model"), chooseModelLabel: "Choose models" } : {}) }
+			// Both rows are chosen again in Room settings, General: the message box's panel changes one conversation only.
+			? { line: roomModelsDamagedSentence(choosesModel), ...(choosesModel ? { onChooseModel: () => openRoomSettings("model"), chooseModelLabel: "Choose models" } : {}), ...refusedStands }
 		: roomModelNotOffered
 			// A shared server's notice leaves the ask to its button, or says who can for someone who can only chat.
-			? { line: `${notOfferedName ?? "This room's model"} is no longer offered.${!choosesModel ? ` ${ROOM_MODEL_READ_ONLY_LINE}` : clientContext?.sharedServer ? "" : " Choose another model to continue."}`, ...(choosesModel ? { onChooseModel: openModelPanel } : {}) }
+			? { line: `${notOfferedName ?? "This room's model"} is no longer offered.${!choosesModel ? ` ${ROOM_MODEL_READ_ONLY_LINE}` : clientContext?.sharedServer || ways.ofNotice("not-offered") ? "" : " Choose another model to continue."}`, ...(ways.ofNotice("not-offered") ?? (choosesModel ? { onChooseModel: openModelPanel } : {})), ...refusedStands }
 			: undefined;
 	// What shuts the room to a message, however its connection stands: Send and Try again both go grey on it.
 	const roomShutToMessages = closedByFullSave || roomMovedOn || turnLink !== "live" || modelChangePending;
-	const sendUnavailable = roomShutToMessages || !connected || catchingUpOnAnswer;
+	// Until the room is ready on this connection what is written waits above the box (held-send.ts): the room may still
+	// change its connection, as right after an AI is connected, and a message on the old one came back as not sent.
+	const sendUnavailable = !taskKeepsWords && (roomShutToMessages || !connected || catchingUp);
 	// Send queues behind a running answer, which Try again cannot do; and a press waits for a connection that is opening, which Send does not.
 	const tryAgainUnavailable = roomShutToMessages || (!connected && !catchingUp) || persistentRoomInFlight;
 	const failureLineActions: FailureLineActions = {
@@ -11541,50 +13986,113 @@ export function App() {
 		onChooseModel: openModelPanel,
 		onReplaceKey: (provider) => openSignIn(provider),
 		onOpenAiSetup: (provider) => openSignIn(provider),
+		waysOn: ways.ofLine,
 	};
 
-	// The room's command mode: under the box beside the model, in the box on the phone.
-	// Commands are not run on a shared server, so there is no mode to show.
-	// Whoever can't change the room's settings gets no switch, as the model picker reads as text for them.
-	const memorySwitchControl = (() => {
-		if (!persistentChat || !memorySwitchRoom || !roomControls(currentPersistentStatus?.sharing).changes) return null;
-		const shown = memoryShown;
-		// The line above the box already says to sign in (its one failure line is the stopped credential's): the switch says it no second time.
-		const signInSaid = shown?.paused === "sign-in" && stoppedProvider !== null && connectionStopped?.failed === true && stoppedNoticeShows(connectionStopped, connectedForChrome, roomReconnectState);
-		// Signed out, the fix is in AI setup, which a paired phone can't open; any other stop is the chat's model, chosen in its own panel, which on a phone already holds the switch.
-		const paused = signInSaid ? undefined
-			: shown?.paused === "sign-in" && clientContext.remote ? ("sign-in-on-the-computer" as const)
-			: shown?.paused === "sign-in" ? { fix: shown.paused, onFix: () => { setModelPanelOpen(false); openSignIn(""); } }
-			: shown?.paused ? { fix: shown.paused, ...(phoneWidth ? {} : { onFix: openModelPanel }) } : undefined;
-		return (
-			<MemorySwitch
-				on={shown?.on ?? null}
-				disabledReason={viewOnly ? MEMORY_SWITCH_VIEW_ONLY : persistentRoomInFlight ? MEMORY_SWITCH_WHILE_ANSWERING : undefined}
-				{...(viewOnly ? { note: MEMORY_SWITCH_VIEW_ONLY } : {})}
-				{...(paused ? { paused } : {})}
-				onToggle={(next) => void flipMemory(persistentChat.agentId, next)}
-			/>
-		);
-	})();
-	const commandModeChip = persistentChat && !clientContext.sharedServer ? <BashModeChip key={persistentChat.agentId} agentId={persistentChat.agentId} bashEnabled={roomBash?.roomId === persistentChat.agentId ? roomBash.on : Boolean(listedBox?.commands)} listed={listedBox?.commands} settingsOpen={roomSettingsOpen} connected={connected} /> : null;
+	// Learning, in the + of the message box and only there; none for whoever can't change the room's settings.
+	const learnsNot = memoryShown?.on ? memoryShown.paused : undefined;
+	// Signing in is done in AI setup, which a paired phone can't open.
+	const learnsNotBecause = learnsNot && (learnsNot === "sign-in" && clientContext.remote ? MEMORY_SIGN_IN_ON_THE_COMPUTER : MEMORY_PAUSED_UNTIL[learnsNot]);
+	const learningRow: RoomMenuItem[] = !persistentChat || temporaryHere || !memorySwitchRoom || viewOnly || !roomControls(currentPersistentStatus?.sharing).changes ? [] : [{
+		label: MEMORY_SWITCH_LABEL, icon: <BrainIcon />, on: memoryShown?.on === true, note: learnsNotBecause,
+		title: persistentRoomInFlight ? MEMORY_SWITCH_WHILE_ANSWERING : memoryShown?.on ? MEMORY_SWITCH_ON_MEANS : MEMORY_SWITCH_OFF_MEANS,
+		disabled: persistentRoomInFlight || !memoryShown,
+		onPick: () => void flipMemory(persistentChat.agentId, !memoryShown?.on),
+	}];
+	/** What the person points at on the screen goes into the box of the chat they started from. */
+	const pointInto = async (roomId: string) => {
+		const picked = await shell()?.rooms.point?.(roomId).catch(() => null);
+		if (!picked || persistentChatRef.current?.agentId !== roomId) return;
+		for (const [at, each] of picked.entries()) {
+			// On a Mac no picture comes along (pointing.ts in apps/desktop): it is the person's own to take.
+			if (!each.picture && !wordsSayIt(each.words)) setExportNotice({ kind: "error", text: `${each.words ? "Only a few words" : "No words"} came from there. Show it as a picture: press ⌃⇧⌘4, drag over it, then press ⌘V here.` });
+			if (!each.picture && !each.words) continue;
+			const before = picked.slice(0, at).filter(({ title }) => title === each.title).length;
+			void stageAttachment(await pickedFile(each, each.words, !each.picture || wordsSayIt(each.words) ? "words" : "picture", before + 1), true);
+		}
+		focusBoxAfterPress();
+	};
+	const addItems: RoomMenuItem[] = [
+		{ label: "Add files", icon: <PaperclipIcon />, onPick: () => attachFileInputRef.current?.click() },
+		...(persistentChat && shell()?.rooms.point ? [{ label: "From my screen", icon: <PointIcon />, onPick: () => void pointInto(persistentChat.agentId) }] : []),
+		...learningRow,
+	];
 
-	return (
+	const stoppedId = persistentRoomInFlight || viewOnly ? null : stoppedAnswerId(items);
+	const sayInRoom = (words: string) => { sendMessage(words, { attachments: [], memoryOff: false }); focusBoxAfterPress(); };
+	const stoppedAnswer = stoppedId === null ? null : { id: stoppedId, disabled: tryAgainUnavailable || catchingUp, onTryAgain: () => tryStoppedAgain(stoppedId) };
+
+	// A scheduled task's message is its own to send again, from its row.
+	const lastAsked = persistentRoomInFlight || viewOnly || inLinkedRoom || !persistentChat ? -1 : items.map((item) => item.kind).lastIndexOf("user"), askedLast = items[lastAsked];
+	const lastSaid = askedLast?.kind === "user" && !sentByTask(askedLast) ? items.slice(lastAsked + 1).filter((item) => item.kind === "assistant" && item.text.trim() !== "").at(-1) : undefined;
+	const notDoneAnswer = lastSaid ? { id: lastSaid.id, disabled: tryAgainUnavailable || catchingUp || messagesWait, onTryAgain: () => tryStoppedAgain(lastSaid.id) } : null;
+
+	const askedForYes = persistentRoomInFlight || viewOnly || clientContext.sharedServer || inLinkedRoom || roomAskWaiting || !persistentChat ? null : answerForYes(items);
+	const yesToAnswer = askedForYes && { ...askedForYes, disabled: tryAgainUnavailable || catchingUp || messagesWait, onSay: (words: string) => { if (sendSuggested(words)) focusBoxAfterPress(); } };
+
+	// Clearing the screen deletes nothing: only a room that is one continuous chat has it, once something stands there.
+	const onClearScreen = oneChat && !viewOnly && roomControls(currentPersistentStatus?.sharing).changes && onScreen.some((part) => part.items.length > 0) ? () => { setEarlierOpen(false); clearScreen(chatParts.flatMap((part) => part.items).at(-1)?.id); } : undefined;
+	// What a person can do with the conversation where the room's name opens no settings: under the ⋯.
+	const chatActions: RoomMenuItem[] = !persistentChat ? [] : [
+		...(linkedWords ? [{ label: linkedWords.startFresh.label, icon: <TrashIcon />, title: linkedWords.startFresh.hint, danger: true, onPick: () => void mementoPersistentThread(linkedWords.startFresh) }]
+			: !roomControls(currentPersistentStatus?.sharing).changes || (oneChat && viewOnly) ? []
+			: [
+				...(onClearScreen ? [{ label: CLEAR_SCREEN, icon: <ReloadIcon />, note: CLEAR_SCREEN_LINE, disabled: persistentRoomInFlight, onPick: onClearScreen }] : []),
+				clientContext.sharedServer ? { label: "Forget", icon: <TrashIcon />, title: "Forget this conversation and start fresh. Nothing is saved to memory", danger: true, onPick: () => void mementoPersistentThread() } : { label: DELETE_CONVERSATION, icon: <TrashIcon />, danger: true, onPick: () => void mementoPersistentThread() },
+			]),
+	];
+
+	/** Open, the panel has its own way to close, at the same spot. */
+	const panelOpener = (!rightPane || rightPane.kind === "side") && !(phoneWidth && memoryTabRoom) && <PanelOpener working={memoryTabRoom ? placesAtWork.computer : undefined} onNear={readPanelAhead} onOpen={() => openSidePanel(memoryTabRoom ? (roomPlaces.includes(panelTab) ? panelTab : roomPlaces[0]!) : "files")} />;
+	return withSidebar(
+		<YesToAnswer.Provider value={yesToAnswer}>
+		<StoppedAnswer.Provider value={stoppedAnswer}>
+		<NotDoneAnswer.Provider value={notDoneAnswer}>
+		<SideChatHere onAsk={sideOffered ? openSideChat : null}>
+		<SayInRoom.Provider value={tryAgainUnavailable || catchingUp || busy ? null : sayInRoom}>
 		<DeleteFromHere.Provider value={oneChat && !viewOnly && !deleteWaits && roomControls(currentPersistentStatus?.sharing).changes ? deleteFromHere : null}>
 		<RoomAsksContext.Provider value={roomAsks}>
 		<RoomReadOnly.Provider value={!roomControls(currentPersistentStatus?.sharing).changes}>
 		<RoomLinesContext.Provider value={roomLines}>
 		<AskedAnswers.Provider value={askedAnswers}>
+		<NotesWays.Provider value={callNotes.ways}>
+		<OpenRoomFile.Provider value={persistentChat ? attachmentAccess : null}>
+		<StoppedQuestionArea
+			status={persistentChat && !inLinkedRoom ? currentPersistentStatus : null}
+			items={drawn.at(-1)!.items}
+			viewOnly={viewOnly}
+			off={sendUnavailable || persistentRoomInFlight}
+			existingNames={attachmentAccess.existingNames}
+			send={(message) => {
+				let sent = false;
+				onceFilesKnown(message.attachments, (allThere) => {
+					if (allThere) sent = sendMessage(message.text, { attachments: message.attachments, againOf: message.id, memoryOff: false });
+					else setBoxNotice((was) => ({ key: (was?.key ?? 0) + 1, words: NOT_SENT_AGAIN }));
+				});
+				return sent;
+			}}
+			gone={(roomId, left) => {
+				setPersistentAgentStatuses((statuses) => statuses.map((status) => (status.id === roomId ? withStoppedQuestion(status, left) : status)));
+				setPersistentAgentStatus((status) => (status?.id === roomId ? withStoppedQuestion(status, left) : status));
+			}}
+			reread={() => void refreshPersistentAgentStatus()}
+		>
 		<InRoomChatShellView
-			onHome={goHome}
-			// A pass to another room shows that room's frame and marks its row from the click, while this one's leave runs.
-			sidebar={roomsSidebar(covering ? { page: "room", roomId: passingTo.agentId, leaving: persistentChat?.agentId ?? null } : { page: "room", roomId: sidebarRoomId })}
-			covering={covering ? passingFrame : null}
+			{...(smallWindow ? {} : { onHome: phoneApp ? () => backFromRoom((route) => void followRoute(route)) : goHome })}
+			// A pass to another room shows that room's frame from the press, with the sidebar, while this one's leave runs.
+			sidebar={covering ? null : roomsSidebar({ page: "room", roomId: sidebarRoomId })}
+			covering={covering}
+			openAt={openAt && openAt.conversationId === persistentChat?.conversationId ? openAt.place : undefined}
 			withPreview={false}
 			workbenchRef={workbenchRef}
-			workbenchClassName={`${rightPaneVisible ? (artifactPaneMaximized ? "with-right-pane artifact-pane-maximized" : "with-right-pane") : ""}${resizingRightPane ? " pane-resizing" : ""}${rightPane?.kind === "attachments" || rightPane?.kind === "artifactViewer" ? " with-file-pane" : ""}`}
+			workbenchClassName={`${rightPaneVisible ? (artifactPaneMaximized ? `with-right-pane artifact-pane-maximized${panelLies ? " panel-lies" : ""}` : "with-right-pane") : ""}${resizingRightPane ? " pane-resizing" : ""}${rightPane?.kind === "attachments" || rightPane?.kind === "artifactViewer" || rightPane?.kind === "report" || rightPane?.kind === "changes" || rightPane?.kind === "side" ? " with-file-pane" : ""}${persistentChat && !inLinkedRoom && rightPane?.kind === "attachments" && linesAside(persistentChat.agentId, panelTab) ? " lines-aside" : ""}`}
 			workbenchStyle={workbenchStyle}
-			activeDisplay={shownRoom ? sharedRoomLabel(shownRoom, linkedRoomTeam ? linkedRoomTeam.sharing : currentPersistentStatus?.sharing) : ""}
-			ownerSecondary=""
+			activeDisplay={shownRoom ? whoseRoomLabel(shownRoom, linkedRoomTeam ? linkedRoomTeam.sharing : currentPersistentStatus?.sharing) : ""}
+			roomId={persistentChat?.agentId ?? null}
+			roomNow={stepAsksNow || (!viewOnly && openRoomJobAsks) ? "waits" : browserWaitsNow ? (browserCallsHere ? "yours" : "yours-beside") : !roomLossSaid && (busy || stopShown || roomTask) ? "works" : null}
+			roomsWaiting={roomsWaitingBut(persistentChat?.agentId)}
+			{...(phoneWidth && persistentChat && memoryTabRoom && !smallWindow ? { places: { current: rightPane?.kind === "attachments" ? panelTab : "chat", places: roomPlaces, onGo: (place) => { if (place === "chat") setRightPane(null); else openSidePanel(place); } } } : {})}
+			{...(changesRoom && !smallWindow ? { onSettings: () => openRoomSettings() } : {})}
 			// The header's spinner shows as long as Stop does.
 			busy={busy || stopShown}
 			usage={usage}
@@ -11592,7 +14100,8 @@ export function App() {
 			currentModelLabel={currentModel.name}
 			currentModelProvider={currentModel.provider}
 			topbarActions={
-				persistentChat
+				persistentChat && smallWindow ? (roomWindow ? <><RoomWindowActions roomId={persistentChat.agentId} />{!phoneWidth && panelOpener}</> : <SmallWindowActions roomId={persistentChat.agentId} />)
+					: persistentChat
 					? (
 						<>
 							{currentPersistentStatus && !inLinkedRoom && roomTopbarControlsFor(currentPersistentStatus).map(({ id, Control }) => <Control key={id} status={currentPersistentStatus} />)}
@@ -11601,21 +14110,12 @@ export function App() {
 							    Forget exists to rescue, and the button vanishing then
 							    would be the worst possible moment to lose it. Only a
 							    role the status names (a member's) hides it. */}
-							{/* New room from this room: none on a shared server, a view-only device, a linked room, or for a role that can't change the room. */}
-							<RoomMenu items={[
-								...(currentPersistentStatus?.exists && !inLinkedRoom && !clientContext.sharedServer && !viewOnly && roomControls(currentPersistentStatus.sharing).changes ? [{ label: NEW_ROOM_FROM_ROOM_ENTRY, onPick: () => setNewRoomDialog({ roomId: persistentChat.agentId }) }] : []),
-								...(linkedWords ? [{ label: linkedWords.startFresh.label, title: linkedWords.startFresh.hint, danger: true, onPick: () => void mementoPersistentThread(linkedWords.startFresh) }]
-									: !roomControls(currentPersistentStatus?.sharing).changes || (oneChat && viewOnly) ? []
-									: [
-										// A room that is one continuous chat also offers Clear screen, which deletes nothing.
-										...(oneChat && onScreen.some((part) => part.items.length > 0) ? [{ label: "Clear screen", disabled: persistentRoomInFlight, onPick: () => { setEarlierOpen(false); clearScreen(chatParts.flatMap((part) => part.items).at(-1)?.id); } }] : []),
-										clientContext.sharedServer ? { label: "Forget", title: "Forget this conversation and start fresh. Nothing is saved to memory", danger: true, onPick: () => void mementoPersistentThread() } : { label: DELETE_CONVERSATION, danger: true, onPick: () => void mementoPersistentThread() },
-									]),
-							]} />
-							{/* The gear at the stroke of the Files icon beside it (PanelIcon, sidebar-collapse.tsx). */}
-							{currentPersistentStatus?.exists && !inLinkedRoom && <button className="rs-btn rs-btn-icon rs-btn-sm" aria-label={ROOM_SETTINGS_LABEL} title={`${ROOM_SETTINGS_LABEL}: ${roomSettingsChordHint()}`} onClick={() => openRoomSettings()}><GearIcon strokeWidth={1.3} /></button>}
-							{/* Open, the panel has its own way to close. */}
-							{!rightPane && <PanelButton label={memoryTabRoom ? FILES_AND_MEMORY_LABEL : "Files"} onClick={openSidePanel} />}
+							{!changesRoom && <RoomMenu items={[
+								...(currentPersistentStatus?.exists && !inLinkedRoom ? [{ label: ROOM_SETTINGS_LABEL, icon: <GearIcon />, title: `${ROOM_SETTINGS_LABEL}: ${roomSettingsChordHint()}`, onPick: () => openRoomSettings() }] : []),
+								...chatActions,
+							]} />}
+							{/* Open, the panel has its own way to close; on a phone it is one of the tabs under this bar. Over a side chat they stay, so that what they open can give it back. */}
+							{panelOpener}
 						</>
 					)
 					: undefined
@@ -11623,12 +14123,8 @@ export function App() {
 			composerAttachSlot={
 				persistentChat ? (
 					<>
-						<button
-							className="icon-btn icon-btn-square composer-attach-btn"
-							title="Add a file to this room's Files and to your next message"
-							aria-label="Attach a file"
-							onClick={() => attachFileInputRef.current?.click()}
-						><PaperclipIcon /></button>
+						{addItems.length > 1 ? <RoomMenu label="Add" mark={<PlusIcon size={18} />} items={addItems} />
+							: <button type="button" className="rs-btn rs-btn-icon room-menu-button" aria-label="Add files" title="Add files" onClick={() => attachFileInputRef.current?.click()}><PlusIcon size={18} /></button>}
 						<input
 							ref={attachFileInputRef}
 							type="file"
@@ -11645,10 +14141,7 @@ export function App() {
 			composerRememberSlot={
 				persistentChat ? (
 					<>
-						{!phoneWidth && memorySwitchControl}
-						{/* The phone has no row under the box: the command mode sits in the box, before Remember. */}
-						{phoneWidth && commandModeChip}
-						{linkedWords && <button type="button" className="rs-btn rs-btn-sm" disabled={!currentThreadHasUserInput || persistentRoomInFlight} onClick={() => setProposeOpen(true)}>{linkedWords.proposeForMemory}</button>}
+						{linkedWords && <button type="button" className="rs-btn rs-btn-sm rs-btn-wraps" disabled={!currentThreadHasUserInput || persistentRoomInFlight} onClick={() => setProposeOpen(true)}>{linkedWords.proposeForMemory}</button>}
 						{roomControls(currentPersistentStatus?.sharing).changes && !rememberGone(clientContext) && <CheckpointSplitButton
 							hasUserInput={currentThreadHasUserInput}
 							inFlight={persistentRoomInFlight}
@@ -11659,20 +14152,22 @@ export function App() {
 					</>
 				) : null
 			}
+			worksIn={worksIn}
+			roomMay={roomMay}
 			composerModelSlot={persistentChat ? (placement) => (
-				// Under the box the command mode follows the model; the phone's header line holds the model alone.
 				<div className="composer-under-controls">
 					{/* The model pick is an HTTP route, so the control stays usable while
 					    the socket is down; only the effort slider waits for it. An effort
 					    pick in the blink of a socket swap is queued and delivered when the room binds. */}
-					<ModelPickControl
+					{!(noAiHere && persistentChat.model.provider === NO_MODEL_YET.provider) && <ModelPickControl
 						placement={placement}
+						plain
 						agentId={persistentChat.agentId}
 						conversationId={persistentChat.conversationId}
 						open={modelPanelOpen}
 						onOpenChange={setModelPanelOpen}
 						current={persistentChat.model}
-						currentName={notOfferedName ?? listedHere?.model?.name ?? (runningModelName && runningModelName.provider === persistentChat.model.provider && runningModelName.model === persistentChat.model.model ? runningModelName.name : undefined)}
+						currentName={persistentChat.model.provider === NO_MODEL_YET.provider ? "Choose a model" : notOfferedName ?? listedHere?.model?.name ?? (runningModelName && runningModelName.provider === persistentChat.model.provider && runningModelName.model === persistentChat.model.model ? runningModelName.name : undefined)}
 						held={heldHere && { ...heldHere.lock, level: heldHere.level }}
 						effort={roomEffort ?? readEffortPayload(listedHere?.effort)}
 						// A held pick keeps its level with it. A switch on the wire with no
@@ -11683,19 +14178,19 @@ export function App() {
 						onPick={pickConversationModel}
 						onEffort={selectRoomEffort}
 						onTooLong={askModelSwitch}
-						sheetFoot={memorySwitchControl}
 						shortening={shortening}
-					/>
-					{placement === "row" && commandModeChip}
+					/>}
 				</div>
 			) : undefined}
 			connected={connectedForChrome}
 			reconnectState={roomReconnectState}
+			lossSaid={roomLossSaid && !noConnection}
+			workUnseen={roomLossSaid && persistentRoomRunning}
 			onReconnect={retryRoomReconnectNow}
 			connectionStopped={connectionStopped}
 			items={drawn.at(-1)!.items}
 			onEarlierMessages={cleared ? () => setEarlierOpen(true) : undefined}
-			earlier={earlier && earlier.key === earlierKey ? { parts: drawn.slice(0, -1), more: earlier.more && !cleared, onLoad: loadEarlier } : undefined}
+			earlier={earlier && earlier.key === earlierKey ? { parts: drawn.slice(0, -1), more: earlier.more && !cleared, unwritten: !!currentPersistentStatus && !currentPersistentStatus.lastMessage && !currentPersistentStatus.lastUsedAt, onLoad: loadEarlier } : undefined}
 			pendingConsultIds={pendingConsultItemIds}
 			attachmentAccess={attachmentAccess}
 			newFrom={newFrom}
@@ -11704,31 +14199,48 @@ export function App() {
 			forgottenRows={forgottenRows}
 			waitingNotes={waitingNotesHere}
 			composerNotes={composerNotes}
+			composerVoice={voice.composer && { ...voice.composer, panel: voice.composer.panel ?? callNotes.panel }}
+			readAloud={aloud.reader}
 			initialNote={composerPrefill.note}
 			onNoteChange={setBoxNote}
 			failureLineActions={failureLineActions}
 			answerDrawnAtOnceId={answerDrawnAtOnceId}
-			stepsElsewhere={turnLink === "elsewhere"}
+			catchingUp={catchingUp}
+			stepsElsewhere={turnLink === "elsewhere" || beside}
 			earlierStepsLater={followedTurn !== null && followedTurn.heldBeforeNext === null && (turnLink === "live" || turnLink === "reconnecting")}
 			edit={lastMessageEdit}
 			statusLine={shortening || (readyingHere && readyingShortened === readyingHere) ? SHORTENING_LINE : readyingHere ? gettingReadyLine(readyingHere.name) : null}
+			taskRuns={roomTask && taskTakesTime ? roomTask.name ?? null : null}
 			composerOverlaySlot={
-				<>
-					<ToastStack toasts={roomToasts} />
-					<p className="sr-only" role="status">{answerWaitNotice && `${roomNeedsAnswer(answerWaitNotice.displayName)}.`}</p>
-				</>
+				<ToastStack toasts={roomToasts} />
 			}
 			onOpenTaskArtifact={(taskId, relativePath) => {
 				const extension = relativePath.includes(".") ? relativePath.slice(relativePath.lastIndexOf(".")).toLowerCase() : "";
 				const item = itemsRef.current.find((it): it is Extract<ChatItem, { kind: "task" }> => it.kind === "task" && it.taskId === taskId);
 				openArtifactViewer(taskId, item?.templateLabel ?? "visual", { relativePath, extension });
 			}}
-			empty={empty}
+			empty={chatEmpty}
+			chatStartSlot={temporaryHere && persistentChat ? <TemporaryChatStart onEnd={viewOnly ? undefined : () => roomWays.end(persistentChat.agentId).catch(() => undefined)} /> : undefined}
+			emptySlot={persistentChat && firstWords?.agentId === persistentChat.agentId ? <FirstWords words={firstWords.words} at={firstWords.at} /> : persistentChat && !temporaryHere ? (
+				<EmptyChat
+					key={persistentChat.agentId}
+					id={persistentChat.agentId}
+					name={persistentChat.displayName}
+					notes={roomStatusOf(persistentChat.agentId)?.notes}
+					onSay={sendSuggested}
+					onFill={askFromBrowser}
+					{...(computerOnlyControls && !viewOnly && !inLinkedRoom && offersFolder(persistentChat.agentId) ? { onFolder: () => void chooseFolderForNudge(persistentChat.agentId) } : {})}
+					waits={shownQueued.length > 0}
+				/>
+			) : undefined}
 			onSend={send}
 			onStop={pickReadying ? stopPick : stopTurn}
+			onSendHeld={sendHeld}
+			heldEdit={editingHeld}
 			onSendNow={sendNowFromBox}
+			mailWaits={stepAsksNow && panelAsks[0]?.parts !== undefined}
 			onSendQueuedNow={() => sendQueuedNow()}
-			queueRefusal={busy || messagesWait || turnCancelling || persistentRoomInFlight ? queueRefusal : undefined}
+			queueRefusal={busy || messagesWait || taskKeepsWords || turnCancelling || persistentRoomInFlight ? queueRefusal : undefined}
 			onEscapeStop={() => {
 				if (pickReadying && connected) {
 					stopPick();
@@ -11738,20 +14250,23 @@ export function App() {
 				stopTurn();
 				return true;
 			}}
-			queued={shownQueued}
-			askedSize={`${consultState.phase} ${consultState.text.length}`}
+			queued={besideQueued.length > 0 ? [...besideQueued.map(({ id, text }) => ({ id, text, held: false, takeBack: false, chord: false, sendsNow: false, caption: `Queued ${atScreen(roomScreen ?? "window")}`, notSent: false, sendWords: "", files: [] })), ...shownQueued.filter((own) => !besideQueued.some(({ id }) => id === own.id))] : shownQueued}
+			askedSize={`${consultState.phase} ${consultState.text.length} ${consultState.table?.comparing} ${consultState.table?.seats.reduce((size, seat) => size + seat.text.length, 0)}`}
 			askedSlot={askedInChat() && consultState.targetRoomId && consultState.phase !== "none" ? (
 				<AskedRoom
 					id={`asked ${consultState.consultId}`}
 					room={askedRoomName(consultState, !otherRooms().has(consultState.targetRoomId))}
 					question={consultState.question ?? ""}
 					answer={consultState.text}
+					table={consultState.table}
+					onSkip={(what) => wsRef.current?.readyState === WebSocket.OPEN && wsRef.current.send(JSON.stringify({ type: "consult_abort", consultId: consultState.consultId, skip: what }))}
 					end={askedEnd(consultState, !otherRooms().has(consultState.targetRoomId))}
 					onStop={() => dispatchConsult({ type: "abort_requested" })}
 					onAskAgain={askConsultAgain}
 					onRemove={() => dispatchConsult({ type: "dismiss" })}
 				/>
 			) : null}
+			needsSlot={persistentChat && !persistentRoomRunning ? needsFolder(currentPersistentStatus ?? undefined, persistentChat.agentId, shownItems) : null}
 			queuedActions={queuedActions}
 			heldWaits={sendUnavailable}
 			heldStays={!connected || catchingUp}
@@ -11759,86 +14274,53 @@ export function App() {
 			waitingLineActions={lineActions}
 			othersWrite={clientContext.sharedServer === true}
 			sentHere={sentHere}
-			stopVisible={stopOffered || pickReadying}
+			stopVisible={(stopOffered && !roomTask && !roomLossSaid) || pickReadying}
 			stopDisabled={pickReadying ? !connected : persistentRoomCancelling || (persistentRoomInFlight && !connected) || catchingUpOnAnswer || turnLink === "reconnecting"}
 			stopLabel="Stop"
 			textareaRef={textareaRef}
 			composerPlaceholder={composerHint({
 				room: shownRoom,
-				asking: boxAsking ? listedRoom(boxAsking, mentionCandidates, persistentChat?.agentId ?? "")?.displayName ?? ANOTHER_ROOM : null,
+				asking: labelledNames(boxAsking, mentionCandidates, persistentChat?.agentId ?? ""),
 				asToday: !!connectionStopped,
-				connected: connectedForChrome,
-				reconnect: roomReconnectState,
-				reconnectingTurn: turnLink === "reconnecting",
+				connected: connectedForChrome && !noConnection,
+				dials: roomReconnectState !== "idle" || noConnection,
+				lossSaid: roomLossSaid,
 				elsewhere: turnLink === "elsewhere",
 				switchingTo: switchingToName,
 				stopping: persistentRoomCancelling,
 				roomAsk: stepAsksNow && clientContext.remote && panelAsks.some(answeredAtComputer) ? "at-computer" : stepAsksNow && panelAsks.length > 0 ? "here" : null,
 				stepAsks: stepAsksNow,
+				answersJob: boxAnswersJob,
 				answering: persistentRoomRunning,
+				yoursInBrowser: browserCallsHere,
+				onCall: voice.onCall,
 				answeringFor,
 				lineWaits: lineHolds,
 				keys: isTouchScreen() ? "touch" : isMacPlatform() ? "mac" : "windows",
+				narrow: phoneWidth,
 				...(linkedWords ? { askRoom: linkedWords.ask } : {}),
+				...(temporaryHere ? { askRoom: () => "Ask anything…" } : {}),
 				...(notesInBox && noteBox ? { askRoom: noteBox.words.ask, whileAnswering: noteBox.words.whileAnswering } : {}),
 			})}
 			sendUnavailable={sendUnavailable}
 			initialDraftValue={composerPrefill.text || undefined}
 			initialAsking={composerPrefill.asking}
+			initialDraftBegun={composerPrefill.begun}
 			onAskingChange={setBoxAsking}
-			composerNotice={boxNotice}
+			initialAnswers={composerPrefill.answers}
+			initialQuotes={composerPrefill.quotes}
+			onAnswersChange={setBoxAnswers}
+			onAnswer={answerJob}
+			onQuestionGone={sayQuestionGone}
+			composerNotice={boxNoticeShown}
 			draftResetKey={composerResetNonce}
-			composerAllowEmptySend={stagedAttachments.some((entry) => entry.status === "ready")}
+			composerAllowEmptySend={stagedAttachments.length > 0}
+			composerFiles={stagedAttachments}
+			composerSendWaits={sendWaits(stagedAttachments.filter((entry) => entry.status === "uploading").length, stagedAttachments.length > 0 && !taskKeepsWords && !lineTakesMessage() ? (busy || turnCancelling || persistentRoomInFlight ? "answer" : messagesWait ? "shortening" : catchingUp ? "opening" : null) : null)}
+			composerFilesNotIn={filesNotIn}
+			composerStops={stops}
 			composerStagingSlot={persistentChat && stagedAttachments.length > 0 ? (
-				<div className="composer-staged" role="status" aria-label="Files attached to your next message">
-					{stagedAttachments.map((staged) => {
-						// While the upload is in flight the name is not known yet and
-						// parseNote carries the local file name (see stageAttachment).
-						const name = staged.name || staged.parseNote;
-						const note = staged.status === "uploading" ? "adding…" : staged.parseNote || `${Math.max(1, Math.round(staged.bytes / 1024))} KB`;
-						const stateClass = staged.status === "uploading" ? " uploading" : staged.status === "failed" ? " failed" : "";
-						// ✕ only once the upload has settled: removing mid-flight would
-						// leave the landed file on the shelf with nothing pointing at it.
-						const remove = staged.status !== "uploading" && (
-							<button
-								type="button"
-								className="composer-staged-remove"
-								title="Remove this file before sending"
-								aria-label={`Remove ${staged.name}`}
-								onClick={() => void unstageAttachment(staged)}
-							>✕</button>
-						);
-						// A picture is shown as a picture: the tile is the preview, the
-						// name and parse state ride in its tooltip. Once the upload has
-						// landed the picture opens in the viewer exactly like a bubble
-						// thumbnail does (same shelf-row path); until then there is no
-						// shelf file to open, so the frame is a plain span.
-						if (staged.previewUrl) {
-							const image = <img className="composer-staged-tile-img" src={staged.previewUrl} alt={name} />;
-							const openable = staged.status === "ready" && staged.name !== "";
-							return (
-								<span key={staged.stageId} className={`composer-staged-tile${stateClass}`}>
-									{openable
-										? <button type="button" className="composer-staged-tile-frame" title={`${name} — open`} onClick={() => attachmentAccess.onOpen(staged.name)}>{image}</button>
-										: <span className="composer-staged-tile-frame" title={`${name} — ${note}`}>{image}</span>}
-									{staged.status === "uploading" && <span className="composer-staged-tile-busy" aria-hidden="true"><span className="spinner" /></span>}
-									{staged.status === "failed" && <span className="composer-staged-tile-alert" aria-hidden="true">!</span>}
-									{remove}
-								</span>
-							);
-						}
-						return (
-							<span key={staged.stageId} className={`composer-staged-card${stateClass}`}>
-								<FileGlyph name={name} />
-								<span className="composer-staged-card-text">
-									<span className="composer-staged-name">{name}</span>
-									<span className="composer-staged-note">{note}</span>
-								</span>
-								{remove}
-							</span>
-						);
-					})}
-				</div>
+				<StagedFiles files={stagedAttachments} onOpen={attachmentAccess.onOpen} onRemove={(file) => void unstageAttachment(file)} />
 			) : undefined}
 			composerOnPasteFiles={persistentChat ? stagePastedFiles : undefined}
 			mention={persistentChat ? {
@@ -11849,10 +14331,11 @@ export function App() {
 				busy: false,
 				busyTitle: "",
 				onConsultRequest: requestConsult,
+				several: clientContext.sharedServer !== true,
 				// While a consult card is docked (a shared server), a composer @-mention is refused visibly: the card is the place
 				// to follow up, so the line names the docked room. In the chat on the desktop, only while one is being asked.
 				activeConsultDisplayName: (!askedInChat() ? consultState.phase !== "none" : consultState.phase === "streaming" || consultState.phase === "done") ? (consultState.targetDisplayName ?? consultState.targetRoomId) : null,
-				refusedLine: answersWaitingFull() ? ANSWERS_WAITING_FULL : null,
+				refusedLine: answersWaitingFull() ? said(ANSWERS_WAITING_FULL) : null,
 			} : undefined}
 			onResolveApproval={resolveApproval}
 			onApprovalPreview={openApprovalPreview}
@@ -11867,27 +14350,12 @@ export function App() {
 						const shared = currentPersistentStatus?.sharing?.withOthers === true;
 						return <def.Switch key={`${roomId}:${shared}`} roomId={roomId} linked={inLinkedRoom} onOpen={(toLinked) => { window.location.hash = appRouteHash(toLinked ? { screen: "room", agentId: roomId, linked: true } : { screen: "room", agentId: roomId }); }} />;
 					})()}
-									{workspaceHint?.roomId === persistentChat.agentId && !clientContext.sharedServer && !roomAskWaiting && !stoppedNoticeShows(connectionStopped, connectedForChrome, roomReconnectState) && (
-						<div className="room-workspace-nudge" role="note">
-							{workspaceHint.kind !== "no-folder" ? (
-								<>
-									<span className="room-workspace-nudge-text">{workspaceHint.kind === "folder-gone" ? folderGoneLine(workspaceHint.folderName) : ROOM_FOLDER_REFUSED_LINE}</span>
-									<div className="room-workspace-nudge-actions">
-										<button className="rs-btn rs-btn-sm" type="button" title="Choose the folder this room may read and write" onClick={() => openRoomSettings("workspace")}>Choose folder</button>
-									</div>
-								</>
-							) : (
-								<>
-									<span className="room-workspace-nudge-text">{noFolderPick?.roomId === persistentChat.agentId && noFolderPick.state === "refused" ? <span role="alert">{noFolderPick.line}</span> : NO_FOLDER_LINE}</span>
-									<div className="room-workspace-nudge-actions">
-										{/* Only Dismiss writes the dismissed flag: a window closed without a folder leaves the line. */}
-										<button className="rs-btn rs-btn-sm" type="button" disabled={noFolderPick?.roomId === persistentChat.agentId && noFolderPick.state === "choosing"} onClick={() => void chooseFolderForNudge(persistentChat.agentId)}>{CHOOSE_FOLDER}</button>
-										<button className="rs-btn rs-btn-icon rs-btn-sm room-workspace-nudge-dismiss" type="button" aria-label={DISMISS} title={DISMISS} onClick={dismissWorkspaceNudge}><CloseIcon size={14} /></button>
-									</div>
-								</>
-							)}
-						</div>
-					)}
+					{/* A room without a folder says so in the chat, once a task needs it (needsSlot). */}
+					{!roomAskWaiting && !stoppedNoticeShows(connectionStopped, connectedForChrome, roomReconnectState) && folderGone(persistentChat.agentId)}
+					{ways.back && !viewOnly && !stoppedNoticeShows(connectionStopped, connectedForChrome, roomReconnectState) && <BackToOwnAi {...ways.back} />}
+					{/* What the room offers about one of its tasks. */}
+					{!chatEmpty && !roomAskWaiting && !inLinkedRoom && !clientContext.sharedServer && <ReportOfferLine key={`days ${persistentChat.agentId}`} roomId={persistentChat.agentId} />}
+					<SpendingNotice key={persistentChat.agentId} roomId={persistentChat.agentId} answering={persistentRoomRunning} refused={spendingRefused} />
 					{!askedInChat() && <ConsultDock
 						state={consultState}
 						roomGone={!!consultState.targetRoomId && !otherRooms().has(consultState.targetRoomId)}
@@ -11899,6 +14367,8 @@ export function App() {
 						onFollowUp={handleConsultFollowUp}
 						onAskAgain={askConsultAgain}
 					/>}
+					<RemindersHere key={`due ${persistentChat.agentId}`} roomId={persistentChat.agentId} />
+					<RoomJobsDock key={`jobs ${persistentChat.agentId}`} roomId={persistentChat.agentId} roomName={shownRoomName(persistentChat.displayName) || "This room"} roomAsks={stepAsksNow} queued={shownQueued.length > 0} onCall={voice.onCall} empty={chatEmpty} />
 					{/* Last, so the room's question sits right above the box. */}
 					<AskPanel asks={panelAsks} roomName={shownRoomName(persistentChat.displayName) || "This room"} queued={shownQueued.length > 0} runningCommand={panelAsks.length > 0 ? commandRunningNow(items) : null} onResolve={resolveApproval} />
 				</>
@@ -11909,11 +14379,11 @@ export function App() {
 				if (linked && persistentChat && linkedRoom && sendToTeamAnswer) return <linked.SendToTeam roomId={persistentChat.agentId} answerId={sendToTeamAnswer} onClose={() => setSendToTeamAnswer(null)} />;
 				if (linked && persistentChat && linkedRoom && proposeOpen) return <linked.ProposeForMemory roomId={persistentChat.agentId} teamId={linkedRoom.roomId} conversationId={persistentChat.conversationId} onClose={() => setProposeOpen(false)} />;
 				return null;
-			})() || checkpointPreviewOpen && persistentChat && <CheckpointPreviewShell chat={persistentChat} itemCount={items.length} rememberText={checkpointRememberText} density={checkpointDensity} proposal={checkpointProposal} loading={checkpointProposalLoading} progress={checkpointProgress} onCancelGenerate={() => cancelCheckpointProposal()} error={checkpointProposalError} notice={checkpointProposalNotice} onChooseModel={() => openRoomSettings("model")} onSignIn={(provider) => openSignIn(provider ?? persistentChat.model.provider)} approvalLoading={checkpointApprovalLoading} approvalError={checkpointApprovalError} approvalResult={checkpointApprovalResult} quickRequested={checkpointQuickRequested} skipsPreview={rememberSkipsPreview} quickBlockedReasons={checkpointQuickBlockedReasons} consultRunning={consultState.phase === "streaming"} taskRunning={taskState.phase === "running"} pendingConsultHandoffCount={pendingHandoffs.filter((block) => !isSpecialistHandoffBlock(block)).length} pendingTaskHandoffCount={pendingHandoffs.filter(isSpecialistHandoffBlock).length} approvedFields={checkpointFields} onFieldsChange={(fields) => { if (checkpointProposal) setCheckpointEdits({ key: checkpointEditsKey(checkpointProposal), fields }); }} onRememberTextChange={(text) => { setCheckpointRememberText(text); setCheckpointProposal(null); setCheckpointProposalError(null); setCheckpointProposalNotice(null); setCheckpointApprovalError(null); setCheckpointApprovalResult(null); }} onDensityChange={(next) => { setCheckpointDensity(next); setCheckpointProposal(null); setCheckpointProposalError(null); setCheckpointProposalNotice(null); setCheckpointApprovalError(null); setCheckpointApprovalResult(null); }} onGenerate={generateCheckpointProposal} onApprove={approveCheckpointProposal} onDiscard={() => { discardCheckpointProposalOnServer(); setCheckpointEdits(null); setCheckpointProposal(null); setCheckpointProposalError(null); setCheckpointProposalNotice(null); setCheckpointApprovalError(null); setCheckpointApprovalResult(null); setCheckpointQuickRequested(false); setCheckpointQuickBlockedReasons(null); setCheckpointPreviewOpen(false); }} onContinueAfterCheckpoint={continueAfterCheckpoint} onRestAfterCheckpoint={restAfterCheckpoint} onMemorizeAfterCheckpoint={memorizeAfterCheckpoint} onClose={() => { if (roomFilledBy(checkpointApprovalResult)) void restAfterCheckpoint(); else setCheckpointPreviewOpen(false); }} />}
+			})() || checkpointPreviewOpen && persistentChat && <CheckpointPreviewShell chat={persistentChat} itemCount={items.length} rememberText={checkpointRememberText} density={checkpointDensity} proposal={checkpointProposal} loading={checkpointProposalLoading} progress={checkpointProgress} onCancelGenerate={() => cancelCheckpointProposal()} error={checkpointProposalError} notice={checkpointProposalNotice} onChooseModel={() => openRoomSettings("model")} onSignIn={(provider) => openSignIn(provider ?? persistentChat.model.provider)} approvalLoading={checkpointApprovalLoading} approvalError={checkpointApprovalError} approvalResult={checkpointApprovalResult} quickRequested={checkpointQuickRequested} skipsPreview={rememberSkipsPreview} quickBlockedReasons={checkpointQuickBlockedReasons} consultRunning={consultState.phase === "streaming"} pendingConsultHandoffCount={pendingHandoffs.filter((block) => !isSpecialistHandoffBlock(block)).length} pendingTaskHandoffCount={pendingHandoffs.filter(isSpecialistHandoffBlock).length} approvedFields={checkpointFields} onFieldsChange={(fields) => { if (checkpointProposal) setCheckpointEdits({ key: checkpointEditsKey(checkpointProposal), fields }); }} onRememberTextChange={(text) => { setCheckpointRememberText(text); setCheckpointProposal(null); setCheckpointProposalError(null); setCheckpointProposalNotice(null); setCheckpointApprovalError(null); setCheckpointApprovalResult(null); }} onDensityChange={(next) => { setCheckpointDensity(next); setCheckpointProposal(null); setCheckpointProposalError(null); setCheckpointProposalNotice(null); setCheckpointApprovalError(null); setCheckpointApprovalResult(null); }} onGenerate={generateCheckpointProposal} onApprove={approveCheckpointProposal} onDiscard={() => { discardCheckpointProposalOnServer(); setCheckpointEdits(null); setCheckpointProposal(null); setCheckpointProposalError(null); setCheckpointProposalNotice(null); setCheckpointApprovalError(null); setCheckpointApprovalResult(null); setCheckpointQuickRequested(false); setCheckpointQuickBlockedReasons(null); setCheckpointPreviewOpen(false); }} onContinueAfterCheckpoint={continueAfterCheckpoint} onRestAfterCheckpoint={restAfterCheckpoint} onMemorizeAfterCheckpoint={memorizeAfterCheckpoint} onClose={() => { if (roomFilledBy(checkpointApprovalResult)) void restAfterCheckpoint(); else setCheckpointPreviewOpen(false); }} />}
 			globalOverlaySlot={
 				<>
 					{roomSettingsOpen && currentPersistentStatus && (
-						<RoomSettingsModal status={currentPersistentStatus} answering={persistentRoomInFlight} initialPane={roomSettingsPane} onClose={() => setRoomSettingsOpen(false)} onArchive={archivePersistentAgentRoom} onPurge={purgePersistentAgentRoom} onRefresh={refreshPersistentAgentStatus} onMementoApplied={leaveRoomAfterMemento} onOpenSkillsLibrary={openSkillsLibrary} onOpenConnectors={() => openSettings("connectors")} />
+						<RoomSettingsModal status={currentPersistentStatus} answering={persistentRoomInFlight} initialPane={roomSettingsPane} mayDo={computerOnlyControls ? { typesPath: rightsTyped, onChanged: roomFolders?.onRightsChanged } : clientContext.sharedServer ? undefined : "at-computer"} onClose={() => { setRoomSettingsOpen(false); backToMayDoList(); }} onArchive={archivePersistentAgentRoom} onPurge={purgePersistentAgentRoom} onRefresh={refreshPersistentAgentStatus} onDeleteOpen={persistentChat ? mementoPersistentThread : undefined} onClearScreen={onClearScreen} onNewRoom={newRoomFrom(currentPersistentStatus)} onMementoApplied={leaveRoomAfterMemento} onOpenRoom={(roomId) => { setSettingsOverlay(null); void followRoute({ screen: "room", agentId: roomId }); }} />
 					)}
 					{modelSwitchAsk && persistentChat && modelSwitchAsk.agentId === persistentChat.agentId && modelSwitchAsk.conversationId === persistentChat.conversationId && (
 						<ModelSwitchWindow
@@ -11927,17 +14397,12 @@ export function App() {
 						/>
 					)}
 					{assetDeleteConfirm && <AssetDeleteDialog title={assetDeleteConfirm.title} onDelete={() => { const row = assetDeleteConfirm; setAssetDeleteConfirm(null); if (row) void deleteAssetRow(row); }} onCancel={() => setAssetDeleteConfirm(null)} />}
-					{fileDeleteConfirm && <FileDeleteDialog fileName={fileDeleteConfirm.fileName} reason={fileDeleteConfirm.reason} onDelete={() => { const confirm = fileDeleteConfirm; setFileDeleteConfirm(null); if (confirm) void performFileDelete(confirm.fileName); }} onCancel={() => setFileDeleteConfirm(null)} />}
+					{fileToMove !== null && <FileToRoomDialog fileName={fileToMove} rooms={roomsToMoveTo} onPut={(room, keep) => void putFileInRoom(fileToMove, room, keep)} onCancel={() => setFileToMove(null)} />}
 					{saveAsPrompt && <SaveAsDialog shelfName={saveAsPrompt.shelfName} onSave={(chosenName) => { const prompt = saveAsPrompt; setSaveAsPrompt(null); if (prompt) void saveViewerFileToFolder(prompt.shelfName, undefined, chosenName); }} onCancel={() => setSaveAsPrompt(null)} />}
 					{exportCollision && <ExportCollisionDialog collision={exportCollision} onClose={() => setExportCollision(null)} />}
-					{whatsNewNode}
-					{createRoomNode}
-					{/* The app's own Settings, whatever the room behind them lets this person change. */}
-					<RoomReadOnly.Provider value={false}>{settingsOverlayNode}</RoomReadOnly.Provider>
 					{newRoomDialog && persistentChat?.agentId === newRoomDialog.roomId && (
 						<NewRoomFromRoomDialog
 							roomId={newRoomDialog.roomId}
-							prefillName={newRoomDialog.name}
 							onClose={() => setNewRoomDialog(null)}
 							onCreated={(roomId, stillOpen) => {
 								void refreshPersistentAgentStatus();
@@ -11947,15 +14412,24 @@ export function App() {
 							}}
 						/>
 					)}
-					{personChanged && <PersonChangedCover kind={personChanged} onReload={reloadForNewPerson} />}
 				</>
 			}
 		/>
+		</StoppedQuestionArea>
+		</OpenRoomFile.Provider>
+		</NotesWays.Provider>
 		</AskedAnswers.Provider>
 		</RoomLinesContext.Provider>
 		</RoomReadOnly.Provider>
 		</RoomAsksContext.Provider>
 		</DeleteFromHere.Provider>
+		</SayInRoom.Provider>
+		</SideChatHere>
+		</NotDoneAnswer.Provider>
+		</StoppedAnswer.Provider>
+		</YesToAnswer.Provider>,
+		covering ? passScreen() : null,
+		persistentChat && currentPersistentStatus ? { id: persistentChat.agentId, name: shownRoomName(persistentChat.displayName), ask: askFromConnect, folder: () => void chooseFolderForNudge(persistentChat.agentId) } : null,
 	);
 }
 

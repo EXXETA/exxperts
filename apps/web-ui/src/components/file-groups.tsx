@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { SKILL_FILE_KIND_NAMES, type SkillFileKind } from "../skill-source-copy";
 import type { SkillFile } from "../skills-api";
-import { useSettingsLookNext } from "../settings-look";
 import { ChevronDownIcon } from "./icons";
 
 /**
@@ -80,7 +79,6 @@ export function listsFileKinds(files: SkillFile[]): boolean {
  * pane and gives it the keyboard (the review's Show scripts).
  */
 export function SkillFilesByKind({ files, scriptsLine, revealScripts = 0 }: { files: SkillFile[]; scriptsLine: string | null; revealScripts?: number }) {
-	const lookNext = useSettingsLookNext();
 	const [open, setOpen] = useState<ReadonlySet<SkillFileKind>>(() => new Set(["scripts"]));
 	const scriptsHead = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => {
@@ -102,19 +100,10 @@ export function SkillFilesByKind({ files, scriptsLine, revealScripts = 0 }: { fi
 			{kinds.map(({ kind, paths }) => (
 				<div key={kind} className="skill-file-kind">
 					<button ref={kind === "scripts" ? scriptsHead : undefined} type="button" className="rs-text-btn skill-file-kind-head" aria-expanded={open.has(kind)} onClick={() => flip(kind)}>
-						{lookNext ? (
-							// The new look: a chevron that turns, the kind, and its count at the line's end.
-							<>
-								<span className="skill-file-kind-mark" aria-hidden="true"><ChevronDownIcon size={16} /></span>
-								<span className="skill-file-kind-name">{SKILL_FILE_KIND_NAMES[kind]}</span>
-								<span className="skill-file-kind-count">{paths.length}</span>
-							</>
-						) : (
-							<>
-								<span className="skill-file-kind-mark" aria-hidden="true">{open.has(kind) ? "▾" : "▸"}</span>
-								{SKILL_FILE_KIND_NAMES[kind]} ({paths.length})
-							</>
-						)}
+						{/* A chevron that turns, the kind, and its count at the line's end. */}
+						<span className="skill-file-kind-mark" aria-hidden="true"><ChevronDownIcon size={16} /></span>
+						<span className="skill-file-kind-name">{SKILL_FILE_KIND_NAMES[kind]}</span>
+						<span className="skill-file-kind-count">{paths.length}</span>
 					</button>
 					{kind === "scripts" && scriptsLine && <p className="skill-file-kind-line">{scriptsLine}</p>}
 					{open.has(kind) && <FileGroupList groups={groupFilesByFolder(paths)} className="skill-file-kind-files" />}

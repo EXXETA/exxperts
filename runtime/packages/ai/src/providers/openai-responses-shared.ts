@@ -13,7 +13,7 @@ import type {
 	ResponseReasoningItem,
 	ResponseStreamEvent,
 } from "openai/resources/responses/responses.js";
-import { calculateCost } from "../models.js";
+import { calculateCost, takeToldCost, toldCost } from "../models.js";
 import type {
 	Api,
 	AssistantMessage,
@@ -597,13 +597,17 @@ async function readResponsesStream<TApi extends Api>(
 				output.responseId = response.id;
 			}
 			if (response?.usage) {
-				const cachedTokens = response.usage.input_tokens_details?.cached_tokens || 0;
+				// The SDK's types don't have cache_write_tokens yet.
+				const details = response.usage.input_tokens_details as { cached_tokens?: number; cache_write_tokens?: number } | undefined;
+				const cachedTokens = details?.cached_tokens || 0;
+				// GPT-5.6 and later charge more for the tokens they store than for plain input.
+				const writtenTokens = details?.cache_write_tokens || 0;
 				output.usage = {
-					// OpenAI includes cached tokens in input_tokens, so subtract to get non-cached input
-					input: (response.usage.input_tokens || 0) - cachedTokens,
+					// OpenAI includes both in input_tokens, so subtract to get what was neither
+					input: Math.max(0, (response.usage.input_tokens || 0) - cachedTokens - writtenTokens),
 					output: response.usage.output_tokens || 0,
 					cacheRead: cachedTokens,
-					cacheWrite: 0,
+					cacheWrite: writtenTokens,
 					totalTokens: response.usage.total_tokens || 0,
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				};
@@ -615,6 +619,8 @@ async function readResponsesStream<TApi extends Api>(
 					: (response?.service_tier ?? options.serviceTier);
 				options.applyServiceTierPricing(output.usage, serviceTier);
 			}
+			const told = toldCost(model.baseUrl, response?.usage);
+			if (told !== undefined) takeToldCost(output.usage, told);
 			// Map status to stop reason
 			output.stopReason = mapStopReason(response?.status);
 			if (output.content.some((b) => b.type === "toolCall") && output.stopReason === "stop") {

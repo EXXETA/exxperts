@@ -1,15 +1,11 @@
-// The parts the settings look's smokes share: a signed-in page with the look on
-// (nothing set, as a person has it), turned back to the old look, or with
-// storage that refuses to be read, a window and a page opened in it, the page's
-// requests waited for, the colour tools, and the reader of style rules outside
-// the look's roots, and the page's clock held still. Importing it does nothing:
-// each smoke starts its own server and passes its address and its room's name
-// to `lookPages`.
-import type { Browser, BrowserContextOptions, Locator, Page, Request } from "playwright";
+// The parts the settings windows' smokes share: a signed-in page, a window and a page opened in it, the page's
+// requests waited for, the palette's colours by their token, and the page's clock held still. Importing it does
+// nothing: each smoke starts its own server and passes its address and its room's name to `lookPages`.
+import fs from "node:fs";
+import type { Browser, BrowserContextOptions, Page, Request } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
 import { waitEvery } from "./smoke-wait.js";
-import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
-import { clickSidebarGear, closeSidebarDrawer, openRoomSettings } from "./smoke-open-app.js";
+import { closeSidebarDrawer, openRoomSettings, openSettingsFromSidebar, wayBack } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(100);
 
@@ -28,35 +24,35 @@ export function contrast(one: string, other: string): number {
 	const [hi, lo] = [luminance(one), luminance(other)].sort((a, b) => b - a);
 	return (hi + 0.05) / (lo + 0.05);
 }
-/** Whether two #rrggbb colours are within one step per channel: a mix's rounding. */
-export function isNearColour(actual: string, expected: string): boolean {
-	const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
-	const [a, b] = [channels(actual), channels(expected)];
-	return /^#[0-9a-f]{6}$/.test(actual) && a.every((value, i) => Math.abs(value - b[i]) <= 1);
-}
-/** Two #rrggbb colours within one step per channel: a mix's rounding. */
-export function nearColour(actual: string, expected: string, what: string): void {
-	assert(isNearColour(actual, expected), `${what}: got ${actual}, expected ${expected}`);
-}
-
-export const SWITCH_CLASS = ".settings-dialog.settings-look-next";
-export const LOOK_FILE = "44-settings-look.css";
-export const SETTINGS_ORDER = ["General", "AI models", "Instructions", "Skills", "Connectors", "Phone access", "Profiles"];
-export const ROOM_ORDER = ["General", "Files and folders", "Skills", "Connectors", "Memory", "Scheduled", "Archive or delete"];
+/** The whole app's calm look, last of all: the rooms' with its palette, then the pages', Settings among them. */
+const CALM_FILE = "60-calm.css";
+export const SETTINGS_ORDER = ["General", "Appearance", "AI models", "Skills", "Connectors", "Privacy and data", "Voice", "Phone access"];
+/** The pages that stand under another one , which has a row for each. */
+export const SETTINGS_UNDER: Record<string, string> = { Instructions: "General", "Web search": "AI models", "Copy and move": "Privacy and data", Profiles: "Privacy and data", "What rooms may do": "Privacy and data" };
+export const ROOM_ORDER = ["General", "What it may do", "Skills", "Connectors", "Memory", "Archive or delete"];
 export const LIGHT = "light";
 export const DARK = "dark";
 export type Theme = typeof LIGHT | typeof DARK;
 export type Window = "settings" | "room";
 
-/** Styles that belong to no settings window: they may come after the look's. */
-const OWN_PAGE_FILES = ["54-motion.css", "55-provider-windows.css", "55-usage.css", "56-scheduled.css"];
+/** The palette as the app's stylesheet writes it, a theme's tokens by name; light keeps dark's where it sets none of its own. */
+const PALETTE = (() => {
+	const tokens = (opening: string, file = "01-base.css") => {
+		const css = fs.readFileSync(new URL(`../../web-ui/src/styles/${file}`, import.meta.url), "utf8"), from = css.indexOf(opening);
+		assert(from >= 0, `${file} has no block that opens with ${opening}`);
+		return Object.fromEntries([...css.slice(from, css.indexOf("\n}", from)).matchAll(/^\t(--[\w-]+): ([^;]+);/gm)].map((match) => [match[1], match[2]]));
+	};
+	const dark = tokens(':root[data-theme="dark"] {'), calm = tokens(":root:root {", CALM_FILE);
+	return { [DARK]: { ...dark, ...calm }, [LIGHT]: { ...dark, ...tokens(':root[data-theme="light"] {'), ...calm, ...tokens(':root:root[data-theme="light"] {', CALM_FILE) } };
+})();
 
-/** The style files the page loads after the look's first file that are not one of its page files
- * (`<number>-settings-look-<pages>.css`) or one of their own, from styles.css's imports in order; the first file missing is one too. */
-export function notLookPageFilesAfterLook(imports: string[]): string[] {
-	const at = imports.indexOf(LOOK_FILE);
-	if (at < 0) return [LOOK_FILE];
-	return imports.slice(at + 1).filter((file) => !/^\d+-settings-look-[a-z]+(-[a-z]+)*\.css$/.test(file) && !OWN_PAGE_FILES.includes(file));
+/** A plain colour of the palette as #rrggbb, through the tokens it stands for. A mix is not one: `tokenSeen` reads it where it is drawn. */
+export function paletteColour(theme: Theme, token: string): string {
+	const value = PALETTE[theme][token];
+	const other = /^var\((--[\w-]+)\)$/.exec(value ?? "")?.[1];
+	if (other) return paletteColour(theme, other);
+	assert(/^#[0-9a-f]{6}$/.test(value ?? ""), `${theme}, ${token} is no plain colour: ${value}`);
+	return value;
 }
 
 /** The page's clock held still, a few milliseconds ahead of the page's time (a page timer that fires on the way there
@@ -103,36 +99,41 @@ export async function closeWindow(page: Page): Promise<void> {
 
 export const navItem = (page: Page, label: string) => page.locator(".settings-dialog-nav-item").filter({ hasText: new RegExp(`^${label}$`) }).first();
 
-/** The parts that have no page of their own (in the old look Settings' two still have theirs), and the page each stands on;
- * and the pages the new look renamed, under their old names. */
-const PAGE_OF_PART: Record<string, string> = { "Web search": "General", Appearance: "General", Model: "General", Instructions: "General", Conversation: "Archive or delete", Folder: "Files and folders", "Scheduled tasks": "Scheduled", "Remote access": "Phone access", "AI setup": "AI models" };
+/** The parts that have no page of their own, and the page each stands on;
+ * and the pages that were renamed, under their old names. */
+const PAGE_OF_PART: Record<string, string> = { "Your name": "General", Model: "General", Instructions: "General", Conversation: "Archive or delete", "Scheduled tasks": "Scheduled", "Remote access": "Phone access", "AI setup": "AI models", Privacy: "Privacy and data" };
+
+/** The page as a shared server's administrator has it, where a room's settings keep a page Scheduled: call it before the page is read, or read the page again. */
+export const asSharedServer = async (page: Page): Promise<void> => { await page.route("**/api/remote/client-context", (route) => route.fulfill({ json: { remote: false, capability: "full", sharedServer: true, person: { id: "p1", name: "Alex", admin: true }, signOut: null, publicPages: null } })); };
 
 /** Opens a page by its name, or the page a part stands on by the part's. */
 export async function goToPage(page: Page, part: string): Promise<void> {
+	// On a phone a page inside a page has only its own way back; the way to the list is on the page over it.
+	const up = wayBack(page);
+	if (isPhone(page) && await up.isVisible()) await up.click();
 	const back = page.locator(".settings-dialog-back");
 	if (isPhone(page) && await back.isVisible()) await back.click();
 	await page.locator(".settings-dialog-nav-item").first().waitFor();
-	const label = await navItem(page, part).count() ? part : PAGE_OF_PART[part] ?? part;
+	const over = await navItem(page, part).count() || !await page.locator(".settings-overlay").count() ? undefined : SETTINGS_UNDER[part];
+	const label = over ?? (await navItem(page, part).count() ? part : PAGE_OF_PART[part] ?? part);
 	await navItem(page, label).click();
 	await waitUntil(async () => (await page.locator(".settings-dialog-nav-item.active").first().innerText()).trim() === label, `the page ${label} is open`);
+	if (over) await page.locator(".settings-page-row").filter({ has: page.locator(".settings-row-label, .settings-page-row-end", { hasText: new RegExp(`^${part}( for all rooms)?$`) }) }).click();
 	// A page fills in from its own request; its header, with its name as the title, is there first. A phone hides the title and keeps its page.
-	// The old look gives Room settings' General no header of its own: its first part's header stands there.
-	const names = [label, part, ...Object.keys(PAGE_OF_PART).filter((one) => PAGE_OF_PART[one] === label)];
+	const names = over ? [part] : [label, part, ...Object.keys(PAGE_OF_PART).filter((one) => PAGE_OF_PART[one] === label)];
 	await waitUntil(() => page.evaluate((names) => [...document.querySelectorAll(".settings-dialog-pane .pane-head")].some((head) => {
 		let holder = head.parentElement!;
-		while (getComputedStyle(holder).display === "contents") holder = holder.parentElement!;
+		// On a phone a header that holds nothing but its title goes whole.
+		while (getComputedStyle(holder).display === "contents" || (holder.matches(".pane-top") && getComputedStyle(holder).display === "none")) holder = holder.parentElement!;
 		return names.includes(head.querySelector("h2")?.textContent?.trim() ?? "") && holder.getClientRects().length > 0;
 	}), names), `the page ${label} shows its header`, 10000);
 }
 
-export const pagesOf = (which: Window) => which === "settings" ? SETTINGS_ORDER : ROOM_ORDER;
-
 /** Opening pages on the server at `baseUrl`; the room's window is the one of the room named `room`. */
 export function lookPages({ baseUrl, room }: { baseUrl: string; room: string }) {
-	/** A signed-in page in its own context: "on" sets nothing, "off" names the old look in the switch's key, and
-	 * "unreadable" sets nothing but makes reading the key throw. `clock`: the page's clock installed before it loads,
+	/** A signed-in page in its own context. `clock`: the page's clock installed before it loads,
 	 * running with the wall's until the smoke moves it. */
-	async function openPage(browser: Browser, options: BrowserContextOptions, look: "on" | "off" | "unreadable", { clock = false } = {}): Promise<Page> {
+	async function openPage(browser: Browser, options: BrowserContextOptions, { clock = false } = {}): Promise<Page> {
 		// What's new seen before the page opens: shown late, its window would be closed, and its request sent, while a settings window waits for its own.
 		const seen = await authedFetch(`${baseUrl}/api/whats-new/seen`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 		assert(seen.ok, `marking what's new as seen: ${seen.status}`);
@@ -140,22 +141,12 @@ export function lookPages({ baseUrl, room }: { baseUrl: string; room: string }) 
 		if (clock) await context.clock.install();
 		// tsx wraps named functions in a helper the page does not have.
 		await context.addInitScript("globalThis.__name = (target) => target");
-		if (look === "off") await context.addInitScript(([key, old]) => localStorage.setItem(key, old), [SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD]);
-		// Storage that refuses to be read: reading the key throws.
-		if (look === "unreadable") {
-			await context.addInitScript((key) => {
-				const read = Storage.prototype.getItem;
-				Storage.prototype.getItem = function (this: Storage, name: string) {
-					if (name === key) throw new Error("storage refused");
-					return read.call(this, name);
-				};
-			}, SETTINGS_LOOK_KEY);
-		}
 		const page = await context.newPage();
 		// Settings, Skills' own check as it opens is answered with nothing: what a page shows changes only by what its smoke does.
 		await page.route("**/api/skills/updates/check", (route) => JSON.parse(route.request().postData() ?? "{}").quiet === true ? route.fulfill({ contentType: "application/json", body: JSON.stringify({ checkedAt: new Date().toISOString(), results: [] }) }) : route.fallback());
 		const pending = new Map<Request, number>();
-		page.on("request", (request) => { if (request.url().includes("/api/")) pending.set(request, Date.now()); });
+		// What a room's browser shows comes over one request that stays open as long as its Workspace does.
+		page.on("request", (request) => { if (request.url().includes("/api/") && !request.url().includes("/browser/live")) pending.set(request, Date.now()); });
 		page.on("requestfinished", (request) => { pending.delete(request); });
 		page.on("requestfailed", (request) => { pending.delete(request); });
 		apiPending.set(page, () => [...pending].filter(([, at]) => at >= (windowOpenedAt.get(page) ?? 0)).map(([request]) => new URL(request.url()).pathname));
@@ -167,8 +158,7 @@ export function lookPages({ baseUrl, room }: { baseUrl: string; room: string }) 
 	async function openWindow(page: Page, which: Window): Promise<void> {
 		requestsFromNow(page);
 		if (which === "settings") {
-			await clickSidebarGear(page);
-			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+			await openSettingsFromSidebar(page);
 			await page.waitForSelector(".settings-overlay", { timeout: 10000 });
 		} else {
 			await closeSidebarDrawer(page);
@@ -183,7 +173,6 @@ export function lookPages({ baseUrl, room }: { baseUrl: string; room: string }) 
 	async function everyPage(page: Page, visit: (which: Window, label: string) => Promise<void>): Promise<void> {
 		for (const which of ["settings", "room"] as const) {
 			await openWindow(page, which);
-			// The old look's Settings lists other pages.
 			for (const label of (await page.locator(".settings-dialog-nav-item").allInnerTexts()).map((text) => text.trim())) {
 				await goToPage(page, label);
 				await visit(which, label);
@@ -240,70 +229,4 @@ export async function installColourTools(page: Page): Promise<void> {
 		/** Whether a colour paints at all. */
 		w.__painted = (colour: string) => rgba(colour)[3] > 0;
 	});
-}
-
-/** Whether each field's edge is the window's red, after its fade: a field a pressed button found empty, also while it has the focus. */
-export async function redEdges(fields: Locator): Promise<boolean[]> {
-	return fields.evaluateAll(async (all) => {
-		await Promise.all(all.flatMap((field) => field.getAnimations().map((fade) => fade.finished.catch(() => {}))));
-		const colour = (field: Element, token: string) => {
-			const probe = document.createElement("i");
-			probe.style.color = `var(${token})`;
-			field.parentElement!.append(probe);
-			const drawn = getComputedStyle(probe).color;
-			probe.remove();
-			return drawn;
-		};
-		// The classic look draws the mark in --error, the new one in --exx-danger.
-		return all.map((field) => ["--error", "--exx-danger"].some((token) => getComputedStyle(field).borderTopColor === colour(field, token)));
-	});
-}
-
-/** A target's height for a finger, as `__reach` in the page: its box, or the wider hit area its ::after draws round it
- * (a link in the lead, a count in a status line). */
-export async function installReach(page: Page): Promise<void> {
-	await page.evaluate(() => {
-		(window as any).__reach = (target: Element): number => {
-			const after = getComputedStyle(target, "::after");
-			const box = target.getBoundingClientRect().height;
-			return after.content !== "none" && after.position === "absolute" ? Math.max(box, box - parseFloat(after.top) - parseFloat(after.bottom)) : box;
-		};
-	});
-}
-
-/** Each style rule's selectors that do not start with one of `roots`, read by the browser's own CSS parser. A root may
- * stand behind `:root`, which only adds weight; a rule inside another is under that one's root. */
-export async function rulesOutsideRoots(page: Page, css: string, roots: string[]): Promise<string[]> {
-	return page.evaluate(({ text, prefixes }) => {
-		const sheet = new CSSStyleSheet();
-		sheet.replaceSync(text);
-		const splitTop = (selectors: string) => {
-			const parts = [""];
-			let depth = 0;
-			for (const c of selectors) {
-				if (c === "(") depth++;
-				else if (c === ")") depth--;
-				if (depth === 0 && c === ",") parts.push("");
-				else parts[parts.length - 1] += c;
-			}
-			return parts.map((part) => part.trim());
-		};
-		const outside: string[] = [];
-		const walk = (rules: CSSRuleList) => {
-			for (const rule of rules) {
-				if (rule instanceof CSSStyleRule) {
-					for (const selector of splitTop(rule.selectorText)) {
-						const from = selector.replace(/^(:root)+ /, "");
-						const prefix = prefixes.find((root) => from.startsWith(root));
-						const rest = prefix === undefined ? null : from.slice(prefix.length);
-						// The class may go on with more of the window's own state (.show-list, :has()), never with another element's name.
-						if (rest === null || /^[\w-]/.test(rest)) outside.push(selector);
-					}
-				} else if (rule instanceof CSSMediaRule || rule instanceof CSSSupportsRule) walk(rule.cssRules);
-				else outside.push(rule.cssText.slice(0, 60));
-			}
-		};
-		walk(sheet.cssRules);
-		return outside;
-	}, { text: css, prefixes: roots });
 }

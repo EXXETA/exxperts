@@ -1,4 +1,4 @@
-// A new room from this room: the dialog, and the lines a room started from another shows (its first line with Undo,
+// "Copy this room": the dialog, and the lines a room started from another shows (its first line with Undo,
 // the quote, the old room's line, the card). The server decides what comes along (room-from-room.ts); the words are
 // in new-room-from-room-copy.ts.
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
@@ -9,14 +9,14 @@ import type { ShownRoom } from "../../../web-server/src/thread-items-by-id";
 import * as copy from "../new-room-from-room-copy";
 import { fmtMemoryDay } from "../memory-surface-copy";
 import { useEscapeKey } from "./use-escape-key";
-import { FileGlyph } from "./icons";
+import { CloseIcon, FileGlyph } from "./icons";
 import { MarkdownRenderer } from "./Markdown";
 import { UserMessageText } from "./Message";
 import { newRequestId } from "./room-memory-entries";
+import { plural, said } from "../words";
 
 type Folder = "same" | "inside" | "other" | "later";
 type Bring = { files: boolean; notes: boolean; instructions: boolean; skills: boolean; connectors: boolean; quote: boolean };
-type ModelRow = { effective?: { name?: string } | null } | undefined;
 
 /** What the dialog lists, as GET /api/persistent-agents/:id/new-room answers it. */
 export interface NewRoomOffer {
@@ -38,33 +38,30 @@ export interface NewRoomOffer {
 	tasks: number;
 	carries: { folder: boolean; connectors: boolean; skills: boolean; notesBudget: boolean };
 	startsWithLess: { commands: boolean; places: boolean; connectors: boolean };
-	models?: { conversation?: ModelRow; memory?: ModelRow };
 }
 
 const roomUrl = (roomId: string, tail: string) => `/api/persistent-agents/${encodeURIComponent(roomId)}${tail}`;
 
 /** A refusal in words: ours for a code we know, the server's own for another it refused, ours for a failure. */
-async function refusalOf(response: Response): Promise<string> {
+export async function refusalOf(response: Response): Promise<string> {
 	const body = (await response.json().catch(() => null)) as { code?: unknown; error?: unknown } | null;
 	const code = typeof body?.code === "string" ? body.code : "";
 	const own = response.status < 500 && typeof body?.error === "string" && body.error !== code ? body.error : null;
-	return copy.NEW_ROOM_REFUSALS[code] ?? own ?? copy.NEW_ROOM_FAILED;
+	return copy.NEW_ROOM_REFUSALS[code] ?? (own && said(own)) ?? copy.NEW_ROOM_FAILED;
 }
 
 export interface NewRoomFromRoomDialogProps {
 	roomId: string;
-	/** The name filled in: the card's topic. */
-	prefillName?: string;
 	onClose: () => void;
 	/** `stillOpen`: false when the dialog was closed before the answer came, so the page stays where she went. */
 	onCreated: (roomId: string, stillOpen: boolean) => void;
 }
 
-/** The dialog: name, folder, what comes along, what stays, what it starts with. */
-export function NewRoomFromRoomDialog({ roomId, prefillName = "", onClose, onCreated }: NewRoomFromRoomDialogProps) {
+/** The dialog: name, folder, what comes along and what stays. */
+export function NewRoomFromRoomDialog({ roomId, onClose, onCreated }: NewRoomFromRoomDialogProps) {
 	const [offer, setOffer] = useState<NewRoomOffer | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
-	const [name, setName] = useState(prefillName);
+	const [name, setName] = useState("");
 	const [takenName, setTakenName] = useState<string | null>(null);
 	const [folder, setFolder] = useState<Folder>("later");
 	const [otherPath, setOtherPath] = useState<string | null>(null);
@@ -222,23 +219,25 @@ export function NewRoomFromRoomDialog({ roomId, prefillName = "", onClose, onCre
 	);
 
 	const fromName = offer?.from.name ?? "";
-	const stays = offer ? copy.staysHere(fromName, { items: offer.items > 0, tasks: offer.tasks > 0 }) : "";
-	const chatModel = offer?.models?.conversation?.effective?.name;
+	const stays = offer ? copy.staysHere(fromName, { items: offer.items > 0, tasks: offer.tasks > 0, files: offer.carries.folder && folder !== "same" }) : "";
 	const goodToKnow = [offer?.startsWithLess.commands ? copy.COMMANDS_START_AS_NEW : "", offer ? copy.allowedAskedAgain(offer.startsWithLess) : "", offer?.hidden ? copy.startsHidden(fromName) : ""].filter(Boolean);
 
 	return (
-		<div className="nrfr-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-			<section className="nrfr-sheet" role="dialog" aria-modal="true" aria-labelledby="nrfr-title">
-				<header className="nrfr-head">
-					<h2 id="nrfr-title">{offer ? copy.newRoomTitle(fromName) : copy.newRoomTitle("this room")}</h2>
+		<div className="room-settings-overlay nrfr-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+			<section className="sched-dialog nrfr-sheet" role="dialog" aria-modal="true" aria-labelledby="nrfr-title">
+				<header>
+					<h2 id="nrfr-title">{offer ? copy.newRoomTitle(fromName) : copy.COPY_THIS_ROOM}</h2>
+					<button type="button" className="sched-close" aria-label="Close" onClick={onClose}><CloseIcon size={16} /></button>
+				</header>
+				<div className="nrfr-top">
 					{offer && <p className="nrfr-sub">{copy.newRoomSubtitle(fromName)}</p>}
-					<label className="nrfr-name">
+					<label className="sched-field nrfr-name">
 						<span>{copy.NAME_LABEL}</span>
-						<input ref={nameRef} type="text" autoComplete="off" placeholder={copy.NAME_PLACEHOLDER} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void create(); } }} aria-invalid={taken} aria-describedby="nrfr-name-check" />
+						<input ref={nameRef} className="sched-input" type="text" autoComplete="off" placeholder={copy.NAME_PLACEHOLDER} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void create(); } }} aria-invalid={taken} aria-describedby="nrfr-name-check" />
 						<span className="nrfr-name-check" id="nrfr-name-check" role="status">{taken ? copy.nameTaken(trimmed) : ""}</span>
 					</label>
-				</header>
-				<div className="nrfr-body">
+				</div>
+				<div className="sched-fields nrfr-body">
 					{loadError && <p className="nrfr-error" role="alert">{loadError}</p>}
 					{offer && (
 						<>
@@ -247,15 +246,14 @@ export function NewRoomFromRoomDialog({ roomId, prefillName = "", onClose, onCre
 									<h3 className="nrfr-heading">{copy.FOLDER_HEADING}</h3>
 									{offer.folder && radio("same", copy.sameFolder(offer.folder.name))}
 									{offer.folder && radio("inside", copy.INSIDE_FOLDER)}
+									{radio("later", copy.OWN_FOLDER)}
 									{radio("other", otherPath ? `${copy.OTHER_FOLDER.replace(/…$/, "")}: ${otherPath}` : copy.OTHER_FOLDER, () => void pickOther())}
-									{radio("later", copy.LATER_FOLDER)}
-									<p className="nrfr-note">{copy.FOLDER_NEVER_COPIED}</p>
 								</>
 							)}
 							{(offer.files > 0 || notesNow > 0 || offer.instructions || offer.skills.length > 0 || offer.connectors.length > 0 || offer.quote > 0) && (
 								<>
 									<h3 className="nrfr-heading">{copy.BRING_HEADING}</h3>
-									{offer.files > 0 && tick("files", copy.BRING_FILES, copy.plural(offer.files, "file"))}
+									{offer.files > 0 && tick("files", copy.BRING_FILES, plural(offer.files, "{n} file|{n} files"))}
 									{notesNow > 0 && tick("notes", copy.BRING_NOTES, copy.notesCount(notesNow, yoursComing(offer)))}
 									{offer.instructions && tick("instructions", copy.BRING_INSTRUCTIONS, `“${offer.instructions.slice(0, 40)}${offer.instructions.length > 40 ? "…" : ""}”`)}
 									{offer.skills.length > 0 && tick("skills", copy.BRING_SKILLS, offer.skills.join(", "))}
@@ -264,13 +262,6 @@ export function NewRoomFromRoomDialog({ roomId, prefillName = "", onClose, onCre
 								</>
 							)}
 							{stays && <p className="nrfr-note" data-line="stays">{stays}</p>}
-							<h3 className="nrfr-heading">{copy.STARTS_HEADING}</h3>
-							<div className="nrfr-starts">
-								{chatModel && <span>{chatModel}</span>}
-								{/* The dialog is the computer's, where a room learns with its chat model (memory-learn-model.ts), not its Memory row. */}
-								{chatModel && <span>{copy.memoryModel(chatModel)}</span>}
-							</div>
-							<p className="nrfr-note">{copy.CHANGE_IN_NEW_ROOM}</p>
 							{goodToKnow.length > 0 && (
 								<>
 									<h3 className="nrfr-heading">{copy.GOOD_TO_KNOW_HEADING}</h3>
@@ -281,7 +272,7 @@ export function NewRoomFromRoomDialog({ roomId, prefillName = "", onClose, onCre
 					)}
 					{error && <p className="nrfr-error" role="alert" ref={errorRef}>{error}</p>}
 				</div>
-				<footer className="nrfr-foot">
+				<footer>
 					<button type="button" className="rs-btn" onClick={onClose}>{copy.CANCEL}</button>
 					<button type="button" className="rs-btn rs-btn-primary" disabled={!offer || !trimmed || taken || creating} onClick={() => void create()}>{copy.CREATE_ROOM}</button>
 				</footer>
@@ -292,13 +283,13 @@ export function NewRoomFromRoomDialog({ roomId, prefillName = "", onClose, onCre
 
 // --- The lines ------------------------------------------------------------------------------------------------
 
-/** What the lines can do in this page: open a room, Undo, and the card's two answers. */
+/** What the lines can do in this page: open a room, and Undo. */
 export interface RoomLinesActions {
 	openRoom: (roomId: string) => void;
 	/** Undo on the new room: asked of the room it came from. None on a view-only device, which can't undo. */
 	undo?: (fromId: string, made?: string) => void;
-	setUpRoom: (topic: string) => void;
-	notNow: (itemId: string, topic: string) => void;
+	/** The chat made a room: the list of rooms is read again. */
+	made?: () => void;
 }
 
 export const RoomLinesContext = createContext<RoomLinesActions | null>(null);
@@ -307,10 +298,10 @@ type SystemItem = Extract<ChatItem, { kind: "system" }>;
 
 /** Whether this item is one of the lines below. */
 export function isRoomFromRoomLine(item: ChatItem): boolean {
-	return item.kind === "system" && !!(item.startedFrom || item.startedHere || item.quote || item.roomCard);
+	return item.kind === "system" && !!(item.startedFrom || item.startedHere || item.quote);
 }
 
-function RoomName({ room, open }: { room: ShownRoom; open?: (roomId: string) => void }): ReactNode {
+export function RoomName({ room, open }: { room: ShownRoom; open?: (roomId: string) => void }): ReactNode {
 	if (room.is !== "room") return <span className="nrfr-another">{copy.ANOTHER_ROOM}</span>;
 	return open ? <button type="button" className="nrfr-link" onClick={() => open(room.id)}>{room.name}</button> : <span>{room.name}</span>;
 }
@@ -327,7 +318,7 @@ export function RoomFromRoomLine({ item: chatItem }: { item: ChatItem }) {
 		return (
 			<div className="nrfr-line" data-line="started-from">
 				<span className="nrfr-mark" aria-hidden="true">↳</span>
-				<span>{copy.STARTED_FROM} <RoomName room={room} open={open} />{parts.length ? `: ${parts.join(", ")}` : ""}</span>
+				{parts.length ? <span>Started from <RoomName room={room} open={open} />: {parts.join(", ")}</span> : <span>Started from <RoomName room={room} open={open} /></span>}
 				{undo && room.is === "room" && actions?.undo && (
 					<>
 						<span className="nrfr-sep" aria-hidden="true">·</span>
@@ -342,7 +333,7 @@ export function RoomFromRoomLine({ item: chatItem }: { item: ChatItem }) {
 		return (
 			<div className="nrfr-line" data-line="started-here">
 				<span className="nrfr-mark" aria-hidden="true">↳</span>
-				<span>{copy.STARTED} <RoomName room={room} open={open} /> {copy.FROM_HERE}.</span>
+				<span>Started <RoomName room={room} open={open} /> from here.</span>
 			</div>
 		);
 	}
@@ -350,13 +341,13 @@ export function RoomFromRoomLine({ item: chatItem }: { item: ChatItem }) {
 		const { room, day, messages } = item.quote;
 		return (
 			<div className="nrfr-quote" data-line="quote">
-				<div className="nrfr-quote-head">{copy.QUOTE_FROM} <RoomName room={room} open={open} />, {fmtMemoryDay(day)}</div>
+				<div className="nrfr-quote-head">From <RoomName room={room} open={open} />, {fmtMemoryDay(day)}</div>
 				{/* Each message as the old room's chat drew it: her words with her files' chips under them, the room's in Markdown. */}
 				{messages.map((message, at) => (
 					<div className="nrfr-quote-message" key={at}>
 						<b>{message.who === "you" ? copy.QUOTE_YOU : copy.QUOTE_ROOM}:</b>
 						{message.who === "room" ? (
-							<div className="md"><MarkdownRenderer answer>{message.text}</MarkdownRenderer></div>
+							<div className="md assistant-markdown"><MarkdownRenderer answer>{message.text}</MarkdownRenderer></div>
 						) : (
 							<>
 								{message.text && <UserMessageText text={message.text} />}
@@ -377,20 +368,6 @@ export function RoomFromRoomLine({ item: chatItem }: { item: ChatItem }) {
 			</div>
 		);
 	}
-	if (item.roomCard) {
-		const topic = item.roomCard.topic;
-		return (
-			<div className="nrfr-card" data-line="room-card">
-				<p><span className="nrfr-mark" aria-hidden="true">✦</span>{copy.cardText(topic)}</p>
-				{actions && (
-					<div className="nrfr-card-actions">
-						<button type="button" className="rs-btn rs-btn-primary rs-btn-sm" onClick={() => actions.setUpRoom(topic)}>{copy.SET_UP_A_ROOM}</button>
-						<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm" onClick={() => actions.notNow(item.id, topic)}>{copy.NOT_NOW}</button>
-					</div>
-				)}
-			</div>
-		);
-	}
 	return null;
 }
 
@@ -398,6 +375,6 @@ export function RoomFromRoomLine({ item: chatItem }: { item: ChatItem }) {
 export function CopiedNoteLine({ copied }: { copied: { room: ShownRoom; day: string } }) {
 	const actions = useContext(RoomLinesContext);
 	return (
-		<span className="nrfr-copied">{copy.NOTE_FROM} <RoomName room={copied.room} open={actions?.openRoom} />, {fmtMemoryDay(copied.day)}</span>
+		<span className="nrfr-copied">from <RoomName room={copied.room} open={actions?.openRoom} />, {fmtMemoryDay(copied.day)}</span>
 	);
 }

@@ -14,9 +14,10 @@
  */
 
 import * as path from "node:path";
+import { openConnectorCalls } from "../../../apps/web-server/src/connector-call-open.js";
 import { installConnectorStartCheck } from "../../../apps/web-server/src/connector-start-check.js";
 import { stateHome } from "../../product-state-paths.js";
-import { type ConnectorFormNotes, connectorFormNotes, type ConnectorPlaces, connectorPlacesReader, type RoomConnectorPrints, roomConnectorPrintsReader, ensureRoomScopedMcpGrantsMigration, prepareRoomScopedMcpSessionCache, roomConnectorConfigCwd, roomFormAsk, roomScopedMcpToolRegistration, type RegisteredToolLike, type RoomScopeRegistrationOptions } from "./room-scope.js";
+import { type ConnectorFormNotes, connectorFormNotes, type ConnectorPlaces, connectorPlacesReader, type RoomConnectorPrints, roomConnectorPrintsReader, ensureRoomScopedMcpGrantsMigration, prepareRoomScopedMcpSessionCache, roomConnectorConfigCwd, roomFormAsk, roomScopedMcpToolRegistration, roomUsableGrants, type RegisteredToolLike, type RoomScopeRegistrationOptions } from "./room-scope.js";
 
 // Kept non-literal so tsc never resolves the specifiers into raw .ts sources,
 // and so no tsconfig `paths` remap is needed — a remap would also be applied
@@ -57,9 +58,11 @@ function roomFormUis(notes: ConnectorFormNotes): (ui: unknown) => unknown {
  * config files, so a room's connectors come from the person's settings while
  * each connector still starts where it always did. The guarded getters are
  * carried over as getters, never read eagerly. `onCwdRead` runs each time
- * `cwd` is read, right before the adapter's read that uses it.
+ * `cwd` is read, right before the adapter's read that uses it. The adapter
+ * starts by itself only the connectors the room was given
+ * (scripts/patch-mcp-adapter.mjs, patch 32).
  */
-function withRoomConnectorConfigCwd(ctx: unknown, roomUi: (ui: unknown) => unknown, onCwdRead?: () => void): unknown {
+function withRoomConnectorConfigCwd(ctx: unknown, roomId: string, roomUi: (ui: unknown) => unknown, onCwdRead?: () => void): unknown {
 	if (!ctx || typeof ctx !== "object") return ctx;
 	const descriptors = Object.getOwnPropertyDescriptors(ctx);
 	descriptors.cwd = {
@@ -70,6 +73,7 @@ function withRoomConnectorConfigCwd(ctx: unknown, roomUi: (ui: unknown) => unkno
 		enumerable: true,
 		configurable: true,
 	};
+	descriptors.exxpertsRoomConnectors = { get: () => new Set(roomUsableGrants(roomId)), enumerable: true, configurable: true };
 	const ui = descriptors.ui;
 	if (ui) descriptors.ui = { get: () => roomUi(ui.get ? ui.get.call(ctx) : ui.value), enumerable: true, configurable: true };
 	return Object.create(Object.getPrototypeOf(ctx), descriptors);
@@ -157,11 +161,11 @@ async function registerMcpExtension(pi: unknown, roomScopeId: string, scopeOptio
 	if (originalOn) {
 		api.on = (event: string, handler: EventHandlerLike) => {
 			originalOn(event, (eventValue: unknown, ctx: unknown) => {
-				if (event !== "session_start") return handler(eventValue, withRoomConnectorConfigCwd(ctx, roomUi));
+				if (event !== "session_start") return handler(eventValue, withRoomConnectorConfigCwd(ctx, roomScopeId, roomUi));
 				const started = ++sessionStarts;
 				placesAtSessionStart = undefined;
 				printsAtSessionStart = undefined;
-				return handler(eventValue, withRoomConnectorConfigCwd(ctx, roomUi, () => {
+				return handler(eventValue, withRoomConnectorConfigCwd(ctx, roomScopeId, roomUi, () => {
 					if (started !== sessionStarts) return;
 					placesAtSessionStart = readConnectorPlaces(flags.getFlag?.("mcp-config") as string | undefined);
 					printsAtSessionStart = readConnectorPrints(roomScopeId);
@@ -190,6 +194,7 @@ async function registerMcpExtension(pi: unknown, roomScopeId: string, scopeOptio
 			connectedPlaces: () => placesAtSessionStart,
 			connectedPrints: () => printsAtSessionStart?.prints,
 			formNotes,
+			openCalls: openConnectorCalls(),
 		};
 		for (const tool of deferredRoomScopedTools) {
 			const scoped = await roomScopedMcpToolRegistration(roomScopeId, tool, registrationOptions);

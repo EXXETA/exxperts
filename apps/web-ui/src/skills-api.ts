@@ -2,6 +2,7 @@
 // tiny typed wrappers over the server CRUD at /api/skills, plus the upload/accept
 // pair the review screen (the trust moment, spec §3) drives.
 import { ApiRequestError, fetchJson } from "./api";
+import type { PluginUpload } from "./plugins-api";
 import { SKILL_CHANGED_SINCE_REVIEW, SKILL_INSTRUCTIONS_ONLY_LINES, SKILL_NAME_TAKEN, SKILL_TOO_BIG, SKILL_UNREADABLE_LINE, SKILL_UPDATE_FAILED_LINE, SKILL_UPDATE_NOT_FETCHED, SKILL_UPDATE_UNREADABLE_LINE, SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_GONE, SKILL_UPLOAD_GONE_LINE, SKILL_UPLOAD_NAME_HEADER, skillChangedSinceReviewLine, skillNameTakenLine, skillTooBigLine, skillUpdatesFailedLine, skillUpdateTooBigLine, type SkillFileKind, type SkillTooBig, type SkillUpdateFailure } from "./skill-source-copy";
 
 /** A skill's file by its path inside the skill's folder, and its kind, as the server lists them. */
@@ -60,6 +61,8 @@ export interface SkillListItem {
 	repository?: SkillRepositoryView;
 	/** What its last check for updates found, or that it can't be checked. */
 	update?: SkillUpdateView;
+	/** The person wrote in it and hasn't saved that yet. */
+	unsaved?: true;
 }
 
 /** How the ref a skill was added from moves. */
@@ -141,6 +144,10 @@ export interface SkillDetail extends SkillListItem {
 	scanFindings: SkillScanFinding[];
 	/** Every file, with its kind; none for a skill whose folder never opens to a room. */
 	files: SkillFile[];
+	/** One of the person's own: how often it changed since the first version kept of it. */
+	changes?: number;
+	/** One of the person's own whose lines at the top of its SKILL.md can't be read. */
+	damaged?: true;
 }
 
 /**
@@ -264,11 +271,11 @@ export function deleteSkill(id: string): Promise<{ ok: boolean; deleted: string 
 	return fetchJson(`/api/skills/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-/** Upload a `.md`/`.zip`/`.skill` and get back a review candidate (NOT yet saved). The
+/** Upload a `.md`/`.zip`/`.skill` and get back a review candidate (NOT yet saved), or what a zip of plugins or of several skills holds. The
  *  body is the file itself, which the browser sends from disk without the page reading
  *  it. The server unpacks/validates and never executes anything. */
-export function uploadSkillFile(file: File): Promise<SkillCandidate> {
-	return fetchJson<SkillCandidate>("/api/skills/upload", {
+export function uploadSkillFile(file: File): Promise<SkillCandidate | PluginUpload> {
+	return fetchJson<SkillCandidate | PluginUpload>("/api/skills/upload", {
 		method: "POST",
 		headers: { "Content-Type": SKILL_UPLOAD_CONTENT_TYPE, [SKILL_UPLOAD_NAME_HEADER]: encodeURIComponent(file.name) },
 		body: file,

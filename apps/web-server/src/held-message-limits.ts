@@ -39,3 +39,5 @@ export const HELD_SENT_ELSEWHERE_CODE = "held_sent_elsewhere";
 /** A new message refused on a shared server for its length. */
 export const MESSAGE_TOO_LONG_CODE = "message_too_long";
 export const MESSAGE_TOO_LONG_WORDS = "That message is too long. Send the long part as a file.";
+/** A new message refused because the disk has no room to keep it or its answer (full-disk.ts). */
+export const DISK_FULL_CODE = "disk_full";

@@ -1,19 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { deleteSkill, type SkillDetail, type SkillFile, type SkillUpdateChanges, type SkillUpdateConfirm } from "../skills-api";
+import { ChooseRooms, type ChosenRoom } from "./choose-rooms";
 import { confirmDialog } from "./confirm-dialog";
 import { listsFileKinds, SkillFilesByKind } from "./file-groups";
 import { GroupHeader, PaneBack, PaneHeader } from "./pane-header";
 import { SkillByHandTag, SkillFilesAt, SkillFilesRow, SkillSourceRows, SkillWarnings, useScriptsLine } from "./skill-facts";
+import { useSkillEdit } from "./skill-edit";
 import { SkillInstructions } from "./skill-instructions";
-import { SKILL_FILES_HEADING, SKILL_PAGE_BACK, SKILL_PAGE_BACK_NAME } from "../skill-source-copy";
-import { useSettingsLookNext } from "../settings-look";
+import { RoomNames } from "./settings-marks";
+import { SkillTile } from "./skill-tile";
+import { SKILL_FILES_HEADING, SKILL_PAGE_BACK_NAME } from "../skill-source-copy";
 import { AUTO_UPDATE_LABEL, AUTO_UPDATE_LINE, AUTO_UPDATE_SAVE_FAILED_LINE, joinWithAnd, protectedSkillDeleteLine, SKILL_AUTO_SKIPPED_LINES, SKILL_INSTRUCTIONS_ONLY_LINES, SKILL_UNREADABLE_PAGE_LINE, skillNameTakenByOtherLine, SKILL_UPDATE_CHANGE_GROUPS, SKILL_UPDATE_HEADING, SKILL_UPDATE_NEW_DESCRIPTION, SKILL_UPDATE_NEW_INSTRUCTIONS, SKILL_UPDATE_ROOMS_LINE, SKILL_UPDATE_SCRIPTS_LINE, SKILL_UPDATE_STATE_LINES, skillRenamedLine, skillUpdatedHeading, skillPageCheckFailedLine, skillUpdateVersionsLine, type SkillUpdateFailure, UPDATE_SKILL, UPDATE_SKILL_ANYWAY } from "../skill-source-copy";
+import { personLocale } from "../person-locale";
+import { plural } from "../words";
 
 /** A date as the library shows it ("Aug 15, 2026"), or "" when unreadable. */
 export function formatSkillDate(iso: string): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
-	return parsed.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+	return parsed.toLocaleDateString(personLocale(), { year: "numeric", month: "short", day: "numeric" });
 }
 
 /** Whose library the Skills page shows: the person's own; a shared server's,
@@ -208,13 +213,12 @@ function AutoUpdateSwitch({ on, onChange }: { on: boolean; onChange: (on: boolea
  * with Delete disabled and where to remove it; a library read only shows no
  * row. A company's library leaves out "Used in": the rooms a skill lists are
  * the asker's own, so for the admin they would leave out every member's.
- * In the new settings look (settings-look.ts) the files by kind are a section
- * of their own, after the facts, and Delete is the soft red button. A skill no
+ * The files by kind are a section of their own, after the facts. A skill no
  * room can use says why where its description would be; one from the folder
  * shared with other tools says in its Files row why rooms can't open its files,
  * or where they are when its link leads outside ~/.agents.
  */
-export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, updating = false, updateLine = null, onAutoUpdate }: { skill: SkillDetail; onBack: () => void; onDeleted: (notice: string) => void; view: SkillLibraryView; onUpdate?: (confirm: SkillUpdateConfirm) => void; updating?: boolean; updateLine?: string | null; /** Saves its Update automatically: only on the computer itself. */ onAutoUpdate?: (on: boolean) => Promise<void> }) {
+export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, updating = false, updateLine = null, onAutoUpdate, onRoom, beside, edit }: { /** What changing the skill here leads to; left out where nobody may. */ edit?: { start?: string; onChanged: () => Promise<void>; onCopied: (id: string, of: string) => void }; /** Switches it on or off in a room: only where a room's own switch may be pressed. */ onRoom?: (room: ChosenRoom, on: boolean) => Promise<unknown>; /** Quiet words after the name. */ beside?: string; skill: SkillDetail; onBack: () => void; onDeleted: (notice: string) => void; view: SkillLibraryView; onUpdate?: (confirm: SkillUpdateConfirm) => void; updating?: boolean; updateLine?: string | null; /** Saves its Update automatically: only on the computer itself. */ onAutoUpdate?: (on: boolean) => Promise<void> }) {
 	const name = skill.displayName || skill.name;
 	const files = skill.files ?? [];
 	const scriptsLine = useScriptsLine(files, skill.scriptsReadOnly === true);
@@ -228,13 +232,13 @@ export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, upda
 		: view === "company" ? "Removes it from your company's library. Rooms that use it stop using it." : "Removes it from your library. Rooms that use it stop using it.";
 	const [deleting, setDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const lookNext = useSettingsLookNext();
+	const editing = useSkillEdit(skill, { may: view !== "read-only" && edit !== undefined, company: view === "company", start: edit?.start, onChanged: edit?.onChanged ?? (async () => {}), onCopied: edit?.onCopied ?? (() => {}) });
 
 	async function remove() {
 		const ok = await confirmDialog({
 			...(view === "company"
 				? { title: `Remove “${name}” for everyone?`, body: "Every room in your company that uses it stops using it.", confirmLabel: "Remove" }
-				: { title: `Delete ${name}?`, body: roomNames.length > 0 ? `It leaves your library. ${joinWithAnd(roomNames)} ${roomNames.length === 1 ? "stops" : "stop"} using it.` : "It leaves your library.", confirmLabel: "Delete" }),
+				: { title: `Delete ${name}?`, body: roomNames.length > 0 ? plural(roomNames.length, "It leaves your library. {rooms} stops using it.|It leaves your library. {rooms} stop using it.", { rooms: joinWithAnd(roomNames) }) : "It leaves your library.", confirmLabel: "Delete" }),
 			danger: true,
 		});
 		if (!ok) return;
@@ -242,6 +246,7 @@ export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, upda
 		setError(null);
 		try {
 			await deleteSkill(skill.name);
+			editing.forget();
 			onDeleted(view === "company" ? `Removed “${name}” from your company's library.` : `Removed “${name}”.`);
 		} catch (e) {
 			setError((e as Error).message);
@@ -249,11 +254,13 @@ export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, upda
 		}
 	}
 
+	const troubled = skill.unreadable || skill.nameTaken;
+	if (editing.page) return <div className="skill-detail skill-changing">{editing.page}</div>;
 	return (
 		<div className="skill-detail">
-			{!lookNext && <button type="button" className="skill-detail-back" onClick={onBack}>{SKILL_PAGE_BACK}</button>}
-			<PaneHeader back={<PaneBack aria-label={SKILL_PAGE_BACK_NAME} onClick={onBack} />} title={<>{name}{skill.disableModelInvocation && <SkillByHandTag />}</>} line={skill.unreadable || skill.nameTaken ? <span className="skill-detail-problem">{skill.unreadable ? SKILL_UNREADABLE_PAGE_LINE : skillNameTakenByOtherLine(skill.nameTaken!)}</span> : skill.description ? <ClampedDescription text={skill.description} /> : undefined} />
+			<PaneHeader back={<PaneBack aria-label={SKILL_PAGE_BACK_NAME} onClick={onBack} />} tile={<SkillTile name={name} description={skill.description} />} title={<>{name}{skill.disableModelInvocation && <SkillByHandTag />}</>} beside={beside} actions={editing.button || undefined} state={troubled ? <span className="skill-detail-problem">{skill.unreadable ? SKILL_UNREADABLE_PAGE_LINE : skillNameTakenByOtherLine(skill.nameTaken!)}</span> : undefined} />
 
+			{editing.notes}
 			<SkillWarnings findings={skill.scanFindings ?? []} />
 
 			{/* What its repository offers, or why it doesn't update, comes before the facts: it is what the person came for. */}
@@ -264,6 +271,12 @@ export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, upda
 
 			<div className="settings-group">
 				<div className="settings-rows">
+					{!troubled && skill.description && !skill.damaged && (
+						<div className="settings-row skill-does">
+							<span className="settings-row-label">What it does</span>
+							<span className="settings-row-value skill-fact-value"><ClampedDescription text={skill.description} /></span>
+						</div>
+					)}
 					<SkillSourceRows source={skill.provenance?.source} tier={skill.source} license={license} version={skill.version} repository={skill.repository} />
 					{added && (
 						<div className="settings-row">
@@ -275,16 +288,19 @@ export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, upda
 					{view !== "company" && !skill.unreadable && !skill.nameTaken && (
 						<div className="settings-row">
 							<span className="settings-row-label">Used in</span>
-							<span className="settings-row-value skill-fact-value">{roomNames.length > 0 ? joinWithAnd(roomNames) : "No room yet"}</span>
+							<div className="settings-row-value skill-fact-value">
+								{roomNames.length === 0 ? <span>No room yet</span> : <RoomNames rooms={skill.rooms} />}
+								{onRoom && <ChooseRooms what={name} rooms={skill.rooms} onSwitch={onRoom} />}
+							</div>
 						</div>
 					)}
 					{files.length > 0 && <SkillFilesRow count={files.length} line={skill.filesAt ? <SkillFilesAt place={skill.filesAt} /> : undefined} />}
+					{editing.row}
 					{skill.instructionsOnly && <SkillFilesRow line={SKILL_INSTRUCTIONS_ONLY_LINES[skill.instructionsOnly]} />}
 				</div>
-				{!lookNext && <SkillFilesByKind files={files} scriptsLine={scriptsLine} />}
 			</div>
 
-			{lookNext && listsFileKinds(files) && (
+			{listsFileKinds(files) && (
 				<div className="settings-group skill-detail-files">
 					<GroupHeader kicker={SKILL_FILES_HEADING} />
 					<SkillFilesByKind files={files} scriptsLine={scriptsLine} />
@@ -293,21 +309,21 @@ export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, upda
 
 			{!skill.unreadable && (
 				<div className="settings-group">
-					<GroupHeader kicker="Instructions" line="What the room reads when it uses this skill" />
-					<SkillInstructions body={skill.body} foldable />
+					<GroupHeader kicker="Instructions" />
+					<SkillInstructions body={skill.body} foldable typed={skill.provenance?.source === "local"} />
 				</div>
 			)}
 
 			{view !== "read-only" && deleteLine && (
 				<div className="settings-group">
-					{error && <div className={lookNext ? "checkpoint-proposal-error skill-message skill-message-failed" : "checkpoint-proposal-error"}>{error}</div>}
+					{error && <div className="checkpoint-proposal-error skill-message skill-message-failed">{error}</div>}
 					<div className="settings-rows">
 						<div className="settings-row">
 							<div className="settings-row-main">
 								<span className="settings-row-label">Delete skill</span>
 								<span className="settings-row-sub">{deleteLine}</span>
 							</div>
-							<button type="button" className={lookNext ? "rs-btn rs-btn-danger rs-btn-danger-soft" : "rs-btn rs-btn-danger"} disabled={deleting || skill.protected} onClick={() => void remove()}>
+							<button type="button" className="rs-btn rs-btn-danger rs-btn-danger-soft" disabled={deleting || skill.protected} onClick={() => void remove()}>
 								{deleting ? "Deleting…" : "Delete"}
 							</button>
 						</div>

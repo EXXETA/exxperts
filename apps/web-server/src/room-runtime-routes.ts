@@ -1,10 +1,11 @@
 import { createPersistentAgentInstance, getPersistentAgentRuntimeState, getPersistentAgentThread, writePersistentAgentRuntimeState, discardEmptyPreparedBoundaryThread } from "./persistent-agents.js";
 import { listTaskLedgerRecords, markTaskLedgerRecordViewed, markTaskLedgerRecordRemoved, clearTaskLedgerRecordRemoved, markTaskLedgerRecordDeleted } from "./persistent-room-task-ledger.js";
-import { collectProtectedTaskIds, executeTaskStoreGc, assessTaskStoreGc } from "./specialist-task-store-gc.js";
+import { collectProtectedTaskIds, executeTaskStoreGc, assessTaskStoreGc, TASK_STORE_GC_THRESHOLD_BYTES } from "./specialist-task-store-gc.js";
 import { listPromptAssemblyManifests } from "./prompt-diagnostics-store.js";
 import { withRoomSaveLock } from "./memory-commit.js";
 import { assertKeepsNoMessages, assertNoLineWaiting } from "./persistent-agent-turns.js";
 import { app } from "./server-app.js";
+import { fromPairedDevice } from "./rooms-shown.js";
 import { isLocalPromptDiagnosticsRequest, isPromptDiagnosticsEnabled } from "./request-checks.js";
 import { parsePromptDiagnosticsSurface } from "./room-prompt-diagnostics.js";
 import { getUsablePersistentAgentStatusForNormalUse, persistentAgentNormalUseErrorReply } from "./room-status.js";
@@ -61,6 +62,8 @@ app.patch("/api/persistent-agents/:id/runtime", async (req, reply) => {
 		// Leaving the open conversation (idle, or another one) would strand the messages waiting in its line: refused, as the
 		// save that moves the room is, in the same step as the move.
 		return await withRoomSaveLock(status.id, () => {
+			const refused = refusedOnceWaited(req, status.id);
+			if (refused) return reply.code(refused.status).send(refused.body);
 			const open = getPersistentAgentRuntimeState(status.id).activeThreadId;
 			if (open && activeThreadId !== open) assertNoLineWaiting(status.id, open);
 			return { runtime: writePersistentAgentRuntimeState(status.id, { state: body.state, activeThreadId: body.activeThreadId, model: lock ?? body.model }) };
@@ -177,7 +180,9 @@ app.delete("/api/persistent-agents/:id/tasks/:taskId", async (req, reply) => {
 // Store-wide GC (assets contract §4): assessment deletes nothing of its own,
 // though it settles every room first (room-settle.ts); execution deletes
 // exactly the ids the client names, re-verified server-side.
-app.get("/api/task-store/gc", async () => {
+app.get("/api/task-store/gc", async (req) => {
+	// Only the computer can clear these files, and every figure here counts the tasks of rooms a paired device may not be told of.
+	if (fromPairedDevice(req)) return { totalBytes: 0, thresholdBytes: TASK_STORE_GC_THRESHOLD_BYTES, proposal: null };
 	return assessTaskStoreGc();
 });
 
@@ -194,7 +199,7 @@ app.get("/api/persistent-agents/:id/threads/:threadId", async (req, reply) => {
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		const thread = getPersistentAgentThread(status.id, threadId);
-		if (!thread) return reply.code(404).send({ error: "persistent-agent thread not found" });
+		if (!thread) return reply.code(404).send({ error: "This conversation went on in another window. Open the room again." });
 		// What a delete took stays out, also while its record still owes the rewrite.
 		const deleted = deletedItemsOf(status.id, threadId);
 		const gone = new Set(deleted);
@@ -230,7 +235,7 @@ app.get("/api/persistent-agents/:id/threads/:threadId/earlier", async (req, repl
 	if (beforeRaw !== undefined && (!Number.isSafeInteger(before) || before < 1)) return reply.code(400).send({ error: "before must be a segment number." });
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
-		if (!getPersistentAgentThread(status.id, threadId)) return reply.code(404).send({ error: "persistent-agent thread not found" });
+		if (!getPersistentAgentThread(status.id, threadId)) return reply.code(404).send({ error: "This conversation went on in another window. Open the room again." });
 		// A room's update may still be putting its earlier conversations there: the page asks once, as the chat opens.
 		try { await runMemoryUpdate(status.id); } catch (error) { req.log.warn({ err: error, agentId: status.id }, "a room's update did not finish before its earlier messages were read"); }
 		const roomDir = createPersistentAgentInstance(status.id).rootDir;

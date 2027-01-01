@@ -30,7 +30,7 @@ process.env.EXXETA_HOME = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 const logFile = path.join(appDir, "usage.jsonl");
 const sumsFile = path.join(appDir, "usage-sums.json");
 
-type Answer = { at: string; rooms: { id: string; name: string | null }[]; sources: { provider?: string }[]; sums: [number, number, number, number, number, number?, string?][] };
+type Answer = { at: string; rooms: { id: string; name: string | null }[]; sources: { provider?: string }[]; sums: [number, number, number, number, number, number | null, string | null, string, number?, number?][] };
 
 try {
 	const { appendUsage } = await import("../src/usage-log.js");
@@ -47,8 +47,8 @@ try {
 		providerDisplayName: () => undefined,
 	});
 	const ask = (seen = ""): Promise<Answer> => handlers.get("/api/usage/sums")!({ query: { seen } });
-	/** Each sum by its room and what answered: answers, tokens, money and where its price is from. */
-	const told = ({ rooms, sources, sums }: Answer) => Object.fromEntries(sums.map(([, room, source, ...rest]) => [`${rooms[room]!.id} ${sources[source]!.provider}`, rest]));
+	/** Each sum by its room, what answered, and what for where that is no chat: answers, tokens, money and where its price is from. */
+	const told = ({ rooms, sources, sums }: Answer) => Object.fromEntries(sums.map(([, room, source, answers, tokens, cost, pricedAt, kind, ...rest]) => [`${rooms[room]!.id} ${sources[source]!.provider}${kind === "chat" ? "" : ` ${kind}`}`, cost === null ? [answers, tokens] : [answers, tokens, cost, pricedAt, ...rest]]));
 
 	const at = new Date(2026, 2, 2, 9, 5).getTime();
 	const call = (over: Partial<UsageRow>) => appendUsage({ ts: at, agent: "sales", persona: "business", model: "gpt-6", provider: "openai-codex", authType: "oauth", kind: "chat", input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: 0.5, ...over });
@@ -63,17 +63,18 @@ try {
 	call({ provider: "gateway-gone", authType: "api_key", model: "bar", cost: 0 });
 	const first = await ask();
 	same(told(first), {
-		"sales openai-codex": [2, 550],
-		"sales anthropic": [1, 110, 0.25, "turn"],
-		"sales gateway-foo": [1, 1_000_000, 2, "today"],
-		"sales gateway-gone": [1, 110, 0, "none"],
+		"sales openai-codex": [2, 440],
+		"sales openai-codex upkeep": [0, 110],
+		"sales anthropic": [1, 110, 0.25, "turn", 0, 0],
+		"sales gateway-foo": [1, 1_000_000, 2, "today", 0, 0],
+		"sales gateway-gone": [1, 110, 0, "none", 0, 0],
 	}, "answers, tokens and money");
 	same([first.rooms, new Set(first.sums.map(([hour]) => hour)).size, first.sums[0]![0]], [[{ id: "sales", name: "Sales" }], 1, new Date(2026, 2, 2, 9).getTime()], "the room's name, and one hour's sums");
 	same(await ask(first.at), { at: first.at }, "asked with what it has: nothing new");
 	// A gateway that publishes its price, and a room renamed, write nothing to the log: the page hears of them all the same.
 	prices.set("gateway-gone bar", { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 });
 	const priced = await ask(first.at);
-	same(told(priced)["sales gateway-gone"], [1, 110, 100, "today"], "a price found later");
+	same(told(priced)["sales gateway-gone"], [1, 110, 100, "today", 0, 0], "a price found later");
 	names.set("sales", "Sales and Marketing");
 	same((await ask(priced.at)).rooms, [{ id: "sales", name: "Sales and Marketing" }], "a room's new name");
 	prices.delete("gateway-gone bar");
@@ -83,7 +84,18 @@ try {
 	// Later in the day, in another room.
 	call({ ts: at + 3_600_000, agent: "archive" });
 	const second = await ask(first.at);
-	same([second.sums.length, second.sums.at(-1)!.slice(0, 1), told(second)["archive openai-codex"], second.rooms[1]], [5, [new Date(2026, 2, 2, 10).getTime()], [1, 110], { id: "archive", name: null }], "a new answer, in its own hour and room");
+	same([second.sums.length, second.sums.at(-1)!.slice(0, 1), told(second)["archive openai-codex"], second.rooms[1]], [6, [new Date(2026, 2, 2, 10).getTime()], [1, 110], { id: "archive", name: null }], "a new answer, in its own hour and room");
+
+	// A cost the gateway told itself, one of zero too, and an answer cut before it was counted: the page can tell them from the rest.
+	const paid = { ts: at + 3_600_000, agent: "legal", provider: "gateway-foo", authType: "api_key", model: "foo-large" } as const;
+	call({ ...paid, cost: 0.75, told: true });
+	call({ ...paid, cost: 0, told: true });
+	call({ ...paid, cost: 0.2, estimated: true });
+	same(told(await ask())["legal gateway-foo"], [3, 330, 0.95, "turn", 0.75, 0.2], "told and estimated dollars, and a told zero never priced again");
+	const sheet: string[] = [];
+	await handlers.get("/api/usage/export.csv")!({ query: {} }, { header() { return this; }, type() { return this; }, send(body: string) { sheet.push(body); return this; } }).then((body) => { if (typeof body === "string") sheet.push(body); });
+	same(sheet[0]!.split("\n").filter((line) => line.includes(",legal,")).map((line) => line.split(",").slice(-3, -1)), [["0.75", "provider"], ["0", "provider"], ["0.2", "estimate"]], "the spreadsheet says where each cost is from");
+	console.log("  ok  a provider's own figure and an estimate are told apart from tokens at the price on file");
 
 	// Enough of the log for the sums to be kept, then a start of its own: a copy of the module, with nothing in memory.
 	const padding = JSON.stringify({ ts: at, agent: "sales", persona: "business", model: "gpt-6", modelLabel: "m".repeat(1000), provider: "openai-codex", authType: "oauth", kind: "chat", input: 1, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
@@ -98,11 +110,15 @@ try {
 	};
 	const kept = fs.readFileSync(sumsFile, "utf-8");
 	const before = await started();
-	same(before.reduce((sum, one) => sum + (one[3] as number), 0), 9_006, "a start reads the kept sums");
+	same(before.reduce((sum, one) => sum + (one[3] as number), 0), 9_009, "a start reads the kept sums");
 	call({ ts: at + 3_600_000, agent: "archive" });
-	same((await started()).reduce((sum, one) => sum + (one[3] as number), 0), 9_007, "and what the log has new, once");
+	same((await started()).reduce((sum, one) => sum + (one[3] as number), 0), 9_010, "and what the log has new, once");
 	fs.writeFileSync(sumsFile, kept.slice(0, kept.length / 2));
-	same((await started()).reduce((sum, one) => sum + (one[3] as number), 0), 9_007, "a damaged file: the sums are made again from the log");
+	same((await started()).reduce((sum, one) => sum + (one[3] as number), 0), 9_010, "a damaged file: the sums are made again from the log");
+	const lost = JSON.parse(kept);
+	lost.sums[0].answers = null;
+	fs.writeFileSync(sumsFile, JSON.stringify(lost));
+	same((await started()).reduce((sum, one) => sum + (one[3] as number), 0), 9_010, "so are sums that are no numbers");
 	fs.writeFileSync(sumsFile, kept);
 	fs.writeFileSync(logFile, `${JSON.stringify({ ...JSON.parse(padding), modelLabel: undefined })}\n`);
 	same((await started()).map((one) => one[3]), [1], "another log in its place: its own sums alone");

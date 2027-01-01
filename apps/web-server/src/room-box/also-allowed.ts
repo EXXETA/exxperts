@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 
+import { forgetDocumentWords } from "../kept-document-words.js";
 import { persistentAgentRootPath } from "../persistent-room-workspace-policy.js";
+import { onlyLooking, savedJsonOrThrow } from "../saved-text.js";
 import { isInside } from "./box-closed.js";
 
-export type AlsoAllowedFolder = { path: string; access: "read" | "write" };
+export type AlsoAllowedFolder = { path: string; access: "read" | "write"; left?: true };
 export type AlsoAllowedSite = { host: string; port: number };
 export type AlsoAllowed = { folders: AlsoAllowedFolder[]; sites: AlsoAllowedSite[] };
 
@@ -15,9 +18,7 @@ function listFile(roomId: string): string {
 /** Temporary file, then rename: a cut leaves the old list whole. */
 export function writeRoomJson(file: string, value: unknown): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	const temporary = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(temporary, `${JSON.stringify(value, null, "\t")}\n`, { mode: 0o600 });
-	fs.renameSync(temporary, file);
+	writeFileAtomic(file, `${JSON.stringify(value, null, "\t")}\n`);
 }
 
 /**
@@ -25,13 +26,11 @@ export function writeRoomJson(file: string, value: unknown): void {
  * policy, so it may change during a turn. Read at each command. A list that
  * can't be read reads empty, which opens nothing.
  */
-export function readAlsoAllowed(roomId: string): AlsoAllowed {
-	let stored: Partial<AlsoAllowed>;
-	try {
-		stored = JSON.parse(fs.readFileSync(listFile(roomId), "utf8"));
-	} catch {
-		return { folders: [], sites: [] };
-	}
+export const readAlsoAllowed = (roomId: string): AlsoAllowed => onlyLooking(() => listToChange(roomId), { folders: [], sites: [] });
+
+/** Throws where the disk doesn't give the list just now: a change would be saved without the rest of it. */
+function listToChange(roomId: string): AlsoAllowed {
+	const stored = (savedJsonOrThrow(listFile(roomId)) ?? {}) as Partial<AlsoAllowed>;
 	const folders = (Array.isArray(stored.folders) ? stored.folders : []).filter((entry) => typeof entry?.path === "string" && path.isAbsolute(entry.path) && (entry.access === "read" || entry.access === "write"));
 	const sites = (Array.isArray(stored.sites) ? stored.sites : []).filter((entry) => typeof entry?.host === "string" && Number.isInteger(entry.port));
 	return { folders, sites };
@@ -42,25 +41,27 @@ export function readAlsoAllowed(roomId: string): AlsoAllowed {
  * narrows one for writing. A folder inside it with the same or less access
  * goes, since this one covers it; one inside it that can change more stays.
  */
-export function addAlsoAllowedFolder(roomId: string, folder: string, access: AlsoAllowedFolder["access"], at?: number): void {
-	const list = readAlsoAllowed(roomId);
+export function addAlsoAllowedFolder(roomId: string, folder: string, access: AlsoAllowedFolder["access"], at?: number, left?: true): void {
+	const list = listToChange(roomId);
 	const existing = list.folders.find((entry) => entry.path === folder);
 	if (existing?.access === "write" || existing?.access === access) return;
 	const covered = (entry: AlsoAllowedFolder) => entry !== existing && isInside(entry.path, folder) && (access === "write" || entry.access === "read");
-	if (existing) existing.access = access;
+	if (existing) Object.assign(existing, { access, left: undefined });
 	const kept = list.folders.filter((entry) => !covered(entry));
-	if (!existing) kept.splice(at ?? kept.length, 0, { path: folder, access });
+	if (!existing) kept.splice(at ?? kept.length, 0, { path: folder, access, ...(left ? { left } : {}) });
 	writeRoomJson(listFile(roomId), { ...list, folders: kept });
 }
 
 /** Saves the list's folders as given, its sites as they stand. */
 export function saveAlsoAllowedFolders(roomId: string, folders: AlsoAllowedFolder[]): void {
-	writeRoomJson(listFile(roomId), { ...readAlsoAllowed(roomId), folders });
+	const list = listToChange(roomId);
+	writeRoomJson(listFile(roomId), { ...list, folders });
+	if (list.folders.some((folder) => !folders.some((now) => now.path === folder.path))) forgetDocumentWords(persistentAgentRootPath(roomId));
 }
 
-/** A host as sites are compared: lower case, one leading `www.` cut when a name with a dot stays. */
+/** A host as sites are compared: lower case, without the dot a whole name may end in, one leading `www.` cut when a name with a dot stays. */
 function siteName(host: string): string {
-	const name = host.toLowerCase();
+	const name = host.toLowerCase().replace(/\.$/, "");
 	return /^www\.[^.]+\./.test(name) ? name.slice(4) : name;
 }
 
@@ -88,6 +89,9 @@ export const coversSite = (sites: readonly AlsoAllowedSite[], site: AlsoAllowedS
  * names under it and other ports still ask.
  */
 export const PACKAGE_SITES: readonly AlsoAllowedSite[] = [{ host: "pypi.org", port: 443 }, { host: "files.pythonhosted.org", port: 443 }];
+
+/** What `apt-get` reads in a room's own Linux computer (../room-linux/), whose system is Ubuntu: open to its commands as Python's site is. */
+export const SYSTEM_PACKAGE_SITES: readonly AlsoAllowedSite[] = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"].map((host) => ({ host, port: 80 }));
 
 /**
  * The sites one answer was given, whoever gave them, computer or phone, and
@@ -143,12 +147,19 @@ export class AnswerSites {
 	}
 }
 
-/** Adds a site with its port, so a yes for a web site doesn't open port 22. */
-export function addAlsoAllowedSite(roomId: string, host: string, port: number, at?: number): void {
-	const list = readAlsoAllowed(roomId);
-	if (list.sites.some((entry) => entry.host === host && entry.port === port)) return;
+/** Adds a site with its port, so a yes for a web site doesn't open port 22. False where it was there already. */
+export function addAlsoAllowedSite(roomId: string, host: string, port: number, at?: number): boolean {
+	const list = listToChange(roomId);
+	if (list.sites.some((entry) => entry.host === host && entry.port === port)) return false;
 	list.sites.splice(at ?? list.sites.length, 0, { host, port });
 	writeRoomJson(listFile(roomId), list);
+	return true;
+}
+
+/** Takes a site off again whose yes came to nothing. A person's Remove keeps it for Undo (removeAlsoAllowedEntry). */
+export function dropAlsoAllowedSite(roomId: string, host: string, port: number): void {
+	const list = listToChange(roomId), sites = list.sites.filter((entry) => entry.host !== host || entry.port !== port);
+	if (sites.length < list.sites.length) writeRoomJson(listFile(roomId), { ...list, sites });
 }
 
 /** One entry of the list, as a removal names it and Undo puts it back; `at` is where it stood. */
@@ -182,13 +193,14 @@ function readRemoved(roomId: string): AlsoAllowedEntry[] {
  * Undo. Only what is on the list goes; it comes back as it stood there.
  */
 export function removeAlsoAllowedEntry(roomId: string, named: { path: string } | { host: string; port: number }): AlsoAllowedEntry | null {
-	const list = readAlsoAllowed(roomId);
+	const list = listToChange(roomId);
 	const at = "path" in named ? list.folders.findIndex((each) => each.path === named.path) : list.sites.findIndex((each) => each.host === named.host && each.port === named.port);
 	if (at < 0) return null;
 	const entry: AlsoAllowedEntry = "path" in named ? { kind: "folder", ...list.folders[at], at } : { kind: "site", ...list.sites[at], at };
 	// Kept before the list changes: a cut between the two leaves the entry on the list, never lost.
 	writeRoomJson(removedFile(roomId), [...readRemoved(roomId).filter((each) => !sameEntry(each, entry)), entry].slice(-REMOVED_KEPT));
 	writeRoomJson(listFile(roomId), entry.kind === "folder" ? { ...list, folders: list.folders.filter((each) => each.path !== entry.path) } : { ...list, sites: list.sites.filter((each) => each.host !== entry.host || each.port !== entry.port) });
+	if (entry.kind === "folder") forgetDocumentWords(persistentAgentRootPath(roomId));
 	return entry;
 }
 
@@ -200,7 +212,7 @@ export function removedAlsoAllowedEntry(roomId: string, named: { path: string } 
 
 /** Undo: the entry goes back on the list with the access it had, and is no longer kept. */
 export function restoreAlsoAllowedEntry(roomId: string, entry: AlsoAllowedEntry): void {
-	if (entry.kind === "folder") addAlsoAllowedFolder(roomId, entry.path, entry.access, entry.at);
+	if (entry.kind === "folder") addAlsoAllowedFolder(roomId, entry.path, entry.access, entry.at, entry.left);
 	else addAlsoAllowedSite(roomId, entry.host, entry.port, entry.at);
 	writeRoomJson(removedFile(roomId), readRemoved(roomId).filter((each) => !sameEntry(each, entry)));
 }

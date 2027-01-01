@@ -129,7 +129,7 @@ try {
 	const startServer = async () => {
 		server = startSmokeServer({
 			env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-		});
+		}, { shared: true });
 		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 		server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");

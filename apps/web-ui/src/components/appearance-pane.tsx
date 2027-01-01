@@ -1,83 +1,130 @@
-import { useState } from "react";
-import { Choices } from "./choices";
+import { useState, type ReactNode } from "react";
+import type { RoomColours } from "../../../web-server/src/room-colours-choice";
 import { PaneHeader } from "./pane-header";
 import { type AppearancePreference, THEME_CHOICES } from "./product-shell";
-import { useSettingsLookNext } from "../settings-look";
+import { accentOf, PLAIN_COLOURS, RoomDoor } from "./room-door";
+import { chooseRoomColours, useRoomColours } from "../room-colours";
+import { chooseContrast, useContrast, type Contrast } from "../contrast";
+import type { RoomLook } from "../../../web-server/src/room-look-choice";
+import { t } from "../words";
 
-/** The room's reading column: Standard is 768 px, Wide is 960 px (01-base.css). */
+/** The room's reading column: Standard is 720 px, Wide is 960 px (01-base.css). */
 type ChatWidth = "standard" | "wide";
 
-const CHAT_WIDTH_KEY = "exxperts.chatWidth";
+/** What is said in a room: Standard is 14 px, Larger is 15 px (01-base.css). */
+type TextSize = "standard" | "larger";
 
-function savedChatWidth(): ChatWidth {
+const CHAT_WIDTH_KEY = "exxperts.chatWidth", TEXT_SIZE_KEY = "exxperts.textSize";
+
+function saved<Choice extends string>(key: string, other: Choice): Choice | "standard" {
 	try {
-		return localStorage.getItem(CHAT_WIDTH_KEY) === "wide" ? "wide" : "standard";
+		return localStorage.getItem(key) === other ? other : "standard";
 	} catch {
 		return "standard";
 	}
 }
 
+/** Without storage the choice holds until the page reloads. */
+function save(key: string, choice: string): void {
+	try {
+		localStorage.setItem(key, choice);
+	} catch { /* no storage on this page */ }
+}
+
 // Set as this file loads, before the first render, so a room never opens at
-// one width and jumps to the other.
-document.documentElement.dataset.chatWidth = savedChatWidth();
+// one width or size and jumps to the other.
+document.documentElement.dataset.chatWidth = saved<ChatWidth>(CHAT_WIDTH_KEY, "wide");
+document.documentElement.dataset.textSize = saved<TextSize>(TEXT_SIZE_KEY, "larger");
 
 const CHAT_WIDTHS: { id: ChatWidth; label: string; title: string }[] = [
-	{ id: "standard", label: "Standard", title: "The reading width of most AI apps" },
-	{ id: "wide", label: "Wide", title: "More room for tables and code" },
+	{ id: "standard", label: t("Standard"), title: t("Comfortable for reading") },
+	{ id: "wide", label: t("Wide"), title: t("More room for tables and code") },
 ];
 
-/** Settings, Appearance: the gear menu's theme choice, and the chat width, which a phone is not offered. */
+const TEXT_SIZES: { id: TextSize; label: string }[] = [
+	{ id: "standard", label: t("Standard") },
+	{ id: "larger", label: t("Larger") },
+];
+
+const CONTRASTS: { id: Contrast; label: string }[] = [
+	{ id: "standard", label: "Standard" },
+	{ id: "high", label: "High" },
+];
+
+/** What stands inside a room (room-colours.ts), each with the colours its picture shows. */
+const COLOURS: { id: RoomColours; label: string }[] = [
+	{ id: "room", label: t("Room's colour") },
+	{ id: "grey", label: t("Grey") },
+	{ id: "lilac", label: t("Lilac") },
+];
+
+/** Two rooms for the pictures, clearly not the same one. */
+const TWO_ROOMS: RoomLook[] = [{ hue: 2, colour: "#1d8a57", sign: { is: "none" } }, { hue: 6, colour: "#c8508f", sign: { is: "none" } }];
+
+/** A little chat in greys: what the person says at the right, the answer as lines at the left. */
+function ChatPicture({ className }: { className: string }) {
+	return (
+		<span className={`look-picture ${className}`} aria-hidden="true">
+			<i className="look-said" />
+			<span className="look-answer"><i /><i /></span>
+			<i className="look-said" />
+		</span>
+	);
+}
+
+/** Two rooms by their doors, each with a message of the person's: in its door's colour, or in one for all. */
+function ColourPicture({ id }: { id: RoomColours }) {
+	return (
+		<span className="look-picture is-here look-rooms" aria-hidden="true">
+			{TWO_ROOMS.map((look) => <span key={look.colour}><RoomDoor id="" name="" size={22} look={look} /><i className="look-said in-room" data-colours={id} style={accentOf(id === "room" ? look.colour : PLAIN_COLOURS[id])} /></span>)}
+		</span>
+	);
+}
+
+/** One question: its name, and its answers as pictures of what each does. */
+function LookGroup<Id extends string>({ label, line, choices, chosen, onChoose, picture, className = "" }: { label: string; line?: ReactNode; choices: readonly { id: Id; label: string; title?: string }[]; chosen: Id; onChoose: (id: Id) => void; picture: (id: Id) => ReactNode; className?: string }) {
+	return (
+		<section className={`settings-group look-group ${className}`}>
+			<h3 className="settings-group-kicker">{label}</h3>
+			<div className="look-choices" role="group" aria-label={label}>
+				{choices.map(({ id, label: name, title }) => (
+					<button key={id} type="button" className="look-choice" aria-label={name} aria-pressed={id === chosen} title={title} onClick={() => onChoose(id)}>{picture(id)}<span className="look-choice-name">{name}</span></button>
+				))}
+			</div>
+			{line && <p className="look-line">{line}</p>}
+		</section>
+	);
+}
+
+/** Settings, Appearance: the theme, the colour inside rooms, the size of the text, the chat width and the contrast. A phone is offered neither the size nor the width: its text is the larger one already. */
 export function AppearancePane({ appearance, onSetAppearance }: { appearance: AppearancePreference; onSetAppearance: (pref: AppearancePreference) => void }) {
 	const [chatWidth, setChatWidth] = useState<ChatWidth>(document.documentElement.dataset.chatWidth === "wide" ? "wide" : "standard");
 	function chooseChatWidth(next: ChatWidth): void {
 		setChatWidth(next);
 		document.documentElement.dataset.chatWidth = next;
-		try {
-			localStorage.setItem(CHAT_WIDTH_KEY, next);
-		} catch {
-			// Without storage the choice holds until the page reloads.
-		}
+		save(CHAT_WIDTH_KEY, next);
 	}
-	const lookNext = useSettingsLookNext();
+	const [textSize, setTextSize] = useState<TextSize>(document.documentElement.dataset.textSize === "larger" ? "larger" : "standard");
+	function chooseTextSize(next: TextSize): void {
+		setTextSize(next);
+		document.documentElement.dataset.textSize = next;
+		save(TEXT_SIZE_KEY, next);
+	}
+	const colours = useRoomColours(), [failed, setFailed] = useState(false);
+	const chooseColours = (next: RoomColours) => { setFailed(false); void chooseRoomColours(next).then((saved) => setFailed(!saved)); };
+	const contrast = useContrast();
 	return (
 		<div className="landing ai-setup-page">
-			<PaneHeader title="Appearance" line={lookNext ? undefined : "How exxperts looks on this device."} />
-			<div className="settings-rows">
-				{lookNext && (
-					<div className="theme-tiles" role="group" aria-label="Theme">
-						{THEME_CHOICES.map((theme) => (
-							<button key={theme.id} type="button" className="theme-tile" aria-pressed={appearance === theme.id} onClick={() => onSetAppearance(theme.id)}>
-								<span className="theme-tile-picture" aria-hidden="true">
-									{(theme.id === "system" ? ["light", "dark"] as const : [theme.id]).map((side) => <span key={side} className={`theme-tile-app is-${side}`}><i /><i /><i /><b /></span>)}
-								</span>
-								{theme.id === "system" ? "Like this device" : theme.label}
-							</button>
-						))}
-					</div>
-				)}
-				{!lookNext && <div className="settings-row">
-					<div className="settings-row-main">
-						<span className="settings-row-label">Theme</span>
-						<span className="settings-row-sub">System follows this device's light or dark setting</span>
-					</div>
-					<Choices className="settings-segments" role="group" aria-label="Theme">
-						{THEME_CHOICES.map((theme) => (
-							<button key={theme.id} type="button" className={`settings-segment${appearance === theme.id ? " active" : ""}`} aria-pressed={appearance === theme.id} onClick={() => onSetAppearance(theme.id)}>{theme.label}</button>
-						))}
-					</Choices>
-				</div>}
-				<div className="settings-row settings-chat-width-row">
-					<div className="settings-row-main">
-						<span className="settings-row-label">Chat width</span>
-						<span className="settings-row-sub">Wide gives answers more room for tables and code</span>
-					</div>
-					<Choices className="settings-segments" role="group" aria-label="Chat width">
-						{CHAT_WIDTHS.map((choice) => (
-							<button key={choice.id} type="button" className={`settings-segment${chatWidth === choice.id ? " active" : ""}`} aria-pressed={chatWidth === choice.id} title={choice.title} onClick={() => chooseChatWidth(choice.id)}>{choice.label}</button>
-						))}
-					</Choices>
-				</div>
-			</div>
+			<PaneHeader title={t("Appearance")} />
+			<LookGroup label={t("Theme")} choices={THEME_CHOICES} chosen={appearance} onChoose={onSetAppearance} picture={(id) => id === "system"
+				? <span className="look-both" aria-hidden="true"><ChatPicture className="is-light" /><ChatPicture className="is-dark" /></span>
+				: <ChatPicture className={`is-${id}`} />} />
+			<LookGroup label="Colour in rooms" choices={COLOURS} chosen={colours} onChoose={chooseColours} picture={(id) => <ColourPicture id={id} />}
+				line={failed ? <span role="alert">That didn't save. Try again.</span> : "The colour of your messages and of Send in a room."} />
+			<LookGroup className="is-computer" label="Text size in chats" choices={TEXT_SIZES} chosen={textSize} onChoose={chooseTextSize} picture={(id) => <span className={`look-picture is-here look-text is-${id}`} aria-hidden="true">Aa</span>} />
+			<LookGroup className="is-computer" label="Chat width" choices={CHAT_WIDTHS} chosen={chatWidth} onChoose={chooseChatWidth} picture={(id) => <span className={`look-picture is-here look-width is-${id}`} aria-hidden="true"><i /><i /><i /><i /></span>} />
+			<LookGroup label="Contrast" choices={CONTRASTS} chosen={contrast} onChoose={chooseContrast} picture={(id) => <span className={`look-picture look-contrast is-${id}`} aria-hidden="true">Aa</span>}
+				line="High makes grey words and thin edges stronger. It comes on by itself where this device asks for more contrast." />
 		</div>
 	);
 }

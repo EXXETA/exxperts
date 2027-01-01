@@ -206,7 +206,29 @@ try {
 	const deviceCookie = { Cookie: `exxperts_remote_device=${deviceKey}` };
 	const api = await tunnelRequest("/api/persistent-agents", { headers: deviceCookie });
 	assert(api.status === 200, `tunnel API with device key: expected 200, got ${api.status}`);
+	// A key in use is handed over again, so a phone used every day never loses its cookie: the same key, a full month and
+	// the day until the next time, once, and only on an answer that nothing may keep.
+	const cookieOf = (answer: { headers: http.IncomingHttpHeaders }) => ([] as string[]).concat(answer.headers["set-cookie"] ?? []).join("; ");
+	const renewed = `exxperts_remote_device=${deviceKey}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${31 * 24 * 60 * 60}`;
+	assert(cookieOf(api) === renewed && api.headers["cache-control"] === "no-store", `a phone in use gets its key again: "${cookieOf(api).replace(deviceKey, "its key")}", ${api.headers["cache-control"]}`);
+	assert(!cookieOf(await tunnelRequest("/api/persistent-agents", { headers: deviceCookie })), "once a day, not with every answer");
+	// The app on its home screen has a key of its own, and that one is renewed by itself. Its first answers are the ones a
+	// browser may keep, a picture and the page's files, which never carry it.
+	const pass = JSON.parse((await tunnelRequest("/api/remote/install-pass", { method: "POST", headers: { ...deviceCookie, "content-type": "application/json" }, body: "{}" })).body) as { url: string };
+	const opened = await tunnelRequest("/remote/open/exchange", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: new URL(pass.url, baseUrl).searchParams.get("code") }) });
+	const appKey = cookieOf(opened).match(/exxperts_remote_device=([0-9a-f]{64})/)?.[1] ?? "";
+	assert(appKey && appKey !== deviceKey, "the app on the home screen has a key of its own");
+	const appCookie = { Cookie: `exxperts_remote_device=${appKey}` };
+	const made = (await (await authedFetch(`${baseUrl}/api/persistent-agents`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ displayName: "Travel", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) })).json()) as any;
+	const door = await authedFetch(`${baseUrl}/api/persistent-agents/${made.agent.agentId}/look`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ look: { colour: "#123456", sign: { is: "picture" } }, picture: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }) });
+	assert(door.status === 200, `the room's door gets a picture: ${door.status}`);
+	for (const address of ["/", "/manifest.webmanifest", `/api/persistent-agents/${made.agent.agentId}/look/picture`]) {
+		const answer = await tunnelRequest(address, { headers: appCookie });
+		assert(answer.status === 200 && !cookieOf(answer), `${address} may be kept, so it never carries a key: ${answer.status} ${answer.headers["cache-control"]}`);
+	}
+	assert(cookieOf(await tunnelRequest("/api/persistent-agents", { headers: appCookie })) === renewed.replace(deviceKey, appKey), "the home screen app gets its own key again, not the phone's");
 	const master = await tunnelRequest("/api/persistent-agents", { headers: { "X-Exxperts-Auth": SMOKE_AUTH_TOKEN } });
+	assert(!cookieOf(master), "a refused request is handed nothing");
 	assert(master.status === 401, `tunnel API with master token: still expected 401, got ${master.status}`);
 	const wrongKey = await tunnelRequest("/api/persistent-agents", { headers: { Cookie: `exxperts_remote_device=${"0".repeat(64)}` } });
 	assert(wrongKey.status === 401, `tunnel API with wrong device key: expected 401, got ${wrongKey.status}`);
@@ -218,7 +240,7 @@ try {
 	assert(String(tunnelPage.headers["content-security-policy"]).includes(`ws://[::1]:${port}`), "tunnel page CSP must include the tunnel ws origin");
 	const loopbackPage = await fetch(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`, { redirect: "manual" });
 	assert(loopbackPage.status === 302, "loopback auth exchange must still redirect");
-	const loopbackCsp = await fetch(`${baseUrl}/`, { headers: { Cookie: `exxperts_auth=${SMOKE_AUTH_TOKEN}` } });
+	const loopbackCsp = await fetch(`${baseUrl}/`, { headers: { Cookie: `exxperts_auth_${port}=${SMOKE_AUTH_TOKEN}` } });
 	assert(!String(loopbackCsp.headers.get("content-security-policy")).includes("ws://[::1]"), "loopback CSP must not gain tunnel origins");
 
 	// 7. Device admin: the list carries no key material; revocation
@@ -236,7 +258,7 @@ try {
 	let closeTimer: NodeJS.Timeout | undefined;
 	await Promise.race([wsClosed, new Promise((_, reject) => { closeTimer = setTimeout(() => reject(new Error("revocation did not close the device's live socket within 5s")), 5000); })]).finally(() => clearTimeout(closeTimer));
 	const afterRevoke = await tunnelRequest("/api/persistent-agents", { headers: deviceCookie });
-	assert(afterRevoke.status === 401, `revoked device key: expected 401, got ${afterRevoke.status}`);
+	assert(afterRevoke.status === 401 && !cookieOf(afterRevoke), `revoked device key: expected 401 and no key, got ${afterRevoke.status}`);
 
 	// 8. Disable voids an outstanding code (fresh code, disable+enable, old
 	//    code refused).
@@ -271,6 +293,11 @@ try {
 	assert(!/[0-9a-f]{64}/.test(audit), "audit log must never contain a 64-hex secret");
 	assert(!audit.includes(deviceKey) && !audit.includes(code), "audit log must not contain the device key or the enrollment code");
 	assert(!audit.includes("Sneaky phone") && !audit.includes("Smoke phone"), "audit log must not contain user-typed device names");
+
+	// Nor does the server's own log: it names a device by its id.
+	const said = serverOutput.join("");
+	assert(said.includes(`remote device ${approvedEntry.deviceId} approved`), "the server's log names the approved device by its id");
+	assert(!said.includes("Sneaky phone") && !said.includes("Smoke phone") && !said.includes(deviceKey) && !said.includes(appKey), "the server's log must contain no device's name and no key");
 
 	console.log("remote enroll smoke passed");
 } catch (error) {

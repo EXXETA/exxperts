@@ -1,5 +1,5 @@
 import { MODELS } from "./models.generated.js";
-import type { Api, KnownProvider, Model, ModelThinkingLevel, Usage } from "./types.js";
+import type { Api, KnownProvider, LongPromptPrice, Model, ModelThinkingLevel, TokenPrices, Usage } from "./types.js";
 
 const modelRegistry: Map<string, Map<string, Model<Api>>> = new Map();
 
@@ -30,6 +30,35 @@ if (anthropicModels) {
 	const keyModels = new Map<string, Model<Api>>();
 	for (const [id, model] of anthropicModels) keyModels.set(id, { ...model, provider: ANTHROPIC_API_KEY_PROVIDER });
 	modelRegistry.set(ANTHROPIC_API_KEY_PROVIDER, keyModels);
+}
+
+/** The ids a service itself named, which this catalogue doesn't hold (utils/service-models.ts). */
+const serviceModels = new Map<string, string[]>();
+
+/** Puts these behind a provider's own rows, in place of the ones put there before. A row of the catalogue is never replaced. */
+export function setServiceModels(provider: string, models: readonly Model<Api>[]): void {
+	const rows = modelRegistry.get(provider);
+	if (!rows) return;
+	for (const id of serviceModels.get(provider) ?? []) rows.delete(id);
+	const added = models.filter((model) => !rows.has(model.id));
+	for (const model of added) rows.set(model.id, model);
+	serviceModels.set(
+		provider,
+		added.map((model) => model.id),
+	);
+}
+
+/** A model's name without the day in it, which only some lists give: "claude-haiku-5-5-20261007", "openai/gpt-6-luna-2026-05-01". */
+export const undatedModelId = (id: string): string => id.toLowerCase().replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})(?=$|:)/, "");
+
+/** Whether this version lists the model itself, rather than its service alone or somebody by hand. */
+export function isCatalogueModel(provider: string, modelId: string): boolean {
+	return (modelRegistry.get(provider)?.has(modelId) ?? false) && !isServiceModel(provider, modelId);
+}
+
+/** Whether this model is only known from its service. */
+export function isServiceModel(provider: string, modelId: string): boolean {
+	return serviceModels.get(provider)?.includes(modelId) ?? false;
 }
 
 type ModelApi<
@@ -63,26 +92,134 @@ export function getModels<TProvider extends KnownProvider>(
  */
 const ONE_HOUR_CACHE_WRITE_INPUT_MULTIPLIER = 2;
 
-/** The prices one request pays, chosen by its prompt: input, cache reads and cache writes. */
-export function requestPrice(cost: Model<Api>["cost"], promptTokens: number): Omit<Model<Api>["cost"], "longPrompt"> {
-	return cost.longPrompt && promptTokens > cost.longPrompt.over ? cost.longPrompt : cost;
+type Cost = Model<Api>["cost"];
+const NO_PRICE: TokenPrices = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/** What the provider charges at one moment: an announced price once its day has come, and its peak hours. */
+export function priceAt(cost: Cost, at: number): TokenPrices & { longPrompt?: LongPromptPrice } {
+	let now: TokenPrices & { longPrompt?: LongPromptPrice } = cost;
+	for (const later of cost.from ?? []) if (at >= Date.parse(later.at)) now = later;
+	const peak = cost.weekdayPeak && isWeekdayPeak(cost.weekdayPeak.hours, at) ? cost.weekdayPeak.times : 1;
+	const times = (price: TokenPrices): TokenPrices => ({
+		input: price.input * peak,
+		output: price.output * peak,
+		cacheRead: price.cacheRead * peak,
+		cacheWrite: price.cacheWrite * peak,
+	});
+	return { ...times(now), ...(now.longPrompt ? { longPrompt: { ...times(now.longPrompt), over: now.longPrompt.over } } : {}) };
+}
+
+function isWeekdayPeak(hours: ReadonlyArray<readonly [number, number]>, at: number): boolean {
+	const time = new Date(at);
+	const day = time.getUTCDay();
+	const hour = time.getUTCHours();
+	return day >= 1 && day <= 5 && hours.some(([from, to]) => hour >= from && hour < to);
+}
+
+/** The prices one request pays, chosen by its prompt (input, cache reads and cache writes) and by when it was made. */
+export function requestPrice(cost: Cost, promptTokens: number, at: number = Date.now()): TokenPrices {
+	const { longPrompt, ...price } = priceAt(cost, at);
+	if (!longPrompt || promptTokens <= longPrompt.over) return price;
+	const { over: _over, ...long } = longPrompt;
+	return long;
+}
+
+const CLAUDE_FAMILIES = ["Haiku", "Sonnet", "Opus", "Fable"] as const;
+const PRICE_PARTS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+
+/**
+ * The price a Claude model counts at while nobody has said its own: Anthropic
+ * lists its models without prices. Each part is the dearest that any model of
+ * its family has, on long prompts and on announced days too, and of all Claude
+ * models where the name fits no family. It is a guess, so it names what it was
+ * taken from, and calculateCost never turns it into a cost that is kept. A
+ * known model under its dated name has its own price, and nothing is guessed.
+ */
+export function unknownModelCost(provider: string, modelId: string): Cost | undefined {
+	if (provider !== ANTHROPIC_API_KEY_PROVIDER || !/^claude-/i.test(modelId)) return undefined;
+	const rows = [...(modelRegistry.get(provider)?.values() ?? [])].filter((model) => !model.cost.likeDearest);
+	const same = rows.find((model) => undatedModelId(model.id) === undatedModelId(modelId));
+	if (same) return same.cost;
+	const family = CLAUDE_FAMILIES.find((name) => new RegExp(`\\b${name}\\b`, "i").test(modelId));
+	const like = family ? rows.filter((model) => new RegExp(`\\b${family}\\b`, "i").test(model.id)) : rows;
+	const prices = like.flatMap(({ cost }) => [cost, ...(cost.from ?? [])].flatMap((price) => [price, ...(price.longPrompt ? [price.longPrompt] : [])]));
+	if (prices.length === 0) return undefined;
+	const dearest = Object.fromEntries(PRICE_PARTS.map((part) => [part, Math.max(...prices.map((price) => price[part]))])) as unknown as TokenPrices;
+	return { ...dearest, likeDearest: family ? `Claude ${family}` : "Claude model" };
 }
 
 /**
  * Takes only the price, so a stored usage row can be repriced with the same rule.
- * `usage` is one request's: its prompt chooses the price (requestPrice).
+ * `usage` is one request's: its prompt and its time choose the price (requestPrice).
  */
-export function calculateCost(model: { cost: Model<Api>["cost"] }, usage: Usage): Usage["cost"] {
-	const price = requestPrice(model.cost, usage.input + usage.cacheRead + usage.cacheWrite);
+export function calculateCost(model: { cost: Cost }, usage: Usage, at: number = Date.now()): Usage["cost"] {
+	// A guessed price is worked out each time it is shown, so the right one comes by itself once it is known.
+	const price = model.cost.likeDearest ? NO_PRICE : requestPrice(model.cost, usage.input + usage.cacheRead + usage.cacheWrite, at);
 	const oneHourWrites = Math.min(usage.cacheWrite1h ?? 0, usage.cacheWrite);
+	// A cache price of nothing means none is on file, never that the tokens are
+	// free: they are input all the same, at its full price.
+	const readPrice = price.cacheRead || price.input;
+	const writePrice = price.cacheWrite || price.input;
 	usage.cost.input = (price.input / 1000000) * usage.input;
 	usage.cost.output = (price.output / 1000000) * usage.output;
-	usage.cost.cacheRead = (price.cacheRead / 1000000) * usage.cacheRead;
+	usage.cost.cacheRead = (readPrice / 1000000) * usage.cacheRead;
 	usage.cost.cacheWrite =
-		(price.cacheWrite / 1000000) * (usage.cacheWrite - oneHourWrites) +
+		(writePrice / 1000000) * (usage.cacheWrite - oneHourWrites) +
 		((price.input * ONE_HOUR_CACHE_WRITE_INPUT_MULTIPLIER) / 1000000) * oneHourWrites;
 	usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
 	return usage.cost;
+}
+
+/** Multiplies a worked-out cost by what a tier or a region adds to every price. */
+export function scaleCost(cost: Usage["cost"], times: number): void {
+	if (times === 1) return;
+	cost.input *= times;
+	cost.output *= times;
+	cost.cacheRead *= times;
+	cost.cacheWrite *= times;
+	cost.total = cost.input + cost.output + cost.cacheRead + cost.cacheWrite;
+}
+
+/**
+ * What the provider says a response cost, in dollars, from the `cost` beside
+ * its token counts; undefined where it says nothing that can be trusted.
+ *
+ * OpenRouter's is always the real bill, nothing for a free model included. With
+ * the person's own provider key it is only OpenRouter's fee, and what the
+ * provider charges stands beside it. A gateway answers 0 for a model it has no
+ * price for, so only a sum above nothing counts there. xAI gives what it
+ * billed in ticks, ten billion to the dollar (docs.grok.com/developers/cost-tracking).
+ */
+export function toldCost(baseUrl: string, reported: unknown): number | undefined {
+	const ticks = (reported as { cost_in_usd_ticks?: unknown } | null | undefined)?.cost_in_usd_ticks;
+	if (typeof ticks === "number" && Number.isFinite(ticks) && ticks > 0) return ticks / 1e10;
+	const usage = reported as { cost?: unknown; is_byok?: unknown; cost_details?: { upstream_inference_cost?: unknown } | null } | null | undefined;
+	const cost = usage?.cost;
+	if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return undefined;
+	if (!/^https:\/\/([^/]+\.)?openrouter\.ai(\/|$)/.test(baseUrl)) return cost > 0 ? cost : undefined;
+	if (usage?.is_byok !== true) return cost;
+	const upstream = usage.cost_details?.upstream_inference_cost;
+	return typeof upstream === "number" && Number.isFinite(upstream) && upstream >= 0 ? cost + upstream : undefined;
+}
+
+/**
+ * Takes the provider's own figure for an answer over ours. The split beside the
+ * total keeps our proportions, so the parts still add up to it.
+ */
+export function takeToldCost(usage: Usage, dollars: number): void {
+	if (dollars === 0) {
+		usage.cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+		usage.costTold = true;
+		return;
+	}
+	const worked = usage.cost.total;
+	if (worked > 0) {
+		scaleCost(usage.cost, dollars / worked);
+	} else {
+		usage.cost.input = dollars;
+	}
+	usage.cost.total = dollars;
+	usage.costTold = true;
 }
 
 const EXTENDED_THINKING_LEVELS: ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];

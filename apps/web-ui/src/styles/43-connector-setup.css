@@ -1,0 +1,93 @@
+/* Adding a connector from its setup instructions or its file (connector-from-setup.tsx). */
+.connector-setup[data-over] .connector-setup-paste textarea {
+	outline: 2px dashed var(--exx-focus);
+	outline-offset: 2px;
+}
+.connector-setup-paste {
+	display: grid;
+	gap: 6px;
+	width: 100%;
+}
+.settings-dialog.settings-look-next .connector-setup .connector-setup-paste > span {
+	color: var(--fg);
+	font-weight: 500;
+}
+.connector-setup-paste > textarea {
+	box-sizing: border-box;
+	width: 100%;
+	resize: vertical;
+	/* JSON keeps its lines: a long one scrolls. */
+	white-space: pre;
+	overflow: auto;
+}
+.connector-setup .connector-form-field textarea {
+	box-sizing: border-box;
+	font: inherit;
+}
+.connector-setup .connector-form-field textarea.connector-command-input {
+	font-family: var(--exx-font-mono);
+	font-size: var(--size-small);
+	line-height: 1.5;
+}
+/* One connector that was found: a quiet card where there are several. */
+.connector-setup-one {
+	display: grid;
+	gap: 16px;
+	min-width: 0;
+}
+.connector-setup-one + .connector-setup-one,
+.connector-form-sub + .connector-setup-one {
+	padding-top: 16px;
+}
+.connector-setup-one > * {
+	min-width: 0;
+	margin: 0;
+}
+.connector-setup-where {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+	color: var(--muted);
+	font-size: var(--size-small);
+}
+.connector-setup-where > div {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+}
+.connector-setup-where dt {
+	flex: none;
+}
+.connector-setup-where dd {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	margin: 0;
+}
+.connector-setup-where code {
+	min-width: 0;
+	color: var(--fg);
+	overflow-wrap: anywhere;
+}
+.connector-setup-switch {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+}
+.connector-setup-file {
+	display: grid;
+	gap: 4px;
+	justify-items: start;
+}
+.connector-setup-file > p {
+	margin: 0;
+}
+.connector-setup-file-name {
+	color: var(--fg);
+	font-weight: 500;
+}
+.connector-setup-file > .connector-setup-file-line {
+	color: var(--muted);
+	font-size: var(--size-small);
+}

@@ -1,14 +1,14 @@
 // Back and Forward, in the browser: they move between All rooms and a room as on
 // a normal website, each screen has its own address, and a
-// reload on a room's address opens that room again. Both desktop apps' arrows
-// and keys make the same moves: room to All rooms to Home and back, grey at each
-// end, the Windows app's by clicks at 80%, 100% and 125% zoom and in a narrow
-// window; nothing moves behind Settings, the Shortcuts window or
+// reload on a room's address opens that room again, and so does an address
+// followed before the first list of rooms has come. The desktop apps' keys
+// make the same moves: room to All rooms to Scheduled and back, nowhere to go at each
+// end, also in a narrow window; nothing moves behind Settings, the Shortcuts window or
 // text being composed; All rooms' arrangement is kept on a history move, with no
 // question; a slow Forward into a room followed by
 // Back ends on All rooms and deletes nothing, a slow leave followed by Back keeps
 // every entry, and a screen the person picks meanwhile is the later move. A
-// browser shows no arrows and adds no key.
+// browser adds no key.
 //
 // Offline: no model is called; the room's model points at a closed port.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -18,10 +18,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page, type Request, type Route } from "playwright";
 import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { clickInSidebar, openAppHome } from "./smoke-open-app.js";
+import { clickInSidebar, openAppHome, withPanelClosed } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 const MAC_APP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 ExxpertsDesktop/0.14.3";
 const WINDOWS_APP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 ExxpertsDesktop/0.14.3";
@@ -60,16 +59,14 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
-async function openApp(browser: Browser, userAgent: string, viewport = { width: 1280, height: 900 }, deviceScaleFactor = 1): Promise<Page> {
-	const page = await (await browser.newContext({ viewport, deviceScaleFactor, userAgent })).newPage();
-	await keepARoute(page.context());
+async function openApp(browser: Browser, userAgent: string, viewport = { width: 1280, height: 900 }): Promise<Page> {
+	const page = await (await browser.newContext({ viewport, userAgent })).newPage();
 	await openAppHome(page, baseUrl);
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
 	return page;
 }
 
-/** A page with no hash at all is on Home. */
-const shownHash = (page: Page) => page.evaluate(() => window.location.hash || "#/");
+const shownHash = (page: Page) => page.evaluate(() => window.location.hash);
 
 /** A move that must not happen has no state to wait on: the page gets time to make it, and each such check has a neighbour where the same input moves. */
 const notMoved = async (page: Page, hash: string, label: string) => {
@@ -79,22 +76,22 @@ const notMoved = async (page: Page, hash: string, label: string) => {
 };
 const atHash = (page: Page, hash: string, label: string) => waitUntil(async () => (await shownHash(page)) === hash, `${label} (${hash})`);
 
-// What each screen alone draws: ROOM its top bar's Attachments entry, HOME
-// its heading (the sidebar, which marks the page's link, is a closed drawer in
-// a narrow window). The sidebar's All rooms (HOME_BUTTON) is on every screen.
-const [ROOMS, ROOM, HOME, HOME_BUTTON] = [".home-page", ".topbar .attachments-entry", ".home-view", ".rooms-sidebar .sidebar-home-btn"];
+// What each screen alone draws: ROOM its message box, once the room itself stands: its frame comes before it, while the
+// opening still runs, and a key pressed then overtakes that. The sidebar's See all and Scheduled are on every
+// screen, in a narrow window in its drawer.
+const [ROOMS, ROOM, SCHEDULED, SEE_ALL, SCHEDULED_LINK] = [".home-page", ".workbench:not(.room-frame, .page-left, .page-left *) .composer textarea", ".sched-lists, .sched-page", ".rooms-sidebar .sidebar-home-btn", ".rooms-sidebar-foot .side-line:has-text('Scheduled')"];
 
-/** The arrows on a desktop app's page, and the waits on where it is. */
-function arrowControls(page: Page, agentId: string) {
-	const back = page.locator(".history-arrows").getByRole("button", { name: "Back", exact: true });
-	const forward = page.locator(".history-arrows").getByRole("button", { name: "Forward", exact: true });
-	const state = async () => [await back.isEnabled(), await forward.isEnabled()].join();
+/** Back and Forward by the desktop app's keys, and the waits on where it is. */
+function arrowControls(page: Page, agentId: string, mac = false) {
+	const back = { click: () => page.keyboard.press(mac ? "Meta+[" : "Alt+ArrowLeft") };
+	const forward = { click: () => page.keyboard.press(mac ? "Meta+]" : "Alt+ArrowRight") };
+	const state = () => page.evaluate(() => { const { canGoBack, canGoForward } = (window as unknown as { navigation: { canGoBack: boolean; canGoForward: boolean } }).navigation; return [canGoBack, canGoForward].join(); });
 	return {
 		room: `#/room/${agentId}`,
 		back,
 		forward,
 		card: page.locator(".persistent-agent-card").filter({ hasText: "History Room" }),
-		arrows: (expected: string, label: string) => waitUntil(async () => (await state()) === expected, `${label}: the arrows' state ${expected}`),
+		arrows: (expected: string, label: string) => waitUntil(async () => (await state()) === expected, `${label}: Back and Forward can go ${expected}`),
 		on: async (hash: string, shown: string, label: string) => {
 			await atHash(page, hash, label);
 			await page.locator(shown).first().waitFor({ timeout: 15_000 });
@@ -102,19 +99,19 @@ function arrowControls(page: Page, agentId: string) {
 	};
 }
 
-/** From a fresh start, room to All rooms to Home, then Back twice and Forward twice by clicks: it ends on Home. The way home: the sidebar's All rooms, or in a narrow window the top bar's. */
-async function walkRoomAllRoomsHome({ room, back, forward, card, arrows, on }: ReturnType<typeof arrowControls>, page: Page, homeButton = HOME_BUTTON): Promise<void> {
-	// Room to All rooms to Home: entries All rooms, the room, All rooms, Home.
+/** From a fresh start, room to All rooms to Scheduled, then Back twice and Forward twice by clicks: it ends on Scheduled. The way home: the sidebar's See all, in a narrow window from its drawer. */
+async function walkRoomAllRoomsScheduled({ room, back, forward, card, arrows, on }: ReturnType<typeof arrowControls>, page: Page): Promise<void> {
+	// Room to All rooms to Scheduled: entries All rooms, the room, All rooms, Scheduled.
 	await arrows("false,false", "a fresh start has nowhere to go");
 	// Enter while the room has no conversation yet, Resume once an earlier check left one.
 	await card.getByRole("link").click();
 	await on(room, ROOM, "the room opens");
 	await arrows("true,false", "in the room");
-	await page.locator(homeButton).click();
+	await clickInSidebar(page, page.locator(SEE_ALL));
 	await on("#/rooms", ROOMS, "All rooms");
-	await clickInSidebar(page, page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }));
-	await on("#/", HOME, "Home");
-	await arrows("true,false", "on Home, Forward is grey");
+	await clickInSidebar(page, page.locator(SCHEDULED_LINK));
+	await on("#/scheduled", SCHEDULED, "Scheduled");
+	await arrows("true,false", "on Scheduled, Forward is grey");
 	await back.click();
 	await on("#/rooms", ROOMS, "the first Back lands on All rooms");
 	await arrows("true,true", "in the middle");
@@ -123,52 +120,73 @@ async function walkRoomAllRoomsHome({ room, back, forward, card, arrows, on }: R
 	await forward.click();
 	await on("#/rooms", ROOMS, "the first Forward lands on All rooms");
 	await forward.click();
-	await on("#/", HOME, "the second Forward lands on Home");
+	await on("#/scheduled", SCHEDULED, "the second Forward lands on Scheduled");
 	await arrows("true,false", "at the end, Forward is grey");
 }
 
-/** The mac app: arrows and keys, in the moves a person makes. */
+/** On a Mac whose keyboard has no [ and ] the page names the keys that move there, and answers to them. */
+async function checkOtherKeyboards(browser: Browser): Promise<void> {
+	for (const [letters, listed] of [["öäü", "⌘Ö,⌘Ä"], ["ñç", ""]] as const) {
+		const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC_APP });
+		await context.addInitScript(`Object.defineProperty(navigator, "keyboard", { value: { getLayoutMap: async () => new Map([..."${letters}"].map((letter, at) => ["Key" + at, letter])) } });`);
+		const page = await context.newPage();
+		await openAppHome(page, baseUrl);
+		await page.locator(SCHEDULED_LINK).click();
+		await atHash(page, "#/scheduled", "Scheduled");
+		await page.keyboard.press("Meta+/");
+		const list = page.getByRole("dialog", { name: "Shortcuts" });
+		await list.getByText("New room").first().waitFor({ timeout: 10_000 });
+		const row = await list.locator("tr").filter({ hasText: "Back, Forward" }).locator("kbd").allTextContents();
+		assert(row.join() === listed, `with the letters ${letters} the list names "${listed}", got ${JSON.stringify(row)}`);
+		await page.keyboard.press("Escape");
+		await list.waitFor({ state: "detached", timeout: 10_000 });
+		if (listed) {
+			const press = (key: string) => page.evaluate((pressed) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: pressed, metaKey: true, bubbles: true, cancelable: true })), key);
+			await press("ö");
+			await atHash(page, "#/rooms", "⌘Ö moves back");
+			await press("ä");
+			await atHash(page, "#/scheduled", "⌘Ä moves forward");
+		}
+		await context.close();
+	}
+	console.log("  ok  a German keyboard has ⌘Ö and ⌘Ä, and one without keys for the two has none listed");
+}
+
+/** The mac app: its keys, in the moves a person makes. */
 async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	const page = await openApp(browser, MAC_APP);
-	const controls = arrowControls(page, agentId);
+	const controls = arrowControls(page, agentId, true);
 	const { room, back, forward, card, arrows, on } = controls;
-	await walkRoomAllRoomsHome(controls, page);
-	console.log("  ok  the arrows go room to All rooms to Home and back, Forward grey at its end");
+	await walkRoomAllRoomsScheduled(controls, page);
+	console.log("  ok  ⌘[ and ⌘] go room to All rooms to Scheduled and back, Forward with nowhere to go at its end");
 
 	// The keys make the same moves, Back grey at the first entry.
 	for (const [hash, shown] of [["#/rooms", ROOMS], [room, ROOM], ["#/rooms", ROOMS]] as const) {
 		await page.keyboard.press("Meta+[");
 		await on(hash, shown, "⌘[ moves back");
 	}
-	await arrows("false,true", "at the first entry, Back is grey");
+	await arrows("false,true", "at the first entry, Back has nowhere to go");
 	await page.keyboard.press("Meta+[");
 	await notMoved(page, "#/rooms", "⌘[ at the first entry");
-	for (const [hash, shown] of [[room, ROOM], ["#/rooms", ROOMS], ["#/", HOME]] as const) {
+	for (const [hash, shown] of [[room, ROOM], ["#/rooms", ROOMS], ["#/scheduled", SCHEDULED]] as const) {
 		await page.keyboard.press("Meta+]");
 		await on(hash, shown, "⌘] moves forward");
 	}
 	await page.keyboard.press("Alt+ArrowLeft");
-	await notMoved(page, "#/", "the Windows keys on the mac app");
-	console.log("  ok  ⌘[ and ⌘] make the same moves, and Back is grey at the first entry");
+	await notMoved(page, "#/scheduled", "the Windows keys on the mac app");
+	console.log("  ok  ⌘[ and ⌘] go on to the first entry and the last");
 
 	// Nothing moves behind a dialog or during text composition; the same key moves once they are gone.
 	await page.keyboard.press("Meta+,");
 	const settings = page.locator('.settings-dialog[aria-modal="true"], [aria-modal="true"]:has(.settings-dialog)').first();
 	await settings.waitFor({ timeout: 10_000 });
 	await page.keyboard.press("Meta+[");
-	await notMoved(page, "#/", "⌘[ with Settings open");
-	await back.evaluate((button) => (button as HTMLButtonElement).click());
-	await notMoved(page, "#/", "the Back button pressed behind Settings");
-	const onTop = await back.evaluate((button) => {
-		const box = button.getBoundingClientRect();
-		return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
-	});
-	assert(!onTop, "Settings' backdrop covers the arrows");
+	await notMoved(page, "#/scheduled", "⌘[ with Settings open");
 	await page.keyboard.press("Escape");
 	await settings.waitFor({ state: "detached", timeout: 10_000 });
 	const composedKey = (composing: boolean) => page.evaluate((isComposing) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", metaKey: true, isComposing, bubbles: true, cancelable: true })), composing);
 	await composedKey(true);
-	await notMoved(page, "#/", "⌘[ during text composition");
+	await notMoved(page, "#/scheduled", "⌘[ during text composition");
 	await composedKey(false);
 	await on("#/rooms", ROOMS, "⌘[ once composition is over");
 	await page.keyboard.press("Meta+/");
@@ -180,7 +198,7 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await notMoved(page, "#/rooms", "⌘] with the keys list open");
 	await page.keyboard.press("Escape");
 	await keys.waitFor({ state: "detached", timeout: 10_000 });
-	console.log("  ok  the keys and the arrows do nothing behind Settings or the keys list, or during text composition, and the keys are listed");
+	console.log("  ok  the keys do nothing behind Settings or the keys list, or during text composition, and the keys are listed");
 
 	// At rest, a history move out of All rooms sends no order (arranging is a touch screen's: checkArrangeKept).
 	const orderSaves: unknown[] = [];
@@ -210,7 +228,7 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 		await held!.continue();
 		await page.unroute(threadSave);
 		await notMoved(page, "#/rooms", `${label}: the slow opening finishing`);
-		assert(await page.locator(ROOMS).isVisible() && await page.locator(ROOM).count() === 0, `${label}: All rooms stays on screen`);
+		assert(await page.locator(ROOMS).isVisible() && await page.locator(".workbench").count() === 0, `${label}: All rooms stays on screen`);
 		await arrows("false,true", `${label}: back on the first entry`);
 	};
 	// A move that made a request and was overtaken before it answered: the room is not taken up.
@@ -315,12 +333,12 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await waitUntil(() => !!failing, "the opening reaches the server");
 	await back.click();
 	await on("#/rooms", ROOMS, "Back while the opening waits");
-	await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
-	await on("#/", HOME, "Home, while the opening still waits");
+	await page.locator(SCHEDULED_LINK).click();
+	await on("#/scheduled", SCHEDULED, "Scheduled, while the opening still waits");
 	await failing!.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "synthetic failure" }) });
 	await page.unroute(threadSave);
-	await notMoved(page, "#/", "the overtaken opening failing");
-	await page.locator(HOME).first().waitFor({ timeout: 5_000 });
+	await notMoved(page, "#/scheduled", "the overtaken opening failing");
+	await page.locator(SCHEDULED).first().waitFor({ timeout: 5_000 });
 	console.log("  ok  an overtaken opening that fails leaves the screen the person went on to");
 	await back.click();
 	await on("#/rooms", ROOMS, "All rooms again");
@@ -329,13 +347,13 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await card.getByRole("link").click();
 	await on(room, ROOM, "the room again");
 
-	// Leaving a room slowly for Home, then Back again: the later move wins, so All rooms stays when the leave finishes.
+	// Leaving a room slowly for Scheduled, then Back again: the later move wins, so All rooms stays when the leave finishes.
 	await back.click();
 	await on("#/rooms", ROOMS, "All rooms again");
-	await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
-	await on("#/", HOME, "Home");
+	await page.locator(SCHEDULED_LINK).click();
+	await on("#/scheduled", SCHEDULED, "Scheduled");
 	await page.evaluate((address) => { window.location.hash = address; }, room);
-	await on(room, ROOM, "the room's address followed from Home");
+	await on(room, ROOM, "the room's address followed from Scheduled");
 	let heldLeave: Route | undefined;
 	await page.route(threadSave, (route) => {
 		if (!heldLeave && route.request().postData()?.includes('"state":"standby"')) heldLeave = route;
@@ -349,12 +367,12 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await page.unroute(threadSave);
 	await on("#/rooms", ROOMS, "the later Back lands on All rooms once the leave is done");
 	await notMoved(page, "#/rooms", "the slow leave finishing");
-	assert(await page.locator(ROOMS).isVisible(), "the slow leave does not take the screen to Home");
-	console.log("  ok  a slow leave for Home followed by Back ends on All rooms");
+	assert(await page.locator(ROOMS).isVisible(), "the slow leave does not take the screen to Scheduled");
+	console.log("  ok  a slow leave for Scheduled followed by Back ends on All rooms");
 
 	// Leaving a room slowly, then Back into it: the later move wins here too, and the room is open again.
 	await forward.click();
-	await on("#/", HOME, "Home");
+	await on("#/scheduled", SCHEDULED, "Scheduled");
 	await forward.click();
 	await on(room, ROOM, "the room again");
 	await page.locator(".sidebar-home-btn").click();
@@ -403,19 +421,19 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	// The leave has ended: the room's frame stands where All rooms was, its name at the top and the room's own box not yet there.
 	await waitUntil(async () => (await page.locator(".topbar .title").allInnerTexts()).join() === "History Room" && (await page.locator(".room-frame").count()) === 1 && (await page.locator(".workbench:not(.room-frame) textarea").count()) === 0, "the room's frame shows while the move reads the list");
 	assert(await page.locator(ROOMS).count() === 0, "All rooms is not on screen on the way back into the room");
-	await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
-	await atHash(page, "#/", "Home's address, with the move still reading the list");
+	await page.locator(SCHEDULED_LINK).click();
+	await atHash(page, "#/scheduled", "Scheduled's address, with the move still reading the list");
 	holdingPassing = false;
 	for (const list of passingLists) await list.continue();
 	await page.unrouteAll();
-	await notMoved(page, "#/", "the move's late room list");
-	assert(await page.locator(HOME).first().isVisible(), "Home stays on screen");
+	await notMoved(page, "#/scheduled", "the move's late room list");
+	assert(await page.locator(SCHEDULED).first().isVisible(), "Scheduled stays on screen");
 	await back.click();
 	await on(room, ROOM, "Back to the room the person was going to");
 	await page.getByText("Plan the launch.").first().waitFor({ timeout: 10_000 });
-	await arrows("true,true", "Home's entry follows the room's");
+	await arrows("true,true", "Scheduled's entry follows the room's");
 	await forward.click();
-	await on("#/", HOME, "Forward to Home");
+	await on("#/scheduled", SCHEDULED, "Forward to Scheduled");
 	await back.click();
 	await on(room, ROOM, "Back to the room again");
 	console.log("  ok  a screen the person goes to while a move passes All rooms has its own entry, and the move stops");
@@ -427,8 +445,8 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await on(room, ROOM, "the room");
 	await page.locator(".sidebar-home-btn").click();
 	await on("#/rooms", ROOMS, "All rooms after the room");
-	await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
-	await on("#/", HOME, "Home after that");
+	await page.locator(SCHEDULED_LINK).click();
+	await on("#/scheduled", SCHEDULED, "Scheduled after that");
 	await back.click();
 	await on("#/rooms", ROOMS, "Back to All rooms");
 	await back.click();
@@ -436,28 +454,10 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await back.click();
 	await on("#/rooms", ROOMS, "Back to All rooms before the room");
 	await notMoved(page, "#/rooms", "All rooms settled");
-	// Each read of the room list while no room is open reads the room's waiting conversation too
-	// (refreshPersistentAgentStatus in App.tsx), the same request a Forward's opening makes; the list is read again a
-	// second after a leave whose first read still showed the room open here, which can land among these steps. A Forward
-	// makes its read inside the page's popstate, which follows a Back's or Forward's change of entry in the same task:
-	// only a read made between the two carries the mark that holds it. The page's own popstate listener runs before the
-	// one added here.
-	await page.evaluate(() => {
-		const marks = window as unknown as { navigation: EventTarget; moving?: boolean; plainFetch?: typeof fetch };
-		marks.plainFetch = window.fetch;
-		marks.navigation.addEventListener("currententrychange", (event) => { marks.moving = (event as Event & { navigationType: string }).navigationType === "traverse"; });
-		window.addEventListener("popstate", () => { marks.moving = false; });
-		window.fetch = (input, init) => {
-			if (!marks.moving) return marks.plainFetch!(input, init);
-			const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-			headers.set("x-smoke-forward", "1");
-			return marks.plainFetch!(input, { ...init, headers });
-		};
-	});
 	const heldReads: Route[] = [];
 	let holdingReads = true;
 	await page.route(threadSave, (route) => {
-		if (holdingReads && route.request().method() === "GET" && route.request().headers()["x-smoke-forward"]) heldReads.push(route);
+		if (holdingReads && route.request().method() === "GET") heldReads.push(route);
 		else void route.continue();
 	});
 	await forward.click();
@@ -471,14 +471,13 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	holdingReads = false;
 	for (const read of heldReads.slice(1)) await read.continue();
 	await page.unrouteAll();
-	await page.evaluate(() => { window.fetch = (window as unknown as { plainFetch: typeof fetch }).plainFetch; });
 	await on(room, ROOM, "the newer Forward opens the room");
 	await page.getByText("Plan the launch.").first().waitFor({ timeout: 10_000 });
 	await arrows("true,true", "the entries after the room are kept");
 	await forward.click();
 	await on("#/rooms", ROOMS, "Forward to the All rooms after the room");
 	await forward.click();
-	await on("#/", HOME, "Forward to Home, the last entry");
+	await on("#/scheduled", SCHEDULED, "Forward to Scheduled, the last entry");
 	await back.click();
 	await on("#/rooms", ROOMS, "Back to All rooms");
 	await back.click();
@@ -488,8 +487,8 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	// Two quick Backs out of a room run one leave: the room is closed once.
 	await page.locator(".sidebar-home-btn").click();
 	await on("#/rooms", ROOMS, "All rooms");
-	await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
-	await on("#/", HOME, "Home");
+	await page.locator(SCHEDULED_LINK).click();
+	await on("#/scheduled", SCHEDULED, "Scheduled");
 	await page.evaluate(() => { window.location.hash = "#/rooms"; });
 	await on("#/rooms", ROOMS, "All rooms by its address");
 	await page.locator(".persistent-agent-card").filter({ hasText: "Other Room" }).getByRole("link").click();
@@ -498,9 +497,9 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	const leaves: string[] = [];
 	page.on("response", (response) => { if (response.request().method() === "DELETE" && threadSave.test(response.url())) leaves.push(String(response.status())); });
 	await page.evaluate(() => { window.history.back(); window.history.back(); });
-	await on("#/", HOME, "two quick Backs land two entries back");
+	await on("#/scheduled", SCHEDULED, "two quick Backs land two entries back");
 	await waitUntil(() => leaves.length > 0, "the empty conversation is discarded");
-	await notMoved(page, "#/", "after the two Backs");
+	await notMoved(page, "#/scheduled", "after the two Backs");
 	assert(leaves.join() === "200", `one leave, which worked, got ${leaves.join()}`);
 	console.log("  ok  two quick Backs out of an empty room run one leave");
 
@@ -515,8 +514,11 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	const other = await shownHash(page);
 	await page.locator(".sidebar-home-btn").click();
 	await on("#/rooms", ROOMS, "All rooms after the empty room");
+	const saved = page.waitForResponse((response) => response.request().method() === "PUT" && threadSave.test(response.url()));
 	await back.click();
 	await on(other, ROOM, "Back into the empty room");
+	// The room shows a moment before its conversation is there: left within that moment, it has nothing to discard.
+	await saved;
 	let heldDiscard: Route | undefined;
 	const heldLists: Route[] = [];
 	let holdingLists = true;
@@ -548,12 +550,81 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await page.context().close();
 }
 
+/** On to All rooms the moment a room opened: the opening has ended and the page hasn't drawn that yet. The address stays at All rooms, never put back to the room on the way. */
+async function checkMoveAsRoomOpens(browser: Browser, agentId: string): Promise<void> {
+	const page = await openApp(browser, MAC_APP);
+	const { card, on } = arrowControls(page, agentId, true);
+	for (let round = 0; round < 3; round += 1) {
+		await page.evaluate(([shown, list]) => {
+			const moved = window as unknown as { went: boolean; putBack: number };
+			moved.went = false;
+			moved.putBack = 0;
+			window.history.go = (by) => { moved.putBack += 1; History.prototype.go.call(window.history, by); };
+			const seen = new MutationObserver(async () => {
+				if (!document.querySelector(shown)) return;
+				seen.disconnect();
+				// After what the opening still does in this same turn, before the page draws again.
+				for (let turn = 0; turn < 200; turn += 1) await null;
+				moved.went = true;
+				window.location.hash = list;
+			});
+			seen.observe(document.body, { attributes: true, childList: true, subtree: true });
+		}, [ROOM, "#/rooms"] as const);
+		await card.getByRole("link").click();
+		await waitUntil(() => page.evaluate(() => (window as unknown as { went: boolean }).went), "the room opens, and the person goes on at once");
+		await on("#/rooms", ROOMS, "All rooms, where the person went as the room opened");
+		const putBack = await page.evaluate(() => (window as unknown as { putBack: number }).putBack);
+		assert(putBack === 0, `the move is not taken for one the room refused: the address was put back ${putBack} times`);
+	}
+	console.log("  ok  a move made the moment a room opened goes through, its address never put back to the room");
+	await page.context().close();
+}
+
+async function checkReturnAsRoomCloses(browser: Browser, agentId: string): Promise<void> {
+	const page = await openApp(browser, MAC_APP);
+	const { room, card, on } = arrowControls(page, agentId, true);
+	await card.getByRole("link").click();
+	await on(room, ROOM, "the room opens");
+	await page.getByText("Plan the launch.").first().waitFor({ timeout: 10_000 });
+	await page.evaluate(([row, shown]) => {
+		const seen = window as unknown as { leaves: number; returns: number };
+		seen.leaves = 0;
+		seen.returns = 0;
+		const send = window.fetch;
+		window.fetch = async (...asked) => {
+			const answer = await send(...asked);
+			if (asked[1]?.method !== "PUT" || !String(asked[1].body).includes('"state":"standby"')) return answer;
+			seen.leaves += 1;
+			const read = answer.json.bind(answer);
+			answer.json = () => read().then((body) => {
+				void Array.from({ length: 200 }).reduce<Promise<void>>((turn) => turn.then(() => {}), Promise.resolve()).then(() => {
+					if (!document.querySelector(shown)) return;
+					seen.returns += 1;
+					document.querySelector<HTMLElement>(row)!.click();
+				});
+				return body;
+			});
+			return answer;
+		};
+	}, [`.rooms-sidebar a[href="${room}"]`, ROOM] as const);
+	for (let round = 1; round <= 3; round += 1) {
+		await page.locator(SEE_ALL).click();
+		await waitUntil(() => page.evaluate((times) => (window as unknown as { returns: number }).returns === times, round), "the leave ends, and the person goes back before the page draws it");
+		await notMoved(page, room, "the return as the room closed");
+		await on(room, ROOM, "the room is open again");
+		await page.getByText("Plan the launch.").first().waitFor({ timeout: 10_000 });
+		const leaves = await page.evaluate(() => (window as unknown as { leaves: number }).leaves);
+		assert(leaves === round, `each leave is saved once, got ${leaves} saves for ${round}`);
+	}
+	console.log("  ok  a return into a room the moment its leave ended opens it again");
+	await page.context().close();
+}
+
 /** All rooms' arrangement, on a touch screen (where the sort menu has Arrange…): kept on a history move, Back or Forward, and nothing is asked. */
 async function checkArrangeKept(browser: Browser): Promise<void> {
 	const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC_APP, hasTouch: true })).newPage();
 	await openAppHome(page, baseUrl);
-	const back = page.locator(".history-arrows").getByRole("button", { name: "Back", exact: true });
-	const forward = page.locator(".history-arrows").getByRole("button", { name: "Forward", exact: true });
+	const { back, forward } = arrowControls(page, "", true);
 	const on = async (hash: string, shown: string, label: string) => {
 		await atHash(page, hash, label);
 		await page.locator(shown).first().waitFor({ timeout: 15_000 });
@@ -565,16 +636,16 @@ async function checkArrangeKept(browser: Browser): Promise<void> {
 		if (request.method() === "PUT" && request.url().endsWith("/api/settings/room-order")) orderSaves.push(JSON.parse(request.postData() ?? "{}"));
 	});
 	const slotIds = () => page.locator("[data-arrange-slot]").evaluateAll((slots) => slots.map((slot) => (slot as HTMLElement).dataset.arrangeSlot ?? ""));
-	const names = () => page.locator(".landing-grid .persistent-agent-card h2").allTextContents();
-	// Entries All rooms, Home, All rooms: Back from the last, then Forward from the first, each leaves while arranging.
-	await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
-	await on("#/", HOME, "Home");
-	await page.locator(HOME_BUTTON).click();
+	const names = () => page.locator(".room-rows .persistent-agent-card h2").allTextContents();
+	// Entries All rooms, Scheduled, All rooms: Back from the last, then Forward from the first, each leaves while arranging.
+	await page.locator(SCHEDULED_LINK).click();
+	await on("#/scheduled", SCHEDULED, "Scheduled");
+	await page.locator(SEE_ALL).click();
 	await on("#/rooms", ROOMS, "All rooms, a second entry");
-	for (const [arrow, name, returning] of [[back, "Back", forward], [forward, "Forward", back]] as const) {
+	for (const [move, name, returning] of [[back, "Back", forward], [forward, "Forward", back]] as const) {
 		if (name === "Forward") {
 			await back.click();
-			await on("#/", HOME, "Home");
+			await on("#/scheduled", SCHEDULED, "Scheduled");
 			await back.click();
 			await on("#/rooms", ROOMS, "the first entry");
 		}
@@ -587,8 +658,8 @@ async function checkArrangeKept(browser: Browser): Promise<void> {
 		await waitUntil(async () => (await slotIds()).join() !== before, "the arrangement moved");
 		const arranged = { ids: await slotIds(), shown: await names() };
 		const sent = orderSaves.length;
-		await arrow.click();
-		await on("#/", HOME, `${name} leaves All rooms while arranging`);
+		await move.click();
+		await on("#/scheduled", SCHEDULED, `${name} leaves All rooms while arranging`);
 		await waitUntil(() => orderSaves.length === sent + 1, `${name} keeps the order: one request`);
 		assert(orderSaves.at(-1)?.mode === "custom" && orderSaves.at(-1)?.customOrder?.join() === arranged.ids.join(), `${name} sends the whole order, got ${JSON.stringify(orderSaves.at(-1))}`);
 		await returning.click();
@@ -601,39 +672,27 @@ async function checkArrangeKept(browser: Browser): Promise<void> {
 	console.log("  ok  All rooms' arrangement is kept on a history move, Back or Forward, and nothing is asked");
 }
 
-/** The Windows app: the arrows by clicks at each zoom, a 1280x900 window's page in CSS px, then the keys. */
+/** The Windows app: its keys, also in a narrow window. */
 async function checkWindowsApp(browser: Browser, agentId: string): Promise<void> {
-	for (const zoom of [0.8, 1, 1.25]) {
-		const page = await openApp(browser, WINDOWS_APP, { width: Math.round(1280 / zoom), height: Math.round(900 / zoom) }, zoom);
-		const controls = arrowControls(page, agentId);
-		await walkRoomAllRoomsHome(controls, page).catch((caught: Error) => { throw new Error(`at ${zoom * 100}% zoom: ${caught.message}`); });
-		for (const [hash, shown] of [["#/rooms", ROOMS], [controls.room, ROOM], ["#/rooms", ROOMS]] as const) {
-			await controls.back.click();
-			await controls.on(hash, shown, `at ${zoom * 100}% zoom, Back on to the first entry`);
-		}
-		await controls.arrows("false,true", `at ${zoom * 100}% zoom, at the first entry, Back is grey`);
-		await page.context().close();
-	}
-	// A narrow window: All rooms and Home show their top bar, and the arrows over it.
 	const narrow = await openApp(browser, WINDOWS_APP, { width: 700, height: 900 });
-	await walkRoomAllRoomsHome(arrowControls(narrow, agentId), narrow, ".topbar-home-btn").catch((caught: Error) => { throw new Error(`in a narrow window: ${caught.message}`); });
+	await walkRoomAllRoomsScheduled(arrowControls(narrow, agentId), narrow).catch((caught: Error) => { throw new Error(`in a narrow window: ${caught.message}`); });
 	await narrow.context().close();
-	console.log("  ok  the Windows app's arrows go room to All rooms to Home and back by clicks at 80%, 100% and 125% zoom and in a narrow window, each grey at its end");
+	console.log("  ok  Alt+Left and Alt+Right go room to All rooms to Scheduled and back in a narrow window");
 	const page = await openApp(browser, WINDOWS_APP);
-	await page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }).click();
-	await atHash(page, "#/", "Home");
+	await page.locator(SCHEDULED_LINK).click();
+	await atHash(page, "#/scheduled", "Scheduled");
 	await page.keyboard.press("Alt+ArrowLeft");
 	await atHash(page, "#/rooms", "Alt+Left moves back");
 	await page.keyboard.press("Alt+ArrowRight");
-	await atHash(page, "#/", "Alt+Right moves forward");
+	await atHash(page, "#/scheduled", "Alt+Right moves forward");
 	await page.keyboard.press("Meta+[");
-	await notMoved(page, "#/", "the mac keys on the Windows app");
+	await notMoved(page, "#/scheduled", "the mac keys on the Windows app");
 	await page.keyboard.press("Control+Alt+ArrowLeft");
-	await notMoved(page, "#/", "AltGr with an arrow");
+	await notMoved(page, "#/scheduled", "AltGr with an arrow");
 	await page.keyboard.press("Control+,");
 	await page.locator('[aria-modal="true"]').first().waitFor({ timeout: 10_000 });
 	await page.keyboard.press("Alt+ArrowLeft");
-	await notMoved(page, "#/", "Alt+Left with Settings open");
+	await notMoved(page, "#/scheduled", "Alt+Left with Settings open");
 	await page.keyboard.press("Escape");
 	await page.locator('[aria-modal="true"]').first().waitFor({ state: "detached", timeout: 10_000 });
 	await page.keyboard.press("Control+/");
@@ -667,13 +726,14 @@ try {
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
 
-	const browser = await chromium.launch();
+	const browser = withPanelClosed(await chromium.launch());
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
 		await openAppHome(page, baseUrl);
 		const card = page.locator(".persistent-agent-card").filter({ hasText: "History Room" });
-		const composer = page.locator("textarea").first();
+		// The room's own box: its frame, which shows from the press, has one too.
+		const composer = page.locator(".workbench:not(.room-frame) textarea").first();
 		const hash = () => page.evaluate(() => window.location.hash);
 		const onHome = async () => (await card.count()) > 0 && (await card.isVisible());
 		const inRoom = async () => (await composer.count()) > 0 && (await composer.isVisible()) && !(await onHome());
@@ -699,7 +759,7 @@ try {
 			(window as any).__openingLines = [];
 			new MutationObserver(() => {
 				if (document.querySelector(".persistent-agent-card")) (window as any).__homeShown = true;
-				const opening = document.querySelector(".app-opening-room");
+				const opening = document.querySelector(".app-opening-room > p");
 				if (opening) (window as any).__openingLines.push(opening.textContent ?? "");
 			}).observe(document, { childList: true, subtree: true, characterData: true });
 		});
@@ -710,18 +770,42 @@ try {
 		assert(openingLines.length > 0 && openingLines.every((line) => /^Opening (the room|.+)…$/.test(line)), `while the room opens, the page says so, never blank, got ${JSON.stringify(openingLines)}`);
 		console.log("  ok  a reload on a room's address opens that room, with no All rooms on the way");
 
+		// A room's address followed on Scheduled before the page has its first list of rooms waits for it, and Back is Scheduled.
+		await page.evaluate(() => { location.hash = "#/scheduled"; });
+		await waitUntil(async () => !(await inRoom()), "Scheduled is open");
+		let giveList = () => {};
+		const listWaits = new Promise<void>((resolve) => { giveList = resolve; });
+		const roomList = /\/api\/persistent-agents(\?.*)?$/;
+		await page.route(roomList, async (route) => { await listWaits; await route.continue().catch(() => {}); });
+		await page.reload({ waitUntil: "domcontentloaded" });
+		await page.locator(SCHEDULED).first().waitFor();
+		await page.evaluate((id) => { location.hash = `#/room/${id}`; }, agentId);
+		await page.locator(".app-opening-room").waitFor();
+		await page.waitForTimeout(300);
+		giveList();
+		await waitUntil(inRoom, "the address followed early opens its room");
+		assert((await hash()) === `#/room/${agentId}`, `and names it, got ${await hash()}`);
+		await page.unroute(roomList);
+		await page.goBack();
+		await page.locator(SCHEDULED).first().waitFor();
+		assert((await hash()) === "#/scheduled", `Back is Scheduled, got ${await hash()}`);
+		await page.goForward();
+		await waitUntil(inRoom, "Forward is the room again");
+		console.log("  ok  a room's address followed before the first list of rooms opens that room, Back is Scheduled");
 
-		// A browser has its own Back and Forward: the app adds no button and no key.
-		assert(await page.locator(".history-arrows").count() === 0, "a browser shows no arrows");
+		// A browser has its own Back and Forward: the app adds no key.
 		const inBrowser = await hash();
 		for (const key of ["Alt+ArrowLeft", "Meta+["]) {
 			await page.keyboard.press(key);
 			await notMoved(page, inBrowser, `${key} in a browser`);
 		}
-		console.log("  ok  a browser gets no arrows and no keys");
+		console.log("  ok  a browser gets no keys");
 		await ctx.close();
 
 		await checkMacApp(browser, agentId);
+		await checkMoveAsRoomOpens(browser, agentId);
+		await checkReturnAsRoomCloses(browser, agentId);
+		await checkOtherKeyboards(browser);
 		await checkArrangeKept(browser);
 		await checkWindowsApp(browser, agentId);
 	} finally {

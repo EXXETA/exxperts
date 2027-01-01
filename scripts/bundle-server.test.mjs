@@ -126,9 +126,26 @@ function fixtureTree(overrides = {}) {
 			"export async function adminConfig(): Promise<string> { return (await import(ADAPTER_CONFIG)).marker; }",
 		].join("\n"),
 		"apps/web-server/src/shelf-parse-worker.mjs": "process.exit(0);\n",
+		"apps/web-server/src/sheet-calculator.mjs": "export {};\n",
+		"apps/web-server/src/voice-unbzip.mjs": "process.exit(0);\n",
+		"pi-package/extensions/fetch_url/page-worker.mjs": "process.exit(0);\n",
+		"apps/web-server/src/voice-worker.mjs": "process.exit(0);\n",
 		"apps/web-server/src/room-box/box-worker.mjs": "process.exit(0);\n",
+		"apps/web-server/src/room-browser/get-browser.mjs": "process.exit(0);\n",
+		"apps/web-server/src/room-browser/guard-process.mjs": "process.exit(0);\n",
 		"apps/web-server/src/room-box/file-worker.mjs": "process.exit(0);\n",
+		"apps/web-server/src/room-box/linux/linux-box-start.mjs": "process.exit(0);\n",
+		"apps/web-server/src/room-linux/guest/first-setup.sh": "#!/bin/bash\n",
+		"apps/web-server/src/room-linux/guest/start.sh": "#!/bin/sh\n",
+		"apps/web-server/src/room-linux/guest/room-agent.py": "pass\n",
 		"apps/web-server/src/room-box/windows/box-worker-windows.ts": 'import { getPlatformSupport } from "@microsoft/mxc-sdk/v1";\nconsole.log(typeof getPlatformSupport);\n',
+		"apps/web-server/src/everyday-apps/mail-program.mjs": 'import { post } from "letters";\nconsole.log(post);\n',
+		"apps/web-server/src/everyday-apps/calendar-program.mjs": "process.exit(0);\n",
+		"apps/web-server/src/everyday-apps/google-program.mjs": "process.exit(0);\n",
+		"apps/web-server/src/everyday-apps/microsoft-program.mjs": "process.exit(0);\n",
+		"node_modules/letters/package.json": JSON.stringify({ name: "letters", version: "3.2.1", license: "MIT-0", main: "index.js" }),
+		"node_modules/letters/LICENSE": "licence text of letters\n",
+		"node_modules/letters/index.js": 'exports.post = "letters-inlined";\n',
 		"pi-package/extensions/mcp/index.ts": [
 			'const CONNECTORS_PANEL_SPECIFIER = "./connectors-panel.ts" as string;',
 			"export async function panel(): Promise<string> { return (await import(CONNECTORS_PANEL_SPECIFIER)).marker; }",
@@ -179,12 +196,27 @@ test("the bundle copies the files its code reads beside itself, writes the licen
 	const mapFile = path.join(makeTree({}), "maps", "server.mjs.map");
 	await bundleServer({ root: dir, mapFile, log: () => {} });
 	const outDir = path.join(dir, "apps", "web-server", "dist");
-	assert.deepEqual(fs.readdirSync(outDir).sort(), ["app-bridge.bundle.js", "box-worker-windows.mjs", "box-worker.mjs", "file-worker.mjs", "photon_rs_bg.wasm", "server.mjs", "server.mjs.licenses.txt", "shelf-parse-worker.mjs"]);
+	assert.deepEqual(fs.readdirSync(outDir).sort(), ["app-bridge.bundle.js", "box-worker-windows.mjs", "box-worker.mjs", "calendar-program.mjs", "file-worker.mjs", "first-setup.sh", "get-browser.mjs", "google-program.mjs", "guard-process.mjs", "linux-box-start.mjs", "mail-program.mjs", "microsoft-program.mjs", "page-worker.mjs", "photon_rs_bg.wasm", "room-agent.py", "server.mjs", "server.mjs.licenses.txt", "sheet-calculator.mjs", "shelf-parse-worker.mjs", "start.sh", "voice-unbzip.mjs", "voice-worker.mjs"]);
 	assert.ok(fs.statSync(mapFile).size > 0);
 	const licences = fs.readFileSync(path.join(outDir, "server.mjs.licenses.txt"), "utf8");
 	assert.match(licences, /pi-mcp-adapter 2\.10\.0 \(MIT\)[\s\S]*MIT licence text of the adapter/);
 	assert.match(licences, /@silvia-odwyer\/photon-node 0\.3\.4 \(Apache-2\.0\)/);
 	assert.match(licences, /@exxeta\/exxperts-ai 0\.1\.0 \(MIT\)/);
+});
+
+test("the licences name what a package's own build had packed in, by its source map", async () => {
+	const packed = {
+		"apps/web-server/src/index.ts": 'import "@silvia-odwyer/photon-node";\nimport "pi-mcp-adapter/ui-server.ts";\nimport { all } from "packed";\nconsole.log(all);\n',
+		"node_modules/packed/package.json": JSON.stringify({ name: "packed", version: "2.0.0", license: "MIT", main: "index.min.js" }),
+		"node_modules/packed/LICENSE": "licence text of packed\n",
+		"node_modules/packed/index.min.js": 'exports.all = "packed";\n',
+		"node_modules/packed/index.min.js.map": JSON.stringify({ version: 3, sources: ["../node_modules/@held/inside/src/index.ts", "src/index.ts"], mappings: "" }),
+	};
+	const held = { "node_modules/@held/inside/package.json": JSON.stringify({ name: "@held/inside", version: "1.2.3", license: "ISC" }), "node_modules/@held/inside/LICENSE": "licence text of what is held\n" };
+	const dir = fixtureTree({ ...packed, ...held });
+	await bundleServer({ root: dir, log: () => {} });
+	assert.match(fs.readFileSync(path.join(dir, "apps", "web-server", "dist", "server.mjs.licenses.txt"), "utf8"), /@held\/inside 1\.2\.3 \(ISC\)[\s\S]*licence text of what is held/);
+	await assert.rejects(bundleServer({ root: fixtureTree(packed), log: () => {} }), /holds code of @held\/inside, which is not installed/);
 });
 
 test("the shipped bundle drops whitespace and comments but keeps licence headers, and the checks still see each file", async () => {
@@ -360,6 +392,34 @@ test("the Windows box worker passes the server's checks: no computed import, no 
 	await bundleServer({ root: fixtureTree({ ...leftPad, [WINDOWS_WORKER]: `${kit}import { platform } from "node:os";\nconsole.log(platform());\n` }), log: () => {} });
 });
 
+const MAIL_PROGRAM = "apps/web-server/src/everyday-apps/mail-program.mjs";
+
+test("the mail program runs with its packages inlined and no node_modules in reach, and the licences file names them", async () => {
+	const dir = fixtureTree();
+	await bundleServer({ root: dir, log: () => {} });
+	const outDir = path.join(dir, "apps", "web-server", "dist");
+	const alone = path.join(makeTree({}), "mail-program.mjs");
+	fs.copyFileSync(path.join(outDir, "mail-program.mjs"), alone);
+	assert.equal(runNode(alone), "letters-inlined");
+	assert.match(fs.readFileSync(path.join(outDir, "server.mjs.licenses.txt"), "utf8"), /letters 3\.2\.1 \(MIT-0\)[\s\S]*licence text of letters/);
+});
+
+test("the mail program passes the server's checks: no computed import, no own-folder read, no package loaded by name, no unlicensed package", async () => {
+	for (const [source, message] of [
+		["await import(process.argv[2]);\n", /mail-program\.mjs \(mail-program\.mjs line \d+\) loads a module by a computed name/],
+		['console.log(new URL("./page.html", import.meta.url).href);\n', /mail-program\.mjs \(mail-program\.mjs line \d+\) finds files through its own location/],
+		['import { createRequire } from "node:module";\nconsole.log(createRequire(import.meta.url)("letters"));\n', /loads letters by name at run time \(mail-program\.mjs line \d+\)/],
+		['import { x } from "unlicensed";\nconsole.log(x);\n', /unlicensed 0\.0\.1 is inlined but has neither/],
+	]) {
+		const dir = fixtureTree({
+			[MAIL_PROGRAM]: source,
+			"node_modules/unlicensed/package.json": JSON.stringify({ name: "unlicensed", version: "0.0.1", main: "index.js" }),
+			"node_modules/unlicensed/index.js": "exports.x = 1;\n",
+		});
+		await assert.rejects(bundleServer({ root: dir, log: () => {} }), message, source);
+	}
+});
+
 test("a package with neither a licence file nor a license field fails the bundle", async () => {
 	const dir = fixtureTree({
 		"apps/web-server/src/index.ts": 'import "@silvia-odwyer/photon-node";\nimport "pi-mcp-adapter/ui-server.ts";\nimport { x } from "unlicensed";\nconsole.log(x);\n',
@@ -448,6 +508,12 @@ test("the launchers start the bundle in an installed tree and the TypeScript sou
 	fs.writeFileSync(bundled, "");
 	assert.deepEqual(serverLaunchArgs(dir, { env: {} }), [bundled]);
 	assert.deepEqual(serverLaunchArgs(dir, { env: {}, tsxLoader: true }), [bundled]);
+	// With what keeps its compiled code, where the tree has it.
+	const keepsCode = path.join(dir, "bin", "lib", "code-cache.cjs");
+	fs.mkdirSync(path.dirname(keepsCode), { recursive: true });
+	fs.writeFileSync(keepsCode, "");
+	assert.deepEqual(serverLaunchArgs(dir, { env: {} }), ["--require", keepsCode, bundled]);
+	fs.rmSync(keepsCode);
 
 	// A checkout (a .git folder, or the file a worktree has) keeps the source,
 	// unless EXXPERTS_SERVER_BUNDLE=1 asks for the bundle.
@@ -489,4 +555,47 @@ test("another entry bundles into a folder beside dist, never into dist", async (
 	assert.match(checkServerFiles(dir).join("\n"), /apps\/web-server\/dist\/server\.mjs is missing/);
 	const result = JSON.parse(runNode(outFile));
 	assert.equal(result.config, "config-inlined");
+});
+
+// The cases above bundle small made-up trees, so a new load or own-folder read in the app itself would be found only
+// when a release is built.
+test("this app's own server passes the bundle's checks", async () => {
+	const out = `apps/web-server/dist-own-check-${process.pid}`;
+	try {
+		const { metafile } = await bundleServer({ root: repoRoot, out, log: () => {} });
+		const licences = fs.readFileSync(path.join(repoRoot, out, "server.mjs.licenses.txt"), "utf8");
+		// Code its makers packed in says where it is from: in a comment, or in the name of a module.
+		const unnamed = new Set();
+		for (const input of Object.keys(metafile.inputs).filter((name) => /(^|\/)node_modules\/.*\.[cm]?js$/.test(name))) {
+			for (const [, name] of fs.readFileSync(path.join(repoRoot, input), "utf8").matchAll(/node_modules\/((?!\.pnpm\/)(?:@[\w.-]+\/)?[\w.-]+)\/[\w@./-]+\.[cm]?js\b/g)) {
+				if (!licences.includes(`\n${name} `)) unnamed.add(`${name}, in ${input}`);
+			}
+		}
+		assert.deepEqual([...unnamed], [], "packed inside a package of another name: add its words to PACKED_INSIDE in scripts/licences.mjs");
+	} finally {
+		fs.rmSync(path.join(repoRoot, out), { recursive: true, force: true });
+	}
+});
+
+// The archive packs only what package.json's "files" names, so a page file the server reads and nobody named stops the build there.
+test("every page file the server reads is packed", () => {
+	const packed = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).files;
+	const page = path.join("apps", "web-ui", "src");
+	const seen = new Set();
+	const read = (file) => {
+		if (seen.has(file)) return;
+		seen.add(file);
+		const code = fs.readFileSync(path.join(repoRoot, file), "utf8");
+		// Types alone are gone once it runs.
+		for (const [, target] of code.matchAll(/^(?:import(?!\s+type\b)|export(?!\s+type\b)|\}) ?[^;"']*from ["'](\.[^"']+)["']/gm)) {
+			const base = path.join(path.dirname(file), target).replace(/\.js$/, "");
+			const found = [`${base}.ts`, `${base}.tsx`, base].find((each) => fs.existsSync(path.join(repoRoot, each)));
+			if (found && /\.tsx?$/.test(found)) read(found);
+		}
+	};
+	const sources = path.join("apps", "web-server", "src");
+	for (const name of fs.readdirSync(path.join(repoRoot, sources), { recursive: true })) if (/(?<!\.test)\.ts$/.test(name)) read(path.join(sources, name));
+	const missing = [...seen].filter((file) => file.startsWith(page)).map((file) => file.split(path.sep).join("/")).filter((file) => !packed.includes(file));
+	assert.deepEqual(missing, [], "package.json's \"files\" lacks what the server reads from the page's sources");
+	assert.ok([...seen].some((file) => file.startsWith(page)), "the look found the page files at all");
 });

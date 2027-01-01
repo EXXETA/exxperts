@@ -453,7 +453,14 @@ export function writtenOrder(a: ChangeSave, b: ChangeSave): -1 | 0 | 1 {
 	return 0;
 }
 
-function readRecordsIn(dir: string): any[] {
+/** When a record was made, by its name (`<label>_20261216T132303Z_<random>.json`); null for a name that doesn't say. */
+export function recordMadeAt(file: string): number | null {
+	const at = /_(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z_/.exec(file);
+	return at ? Date.UTC(+at[1]!, +at[2]! - 1, +at[3]!, +at[4]!, +at[5]!, +at[6]!) : null;
+}
+
+/** With `since`, a record made over a day before it by its name is not opened: a room of years has thousands of them. */
+function readRecordsIn(dir: string, since = -Infinity): any[] {
 	let files: string[];
 	try {
 		files = fs.readdirSync(dir);
@@ -464,6 +471,7 @@ function readRecordsIn(dir: string): any[] {
 	for (const file of files) {
 		if (!file.endsWith(".json")) continue;
 		try {
+			if ((recordMadeAt(file) ?? since) < since - 86_400_000) continue;
 			records.push(JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8")));
 		} catch { /* a record cut short reads as none */ }
 	}
@@ -477,7 +485,7 @@ function readRecordsIn(dir: string): any[] {
 export function readChangeSaves(instance: PersistentAgentInstance, since = -Infinity): ChangeSave[] {
 	const saves: ChangeSave[] = [];
 	const add = (kind: ChangeSaveKind, dir: string, idField: string) => {
-		for (const record of readRecordsIn(dir)) {
+		for (const record of readRecordsIn(dir, since)) {
 			const saveId = record?.[idField];
 			const ts = Date.parse(String(record?.approvedAt ?? ""));
 			if (typeof saveId !== "string" || !saveId || !Number.isFinite(ts) || !(ts >= since)) continue;
@@ -494,6 +502,24 @@ export function readChangeSaves(instance: PersistentAgentInstance, since = -Infi
 	add("review", instance.structuralReviewEventDir(), "structuralReviewId");
 	add("checkpoint", instance.checkpointEventDir(), "checkpointId");
 	return saves.sort((a, b) => a.ts - b.ts || (a.order?.run ?? "").localeCompare(b.order?.run ?? "") || (a.order?.n ?? 0) - (b.order?.n ?? 0) || a.saveId.localeCompare(b.saveId));
+}
+
+/** The room's saves by a rename, and those that put its words back, oldest first: read at every start, so no other save's rows are read for it. */
+export const readRenameSaves = (instance: PersistentAgentInstance): ChangeSave[] => readEditSaves(instance, (record) => record?.kind === "rename" || record?.entryOperation === "words_back");
+
+/** The same for what the app put right in the notes, or took out of them, by itself (notes-given-back.ts). */
+export const readPutRightSaves = (instance: PersistentAgentInstance): ChangeSave[] => readEditSaves(instance, (record) => record?.entryOperation === "put_right" || record?.entryOperation === "nothing_said");
+
+/** The notes an Undo took out of memory: a whole answer's Undo leaves no row in the archive that says so. */
+export function notesAnUndoTookOut(instance: PersistentAgentInstance): Set<string> {
+	return new Set(readEditSaves(instance, (record) => record?.kind === "undo").flatMap((save) => (save.changes ?? []).flatMap((row) => (row.what === "note" && row.before && !row.after ? [row.id] : []))));
+}
+
+function readEditSaves(instance: PersistentAgentInstance, picks: (record: any) => boolean): ChangeSave[] {
+	return readRecordsIn(instance.memoryEditEventDir())
+		.filter((record) => picks(record) && typeof record.memoryEditId === "string" && Number.isFinite(Date.parse(String(record.approvedAt ?? ""))))
+		.map((record): ChangeSave => ({ saveId: record.memoryEditId, kind: "memory-edit", at: String(record.approvedAt), ts: Date.parse(record.approvedAt), changes: readChangeLog(instance, record)?.changes ?? null, record }))
+		.sort((a, b) => a.ts - b.ts);
 }
 
 /**
@@ -513,9 +539,11 @@ export function savesOfMoveNewestFirst(saves: readonly ChangeSave[], saveId: str
  * The rows an undo put back, each named `<saveId> <noteId>`, and the saves an undo took back whole with no rows to
  * name (an older undo, or a save from before the change log). Read from the room's memory-edit records, newest
  * first: an undo whose own row for a note was undone (by an undo still in force) no longer holds for that note, so
- * the row it had put back is in force again. `by` names, for each such row, the undo that put it back.
+ * the row it had put back is in force again. `by` names, for each such row, the undo that put it back; `inConfidence` holds
+ * those taken back because the person said they told it in confidence.
  */
-export function undoneRowsOf(memoryEdits: readonly any[]): { rows: Set<string>; saves: Set<string>; by: Map<string, string> } {
+export function undoneRowsOf(memoryEdits: readonly any[]): { rows: Set<string>; saves: Set<string>; by: Map<string, string>; inConfidence: Set<string> } {
+	const inConfidence = new Set<string>();
 	const rows = new Set<string>();
 	const by = new Map<string, string>();
 	const whole = new Set<string>();
@@ -531,10 +559,11 @@ export function undoneRowsOf(memoryEdits: readonly any[]): { rows: Set<string>; 
 			if (takenBack.has(undoneRowKey(String(record.memoryEditId), note))) continue;
 			rows.add(undoneRowKey(saveId, note));
 			by.set(undoneRowKey(saveId, note), String(record.memoryEditId));
+			if (record.inConfidence === true) inConfidence.add(undoneRowKey(saveId, note));
 			takenBack.add(undoneRowKey(saveId, note));
 		}
 	}
-	return { rows, saves: whole, by };
+	return { rows, saves: whole, by, inConfidence };
 }
 
 export function undoneRowKey(saveId: string, note: string): string {

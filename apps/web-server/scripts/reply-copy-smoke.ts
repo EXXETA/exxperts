@@ -1,10 +1,10 @@
 // Smoke for the web-ui reply copy grouping (apps/web-ui/src/reply-copy.ts):
-// one copy button per reply, under its last text segment, copying every
-// segment, and none until the reply has settled.
+// each part of a reply has its own text and knows the whole of it, and none
+// has buttons until the reply has settled.
 //
 // Run: npm run smokes -- reply-copy   (or tsx this file)
 
-import { copyableReplyText, replyCopyTargets, type ReplyCopyTarget } from "../../web-ui/src/reply-copy.js";
+import { copyableReplyText, replyCopyTargets, replyPartTargets, type ReplyCopyTarget } from "../../web-ui/src/reply-copy.js";
 import type { ChatItem } from "../../web-ui/src/types.js";
 
 let failures = 0;
@@ -180,6 +180,18 @@ expectFullTargets(
 	[user("u1"), assistant("a1", "One."), assistant("a2", "Two.", false, 7_000), user("u2"), assistant("a3", "Three.", false, 9_000)],
 	{ a2: { text: "One.\n\nTwo.", ts: 7_000 }, a3: { text: "Three.", ts: 9_000 } },
 );
+
+console.log("parts of a reply:");
+
+function expectParts(name: string, items: ChatItem[], want: object, busy = false): void {
+	const got = Object.fromEntries(replyPartTargets(items, busy));
+	check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
+}
+expectParts("a reply in one part has no whole beside it", [user("u1"), assistant("a1", "Hello.", false, 1_000)], { a1: { text: "Hello.", ts: 1_000 } });
+const whole = { id: "a2", text: "Before.\n\nAfter." };
+expectParts("each part has its own text, and the whole under the last part's id", [user("u1"), assistant("a1", "Before."), tool("t1"), assistant("a2", "After.")], { a1: { text: "Before.", whole }, a2: { text: "After.", whole } });
+expectParts("no part has anything while the reply goes on", [user("u1"), assistant("a1", "Before."), tool("t1", "running")], {}, true);
+expectParts("a stop line alone is no part", [user("u1"), assistant("a1", "Before."), tool("t1"), assistant("a2", "You stopped this answer.")], { a1: { text: "Before." } });
 
 if (failures > 0) {
 	console.error(`\n${failures} check(s) failed`);

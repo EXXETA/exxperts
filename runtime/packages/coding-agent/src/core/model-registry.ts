@@ -17,6 +17,7 @@ import {
 	registerApiProvider,
 	resetApiProviders,
 	type SimpleStreamOptions,
+	withAcceptedEfforts,
 } from "@exxeta/exxperts-ai";
 import { registerOAuthProvider, resetOAuthProviders } from "@exxeta/exxperts-ai/oauth";
 import { existsSync, readFileSync } from "fs";
@@ -25,6 +26,7 @@ import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
 import { getAgentDir } from "../config.js";
+import { acceptedEffortsKeptBeside } from "./accepted-efforts-file.js";
 import type { AuthStatus, AuthStorage } from "./auth-storage.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
@@ -33,6 +35,7 @@ import {
 	resolveConfigValueUncached,
 	resolveHeadersOrThrow,
 } from "./resolve-config-value.js";
+import { serviceModelsKeptBeside } from "./service-models-file.js";
 
 // Schema for OpenRouter routing preferences
 const PercentileCutoffsSchema = Type.Object({
@@ -294,6 +297,8 @@ export type ResolvedRequestAuth =
 	| {
 			ok: false;
 			error: string;
+			/** The code of a failure that has one, such as a stored credential that can't be opened now. */
+			code?: string;
 	  };
 
 /** Result of loading custom models from models.json */
@@ -366,6 +371,8 @@ function applyModelOverride(model: Model<Api>, override: ModelOverride): Model<A
 			cacheRead: override.cost.cacheRead ?? model.cost.cacheRead,
 			cacheWrite: override.cost.cacheWrite ?? model.cost.cacheWrite,
 		};
+		// What is left of a guessed price stays a guess, and with it the sum.
+		if (model.cost.likeDearest && (override.cost.input === undefined || override.cost.output === undefined)) result.cost.likeDearest = model.cost.likeDearest;
 	}
 
 	// Deep merge compat
@@ -446,6 +453,7 @@ export class ModelRegistry {
 			// Keep built-in models even if custom models failed to load
 		}
 
+		if (this.modelsJsonPath) serviceModelsKeptBeside(this.modelsJsonPath);
 		const builtInModels = this.loadBuiltInModels(overrides, modelOverrides);
 		let combined = this.mergeCustomModels(builtInModels, customModels);
 
@@ -457,7 +465,8 @@ export class ModelRegistry {
 			}
 		}
 
-		this.models = combined;
+		if (this.modelsJsonPath) acceptedEffortsKeptBeside(this.modelsJsonPath);
+		this.models = combined.map(withAcceptedEfforts);
 	}
 
 	/** Load built-in models and apply provider/model overrides */
@@ -739,6 +748,10 @@ export class ModelRegistry {
 		try {
 			const providerConfig = this.providerRequestConfigs.get(model.provider);
 			const apiKeyFromAuthStorage = await this.authStorage.getApiKey(model.provider, { includeFallback: false });
+			// Sent without a key, the request would still find one in the environment.
+			if (apiKeyFromAuthStorage === undefined && this.authStorage.signInRetired(model.provider)) {
+				return { ok: false, error: `No API key found for "${model.provider}"` };
+			}
 			const apiKey =
 				apiKeyFromAuthStorage ??
 				(providerConfig?.apiKey
@@ -772,6 +785,7 @@ export class ModelRegistry {
 			return {
 				ok: false,
 				error: error instanceof Error ? error.message : String(error),
+				...(typeof (error as { code?: unknown } | null)?.code === "string" ? { code: (error as { code: string }).code } : {}),
 			};
 		}
 	}
@@ -782,7 +796,7 @@ export class ModelRegistry {
 	 */
 	getProviderAuthStatus(provider: string): AuthStatus {
 		const authStatus = this.authStorage.getAuthStatus(provider);
-		if (authStatus.source) {
+		if (authStatus.source || this.authStorage.signInRetired(provider)) {
 			return authStatus;
 		}
 
@@ -812,7 +826,7 @@ export class ModelRegistry {
 	 */
 	async getApiKeyForProvider(provider: string): Promise<string | undefined> {
 		const apiKey = await this.authStorage.getApiKey(provider, { includeFallback: false });
-		if (apiKey !== undefined) {
+		if (apiKey !== undefined || this.authStorage.signInRetired(provider)) {
 			return apiKey;
 		}
 
@@ -821,11 +835,11 @@ export class ModelRegistry {
 	}
 
 	/**
-	 * Check if a model is using OAuth credentials (subscription).
+	 * Check if a model runs on a plan: a sign-in, or the person's own Claude Code signed in to one.
 	 */
 	isUsingOAuth(model: Model<Api>): boolean {
 		const cred = this.authStorage.get(model.provider);
-		return cred?.type === "oauth";
+		return cred?.type === "oauth" || cred?.type === "copilot_program" || (cred?.type === "claude_code" && !cred.billed);
 	}
 
 	/**

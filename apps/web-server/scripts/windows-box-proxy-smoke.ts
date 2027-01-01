@@ -1,4 +1,4 @@
-// The Windows box's proxy (src/room-box/windows/box-proxy.ts), in plain Node
+// The boxes' proxy, as the Windows box uses it (src/room-box/box-proxy.ts), in plain Node
 // on any computer: a stand-in server answers each site, a stand-in lookup
 // answers each name, and a stand-in dial notes the address it is given and
 // connects to a test server here. Rows: a site the server allowed is reached at
@@ -28,7 +28,7 @@ import path from "node:path";
 import type { SiteAnswer, SiteAsk, SiteAskHow } from "../src/room-box/box-process.js";
 import { FREE_PRIVATE_REFUSAL } from "../src/room-box/card-text.js";
 import { LOCAL_REFUSAL } from "../src/room-box/site-asks.js";
-import { type BoxProxy, type LookedUp, openBoxProxy } from "../src/room-box/windows/box-proxy.js";
+import { type BoxProxy, type LookedUp, openBoxProxy } from "../src/room-box/box-proxy.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);

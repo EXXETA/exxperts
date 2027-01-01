@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { PYTHON_STARTER_SET } from "../room-box/card-text.js";
 import macLock from "./starter-mac-arm64.json" with { type: "json" };
+import linuxLock from "./starter-linux-x64.json" with { type: "json" };
 import winLock from "./starter-win-x64.json" with { type: "json" };
 import type { PythonTarget } from "./python-store.js";
 
@@ -15,7 +16,8 @@ import type { PythonTarget } from "./python-store.js";
  * package at one version, with the target's ready-built files and each file's
  * hash. Made, with the internet, from the names in PYTHON_STARTER_SET, one to a
  * line in `starter.in`, for each target and its uv platform (mac-arm64:
- * aarch64-apple-darwin; win-x64: x86_64-pc-windows-msvc):
+ * aarch64-apple-darwin; win-x64: x86_64-pc-windows-msvc; linux-x64:
+ * x86_64-manylinux_2_28, the oldest system the app's own Node.js runs on):
  *   uv pip compile starter.in --format pylock.toml --generate-hashes --only-binary :all: --python-version 3.14 --python-platform <platform> --no-header -o pylock.<target>.toml
  *   python3.14 -I -c 'import json,sys,tomllib; json.dump(tomllib.load(open(sys.argv[1],"rb")), open(sys.argv[2],"w"), indent="\t", default=str); open(sys.argv[2],"a").write("\n")' pylock.<target>.toml starter-<target>.json
  * scripts/fetch-python-fixtures.mjs fetches the same files for the gates.
@@ -25,7 +27,7 @@ export interface StarterLock {
 	packages: { name: string; version: string; marker?: string; wheels: { url: string; size: number; hashes: { sha256: string } }[] }[];
 }
 
-export const STARTER_LOCKS: Record<PythonTarget, StarterLock> = { "mac-arm64": macLock, "win-x64": winLock };
+export const STARTER_LOCKS: Record<PythonTarget, StarterLock> = { "mac-arm64": macLock, "win-x64": winLock, "linux-x64": linuxLock };
 
 /** The name each library of the set is imported by. */
 export const STARTER_IMPORTS: Record<(typeof PYTHON_STARTER_SET)[number], string> = {

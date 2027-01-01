@@ -1,0 +1,43 @@
+/* THE APP'S MENUS ON WINDOWS (desktop/app-menu-button.tsx): a button at the start of the window's first line, over the
+   doors. A press lays the menus'
+   names out over the line's buttons, up to the chat. */
+html.desktop-app-win .app-menu { position: fixed; top: 0; left: 0; z-index: 45; display: flex; align-items: center; gap: 2px; height: var(--win-line); padding-left: 10px; -webkit-app-region: no-drag; }
+html.desktop-app-win .app-menu.shows-names { padding-right: 12px; background: var(--exx-canvas); }
+.app-menu-button { position: relative; z-index: 1; }
+.app-menu-button[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+.app-menu-names { display: flex; }
+.app-menu-place { position: relative; }
+.app-menu-name { height: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: none; color: var(--fg-soft); font-size: 13px; cursor: default; }
+.app-menu-name:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
+@media (max-width: 760px) {
+	/* The sidebar's own button after it, each 28 wide and 2 apart. */
+	html.desktop-app-win :is(.sidebar-header .sidebar-toggle, .sidebar-toggle-floating.sidebar-toggle) { left: 40px; }
+	/* Over the drawer, as the buttons beside it are. */
+	html.desktop-app-win[data-shows-drawer] .app-menu { z-index: 61; }
+}
+:root:root .room-menu.app-menu-list { top: calc(100% + 4px); right: auto; left: 0; min-width: 268px; max-height: calc(100vh - var(--win-line) - 12px); overflow-y: auto; outline: none; }
+.app-menu-mark { display: grid; flex: none; place-items: center; width: 22px; }
+.app-menu-list:not(:has(.room-mark)) .app-menu-mark { width: 14px; }
+.app-menu-words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-menu-words > small { display: block; overflow: hidden; max-width: 300px; margin-top: 1px; color: var(--exx-text-muted); font-size: 12px; line-height: 16px; text-overflow: ellipsis; }
+.app-menu-list > button:has(small) { padding-block: 5px; }
+.app-menu-list > button.is-open { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.app-menu-keys { flex: none; padding-left: 20px; color: var(--exx-text-muted); font-size: 12px; }
+
+/* Zoomed in, the smallest window: every menu starts at its edge, and further in it has room for the names alone. */
+@media (max-width: 560px) {
+	.app-menu-place { position: static; }
+	:root:root .room-menu.app-menu-list { left: 8px; min-width: min(268px, calc(100vw - 16px)); max-width: calc(100vw - 16px); }
+}
+@media (max-width: 440px) {
+	html.desktop-app-win .app-menu.shows-names { padding-inline: 4px; }
+	.app-menu.shows-names > .app-menu-button { display: none; }
+	.app-menu-name { padding-inline: 4px; }
+}
+
+/* About exxperts, on every system. */
+.help-modal.about-app { position: relative; display: flex; flex-direction: column; align-items: center; width: 300px; padding: 32px 24px 24px; text-align: center; }
+.about-app > img { border-radius: 16px; }
+.about-app > h2 { margin: 14px 0 2px; font-size: 20px; }
+.about-app > p { margin: 0 0 18px; color: var(--exx-text-muted); font-size: 13px; }
+.about-app > .about-app-close { position: absolute; top: 10px; right: 10px; }

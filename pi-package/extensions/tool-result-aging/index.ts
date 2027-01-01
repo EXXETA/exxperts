@@ -65,6 +65,7 @@ import type { ContextEvent, ExtensionAPI } from "@exxeta/exxperts-runtime";
 //    context rather than save it.
 export const AGING_TOOL_ALLOWLIST = [
 	"fetch_url",
+	"browser",
 	"web_search",
 	"read_file",
 	"search_file",

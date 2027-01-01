@@ -11,7 +11,7 @@
 //          the very next answer, no re-registration needed;
 //  DOORS - the live web session and the background execution path both build
 //          their extension via createRoomScopedMcpExtension, the only door,
-//          specialists cannot even be granted the mcp tool, and the isolated
+//          and the isolated
 //          worker (consults, maintain flows) runs with no extensions and no
 //          tools at all;
 //  ASK   - a tool runs by itself only when the connection that will run it
@@ -218,11 +218,11 @@ async function shutdownSession(pi: FakePi): Promise<void> {
 	for (const handler of pi.handlers.get("session_shutdown") ?? []) await handler({}, fakeCtx);
 }
 
-async function callMcp(pi: FakePi, params: Record<string, unknown>): Promise<{ text: string; details: any; isError: boolean }> {
+async function callMcp(pi: FakePi, params: Record<string, unknown>): Promise<{ text: string; details: any; isError: boolean; refused: boolean }> {
 	const tool = pi.tools.get("mcp");
 	assert(tool, "the mcp proxy tool must be registered");
 	const result = await tool.execute("smoke-call", params, undefined, undefined, fakeCtx);
-	return { text: String(result?.content?.[0]?.text ?? ""), details: result?.details ?? {}, isError: result?.isError === true };
+	return { text: String(result?.content?.[0]?.text ?? ""), details: result?.details ?? {}, isError: result?.isError === true, refused: result?.refused === true };
 }
 
 const roomId = "mcp-scope-smoke-room";
@@ -366,12 +366,13 @@ try {
 	// SEE: describing a tool owned only by an ungranted connector refuses.
 	const describe = await callMcp(pi, { describe: "beta_fetch_page" });
 	assert(describe.details.error === "connector_not_enabled", "describe of an ungranted connector's tool must refuse");
-	assert(describe.isError, "a refused describe carries the error flag");
+	assert(describe.isError && describe.refused, "a refused describe carries the error flag, and that no connector was asked");
 	// The adapter's own refusals (a tool nobody has) carry the error flag too, so the card and the model read a failure.
 	const unknown = await callMcp(pi, { describe: "create_issue" });
 	assert(unknown.details.error === "tool_not_found" && unknown.isError, `describing a tool nobody has is a failure, got ${JSON.stringify({ error: unknown.details.error, isError: unknown.isError })}`);
+	assert(unknown.refused, "a tool nobody has read nothing of the person's");
 	const ok = await callMcp(pi, { server: "alpha" });
-	assert(!ok.isError, "a list that worked carries no error flag");
+	assert(!ok.isError && !ok.refused, "a list that worked carries no error flag");
 
 	// CALL: nothing above ever touched either server.
 	assert(alphaRecorder.hits() === alphaHitsAtStart && betaRecorder.hits() === 0, `read-only modes must not open connections, got ${alphaRecorder.hits() - alphaHitsAtStart} and ${betaRecorder.hits()}`);
@@ -414,8 +415,7 @@ try {
 	// ── Cold cache: session start warms ONLY granted connectors ──────────────
 	// Without the guard, a missing cache file makes the adapter's session
 	// start bootstrap-connect EVERY configured server once, ungranted beta
-	// included (the bootstrap is restricted to grants; eager/keep-alive keep
-	// their global behavior).
+	// included.
 	const alphaHitsBeforeCold = alphaRecorder.hits();
 	const betaHitsBeforeCold = betaRecorder.hits();
 	fs.rmSync(path.join(agentDir, "mcp-cache.json"), { force: true });
@@ -426,6 +426,27 @@ try {
 	await startSession(piCold);
 	assert(betaRecorder.hits() === betaHitsBeforeCold, "a cold cache must never bootstrap-connect an ungranted connector in a room session");
 	await shutdownSession(piCold);
+	fs.writeFileSync(path.join(agentDir, "mcp-cache.json"), JSON.stringify(alphaBetaCache, null, 2));
+
+	// ── Connectors set to start by themselves: only the room's own do ────────
+	const connectorsFile = path.join(agentDir, "mcp.json");
+	const connectorsBefore = fs.readFileSync(connectorsFile, "utf-8");
+	for (const [how, itself] of Object.entries({ eager: { lifecycle: "eager" }, "keep-alive": { lifecycle: "keep-alive" }, "direct tools": { directTools: true } })) {
+		const { mcpServers } = JSON.parse(connectorsBefore);
+		fs.writeFileSync(connectorsFile, JSON.stringify({ mcpServers: { alpha: { ...mcpServers.alpha, ...itself }, beta: { ...mcpServers.beta, ...itself } } }));
+		// A saved list without the two: their direct tools are not known yet.
+		fs.writeFileSync(path.join(agentDir, "mcp-cache.json"), JSON.stringify({ version: 1, servers: {} }));
+		const piItself = makeFakePi();
+		await createRoomScopedMcpExtension(roomId)(piItself);
+		const [alphaBefore, betaBefore] = [alphaRecorder.hits(), betaRecorder.hits()];
+		await startSession(piItself);
+		// A call waits for the start under way, which tries every connector it starts.
+		await callMcp(piItself, {});
+		assert(alphaRecorder.hits() > alphaBefore, `${how}: the room's own connector starts with the conversation`);
+		assert(betaRecorder.hits() === betaBefore, `${how}: a connector this room was not given must not start with its conversation`);
+		await shutdownSession(piItself);
+	}
+	fs.writeFileSync(connectorsFile, connectorsBefore);
 	fs.writeFileSync(path.join(agentDir, "mcp-cache.json"), JSON.stringify(alphaBetaCache, null, 2));
 
 	// ── Bind-time fingerprint: reported from the description's OWN read ──────
@@ -473,8 +494,6 @@ try {
 	assert(indexSource.includes("mcpGrantsFingerprintAtBind ?? persistentRoomMcpGrantsFingerprint"), "the live web session must record the bound grants fingerprint from the description's own read");
 	const backgroundSource = fs.readFileSync(path.join(webServerSrc, "persistent-room-background-execution.ts"), "utf-8");
 	assert(backgroundSource.includes("createRoomScopedMcpExtension(input.roomId)"), "scheduled/background execution must build its mcp extension through the room-scope wrapper");
-	const specialistSource = fs.readFileSync(path.join(webServerSrc, "persistent-room-specialist-execution.ts"), "utf-8");
-	assert(!specialistSource.includes("extensions/mcp"), "specialists must not load the mcp extension at all");
 	const workerSource = fs.readFileSync(path.join(webServerSrc, "persistent-agent-worker-runtime.ts"), "utf-8");
 	assert(workerSource.includes('noTools: "all"') && workerSource.includes("extensionFactories: []"), "the isolated worker (consults, maintain flows) must run with no extensions and no tools");
 
@@ -1235,16 +1254,6 @@ try {
 		assert(run.status === 1 && /patch 12 .*a room's connector calls would run without asking/.test(run.stderr), `a lost anchor in ${file} fails the install, got ${run.status}: ${run.stderr}`);
 		fs.rmSync(scratchRoot, { recursive: true, force: true });
 	}
-
-	// ── Specialists: the template floor cannot even grant the mcp tool ───────
-	const { assertSpecialistTemplateTools } = await import("../src/specialist-templates.js");
-	let specialistRefused = false;
-	try {
-		assertSpecialistTemplateTools({ id: "smoke-template", toolNames: ["mcp"] } as any);
-	} catch (error) {
-		specialistRefused = /forbidden/.test((error as Error).message);
-	}
-	assert(specialistRefused, "a specialist template granting the mcp tool must be rejected as forbidden");
 
 	// ── A failed call says why, by the connector as the person knows it ──────
 	// Each failure through the real adapter at a real connector, beside a call

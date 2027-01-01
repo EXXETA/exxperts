@@ -28,6 +28,7 @@ import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUT
 import { closeBrowser } from "./smoke-close-context.js";
 import { sendFromBox } from "./smoke-wait.js";
 import { type SegmentTurn, writeSegmentedConversation } from "./smoke-segments.js";
+import { allRoomsLink } from "./smoke-open-app.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -242,7 +243,7 @@ else try {
 					await page.locator(".messages").evaluate((el) => { el.scrollTop = 0; });
 					return held !== null;
 				}, "the ask for part 2 is made");
-				await page.getByRole("button", { name: "All rooms", exact: true }).click();
+				await allRoomsLink(page).click();
 				await page.locator(".persistent-agent-card").filter({ hasText: "Reopen Room" }).waitFor({ timeout: 15_000 });
 				// The reopened chat's own asks wait until the held reply is in, so it lands first, whatever the page asks.
 				reopened = true;

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { longAnswer } from "./smoke-long-answer.js";
 import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
@@ -34,7 +35,7 @@ export const FAST_ANSWER_CHUNKS = ["Quick ", "answer."];
 // One message past the smoke's 64KB record limit (EXXETA_REATTACH_REPLAY_CAP_BYTES
 // below): 10 chunks x ~16KB pass it around chunk 4, for sections 15c and 16:
 // one message past the limit, with nothing left out of the record yet.
-export const BIG_ANSWER_CHUNKS = Array.from({ length: 10 }, (_, i) => `big part ${i + 1} ${"x".repeat(16000)} `);
+export const BIG_ANSWER_CHUNKS = Array.from({ length: 10 }, (_, i) => `big part ${i + 1} ${longAnswer(16_000, (at) => `x${at}`)} `);
 export const REPLAY_CAP_OVERRIDE_BYTES = 64 * 1024;
 // The away limits' overrides (room-live-sessions.ts). The silence limit stops
 // section 6's hung stream; it must comfortably exceed the longest UNWATCHED
@@ -97,7 +98,7 @@ export const readsPlan = { reads: 3, file: "big-notes.txt" };
 // wait for the smoke's release, or not at all once letStepsGo(tag) ran.
 export const STEPS_MARKER = "STEPS_MARKER";
 export const STEP_COUNT = 3;
-export const stepWords = (step: number): string => `step ${step} ${"y".repeat(14_000)} ${"z".repeat(14_000)} `;
+export const stepWords = (step: number): string => `step ${step} ${longAnswer(14_000, (at) => `y${at}`)} ${longAnswer(14_000, (at) => `z${at}`)} `;
 export const stepCommand = (tag: string): string => `echo ran > ran-${tag}`;
 const stepsLetGo = new Set<string>();
 /** The tag's held step goes on, and so do its later ones. */
@@ -597,8 +598,6 @@ export async function startDetachedServer(limits: AwayLimitOverrides = { silence
 		{ mode: 0o600 },
 	);
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
-	// The runtime asks a failed call again after 1, 2 and 4 s instead of 2, 4 and 8 s: a busy or dropped call's tries all still run.
-	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1000 } }, null, 2), { mode: 0o600 });
 
 	await spawnDetachedServer(limits, options.env);
 }

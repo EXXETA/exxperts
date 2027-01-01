@@ -1,6 +1,7 @@
+import { addCallUsage } from "./call-usage.js";
 import { type DiscussionTranscriptMessage, type DiscussionTranscriptReduction, DISCUSSION_TRANSCRIPT_REDUCTION_STAGES, reduceDiscussionTranscript, ASSESSMENT_MAX_CHARS, ASSESSMENT_TARGET_WORDS } from "./discussion-handoff.js";
 import { type MaintenanceDiagnosticsProcess, recordMaintenanceWorkerCalls } from "./maintenance-diagnostics.js";
-import type { AbsorbGenerateResult, CheckpointCompressionGenerateResult, CheckpointModelWindow } from "./persistent-agent-memory-types.js";
+import type { AbsorbGenerateResult, CheckpointModelWindow } from "./persistent-agent-memory-types.js";
 import { createPersistentAgentInstance } from "./persistent-agent-store.js";
 import { ModelUnreachableError, providerFailureLogFields } from "./model-call-causes.js";
 import { checkpointPromptTokenBudget } from "./persistent-agent-boot.js";
@@ -62,7 +63,7 @@ export function refuseOversizedMaintenancePrompt(input: {
 }
 
 const ABSORB_OVERFLOW_GUIDANCE =
-	"This room's memory is the prompt material and cannot be elided honestly: run Review to shrink stable memory, or choose a Memory model that can read more at once in Room settings, Model, then Memorize again.";
+	"This room's memory is the prompt material and cannot be elided honestly: run Review to shrink stable memory, or choose a Memory model that can read more at once in Room settings, General, then Memorize again.";
 
 // Draft-again feedback is client input bound for a worker prompt: it should
 // only ever carry the validator's own reasons, so flatten to short plain
@@ -253,7 +254,7 @@ async function generateWorkerDraftWithRetry<TResult extends AssessmentWorkerResu
 			const prior = (input.priorReasons ?? []).filter((p) => !(p.endsWith("…") && reasons.some((r) => r.startsWith(p.slice(0, -1)))));
 			const fresh = reasons.filter((r) => !prior.includes(r));
 			const retried = await input.generate(input.buildRetryPrompt(input.basePrompt, [...prior, ...fresh]));
-			usage = mergeCheckpointCompressionUsage(usage, retried.usage);
+			usage = addCallUsage(usage, retried.usage);
 			input.refuseTruncated(retried);
 			const retriedText = retried.text.trim();
 			const retriedParsed = input.parse(retriedText);
@@ -320,17 +321,4 @@ async function generateAssessmentWithRetry<TResult extends AssessmentWorkerResul
 	return draft;
 }
 
-function mergeCheckpointCompressionUsage(a: CheckpointCompressionGenerateResult["usage"], b: CheckpointCompressionGenerateResult["usage"]): CheckpointCompressionGenerateResult["usage"] {
-	if (!a) return b;
-	if (!b) return a;
-	return {
-		input: (a.input ?? 0) + (b.input ?? 0),
-		output: (a.output ?? 0) + (b.output ?? 0),
-		cacheRead: (a.cacheRead ?? 0) + (b.cacheRead ?? 0),
-		cacheWrite: (a.cacheWrite ?? 0) + (b.cacheWrite ?? 0),
-		totalTokens: (a.totalTokens ?? 0) + (b.totalTokens ?? 0),
-		cost: (a.cost ?? 0) + (b.cost ?? 0),
-	};
-}
-
-export { ABSORB_OVERFLOW_GUIDANCE, assembleDiscussionPromptWithinBudget, generateAssessmentWithRetry, maintenanceDiagnosticsRecorder, mergeCheckpointCompressionUsage, refuseTruncatedWorkerOutput };
+export { ABSORB_OVERFLOW_GUIDANCE, assembleDiscussionPromptWithinBudget, generateAssessmentWithRetry, maintenanceDiagnosticsRecorder, refuseTruncatedWorkerOutput };

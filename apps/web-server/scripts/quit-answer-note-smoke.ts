@@ -23,9 +23,10 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { openAppHome } from "./smoke-open-app.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -197,13 +198,10 @@ try {
 			ws.onClose(() => upstream.close());
 		});
 		const open = async () => {
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			const before = readies;
 			await page.locator(".persistent-agent-card").filter({ hasText: "Quit Room" }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > before, "the room's connection is ready");
 		};
 		await open();

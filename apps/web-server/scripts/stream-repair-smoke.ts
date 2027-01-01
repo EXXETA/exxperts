@@ -27,7 +27,8 @@ const { renderToStaticMarkup } = pageRequire("react-dom/server");
 // Page components (.tsx): loaded at run time, as the server build compiles scripts without JSX.
 const markdown: any = await import(new URL("../../web-ui/src/components/Markdown.tsx", import.meta.url).href);
 
-const render = (text: string, streaming = true): string => renderToStaticMarkup(createElement(markdown.MarkdownRenderer, { answer: true, streaming }, text));
+// A cell is its words here, not how it may wrap (data-fit) or how wide it is (data-even, data-rest).
+const render = (text: string, streaming = true): string => renderToStaticMarkup(createElement(markdown.MarkdownRenderer, { answer: true, streaming }, text)).replace(/ data-(?:fit="\w+"|even="true"|rest="\d"|column="[^"]*")/g, "");
 const finished = (text: string) => render(text, false);
 // Drawn in blocks and drawn whole differ only in the line breaks the whole render puts between top-level elements.
 const look = (html: string) => html.replace(/>\n+/g, ">").trim();
@@ -192,7 +193,7 @@ await check("a table shows once its header and separator lines are complete, its
 	closes("Location | Path\n--- | -", (h) => !h.includes("|") && !h.includes("<table"), "a separator without outer pipes being typed draws no pipes and no table");
 	closes("Text\nLocation | Path\n---", (h) => h.includes("<p>Text</p>") && !h.includes("|") && !h.includes("<h2"), "a header under a line of text waits, its separator's first dashes too");
 	const bare = render("Location | Path\n--- | ---\n");
-	assert(bare.includes("<th>Location</th>") && bare.includes("<th>Path</th>"), `a complete header without outer pipes shows the table, got ${bare}`);
+	assert(/<th[^>]*>Location<\/th>/.test(bare) && /<th[^>]*>Path<\/th>/.test(bare), `a complete header without outer pipes shows the table, got ${bare}`);
 	const bareRow = render("Location | Path\n--- | ---\nRoaming | `C:\\Users`\nLo");
 	assert(bareRow.includes("<td>Roaming</td>") && bareRow.includes("<td>Lo</td>"), `rows without outer pipes show as they are written, got ${bareRow}`);
 	for (const text of ["A | B\n--- | ---\nfirst\nsecond | value", "A | B\n--- | ---\nfirst\nsecond | value\n"]) {
@@ -205,7 +206,9 @@ await check("a table shows once its header and separator lines are complete, its
 	}
 	closes("- first\n\n  A | B\n  --- | ---\n  x | y\n- next\n  C | D", (h) => h.includes("<td>x</td>") && !h.includes("C | D"), "a header in the next list item waits, though a table stands above it");
 	closes("Use a | b\n| A | B |", (h) => h.includes("Use a | b") && !h.includes("| A"), "a header under a line of text with a pipe waits");
-	assert(table.includes("data-streaming") && !finished("| a | b |\n| --- | --- |\n| c | d |").includes("data-streaming"), "the table is marked while the answer streams, and not once it is finished");
+	assert(!table.includes("data-streaming"), "a table under way is drawn by the finished table's rules, with no mark of its own");
+	const whole = "| a | b |\n| --- | --- |\n| c | d |\n";
+	assert(render(whole) === finished(whole), `a table is drawn the same while the answer streams and once it is finished, got ${render(whole)} and ${finished(whole)}`);
 });
 
 await check("no repair changes code, at any point of an answer's writing", () => {

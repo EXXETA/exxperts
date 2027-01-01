@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security hole
+    url: https://github.com/EXXETA/exxperts/security/advisories/new
+    about: Report it privately, never as an issue

@@ -16,8 +16,6 @@ const renderHtmlDeck = mod.renderHtmlDeck as (input: any) => string;
 const renderHtmlDeckFromSpec = mod.renderHtmlDeckFromSpec as (deck: any, options?: { footer?: string }) => string;
 const validateDeckSpecV1 = mod.validateDeckSpecV1 as (deck: any) => { errors: Array<{ code: string; message: string; slide?: number }>; warnings: Array<{ code: string; message: string; slide?: number }> };
 const validateRenderedHtmlDeck = mod.validateRenderedHtmlDeck as (deck: any, html: string) => { errors: Array<{ code: string; message: string; slide?: number }>; warnings: Array<{ code: string; message: string; slide?: number }> };
-const htmlRenderAvailability = mod.htmlRenderAvailability as () => Promise<{ available: boolean; playwright: boolean; browser: boolean; missing: string[]; installHint: string }>;
-const renderDeckHtmlToSlideImages = mod.renderDeckHtmlToSlideImages as (html: string, options?: { maxSlides?: number }) => Promise<{ images: Array<{ slideNumber: number; pngBase64: string; bytes: number }>; rendererUsed: string }>;
 
 type Tool = { name: string; execute: (...args: any[]) => Promise<any> };
 const tools = new Map<string, Tool>();
@@ -55,7 +53,7 @@ const validPayload = {
 	filename: "decks/demo.html",
 	title: "exxperts <Deck>",
 	subtitle: "A deterministic helper",
-	audience: "Fernando & team",
+	audience: "Robin & team",
 	footer: "Local artifact",
 	slides: [
 		{
@@ -346,8 +344,8 @@ assert.ok(readResult.details.styleProfile.layouts.length >= 1);
 assert.ok(readResult.details.styleProfile.caveats.some((c: string) => /approximate/i.test(c)));
 
 // Offset paging (bug 8): a file larger than MAX_READ_BYTES (180_000) reads in
-// byte slices. The truncation notice must name the exact next offset so an
-// iterate specialist can continue instead of silently rebuilding a partial file.
+// byte slices. The truncation notice must name the exact next offset so the
+// room can continue instead of silently rebuilding a partial file.
 {
 	const bigDir = path.join((mod.artifactRoot as () => string)(), "big");
 	fs.mkdirSync(bigDir, { recursive: true, mode: 0o700 });
@@ -576,9 +574,18 @@ const blockedExternalSvgWrite = await write!.execute("blocked-external-svg", {
 }, undefined, undefined, approvalTrue);
 assert.equal(blockedExternalSvgWrite.details.saved, false);
 assert.match(blockedExternalSvgWrite.content[0].text, /Unsafe SVG is blocked/);
+const oversizedSvgWrite = await write!.execute("oversized-svg", {
+	destination: "desktop",
+	folder: "client-demo",
+	filename: "oversized.svg",
+	content: `<svg xmlns="http://www.w3.org/2000/svg">${"z".repeat(1_000_001)}</svg>`,
+	reason: "svg over its size limit",
+}, undefined, undefined, approvalTrue);
+assert.equal(oversizedSvgWrite.isError, true);
+assert.match(oversizedSvgWrite.content[0].text, /capped/);
 // No approval prompt is ever shown for a rejected SVG write.
 assert.equal(confirmDetails.length, confirmCountBeforeBlockedSvg);
-for (const name of ["blocked-script.svg", "blocked-handler.svg", "blocked-foreignobject.svg", "blocked-external.svg"]) {
+for (const name of ["blocked-script.svg", "blocked-handler.svg", "blocked-foreignobject.svg", "blocked-external.svg", "oversized.svg"]) {
 	assert.equal(fs.existsSync(path.join(desktop, "client-demo", name)), false);
 }
 
@@ -620,26 +627,5 @@ const afterDisconnect = await write!.execute("after-disconnect", {
 assert.equal(afterDisconnect.details.saved, false);
 assert.equal(afterDisconnect.isError, true);
 
-// HTML reference-style visual render loop (Playwright/Chromium optional).
-const htmlAvail = await htmlRenderAvailability();
-assert.equal(typeof htmlAvail.available, "boolean");
-assert.equal(typeof htmlAvail.playwright, "boolean");
-assert.equal(typeof htmlAvail.browser, "boolean");
-assert.ok(Array.isArray(htmlAvail.missing));
-assert.ok(/playwright/i.test(htmlAvail.installHint));
-const twoSlideHtml = '<!doctype html><html><head><style>.slide{width:1280px;height:720px;background:#0c0d10;color:#fff;font-family:Arial;box-sizing:border-box;padding:80px}</style></head><body><section class="slide"><h1>One</h1></section><section class="slide"><h1>Two</h1></section></body></html>';
-if (htmlAvail.available) {
-	const rendered = await renderDeckHtmlToSlideImages(twoSlideHtml, { maxSlides: 5 });
-	assert.equal(rendered.rendererUsed, "playwright-chromium");
-	assert.equal(rendered.images.length, 2);
-	for (const img of rendered.images) {
-		assert.ok(img.bytes > 0);
-		// PNG magic bytes confirm we got a real raster, not an error placeholder.
-		assert.equal(Buffer.from(img.pngBase64, "base64").subarray(0, 4).toString("hex"), "89504e47");
-	}
-} else {
-	// Without a local browser the render must fail loudly rather than silently degrade.
-	await assert.rejects(() => renderDeckHtmlToSlideImages(twoSlideHtml));
-}
 fs.rmSync(tempHome, { recursive: true, force: true });
 console.log("artifact tool tests passed");

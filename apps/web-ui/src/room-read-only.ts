@@ -7,6 +7,7 @@
 // read-only.
 import { createContext, useContext } from "react";
 import { roomModelsDamagedLine } from "../../web-server/src/model-not-offered";
+import { said } from "./words";
 
 export const RoomReadOnly = createContext(false);
 
@@ -16,13 +17,13 @@ export function onlyEditorsCan(what: string): string {
 }
 
 /** Under each read-only pane's title (pane-header.tsx): who can change what it shows. */
-export const ROOM_READ_ONLY_LINE = onlyEditorsCan("change these settings");
+export const ROOM_READ_ONLY_LINE = "Only the room's owner and people who can edit it can change these settings.";
 
 /** In place of Choose another model, for someone who can only chat: who can choose it. */
-export const ROOM_MODEL_READ_ONLY_LINE = onlyEditorsCan("choose another model");
+export const ROOM_MODEL_READ_ONLY_LINE = "Only the room's owner and people who can edit it can choose another model.";
 
 /** In place of a too-full conversation's way on (Review shrinks memory, a larger model reads more), for someone who can only chat. */
-export const ROOM_OVERFLOW_READ_ONLY_LINE = onlyEditorsCan("shrink memory or choose a model that can read more at once");
+export const ROOM_OVERFLOW_READ_ONLY_LINE = "Only the room's owner and people who can edit it can shrink memory or choose a model that can read more at once.";
 
 /**
  * A room whose model choices can't be read, in the room's notice: the way on
@@ -30,7 +31,7 @@ export const ROOM_OVERFLOW_READ_ONLY_LINE = onlyEditorsCan("shrink memory or cho
  * room's reader never can: its choices are the room's it reads.
  */
 export function roomModelsDamagedSentence(choosesModel: boolean): string {
-	return choosesModel ? roomModelsDamagedLine("room", true) : `${roomModelsDamagedLine("room", false)} ${onlyEditorsCan("choose its models again")}`;
+	return choosesModel ? said(roomModelsDamagedLine("room", true)) : `${said(roomModelsDamagedLine("room", false))} Only the room's owner and people who can edit it can choose its models again.`;
 }
 
 /** Whether the room settings around this pane are read-only. */

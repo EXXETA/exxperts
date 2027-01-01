@@ -15,10 +15,10 @@ import { failureLines, storedFailureCauses } from "./smoke-failure-lines.js";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, killSmokeServer, freePort } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser } from "./smoke-close-context.js";
-import { MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
+import { MESSAGE_NOT_SENT } from "../../web-ui/src/turn-failure-line.js";
+import { ATTACHED_WORDS_HEAD } from "../src/files-asked.js";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { openAllRooms } from "./smoke-open-app.js";
-import { keepARoute } from "./smoke-keep-route.js";
 
 export function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -84,19 +84,15 @@ function scripted(lastUserText: string): { status: number; body: unknown } | "dr
 	return "text";
 }
 
-function lastUserText(body: any): string {
-	const messages = Array.isArray(body?.messages) ? body.messages : [];
-	const last = [...messages].reverse().find((message: any) => message?.role === "user");
-	const content = last?.content;
-	if (typeof content === "string") return content;
-	return Array.isArray(content) ? content.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("") : "";
-}
+const lastUserText = (body: any): string => allUserTexts(body).at(-1) ?? "";
 
 // Every user message each request carried, in order.
 export const requestUserTexts: string[][] = [];
 function allUserTexts(body: any): string[] {
 	const messages = Array.isArray(body?.messages) ? body.messages : [];
-	return messages.filter((message: any) => message?.role === "user").map((message: any) => (typeof message.content === "string" ? message.content : Array.isArray(message.content) ? message.content.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("") : ""));
+	return messages.filter((message: any) => message?.role === "user").map((message: any) => (typeof message.content === "string" ? message.content : Array.isArray(message.content) ? message.content.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("") : ""))
+		// A small attached file's words come as a message of the app's own (src/attached-words.ts).
+		.filter((text: string) => !text.startsWith(ATTACHED_WORDS_HEAD));
 }
 
 // Every request as it was sent.
@@ -126,6 +122,8 @@ let letGo = () => {};
 const holdAnswers = () => { heldAnswers = new Promise<void>((resolve) => { letGo = () => { heldAnswers = undefined; resolve(); }; }); };
 
 const endpoint = http.createServer((req, res) => {
+	// The app also reads which models the key has: that is no question, and never counts as one.
+	if (req.method !== "POST") { res.writeHead(404).end(); return; }
 	let raw = "";
 	req.on("data", (chunk) => { raw += chunk; });
 	req.on("end", async () => {
@@ -207,8 +205,7 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 
-/** `keepRoute`: the context keeps a route from its start (smoke-keep-route.ts), for a part whose scenes remove their own. */
-export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boolean } = {}) {
+export async function openFailureRoom() {
 	try {
 		await new Promise<void>((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
 		const endpointUrl = `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}`;
@@ -237,7 +234,7 @@ export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boole
 			await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready", 60_000);
 		};
 		await startServer();
-		// The key's models approved and the room on one of them, as Add provider and Room settings do.
+		// The key's models approved and the room on one of them, as Connect AI and Room settings do.
 		const approved = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/custom`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ providerId: KEY_PROVIDER, label: "Claude API key", roomModels: [ON_KEY.model, SECOND.model], learnModel: ON_KEY.model }) });
 		assert(approved.ok, `the key's models are approved, got ${approved.status} ${await approved.text()}`);
 		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_KEY }) });
@@ -248,16 +245,16 @@ export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boole
 
 		browser = await chromium.launch();
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		if (keepRoute) await keepARoute(ctx);
 		const page = await ctx.newPage();
 		// The room's socket, passed through; a message whose text says so is refused the way the server refuses one sent while an answer runs.
 		// The page's end of the room's socket, so a scene can send it a frame of its own.
 		let pageSocket: { send(message: string): void } | undefined;
 		// A scene can hold the server's frames after the next end of an attempt, so the moment before its retry announces itself lasts until it has looked.
-		const gap = { armed: false, holding: false, end: undefined as any, letGo: () => {} };
+		// `letGoThrough` lets them go up to the first of that type, and holds on.
+		const gap = { armed: false, holding: false, end: undefined as any, letGo: () => {}, letGoThrough: (_type: string): boolean => false };
 		// A scene can answer the next Try again that continues a turn itself, never reaching the server: with a frame, or by dropping the
-		// connection; the server's ready frames are counted, so a scene knows when the connection is back.
-		const continueAnswer = { next: undefined as object | "drop" | undefined, readies: 0 };
+		// connection; the server's ready frames are counted, so a scene knows when the connection is back. `passed`: the ones that went to it.
+		const continueAnswer = { next: undefined as object | "drop" | undefined, readies: 0, passed: 0 };
 		// Each such message is refused once: sent again, it goes through.
 		const refusedWhileRunning = new Set<string>();
 		await page.routeWebSocket(/\/ws\?/, (ws) => {
@@ -283,6 +280,7 @@ export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boole
 					else ws.send(JSON.stringify(answer));
 					return;
 				}
+				if (type === "continue") continueAnswer.passed++;
 				upstream.send(message);
 			});
 			const held: Array<string | Buffer> = [];
@@ -295,6 +293,11 @@ export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boole
 					gap.holding = true;
 					try { gap.end = JSON.parse(String(message)).event; } catch {}
 					gap.letGo = () => { gap.holding = false; while (held.length) ws.send(held.shift()!); };
+					gap.letGoThrough = (type) => {
+						const at = held.findIndex((frame) => String(frame).includes(`"type":"${type}"`));
+						for (const frame of held.splice(0, at + 1)) ws.send(frame);
+						return at >= 0;
+					};
 				}
 			});
 		});
@@ -303,7 +306,7 @@ export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boole
 			const readies = continueAnswer.readies;
 			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("link").click();
-			await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn), .stop-btn').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => continueAnswer.readies > readies, "the room's connection is ready");
 			await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		};
@@ -336,14 +339,14 @@ export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boole
 			if (reaches) await waitUntil(() => requestUserTexts.slice(before).some((texts) => texts.some((typed) => typed.includes(text))), `"${text}" reached the model`);
 		};
 		// The newest line shows its button in place of where it is; the conversation keeps every word.
-		const returnedSaved = `${MODEL_NAME} could not answer this message. ${MESSAGE_NOT_SENT_BELOW} Try again; if it repeats, choose another model in Room settings, Model.`;
-		const stillBusyReturned = `${MODEL_NAME} is still busy after several tries. ${MESSAGE_NOT_SENT_BELOW} Try again later.`;
+		const returnedSaved = `${MODEL_NAME} could not answer this message. ${MESSAGE_NOT_SENT} Try again; if it repeats, choose another model.`;
+		const stillBusyReturned = `${MODEL_NAME} is still busy after several tries. ${MESSAGE_NOT_SENT} Try again later.`;
 		const retryNotes = () => page.getByText(/Trying again…|Retrying…/).count();
 		// Sends a message the model answers, and waits for that answer and the turn's end.
 		const ask = async (text: string) => {
-			const answers = await page.getByText("Answer from claude-haiku-5-5.").count();
+			const answers = await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count();
 			await send(text);
-			await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answers, `"${text}" is answered`);
+			await waitUntil(async () => (await page.getByRole("main").getByText("Answer from claude-haiku-5-5.").count()) > answers, `"${text}" is answered`);
 			await settled();
 		};
 		// The messages above the box with these words that show as not sent (each marked `data-not-sent`).
@@ -359,8 +362,12 @@ export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boole
 		// Remove on it.
 		const removeNotSent = async (text: string) => {
 			const row = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: text }) });
-			await row.hover();
-			await row.getByRole("button", { name: "Remove" }).click();
+			// On the bubble itself, where a person goes: the row's empty left half can lie under the pointer without showing the tools.
+			// The notice above the box may still come or go and move it, and the tools show only once the pointer is back on it.
+			await waitUntil(async () => {
+				await row.locator(".bubble.user.queued").hover();
+				return await row.getByRole("button", { name: "Remove" }).click({ timeout: 1000 }).then(() => true, () => false);
+			}, `"${text}" is removed`, 10000);
 		};
 
 		return {

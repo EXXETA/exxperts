@@ -23,8 +23,12 @@ export function fitBox(box: HTMLTextAreaElement, before: FittedBox | null, most 
 	const now = { words: box.value, width: box.clientWidth };
 	const addedAtEnd = before !== null && before.words !== "" && now.words.startsWith(before.words) && before.width === now.width;
 	if (addedAtEnd && box.scrollHeight <= box.clientHeight) return now;
+	// What stands around it keeps its height meanwhile: with the box low for a moment the chat above slid away from its end, as if the person had moved it.
+	const around = addedAtEnd ? null : box.parentElement, held = around?.style.minHeight ?? "";
+	if (around) around.style.minHeight = `${around.offsetHeight}px`;
 	if (!addedAtEnd) box.style.height = "auto";
 	// The border counts in the height (border-box), so a box as tall as its text shows no scrollbar until the cap.
 	box.style.height = `${Math.min(box.scrollHeight + box.offsetHeight - box.clientHeight, most)}px`;
+	if (around) around.style.minHeight = held;
 	return now;
 }

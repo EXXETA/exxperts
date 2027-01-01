@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@exxeta/exxperts-core";
 import { type Context, fauxAssistantMessage, type Message } from "@exxeta/exxperts-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { convertToLlm, ROOM_STATE_CUSTOM_TYPE } from "../src/core/messages.js";
+import { ATTACHED_WORDS_CUSTOM_TYPE, convertToLlm, ROOM_STATE_CUSTOM_TYPE } from "../src/core/messages.js";
 import { createHarness, getMessageText, type Harness } from "./suite/harness.js";
 
 const OTHER_TYPE = "other-note";
@@ -171,6 +171,18 @@ describe("room-state message", () => {
 
 		expect(sent[0].some((message) => message.role === "assistant")).toBe(false);
 		expect(sent[0].map(getMessageText)).toEqual(["hello", "state 1", "state 2", "state 3"]);
+	});
+
+	it("Try again keeps an attached file's words after the message, sends them once, and never as room state", async () => {
+		const { harness } = await harnessWithHook([ATTACHED_WORDS_CUSTOM_TYPE, ATTACHED_WORDS_CUSTOM_TYPE]);
+		harnesses.push(harness);
+		const sent: Message[][] = [];
+		harness.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "bad request" }), answerAndKeep(sent)]);
+		await harness.session.prompt("hello");
+		await harness.session.continueAfterFailure();
+
+		expect(sent[0].map(getMessageText)).toEqual(["hello", "state 1"]);
+		expect(sent[0].some((message) => message.role === "user" && message.roomState)).toBe(false);
 	});
 
 	it("a trailing message of another type still refuses Try again", async () => {

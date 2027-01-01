@@ -349,10 +349,13 @@ try {
 				// real boolean is an answer.
 				{ model_name: "claude-cached", model_info: { mode: "chat", supports_prompt_caching: true } },
 				{ model_name: "claude-undeclared", model_info: { mode: "chat", supports_prompt_caching: null } },
+				// Claude under a name of the company's own, told by what is behind it.
+				{ model_name: "company-smart", litellm_params: { model: "bedrock/eu.anthropic.claude-opus-5-5-v1:0" }, model_info: { mode: "chat" } },
+				{ model_name: "company-fast", model_info: { mode: "chat", key: "claude-haiku-5-5" } },
 			] }));
 			return;
 		}
-		res.end(JSON.stringify({ data: [{ id: "chatty" }, { id: "embedder" }, { id: "quiet" }, { id: "bad-cap" }, { id: "half-priced" }, { id: "no-cache-price" }, { id: "free" }, { id: "claude-cached" }, { id: "claude-undeclared" }] }));
+		res.end(JSON.stringify({ data: [{ id: "chatty" }, { id: "embedder" }, { id: "quiet" }, { id: "bad-cap" }, { id: "half-priced" }, { id: "no-cache-price" }, { id: "free" }, { id: "claude-cached" }, { id: "claude-undeclared" }, { id: "company-smart" }, { id: "company-fast" }] }));
 	});
 	await new Promise<void>((resolve) => litellm.listen(0, "127.0.0.1", resolve));
 	const litellmPort = (litellm.address() as any).port;
@@ -375,6 +378,8 @@ try {
 	assert(litellmModels.find((model) => model.id === "claude-cached")!.promptCaching === true, "a declared prompt-caching support must be detected");
 	assert(litellmModels.find((model) => model.id === "claude-undeclared")!.promptCaching === undefined, "a null caching flag is not a declaration");
 	assert(quiet.promptCaching === undefined, "silence about caching stays silence");
+	assert(JSON.stringify(litellmModels.filter((model) => model.claude).map((model) => model.id)) === JSON.stringify(["claude-cached", "claude-undeclared", "company-fast", "company-smart"]), `Claude is known by its name or the one behind it, got ${JSON.stringify(litellmModels)}`);
+	assert(gateways.parseGatewayDetectedSnapshot({ claude: true }).claude === true && !("claude" in gateways.parseGatewayDetectedSnapshot({ claude: null })), "whether it is Claude is kept only where it is said");
 
 	const openrouter = createServer((req, res) => {
 		res.setHeader("content-type", "application/json");
@@ -425,11 +430,12 @@ try {
 	assert(!("cost" in silentEntry), `a silent gateway writes no cost key, got ${JSON.stringify(silentEntry)}`);
 	assert(JSON.stringify(pricedRegistry.find("gateway-priced", "silent")!.cost) === JSON.stringify({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }), "a model with no price reaches the registry at the zero default, never at somebody else's number");
 
-	// ---- cache markers: declared caching on a claude id, and nowhere else ----
-	// The marker key is written only where both halves are certain: the gateway
-	// declared prompt caching AND the model is Claude-family. A marker on a
-	// model that never declared caching has been seen failing the whole request,
-	// so a silent model's entry must stay byte-identical to what it always was.
+	// ---- cache markers: every Claude model that doesn't refuse them, and nowhere else ----
+	// Claude caches nothing unless a prompt is marked, whatever name it has at
+	// the gateway, and a gateway that can't say whether it takes marks is no
+	// reason to leave them out. A marker on another model has been seen failing
+	// the whole request, so a silent model's entry must stay byte-identical to
+	// what it always was.
 	// Pre-seed a hand-tuned compat key beside where ours will go, and a stale
 	// hand-set marker on the gpt model that must not survive the save.
 	fs.writeFileSync(modelsPath, JSON.stringify({ providers: { "gateway-cached": { name: "Cached", baseUrl: "https://cached.example.invalid/v1", api: "openai-completions", models: [
@@ -445,6 +451,9 @@ try {
 			{ modelId: "claude-sonnet-cached", detected: { promptCaching: true } },
 			{ modelId: "gpt-cached", detected: { promptCaching: true } },
 			{ modelId: "deepseek-silent", detected: {} },
+			{ modelId: "claude-silent", detected: {} },
+			{ modelId: "company-smart", detected: { claude: true } },
+			{ modelId: "company-old", detected: { claude: true, promptCaching: false } },
 		],
 		maintenanceModel: "claude-sonnet-cached",
 	});
@@ -454,6 +463,7 @@ try {
 	assert(cachedEntry("claude-sonnet-cached").compat?.cacheControlFormat === "anthropic", `a declared claude model gets the marker key, got ${JSON.stringify(cachedEntry("claude-sonnet-cached"))}`);
 	assert(cachedEntry("claude-sonnet-cached").compat?.handTuned === true, `a hand-tuned compat key survives beside ours, got ${JSON.stringify(cachedEntry("claude-sonnet-cached").compat)}`);
 	assert(!("compat" in cachedEntry("gpt-cached")), `a declared non-claude model gets no marker, and a stale hand-set one is cleared, got ${JSON.stringify(cachedEntry("gpt-cached"))}`);
+	assert(JSON.stringify(["claude-silent", "company-smart", "company-old"].map((id) => cachedEntry(id).compat?.cacheControlFormat ?? null)) === JSON.stringify(["anthropic", "anthropic", null]), `Claude is marked under any name unless the gateway says no, got ${JSON.stringify(cachedModels)}`);
 	assert(JSON.stringify(cachedEntry("deepseek-silent")) === JSON.stringify({ id: "deepseek-silent", name: "deepseek-silent", contextWindow: gateways.GATEWAY_DEFAULT_CONTEXT_WINDOW }), `a silent model's entry stays exactly what it always was, got ${JSON.stringify(cachedEntry("deepseek-silent"))}`);
 	// The last link: the marker reaches the registry's compat, which is the only
 	// thing the request layer reads before it puts cache_control on the wire.

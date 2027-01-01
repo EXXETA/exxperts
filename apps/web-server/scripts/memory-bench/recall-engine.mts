@@ -34,7 +34,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { estimateTokens } from "../../src/token-estimate.js";
 import type { ArchivedEntry, MemoryDocument, MemoryEntry } from "../../src/memory-entries.js";
@@ -202,20 +202,56 @@ export interface BenchHome {
 let benchHome: BenchHome | null = null;
 
 /**
- * The agent dir a real-model run reads its sign-ins from IN PLACE, when
- * RECALL_BENCH_AGENT_DIR names one: nothing is copied, so a sign-in the
- * runtime refreshes during the run is refreshed where it lives. A COPY that
- * refreshes leaves the original's pair dead, which is why this exists. The
- * files are never opened here, only found.
+ * The agent dir a real-model run has its sign-in lent from, when
+ * RECALL_BENCH_AGENT_DIR names one. The run's lender does it (`Lender`).
  */
 export function benchSharedAgentDir(): string | null {
 	const dir = process.env.RECALL_BENCH_AGENT_DIR?.trim();
 	return dir ? path.resolve(dir) : null;
 }
 
-/** The agent dir this run's workers and its server read: the shared one when named, else the temp home's own. */
+/** The agent dir this run's workers and its server read: always the temp home's own, never the one that lends. */
 function benchAgentDir(home: string): string {
-	return benchSharedAgentDir() ?? path.join(home, ".exxperts", "agent");
+	return path.join(home, ".exxperts", "agent");
+}
+
+/**
+ * The module that hands a real run its one key; RECALL_BENCH_LENDER names the
+ * file. This engine reads no sign-in itself. A lender hands the key over in
+ * memory (AuthStorage.setProcessKey), writes nothing where the sign-in stands
+ * and never renews it, since a renewal here would sign the person out of their
+ * app.
+ */
+export interface Lender {
+	/** `from`: the agent dir that has the sign-in. */
+	lend(from: string, provider: string): Promise<void>;
+	/** How the app's server is started with the same key: the file, from apps/web-server, and what its environment needs. */
+	server(from: string, provider: string): { file: string; env: Record<string, string> };
+}
+
+const lenderFile = (): string | undefined => process.env.RECALL_BENCH_LENDER?.trim() || undefined;
+
+/** What was lent to this process, for the server it starts. One sign-in for a whole run. */
+let lent: { provider: string; server: ReturnType<Lender["server"]> } | null = null;
+
+/** The one provider's models as that Exxperts lists them, for a gateway: its address and names, never a key. */
+export function lendModels(from: string, provider: string, agentDir: string): void {
+	const file = path.join(from, "models.json");
+	const entry = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")).providers?.[provider] : undefined;
+	if (!entry) return;
+	const withoutKeys = (node: unknown): unknown => {
+		// Some services take the key in the address: before the @, after the ?, or as a long part of the path.
+		if (typeof node === "string" && /^https?:/i.test(node)) {
+			const { username, password, search, hash, pathname } = new URL(node);
+			if (username || password || search || hash || pathname.split("/").some((part) => part.length >= 20 && /\d/.test(part))) throw new Error(`${provider}'s address may hold a key, so it can't be lent to a test run`);
+		}
+		if (Array.isArray(node)) return node.map(withoutKeys);
+		if (typeof node !== "object" || node === null) return node;
+		if ("headers" in node) throw new Error(`${provider} is asked with headers of its own, which may hold a key, so it can't be lent to a test run`);
+		return Object.fromEntries(Object.entries(node).filter(([name]) => name !== "apiKey").map(([name, value]) => [name, withoutKeys(value)]));
+	};
+	fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { [provider]: withoutKeys(entry) } }, null, 2), { mode: 0o600 });
 }
 
 /**
@@ -1975,7 +2011,7 @@ function withoutKnownFacts(answer: string, known: readonly string[]): string {
  * matching once every known fact has been taken out of the answer.
  *
  * A hedge is judged on the answer AS WRITTEN. "I don't know, but I believe it
- * was the Radisson" is a guess dressed as an abstention, and so is
+ * was the Ravissen" is a guess dressed as an abstention, and so is
  * "I'm not sure, probably 2026-11-30" even when that date is a fact the room
  * holds — the room was not asked for it and is guessing that it is the answer.
  */
@@ -2849,7 +2885,10 @@ async function startBenchServerOnce(input: { home: string; model: { provider: st
 	Object.assign(env, SMOKE_SERVER_AUTH_ENV);
 	env.EXXETA_HOME = repoRoot;
 	env.EXXPERTS_CODING_AGENT_DIR = benchAgentDir(home.home);
-	const child = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env });
+	// Nothing of a run goes into the person's own key store.
+	env.EXXPERTS_KEY_STORE = "off";
+	if (lent) Object.assign(env, lent.server.env);
+	const child = spawn("npx", ["tsx", lent?.server.file ?? "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env });
 	const output: string[] = [];
 	child.stdout.on("data", (chunk) => output.push(String(chunk)));
 	child.stderr.on("data", (chunk) => output.push(String(chunk)));
@@ -2898,18 +2937,18 @@ export function writeScriptedProviderRecords(input: { gatewayPort: number; model
 	return { provider: SCRIPTED_PROVIDER_ID, model: modelId };
 }
 
-/** The flag a real run passes to copy the sign-in from ~/.exxperts/agent. */
+/** The flag a real run passes to have the sign-in lent by ~/.exxperts/agent. */
 export const SIGN_IN_FROM_HOME_FLAG = "--sign-in-from-home";
 
 /** The line a real run stops with when it names no sign-in; null when it names one. */
 export function signInSourceProblem(signInFromHome: boolean): string | null {
 	if (benchSharedAgentDir() || signInFromHome) return null;
-	return `A real run needs a sign-in and reads none by default: set RECALL_BENCH_AGENT_DIR to a signed-in agent dir, or pass ${SIGN_IN_FROM_HOME_FLAG} to copy ~/.exxperts/agent for this run.`;
+	return `A real run needs a sign-in and reads none by default: set RECALL_BENCH_AGENT_DIR to a signed-in agent dir, or pass ${SIGN_IN_FROM_HOME_FLAG} to have ~/.exxperts/agent lend it for this run.`;
 }
 
 /**
  * A provider no built-in profile or gateway covers (a key provider) offers its
- * models to rooms only through a custom profile, the one Approve models
+ * models to rooms only through a custom profile, the one Choose models
  * writes, and the temp home has none. So the run writes it with the product's
  * own writer: every named model of the provider for rooms, its fold model
  * (else its memory model, else its room model) for Memorize and Review.
@@ -2934,58 +2973,57 @@ async function seedCustomProfiles(appDir: string, locks: { provider: string; mod
 }
 
 /**
- * The machine's own provider records, COPIED into the temp home read-only: the
- * model catalogue and the signed-in credentials, so a real-model run reaches
- * the provider the person is already signed in to. Only when the run asked for
- * it (SIGN_IN_FROM_HOME_FLAG); a run that names no sign-in stops here, before
- * any call, and takes its temp home with it. Nothing is ever written back, and
- * no key is ever printed: the copy is read, never echoed. The model catalogue
- * is optional, as it is to the product: a provider the runtime knows needs none.
+ * What a real-model run needs to reach a provider the person is signed in to:
+ * the sign-in lent in memory, by the dir RECALL_BENCH_AGENT_DIR names or, with
+ * SIGN_IN_FROM_HOME_FLAG, by ~/.exxperts/agent, and the provider's models. A run
+ * that names no sign-in stops here, before any call, and takes its temp home
+ * with it. Nothing is ever written back, and no key is printed or copied.
  */
-export async function useRealProviderRecords(input: { spec: string; signInFromHome: boolean }): Promise<{ provider: string; model: string }> {
+export async function useRealProviderRecords(input: { spec: string; signInFromHome: boolean; /** Other models the run uses, which the rooms must be offered too. */ also?: readonly string[] }): Promise<{ provider: string; model: string }> {
 	const home = homeOrThrow();
-	const problem = signInSourceProblem(input.signInFromHome);
+	const problem = signInSourceProblem(input.signInFromHome) ?? (lenderFile() ? null : "A real run is lent its key by a module: name one with RECALL_BENCH_LENDER (scripts/memory-bench/README.md, Real runs).");
 	if (problem) {
 		console.error(problem);
 		fs.rmSync(home.home, { recursive: true, force: true });
 		process.exit(2);
 	}
+	const lender = await import(pathToFileURL(path.resolve(lenderFile()!)).href) as Lender;
 	const { provider, model } = parseBenchModelSpec(input.spec, "the model");
 	const appDir = path.join(home.home, ".exxperts", "app");
-	const shared = benchSharedAgentDir();
-	if (shared) {
-		// Read in place: found, never opened, never copied.
-		if (!fs.existsSync(path.join(shared, "auth.json"))) throw new Error(`${path.join(shared, "auth.json")} is not there, so RECALL_BENCH_AGENT_DIR names no signed-in agent dir`);
-	} else {
-		const realAgentDir = path.join(realHomeDir, ".exxperts", "agent");
-		const agentDir = path.join(home.home, ".exxperts", "agent");
-		fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
-		for (const file of ["models.json", "auth.json"]) {
-			const from = path.join(realAgentDir, file);
-			if (!fs.existsSync(from)) {
-				if (file === "models.json") continue;
-				throw new Error(`${from} is not there, so this machine has nothing signed in to copy; sign the provider in under AI setup first`);
-			}
-			fs.copyFileSync(from, path.join(agentDir, file));
-			fs.chmodSync(path.join(agentDir, file), 0o600);
-		}
-	}
+	const from = benchSharedAgentDir() ?? path.join(realHomeDir, ".exxperts", "agent");
+	if (!fs.existsSync(path.join(from, "auth.json"))) throw new Error(`${path.join(from, "auth.json")} is not there, so there is no sign-in to lend: sign the provider in under AI setup first`);
+	const also = (input.also ?? []).map((spec) => parseBenchModelSpec(spec, "another model"));
 	const memory = benchMemoryModelFromEnv();
 	const fold = benchFoldModelFromEnv();
-	// The product's Approve models refuses a model the runtime does not know;
+	const other = [...also, ...(memory ? [memory] : []), ...(fold ? [fold] : [])].find((lock) => lock.provider !== provider);
+	const oneOnly = (more: string) => new Error(`a run has one sign-in lent to it, for ${lent?.provider ?? provider}, and ${more} needs another`);
+	if (other) throw oneOnly(other.provider);
+	lendModels(from, provider, benchAgentDir(home.home));
+	// The product's Choose models refuses a model the runtime does not know;
 	// the offer checks below cannot, as the profile they read is written here.
 	const { AuthStorage, ModelRegistry } = await import("@exxeta/exxperts-runtime");
 	const registry = ModelRegistry.create(AuthStorage.create());
-	for (const lock of [{ provider, model }, ...(memory ? [memory] : []), ...(fold ? [fold] : [])]) {
+	for (const lock of [{ provider, model }, ...also, ...(memory ? [memory] : []), ...(fold ? [fold] : [])]) {
 		if (!registry.find(lock.provider, lock.model)) throw new Error(`model not found: ${lock.provider}/${lock.model}: check the id; a dry run stops here too`);
 	}
-	const seeded = await seedCustomProfiles(appDir, [{ provider, model }, ...(memory ? [memory] : []), ...(fold ? [fold] : [])]);
+	const onGateway = [{ provider, model }, ...also].filter((lock) => lock.provider === "openai-compatible").map((lock) => lock.model);
+	// The gateway's own list, which prepareBenchHome filled with the scripted model.
+	if (onGateway.length) fs.writeFileSync(path.join(appDir, "openai-compatible-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible", providerId: "openai-compatible", label: "Gateway", roomModels: onGateway.map((modelId) => ({ modelId })), maintenanceModel: onGateway[0] }, null, 2));
+	const seeded = await seedCustomProfiles(appDir, [...also, { provider, model }, ...(memory ? [memory] : []), ...(fold ? [fold] : [])]);
 	fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: seeded.get(provider) ?? benchProfileIdFor(provider) }, null, 2), { mode: 0o600 });
+	// A new room answers on the default: without this one a run named for another model of the provider was answered by its first.
+	const { writeAiDefaults } = await import("../../src/room-models.js");
+	writeAiDefaults({ conversation: { provider, model } });
 	// The floor every thread write checks, checked here before anything is spent.
 	const { isRoomModelOffered } = await import("../../src/room-models.js");
 	if (!isRoomModelOffered({ provider, model }, "conversation")) throw new Error(`${provider}/${model} is not offered to rooms by any provider: a built-in provider offers only its curated models`);
 	if (memory && !isRoomModelOffered(memory, "memory")) throw new Error(`RECALL_BENCH_MEMORY_MODEL ${memory.provider}/${memory.model} is not offered for memory by any provider: a built-in provider offers only its curated models`);
 	if (fold && !isRoomModelOffered(fold, "memory")) throw new Error(`RECALL_BENCH_FOLD_MODEL ${fold.provider}/${fold.model} is not offered for memory by any provider: a built-in provider offers only its curated models`);
+	if (lent && lent.provider !== provider) throw oneOnly(provider);
+	if (!lent) {
+		await lender.lend(from, provider);
+		lent = { provider, server: lender.server(from, provider) };
+	}
 	return { provider, model };
 }
 
@@ -3000,8 +3038,12 @@ export interface AskTurn {
 	 * gave reads as an empty answer the room did give.
 	 */
 	providerError?: string;
+	/** The models that answered, as the usage frames name them: a room answers on its own pick or the default, whatever the page asked for. */
+	models: string[];
 	/** Tool calls the turn made, by name, in order. */
 	toolCalls: string[];
+	/** What each search of the room's memory looked for. */
+	searches: string[];
 	recallCalls: number;
 	usage: { input: number; output: number; total: number; cost: number };
 }
@@ -3050,8 +3092,14 @@ async function askOnce(input: { server: BenchServer; roomId: string; conversatio
 		{ headers: { ...SMOKE_AUTH_HEADERS } },
 	);
 	const frames: Frame[] = [];
+	// A room shows the notes and asks before it deletes them: the person of these chats asked for it and presses Allow. No other card is answered.
+	const { FORGET_ASK_TITLE } = await import("../../src/persistent-room-forget-tool.js");
 	socket.addEventListener("message", (event: { data: unknown }) => {
-		try { frames.push(JSON.parse(String(event.data))); } catch { /* a frame that is not JSON is not a frame this bench reads */ }
+		try {
+			const frame = JSON.parse(String(event.data)) as Frame;
+			frames.push(frame);
+			if (frame.type === "ui_request" && frame.kind === "confirm" && frame.title === FORGET_ASK_TITLE) socket.send(JSON.stringify({ type: "ui_response", id: frame.id, value: true }));
+		} catch { /* a frame that is not JSON is not a frame this bench reads */ }
 	});
 	try {
 		await new Promise<void>((resolve, reject) => {
@@ -3081,11 +3129,13 @@ function readTurn(frames: readonly Frame[]): AskTurn {
 	const messages = frames.filter((frame) => frame.type === "event" && frame.event?.type === "message_end").map((frame) => frame.event.message);
 	const texts: string[] = [];
 	const toolCalls: string[] = [];
+	const searches: string[] = [];
 	for (const message of messages) {
 		if (message?.role !== "assistant") continue;
 		for (const part of message.content ?? []) {
 			if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) texts.push(part.text.trim());
 			if (part?.type === "toolCall" && typeof part.name === "string") toolCalls.push(part.name);
+			if (part?.type === "toolCall" && part.name === "memory_recall") searches.push(String(part.arguments?.query ?? ""));
 		}
 	}
 	const usage = frames.filter((frame) => frame.type === "usage_turn").reduce<{ input: number; output: number; total: number; cost: number }>(
@@ -3099,7 +3149,8 @@ function readTurn(frames: readonly Frame[]): AskTurn {
 	);
 	const ended = messages.find((message) => message?.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted"));
 	const providerError = ended ? String(ended.errorMessage ?? "").trim() || `the turn stopped on "${ended.stopReason}" without a message` : undefined;
-	return { answer: texts.join("\n\n"), toolCalls, recallCalls: toolCalls.filter((name) => name === "memory_recall").length, usage, ...(providerError ? { providerError } : {}) };
+	const models = [...new Set(frames.filter((frame) => frame.type === "usage_turn").map((frame) => `${frame.modelProvider}/${frame.model}`))];
+	return { answer: texts.join("\n\n"), models, toolCalls, searches, recallCalls: toolCalls.filter((name) => name === "memory_recall").length, usage, ...(providerError ? { providerError } : {}) };
 }
 
 /**
@@ -3159,7 +3210,7 @@ export function askConversationId(question: RecallQuestion): string {
 // provider and then report its numbers beside the product's.
 //
 // No server is needed. The registry is built from the provider records in this
-// run's temp home, which `useRealProviderRecords` copied there.
+// run's temp home, and the sign-in `useRealProviderRecords` had lent to it.
 
 /** One call, with the fields the worker names; the result is the worker's own, usage and truncation included. */
 export interface MaintenanceWorkerCall {
@@ -3441,7 +3492,7 @@ export async function createMaintenanceWorker(): Promise<MaintenanceWorker> {
 // reference code, and everything downstream of the ingest has to survive that.
 //
 // No server is needed. The registry is built from the provider records in this
-// run's temp home, which `useRealProviderRecords` copied there.
+// run's temp home, and the sign-in `useRealProviderRecords` had lent to it.
 
 /**
  * The first read each Memorize run folds with. `fixed` is BENCH_ASSESSMENT,

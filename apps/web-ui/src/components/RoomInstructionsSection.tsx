@@ -1,22 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
+import { WaysBesideInstructions } from "./ways-of-working";
 import type { PersistentAgentStatus, PersistentRoomInstructionsResponse } from "../types";
 import { ROOM_INSTRUCTIONS_MAX_CHARS } from "../../../web-server/src/persistent-room-instructions-text";
-import { instructionsQuietButton, EMPTY_INSTRUCTIONS_BOX, instructionsClearLink, measureInstructionsDraft, readInstructionsReply, reduceInstructionsBox, ROOM_INSTRUCTIONS_PLACEHOLDER, instructionsSaveFoot, useSavedAtLabel, type InstructionsBoxState } from "./instructions-pane-shared";
+import { EMPTY_INSTRUCTIONS_BOX, instructionsClearLink, measureInstructionsDraft, readInstructionsReply, reduceInstructionsBox, ROOM_INSTRUCTIONS_PLACEHOLDER, instructionsSaveFoot, useSavedAtLabel, type InstructionsBoxState } from "./instructions-pane-shared";
 import { outcomeAfter, savedLineAfter, switchHint } from "../room-instructions-outcome";
-import { PaneHeader } from "./pane-header";
-import { useSettingsLookNext } from "../settings-look";
+import { GroupHeader } from "./pane-header";
 import { useRegisteredSave, type RegisterSave } from "./use-registered-save";
 import { useRoomReadOnly } from "../room-read-only";
 import { SHARED_SERVER_ADMIN_LINE, sharedServerRole, useRemoteClientContext } from "../remote-client-context";
+import { BoxMicrophone } from "./voice-field";
+import { useKeptState } from "./kept-state";
+import { said } from "../words";
 
-/** The switch for the global instructions: on a shared server they are the organisation's. */
-export const globalInstructionsSwitchLabel = (sharedServer: boolean): string => (sharedServer ? "Use the organisation's instructions in this room" : "Use the global instructions in this room");
+/** Where its last reading is kept (kept-state.ts). */
+export const roomInstructionsKey = (roomId: string): string => `room-instructions:${roomId}`;
 
 /** What a reader who can't change the room's instructions sees when it has none. */
 export const NO_ROOM_INSTRUCTIONS = "This room has no instructions yet.";
 
-async function fetchInstructions(agentId: string): Promise<PersistentRoomInstructionsResponse> {
+export async function fetchRoomInstructions(agentId: string): Promise<PersistentRoomInstructionsResponse> {
 	const response = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/instructions`);
 	return readInstructionsReply<PersistentRoomInstructionsResponse>(response, "Could not load this room's instructions");
 }
@@ -59,36 +62,40 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 	const { sharedServer } = remoteClient;
 	// On a shared server only the admin changes the instructions for every room.
 	const globalReadOnly = sharedServerRole(remoteClient) === "member";
-	const switchLabel = useSettingsLookNext() ? (sharedServer ? "Also follow the organisation's instructions" : "Also follow your instructions for every room") : globalInstructionsSwitchLabel(sharedServer);
-	const [loaded, setLoaded] = useState<PersistentRoomInstructionsResponse | null>(null);
+	const switchLabel = sharedServer ? "Also follow the organisation's instructions" : "Also follow your instructions for every room";
+	const boxRef = useRef<HTMLTextAreaElement>(null);
+	const [loaded, setLoaded] = useKeptState<PersistentRoomInstructionsResponse | null>(roomInstructionsKey(status.id), null);
+	const opensWith = useRef(loaded?.instructions.text ?? null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [reloadToken, setReloadToken] = useState(0);
 	// The box and what Clear took out of it; the rule is in reduceInstructionsBox.
-	const [box, setBox] = useState<InstructionsBoxState>(EMPTY_INSTRUCTIONS_BOX);
+	const [box, setBox] = useState<InstructionsBoxState>(() => (loaded ? reduceInstructionsBox(EMPTY_INSTRUCTIONS_BOX, { type: "reload", value: loaded.instructions.text }) : EMPTY_INSTRUCTIONS_BOX));
 	const draft = box.draft;
 	const [saving, setSaving] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [switching, setSwitching] = useState(false);
 	const [globalOpen, setGlobalOpen] = useState(false);
-	// The new look puts Clear on the line under the box, with Save and Discard.
-	const lookNext = useSettingsLookNext();
-	const quietInLook = instructionsQuietButton(lookNext);
 
 	useEffect(() => {
 		let cancelled = false;
-		setLoaded(null);
+		// Words typed over what stood here before this opening's read stay.
+		const stood = opensWith.current;
+		opensWith.current = null;
+		if (stood === null) setLoaded(null);
 		setLoadError(null);
 		setMessage(null);
 		setError(null);
-		fetchInstructions(status.id)
+		fetchRoomInstructions(status.id)
 			.then((response) => {
 				if (cancelled) return;
 				setLoaded(response);
-				setBox((state) => reduceInstructionsBox(state, { type: "reload", value: response.instructions.text }));
+				setBox((state) => (stood !== null && state.draft !== stood ? state : reduceInstructionsBox(state, { type: "reload", value: response.instructions.text })));
 			})
 			.catch((e) => {
-				if (!cancelled) setLoadError((e as Error).message);
+				if (cancelled) return;
+				if (stood !== null) setLoaded(null);
+				setLoadError((e as Error).message);
 			});
 		return () => {
 			cancelled = true;
@@ -120,11 +127,11 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 	// row of its own while the global text is shown between that row and the box.
 	const clearOwnRow = showGlobal && globalOpen;
 	const clearButton = !readOnly && clearLink && (
-		<button className={quietInLook} type="button" disabled={clearLink.disabled} onClick={() => { setBox((state) => reduceInstructionsBox(state, { type: "link" })); setMessage(null); setError(null); }}>{clearLink.label}</button>
+		<button className="rs-btn rs-btn-quiet" type="button" disabled={clearLink.disabled} onClick={() => { setBox((state) => reduceInstructionsBox(state, { type: "link" })); setMessage(null); setError(null); }}>{clearLink.label}</button>
 	);
 
 	const stateLine = foot.line && <span className="room-instructions-state">{foot.line}</span>;
-	const discardButton = !readOnly && foot.discard && <button className={quietInLook} type="button" disabled={saving || switching} onClick={() => { setBox((state) => reduceInstructionsBox(state, { type: "reload", value: stored })); setMessage(null); setError(null); }}>Discard</button>;
+	const discardButton = !readOnly && foot.discard && <button className="rs-btn rs-btn-quiet" type="button" disabled={saving || switching} onClick={() => { setBox((state) => reduceInstructionsBox(state, { type: "reload", value: stored })); setMessage(null); setError(null); }}>Discard</button>;
 	const saveButton = !readOnly && foot.save && <button className="rs-btn rs-btn-primary" type="button" disabled={!canSave} onClick={() => void submit(measured)}>{saving ? "Saving…" : "Save"}</button>;
 
 	useEffect(() => {
@@ -198,39 +205,32 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 				<div className="room-instructions-box-head">
 					{showGlobal && (
 						<button type="button" className="approval-details-toggle room-instructions-global-toggle" aria-expanded={globalOpen} aria-controls="room-instructions-global-text" onClick={() => setGlobalOpen((open) => !open)}>
-							{globalOpen ? "Hide" : "Show"} {lookNext ? "them" : `the global instructions, ${globalText.length.toLocaleString()} characters`}
+							{globalOpen ? "Hide" : "Show"} your instructions for every room
 						</button>
 					)}
-					{!lookNext && !clearOwnRow && clearButton}
 				</div>
 				{clearOwnRow && (
 					<>
 						<pre id="room-instructions-global-text" className="room-instructions-global-text">{globalText}</pre>
-						<p className="settings-help">{globalReadOnly ? SHARED_SERVER_ADMIN_LINE : lookNext ? "You can change them in Settings" : "Read-only here. Edit it in Settings, Instructions (the gear at the bottom of the sidebar)."}</p>
+						<p className="settings-help">{globalReadOnly ? SHARED_SERVER_ADMIN_LINE : "You can change them in Settings"}</p>
 					</>
 				)}
 			</div>
-			{!lookNext && clearOwnRow && <div className="room-instructions-box-head">{clearButton}</div>}
 		</>
 	);
 
 	return (
 		<div className="room-instructions-section">
-			<PaneHeader
-				title="Instructions"
-				line={lookNext ? undefined : "Standing guidance this room follows in every conversation: how to answer, what to prefer, what to avoid. Changes apply from the next message."}
-			/>
+			<GroupHeader kicker="Instructions" />
 			{loadError && (
 				<div className="workspaces-error">
 					{loadError}{" "}
 					<button className="rs-btn" type="button" onClick={() => setReloadToken((token) => token + 1)}>Try again</button>
 				</div>
 			)}
-			{!lookNext && globalRow}
 			{unreadable && (
-				<div className="workspaces-error">This room's instructions cannot be read right now ({unreadable}). New conversations start without them; a conversation that is already open keeps the text it started with.</div>
+				<div className="workspaces-error">This room's instructions cannot be read right now ({said(unreadable)}). New conversations start without them; a conversation that is already open keeps the text it started with.</div>
 			)}
-			{!lookNext && globalTextPart}
 			{readOnly ? (
 				// Someone who can't change them reads the room's own text, or that there is none: no example, counter or handle.
 				// Nothing until the text is read, and nothing when the file can't be read (the line above says so): neither says there is none.
@@ -238,6 +238,7 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 			) : (
 			<div className="instructions-box">
 			<textarea
+				ref={boxRef}
 				className="launcher-path-input room-instructions-textarea"
 				value={draft}
 				rows={12}
@@ -250,15 +251,16 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 			<div className="room-instructions-foot">
 				<span id="room-instructions-count" className={`room-instructions-count${over > 0 ? " over" : measured.length < maxChars * 0.8 ? " is-far" : ""}`} aria-live="polite"><span aria-hidden="true">{counter}</span><span className="sr-only">{counterSpoken}</span></span>
 				<div className="rs-pane-actions">
-					{lookNext ? <>{stateLine}{clearButton}{discardButton}{saveButton}</> : <>{stateLine}{discardButton}{saveButton}</>}
+					<>{stateLine}<BoxMicrophone of={boxRef} />{clearButton}{discardButton}{saveButton}</>
 				</div>
 			</div>
 			{controlsLine && <p id="room-instructions-controls" className="room-instructions-controls">{controlsLine}</p>}
 			</div>
 			)}
 			{/* With none written there is nothing to follow, so the switch waits until there is. */}
-			{lookNext && !nothingToFollow && globalRow}
-			{lookNext && globalTextPart}
+			{!nothingToFollow && globalRow}
+			{globalTextPart}
+			<WaysBesideInstructions roomId={status.id} />
 			{message && <div className="workspaces-success">{message}</div>}
 			{error && <div className="workspaces-error">{error}</div>}
 		</div>

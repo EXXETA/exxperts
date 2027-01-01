@@ -28,6 +28,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
+import { callUsageOf, rowUsageOf } from "./call-usage.js";
 import { answerlessCallMovedNothing, appendUsage, closeTornUsageLine, forEachUsageRow, USAGE_RECONCILE_SKIPPED } from "./usage-log.js";
 import type { UsageKind, UsageRow } from "./usage-log.js";
 
@@ -208,12 +209,7 @@ export function importHistoricalSessionUsage(agentsRoot: string, warn: (message:
 					model: modelId ?? message.model,
 					provider,
 					kind,
-					input,
-					output,
-					cacheRead,
-					cacheWrite: usage.cacheWrite ?? 0,
-					...(usage.cacheWrite1h ? { cacheWrite1h: usage.cacheWrite1h } : {}),
-					cost: usage.cost?.total ?? 0,
+					...rowUsageOf(callUsageOf(usage)!),
 					...(tools.length ? { tools } : {}),
 				});
 			}
@@ -222,7 +218,7 @@ export function importHistoricalSessionUsage(agentsRoot: string, warn: (message:
 	}
 
 	candidates.sort((a, b) => a.ts - b.ts);
-	for (const row of candidates) appendUsage(row, warn);
+	for (const row of candidates) appendUsage(row, warn, false);
 	writeReconciled(nextReconciled, warn);
 
 	return {

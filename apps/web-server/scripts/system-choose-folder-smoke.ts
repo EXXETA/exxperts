@@ -78,7 +78,7 @@ function balanced(text: string, quote: "'" | '"'): boolean {
 }
 
 /** The C# the script hands Add-Type, the one place a double quote may stand: inside a single-quoted PowerShell string. */
-const MEMBER_DEFINITION = /-MemberDefinition '([^']*)'/;
+const MEMBER_DEFINITION = /-MemberDefinition '([^']*)'/g;
 const outsideMemberDefinition = (script: string) => script.replace(MEMBER_DEFINITION, "-MemberDefinition ''");
 
 // What the Windows window prints for a pick: OK: and the path as JSON, every character past ASCII escaped.
@@ -345,7 +345,7 @@ async function main(): Promise<void> {
 		assert(env?.EXXPERTS_FOLDER_START === start, `the start folder rides in the window's own variable, got ${JSON.stringify(env?.EXXPERTS_FOLDER_START)}`);
 		const script = Buffer.from(args[args.indexOf("-EncodedCommand") + 1], "base64").toString("utf16le");
 		assert(!script.includes(start.slice("C:\\Users\\ana\\".length)) && !outsideMemberDefinition(script).includes('"'), `the Windows script holds the start folder or a double quote: ${start}`);
-		assert(script.includes("Remove-Item -LiteralPath Env:EXXPERTS_FOLDER_START") && script.indexOf("Remove-Item") < script.indexOf("ShowDialog"), "the variable goes before the window opens");
+		assert(script.includes("Remove-Item -LiteralPath Env:EXXPERTS_FOLDER_START") && script.indexOf("Remove-Item") < script.indexOf("Add-Type -IgnoreWarnings"), "the variable goes before anything else starts and the window opens");
 		windowsCommands.add(args.join(" "));
 		assert(chosen.ok && chosen.path === start, `the Windows pick comes back exactly: ${JSON.stringify(chosen)} for ${start}`);
 	}
@@ -443,7 +443,10 @@ async function main(): Promise<void> {
 		assert(after.startsWith("; try { ") && after.endsWith(" } catch {}") && after.includes("[Console]::Error.WriteLine(") && balanced(after.slice(2), "'"), `the note is one guarded statement after the window: ${after}`);
 		assert(!front.includes("Write-Error") && !front.includes("Write-Host") && front.split("Write-Output").length === 3, "the script's ordinary output stays OK: or CANCEL, nothing else");
 		assert(balanced(front, "'"), "PowerShell reads every single-quoted string and bracket of the script closed");
-		const memberDefinition = MEMBER_DEFINITION.exec(front)?.[1] ?? "";
+		const [present = "", memberDefinition = ""] = [...front.matchAll(MEMBER_DEFINITION)].map((each) => each[1]);
+		const made = front.slice(front.indexOf(todays[6]) + todays[6].length, front.indexOf(`; ${todays[7]}`));
+		assert(made.startsWith("; try { Add-Type ") && made.endsWith("$dialog = New-Object FolderPick.Present $dialog } catch {}") && balanced(made.slice(2), "'"), `Windows' present window takes the old one's place in one guarded statement, once its line and its start folder are set and the folder has left the environment: ${made.slice(0, 80)}...${made.slice(-60)}`);
+		assert(present.includes("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7") && present.includes("answer = old.ShowDialog(owner);") && balanced(present, '"'), "the present window, and the old one where Windows refuses it, strings and brackets closed");
 		assert(memberDefinition.includes("SetWindowPos") && memberDefinition.includes("SetForegroundWindow") && balanced(memberDefinition, '"'), "the C# the script hands Add-Type puts the window on top and asks for the front, its strings and brackets closed");
 		for (const never of ["keybd_event", "SendKeys", "AttachThreadInput", "BringWindowToTop", "Start-Process"]) assert(!front.includes(never), `the script sends no keys, joins no other program's input and starts nothing: ${never}`);
 		assert(frontArgs.join(" ").length < 32_000, `the command fits a Windows command line: ${frontArgs.join(" ").length}`);

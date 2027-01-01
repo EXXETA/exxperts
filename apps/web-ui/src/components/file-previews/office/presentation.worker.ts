@@ -1,4 +1,5 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
+import JSZip from "jszip";
 import { enginePort } from "./engine-port";
 import {
   initWasm,
@@ -10,8 +11,12 @@ import {
   type SlideDisplayList,
   type SlidePrimitive,
 } from "@betteroffice/pptx";
+import { embeddedFonts } from "./embedded-fonts";
 import { slideFonts } from "./slide-fonts";
-import type { SlideMethods, SlidePainted, SlideSummary } from "./slide-protocol";
+import { sharpPictures, type SharpPictures } from "./sharp-pictures";
+import { mendedDeck } from "./slide-mends";
+import { drawTextColours, repainted } from "./slide-paints";
+import type { SlideLine, SlideMethods, SlidePainted, SlideSummary } from "./slide-protocol";
 import { maxImageSide, type VectorBitmap, type VectorRequest } from "./vector-pictures";
 import { deckText } from "./slide-text";
 import { officeImageBitmap } from "./image-bitmap";
@@ -46,7 +51,8 @@ type Size = { readonly width: number; readonly height: number };
 
 /**
  * A picture as the painter draws it: a bitmap, an SVG that the window rasterizes (a worker has no SVG decoder) with
- * the bitmap it last returned, or nothing when the browser cannot decode it.
+ * the bitmap it last returned, or nothing when the browser cannot decode it. An SVG that the file keeps beside a small
+ * picture starts with that one, whose size it keeps for tiles.
  */
 type Picture =
   | { readonly kind: "bitmap"; readonly bitmap: ImageBitmap; readonly size: Size }
@@ -55,6 +61,7 @@ type Picture =
       readonly blob: Blob;
       bitmap: ImageBitmap | undefined;
       failed: boolean;
+      readonly size?: Size;
     }
   | { readonly kind: "missing" };
 
@@ -72,15 +79,17 @@ void enginePort().then((port) =>
 
     await initWasm();
 
-    const bytes = new Uint8Array(input.bytes);
-    const handle = openPresentation(bytes);
+    const given = new Uint8Array(input.bytes);
+    const zip = await JSZip.loadAsync(given).catch(() => undefined);
+    const mended = await mendedDeck(given, zip).catch(() => given);
+    const { bytes, handle } = opened(mended, given);
     const snapshot = handle.snapshot();
     const text = deckText(bytes, snapshot);
-    const fonts = slideFonts(handle, workerFonts());
+    const fonts = slideFonts(handle, workerFonts(), await embeddedFonts(zip));
 
     await fonts.load(text);
 
-    state.deck = createDeck(handle, fonts.layout);
+    state.deck = createDeck(handle, fonts.layout, await sharpPictures(zip));
 
     const size = {
       width: snapshot.widthEmu / emuPerPixel,
@@ -99,9 +108,44 @@ void enginePort().then((port) =>
 
     return painted.kind === "painted" ? new Transfer(painted, [painted.bitmap]) : painted;
   },
+  lines: (input) => required().lines(input.index),
   vectors: (input) => required().vectors(input),
   }),
 );
+
+/** The lines of the text boxes that stand upright, a table's cells among them. */
+function linesOf(primitives: readonly SlidePrimitive[], slide: Size): SlideLine[] {
+  return primitives.flatMap((primitive): SlideLine[] => {
+    if (primitive.transform?.rotationDeg || primitive.transform?.flipH || primitive.transform?.flipV) return [];
+    if (primitive.kind === "table") return linesOf(primitive.primitives, slide);
+    if (primitive.kind !== "textBox") return [];
+
+    return primitive.lines.map((line) => {
+      const stops = new Map(line.caretStops.map((stop) => [stop.position, stop.x]));
+      const text = line.runs.map((run) => run.text).join("");
+      const lefts: number[] = [];
+
+      for (const run of line.runs) {
+        for (let at = 0; at < run.text.length; at++) lefts.push((stops.get(run.start + at) ?? run.x + (run.width * at) / run.text.length) / slide.width);
+      }
+
+      lefts.push((line.x + line.width) / slide.width);
+
+      return { text, top: line.y / slide.height, height: line.height / slide.height, lefts };
+    });
+  });
+}
+
+/** The mended deck, or the file as it is when the engine doesn't take the mends. */
+function opened(mended: Uint8Array, given: Uint8Array) {
+  try {
+    return { bytes: mended, handle: openPresentation(mended) };
+  } catch (error) {
+    if (mended === given) throw error;
+
+    return { bytes: given, handle: openPresentation(given) };
+  }
+}
 
 function required() {
   if (!state.deck) throw new Error("The worker holds no deck");
@@ -121,6 +165,7 @@ function workerFonts() {
 function createDeck(
   handle: PresentationHandle,
   layout: (index: number) => Promise<SlideDisplayList>,
+  sharp: SharpPictures,
 ) {
   // A frame depends on the slide alone, so a new scale or pixel ratio paints the frame laid out before.
   const frames = new Map<number, Promise<SlideDisplayList | undefined>>();
@@ -128,13 +173,18 @@ function createDeck(
   // The decoded bitmaps, least recently drawn first, which `trim` keeps within `pictureBudget`.
   const drawn = new Map<string, ImageBitmap>();
   const surface = new OffscreenCanvas(1, 1);
+  const brush = surface.getContext("2d");
+
+  if (brush) drawTextColours(brush);
 
   const frame = (index: number) => {
     const cached = frames.get(index);
 
     if (cached) return cached;
 
-    const laid = layout(index).catch(() => undefined);
+    const laid = layout(index)
+      .then((list) => (brush ? repainted(list, brush) : list))
+      .catch(() => undefined);
 
     frames.set(index, laid);
 
@@ -149,8 +199,16 @@ function createDeck(
 
     const source = await officeImageBitmap(blob).catch(() => undefined);
 
-    if (!source) return { kind: "missing" };
+    if (!source) {
+      // The small picture can't be shown, being too large or broken, but the drawing behind it may.
+      const lines = await sharp.at(asset);
+
+      return lines ? { kind: "vector", blob: lines, bitmap: undefined, failed: false } : { kind: "missing" };
+    }
     const size = { width: source.width, height: source.height };
+    const drawing = Math.max(size.width, size.height) < maxImageSide ? await sharp.at(asset) : undefined;
+
+    if (drawing) return { kind: "vector", blob: drawing, bitmap: source, failed: false, size };
     return { kind: "bitmap", bitmap: await bounded(source), size };
   };
 
@@ -174,7 +232,7 @@ function createDeck(
     }
     if (primitive.kind !== "image" || !primitive.tile || !primitive.assetId) return primitive;
     const found = await picture(primitive.assetId);
-    if (found.kind !== "bitmap") return primitive;
+    if (found.kind === "missing" || !found.size || !found.bitmap) return primitive;
     return {
       ...primitive,
       tile: {
@@ -186,6 +244,11 @@ function createDeck(
   };
 
   return {
+    lines: async (index: number): Promise<readonly SlideLine[]> => {
+      const laid = await frame(index);
+
+      return laid ? linesOf(laid.primitives, laid) : [];
+    },
     paint: async (index: number, density: number, signal: AbortSignal): Promise<SlidePainted> => {
       const laid = await frame(index);
 
@@ -231,11 +294,11 @@ function createDeck(
           return found.bitmap;
         }
 
-        if (found.kind === "missing" || found.failed) return null;
+        if (found.kind === "missing") return null;
 
         const need = needs.get(asset);
 
-        if (!covers(found.bitmap, need)) wanted.set(asset, { asset, blob: found.blob, size: need });
+        if (!found.failed && !covers(found.bitmap, need)) wanted.set(asset, { asset, blob: found.blob, size: need, only: !found.size });
 
         if (found.bitmap) {
           drawn.delete(asset);
@@ -303,7 +366,7 @@ function createDeck(
 
     /**
      * Keeps the window's rasterized SVG pictures in place of coarser ones. A finer one that a paint at a larger scale
-     * returned stays, and so does any one when the window could not rasterize the picture again.
+     * returned stays, and so does any one when the window could not rasterize the picture, which isn't asked for it again.
      */
     vectors: (bitmaps: readonly VectorBitmap[]) =>
       Promise.all(
@@ -312,14 +375,14 @@ function createDeck(
 
           if (found.kind !== "vector") return entry.bitmap?.close();
 
-          if (found.bitmap && (!entry.bitmap || covers(found.bitmap, entry.bitmap)))
-            return entry.bitmap?.close();
+          if (!entry.bitmap) return void (found.failed = true);
+
+          if (found.bitmap && covers(found.bitmap, entry.bitmap)) return entry.bitmap.close();
 
           found.bitmap?.close();
           drawn.delete(entry.asset);
           found.bitmap = entry.bitmap;
-          found.failed = !entry.bitmap;
-          if (entry.bitmap) drawn.set(entry.asset, entry.bitmap);
+          drawn.set(entry.asset, entry.bitmap);
         }),
       ).then(() => undefined),
   };

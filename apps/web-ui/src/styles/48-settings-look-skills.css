@@ -1,10 +1,8 @@
-/* The settings windows' new look: Settings, Skills (its header, the add menu,
-   the table and the lines above it) and a room's Skills page ---------------
-   Loaded after the look's other files, and built while the switch is off as
-   they are: every rule starts with .settings-dialog.settings-look-next, so
-   with it off nothing here applies. A room's Connectors page shares
-   .room-skills-section: rules for a room's Skills name it without
-   .room-connectors-section. */
+/* The settings windows' look: Settings, Skills (its header, the add menu, the
+   table and the lines above it) and a room's Skills page -------------------
+   Loaded after the look's other files, and every rule starts as in
+   44-settings-look.css. A room's Connectors page shares .room-skills-section:
+   rules for a room's Skills name it without .room-connectors-section. */
 
 /* The tag: its look is 44's, wherever the window shows it (the list, a
    room's rows, a skill's page and the review); 20 tall, 8 px after the name,
@@ -28,52 +26,6 @@
    words. */
 .settings-dialog.settings-look-next .skill-add-menu-wrap {
 	margin-left: 0;
-}
-
-/* The add menu: 6 px under its button, right edges aligned, the card's fill
-   and edge, radius 12, 200 to 280 wide; items 32 tall. */
-.settings-dialog.settings-look-next .skill-add-menu {
-	top: calc(100% + 6px);
-	right: 0;
-	min-width: 200px;
-	max-width: 280px;
-	gap: 0;
-	padding: 4px;
-	border: 1px solid var(--exx-border-card);
-	border-radius: 12px;
-	background: var(--exx-surface-card);
-	box-shadow: var(--exx-shadow-popover);
-}
-.settings-dialog.settings-look-next .skill-add-menu .menu-item {
-	box-sizing: border-box;
-	align-items: center;
-	height: 32px;
-	padding: 0 10px;
-	border: 0;
-	border-radius: 8px;
-	color: var(--fg);
-	font-family: var(--exx-font-sans);
-	font-size: 13px;
-	line-height: 20px;
-	font-weight: 400;
-	white-space: nowrap;
-	transition: background-color 100ms ease;
-}
-.settings-dialog.settings-look-next .skill-add-menu .menu-item:hover {
-	background: var(--exx-quiet-fill);
-}
-.settings-dialog.settings-look-next .skill-add-menu .menu-item:active {
-	background: color-mix(in srgb, var(--fg) 12%, transparent);
-}
-.settings-dialog.settings-look-next .skill-add-menu .menu-item:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: -2px;
-	background: var(--exx-quiet-fill);
-}
-@media (hover: none) {
-	.settings-dialog.settings-look-next .skill-add-menu .menu-item {
-		height: 44px;
-	}
 }
 
 /* The lines above the table: each message a strip in the tile's fill, its
@@ -119,7 +71,7 @@
 	background: color-mix(in srgb, var(--fg) 5%, var(--exx-surface-page));
 	color: var(--fg);
 	font-family: var(--exx-font-sans);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	font-weight: 400;
 }
@@ -130,7 +82,7 @@
 	height: 8px;
 	margin: 0 2px;
 	border-radius: 50%;
-	background: var(--exx-action-primary-bg);
+	background: var(--exx-unseen);
 }
 .settings-dialog.settings-look-next .skill-message-done::before {
 	background: var(--success);
@@ -158,9 +110,6 @@
 .settings-dialog.settings-look-next .skill-table-head {
 	display: none;
 }
-.settings-dialog.settings-look-next .skill-table > .skill-table-head + * {
-	border-top: 0;
-}
 .settings-dialog.settings-look-next .skill-table .skill-row {
 	position: relative;
 	isolation: isolate;
@@ -168,16 +117,11 @@
 	grid-template-columns: minmax(0, 1fr) 16px;
 	column-gap: 12px;
 	row-gap: 0;
-	min-height: 64px;
-	padding: 12px 0;
+	min-height: 48px;
+	padding: 5px 0;
 	background: none;
 	border-radius: 0;
 	outline: none;
-}
-/* A row in its line takes the divider into its height, as a row of its own
-   does: the rows stay where they are when an update shows. */
-.settings-dialog.settings-look-next .skill-row-line + .skill-row-line {
-	margin-top: -1px;
 }
 /* With Update in the chevron's place, the row leaves its button's room. */
 .settings-dialog.settings-look-next .skill-table .skill-row:has(> .skill-table-update-slot.has-update) {
@@ -221,7 +165,7 @@
 	grid-column: 1;
 	grid-row: 1;
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 }
@@ -235,7 +179,7 @@
 }
 .settings-dialog.settings-look-next .skill-table-cell {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .skill-table-facts > .skill-table-cell:empty {
@@ -283,7 +227,7 @@
 	position: relative;
 	padding-left: 18px;
 	color: var(--fg-soft);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	white-space: normal;
 }
@@ -344,22 +288,19 @@
    description on one line ending in "..." (whole in its tip), the switch at
    the row's end. */
 .settings-dialog.settings-look-next .room-skills-section:not(.room-connectors-section) .settings-row.room-skill {
-	min-height: 64px;
+	min-height: 48px;
 	/* 10 above and below the name's target, which stays 44 tall for a finger. */
-	padding-block: 10px;
+	padding-block: 5px;
 }
 /* A row under another has the line on its top edge: one less above, so a row
    with the target stays 64 as the others are. */
-.settings-dialog.settings-look-next .room-skills-section:not(.room-connectors-section) .settings-row.room-skill + .settings-row.room-skill {
-	padding-top: 9px;
-}
 .settings-dialog.settings-look-next .room-skill-head {
 	flex-wrap: nowrap;
 	gap: 8px;
 }
 .settings-dialog.settings-look-next .room-skill-label {
 	min-width: 0;
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -472,7 +413,7 @@
 :root:root:root .settings-dialog.settings-look-next {
 	/* SKILLS: what updated by itself is a card with its Close at the end. */
 	& .skill-auto-notice {
-		display: flex; align-items: flex-start; gap: 12px; max-width: none; margin: 0; padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); color: var(--exx-text); font-size: 13.5px; line-height: 20px;
+		display: flex; align-items: flex-start; gap: 12px; max-width: none; margin: 0; padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); color: var(--exx-text); font-size: var(--size-small); line-height: 18px;
 		& > p { flex: 1; margin: 0; font: inherit; color: inherit; }
 		& > .rs-btn { flex: none; --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; margin: -5px -10px -5px auto; color: var(--exx-text-muted); }
 	}

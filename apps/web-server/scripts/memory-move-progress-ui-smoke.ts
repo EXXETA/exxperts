@@ -21,14 +21,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { authedFetch, type AuthedFetchInit, freePort, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
-import { markWhatsNewSeen } from "./smoke-open-app.js";
+import { markWhatsNewSeen, openRoomPanel, withPanelClosed } from "./smoke-open-app.js";
 import { factsReply, OLD_NOTES_TASK, oldNotesSplitReply, plantLearnStart, plantMemoryOn, plantOldNotes, startLearnModel, SUMMARIES_TASK, summariesFactsReply, writeLearnModelSettings } from "./smoke-learn-model.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { desktop } from "./settings-look-smoke-parts.js";
-import { OPEN_EVERY_TOPIC, ADD_LINE, memoryPanel, noteRow, toMemory, toView } from "./memory-panel-smoke-parts.js";
-import { ARCHIVED_NOTES_LABEL, HISTORY_UNDO_LABEL, MEMORY_HISTORY_LABEL, MEMORY_SWITCH_LABEL, moveProgressSentence, SAVED_SUMMARIES_HEAD, UPGRADE_DONE_LINE, UPGRADE_UNDONE_LINE } from "../../web-ui/src/memory-surface-copy.js";
+import { ADD_LINE, memoryPanel, noteRow, pressLearning, toMemory, toView } from "./memory-panel-smoke-parts.js";
+import { PANEL_HEAD } from "../../web-ui/src/memory-panel-words.js";
+import { ARCHIVED_NOTES_LABEL, HISTORY_UNDO_LABEL, MEMORY_HISTORY_LABEL, moveProgressSentence, SAVED_SUMMARIES_HEAD, UPGRADE_DONE_LINE, UPGRADE_UNDONE_LINE } from "../../web-ui/src/memory-surface-copy.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -92,7 +93,7 @@ function plantSummaries(file: string, facts: string[]): void {
 	fs.writeFileSync(file, `${before.slice(0, at)}## Recent Context\n\n${blocks.join("\n\n")}\n${next >= 0 ? `\n${rest.slice(next)}` : ""}`);
 }
 
-const THREE_FACTS = ["the courier is Hermes", "the budget is 4200 euros", "the office is in Kiel"];
+const THREE_FACTS = ["the courier is Zelvik", "the budget is 4200 euros", "the office is in Kiel"];
 /** Ten older notes, one call of the move: each note splits in two. */
 const olderNotes = () => Array.from({ length: 10 }, (_, n) => `shelf ${n} holds paper; shelf ${n} is by the door`);
 /** Two older notes, each too long to share a call with the other: two calls of the move, out at once, and neither changes. */
@@ -129,7 +130,6 @@ async function openMemoryTab(browser: Browser, room: string): Promise<Page> {
 	await markWhatsNewSeen(baseUrl);
 	const context = await browser.newContext({ ...desktop(), viewport: DESK });
 	await context.addInitScript("globalThis.__name = (target) => target");
-	await context.addInitScript(OPEN_EVERY_TOPIC);
 	const page = await context.newPage();
 	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
@@ -142,7 +142,7 @@ const DESK = { width: 1280, height: 900 };
 const PHONE = { width: 390, height: 844 };
 
 async function showTab(page: Page): Promise<void> {
-	if (!(await page.locator(".attachments-browser").first().isVisible())) await page.locator(".attachments-entry").click();
+	if (!(await page.locator(".attachments-browser").first().isVisible())) await openRoomPanel(page, "Files");
 	await toMemory(page);
 	await memoryPanel(page).locator(".memory-notes").waitFor({ timeout: 15_000 });
 }
@@ -154,7 +154,8 @@ const MEMORY_OFF = moveProgressSentence({ state: "memory-off", done: 0, of: 0 })
 const switchFile = (agentId: string) => path.join(agentsRoot, agentId, "runtime", "memory-switch.json");
 const turnMemoryOff = (agentId: string) => fs.writeFileSync(switchFile(agentId), `${JSON.stringify({ schemaVersion: 1, on: false, changedAt: new Date().toISOString() })}\n`);
 const moveLine = (page: Page) => memoryPanel(page).locator(".memory-notes-line").filter({ hasText: /this room's memory/i });
-const addLine = (page: Page) => memoryPanel(page).getByRole("textbox", { name: ADD_LINE, exact: true });
+/** The way to add a note: Add beside the notes, or the open field of a room that knows nothing yet. */
+const addLine = (page: Page) => memoryPanel(page).getByRole("button", { name: "Add a note", exact: true }).or(memoryPanel(page).getByRole("textbox", { name: ADD_LINE, exact: true }));
 const archivedFold = (page: Page) => memoryPanel(page).getByRole("button", { name: new RegExp(`^${ARCHIVED_NOTES_LABEL}`) });
 
 /** Waits until the tab's line says `words`. */
@@ -165,7 +166,6 @@ async function lineSays(page: Page, words: string): Promise<void> {
 		return said.length === 1 && said[0] === words;
 	}, `the Memory tab says "${words}"`, 15_000).catch((error) => { throw new Error(`${(error as Error).message}, got ${JSON.stringify(said)}`); });
 }
-const headButton = (page: Page, name: string) => memoryPanel(page).locator(".att-head").getByRole("button", { name, exact: true });
 /**
  * Waits until the tab says `words` and shows nothing else: no button, no line to add a note, no topic, no note, no
  * archive, no search, no History.
@@ -173,9 +173,9 @@ const headButton = (page: Page, name: string) => memoryPanel(page).locator(".att
 async function onlyTheLine(page: Page, words: string): Promise<void> {
 	await lineSays(page, words);
 	const shown = (await memoryPanel(page).locator(".memory-notes").innerText()).trim();
-	assert(shown === words, `the tab shows the line alone, got ${JSON.stringify(shown.slice(0, 300))}`);
+	assert(shown.replace(/\n+/g, "\n") === `${PANEL_HEAD}\n${words}`, `the tab shows its heading and the line alone, got ${JSON.stringify(shown.slice(0, 300))}`);
 	assert((await memoryPanel(page).locator(".memory-notes button").count()) === 0, "the line has no button");
-	const parts = { add: await addLine(page).count(), topics: await memoryPanel(page).locator(".note-topic").count(), notes: await memoryPanel(page).locator(".note").count(), archive: await archivedFold(page).count(), search: await headButton(page, "Search").count(), history: await headButton(page, MEMORY_HISTORY_LABEL).count() };
+	const parts = { add: await addLine(page).count(), topics: await memoryPanel(page).locator(".note-topic").count(), notes: await memoryPanel(page).locator(".note").count(), archive: await archivedFold(page).count(), search: await memoryPanel(page).getByRole("button", { name: "Search", exact: true }).count(), history: await memoryPanel(page).locator(`button[title^="${MEMORY_HISTORY_LABEL}"]`).count() };
 	assert(Object.values(parts).every((count) => count === 0), `nothing of the notes is shown, got ${JSON.stringify(parts)}`);
 }
 /** The line alone at desktop width, then at phone width; the page is left at desktop width. */
@@ -258,7 +258,7 @@ let shared: ReturnType<typeof startSmokeServer> | undefined;
 let browser: Browser | undefined;
 try {
 	({ server: desk, baseUrl } = await startServer(false));
-	browser = await chromium.launch();
+	browser = withPanelClosed(await chromium.launch());
 
 	// --- three saved summaries and ten older notes: four steps, the summaries in one call, the older notes in another ---
 	{
@@ -299,7 +299,7 @@ try {
 			await notesAlone(page, "once the move has ended");
 			let parts = {};
 			await waitUntil(async () => {
-				parts = { fromSummary: await noteRow(page, "the courier is Hermes.").count(), archive: await archivedFold(page).count(), history: await headButton(page, MEMORY_HISTORY_LABEL).count() };
+				parts = { fromSummary: await noteRow(page, "the courier is Zelvik.").count(), archive: await archivedFold(page).count(), history: await memoryPanel(page).locator(`button[title^="${MEMORY_HISTORY_LABEL}"]`).count() };
 				return Object.values(parts).every((count) => count === 1);
 			}, "a note from a summary, the archive and History show", 15_000).catch((error) => { throw new Error(`${(error as Error).message}, got ${JSON.stringify(parts)}`); });
 			await waitUntil(async () => (await moveOf(agentId)) === undefined, "nothing in the answer", 15_000).catch(() => moveIs(agentId, undefined, "nothing in the answer"));
@@ -317,7 +317,7 @@ try {
 			const said = (await changes.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 			const update = changes.filter({ hasText: UPGRADE_DONE_LINE });
 			assert((await update.count()) === 1 && (await update.locator("button").count()) === 0, `the update is one row with no Undo, got ${JSON.stringify(said)}`);
-			assert(!said.some((text) => /courier|Hermes|shelf/.test(text)), `no row says a note the update wrote or changed, got ${JSON.stringify(said)}`);
+			assert(!said.some((text) => /courier|Zelvik|shelf/.test(text)), `no row says a note the update wrote or changed, got ${JSON.stringify(said)}`);
 			for (const text of ["The keys are at reception.", "The van is parked in bay 4."]) {
 				assert((await changes.filter({ hasText: text }).getByRole("button", { name: new RegExp(`^${HISTORY_UNDO_LABEL}: `) }).count()) === 1, `"${text}" keeps its Undo, got ${JSON.stringify(said)}`);
 			}
@@ -455,10 +455,9 @@ try {
 			assert(model.learnCalls.length === calls && !fs.existsSync(recordFile(agentId)), "no call and no record: nothing starts with Memory off");
 			await onlyTheLine(page, MEMORY_OFF);
 			// Turned on in the page, the tab follows with no reload; off again, the same.
-			const memorySwitch = page.getByRole("switch", { name: MEMORY_SWITCH_LABEL });
-			await memorySwitch.click();
+			await pressLearning(page);
 			await onlyTheLine(page, OWED);
-			await memorySwitch.click();
+			await pressLearning(page);
 			await onlyTheLine(page, MEMORY_OFF);
 		});
 		await page.context().close();

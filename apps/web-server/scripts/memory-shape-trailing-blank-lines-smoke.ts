@@ -5,10 +5,9 @@
 // exponential in the run's length: twenty-four blank lines took a tenth of a
 // second, thirty took ten, forty did not come back. Every stamp written before
 // 0.12.0 left one more blank line after "## Chronos", so an old room could
-// carry exactly that run, and the two Memory routes that measure every room
-// took minutes. The function is now two scans that produce the same bytes.
+// carry exactly that run, and measuring every room took minutes. The function is now two scans that produce the same bytes.
 //
-// Three things are pinned here. First, the two shapes agree: the old regex is
+// Two things are pinned here. First, the two shapes agree: the old regex is
 // kept locally as the oracle and compared with the product function on
 // thousands of seeded random strings over the five characters that matter,
 // plus the hand-picked edges (a trailing space on a content line stays, a lone
@@ -16,37 +15,11 @@
 // the product paths that count memory (metrics, the memory map, the
 // section split) finish in milliseconds on a Chronos with forty blank lines
 // and content after them, with the run inside a section body too, and with
-// `\r\n` endings. Third, the overview the Memory
-// tab asks for is built in milliseconds over a real room in a temp HOME whose
-// memory file carries that run.
-//
-// Everything runs in-process; the overview is read
-// through the same function the route calls, so no server is started.
+// `\r\n` endings.
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { performance } from "node:perf_hooks";
 
-const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "memory-shape-trailing-blank-lines-smoke-home-"));
-const agentDir = path.join(tempHome, ".exxperts", "agent");
-const smokeAppDir = path.join(tempHome, ".exxperts", "app");
-const root = path.join(smokeAppDir, "personalized-agents");
-process.env.HOME = tempHome;
-process.env.USERPROFILE = tempHome;
-fs.mkdirSync(smokeAppDir, { recursive: true });
-fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
-fs.writeFileSync(
-	path.join(smokeAppDir, "openai-compatible-ai-profile.json"),
-	JSON.stringify({ profileId: "openai-compatible", providerId: "openai-compatible", label: "Synthetic Gateway", roomModels: [{ modelId: "gpt-5.5" }], maintenanceModel: "gpt-5.5" }, null, 2),
-);
-fs.writeFileSync(path.join(smokeAppDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2));
-process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
-process.env.EXXETA_PERSISTENT_AGENTS_ROOT = root;
-
 const { buildMemoryMap, extractMemorySourceParts, extractTopLevelSectionBlocks, memoryMetrics, trimSectionTrailingBlankLines } = await import("../src/memory-shape.js");
-const { buildMemoryOverview } = await import("../src/memory-api.js");
-const { createPersistentAgentFromScaffoldInput } = await import("../src/persistent-agents.js");
 
 /** The shape the function had: the oracle every random string is checked against. */
 const oldTrim = (text: string): string => text.replace(/(\r?\n\s*)+$/, "");
@@ -131,7 +104,7 @@ function randomString(next: () => number): string {
 
 const show = (text: string) => JSON.stringify(text);
 
-try {
+{
 	// --- 1. The two shapes agree ---------------------------------------------------
 	//     The oracle is the old regex on strings short enough for it to answer.
 	const fixedCases: Array<[string, string]> = [
@@ -178,21 +151,5 @@ try {
 		console.log(`${shape.name}: metrics ${ms(metrics.ms)}, map ${ms(map.ms)}, sections ${ms(blocks.ms)}, parts ${ms(parts.ms)}`);
 	}
 
-	// --- 4. The overview over a real room --------------------------------------------
-	//     buildMemoryOverview is what GET /api/memory/overview returns and what
-	//     GET /api/memory/room-memory starts from; it measures every room.
-	const created = createPersistentAgentFromScaffoldInput({ displayName: "Trailing Blank Lines Smoke Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
-	const agentId = created.agent.agentId;
-	const l1bPath = path.join(root, agentId, "L1b", "current.md");
-	fs.writeFileSync(l1bPath, memoryFixture(agentId, { chronosRun: BLANK_RUN, bodyRun: 0, eol: "\n" }), { mode: 0o600 });
-	const overview = timed(() => buildMemoryOverview("every room"));
-	const room = overview.result.rooms.find((entry) => entry.id === agentId);
-	check(room !== undefined && overview.result.totals.rooms === 1, "the overview lists the room whose Chronos carries the run");
-	check(overview.ms < FAST_MS, `the overview over that room is built in ${ms(overview.ms)}, in-process, no server`);
-	check(room !== undefined && room.l1bTokens > 0 && room.composition.chronos > 0, `the room's Chronos is measured, not skipped: ${room?.composition.chronos} tokens`);
-	console.log(`overview over one room with the run: ${ms(overview.ms)}`);
-
 	console.log(`memory-shape-trailing-blank-lines-smoke: ${passes}/${passes} checks passed`);
-} finally {
-	fs.rmSync(tempHome, { recursive: true, force: true });
 }

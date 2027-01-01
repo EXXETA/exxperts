@@ -1,8 +1,10 @@
-import { findBackgroundRunByScheduledOccurrence } from "./background-runs.js";
+import { BackgroundRunTakenError, findBackgroundRunByScheduledOccurrence } from "./background-runs.js";
 import type { BackgroundRunStatus } from "./background-runs.js";
 import { createScheduledPromptBackgroundRunPreflight } from "./scheduled-prompt-runs.js";
 import {
 	computePersistentRoomScheduleDueOccurrence,
+	markPersistentRoomOnceJobRan,
+	onceJobRan,
 	readPersistentRoomScheduleStore,
 	validatePersistentRoomScheduleRoomId,
 } from "../../../pi-package/extensions/schedule-prompt/index.js";
@@ -101,6 +103,16 @@ function safeErrorMessage(error: unknown): string {
 	return message.trim() || "unknown error";
 }
 
+/** The run is made by now, and it is what counts: a list that can't be written doesn't stop it. */
+function noteOnceRan(roomId: string, job: { id: string; type: PersistentRoomScheduleType }, dueAt: string): void {
+	if (job.type !== "once") return;
+	try {
+		markPersistentRoomOnceJobRan(roomId, job.id, dueAt);
+	} catch (error) {
+		console.warn(`[schedule] couldn't note that a one-time task ran: ${safeErrorMessage(error)}`);
+	}
+}
+
 export function scanPersistentRoomScheduleDueRuns(input: ScanPersistentRoomScheduleDueRunsInput): PersistentRoomScheduleDueScanResult {
 	const roomId = validatePersistentRoomScheduleRoomId(input.roomId);
 	const now = normalizeNow(input.now);
@@ -150,6 +162,7 @@ export function scanPersistentRoomScheduleDueRuns(input: ScanPersistentRoomSched
 					type: job.type,
 					action: "not_due",
 					reason: "not_due",
+					...(job.type === "once" && job.nextRunAt ? { dueAt: job.nextRunAt } : {}),
 				});
 				continue;
 			}
@@ -180,6 +193,7 @@ export function scanPersistentRoomScheduleDueRuns(input: ScanPersistentRoomSched
 		summary.due += 1;
 		const duplicate = findBackgroundRunByScheduledOccurrence({ roomId, schedulerJobId: job.id, dueAt });
 		if (duplicate) {
+			if (!dryRun) noteOnceRan(roomId, job, dueAt);
 			summary.duplicates += 1;
 			result.items.push({
 				scheduleId: job.id,
@@ -190,6 +204,11 @@ export function scanPersistentRoomScheduleDueRuns(input: ScanPersistentRoomSched
 				reason: "duplicate_scheduled_occurrence",
 				duplicateRunId: duplicate.runId,
 			});
+			continue;
+		}
+		if (onceJobRan(job, dueAt)) {
+			summary.duplicates += 1;
+			result.items.push({ scheduleId: job.id, name: job.name, type: job.type, dueAt, action: "duplicate", reason: "once_ran_before" });
 			continue;
 		}
 		if (dryRun) {
@@ -224,6 +243,7 @@ export function scanPersistentRoomScheduleDueRuns(input: ScanPersistentRoomSched
 				dueAt,
 				now,
 			});
+			noteOnceRan(roomId, job, dueAt);
 			summary.created += 1;
 			countCreatedStatus(summary, preflight.run.status);
 			result.items.push({
@@ -237,6 +257,12 @@ export function scanPersistentRoomScheduleDueRuns(input: ScanPersistentRoomSched
 				runStatus: preflight.run.status,
 			});
 		} catch (error) {
+			// Another copy of the app on this data folder made this due time's run in the same moment.
+			if (error instanceof BackgroundRunTakenError) {
+				summary.duplicates += 1;
+				result.items.push({ scheduleId: job.id, name: job.name, type: job.type, dueAt, action: "duplicate", reason: "duplicate_scheduled_occurrence", duplicateRunId: error.runId });
+				continue;
+			}
 			summary.errors += 1;
 			result.items.push({
 				scheduleId: job.id,

@@ -314,9 +314,12 @@ try {
 		const host = { Host: `localhost:${port}` };
 		assert((await rawRequest(own, port, "/healthz", host)).status === 200, "/healthz through the address answers 200");
 		const exchange = await rawRequest(own, port, `/auth/session?token=${SMOKE_AUTH_TOKEN}`, host);
-		const cookie = ([] as string[]).concat(exchange.headers["set-cookie"] ?? []).join("; ");
-		assert(exchange.status === 302 && cookie.includes(`exxperts_auth=${SMOKE_AUTH_TOKEN}`), `the sign-in link signs in, got ${exchange.status} ${cookie}`);
-		const signedIn = { ...host, Cookie: `exxperts_auth=${SMOKE_AUTH_TOKEN}` };
+		const cookie = String(exchange.headers["set-cookie"]).split(";")[0]!;
+		const code = /^\/\?signed-in=(.+)$/.exec(String(exchange.headers.location))?.[1];
+		assert(exchange.status === 302 && cookie.startsWith(`exxperts_auth_${port}=`) && code, `the sign-in link signs in, got ${exchange.status} to ${withoutSignInTokens(String(exchange.headers.location))}`);
+		const keyed = await fetch(`http://127.0.0.1:${port}/auth/page-key`, { method: "POST", headers: { Cookie: cookie, Origin: `http://localhost:${port}`, "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+		const { key } = await keyed.json() as { key: string };
+		const signedIn = { ...host, Cookie: cookie, "X-Exxperts-Page-Key": key };
 		assert((await rawRequest(own, port, "/api/persistent-agents", signedIn)).status === 200, "a signed-in request answers 200");
 		assert((await rawRequest(own, port, "/api/persistent-agents", host)).status === 401, "without the token 401");
 

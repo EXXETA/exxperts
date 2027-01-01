@@ -4,40 +4,30 @@
 // room-from-room-kill-ticked-hard-line-smoke.ts, one row each, so each ends
 // inside the smoke runner's time limit.
 //
-// Each cut runs in a child of this file, on its own copy of one prepared home,
-// and its next start is another child, as kill-at-write-harness.ts runs a
-// server's; the cuts run in that harness's pool, which each smoke hands to
-// cutRunner.
+// Each cut runs in a child of its own (room-from-room-kill-child.ts), on its
+// own copy of one prepared home, and its next start is another child, as
+// kill-at-write-harness.ts runs a server's; the cuts run in that harness's
+// pool, which each smoke hands to cutRunner. The child is packed into one file
+// first: loading the server's modules one by one was most of these smokes' work.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
 
+import { KILL_SOURCE, killTicked, type KillFacts } from "./room-from-room-kill-words.js";
+import { packChild } from "./smoke-packed-child.js";
 import { SMOKE_SERVER_AUTH_ENV } from "./smoke-server-process.js";
 
 export function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
-/** A child run's last line on stderr when it ended by itself; process.exit never prints it. */
-export const ENDED_BY_ITSELF = "room-from-room child: ended by itself";
-/**
- * How long a child run may take before it is killed and its cut fails. On a Mac the 626 children of M3 took 0.8 to
- * 4.8 s each and the 210 of M18 0.9 to 2.1 s; the smoke runner ends a smoke at 600 s, and M3 took up to 330 s on the
- * gate, so a stuck child still fails its row with its own line inside that.
- */
-export const CHILD_CAP_MS = 90_000;
-
 const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
-// A child run of this file: "create" makes a room from the kill source and "undo" undoes it, each may be killed at a
-// write; "check" is the next start, which scans for due tasks, sends the same request again and says what each room holds.
-const CHILD = process.env.ROOM_FROM_ROOM_CHILD as "create" | "undo" | "check" | undefined;
-export const tempRoot = CHILD ? "" : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-room-from-room-")));
-const home = CHILD ? process.env.ROOM_FROM_ROOM_HOME! : path.join(tempRoot, "home");
+export const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-room-from-room-")));
+const home = path.join(tempRoot, "home");
 const agentDir = path.join(home, ".exxperts", "agent");
 const appDir = path.join(home, ".exxperts", "app");
 const agentsRoot = path.join(appDir, "personalized-agents");
@@ -72,148 +62,24 @@ const provider = http.createServer((req, res) => {
 		res.end();
 	});
 });
-if (!CHILD) await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
-const providerPort = CHILD ? 0 : (provider.address() as AddressInfo).port;
+await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+const providerPort = (provider.address() as AddressInfo).port;
 const MODEL = { provider: "fake-gpt", model: "gpt-fake" };
-if (!CHILD) fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { "fake-gpt": { name: "Fake GPT", baseUrl: `http://127.0.0.1:${providerPort}/v1`, api: "openai-completions", models: [{ id: "gpt-fake", name: "GPT Fake", input: ["text"], contextWindow: 128000, maxTokens: 16000 }] } } }, null, 2), { mode: 0o600 });
-if (!CHILD) fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ "fake-gpt": { type: "api_key", key: "synthetic-gpt" } }, null, 2), { mode: 0o600 });
-if (!CHILD) fs.writeFileSync(path.join(appDir, "custom-ai-profiles.json"), JSON.stringify({ version: 1, profiles: [{ id: "custom-fake-gpt", providerId: "fake-gpt", label: "Fake GPT", roomModels: ["gpt-fake"], learnModel: "gpt-fake", reviewMemoryModel: "gpt-fake" }] }, null, 2), { mode: 0o600 });
-if (!CHILD) fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "custom-fake-gpt" }, null, 2), { mode: 0o600 });
+fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { "fake-gpt": { name: "Fake GPT", baseUrl: `http://127.0.0.1:${providerPort}/v1`, api: "openai-completions", models: [{ id: "gpt-fake", name: "GPT Fake", input: ["text"], contextWindow: 128000, maxTokens: 16000 }] } } }, null, 2), { mode: 0o600 });
+fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ "fake-gpt": { type: "api_key", key: "synthetic-gpt" } }, null, 2), { mode: 0o600 });
+fs.writeFileSync(path.join(appDir, "custom-ai-profiles.json"), JSON.stringify({ version: 1, profiles: [{ id: "custom-fake-gpt", providerId: "fake-gpt", label: "Fake GPT", roomModels: ["gpt-fake"], learnModel: "gpt-fake", reviewMemoryModel: "gpt-fake" }] }, null, 2), { mode: 0o600 });
+fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "custom-fake-gpt" }, null, 2), { mode: 0o600 });
 
 // This process's own modules read the throwaway home, so they load only after it is set.
 await import("../src/server-load-order.js");
-const { app, AUTH_HEADER_NAME, AUTH_TOKEN } = await import("../src/server-app.js");
+const { app } = await import("../src/server-app.js");
 const { remoteRoomExposure } = await import("../src/request-checks.js");
 for (const name of ["room-routes", "room-schedule-routes", "room-runtime-routes", "room-thread-routes", "room-settings-routes", "memory-routes"]) await import(`../src/${name}.js`);
 app.log.level = "silent";
 const agents = await import("../src/persistent-agents.js");
 const roomModels = await import("../src/room-models.js");
-const memoryEntries = await import("../src/memory-entries.js");
 const shelf = await import("../src/persistent-room-shelf.js");
-const { setRoomBoxForTests } = await import("../src/room-box/box-available.js");
 const schedules = await import("../../../pi-package/extensions/schedule-prompt/index.js");
-const runs = await import("../src/background-runs.js");
-const { scanPersistentRoomScheduleDueRuns } = await import("../src/persistent-room-schedule-due-scan.js");
-
-// --- The kill rows' child runs ------------------------------------------------------------------------------
-
-const KILL_SOURCE = "kill-source";
-const KILL_TARGET = "Kill Target";
-const KILL_DUE = new Date(Date.UTC(2026, 10, 9, 10, 5));
-/** Whether the kill rows' Create ticks the open items and scheduled tasks too (M18): its child runs inherit it. */
-const killTicked = () => process.env.ROOM_FROM_ROOM_TICKED === "1";
-/** The kill rows' Create, as the page sends it: everything ticked, its own id, nothing moved. */
-const KILL_CREATE = { name: KILL_TARGET, folder: { kind: "later" }, bring: { files: true, notes: true, instructions: true, skills: true, connectors: true, quote: true, items: killTicked(), tasks: killTicked() }, requestId: "kill-create-request" };
-/** What the old room holds that a Create or an Undo must leave as it was, read from its files: its notes, its tasks with their next times, and its lines. */
-function killFacts(roomId: string): { notes: string; tasks: string; lines: string[] } {
-	const dir = path.join(agentsRoot, roomId);
-	let notes = "";
-	try {
-		notes = JSON.stringify(memoryEntries.parseMemoryDocument(fs.readFileSync(path.join(dir, "L1b", "current.md"), "utf-8")).topics.map((topic) => [topic.section, topic.title, topic.entries.map((entry) => [entry.id, entry.text, entry.status ?? null])]));
-	} catch { /* no memory */ }
-	let tasks = "";
-	try {
-		tasks = JSON.stringify(JSON.parse(fs.readFileSync(schedules.persistentRoomScheduleStorePath(roomId), "utf-8")).jobs.map((job: any) => [job.id, job.name, job.enabled, job.nextRunAt]));
-	} catch { /* no store */ }
-	const lines: string[] = [];
-	for (const file of [...(fs.existsSync(path.join(dir, "runtime", "threads")) ? fs.readdirSync(path.join(dir, "runtime", "threads")).filter((name) => name.endsWith(".json")).map((name) => path.join(dir, "runtime", "threads", name)) : []), path.join(dir, "runtime", "held-room-lines.json")]) {
-		try {
-			const raw = JSON.parse(fs.readFileSync(file, "utf-8"));
-			for (const item of [...(raw.items ?? []), ...(raw.lines ?? [])]) lines.push(String(item?.id));
-		} catch { /* none there */ }
-	}
-	return { notes, tasks, lines: lines.sort() };
-}
-
-/** Where the kill rows' rooms stand, read from the files: the new room is `kill-target` once there. */
-function killState(): Record<string, unknown> {
-	const target = fs.readdirSync(agentsRoot).find((name) => name.startsWith("kill-target") && !name.includes(".purging-")) ?? null;
-	const there = target !== null && fs.existsSync(path.join(agentsRoot, target, "agent.json"));
-	const text = (roomId: string) => {
-		try {
-			return fs.readFileSync(path.join(agentsRoot, roomId, "L1b", "current.md"), "utf-8");
-		} catch {
-			return "";
-		}
-	};
-	const jobs = (roomId: string): any[] => {
-		try {
-			return JSON.parse(fs.readFileSync(schedules.persistentRoomScheduleStorePath(roomId), "utf-8")).jobs ?? [];
-		} catch {
-			return [];
-		}
-	};
-	const newId = target ?? "kill-target";
-	const lines = killFacts(KILL_SOURCE).lines;
-	return {
-		there,
-		target,
-		itemNew: there && text(newId).includes("KILLITEM"),
-		jobsNew: there ? jobs(newId).length : 0,
-		line: there ? lines.includes(`started_here_${newId}`) : null,
-		// Once no room is there, no line names one: a line of a room undone is gone.
-		strayLine: !there && lines.some((id) => id.startsWith("started_here_")),
-		// Nor does any task wait for the next room of its id.
-		strayTasks: !there && jobs("kill-target").length > 0,
-		facts: killFacts(KILL_SOURCE),
-	};
-}
-
-// The rows judge a Mac's new room, and so do the child runs, which answer before any row: on Windows a Create would
-// otherwise wait for the box's check at start, which no child runs.
-setRoomBoxForTests({ platform: "darwin", windows: null });
-
-const asPage = (method: "POST", url: string, payload: object) => app.inject({ method, url, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN }, payload });
-
-// A child run ends by itself once nothing is left to run, never through process.exit: on the Node the gate runs
-// (24.14.1), process.exit stops V8's worker threads before its heap, and one of them waiting for the main thread to
-// collect garbage then waits forever (memory-changes-child.ts says how it was sampled). Ending by itself, Node tears
-// the heap down first. Its last line on stderr says it ended so, which process.exit never prints.
-if (CHILD) process.once("beforeExit", () => process.stderr.write(`${ENDED_BY_ITSELF}\n`));
-
-if (CHILD === "create") {
-	// What the old room holds before: every Create and every Undo leaves exactly this. Written outside the counted folder.
-	fs.writeFileSync(path.join(home, "before.json"), JSON.stringify(killFacts(KILL_SOURCE)));
-	fs.writeFileSync(process.env.KILL_ARM!, "armed\n");
-	const answer = await asPage("POST", `/api/persistent-agents/${KILL_SOURCE}/new-room`, KILL_CREATE);
-	console.log(`CREATED ${answer.statusCode} ${JSON.parse(answer.body || "{}").code ?? ""}`);
-	// Right after the answer, as she finds the rooms.
-	console.log(`STATE ${JSON.stringify(killState())}`);
-} else if (CHILD === "undo") {
-	// Undo of the Create a template holds, the new room unused: the old room asks, as the page does.
-	fs.writeFileSync(process.env.KILL_ARM!, "armed\n");
-	const answer = await asPage("POST", `/api/persistent-agents/${KILL_SOURCE}/new-room/undo`, { room: "kill-target" });
-	console.log(`UNDONE ${answer.statusCode} ${JSON.parse(answer.body || "{}").code ?? ""}`);
-	// Right after the answer, as she finds the rooms.
-	console.log(`STATE ${JSON.stringify(killState())}`);
-} else if (CHILD === "check") {
-	// The next start: a due scan of each room first, as the scan loop may run before anything reads the rooms.
-	const target = fs.readdirSync(agentsRoot).find((name) => name.startsWith("kill-target") && !name.includes(".purging-")) ?? null;
-	const scans = [KILL_SOURCE, ...(target ? [target] : [])].map((roomId) => scanPersistentRoomScheduleDueRuns({ roomId, now: KILL_DUE }).summary.created);
-	// Then the same request sent again, as the page sends it after an answer that never came.
-	const again = process.env.KILL_AGAIN === "undo"
-		? await asPage("POST", `/api/persistent-agents/${KILL_SOURCE}/new-room/undo`, { room: target ?? "kill-target" })
-		: await asPage("POST", `/api/persistent-agents/${KILL_SOURCE}/new-room`, KILL_CREATE);
-	const after = fs.readdirSync(agentsRoot).find((name) => name.startsWith("kill-target") && !name.includes(".purging-")) ?? null;
-	const runsIn = (roomId: string) => runs.listBackgroundRuns({ scope: { kind: "persistent-room", roomId }, kind: "scheduled-prompt", limit: 500 }).length;
-	console.log(`CHECK ${JSON.stringify({
-		scans,
-		again: answerOf(again),
-		runsOld: runsIn(KILL_SOURCE),
-		runsNew: after ? runsIn(after) : 0,
-		hidden: after ? remoteRoomExposure.isHidden(after) : null,
-		sourceHidden: remoteRoomExposure.isHidden(KILL_SOURCE),
-		state: killState(),
-	})}`);
-}
-
-function answerOf(answer: { statusCode: number; body: string }): string {
-	let code = "";
-	try {
-		code = JSON.parse(answer.body || "{}").code ?? (JSON.parse(answer.body || "{}").alreadyUndone ? "alreadyUndone" : "");
-	} catch { /* no body */ }
-	return `${answer.statusCode} ${code}`;
-}
 
 const failures: string[] = [];
 /** ROOM_FROM_ROOM_ONLY=P,Q runs only the rows whose name starts with one of them. */
@@ -274,65 +140,24 @@ export async function finish(): Promise<never> {
 
 // --- A kill at each step of a Create and of its Undo ---------------------------------------------------------
 
-const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm")).href;
 const killPreload = pathToFileURL(path.join(import.meta.dirname, "kill-at-write-preload.mjs")).href;
-const thisFile = path.join(import.meta.dirname, "room-from-room-kill-cuts.ts");
 // A child run's flush does nothing and is still counted as a step, since the kill preload loads after this one: a kill
 // keeps what the system already holds, so the next start reads the same either way. Only the disk's time goes, which
 // many runs side by side wait on.
 const noFlushPreload = `data:text/javascript,${encodeURIComponent('import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.fsyncSync = () => {}; syncBuiltinESMExports();')}`;
-/** What a child run left: its output, whether a kill at a write ended it, whether it met its cap, whether it ended by itself. */
-export type ChildRun = { output: string; killed: boolean; capped: boolean; byItself: boolean; seconds: number; pid: number | undefined; command: string };
-
-/**
- * Runs `node <args>` and waits until it closes or meets `capMs`. At its cap a child is sent SIGKILL and the wait ends
- * there, without waiting for its exit or for its output to close: a child stuck in Node's exit does not run a SIGTERM
- * listener, and one that ended with its output still held open would never close. A kill at a write is SIGKILL too
- * (Windows names no signal and exits with 1, as kill-at-write-harness.ts reads it); only the cap sets `capped`.
- */
-export function runCapped(args: string[], options: { env: NodeJS.ProcessEnv; cwd?: string; capMs: number; command: string }): Promise<ChildRun> {
+const packedChild = await packChild(path.join(import.meta.dirname, "room-from-room-kill-child.ts"));
+/** A child run's output, and whether a kill ended it (Windows names no signal and exits with 1, as kill-at-write-harness.ts reads it). */
+function child(mode: "create" | "undo" | "check", childHome: string, kill?: Record<string, string>, env: Record<string, string> = {}): Promise<{ output: string; killed: boolean }> {
 	return new Promise((resolve) => {
-		const began = Date.now();
-		const proc = spawn(process.execPath, args, { cwd: options.cwd, env: options.env });
+		const proc = spawn(process.execPath, ["--import", noFlushPreload, ...(kill ? ["--import", killPreload] : []), packedChild], {
+			cwd: path.join(repoRoot, "apps", "web-server"),
+			// One compile cache for every child run, so each after the first loads the server's modules already compiled.
+			env: { ...process.env, NODE_COMPILE_CACHE: path.join(tempRoot, "compile-cache"), ROOM_FROM_ROOM_CHILD: mode, ROOM_FROM_ROOM_HOME: childHome, HOME: childHome, USERPROFILE: childHome, EXXPERTS_CODING_AGENT_DIR: path.join(childHome, ".exxperts", "agent"), EXXETA_PERSISTENT_AGENTS_ROOT: path.join(childHome, ".exxperts", "app", "personalized-agents"), ...env, ...(kill ?? {}) },
+		});
 		let output = "";
-		let done = false;
-		const end = (killed: boolean, capped: boolean) => {
-			if (done) return;
-			done = true;
-			clearTimeout(cap);
-			resolve({ output, killed, capped, byItself: output.includes(ENDED_BY_ITSELF), seconds: (Date.now() - began) / 1000, pid: proc.pid, command: options.command });
-		};
 		proc.stdout.on("data", (chunk) => { output += String(chunk); });
 		proc.stderr.on("data", (chunk) => { output += String(chunk); });
-		proc.on("close", (code, signal) => end(signal === "SIGKILL" || (process.platform === "win32" && code === 1), false));
-		const cap = setTimeout(() => {
-			proc.kill("SIGKILL");
-			end(false, true);
-		}, options.capMs);
-	});
-}
-
-/** Why a child run is a problem of its row, or null: it met its cap, or it ended neither by a kill at a write nor by itself. */
-export function childProblem(run: ChildRun, capMs = CHILD_CAP_MS): string | null {
-	const tail = run.output.trim().split("\n").slice(-6).join(" | ").slice(-1500) || "(nothing)";
-	if (run.capped) return `${run.command} had not ended after ${capMs / 1000} s and was killed at its cap; its output ended: ${tail}`;
-	if (!run.killed && !run.byItself) return `${run.command} ended after ${run.seconds.toFixed(1)} s, but not by itself (process.exit or an error); its output ended: ${tail}`;
-	return null;
-}
-
-/** A child run of this file, under its cap. */
-function child(mode: "create" | "undo" | "check", childHome: string, kill?: Record<string, string>, env: Record<string, string> = {}): Promise<ChildRun> {
-	const set: Record<string, string> = { ROOM_FROM_ROOM_CHILD: mode, ...env, ...(kill ?? {}) };
-	// What tells one child run from another, for a problem line: its mode, its cut, and whether the Create is ticked.
-	const named = Object.entries(set).filter(([name]) => ["ROOM_FROM_ROOM_CHILD", "KILL_STEP", "KILL_HOW", "KILL_AGAIN"].includes(name));
-	if (process.env.ROOM_FROM_ROOM_TICKED) named.push(["ROOM_FROM_ROOM_TICKED", process.env.ROOM_FROM_ROOM_TICKED]);
-	const args = ["--import", tsxLoader, "--import", noFlushPreload, ...(kill ? ["--import", killPreload] : []), thisFile];
-	return runCapped(args, {
-		cwd: path.join(repoRoot, "apps", "web-server"),
-		// One compile cache for every child run, so each after the first loads the server's modules already compiled.
-		env: { ...process.env, NODE_COMPILE_CACHE: path.join(tempRoot, "compile-cache"), ROOM_FROM_ROOM_HOME: childHome, HOME: childHome, USERPROFILE: childHome, EXXPERTS_CODING_AGENT_DIR: path.join(childHome, ".exxperts", "agent"), EXXETA_PERSISTENT_AGENTS_ROOT: path.join(childHome, ".exxperts", "app", "personalized-agents"), ...set },
-		capMs: CHILD_CAP_MS,
-		command: `the ${mode} child in ${path.basename(childHome)} (node ${kill ? "with the kill preload " : ""}${path.basename(thisFile)}, ${named.map(([name, value]) => `${name}=${value}`).join(" ")})`,
+		proc.on("close", (code, signal) => resolve({ output, killed: signal === "SIGKILL" || (process.platform === "win32" && code === 1) }));
 	});
 }
 
@@ -363,18 +188,14 @@ export function killTemplate(): string {
 /** One traced write of a child run, as the kill preload writes it. */
 type TracedStep = { step: number; op: string; target: string; bytes?: unknown };
 export type Cut = { step: TracedStep; how: string };
-type KillFacts = ReturnType<typeof killFacts>;
 
 /** Runs a child in a copy of `template` with the preload counting its writes from its arm on: traced, cut at a step, or failing one. */
-export async function childAt(mode: "create" | "undo", template: string, name: string, cut?: Cut | "trace"): Promise<ChildRun & { home: string; steps: TracedStep[] }> {
+export async function childAt(mode: "create" | "undo", template: string, name: string, cut?: Cut | "trace"): Promise<{ output: string; killed: boolean; home: string; steps: TracedStep[] }> {
 	const stepHome = path.join(tempRoot, name);
 	fs.cpSync(template, stepHome, { recursive: true });
 	const trace = `${stepHome}.trace`;
 	const env = { KILL_ROOT: path.join(stepHome, ".exxperts", "app"), KILL_ARM: `${stepHome}.arm`, ...(cut === "trace" ? { KILL_TRACE: trace, KILL_STEP: "0" } : cut ? { KILL_STEP: String(cut.step.step), KILL_HOW: cut.how } : {}) };
 	const run = await child(mode, stepHome, env);
-	// A traced run is never killed: one that met its cap or did not end by itself fails its row here.
-	const problem = cut === "trace" ? childProblem(run) : null;
-	if (problem) throw new Error(problem);
 	const steps = cut === "trace" ? fs.readFileSync(trace, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as TracedStep) : [];
 	return { ...run, home: stepHome, steps };
 }
@@ -426,26 +247,14 @@ export const cutRunner = (inPool: CutPool) => async function runCuts(mode: "crea
 	await inPool(cuts, async (cut) => {
 		const say = (what: string) => problems.push(`${mode} step ${cut.step.step} ${cut.how} (${cut.step.op} ${path.basename(cut.step.target)}): ${what}`);
 		const run = await childAt(mode, template, `${mode}-${cut.step.step}-${cut.how}`, cut);
-		// A run that met its cap is a problem of its own, and nothing after it is judged.
-		if (run.capped) {
-			say(childProblem(run)!);
-			return;
-		}
 		if (cut.how === "fail") {
 			if (run.killed) say(`the failed write killed the run: ${run.output.slice(-1500)}`);
-			else if (!run.byItself) say(childProblem(run)!);
 			for (const problem of answeredProblems(mode, run.output, before)) say(problem);
 		} else if (!run.killed) {
 			say(`the kill never came: ${run.output.slice(-1500)}`);
 			return;
 		}
-		const next = await child("check", run.home, undefined, { KILL_AGAIN: mode });
-		const nextProblem = childProblem(next);
-		if (nextProblem) {
-			say(`the next start: ${nextProblem}`);
-			return;
-		}
-		const checked = next.output;
+		const checked = (await child("check", run.home, undefined, { KILL_AGAIN: mode })).output;
 		const line = lineOf(checked, "CHECK");
 		if (!line) {
 			say(`the next start failed: ${checked.slice(-1500)}`);

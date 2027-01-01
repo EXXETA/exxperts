@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { flushSync } from "react-dom";
 import { niceTicks, type ChartData } from "./chart-block";
 import { CopyImageButton, FigureSwitch, FigureTools } from "./figure-tools";
+import { t } from "../words";
 
 // A chart block drawn by our own code as SVG, in the theme's chart colours
 // (--chart-1 to --chart-6, styles/01-base.css): a bar, line or pie chart,
 // the values on hover or with the arrow keys, and Table to read the numbers.
-// Loaded on the first chart, in its own chunk.
 
 const HEIGHT = 220;
 const FALLBACK_WIDTH = 560;
@@ -15,6 +15,10 @@ const PIE_SLICES = 6;
 const BESIDE_LETTERS = 16;
 const BESIDE_WIDTH = 400;
 const TICK_CHAR = 6.4;
+// The letters a name under the chart has room for at least, in one line.
+const NAME_LETTERS = 14;
+// Few enough bars for each to say its number.
+const NAMED_BARS = 14;
 const CHART_VIEWS = [{ value: "chart", word: "Chart" }, { value: "table", word: "Table" }] as const;
 const formats = new Map<number, Intl.NumberFormat>();
 
@@ -33,7 +37,6 @@ function stepDigits(step: number): number {
 }
 
 const colour = (i: number) => `answer-chart-c${(i % PIE_SLICES) + 1}`;
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /** How wide `font` sets a text, the page's own face loaded. With no canvas every text measures zero, so nothing wraps. */
 function measurer(font: string): (text: string) => number {
@@ -73,9 +76,12 @@ function useWidth(): [(element: HTMLDivElement | null) => void, number] {
 	const ref = useCallback((element: HTMLDivElement | null) => {
 		observer.current?.disconnect();
 		if (!element || typeof ResizeObserver === "undefined") return;
+		// Known before the first picture of it, and with each change of its place: a picture later it stood too narrow for a moment.
+		const { paddingLeft, paddingRight } = getComputedStyle(element), first = Math.floor(element.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight));
+		if (first > 0) setWidth(first);
 		observer.current = new ResizeObserver((entries) => {
 			const next = Math.floor(entries[0]?.contentRect.width ?? 0);
-			if (next > 0) setWidth(next);
+			if (next > 0) flushSync(() => setWidth(next));
 		});
 		observer.current.observe(element);
 	}, []);
@@ -111,15 +117,16 @@ interface Drawn {
 	height?: number;
 }
 
-function axes(chart: ChartData, width: number): { left: number; right: number; top: number; bottom: number; ticks: number[]; tickText: (tick: number) => string; y: (value: number) => number } {
+function axes(chart: ChartData, width: number, named = false): { left: number; right: number; top: number; bottom: number; ticks: number[]; tickText: (tick: number) => string; y: (value: number) => number } {
 	const values = chart.series.flatMap((series) => series.values);
 	const ticks = niceTicks(Math.min(...values), Math.max(...values));
 	// Ticks read as precisely as their step needs, so close ones never share a label.
 	const format = numberFormat(stepDigits(ticks[1] - ticks[0]));
 	const tickText = (tick: number) => format.format(tick);
-	const left = 10 + Math.max(...ticks.map((tick) => tickText(tick).length)) * TICK_CHAR;
-	const top = 14;
-	const bottom = HEIGHT - 28;
+	// Bars that say their own numbers need no scale beside them, only room for a number past each end.
+	const left = named ? 12 : 10 + Math.max(...ticks.map((tick) => tickText(tick).length)) * TICK_CHAR;
+	const top = named ? 20 : 14;
+	const bottom = HEIGHT - (named && ticks[0] < 0 ? 44 : 28);
 	const low = ticks[0];
 	const high = ticks[ticks.length - 1];
 	return { left, right: width - 12, top, bottom, ticks, tickText, y: (value) => bottom - ((value - low) / (high - low)) * (bottom - top) };
@@ -139,40 +146,81 @@ function tipLines(chart: ChartData, i: number): ReactNode {
 	);
 }
 
-function grid(chart: ChartData, frame: ReturnType<typeof axes>, xs: (i: number) => number, band: number): ReactNode {
-	const longest = Math.max(...chart.labels.map((label) => Math.min(label.length, 14)));
-	const every = Math.max(1, Math.ceil((longest * TICK_CHAR + 10) / Math.max(band, 1)));
+/**
+ * The lines of each name under a chart, at most two, and how much taller they make the drawing. In a `place` of its own, as
+ * under a bar, every name stands where each word has room; else some are left out, so that none runs into the next.
+ */
+function axisNames(chart: ChartData, band: number, place = 0): { names: string[][]; height: number } {
+	const measure = measurer(TICK_WORDS.font);
+	const all = chart.labels.every((label) => label.split(/\s+/).every((word) => measure(word) <= place));
+	const longest = Math.max(...chart.labels.map((label) => Math.min(label.length, NAME_LETTERS)));
+	const every = all ? 1 : Math.max(1, Math.ceil((longest * TICK_CHAR + 10) / Math.max(band, 1)));
+	const names = chart.labels.map((label, i) => {
+		if (i % every !== 0) return [];
+		const [first, second, more] = wrap(label, all ? place : Math.max(NAME_LETTERS * TICK_CHAR, place), measure);
+		return second === undefined ? [first] : [first, more === undefined ? second : `${second.slice(0, -1).trimEnd()}…`];
+	});
+	return { names, height: HEIGHT + (names.some((lines) => lines.length > 1) ? TICK_WORDS.line : 0) };
+}
+
+function grid(names: string[][], frame: ReturnType<typeof axes>, xs: (i: number) => number, named = false): ReactNode {
 	return (
 		<>
-			{frame.ticks.map((tick) => (
+			{!named && frame.ticks.map((tick) => (
 				<g key={tick}>
 					{tick !== 0 && <line className="answer-chart-grid" x1={frame.left} x2={frame.right} y1={frame.y(tick)} y2={frame.y(tick)} />}
 					<text className="answer-chart-tick" x={frame.left - 8} y={frame.y(tick) + 4} textAnchor="end">{frame.tickText(tick)}</text>
 				</g>
 			))}
-			{chart.labels.map((label, i) => (i % every === 0 ? <text key={i} className="answer-chart-tick" x={xs(i)} y={HEIGHT - 10} textAnchor="middle">{cut(label, 14)}</text> : null))}
+			{names.map((lines, i) => lines.map((line, n) => <text key={`${i}-${n}`} className="answer-chart-tick" x={xs(i)} y={HEIGHT - 10 + n * TICK_WORDS.line} textAnchor="middle">{line}</text>))}
 			<line className="answer-chart-base" x1={frame.left} x2={frame.right} y1={frame.y(0)} y2={frame.y(0)} />
 		</>
 	);
 }
 
+/** The numbers a chart's bars carry, a list per series, when there are few and every one fits over its own bar; else null, and the scale at the side tells them. */
+function barNumbers(chart: ChartData, width: number): string[][] | null {
+	const n = chart.labels.length;
+	const seriesCount = chart.series.length;
+	if (n * seriesCount > NAMED_BARS) return null;
+	const format = numberFormat(chart.decimals);
+	const numbers = chart.series.map((series) => series.values.map((value) => format.format(value)));
+	const measure = measurer(TICK_WORDS.font);
+	const band = (width - 24) / n;
+	const room = seriesCount === 1 ? band : barsWidth(band, seriesCount, true) / seriesCount;
+	return numbers.flat().every((number) => measure(number) + 4 <= room) ? numbers : null;
+}
+
+/** How much of a label's band its bars take. Side by side and with their numbers over them, they may grow to hold those. */
+function barsWidth(band: number, seriesCount: number, named: boolean): number {
+	return Math.min(band * (named && seriesCount > 1 ? 0.88 : 0.62), (named && seriesCount > 1 ? 44 : 26) * seriesCount);
+}
+
 function drawBars(chart: ChartData, width: number, hover: number | null, setHover: SetHover): Drawn {
-	const frame = axes(chart, width);
+	const numbers = barNumbers(chart, width);
+	const frame = axes(chart, width, numbers !== null);
 	const n = chart.labels.length;
 	const seriesCount = chart.series.length;
 	const band = (frame.right - frame.left) / n;
-	const group = Math.min(band * 0.62, 26 * seriesCount);
+	const group = barsWidth(band, seriesCount, numbers !== null);
 	const bar = group / seriesCount;
 	const groupX = (i: number) => frame.left + band * i + (band - group) / 2;
 	// Bars side by side keep a gap that shrinks with them, so a crowded chart still has every bar.
+	const { names, height } = axisNames(chart, band, band - 10);
 	const gap = seriesCount > 1 ? Math.min(2, bar * 0.2) : 0;
 	const svg = (
 		<>
-			{grid(chart, frame, (i) => frame.left + band * (i + 0.5), band)}
+			{grid(names, frame, (i) => frame.left + band * (i + 0.5), numbers !== null)}
 			{chart.series.map((series, s) =>
 				series.values.map((value, i) => (
 					<path key={`${s}-${i}`} className={`answer-chart-bar ${colour(s)}${hover === i ? " on" : ""}`} d={barPath(groupX(i) + bar * s + gap / 2, bar - gap, frame.y(0), frame.y(value))} />
 				)),
+			)}
+			{numbers?.map((list, s) =>
+				list.map((number, i) => {
+					const value = chart.series[s].values[i];
+					return <text key={`${s}-${i}`} className="answer-chart-number" x={groupX(i) + bar * (s + 0.5)} y={frame.y(value) + (value < 0 ? 15 : -6)} textAnchor="middle">{number}</text>;
+				}),
 			)}
 			{chart.labels.map((_, i) => (
 				<rect key={i} className="answer-chart-hit" data-i={i} x={frame.left + band * i} y={frame.top} width={band} height={frame.bottom - frame.top} onPointerEnter={() => setHover(i)} />
@@ -180,17 +228,18 @@ function drawBars(chart: ChartData, width: number, hover: number | null, setHove
 		</>
 	);
 	const top = (i: number) => Math.min(...chart.series.map((series) => frame.y(Math.max(0, series.values[i]))));
-	return { svg, tip: hover === null ? null : { x: frame.left + band * (hover + 0.5), y: top(hover), body: tipLines(chart, hover) }, count: n };
+	return { svg, tip: hover === null ? null : { x: frame.left + band * (hover + 0.5), y: top(hover), body: tipLines(chart, hover) }, count: n, height };
 }
 
 function drawLines(chart: ChartData, width: number, hover: number | null, setHover: SetHover): Drawn {
 	const frame = axes(chart, width);
 	const n = chart.labels.length;
 	const step = n > 1 ? (frame.right - frame.left - 16) / (n - 1) : 0;
+	const { names, height } = axisNames(chart, n > 1 ? step : frame.right - frame.left);
 	const x = (i: number) => (n > 1 ? frame.left + 8 + step * i : (frame.left + frame.right) / 2);
 	const svg = (
 		<>
-			{grid(chart, frame, x, n > 1 ? step : frame.right - frame.left)}
+			{grid(names, frame, x)}
 			{hover !== null && <line className="answer-chart-guide" x1={x(hover)} x2={x(hover)} y1={frame.top} y2={frame.bottom} />}
 			{chart.series.map((series, s) => (
 				<g key={s} className={colour(s)}>
@@ -206,7 +255,7 @@ function drawLines(chart: ChartData, width: number, hover: number | null, setHov
 		</>
 	);
 	const top = (i: number) => Math.min(...chart.series.map((series) => frame.y(series.values[i])));
-	return { svg, tip: hover === null ? null : { x: x(hover), y: top(hover), body: tipLines(chart, hover) }, count: n };
+	return { svg, tip: hover === null ? null : { x: x(hover), y: top(hover), body: tipLines(chart, hover) }, count: n, height };
 }
 
 /** A pie's slices: at most six, the smallest of a longer list joined as "Other". */
@@ -302,11 +351,13 @@ function drawPie(chart: ChartData, width: number, hover: number | null, setHover
 const DRAW = { bar: drawBars, line: drawLines, pie: drawPie } as const;
 
 // Words set over lines, with the step between their lines: the fonts of
-// .answer-chart-copy-title, .answer-chart-copy-note and .answer-chart-tick
+// .answer-chart-copy-title, .answer-chart-copy-note, .answer-chart-tick and .answer-chart-number
 // in styles/14-answer-content.css, which must change together with these.
+// A copied picture has no page fonts and falls back to a wider one: its title
+// and note are measured half a pixel larger than they are drawn.
 const COPY_TITLE = { font: "700 14.5px", line: 19 };
 const COPY_NOTE = { font: "12.5px", line: 16 };
-const TICK_WORDS = { font: "11px", line: 15 };
+const TICK_WORDS = { font: "12px", line: 15 };
 
 /**
  * What Copy image takes: the drawing with the chart's title, note and series
@@ -359,7 +410,7 @@ function CopyPicture({ chart, width, height, drawing, svgRef }: { chart: ChartDa
 	);
 }
 
-export default function ChartBlock({ chart }: { chart: ChartData }) {
+export function ChartBlock({ chart }: { chart: ChartData }) {
 	const [view, setView] = useState<"chart" | "table">("chart");
 	const [hovered, setHovered] = useState<{ i: number; from: HoverFrom } | null>(null);
 	const hover = hovered?.i ?? null;
@@ -382,8 +433,11 @@ export default function ChartBlock({ chart }: { chart: ChartData }) {
 		event.preventDefault();
 		setHover(hover === null ? (step > 0 ? 0 : drawn.count - 1) : (hover + step + drawn.count) % drawn.count);
 	};
+	// What one series counts ("kWh"), unless the words above say it already: several are named beside their colours.
+	const name = chart.series[0].name;
+	const measured = chart.series.length === 1 && !`${chart.title ?? ""} ${chart.note ?? ""}`.toLowerCase().includes(name.toLowerCase()) ? name : null;
 	const tipX = drawn.tip ? Math.max(70, Math.min(width - 70, drawn.tip.x)) : 0;
-	const label = `${chart.kind === "bar" ? "Bar" : chart.kind === "line" ? "Line" : "Pie"} chart${chart.title ? `: ${chart.title}` : ""}`;
+	const label = `${{ bar: t("Bar chart"), line: t("Line chart"), pie: t("Pie chart") }[chart.kind]}${chart.title ? `: ${chart.title}` : ""}`;
 	return (
 		<figure className="figure-card answer-chart-card" aria-label={label}>
 			<div className="answer-chart-head">
@@ -394,6 +448,7 @@ export default function ChartBlock({ chart }: { chart: ChartData }) {
 				<div className="answer-chart-heading">
 					{chart.title && <div className="answer-chart-title">{chart.title}</div>}
 					{chart.note && <div className="answer-chart-note">{chart.note}</div>}
+					{measured && view === "chart" && <div className="answer-chart-note">{measured}</div>}
 				</div>
 			</div>
 			{chart.kind !== "pie" && chart.series.length > 1 && view === "chart" && (

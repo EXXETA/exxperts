@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { PlaceRefused, placeRefused, refusedShape, type WalkedPlace, walkPlace } from "./path-shapes.js";
 import type { PersistentRoomCapabilityPolicy } from "./persistent-room-workspace-policy.js";
-import { hashPersistentRoomPath, PERSISTENT_ROOM_APP_SIBLING_GLOBS, PERSISTENT_ROOM_APP_STATE_SEGMENTS, PERSISTENT_ROOM_DEFAULT_DENY_CREDENTIAL_PATHS, PERSISTENT_ROOM_DEFAULT_DENY_FILENAME_GLOBS, PERSISTENT_ROOM_DEFAULT_DENY_SEGMENTS, PERSISTENT_ROOM_HOME_CLOSED_PATHS, PERSISTENT_ROOM_READ_ONLY_PATHS, PERSISTENT_ROOM_SECRET_FILENAME_TEMPLATES, PERSISTENT_ROOM_ZIP_OPENS_FILENAME_GLOBS } from "./persistent-room-workspace-policy.js";
+import { hashPersistentRoomPath, PERSISTENT_ROOM_APP_SIBLING_GLOBS, PERSISTENT_ROOM_APP_STATE_SEGMENTS, PERSISTENT_ROOM_DEFAULT_DENY_CREDENTIAL_PATHS, PERSISTENT_ROOM_DEFAULT_DENY_FILENAME_GLOBS, PERSISTENT_ROOM_KEY_FILENAME_GLOBS, PERSISTENT_ROOM_DEFAULT_DENY_SEGMENTS, PERSISTENT_ROOM_HOME_CLOSED_PATHS, PERSISTENT_ROOM_READ_ONLY_PATHS, PERSISTENT_ROOM_SECRET_FILENAME_TEMPLATES, PERSISTENT_ROOM_ZIP_OPENS_FILENAME_GLOBS } from "./persistent-room-workspace-policy.js";
 import { persistentRoomWorkspaceToolNamesForPolicy } from "./persistent-room-tool-policy.js";
 import { linkedRoomFilesSource, PersistentRoomShelfError, persistentRoomShelfDirPath, validateShelfFilename } from "./persistent-room-shelf.js";
 import { ROOM_FILES_FOLDER, ROOM_FILES_PREFIX } from "./shared-room-label.js";
@@ -13,6 +13,7 @@ import { readAlsoAllowed } from "./room-box/also-allowed.js";
 import { appDataPlaces, isInside } from "./room-box/box-closed.js";
 import { CLOSED_TO_WRITES_ASKING_NOTHING, closedAtTop, GIT_CLOSED, NEVER_WRITABLE_FILES, NEVER_WRITABLE_FOLDERS, NEVER_WRITABLE_GLOBS } from "./room-box/box-rules.js";
 import { ASK_FOR_FOLDER_TOOL_NAME } from "./room-box/card-text.js";
+import { keptFolderOf } from "./own-folder-names.js";
 import { type JudgedAgainst, roomFolderGrantable, soundFolders } from "./room-box/folder-offer.js";
 import type { AnswerFolders } from "./room-box/folder-question.js";
 import { isSharedServer } from "./server-hooks.js";
@@ -57,6 +58,8 @@ export class BeyondNotHeld extends Error {
 
 export class RoomFilesError extends Error {
 	readonly code: string;
+	/** The app's own words about a file that wasn't opened, so the runtime marks the step as one that read nothing (carried-words.ts). */
+	readonly refused = true;
 
 	constructor(code: string, message: string) {
 		super(message);
@@ -66,9 +69,9 @@ export class RoomFilesError extends Error {
 }
 
 // What the model reads when the fence refuses. None hands the person a command, a step they can't take; only the own-temp line names the model's own.
-export const ROOM_FOLDER_MOVED = "This room's folder was moved or replaced, so the room can't open files until the person chooses its folder again in Room settings, Folder.";
+export const ROOM_FOLDER_MOVED = "This room's folder was moved or replaced, so the room can't open files until the person chooses its folder again under the message box.";
 /** A stored room on a folder no room may use: home, a folder other programs run from, a closed place. Its file tools and its commands stop with this. */
-export const ROOM_FOLDER_REFUSED = "This room's folder is one no room may use, such as a home folder or one other programs run from, so the room can't open files or run commands until the person chooses another folder in Room settings, Folder.";
+export const ROOM_FOLDER_REFUSED = "This room's folder is one no room may use, such as a home folder or one other programs run from, so the room can't open files or run commands until the person chooses another folder under the message box.";
 export const outsideFence = (shown: string): string => `${shown} is outside this room's folder and the folders allowed for it, so this room can't open it. Tell the person.`;
 /** The write and edit tools add what the model does next (readOnlyNextLine in room-box/card-text.ts), since that depends on who can answer. */
 export const readOnlyFolder = (shown: string): string => `${shown} is in a folder this room can only read, so it can't change it.`;
@@ -176,6 +179,9 @@ const SECRET_FILENAME_TEMPLATES: ReadonlySet<string> = new Set(PERSISTENT_ROOM_S
 const SECRET_FILENAME_GLOBS = PERSISTENT_ROOM_DEFAULT_DENY_FILENAME_GLOBS.filter((glob) => !(PERSISTENT_ROOM_READ_ONLY_PATHS as readonly string[]).includes(glob));
 const APP_STATE_SEGMENTS: ReadonlySet<string> = new Set(PERSISTENT_ROOM_APP_STATE_SEGMENTS);
 
+/** Whether a file or folder of this name holds keys by custom, wherever it lies. */
+export const isKeyFilename = (name: string): boolean => isSecretFilename(name, PERSISTENT_ROOM_KEY_FILENAME_GLOBS);
+
 function isSecretFilename(name: string, globs: readonly string[]): boolean {
 	const folded = foldPart(name);
 	return !SECRET_FILENAME_TEMPLATES.has(folded) && globs.some((glob) => matchesGlob(folded, glob.toLowerCase()));
@@ -263,7 +269,7 @@ const ZIP_LOCAL_HEADER = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 // A Keynote deck is a folder, or a regular file that starts as a zip does. It
 // opens only a regular file, reads at most four bytes, and any error keeps the
 // file closed. On Windows a name with a stream or a trailing dot or space stays closed.
-function keynoteDeck(realPath: string): boolean {
+export function keynoteDeck(realPath: string): boolean {
 	if (process.platform === "win32" && /:|[. ]$/.test(path.basename(realPath))) return false;
 	let fd: number | undefined;
 	try {
@@ -391,7 +397,7 @@ function roomFolder(policy: PersistentRoomCapabilityPolicy, against?: JudgedAgai
 	}
 	const hash = hashPersistentRoomPath(real);
 	if (hash.algorithm !== root.pathHash.algorithm || hash.value !== root.pathHash.value) return "moved";
-	return roomFolderGrantable(real, against) ? real : "refused";
+	return roomFolderGrantable(real, policy.roots[0]?.source === "own" ? keptFolderOf(policy.agentId) : null, against) ? real : "refused";
 }
 
 /** A place `dataReads` gives, by its real path: `shared` for a shared-folder skill's folder. */
@@ -432,7 +438,7 @@ export function roomFence(policy: PersistentRoomCapabilityPolicy, dataReads: (ro
 			if (!room) return [];
 			// The list is the box's own, judged by the box's own check against this room's folder.
 			const saved = readAlsoAllowed(policy.agentId).folders;
-			listed ??= soundFolders(answer?.over(saved) ?? saved, room.path, against).map((entry) => ({ path: entry.path, access: entry.access }));
+			listed ??= soundFolders(answer?.over(saved) ?? saved, room.path, keptFolderOf(policy.agentId), against).map((entry) => ({ path: entry.path, access: entry.access }));
 			return [room, ...listed];
 		},
 		dataReads: () => (inData ??= room ? dataReads(policy.agentId).map((place) => ({ path: place.path, access: "read" as const, inData: true as const, ...(place.shared ? { shared: true as const } : {}) })) : []),
@@ -469,6 +475,10 @@ export function roomFence(policy: PersistentRoomCapabilityPolicy, dataReads: (ro
 		},
 	};
 }
+
+/** The folders beside its own that the room may change now, by their real paths: its Also allowed folders for changing, and the running answer's own. */
+export const otherFoldersToChange = (policy: PersistentRoomCapabilityPolicy, answer?: AnswerFolders): string[] =>
+	isSharedServer() ? [] : roomFence(policy, () => [], answer).roots().filter((root) => !root.room && root.access === "write").map((root) => root.path);
 
 /**
  * The room's own files on a shared server: the one place its file tools open,
@@ -673,8 +683,7 @@ export function fencePath(fence: RoomFence, rawPath: string, access: FenceAccess
 	// that asks nothing, a read the place beyond opens is taken there, key files included, as its commands read them:
 	// the skills' folders serve only what it keeps closed, the app's own data.
 	if (access === "read" && !coveringRoot(real, access, roots) && !opensBeyond(fence, real)) roots = [...roots, ...fence.dataReads()];
-	// A folder the person set to Can read stays read-only for a room that asks nothing too.
-	const root = coveringRoot(real, access, roots) ?? (access === "write" && coveringRoot(real, "read", roots) ? undefined : beyondRoot(fence, real, access));
+	const root = coveringRoot(real, access, roots) ?? beyondRoot(fence, real, access);
 	// A link sitting in a place the fence opens could be turned elsewhere; one above it, as macOS's `/var`, only names the same folder.
 	// One that leads a room that asks nothing out of its folders is followed: the server opens the real path it found.
 	if (!root?.beyond && linkPlaces.some((place) => roots.some((open) => under(place, open.path)))) throw new RoomFilesError("link", linkRefused(shownRaw));

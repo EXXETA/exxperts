@@ -3,6 +3,7 @@
 // never imports that server-only (child_process) module. Uses the shared
 // `fetchJson` so {error} bodies surface as thrown Errors the panes can render.
 import { fetchJson } from "./api";
+import type { FoundPlugin, PluginElsewhere } from "./plugins-api";
 import type { SkillCandidate, SkillFile } from "./skills-api";
 import type { SkillTooBig } from "./skill-source-copy";
 
@@ -64,6 +65,9 @@ export interface RepoScanResponse {
 	token: string;
 	source: string;
 	skills: RepoFoundSkill[];
+	/** The plugins it holds, and those its list names in other repositories (plugins-api.ts). */
+	plugins?: FoundPlugin[];
+	elsewhere?: PluginElsewhere[];
 }
 
 export interface RepoImportResponse {
@@ -149,7 +153,7 @@ export function licenseLabel(license: string | null | undefined): { text: string
 	return { text: "License unknown", title: raw };
 }
 
-const PLACEHOLDER_PREFIX = "Replace with description";
+const PLACEHOLDER_PREFIX = "Replace with description"; // not shown
 
 /** Presentation-only description normalizer (MR-P2): treats empty and template
  *  placeholder descriptions as "no description" so cards render a muted note instead. */

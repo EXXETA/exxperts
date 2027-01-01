@@ -6,13 +6,13 @@ import { BOX_FAULT_SENTENCE } from "./card-text.js";
 
 /** Thrown instead of running a command: the box isn't proven, so nothing runs. */
 export class BoxFault extends Error {
-	constructor(readonly detail: string) {
-		super(BOX_FAULT_SENTENCE);
+	constructor(readonly detail: string, sentence = BOX_FAULT_SENTENCE) {
+		super(sentence);
 	}
 }
 
 /** What the model reads when a command's folder is no longer the one the person chose: the file fence's line, for commands. */
-export const COMMAND_FOLDER_MOVED = "This room's folder was moved or replaced, so commands can't run until the person chooses its folder again in Room settings, Folder.";
+export const COMMAND_FOLDER_MOVED = "This room's folder was moved or replaced, so commands can't run until the person chooses its folder again under the message box.";
 
 /** Thrown instead of running a command whose folder is no longer the room's chosen one, so nothing in what is there now is read or written. */
 export class FolderMoved extends Error {

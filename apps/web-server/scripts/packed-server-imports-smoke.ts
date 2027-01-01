@@ -25,7 +25,7 @@ function serverSourceFiles(dir = SERVER_SOURCE, found: string[] = []): string[] 
 		const file = `${dir}/${entry.name}`;
 		if (entry.isDirectory()) {
 			if (entry.name !== "scripts") serverSourceFiles(file, found);
-		} else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+		} else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name)) {
 			found.push(file);
 		}
 	}
@@ -55,6 +55,8 @@ try {
 		format: "esm",
 		splitting: true,
 		outdir: path.join(os.tmpdir(), "packed-server-imports"),
+		// A folder may hold mail-files.ts beside mail-files.mjs: the hash keeps their outputs apart.
+		entryNames: "[dir]/[name]-[hash]",
 		write: false,
 		metafile: true,
 		logLevel: "silent",

@@ -62,8 +62,8 @@ try {
 					route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: "read-only" }) }));
 			}
 			await openAppHome(page, baseUrl);
-			await page.locator(".product-sidebar-footer button").first().click();
-			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
+			// With no AI connected yet the first start shows no sidebar, so Settings opens by its keys.
+			await page.keyboard.press("ControlOrMeta+,");
 			await page.waitForSelector(".settings-overlay", { timeout: 10000 });
 			await page.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
 			await page.waitForSelector(".skill-table", { timeout: 10000 });

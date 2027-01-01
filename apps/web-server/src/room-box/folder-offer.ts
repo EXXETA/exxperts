@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { realPlace, type WalkOptions } from "../path-shapes.js";
 import type { AlsoAllowedFolder } from "./also-allowed.js";
-import { appDataPlaces, closedForReading, foldedName, homeFolders, isInside, neverOpened, realPathOf } from "./box-closed.js";
+import { appDataPlaces, closedForReading, foldedName, homeFolders, inOneLook, isInside, neverOpened, realPathOf, ROOMS_FOLDER } from "./box-closed.js";
 import { NEVER_WRITABLE_FILES, NEVER_WRITABLE_FOLDERS } from "./box-rules.js";
 import { type FolderRefusal, pathHoldsHidden } from "./card-text.js";
 import { keptWindowsAnswer, windowsAnswer, windowsPlaces, windowsRefuses, withRealPaths, type WindowsPlaces } from "./windows/windows-places.js";
@@ -19,6 +19,8 @@ type Access = AlsoAllowedFolder["access"];
  */
 export interface GrantOptions extends WalkOptions {
 	beforeClick?: boolean;
+	/** The one folder the app keeps for the room that asks, by its real path (keptFolderOf in ../own-folder-names.ts): every other room's is refused. */
+	kept?: string | null;
 }
 
 // A yes for writing here would hand a command what other tools run, whichever folder it sits in: the box's own patterns only reach below a root.
@@ -126,16 +128,17 @@ export function judgedAgainst(): JudgedAgainst {
 	let programs: string[] | undefined;
 	let closed: ReturnType<JudgedAgainst["closed"]> | undefined;
 	let windows: { answer: string; places: WindowsPlaces } | undefined;
+	// Only for these fixed places: the folder judged is asked of the disk each time.
+	const look = new Map<string, string | null>();
 	return {
-		homes: () => (homes ??= homeFolders()),
-		programs: () => (programs ??= programFolders()),
-		closed: () => {
-			if (closed) return closed;
+		homes: () => (homes ??= inOneLook(look, homeFolders)),
+		programs: () => (programs ??= inOneLook(look, programFolders)),
+		closed: () => (closed ??= inOneLook(look, () => {
 			const read = closedForReading();
-			return (closed = { never: neverOpened(read), broad: read.broad, shared: read.shared });
-		},
+			return { never: neverOpened(read), broad: read.broad, shared: read.shared };
+		})),
 		// By the answer too: one that couldn't be read yet can be, later in the pass.
-		windows: (answer) => (windows?.answer === answer ? windows : (windows = { answer, places: windowsPlacesHere(answer) })).places,
+		windows: (answer) => (windows?.answer === answer ? windows : (windows = { answer, places: inOneLook(look, () => windowsPlacesHere(answer)) })).places,
 	};
 }
 
@@ -191,13 +194,13 @@ export function folderRefusal(folder: string, access: Access, writable: readonly
  * person's choice, so a room on a share keeps working, as the file fence lets
  * it, and no card draws it, so a name a card can't show, as an emoji's, is fine.
  */
-export function roomFolderGrantable(folder: string, against?: JudgedAgainst): boolean {
-	return roomFolderRefusal(folder, against) === null;
+export function roomFolderGrantable(folder: string, kept: string | null = null, against?: JudgedAgainst): boolean {
+	return roomFolderRefusal(folder, kept, against) === null;
 }
 
 /** Why `roomFolderGrantable` refuses a folder, or null where it doesn't. */
-export function roomFolderRefusal(folder: string, against?: JudgedAgainst): FolderRefusal | null {
-	return placeRefusal(folder, [], "", {}, against);
+export function roomFolderRefusal(folder: string, kept: string | null = null, against?: JudgedAgainst): FolderRefusal | null {
+	return placeRefusal(folder, [], "", { kept }, against);
 }
 
 /** Every check refuses the folder alike: their order only picks which reason a person reads, the closer one first. */
@@ -205,6 +208,8 @@ function placeRefusal(folder: string, writable: readonly string[], room: string,
 	if (realPathOf(folder) !== folder) return OTHER;
 	if (isInside(room, folder)) return OTHER;
 	if (ON_WINDOWS && windowsRefusesHere(folder, options.beforeClick === true, against)) return OTHER;
+	// What the app keeps for the rooms, each its own: another room's files, or all of them, are never a choice.
+	if (against.homes().some((home) => isInside(folder, path.join(home, ROOMS_FOLDER))) && !(options.kept && isInside(folder, options.kept))) return { reason: "private" };
 	const programs = othersProgramsRefusal(folder, options, against);
 	// Before a click a folder in Library, a cloud drive's too, is only ever chosen in the window.
 	if (against.homes().some((home) => isInside(folder, path.join(home, "Library")) && (options.beforeClick === true || !inCloudDrive(folder, home)))) return { reason: "library" };
@@ -239,13 +244,15 @@ export function pickedThroughWritableLink(picked: string, writable: readonly str
 export const writeEntries = (folders: readonly AlsoAllowedFolder[]): string[] => folders.filter((entry) => entry.access === "write").map((entry) => entry.path);
 
 /** The entries no conversation can use: moved, closed, or below another entry open for changing. A conversation's own folder only ever skips more. */
-export function unsoundForEveryone(folders: readonly AlsoAllowedFolder[]): AlsoAllowedFolder[] {
+export function unsoundForEveryone(folders: readonly AlsoAllowedFolder[], kept: string | null = null): AlsoAllowedFolder[] {
 	const writable = writeEntries(folders);
-	return folders.filter((entry) => !folderGrantable(entry.path, entry.access, writable, ""));
+	return folders.filter((entry) => !folderGrantable(entry.path, entry.access, writable, "", { kept }));
 }
 
-/** The entries a room's list may keep: each one judged against the room and the list's other writable folders. */
-export function soundFolders(folders: readonly AlsoAllowedFolder[], room: string, against?: JudgedAgainst): AlsoAllowedFolder[] {
+export const folderGone = (folder: string): boolean => realPlace(folder) !== null && (!fs.existsSync(folder) || realPathOf(folder) !== folder);
+
+/** The entries of a room's list it can use now: each one judged against the room and the list's other writable folders, and found on the computer. */
+export function soundFolders(folders: readonly AlsoAllowedFolder[], room: string, kept: string | null = null, against?: JudgedAgainst): AlsoAllowedFolder[] {
 	const writable = [room, ...writeEntries(folders)];
-	return folders.filter((entry) => folderGrantable(entry.path, entry.access, writable, room, {}, against));
+	return folders.filter((entry) => folderGrantable(entry.path, entry.access, writable, room, { kept }, against) && fs.existsSync(entry.path));
 }

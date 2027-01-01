@@ -299,7 +299,7 @@ function ensureSearchConfig() {
 		console.log(`Configured web search at ${cfgFile} (provider=searxng, baseUrl=${BASE_URL}).`);
 	}
 	console.log("A running app picks this up on its next search; no restart needed.");
-	console.log("You can also see and change it in the app under Settings, Web search.");
+	console.log("You can also see and change it in the app under Settings, AI models, Web search.");
 	console.log("");
 	if (isPodman) {
 		console.log(`Tip: Podman does not restart the container after a reboot. Run ${SELF} start`);

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { SkillFile, SkillRepositoryView, SkillScanFinding } from "../skills-api";
 import { SKILL_BY_HAND_TAG, skillFilesAtLine, skillFilesLine, skillOutsideFolderLine, skillRefText, skillTierLabel } from "../skill-source-copy";
 import { useRemoteClientContext } from "../remote-client-context";
+import { plural, said } from "../words";
 
 const ADDRESS = /^https?:\/\//;
 
@@ -39,7 +40,7 @@ export function SkillSourceRows({ source, tier, license, version, repository }: 
 			{licenseText && (
 				<div className="settings-row">
 					<span className="settings-row-label">License</span>
-					<span className="settings-row-value skill-fact-value">{licenseText}</span>
+					<span className="settings-row-value skill-fact-value">{licenseText === "see LICENSE" ? said(licenseText) : licenseText}</span>
 				</div>
 			)}
 			{versionText && (
@@ -61,7 +62,7 @@ export function SkillFilesRow({ count, line }: { count?: number; line?: ReactNod
 	return (
 		<div className="settings-row">
 			<span className="settings-row-label">Files</span>
-			{count !== undefined && <span className="settings-row-value skill-fact-value">{count === 1 ? "1 file" : `${count} files`}</span>}
+			{count !== undefined && <span className="settings-row-value skill-fact-value">{plural(count, "{n} file|{n} files")}</span>}
 			{line && <span className="settings-row-sub skill-fact-line">{line}</span>}
 		</div>
 	);

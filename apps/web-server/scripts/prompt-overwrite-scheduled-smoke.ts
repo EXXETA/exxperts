@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { agentsRoot, assert, copiesIn, MODEL, openRoom, personsNewest, requestJson, requests, RoomSocket, startRoomStateServer, stopRoomStateServer, tempHome, waitUntil } from "./room-state-setup.js";
 
-const LIVE_REPLACE = "Before you write a file, look: if a file with that name exists, the user did not ask to change it and you did not make it for them, ask, or write under a new name and say so. Changing or recreating a file the user asked to change, or one you made for them, needs no question.";
+const LIVE_REPLACE = "Before you write a file, look: where one of that name exists that the user didn't ask you to change and you didn't make for them, ask, or take a new name and say so.";
 const SCHEDULED_REPLACE = "Never replace an existing file unless the task names that file: look first, and if it exists, write under a new name and say so.";
 const SCHEDULED_RUN = "This is a scheduled run: no one is present and no one can answer. Never ask, offer or wait: make the reasonable choice, say which, finish the work, and list what you could not do.";
 const RUN_LACKS = "This run has no skills or Files tools, so this message leaves them out.";

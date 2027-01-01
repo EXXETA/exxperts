@@ -1,0 +1,65 @@
+/* Voice in the message box (components/voice-composer.tsx): the row a dictation
+   shows under its words. The call in the box's place is 43-voice-call.css. */
+.composer-box[hidden] { display: none; }
+
+/* The wave is drawn white on Send's colour, as its arrow is. */
+.voice-talk-btn { display: grid; place-items: center; }
+
+/* DICTATION: cancel, the sound as it comes, done. Send stays where it was. */
+.voice-bar {
+	flex: 1 1 auto;
+	min-width: 0;
+	gap: 10px;
+}
+.voice-wave {
+	flex: 1 1 auto;
+	min-width: 40px;
+	height: 26px;
+	color: var(--exx-plan-shape);
+	-webkit-mask-image: linear-gradient(to right, transparent, #000 48px);
+	mask-image: linear-gradient(to right, transparent, #000 48px);
+}
+.voice-bar-status {
+	flex: none;
+	font-size: var(--size-small);
+	color: var(--exx-text-muted);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.voice-setup-words {
+	flex: 0 1 auto;
+	min-width: 0;
+	font-size: var(--size-small);
+	color: var(--exx-text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.voice-setup-words b { font-weight: 500; color: var(--exx-text); }
+.voice-bar .voice-progress { flex: 1 1 60px; width: auto; min-width: 48px; margin: 0; }
+.voice-bar .voice-done-btn { color: var(--exx-plan-shape); }
+
+/* How far a download is, here and in Settings, Voice. */
+.voice-progress {
+	display: block;
+	width: 160px;
+	height: 4px;
+	margin-top: 6px;
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--fg) 12%, transparent);
+	overflow: hidden;
+}
+.voice-progress > span {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--exx-plan-shape);
+	transition: width .4s linear;
+}
+
+@media (max-width: 640px) {
+	.voice-bar:not(.is-setting-up) .voice-bar-status,
+	.voice-setup-words { display: none; }
+	/* The phone's row wraps for its many buttons; these few keep to one line. */
+	.composer-box-bottom:has(> .voice-bar) { flex-wrap: nowrap; }
+}

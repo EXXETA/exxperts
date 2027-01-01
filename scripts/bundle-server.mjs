@@ -25,6 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as esbuild from "esbuild";
+import { heldPackages, licenceFiles, licenceText, packageFolder, readPackage } from "./licences.mjs";
 
 const ENTRY = "apps/web-server/src/index.ts";
 const OUT_DIR = ["apps", "web-server", "dist"];
@@ -35,6 +36,7 @@ export const LICENCES_FILE = "server.mjs.licenses.txt";
 // runtime/packages/coding-agent/src/config.ts reads it, so VERSION, APP_NAME,
 // the themes and the export template come from the runtime, not the app.
 const PACKAGE_DIR_FROM_BUNDLE = "../../../runtime/packages/coding-agent";
+export const BUNDLE_DEFINES = { __EXXPERTS_BUNDLED_PACKAGE_DIR__: JSON.stringify(PACKAGE_DIR_FROM_BUNDLE) };
 
 // Packages left out of the bundle. `ships` says whether the bundled server
 // needs the package as files at run time.
@@ -44,6 +46,7 @@ export const EXTERNAL_PACKAGES = [
 	{ name: "playwright-core", ships: true, reason: "playwright drives the browser through its files and driver" },
 	{ name: "pdfjs-dist", ships: true, reason: "the shelf worker, a separate forked file, reads PDFs with it" },
 	{ name: "@napi-rs/canvas", ships: true, reason: "the shelf worker renders PDF pages with it; native binary" },
+	{ name: "sherpa-onnx-node", ships: true, reason: "voice.ts imports it on demand to tell a voice from silence, and voice-worker.mjs to hear and speak; it finds its native binary from its own folder" },
 	{ name: "recheck", ships: true, reason: "the MCP adapter checks regex search queries with checkSync, which starts ./synckit-worker and the native checker from recheck's own folder" },
 	{ name: "esbuild", ships: false, reason: "only tsx uses it, and the bundled server never runs tsx" },
 	{ name: "tsx", ships: false, reason: "the TypeScript loader the bundle replaces" },
@@ -60,6 +63,7 @@ export const FILE_PACKAGES = [
 	{ name: "qrcode-terminal", reason: "remote-qr.ts loads it through createRequire, which esbuild cannot follow" },
 	{ name: "jszip", reason: "the shelf worker, a separate forked file, opens docx and xlsx with it" },
 	{ name: "xlsx", reason: "the shelf worker, a separate forked file, reads workbooks with it" },
+	{ name: "@betteroffice/xlsx", reason: "sheet-calculator.mjs, which the shelf worker loads, calculates formulas with it, and it reads its wasm from its own folder" },
 	{ name: "@anthropic-ai/sandbox-runtime", reason: "the box worker, a separate forked file, holds the library's proxy and log monitor; the win-x64 desktop payload leaves it out (DESKTOP_TARGET_DROP in apps/desktop/scripts/prune-payload.mjs)" },
 	{ name: "@microsoft/mxc-sdk", reason: "the Windows box worker, a bundle of its own, imports it, and it finds its native library from its own folder; only the win-x64 archive and its desktop payload carry it (ARCHIVE_TARGET_DROP in scripts/bundle-release-prune.mjs)" },
 ];
@@ -86,6 +90,7 @@ const runtimeFile = (dir, file) => new RegExp(`(^|/)(runtime/packages/${dir}|nod
 // release and 0 in the checkout, the AWS user agent helper 0 and 2).
 export const REVIEWED_DYNAMIC_LOADS = [
 	{ file: runtimeFile("ai", "dist/(env-api-keys|providers/openai-codex-responses)\\.js"), sites: 2, reason: "imports node builtins by name, which resolve the same from any folder" },
+	{ file: runtimeFile("ai", "dist/utils/copilot-program\\.js"), sites: 1, reason: "loads GitHub's Copilot SDK by the absolute path of the folder it was downloaded to, outside the app" },
 	{ file: /(^|\/)node_modules\/@earendil-works\/pi-ai\/dist\/(env-api-keys|providers\/openai-codex-responses)\.js$/, sites: 2, reason: "the MCP adapter's copy of the same code: node builtins by name" },
 	{ file: /(^|\/)node_modules\/jiti\//, sites: 3, reason: "jiti loads extensions for the CLI; the server passes noExtensions and never starts it" },
 	{ file: /(^|\/)node_modules\/pi-mcp-adapter\/glimpse-ui\.ts$/, sites: 1, reason: "imports a separately installed glimpseui by absolute path or package name, which resolve the same from the bundle's folder" },
@@ -96,16 +101,28 @@ const installRootReason = "finds the install root three folders up or in EXXETA_
 
 export const REVIEWED_OWN_LOCATION_READS = [
 	{ file: /^\(preamble\)$/, sites: 5, reason: "the bundle's banner defines require, __filename and __dirname for the inlined CommonJS code" },
-	{ file: /(^|\/)apps\/web-server\/src\/server-install-root\.ts$/, sites: 3, reason: `${installRootReason}; loads room-lock.cjs and state-profiles.cjs from there` },
+	{ file: /(^|\/)apps\/web-server\/src\/server-install-root\.ts$/, sites: 4, reason: `${installRootReason}; loads room-lock.cjs, state-profiles.cjs and sign-in-link.cjs from there` },
 	{ file: /(^|\/)apps\/web-server\/src\/persistent-agent-store\.ts$/, sites: 2, reason: `${installRootReason}; loads room-lock.cjs from there` },
 	{ file: /(^|\/)apps\/web-server\/src\/persistent-room-background-execution\.ts$/, sites: 1, reason: installRootReason },
 	{ file: /(^|\/)apps\/web-server\/src\/scheduled-prompt-background-execution\.ts$/, sites: 2, reason: `${installRootReason}; loads room-lock.cjs from there` },
+	{ file: /(^|\/)apps\/web-server\/src\/connector-file\.ts$/, sites: 5, reason: "a word in the text of a connector file, whose maker writes it for the folder the file was unpacked to; nothing is read by it" },
 	{ file: /(^|\/)apps\/web-server\/src\/whats-new\.ts$/, sites: 1, reason: installRootReason },
+	{ file: /(^|\/)apps\/web-server\/src\/exxperts-guide\.ts$/, sites: 1, reason: `${installRootReason}; reads docs/ and CHANGELOG.md from there` },
 	{ file: /(^|\/)apps\/web-server\/src\/persistent-room-shelf-reading\.ts$/, sites: 1, reason: "forks shelf-parse-worker.mjs, copied beside the bundle (BUNDLE_ASSETS)" },
+	{ file: /(^|\/)apps\/web-server\/src\/voice-models\.ts$/, sites: 1, reason: "forks voice-worker.mjs, copied beside the bundle (BUNDLE_ASSETS)" },
 	{ file: /(^|\/)apps\/web-server\/src\/room-box\/box-process\.ts$/, sites: 1, reason: "forks box-worker.mjs, copied beside the bundle (BUNDLE_ASSETS)" },
+	{ file: /(^|\/)apps\/web-server\/src\/room-box\/linux\/linux-check\.ts$/, sites: 1, reason: "resolves @anthropic-ai/sandbox-runtime, which ships as files (EXTERNAL_PACKAGES), for the helper in its vendor folder; a box without it says what is missing" },
+	{ file: /(^|\/)apps\/web-server\/src\/room-box\/linux\/linux-process\.ts$/, sites: 1, reason: "puts linux-box-start.mjs, copied beside the bundle (BUNDLE_ASSETS), into the box" },
+	{ file: /(^|\/)apps\/web-server\/src\/room-linux\/room-machine\.ts$/, sites: 1, reason: "puts the guest files, copied beside the bundle (BUNDLE_ASSETS), into the rooms' Linux computer" },
 	{ file: /(^|\/)apps\/web-server\/src\/room-box\/windows\/start-check\.ts$/, sites: 1, reason: "forks box-worker-windows.mjs, bundled beside server.mjs (BUNDLE_ASSETS)" },
+	{ file: /(^|\/)apps\/web-server\/src\/everyday-apps\/everyday-connect\.ts$/, sites: 4, reason: "starts mail-program.mjs, calendar-program.mjs, google-program.mjs and microsoft-program.mjs, bundled beside server.mjs (BUNDLE_ASSETS)" },
+	{ file: /(^|\/)apps\/web-server\/src\/voice\.ts$/, sites: 1, reason: "starts voice-unbzip.mjs, copied beside the bundle (BUNDLE_ASSETS)" },
+	{ file: /(^|\/)apps\/web-server\/src\/room-browser\/browser-download\.ts$/, sites: 1, reason: "starts get-browser.mjs, copied beside the bundle (BUNDLE_ASSETS)" },
+	{ file: /(^|\/)apps\/web-server\/src\/room-browser\/guard-proxy\.ts$/, sites: 1, reason: "forks guard-process.mjs, copied beside the bundle (BUNDLE_ASSETS)" },
+	{ file: /(^|\/)apps\/web-server\/src\/static-files\.ts$/, sites: 1, reason: "finds pdfjs-dist, which ships as files (EXTERNAL_PACKAGES), for the fonts, character maps and picture decoder a preview asks for" },
 	{ file: /(^|\/)apps\/web-server\/src\/remote-qr\.ts$/, sites: 1, reason: "loads qrcode-terminal through createRequire; it ships as files (FILE_PACKAGES)" },
-	{ file: /(^|\/)pi-package\/extensions\/fetch_url\/index\.ts$/, sites: 1, reason: "loads jsdom through createRequire on the first page it parses; jsdom ships as files (EXTERNAL_PACKAGES)" },
+	{ file: /(^|\/)pi-package\/extensions\/fetch_url\/page-words\.ts$/, sites: 1, reason: "loads jsdom through createRequire on the first page it parses; jsdom ships as files (EXTERNAL_PACKAGES)" },
+	{ file: /(^|\/)pi-package\/extensions\/fetch_url\/page-reader\.ts$/, sites: 1, reason: "starts page-worker.mjs, bundled beside server.mjs (BUNDLE_ASSETS)" },
 	{ file: runtimeFile("coding-agent", "dist/config\\.js"), sites: 4, reason: "finds its package folder through the build-time define" },
 	{ file: runtimeFile("coding-agent", "dist/utils/photon\\.js"), sites: 1, reason: "creates a require for node builtins only" },
 	{ file: /(^|\/)node_modules\/@silvia-odwyer\/photon-node\/photon_rs\.js$/, sites: 1, reason: "reads photon_rs_bg.wasm, copied beside the bundle (BUNDLE_ASSETS)" },
@@ -141,14 +158,28 @@ export const REVIEWED_BARE_REQUIRES = [
 // Files the bundled code reads from its own folder at run time, put beside
 // the bundle. `source` is a path in the tree, copied as it stands; `package`
 // names the inlined package whose folder holds `file`, so the copy matches the
-// inlined version; `entry` is a TypeScript file bundled into `file` with
-// everything of ours inlined and only the `outside` packages left as files,
-// under the same checks as server.mjs.
+// inlined version; `entry` is a source file bundled into `file` under the same
+// checks as server.mjs. With `outside`, only our own code is inlined and those
+// packages stay files; without it, its packages are inlined too and the
+// licences file names them, so a payload needs nothing else to run it but the
+// packages in `loads`, which ship as files for server.mjs already.
 export const BUNDLE_ASSETS = [
 	{ file: "shelf-parse-worker.mjs", source: "apps/web-server/src/shelf-parse-worker.mjs", reason: "persistent-room-shelf-reading.ts forks it from its own folder" },
+	{ file: "sheet-calculator.mjs", source: "apps/web-server/src/sheet-calculator.mjs", reason: "shelf-parse-worker.mjs imports it from beside itself" },
+	{ file: "voice-worker.mjs", source: "apps/web-server/src/voice-worker.mjs", reason: "voice-models.ts forks it from its own folder" },
+	{ file: "get-browser.mjs", source: "apps/web-server/src/room-browser/get-browser.mjs", reason: "room-browser/browser-download.ts starts it from its own folder" },
+	{ file: "guard-process.mjs", source: "apps/web-server/src/room-browser/guard-process.mjs", reason: "room-browser/guard-proxy.ts forks it from its own folder" },
 	{ file: "box-worker.mjs", source: "apps/web-server/src/room-box/box-worker.mjs", reason: "room-box/box-process.ts forks it from its own folder" },
 	{ file: "file-worker.mjs", source: "apps/web-server/src/room-box/file-worker.mjs", reason: "room-box/box-files.ts runs it in the box from box-process.ts's folder" },
+	{ file: "linux-box-start.mjs", source: "apps/web-server/src/room-box/linux/linux-box-start.mjs", reason: "room-box/linux/linux-process.ts puts it in every box on Linux, from its own folder" },
+	...["first-setup.sh", "start.sh", "room-agent.py"].map((file) => ({ file, source: `apps/web-server/src/room-linux/guest/${file}`, reason: "room-linux/ puts it into the rooms' Linux computer, from its own folder" })),
 	{ file: "box-worker-windows.mjs", entry: "apps/web-server/src/room-box/windows/box-worker-windows.ts", outside: ["@microsoft/mxc-sdk"], reason: "the Windows box's own process, a bundle of its own because it imports TypeScript of ours; the server will fork it from its own folder" },
+	{ file: "mail-program.mjs", entry: "apps/web-server/src/everyday-apps/mail-program.mjs", reason: "everyday-apps/everyday-connect.ts starts it from its own folder; its mail packages would add hundreds of files to the desktop payload" },
+	{ file: "calendar-program.mjs", entry: "apps/web-server/src/everyday-apps/calendar-program.mjs", reason: "everyday-apps/everyday-connect.ts starts it from its own folder" },
+	{ file: "google-program.mjs", entry: "apps/web-server/src/everyday-apps/google-program.mjs", reason: "everyday-apps/everyday-connect.ts starts it from its own folder" },
+	{ file: "microsoft-program.mjs", entry: "apps/web-server/src/everyday-apps/microsoft-program.mjs", reason: "everyday-apps/everyday-connect.ts starts it from its own folder" },
+	{ file: "page-worker.mjs", entry: "pi-package/extensions/fetch_url/page-worker.mjs", loads: ["jsdom"], reason: "fetch_url/page-reader.ts starts it from its own folder, as a thread, because a long page takes seconds" },
+	{ file: "voice-unbzip.mjs", source: "apps/web-server/src/voice-unbzip.mjs", reason: "voice.ts starts it from its own folder, where the computer's tar knows no bzip2" },
 	{ file: "photon_rs_bg.wasm", package: "@silvia-odwyer/photon-node", reason: "photon-node reads its wasm from its own __dirname" },
 	{ file: "app-bridge.bundle.js", package: "pi-mcp-adapter", reason: "the adapter's ui-server.ts reads it from import.meta.dirname" },
 ];
@@ -232,7 +263,7 @@ function owningPackage(file) {
 	}
 }
 
-function missingOptionalPeersPlugin(missing) {
+export function missingOptionalPeersPlugin(missing) {
 	return {
 		name: "exxperts-missing-optional-peers",
 		setup(build) {
@@ -265,37 +296,24 @@ function missingOptionalPeersPlugin(missing) {
 function inlinedPackages(root, metafile) {
 	const roots = new Set();
 	for (const input of Object.keys(metafile.inputs)) {
-		const match = input.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//) ?? input.match(/^(runtime\/packages\/[^/]+)\//);
-		if (match) roots.add(match[1]);
+		const dir = packageFolder(input) ?? input.match(/^(runtime\/packages\/[^/]+)\//)?.[1];
+		if (dir) roots.add(path.join(root, ...dir.split("/")));
+		for (const held of heldPackages(path.join(root, ...input.split("/")))) roots.add(held);
 	}
 	const packages = new Map();
-	for (const rel of [...roots].sort()) {
-		const dir = path.join(root, ...rel.split("/"));
-		const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+	for (const dir of [...roots].sort()) {
+		const pkg = readPackage(dir);
 		const key = `${pkg.name}@${pkg.version}`;
-		if (!packages.has(key)) packages.set(key, { name: pkg.name, version: pkg.version, license: pkg.license, dir });
+		if (!packages.has(key)) packages.set(key, pkg);
 	}
 	return packages;
 }
 
-// The same licence and notice file names the payload prune keeps.
-const LICENCE_FILE = /^(licen[cs]e|notice|copying)/i;
-
-function licenceText(packages) {
-	const rule = "=".repeat(72);
-	const parts = [
-		"Third-party software inlined into server.mjs, with the licence and notice",
-		"files each package ships. Generated by scripts/bundle-server.mjs.",
-	];
-	const sorted = [...packages.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
-	for (const pkg of sorted) {
-		const files = fs.readdirSync(pkg.dir).filter((name) => LICENCE_FILE.test(name)).sort();
-		parts.push("", rule, `${pkg.name} ${pkg.version} (${pkg.license ?? "no license field"})`, rule);
-		if (files.length === 0) parts.push("", "This package ships no licence file.");
-		for (const name of files) parts.push("", `--- ${name}`, "", fs.readFileSync(path.join(pkg.dir, name), "utf8").trimEnd());
-	}
-	return `${parts.join("\n")}\n`;
-}
+const LICENCES_INTRO = [
+	"Third-party software inlined into server.mjs and the programs beside it, with",
+	"the licence and notice files each package ships. Generated by",
+	"scripts/bundle-server.mjs.",
+];
 
 const isBuiltin = (specifier) =>
 	specifier.startsWith("node:") || builtinModules.includes(specifier) || builtinModules.includes(specifier.split("/")[0]);
@@ -445,9 +463,9 @@ export function checkServerFiles(root, out = DEFAULT_OUT, { leaveOut = [], cut =
 }
 
 // Packages the forked workers import; each runs as its own file, so each
-// package must ship as files.
+// package must ship as files. An entry without `outside` carries its own.
 async function workerPackages(root) {
-	const workers = BUNDLE_ASSETS.filter((asset) => asset.entry || asset.file.endsWith("-worker.mjs")).map((asset) => asset.entry ?? asset.source);
+	const workers = BUNDLE_ASSETS.filter((asset) => (asset.entry ? asset.outside : asset.file.endsWith("-worker.mjs"))).map((asset) => asset.entry ?? asset.source);
 	const result = await esbuild.build({
 		absWorkingDir: root,
 		entryPoints: workers,
@@ -501,7 +519,7 @@ async function bundleProblems(root, text, metafile, packages, out) {
 	}
 
 	for (const pkg of packages.values()) {
-		const hasLicenceFile = fs.readdirSync(pkg.dir).some((name) => LICENCE_FILE.test(name));
+		const hasLicenceFile = licenceFiles(pkg.dir).length > 0;
 		if (!hasLicenceFile && !pkg.license) problems.push(`${pkg.name} ${pkg.version} is inlined but has neither a licence file nor a license field`);
 	}
 	return [...problems, ...checkServerFiles(root, out)];
@@ -509,7 +527,7 @@ async function bundleProblems(root, text, metafile, packages, out) {
 
 // What every bundle is built with: one ES module file for node, from the
 // sources under root.
-function bundleOptions(root, outDir) {
+export function bundleOptions(root, outDir) {
 	return {
 		absWorkingDir: root,
 		outdir: outDir,
@@ -529,19 +547,21 @@ function bundleOptions(root, outDir) {
 
 // Bundles each BUNDLE_ASSETS entry from root's sources into outDir, its
 // `outside` packages its only externals, and returns what its checks find.
-// Its code is checked as server.mjs is, and it inlines nothing but our own
-// source, since the licences file covers server.mjs alone. bundleServer runs
-// it; the desktop payload's launch test runs it alone.
-export async function bundleEntryAssets(root, outDir) {
+// Its code is checked as server.mjs is. An entry with `outside` inlines
+// nothing but our own source; the packages any other one inlines are added to
+// `packages`, for the licences file. bundleServer runs it; the desktop
+// payload's launch test runs it alone.
+export async function bundleEntryAssets(root, outDir, packages = new Map()) {
 	const problems = [];
 	for (const asset of BUNDLE_ASSETS.filter((candidate) => candidate.entry)) {
-		const assetOptions = { ...bundleOptions(root, outDir), entryPoints: { [asset.file.replace(/\.mjs$/, "")]: asset.entry }, external: asset.outside, plugins: [loadRewritesPlugin()] };
+		const assetOptions = { ...bundleOptions(root, outDir), entryPoints: { [asset.file.replace(/\.mjs$/, "")]: asset.entry }, external: asset.outside ?? [], plugins: [loadRewritesPlugin()] };
 		const inspected = await esbuild.build({ ...assetOptions, write: false });
 		const shipped = await esbuild.build({ ...assetOptions, minifyWhitespace: true, legalComments: "eof" });
-		const loadable = new Set([...asset.outside, ...REVIEWED_BARE_REQUIRES.map((pkg) => pkg.name)]);
+		const loadable = new Set([...(asset.outside ?? []), ...(asset.loads ?? []).filter((name) => EXTERNAL_PACKAGES.some((pkg) => pkg.name === name && pkg.ships)), ...REVIEWED_BARE_REQUIRES.map((pkg) => pkg.name)]);
 		problems.push(...codeProblems(inspected.outputFiles.find((file) => file.path.endsWith(asset.file)).text, asset.file, loadable));
 		const inlined = Object.keys(shipped.metafile.inputs).filter((input) => /(^|\/)node_modules\//.test(input) || input.startsWith("runtime/"));
-		if (inlined.length > 0) problems.push(`${asset.file} inlines ${inlined[0]}${inlined.length > 1 ? ` and ${inlined.length - 1} more` : ""}, but only server.mjs has a licences file; leave its package outside (\`outside\` in BUNDLE_ASSETS, and FILE_PACKAGES) or drop the import`);
+		if (!asset.outside) for (const [key, pkg] of inlinedPackages(root, shipped.metafile)) packages.set(key, pkg);
+		else if (inlined.length > 0) problems.push(`${asset.file} inlines ${inlined[0]}${inlined.length > 1 ? ` and ${inlined.length - 1} more` : ""}, but its entry in BUNDLE_ASSETS keeps every package outside; name its package there too (\`outside\`, and FILE_PACKAGES) or drop the import`);
 		if (JSON.stringify(Object.keys(inspected.metafile.inputs).sort()) !== JSON.stringify(Object.keys(shipped.metafile.inputs).sort())) {
 			problems.push(`the checked and the shipped builds of ${asset.file} inlined different files`);
 		}
@@ -569,7 +589,7 @@ export async function bundleServer({ root, mapFile = null, entry = ENTRY, out = 
 		...bundleOptions(root, outDir),
 		entryPoints: { server: entry },
 		external: EXTERNAL_PACKAGES.map((pkg) => pkg.name),
-		define: { __EXXPERTS_BUNDLED_PACKAGE_DIR__: JSON.stringify(PACKAGE_DIR_FROM_BUNDLE) },
+		define: BUNDLE_DEFINES,
 		plugins: [loadRewritesPlugin(), missingOptionalPeersPlugin(missingPeers)],
 	};
 	// Two builds from the same inputs. The checks read the first, kept in
@@ -591,11 +611,12 @@ export async function bundleServer({ root, mapFile = null, entry = ENTRY, out = 
 		const from = asset.source ? path.join(root, ...asset.source.split("/")) : path.join(byName.get(asset.package).dir, asset.file);
 		fs.copyFileSync(from, path.join(outDir, asset.file));
 	}
-	const entryProblems = await bundleEntryAssets(root, outDir);
-	fs.writeFileSync(path.join(outDir, LICENCES_FILE), licenceText(packages));
+	const licensed = new Map(packages);
+	const entryProblems = await bundleEntryAssets(root, outDir, licensed);
+	fs.writeFileSync(path.join(outDir, LICENCES_FILE), licenceText(LICENCES_INTRO, licensed.values()));
 
 	const inspectedText = inspected.outputFiles.find((file) => file.path.endsWith("server.mjs")).text;
-	const problems = [...entryProblems, ...(await bundleProblems(root, inspectedText, result.metafile, packages, out))];
+	const problems = [...entryProblems, ...(await bundleProblems(root, inspectedText, result.metafile, licensed, out))];
 	const sameInputs = (build) => JSON.stringify(Object.keys(build.metafile.inputs).sort());
 	if (sameInputs(inspected) !== sameInputs(result)) problems.push("the checked build and the shipped build inlined different files");
 	if (problems.length > 0) {

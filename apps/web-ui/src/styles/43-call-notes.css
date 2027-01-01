@@ -1,0 +1,78 @@
+/* NOTES FROM A RECORDING (call-notes/): the strip on the message box and the sign on other pages have the look of a call
+   with the room (43-voice-call.css); what was said, the question before it and the notes to correct are here. */
+.call-notes-panel > .is-bad { height: auto; min-height: 48px; & > .call-word { padding-block: 8px; white-space: normal; color: var(--exx-text); } }
+
+.call-notes-said { box-sizing: border-box; display: grid; align-content: start; gap: 14px; font: var(--type-body); color: var(--exx-text); overflow-wrap: anywhere; }
+.call-notes-said > p { margin: 0; }
+.call-notes-said > p > span { display: block; font: var(--type-small); color: var(--exx-text-muted); & > time { margin-left: 4px; font-variant-numeric: tabular-nums; } }
+.call-notes-said:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* The + of the message box: its menu opens upwards. */
+:root:root .composer-box .room-menu:not(.ask-menu-list) { top: auto; right: auto; bottom: calc(100% + 10px); left: 0; min-width: 248px; }
+
+/* THE QUESTION before a recording is read. */
+:root:root:root .maintain-confirm-card.call-notes-start { width: min(460px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; outline: 0; }
+.maintain-confirm-card > .call-notes-file { color: var(--exx-text); font-weight: 500; overflow-wrap: anywhere; }
+
+/* THE NOTES TO CORRECT: everything reads as text and is a field, so nothing has to be opened to be changed. */
+.sched-dialog.call-notes-review { max-width: 640px; }
+.call-notes-review > header { align-items: flex-start; padding-bottom: 4px; & > div { flex: 1; min-width: 0; } & p { margin: 2px 0 0; font: var(--type-small); color: var(--exx-text-muted); } }
+.call-notes-field { display: block; box-sizing: border-box; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; overflow: hidden; border: none; border-radius: 8px; background: none; color: var(--exx-text); font: var(--type-body); resize: none; }
+.call-notes-field.is-title { font-size: var(--size-window); font-weight: 500; line-height: 26px; }
+.call-notes-field::placeholder, .call-notes-who > input::placeholder { color: var(--exx-text-muted); }
+.call-notes-field:hover, .call-notes-who > input:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.call-notes-field:focus, .call-notes-who > input:focus { outline: none; background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.sched-fields.call-notes-fields { gap: 20px; padding-bottom: 16px; }
+.call-notes-review [inert] { opacity: .55; }
+.call-notes-part > h3 { margin: 0 0 4px; font: var(--type-small); font-weight: 500; color: var(--exx-text); }
+.call-notes-part > ul { margin: 0; padding: 0; list-style: none; }
+.call-notes-part li { position: relative; display: flex; align-items: flex-start; gap: 8px; padding-left: 16px; }
+.call-notes-part li:not(.call-notes-more)::before { content: ""; position: absolute; left: 2px; top: 13px; width: 5px; height: 5px; border-radius: 50%; background: var(--exx-text-muted); }
+.call-notes-part li > .call-notes-field { flex: 1; width: auto; min-width: 0; }
+.call-notes-who { flex: none; display: flex; gap: 4px; }
+.call-notes-who > input { box-sizing: content-box; max-width: 14ch; height: 22px; padding: 4px 8px; border: none; border-radius: 8px; background: none; color: var(--exx-text-muted); font: var(--type-small); }
+.call-notes-review .call-notes-out { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; margin-top: 1px; padding: 0; border: none; border-radius: 50%; background: none; color: var(--exx-text-muted); opacity: 0; }
+.call-notes-part li:is(:hover, :focus-within) > .call-notes-out { opacity: 1; }
+.call-notes-review .call-notes-out:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--exx-text); }
+.call-notes-more > button { display: flex; align-items: center; gap: 6px; height: 30px; margin-left: -18px; padding: 0 8px 0 2px; border: none; border-radius: 8px; background: none; color: var(--exx-text-muted); font: var(--type-small); cursor: pointer; }
+.call-notes-more > button:hover { color: var(--exx-text); }
+.sched-dialog > .call-notes-foot { flex: none; flex-wrap: wrap; justify-content: space-between; gap: 12px 16px; padding: 14px 24px 20px; & label { display: flex; align-items: center; gap: 8px; min-height: 28px; font: var(--type-small); color: var(--exx-text); & > input { width: 16px; height: 16px; margin: 0; accent-color: var(--exx-on-edge); } } & > .sched-line { order: 3; flex-basis: 100%; margin: 0; } }
+.call-notes-acts { display: flex; gap: 8px; margin-left: auto; }
+.call-notes-part.call-notes-people li { align-items: center; gap: 10px; padding: 2px 0; &::before { content: none; } }
+.call-notes-heads { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 4px; & > h3 { margin: 0; font: var(--type-small); font-weight: 500; color: var(--exx-text); } }
+.call-notes-count { display: flex; align-items: center; gap: 2px; font: var(--type-small); color: var(--exx-text-muted); & > span { padding: 0 4px; } }
+.call-notes-review .call-notes-count > .icon-btn { display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; border: none; border-radius: 50%; background: none; color: var(--exx-text-muted); }
+.call-notes-review .call-notes-count > .icon-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--exx-text); }
+.call-notes-people > .call-notes-none { margin: 8px 0 0; font: var(--type-small); color: var(--exx-text-muted); &[role="alert"] { color: var(--error); } }
+.call-notes-people input { box-sizing: content-box; flex: none; width: 13ch; height: 22px; padding: 4px 8px; border: none; border-radius: 8px; background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--exx-text); font: var(--type-body); }
+.call-notes-people q { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--exx-text-muted); font: var(--type-small); }
+
+/* Its two pages: the notes, and every word they were written from. */
+.call-notes-pages { display: flex; flex: none; align-self: flex-start; margin: 8px 24px 12px; padding: 2px; border-radius: 10px; background: var(--exx-quiet-fill, color-mix(in srgb, var(--fg) 6%, transparent)); }
+.call-notes-pages > button { height: 28px; min-height: 0; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: var(--exx-text-muted); font: var(--type-small); font-weight: 500; cursor: pointer; }
+.call-notes-pages > button:hover { color: var(--exx-text); }
+.call-notes-pages > button[aria-selected="true"] { background: var(--exx-segment-chosen, var(--exx-surface)); color: var(--exx-text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.call-notes-pages > button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+.sched-dialog > .sched-line.call-notes-step { flex: none; margin: 0 24px 8px; }
+
+/* WHAT A RECORDING LEAVES IN THE CHAT: one card with both files, each to open and to take along. */
+.notes-card { box-sizing: border-box; width: min(520px, 100%); overflow: hidden; border: 1px solid var(--exx-border-card); border-radius: var(--exx-radius-card); background: var(--exx-surface-card); box-shadow: var(--exx-card-lift); }
+.notes-card > header { display: flex; align-items: flex-start; gap: 8px; padding: 12px 12px 10px 16px; & > div { flex: 1; min-width: 0; } }
+.notes-card h3 { margin: 0; overflow: hidden; font: var(--type-body); font-weight: 500; color: var(--exx-text); text-overflow: ellipsis; white-space: nowrap; }
+.notes-card header p { margin: 0; font: var(--type-small); color: var(--exx-text-muted); }
+.notes-card > ul { margin: 0; padding: 0 4px 4px; list-style: none; }
+.notes-card li { display: flex; align-items: center; gap: 4px; padding-right: 4px; border-radius: 8px; transition: background-color var(--move-small) var(--move-ease); }
+.notes-card li:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.notes-card-open { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--exx-text); font: var(--type-body); text-align: left; cursor: pointer; & > svg { flex: none; color: var(--exx-text-muted); } }
+.notes-card-open:disabled { color: var(--exx-text-muted); cursor: default; }
+.notes-card-open:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.notes-card-quiet { overflow: hidden; font: var(--type-small); color: var(--exx-text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.notes-card-acts { display: inline-flex; flex: none; align-items: center; }
+.call-entry > .notes-card { margin-top: 8px; }
+.call-notes-panel > .notes-card { width: 100%; border: 0; border-radius: 0; background: none; box-shadow: none; }
+
+@media (max-width: 760px) {
+	.call-notes-part li:has(.call-notes-who) { flex-wrap: wrap; & > .call-notes-who { order: 3; flex-basis: 100%; } }
+	.call-notes-review .call-notes-out { opacity: 1 !important; }
+}

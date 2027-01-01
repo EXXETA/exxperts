@@ -92,7 +92,7 @@ export class CheckpointPromptOverflowError extends Error {
 			`This conversation is too long for ${rememberSentenceModelName(input.model)} to remember in one read: about ${input.promptEstimatedTokens.toLocaleString("en-US")} tokens ` +
 				`(the conversation about ${input.transcriptEstimatedTokens.toLocaleString("en-US")}, this room's memory about ${input.memoryEstimatedTokens.toLocaleString("en-US")}) ` +
 				`against the ${input.promptTokenBudget.toLocaleString("en-US")} it can read. No memory has been written; the conversation and the memory are as they were. ` +
-				`Choose a Memory model that can read more at once in Room settings, Model, then generate again.`,
+				`Choose a Memory model that can read more at once in Room settings, General, then generate again.`,
 		);
 		this.promptEstimatedTokens = input.promptEstimatedTokens;
 		this.promptTokenBudget = input.promptTokenBudget;

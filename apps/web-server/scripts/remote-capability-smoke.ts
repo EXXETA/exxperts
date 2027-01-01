@@ -111,10 +111,10 @@ const PADDINGS = [" ", "\t", "\n", "\r", "\v", "\f", "\u00a0", "\ufeff", "\u2028
 async function assertSpelledIdsRefused(label: string, headers: Record<string, string>, mayWrite: boolean, rooms: { hidden: string; exposed: string }): Promise<void> {
 	const { hidden: idB, exposed: idA } = rooms;
 	const routes: { name: string; path: (id: string) => string; method?: string }[] = [
-		{ name: "file", path: (id) => `/api/persistent-agents/${id}/files/hidden.txt?download=1` },
+		...(mayWrite ? [{ name: "file", path: (id: string) => `/api/persistent-agents/${id}/files/hidden.txt?download=1` }] : []),
 		{ name: "fold", path: (id) => `/api/persistent-agents/${id}/absorb/status` },
 		{ name: "room", path: (id) => `/api/persistent-agents/${id}/status` },
-		{ name: "memory", path: (id) => `/api/memory/rooms/${id}` },
+		{ name: "memory", path: (id) => `/api/persistent-agents/${id}/memory/entries` },
 		...(mayWrite ? [{ name: "consult", path: (id: string) => `/api/persistent-agents/${id}/consult`, method: "POST" }] : []),
 	];
 	const ask = (route: (typeof routes)[number], id: string) =>
@@ -135,6 +135,8 @@ async function assertSpelledIdsRefused(label: string, headers: Record<string, st
 		}
 	}
 	assert(wrong.length === 0, `${label}: ${wrong.length} padded spellings of the hidden room did not get its 404:\n${wrong.join("\n")}`);
+	// A device that may only look is refused every file (section 4), so there the neighbour's own status stands for it.
+	if (!mayWrite) return void assert((await remoteRequest(port, `/api/persistent-agents/${encodeURIComponent(idA)}/status`, { headers })).status === 200, `${label}, the exposed room itself is read`);
 	const visible = await remoteRequest(port, `/api/persistent-agents/${encodeURIComponent(idA)}/files/visible.txt?download=1`, { headers });
 	assert(visible.status === 200 && visible.body === "visible room's file", `${label}, exposed room's file: expected 200 with its bytes, got ${visible.status} ${visible.body.slice(0, 200)}`);
 	const visiblePadded = await remoteRequest(port, `/api/persistent-agents/${encodeURIComponent(`${idA} `)}/files/visible.txt?download=1`, { headers });
@@ -142,7 +144,7 @@ async function assertSpelledIdsRefused(label: string, headers: Record<string, st
 }
 
 /** A device's live connection to a room: the text messages it has heard, and whether the server has cut it. */
-interface DeviceSocket { texts: string[]; closed: Promise<void>; isClosed(): boolean; waitFor(test: (text: string) => boolean, label: string): Promise<void>; close(): void }
+interface DeviceSocket { texts: string[]; closed: Promise<void>; isClosed(): boolean; waitFor(test: (text: string) => boolean, label: string): Promise<void>; send(frame: unknown): void; close(): void }
 
 /**
  * Opens a room's live connection as a device, from the remote address. Resolves once the server has accepted it, or
@@ -195,6 +197,13 @@ function openDeviceSocket(roomId: string, cookie: string): Promise<DeviceSocket>
 					};
 					look();
 				}),
+				// One masked text frame (RFC 6455); the frames here are shorter than 126 bytes or than 64 KB.
+				send: (frame) => {
+					const payload = Buffer.from(JSON.stringify(frame));
+					const mask = Buffer.from([1, 2, 3, 4]);
+					const header = payload.length < 126 ? [0x81, 0x80 | payload.length] : [0x81, 0xfe, payload.length >> 8, payload.length & 0xff];
+					socket.write(Buffer.concat([Buffer.from(header), mask, Buffer.from(payload.map((b, i) => b ^ mask[i % 4]))]));
+				},
 				close: () => socket.destroy(),
 			});
 		});
@@ -288,6 +297,10 @@ try {
 		assert((JSON.parse(res.body) as any).code === "remote_local_only", `${label}: expected remote_local_only`);
 	}
 
+	// A paired phone at an address where nothing is: its browser gets a page with a way back.
+	const lost = await remoteRequest(port, "/nothing-here", { headers: { ...asDevice, accept: "text/html" } });
+	assert(lost.status === 404 && lost.body.includes("<h1>There is nothing here</h1>"), `an unknown address on a paired phone: expected the 404 page, got ${lost.status} ${lost.body.slice(0, 120)}`);
+
 	// 3. Exposure writes are loopback-only; hiding roomB makes it vanish.
 	const exposureFromPhone = await remoteRequest(port, "/api/remote/rooms/exposure", { method: "POST", headers: { ...asDevice, "content-type": "application/json" }, body: JSON.stringify({ id: idB, exposed: true }) });
 	assert(exposureFromPhone.status === 403, `exposure write from the tunnel: expected 403, got ${exposureFromPhone.status}`);
@@ -332,26 +345,21 @@ try {
 	fs.writeFileSync(path.join(agentsRoot, idB, "files", "hidden.txt"), "hidden room's file", { mode: 0o600 });
 	await assertSpelledIdsRefused("full device", asDevice, true, { hidden: idB, exposed: idA });
 
-	// Memory aggregations: the hidden room is out and totals follow.
-	const overview = JSON.parse((await remoteRequest(port, "/api/memory/overview", { headers: asDevice })).body) as any;
-	assert(overview.rooms.every((room: any) => room.id !== idB), "overview must not list the hidden room");
-	assert(overview.totals.rooms === overview.rooms.length, "overview totals must be recomputed from the filtered rooms");
-	const loopbackOverview = (await adminJson("/api/memory/overview")).body;
-	assert(loopbackOverview.rooms.some((room: any) => room.id === idB), "loopback overview keeps the hidden room");
+	// The search: a word in the names of both rooms is found in the exposed one alone.
+	const found = JSON.parse((await remoteRequest(port, "/api/find?q=room", { headers: asDevice })).body) as { rooms: Array<{ roomId: string }> };
+	const foundHere = (await adminJson("/api/find?q=room")).body as { rooms: Array<{ roomId: string }> };
+	assert(foundHere.rooms.some((room) => room.roomId === idB), "the search on the computer itself finds the hidden room");
+	assert(found.rooms.some((room) => room.roomId === idA) && found.rooms.every((room) => room.roomId !== idB), `the search must not find the hidden room, got ${JSON.stringify(found.rooms.map((room) => room.roomId))}`);
 
-	// Home: the hidden room's open item and scheduled task are out, the other room's stay.
+	// The open items of all rooms: the hidden room's are out, the other room's stay.
 	for (const id of [idA, idB]) {
 		assert((await adminJson(`/api/persistent-agents/${encodeURIComponent(id)}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "item", text: "Synthetic open item" }) })).status < 300, "an open item must be saved");
-		assert((await adminJson(`/api/persistent-agents/${encodeURIComponent(id)}/schedules`, { method: "POST", body: JSON.stringify({ name: "Synthetic check", type: "once", schedule: "+30m", prompt: "Synthetic", enabled: true }) })).status < 300, "a scheduled task must be saved");
 	}
-	const homeRooms = (body: any) => body.open.map((room: any) => room.roomId).sort().join();
-	const comingRooms = (body: any) => [...new Set(body.coming.map((task: any) => task.roomId))].sort().join();
-	const phoneHome = JSON.parse((await remoteRequest(port, "/api/home", { headers: asDevice })).body);
-	const computerHome = (await adminJson("/api/home")).body;
-	assert(homeRooms(phoneHome) === idA, "Home on a phone must not show the hidden room's open items");
-	assert(comingRooms(phoneHome) === idA, "Home on a phone must not show the hidden room's scheduled tasks");
-	assert(homeRooms(computerHome) === [idA, idB].sort().join(), "Home on the computer keeps the hidden room");
-	assert(comingRooms(computerHome) === [idA, idB].sort().join(), "Home on the computer keeps the hidden room's scheduled task");
+	const openRooms = (body: any) => body.open.map((room: any) => room.roomId).sort().join();
+	const phoneOpen = JSON.parse((await remoteRequest(port, "/api/home", { headers: asDevice })).body);
+	const computerOpen = (await adminJson("/api/home")).body;
+	assert(openRooms(phoneOpen) === idA, "a phone must not be told the hidden room's open items");
+	assert(openRooms(computerOpen) === [idA, idB].sort().join(), "the computer keeps the hidden room");
 	// Usage's sums: the hidden room's name and use are out, and a phone that saw the room before it was hidden is
 	// told again rather than "nothing new".
 	const usageRow = (room: string) => JSON.stringify({ ts: Date.now(), agent: room, persona: "business", model: "room-model", provider: "openai-compatible", authType: "api_key", kind: "chat", input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: 0.5 });
@@ -388,6 +396,17 @@ try {
 	const beforeFirstUse = await sumsAs(afterShownUse.at);
 	fs.appendFileSync(path.join(productAppRoot, "usage.jsonl"), `${usageRow(idC)}\n`);
 	assert(JSON.stringify(await sumsAs(beforeFirstUse.at)) === JSON.stringify({ at: beforeFirstUse.at }), "a hidden room's first use leaves the phone's version as it was");
+	// The older answers with every turn: names, turns and totals are of the shown room alone, also when asked for the hidden one.
+	for (const address of ["/api/usage", "/api/usage/mine"]) {
+		const computer = (await adminJson(address)).body;
+		assert(computer.agentNames[idB] === "Hidden Room" && computer.recent.some((row: any) => row.agent === idB), `${address} on the computer keeps the hidden room`);
+		const answer = await remoteRequest(port, address, { headers: asDevice });
+		const phone = JSON.parse(answer.body) as any;
+		assert(answer.status === 200 && !answer.body.includes(idB) && !answer.body.includes(idC) && !answer.body.includes("Hidden Room"), `${address} must not name a hidden room to a phone: ${answer.body.slice(0, 600)}`);
+		assert(phone.totals.turns === 2 && phone.byAgent.length === 1 && phone.byAgent[0].agent === idA && phone.recent.length === 2, `${address} counts the shown room alone for a phone: ${JSON.stringify(phone.totals)}`);
+		const asked = JSON.parse((await remoteRequest(port, `${address}?agent=${encodeURIComponent(idB)}`, { headers: asDevice })).body) as any;
+		assert(asked.totals.turns === 0 && asked.recent.length === 0, `${address} asked for the hidden room has nothing to say to a phone`);
+	}
 	// The spreadsheet the Usage page links to: a phone's holds the shown room's rows and none of the hidden one's.
 	const phoneCsv = await remoteRequest(port, "/api/usage/export.csv", { headers: asDevice });
 	assert(phoneCsv.status === 200 && phoneCsv.body.includes(idA) && !phoneCsv.body.includes(idB), `a phone's spreadsheet must leave out the hidden room: ${phoneCsv.status} ${phoneCsv.body.slice(0, 600)}`);
@@ -418,6 +437,30 @@ try {
 	assert(exposedArtifact.status === 200, `exposed room's artifact: expected 200, got ${exposedArtifact.status}`);
 	await adminJson("/api/remote/rooms/exposure", { method: "POST", body: JSON.stringify({ id: idB, exposed: false }) });
 
+	// What the reading page of a device that may only look is made of besides words: the picture on a room's door, and a
+	// step's picture of a web page. Both may be kept by the phone, so neither ever carries its key.
+	const door = await adminJson(`/api/persistent-agents/${encodeURIComponent(idA)}/look`, { method: "POST", body: JSON.stringify({ look: { colour: "#123456", sign: { is: "picture" } }, picture: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }) });
+	assert(door.status === 200, `the exposed room's door gets a picture: ${door.status} ${JSON.stringify(door.body)}`);
+	const receiptId = "0123abcd-0123-4bcd-8bcd-0123456789ab";
+	fs.mkdirSync(path.join(agentsRoot, idA, "browser", "receipts"), { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(agentsRoot, idA, "browser", "receipts", `${receiptId}.jpg`), "a picture of a page", { mode: 0o600 });
+	const pictures = [`/api/persistent-agents/${encodeURIComponent(idA)}/look/picture`, `/api/persistent-agents/${encodeURIComponent(idA)}/browser/receipts/${receiptId}.jpg`];
+	// Files as a device with full access gets them, and one with less doesn't.
+	const ownLedger = path.join(agentsRoot, idA, "runtime", "task-ledger");
+	fs.mkdirSync(ownLedger, { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(ownLedger, "tsk-remote-cap-2.json"), `${JSON.stringify({ schemaVersion: 1, taskId: "tsk-remote-cap-2", roomId: idA, conversationId: "conv-x", templateId: "doc", templateVersion: 1, title: "T", startedAt: new Date().toISOString(), outcome: "completed" })}\n`, { mode: 0o600 });
+	fs.mkdirSync(path.join(tempHome, ".exxperts", "app", "artifacts", "tasks", "tsk-remote-cap-2"), { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(tempHome, ".exxperts", "app", "artifacts", "tasks", "tsk-remote-cap-2", "out.html"), "<!doctype html><p>artifact</p>", { mode: 0o600 });
+	const filesOfA = `/api/persistent-agents/${encodeURIComponent(idA)}/files`;
+	const ownFiles = [filesOfA, `${filesOfA}/visible.txt`, `${filesOfA}/visible.txt?download=1`, `${filesOfA}/report.docx/view`, "/api/artifacts/tsk-remote-cap-2/out.html", "/api/usage/export.csv", `/api/persistent-agents/${encodeURIComponent(idA)}/browser`];
+	for (const address of ownFiles) {
+		const answer = await remoteRequest(port, address, { headers: asDevice });
+		assert(answer.status === 200, `${address} with full access: expected 200, got ${answer.status} ${answer.body.slice(0, 200)}`);
+	}
+	const finds = async () => JSON.parse((await remoteRequest(port, `/api/find?q=visible&days=0-${Date.now() + 86_400_000}&rest=visible`, { headers: asDevice })).body) as { rooms: unknown[]; files: Array<{ name: { text: string } }>; more: { files: number }; ofDays: { files: unknown[]; more: { files: number } } };
+	const withFiles = await finds();
+	assert(withFiles.files.some((file) => file.name.text === "visible.txt") && withFiles.ofDays.files.length > 0, `with full access the search finds the room's file: ${JSON.stringify(withFiles).slice(0, 400)}`);
+
 	// 4. Read-only capability: flips on the computer, effective on the very
 	//    next request; write routes refuse, reads keep working; the WS
 	//    refuses every inbound frame.
@@ -429,6 +472,22 @@ try {
 	assert(writeAfterFlip.status === 403, `read-only write: expected 403, got ${writeAfterFlip.status}`);
 	assert((JSON.parse(writeAfterFlip.body) as any).code === "remote_read_only", "read-only write must carry remote_read_only");
 	await assertSpelledIdsRefused("read-only device", asDevice, false, { hidden: idB, exposed: idA });
+
+	// Viewing only means no files, as docs/phone.md promises: not listed, read, looked into, downloaded or found, and no
+	// look at the room's browser, which shows files too.
+	for (const address of [...ownFiles, `${filesOfA}/visible.txt/peek`, `/api/persistent-agents/${encodeURIComponent(idA)}/browser/live`, `/api/persistent-agents/${encodeURIComponent(idA)}/maintenance-diagnostics/export`]) {
+		const answer = await remoteRequest(port, address, { headers: asDevice });
+		assert(answer.status === 403 && (JSON.parse(answer.body) as any).code === "remote_read_only", `${address} for viewing only: expected remote_read_only, got ${answer.status} ${answer.body.slice(0, 200)}`);
+	}
+	// The same for a route added later: one that names files, a folder, an export or knowledge is never a "read".
+	const filesRead = inventory.body.routes.filter((route: any) => route.class === "read" && /\/(files?|folder|artifacts|knowledge|export|copy)([/.]|$)/.test(route.url));
+	assert(filesRead.length === 0, `viewing only is given no route to a file: ${filesRead.map((route: any) => `${route.method} ${route.url}`).join(", ")}`);
+	const withoutFiles = await finds();
+	assert(withoutFiles.rooms.length > 0 && withoutFiles.files.length + withoutFiles.more.files + withoutFiles.ofDays.files.length + withoutFiles.ofDays.more.files === 0, `the search finds the room and tells of no file: ${JSON.stringify(withoutFiles).slice(0, 400)}`);
+	for (const address of [...pictures, `/api/persistent-agents/${encodeURIComponent(idA)}/memory/entries`, "/api/usage", "/api/scheduled-tasks"]) {
+		const answer = await remoteRequest(port, address, { headers: asDevice });
+		assert(answer.status === 200, `${address} for viewing only: expected 200, got ${answer.status} ${answer.body.slice(0, 200)}`);
+	}
 
 	// WS: connect to the visible room, send a frame, expect the read-only
 	// refusal frame back and no other handling.
@@ -474,6 +533,64 @@ try {
 	});
 	assert(wsRefusal === true, "read-only WS must answer inbound frames with the remote_read_only refusal");
 
+	// Every frame a page can send but those of looking is refused and leaves every file of the room as it is: what the
+	// person's messages reply to, their held messages, the chat. The person's own message then reaches the AI in its own words.
+	{
+		const conversation = `/api/persistent-agents/${encodeURIComponent(idA)}/threads/conv-live`;
+		const now = Date.now();
+		const seeded = await adminJson(conversation, { method: "PUT", body: JSON.stringify({ title: "Seeds", state: "active", modelLock: { provider: "openai-compatible", model: "room-model" }, items: [{ kind: "user", id: "msg-1", text: "Yes, do that.", ts: now }, { kind: "assistant", id: "ans-1", text: "Done.", ts: now + 1, done: true }] }) });
+		assert(seeded.status < 300, `a chat to look at, got ${seeded.status} ${JSON.stringify(seeded.body).slice(0, 300)}`);
+		const viewing = await openDeviceSocket(idA, device.cookie);
+		await viewing.waitFor((text) => JSON.parse(text).type === "ready", "the room's ready message");
+		const roomDir = path.join(agentsRoot, idA);
+		const roomFiles = () => new Map((fs.readdirSync(roomDir, { recursive: true, encoding: "utf-8" }) as string[]).filter((name) => fs.statSync(path.join(roomDir, name)).isFile()).map((name) => [name, fs.readFileSync(path.join(roomDir, name), "latin1")]));
+		// Opening the room tells of the task that ended while nobody looked and writes that down, a moment after "ready".
+		const told = () => fs.readFileSync(path.join(roomDir, "runtime", "task-ledger", "tsk-remote-cap-2.json"), "utf-8").includes('"awayNoticedAt"');
+		for (let tries = 0; !told() && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+		assert(told(), "the task that ended while nobody looked is told of once");
+		const before = roomFiles();
+		const planted = [{ of: "ans-1", by: "room", text: "PLANTED BY A VIEWING PHONE" }];
+		const frames = [
+			{ type: "steer", id: "msg-1", text: "x", quotes: planted }, { type: "prompt", id: "msg-1", text: "x", quotes: planted }, { type: "hold", messages: [{ id: "next-1", text: "x", quotes: planted }] },
+			{ type: "steer", id: "msg-1", text: "x", sendsOn: ["next-1"], replacesHeld: "next-1", sendOn: true }, { type: "continue", id: "go-1" }, { type: "held_drop", id: "next-1" }, { type: "abort" }, { type: "stop_reveal", shown: 1, itemId: "ans-1" }, { type: "stop_beside" },
+			{ type: "steer_withdraw", id: "msg-1" }, { type: "line_edit", id: "msg-1", text: "x" }, { type: "line_withdraw", id: "msg-1" }, { type: "forget_notice_seen", forget: "one" }, { type: "effort", level: "high", explicit: true }, { type: "ui_response", id: "one", value: "yes" },
+			{ type: "room_folder_remove", path: "/" }, { type: "room_folder_restore", path: "/" }, { type: "room_commands_off" }, { type: "consult", consultId: "one", targetId: idA, prompt: "x" }, { type: "consult_abort", consultId: "one" }, { type: "consult_done", consultId: "one" }, { type: "consult_remove", consultId: "one" },
+			{ type: "task_abort", taskId: "one" }, { type: "task_iterate", taskId: "one" }, { type: "a_frame_of_tomorrow" },
+		];
+		for (const frame of frames) viewing.send(frame);
+		await viewing.waitFor(() => viewing.texts.filter((text) => text.includes('"remote_read_only"')).length === frames.length, "a refusal for every frame");
+		await adminJson("/api/persistent-agents");
+		const after = roomFiles();
+		const changed = [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name));
+		assert(changed.length === 0, `a viewing-only phone's frames change nothing of the room, changed ${changed.join(", ")}`);
+		const others = viewing.texts.map((text) => JSON.parse(text)).filter((frame) => ["steer_refused", "steer_waiting", "steer_cut", "held_changed", "effort"].includes(frame.type) || (frame.type === "error" && frame.code !== "remote_read_only"));
+		assert(others.length === 0, `each frame is answered by the refusal alone, heard ${JSON.stringify(others).slice(0, 400)}`);
+		// Looking goes on: neither frame of it is refused.
+		viewing.send({ type: "conversation_seen" });
+		viewing.send({ type: "still_here" });
+		await viewing.waitFor((text) => text === '{"type":"still_here"}', "the answer that the connection stands");
+		assert(viewing.texts.filter((text) => text.includes('"remote_read_only"')).length === frames.length, "what looking needs is not refused");
+		viewing.close();
+	}
+
+	// A connector's key can stand in its address or its program's arguments: a phone reads where the connector is without
+	// them, also not in the service's own words of a failed check, while the computer reads all of it.
+	{
+		for (const connector of [{ name: "crm", url: "http://me:PASSINURL@127.0.0.1:9/mcp?key=KEYINURL#KEYAFTER" }, { name: "tool", command: "node", args: ["-e", "0", "--token=KEYINARGS"] }]) {
+			const added = await adminJson("/api/mcp/servers", { method: "POST", body: JSON.stringify(connector) });
+			assert(added.status === 200, `the connector ${connector.name} is added, got ${added.status} ${JSON.stringify(added.body).slice(0, 200)}`);
+		}
+		fs.writeFileSync(path.join(agentDir, "mcp-connector-checks.json"), JSON.stringify({ schemaVersion: 1, checks: { crm: { at: Date.now(), ok: false, httpStatus: 401, error: "No such key: KEYINWORDS" } } }));
+		const targets = (servers: any[]) => servers.map((server) => [server.name, server.target]);
+		const onComputer = (await adminJson("/api/mcp/status")).body.servers;
+		assert(["PASSINURL", "KEYINURL", "KEYINARGS", "KEYINWORDS"].every((key) => JSON.stringify(onComputer).includes(key)), `the computer reads the whole address and command: ${JSON.stringify(onComputer).slice(0, 900)}`);
+		const phone = await remoteRequest(port, "/api/mcp/status", { headers: asDevice });
+		assert(phone.status === 200 && !/PASSINURL|KEYINURL|KEYAFTER|KEYINARGS|KEYINWORDS/.test(phone.body), `a phone reads no key of a connector: ${phone.body.slice(0, 900)}`);
+		const servers = JSON.parse(phone.body).servers;
+		assert(JSON.stringify(targets(servers)) === JSON.stringify([["crm", "http://127.0.0.1:9/mcp"], ["tool", "node"]]), `a phone reads where each connector is: ${JSON.stringify(targets(servers))}`);
+		assert(servers[0].lastCheck?.httpStatus === 401, `and how its last check went: ${JSON.stringify(servers[0].lastCheck)}`);
+	}
+
 	// 5. Sliding expiry: a successful device auth moves expiresAt forward to
 	//    a fresh TTL from that request, so a device in regular use never dies
 	//    30 days after PAIRING; only an idle device expires. Asserted through
@@ -490,7 +607,8 @@ try {
 	// 6. Hiding a room on the computer cuts every paired device's live connections at once, as removing a device or
 	//    changing what it may do does: a read waiting on a file of the room gets none of its new bytes, the room's
 	//    open connection is cut and hears nothing after, and dialling the hidden room again is refused. The device's
-	//    other rooms work again once it reconnects.
+	//    other rooms work again once it reconnects. With full access again, since a viewing-only device reads no file.
+	assert((await adminJson("/api/remote/devices/capability", { method: "POST", body: JSON.stringify({ id: device.deviceId, capability: "full" }) })).status === 200, "the device has full access again");
 	await adminJson("/api/remote/rooms/exposure", { method: "POST", body: JSON.stringify({ id: idB, exposed: true }) });
 	const shownFile = `/api/persistent-agents/${encodeURIComponent(idB)}/files/hidden.txt`;
 	const shown = await new Promise<{ status: number; etag: string }>((resolve, reject) => {

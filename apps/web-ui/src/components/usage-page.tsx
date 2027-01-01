@@ -1,360 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "../api";
-import { shownRoomName } from "../../../web-server/src/room-name";
 import { appRouteHash } from "../app-route";
-import { modelDisplayName, providerDisplayName, splitProviderLabel } from "../model-names";
-import { costWords, priceWords, SHARED_USAGE_EMPTY, SHARED_USAGE_UNREADABLE, type CostOf } from "../usage-words";
+import { providerColour, providerGlyph } from "../provider-icons";
+import { aisOf, ASK_YOUR_ROOMS, barsOf, counted, GONE, KIND_NAMES, moneyOf, NEAR, periodsOf, rhythmTime, rhythmWords, sharesOf, wholeShares, usageOf, weekOf, within, type AiView, type Bars, type Connected, type Line, type Period, type Plans, type Share, type Sum, type Usage, type UsageAnswer } from "../usage-view";
+import { SHARED_USAGE_EMPTY, SHARED_USAGE_UNREADABLE, sumWords } from "../usage-words";
+import { onlyLooksHere, useRemoteClientContext } from "../remote-client-context";
 import { pollWhileShown } from "../visible-poll";
-import { Choices } from "./choices";
-import { ChevronDownIcon } from "./icons";
+import { ArchiveIcon, ChevronDownIcon, DownloadIcon, RoomsIcon } from "./icons";
+import { useKeptState } from "./kept-state";
+import { List, ListRow } from "./list-row";
+import { RoomDoor } from "./room-door";
+import { RoomMenu } from "./room-menu";
+import { countsNothing, limitLevel, MonthlyLimit, useMonthLimits } from "./spending-limit";
+import { PaneHeader } from "./pane-header";
+import { Rhythm } from "./usage-parts";
+import { UnreadLine } from "./unread-line";
+import { small, t } from "../words";
+import { numberLocale } from "../person-locale";
 
-/** What answered, as the server lists it: the account and the model. */
-interface SourceAnswer { provider?: string; authType?: "oauth" | "api_key"; model?: string; modelLabel?: string; modelName?: string }
-/** The server's sums: the start of the hour, the place of its room and of its source, answers, tokens, and the cost of what is paid per use and where its price is from. */
-type SumAnswer = [hour: number, room: number, source: number, answers: number, tokens: number, cost?: number, pricedAt?: "turn" | "today" | "none"];
-interface UsageAnswer { at: string; rooms: { id: string; name: string | null }[]; sources: SourceAnswer[]; sums: SumAnswer[] }
-
-/** What answered, with its account. */
-interface Source { key: string; provider: string; paid: Account["paid"]; label?: string; group: string; model: string }
-/** A room's use of one model in one hour. */
-interface Sum { hour: number; day: number; room: string; source: Source; answers: number; tokens: number; cost: number; about: boolean; unpriced: boolean }
-/** Oldest first. `rooms`: the names of the rooms there are. */
-interface Usage { at: string; rooms: ReadonlyMap<string, string>; sums: Sum[] }
-
-/** The days shown: a number of days up to today, all of them, or two days picked in the calendar, both included. */
-type Time = "7" | "30" | "all" | { from: number; to: number };
-const TIMES: Record<"7" | "30" | "all", string> = { "7": "7 days", "30": "30 days", all: "All time" };
-const DAY = 86_400_000;
-const SHOWN = 5;
-/** The log's name for questions over all rooms: they belong to none. */
-const ASK_YOUR_ROOMS = "hivemind:memory";
-
-const answersOf = (count: number) => `${count.toLocaleString()} ${count === 1 ? "answer" : "answers"}`;
-const midnight = (ts: number, daysBack = 0) => { const day = new Date(ts); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - daysBack); return day.getTime(); };
-
-// ChatGPT and Copilot are only ever subscriptions, so their older lines are too; how any other older line was paid is unknown.
-const SUBSCRIPTION_BY_LABEL: Record<string, string> = { "ChatGPT Plus/Pro": "openai-codex", "OpenAI / ChatGPT subscription": "openai-codex", "GitHub Copilot": "github-copilot" };
-const SUBSCRIPTIONS = new Set(Object.values(SUBSCRIPTION_BY_LABEL));
-
-interface Account extends CostOf { key: string; name: string; answers: number }
-
-/** The account that answered: its key, how it is paid, and whose it is. */
-function sourceOf(answer: SourceAnswer): Source {
-	const label = splitProviderLabel(answer.modelLabel ?? "")?.provider;
-	const provider = answer.provider ?? SUBSCRIPTION_BY_LABEL[label ?? ""] ?? "";
-	const paid = answer.authType === "api_key" ? "use" : answer.authType === "oauth" || SUBSCRIPTIONS.has(provider) ? "subscription" : "unknown";
-	// A gateway removed and added again is still the same one to the person: they count together, by name.
-	const own = provider === "openai-compatible" || provider.startsWith("gateway-");
-	return { key: paid === "unknown" ? paid : `${paid} ${own && label ? label : provider}`, provider, paid, ...(label ? { label } : {}), group: groupOf(provider, paid, label), model: answer.modelName || modelDisplayName(answer) };
-}
-
-/** Whose account it is: OpenAI's, Claude's, or a gateway; a subscription and a key there belong together. */
-function groupOf(provider: string, paid: Account["paid"], label: string | undefined): string {
-	if (paid === "unknown") return "";
-	// A provider the app has no name for was added by the person: a gateway.
-	if (provider === "openai-compatible" || provider.startsWith("gateway-") || providerDisplayName(provider) === provider) return "Gateways";
-	if (provider === "openai" || provider === "openai-codex") return "OpenAI";
-	if (provider === "anthropic") return "Claude";
-	return providerDisplayName(provider) || label || provider;
-}
-
-function usageOf({ at, rooms, sources, sums }: UsageAnswer): Usage {
-	const from = sources.map(sourceOf), days = new Map<number, number>();
-	const dayOf = (hour: number) => { let day = days.get(hour); if (day === undefined) days.set(hour, (day = midnight(hour))); return day; };
-	return {
-		at,
-		rooms: new Map(rooms.flatMap(({ id, name }) => (name === null ? [] : [[id, shownRoomName(name) || id] as const]))),
-		sums: sums.map(([hour, room, source, answers, tokens, cost = 0, pricedAt]) => ({ hour, day: dayOf(hour), room: rooms[room]!.id, source: from[source]!, answers, tokens, cost, about: pricedAt === "today", unpriced: pricedAt === "none" })).sort((a, b) => a.hour - b.hour),
-	};
-}
-
-const isAccount = ({ source }: Sum, picked: string): boolean => picked === source.key || picked === `group ${source.group}`;
-const answersIn = (sums: readonly Sum[]): number => sums.reduce((count, sum) => count + sum.answers, 0);
-
-interface AccountOption { key: string; name: string; under?: boolean }
-
-/** The accounts to choose from: a group with more than one gets a row of its own, so deleted keys and gateways never pile up at the top. */
-function accountChoices(sums: readonly Sum[]): AccountOption[] {
-	const groups = new Map<string, Set<string>>();
-	for (const { source } of sums) if (source.group) groups.set(source.group, (groups.get(source.group) ?? new Set()).add(source.key));
-	const used = accountsOf(sums);
-	const placed = new Set<string>();
-	const options: AccountOption[] = [];
-	for (const account of used) {
-		if (placed.has(account.key)) continue;
-		const [group, keys] = [...groups].find(([, all]) => all.has(account.key)) ?? ["", new Set([account.key])];
-		const inside = used.filter((one) => keys.has(one.key));
-		inside.forEach((one) => placed.add(one.key));
-		if (inside.length < 2) { options.push({ key: account.key, name: account.name }); continue; }
-		options.push({ key: `group ${group}`, name: group });
-		for (const one of inside) {
-			const twins = inside.filter((other) => other.name === one.name).length > 1;
-			options.push({ key: one.key, name: twins ? (one.paid === "subscription" ? "Subscription" : "API key") : one.name, under: true });
-		}
-	}
-	return options;
-}
-
-/** The accounts shown: those of unknown billing only when no other answered. */
-function accountsOf(sums: readonly Sum[]): Account[] {
-	const all = everyAccount(sums);
-	const known = all.filter((account) => account.paid !== "unknown");
-	return (known.length ? known : all).sort((a, b) => b.answers - a.answers || b.cost - a.cost);
-}
-
-function everyAccount(sums: readonly Sum[]): Account[] {
-	const accounts = new Map<string, Account>();
-	for (const sum of sums) {
-		const { key, provider, paid, label } = sum.source;
-		let account = accounts.get(key);
-		if (!account) accounts.set(key, (account = { key, name: "", paid, answers: 0, cost: 0, about: false, unpriced: false }));
-		// A gateway goes by the name its owner gave it, which only its models' labels hold.
-		const known = provider === "openai-compatible" ? provider : providerDisplayName(provider);
-		account.name ||= paid === "unknown" ? "Earlier use" : known !== provider ? known : label ?? "";
-		account.answers += sum.answers;
-		account.cost += sum.cost;
-		account.about ||= sum.about;
-		account.unpriced ||= sum.unpriced;
-	}
-	return [...accounts.values()].map((account) => ({ ...account, name: account.name || account.key.split(" ")[1] || "Other" }));
-}
-
-/** One card: what it is about, the one thing to know, a line about it, and the picture. */
-function Card({ about, figure, line, className, children }: { about: string; figure: ReactNode; line?: ReactNode; className?: string; children: ReactNode }) {
-	return (
-		<section className={`usage-card${className ? ` ${className}` : ""}`}>
-			<h2>{about}</h2>
-			<p className="usage-figure">{figure}</p>
-			{line && <p className="usage-line">{line}</p>}
-			{children}
-		</section>
-	);
-}
-
-interface Bar { start: number; name: string; short: string; count: number }
-interface Bars { weekly: boolean; bars: Bar[] }
-
-/** The bars from one day to another: a day each, or a week each once that many days no longer fit. */
-function barsOf(sums: readonly Sum[], from: number, to: number): Bars {
-	const today = midnight(Date.now()), back = (day: number) => Math.round((to - day) / DAY);
-	const days = back(from) + 1, step = days > 190 ? 7 : 1, count = Math.ceil(days / step);
-	const date = (ts: number, month: "long" | "short") => new Date(ts).toLocaleDateString([], { day: "numeric", month });
-	const bars = Array.from({ length: count }, (_, i): Bar => {
-		const daysBack = (count - i) * step - 1, start = midnight(to, daysBack), ago = Math.round((today - start) / DAY);
-		const name = step > 1 ? `${date(start, "short")} to ${date(midnight(to, daysBack - step + 1), "short")}` : ago === 0 ? "Today" : ago === 1 ? "Yesterday" : `${new Date(start).toLocaleDateString([], { weekday: "long" })}, ${date(start, "long")}`;
-		return { start, name, short: step === 1 && ago === 0 ? "Today" : days <= 7 ? new Date(start).toLocaleDateString([], { weekday: "short" }) : date(start, "short"), count: 0 };
-	});
-	for (const { day, answers } of sums) {
-		const bar = bars[count - 1 - Math.floor(back(day) / step)];
-		if (bar) bar.count += answers;
-	}
-	return { weekly: step > 1, bars };
-}
-
-/** The next round number above the tallest bar, so the lines behind the bars stand at numbers people read. */
-function topOf(most: number): number {
-	const step = Math.max(2, 2 * 10 ** (Math.floor(Math.log10(Math.max(1, most))) - 1) * (most >= 10 ? 1 : 10));
-	return Math.ceil(most / step) * step;
-}
-
-function AnswersChart({ bars }: { bars: readonly Bar[] }) {
-	const [shown, setShown] = useState<number | null>(null);
-	const top = topOf(Math.max(...bars.map((bar) => bar.count)));
-	const every = bars.length <= 8 ? 1 : bars.length <= 31 ? 7 : Math.ceil(bars.length / 5);
-	const tip = shown === null ? undefined : bars[shown];
-	const at = shown === null ? 0 : ((shown + 0.5) / bars.length) * 100;
-	const onKeyDown = (event: KeyboardEvent) => {
-		const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-		if (!by) return;
-		event.preventDefault();
-		setShown((now) => Math.min(bars.length - 1, Math.max(0, (now ?? bars.length - 1) + by)));
-	};
-	return (
-		<div className="usage-chart" role="group" aria-label="Answers" tabIndex={0} onKeyDown={onKeyDown} onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setShown(bars.length - 1); }} onBlur={() => setShown(null)} onPointerLeave={(event) => { if (event.pointerType !== "touch") setShown(null); }}>
-			<div className="usage-lines" aria-hidden="true">{[top, top / 2, 0].map((value) => <span key={value}>{value.toLocaleString()}</span>)}</div>
-			<div className="usage-bars">
-				{tip && <div className="usage-tip" role="status" style={{ left: `${at}%`, transform: `translateX(-${at}%)` }}><strong>{answersOf(tip.count)}</strong> {tip.name}</div>}
-				<ol>
-					{bars.map((bar, i) => (
-						<li key={bar.start} className={shown === i ? "is-shown" : undefined} onPointerEnter={() => setShown(i)}>
-							{bar.count > 0 && <span className="usage-bar" style={{ height: `${(bar.count / top) * 100}%`, animationDelay: `${Math.round((i / bars.length) * 260)}ms` }} />}
-							{(bars.length - 1 - i) % every === 0 && <span className="usage-day" aria-hidden="true">{bar.short}</span>}
-							<span className="sr-only">{`${bar.name}: ${answersOf(bar.count)}`}</span>
-						</li>
-					))}
-				</ol>
-			</div>
-		</div>
-	);
-}
-
-const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const hourOf = (hour: number) => `${String(hour % 24).padStart(2, "0")}:00`;
-
-/** When the answers came: a row per weekday, a square per hour. */
-function weekOf(sums: readonly Sum[]): number[][] {
-	const week = WEEKDAYS.map(() => new Array<number>(24).fill(0));
-	for (const { hour, answers } of sums) { const when = new Date(hour); week[(when.getDay() + 6) % 7]![when.getHours()]! += answers; }
-	return week;
-}
-
-function Rhythm({ week }: { week: readonly number[][] }) {
-	const [at, setAt] = useState<{ day: number; hour: number } | null>(null);
-	// Judged by the busy hours, not the single busiest: one wild hour doesn't turn all others grey.
-	const busy = week.flat().filter((count) => count > 0).sort((a, b) => a - b), most = Math.max(1, busy[Math.floor(busy.length * 0.96)] ?? 1);
-	const x = at ? ((at.hour + 0.5) / 24) * 100 : 0;
-	return (
-		<div className="usage-rhythm" aria-hidden="true" onPointerLeave={() => setAt(null)}>
-			{week.map((hours, day) => (
-				<div className="usage-rhythm-day" key={day}>
-					<span className="usage-rhythm-name">{WEEKDAYS[day]!.slice(0, 3)}</span>
-					<div className="usage-rhythm-hours">
-						{hours.map((count, hour) => <i key={hour} className={at?.day === day && at.hour === hour ? "is-shown" : undefined} style={count ? { background: `color-mix(in srgb, var(--exx-plan-shape) ${Math.round(14 + 86 * Math.min(1, count / most))}%, transparent)` } : undefined} onPointerEnter={() => setAt({ day, hour })} />)}
-						{at?.day === day && <div className="usage-tip" style={{ left: `${x}%`, transform: `translateX(-${x}%)` }}><strong>{answersOf(week[day]![at.hour]!)}</strong> {`${WEEKDAYS[day]}, ${hourOf(at.hour)} to ${hourOf(at.hour + 1)}`}</div>}
-					</div>
-				</div>
-			))}
-			<div className="usage-rhythm-day usage-rhythm-axis"><span className="usage-rhythm-name" /><div>{[0, 6, 12, 18].map((hour) => <span key={hour}>{hourOf(hour)}</span>)}</div></div>
-		</div>
-	);
-}
-
-interface Share { key: string; name: string; tokens: number; href?: string }
-
-/** Added up by name, the biggest first. */
-function sharesOf(sums: readonly Sum[], of: (sum: Sum) => Omit<Share, "tokens"> | null): Share[] {
-	const shares = new Map<string, Share>();
-	for (const sum of sums) {
-		const one = of(sum);
-		if (!one) continue;
-		const share = shares.get(one.key);
-		if (share) share.tokens += sum.tokens;
-		else shares.set(one.key, { ...one, tokens: sum.tokens });
-	}
-	return [...shares.values()].filter((share) => share.tokens > 0).sort((a, b) => b.tokens - a.tokens);
-}
-
-/** The biggest first, each with its part of the whole. */
-function ShareList({ shares }: { shares: readonly Share[] }) {
-	const [all, setAll] = useState(false);
-	const total = shares.reduce((sum, share) => sum + share.tokens, 0);
-	const row = (share: Share) => {
-		const percent = (share.tokens / total) * 100;
-		return (
-			<>
-				<span className="usage-share-name">{share.name}</span>
-				<span className="usage-share-percent">{percent < 1 ? "<1%" : `${Math.round(percent)}%`}</span>
-				<span className="usage-share-track"><span style={{ width: `${percent}%` }} /></span>
-			</>
-		);
-	};
-	return (
-		<>
-			<ul className="usage-shares">{(all ? shares : shares.slice(0, SHOWN)).map((share) => <li key={share.key}>{share.href ? <a className="usage-share" href={share.href}>{row(share)}</a> : <div className="usage-share">{row(share)}</div>}</li>)}</ul>
-			{shares.length > SHOWN && !all && <button type="button" className="usage-more" onClick={() => setAll(true)}>{`Show all ${shares.length}`}</button>}
-		</>
-	);
-}
-
-/** What each account cost, or that its subscription covered it. */
-function Accounts({ accounts }: { accounts: readonly Account[] }) {
-	return (
-		<ul className="usage-shares">
-			{accounts.map(({ key, name, paid, answers, cost, about, unpriced }) => (
-				<li className="usage-account" key={key}>
-					<span className="usage-share-name">{name}</span>
-					<span>{paid === "subscription" ? "Included" : paid === "use" ? priceWords({ cost, about, unpriced }) : ""}</span>
-					<span className="usage-share-line">{answersOf(answers)}</span>
-				</li>
-			))}
-		</ul>
-	);
-}
-
-const CalendarIcon = () => (
-	<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.4" y="3.4" width="11.2" height="10.2" rx="2" /><path d="M2.4 6.8h11.2M5.4 2v2.6M10.6 2v2.6" /></svg>
-);
-const shortDay = (ts: number) => new Date(ts).toLocaleDateString([], { day: "numeric", month: "short", ...(new Date(ts).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
-const spanOf = (from: number, to: number) => (from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`);
-
-/** The calendar: the first click is one end, the second the other. Days with answers carry a mark, the fuller the more. */
-function Calendar({ picked, counts, first, onPick, onClose }: { picked: { from: number; to: number } | null; counts: ReadonlyMap<number, number>; first: number; onPick: (from: number, to: number) => void; onClose: () => void }) {
-	const today = midnight(Date.now());
-	const [month, setMonth] = useState(() => { const day = new Date(picked?.to ?? today); return new Date(day.getFullYear(), day.getMonth(), 1).getTime(); });
-	const [start, setStart] = useState<number | null>(null);
-	const [over, setOver] = useState<number | null>(null);
-	const root = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const away = (event: Event) => { if (event instanceof globalThis.KeyboardEvent ? event.key === "Escape" : !root.current?.parentElement?.contains(event.target as Node)) onClose(); };
-		document.addEventListener("pointerdown", away); document.addEventListener("keydown", away);
-		return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", away); };
-	}, [onClose]);
-	const move = (by: number) => setMonth((now) => { const day = new Date(now); return new Date(day.getFullYear(), day.getMonth() + by, 1).getTime(); });
-	const at = new Date(month), blank = (at.getDay() + 6) % 7, length = new Date(at.getFullYear(), at.getMonth() + 1, 0).getDate();
-	const most = Math.max(1, ...counts.values());
-	const ends = start !== null ? [start, over ?? start].sort((a, b) => a - b) : picked ? [picked.from, picked.to] : null;
-	const choose = (day: number) => { if (start === null) setStart(day); else { const [from, to] = [start, day].sort((a, b) => a - b); setStart(null); onPick(from!, to!); } };
-	return (
-		<div className="usage-calendar" ref={root} role="dialog" aria-label="Pick the days">
-			<div className="usage-calendar-head">
-				<button type="button" aria-label="Earlier month" disabled={month <= first} onClick={() => move(-1)}>‹</button>
-				<strong>{at.toLocaleDateString([], { month: "long", year: "numeric" })}</strong>
-				<button type="button" aria-label="Later month" disabled={new Date(month).getMonth() === new Date(today).getMonth() && at.getFullYear() === new Date(today).getFullYear()} onClick={() => move(1)}>›</button>
-			</div>
-			<div className="usage-calendar-days" onPointerLeave={() => setOver(null)}>
-				{WEEKDAYS.map((name) => <span key={name} aria-hidden="true">{name.slice(0, 2)}</span>)}
-				{Array.from({ length: blank }, (_, i) => <i key={`b${i}`} />)}
-				{Array.from({ length }, (_, i) => {
-					const day = new Date(at.getFullYear(), at.getMonth(), i + 1).getTime(), count = counts.get(day) ?? 0;
-					const inside = !!ends && day >= ends[0]! && day <= ends[1]!, end = !!ends && (day === ends[0] || day === ends[1]);
-					return <button key={day} type="button" disabled={day > today} className={`${inside ? "is-inside" : ""}${end ? " is-end" : ""}`} aria-label={`${shortDay(day)}, ${answersOf(count)}`} aria-pressed={end} onPointerEnter={() => setOver(day)} onClick={() => choose(day)}>{i + 1}{count > 0 && <b style={{ opacity: 0.3 + 0.7 * (count / most) }} />}</button>;
-				})}
-			</div>
-			<p>{start === null ? "Pick the first day, then the last" : "Now the last day"}</p>
-		</div>
-	);
-}
-
-/** A filter: all of them, or the one picked. */
-function Filter({ all, options, value, onPick }: { all: string; options: readonly { key: string; name: string; under?: boolean }[]; value: string | null; onPick: (key: string | null) => void }) {
-	const [open, setOpen] = useState(false);
-	const [search, setSearch] = useState("");
-	const root = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		if (!open) { setSearch(""); return; }
-		const away = (event: Event) => { if (event instanceof globalThis.KeyboardEvent ? event.key === "Escape" : !root.current?.contains(event.target as Node)) setOpen(false); };
-		document.addEventListener("pointerdown", away); document.addEventListener("keydown", away);
-		return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", away); };
-	}, [open]);
-	if (options.length < 2 && value === null) return null;
-	const found = options.filter((option) => option.name.toLowerCase().includes(search.trim().toLowerCase()));
-	const row = (key: string | null, name: string, under?: boolean) => <button key={key ?? ""} className={under ? "is-under" : undefined} type="button" role="menuitemradio" aria-checked={key === value} onClick={() => { onPick(key); setOpen(false); }}><span>{name}</span>{key === value && <span aria-hidden="true">✓</span>}</button>;
-	return (
-		<div className="usage-filter" ref={root}>
-			<button type="button" className={value === null ? undefined : "is-set"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((now) => !now)}><span>{options.find((option) => option.key === value)?.name ?? all}</span><ChevronDownIcon size={13} /></button>
-			{open && (
-				<div className="usage-filter-menu" role="menu" aria-label={all}>
-					{options.length > 8 && <input type="text" value={search} autoFocus placeholder="Search" aria-label="Search" onChange={(event) => setSearch(event.target.value)} />}
-					<div>{!search && row(null, all)}{found.map((option) => row(option.key, option.name, option.under))}{found.length === 0 && <p>Nothing found</p>}</div>
-				</div>
-			)}
-		</div>
-	);
-}
-
-/** The heading alone while the usage is on its way. */
-export function UsageWaiting() {
-	return <div className="usage-page"><header className="usage-head"><h1>Usage</h1></header></div>;
-}
-
-/** Usage: how much was used and when, by which rooms and models, and what it cost. */
-export function UsagePage() {
-	const [usage, setUsage] = useState<Usage | "unreadable" | null>(null);
-	const [time, setTime] = useState<Time>("30");
-	const [room, setRoom] = useState<string | null>(null);
-	const [account, setAccount] = useState<string | null>(null);
-	const [calendar, setCalendar] = useState(false);
-	const closeCalendar = useMemo(() => () => setCalendar(false), []);
+/** The answer from the server, asked for again while the page is looked at. */
+function useUsage(): { usage: Usage | "unreadable" | null; plans: Plans | null; connected: Connected | undefined; hidden: Record<string, number>; again: () => void } {
+	const [usage, setUsage] = useKeptState<Usage | "unreadable" | null>("usage", null);
+	const [told, setTold] = useKeptState<{ plans: Plans; connected?: Connected; hidden?: Record<string, number> } | null>("usage-plans", null);
+	const [tries, setTries] = useState(0);
 	useEffect(() => {
 		let current = true, asked = 0, seen = "";
 		const stop = pollWhileShown(() => {
@@ -368,75 +36,270 @@ export function UsagePage() {
 					seen = next?.at ?? "";
 					setUsage(next ? usageOf(next) : "unreadable");
 				})
-				.catch(() => {});
+				// Numbers already shown stay through a lost connection; a page with none says so instead of waiting for ever.
+				.catch(() => { if (current && mine === asked) setUsage((now) => now ?? "unreadable"); });
+			// Without it the page still says what was used here.
+			apiFetch("/api/usage/plans").then(async (answer) => (answer.ok ? await answer.json() as { plans: Plans; connected?: Connected; hidden?: Record<string, number> } : null)).catch(() => null).then((next) => { if (current) setTold((now) => next ?? now ?? { plans: {} }); });
 		}, 15_000);
 		return () => { current = false; stop(); };
-	}, []);
-	const shown = useMemo(() => {
-		if (!usage || usage === "unreadable") return null;
-		const today = midnight(Date.now()), oldest = usage.sums[0]?.day ?? today;
-		// A short history still gets a month of days, so two days are never two blocks.
-		const [from, to] = typeof time === "object" ? [time.from, time.to] : [time === "all" ? Math.min(oldest, midnight(today, 29)) : midnight(today, Number(time) - 1), today];
-		const days = Math.round((to - from) / DAY) + 1, end = midnight(to, -1);
-		// A room no longer listed counts among the archived and deleted ones, here as in the card.
-		const roomOf = (sum: Sum) => (sum.room === ASK_YOUR_ROOMS || usage.rooms.has(sum.room) ? sum.room : "gone");
-		const wanted = usage.sums.filter((sum) => (room === null || roomOf(sum) === room) && (account === null || isAccount(sum, account)));
-		const sums = wanted.filter((sum) => sum.hour >= from && sum.hour < end);
-		const roomOptions = [...new Set(usage.sums.map(roomOf))].map((key) => ({ key, name: key === "gone" ? "Archived and deleted rooms" : key === ASK_YOUR_ROOMS ? "Ask your rooms" : usage.rooms.get(key)! })).sort((a, b) => a.name.localeCompare(b.name));
-		const accountOptions = accountChoices(usage.sums.filter((sum) => (sum.hour >= from && sum.hour < end) || isAccount(sum, account ?? "")));
-		const perDay = new Map<number, number>();
-		for (const { day, answers } of wanted) if (answers) perDay.set(day, (perDay.get(day) ?? 0) + answers);
-		const rooms = sharesOf(sums, (sum) => sum.room === ASK_YOUR_ROOMS ? { key: sum.room, name: "Ask your rooms", href: appRouteHash({ screen: "memory" }) }
-			: usage.rooms.has(sum.room) ? { key: sum.room, name: usage.rooms.get(sum.room)!, href: appRouteHash({ screen: "room", agentId: sum.room }) }
-			: { key: "", name: "Archived and deleted rooms" });
-		const models = sharesOf(sums, ({ source: { model } }) => (model ? { key: model, name: model } : null));
-		const count = answersIn(sums);
-		// The time before, as long, up to the same hour; only where the history reaches that far back.
-		const earlier = midnight(from, days), until = Math.min(from, Date.now() - days * DAY);
-		const before = time !== "all" && oldest <= earlier ? answersIn(wanted.filter((sum) => sum.hour >= earlier && sum.hour < until)) : 0;
-		const week = weekOf(sums);
-		const busiest = week.flatMap((hours, day) => hours.map((of, hour) => ({ day, hour, of }))).reduce((a, b) => (b.of > a.of ? b : a));
-		return { used: sums.length > 0, roomOptions, accountOptions, count, before, days, perDay, oldest, week, busiest, accounts: accountsOf(sums), everyAccount: everyAccount(sums), ...barsOf(sums, from, to), rooms, models };
-	}, [usage, time, room, account]);
-	if (!usage) return <UsageWaiting />;
-	const change = shown && shown.before > 0 ? Math.round((shown.count / shown.before - 1) * 100) : null;
-	const cost = costWords(shown?.everyAccount ?? []);
-	const top = shown?.bars.reduce((a, b) => (b.count > a.count ? b : a));
+	}, [tries]);
+	return { usage, plans: told?.plans ?? null, connected: told?.connected, hidden: told?.hidden ?? {}, again: () => { setUsage(null); setTries((now) => now + 1); } };
+}
+
+function Logo({ provider, name }: { provider: string; name: string }) {
+	const glyph = providerGlyph(provider);
+	return <span className="use-logo" style={{ color: providerColour(provider) }} aria-hidden="true">{glyph ? <svg viewBox="0 0 24 24" width={18} height={18}><path d={glyph} fill="currentColor" /></svg> : name.slice(0, 2)}</span>;
+}
+
+const Full = ({ used, label }: { used: number; label?: string }) => <span className={`use-full${used >= NEAR ? " is-near" : ""}`} {...(label ? { role: "progressbar", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.floor(used * 100) } : { "aria-hidden": true })}><i style={{ width: `${Math.min(100, used * 100)}%` }} /></span>;
+
+/** The AIs side by side: what needs the person comes first, in orange, and is open already. */
+function Tabs({ ais, picked, onPick }: { ais: readonly AiView[]; picked: string; onPick: (key: string) => void }) {
 	return (
-		<div className="usage-page">
-			<header className="usage-head">
-				<h1>Usage</h1>
-				{shown && usage !== "unreadable" && usage.sums.length > 0 && (
-					<div className="usage-filters">
-					<Filter all="All rooms" options={shown.roomOptions} value={room} onPick={setRoom} />
-					<Filter all="All accounts" options={shown.accountOptions} value={account} onPick={setAccount} />
-					<Choices className="usage-times" role="group" aria-label="Time">
-						{(["7", "30", "all"] as const).map((one) => <button key={one} type="button" aria-pressed={one === time} onClick={() => { setTime(one); setCalendar(false); }}>{TIMES[one]}</button>)}
-						<button type="button" className="usage-days" aria-pressed={typeof time === "object"} aria-haspopup="dialog" aria-expanded={calendar} aria-label="Pick the days" onClick={() => setCalendar((now) => !now)}><CalendarIcon />{typeof time === "object" && spanOf(time.from, time.to)}</button>
-						{calendar && <Calendar picked={typeof time === "object" ? time : null} counts={shown.perDay} first={shown.oldest} onClose={closeCalendar} onPick={(from, to) => { setTime({ from, to }); setCalendar(false); }} />}
-					</Choices>
+		<div className="use-tabs" role="group" aria-label="Your AIs">
+			{ais.map((ai) => (
+				<button key={ai.key} type="button" aria-pressed={ai.key === picked} className={ai.level ? "is-near" : undefined} onClick={() => onPick(ai.key)}>
+					<Logo provider={ai.provider} name={ai.name} />
+					<span className="use-tab-name">{ai.name}</span>
+					<small>{ai.short}</small>
+					{ai.part !== undefined && <Full used={ai.level ? Math.max(NEAR, ai.part) : ai.part} />}
+				</button>
+			))}
+		</div>
+	);
+}
+
+const valueWords = (value: number, of: Line): string => (of.unit === "percent" ? `${Math.floor(value + 1e-6)}%` : sumWords({ cost: value, told: !of.about, unpriced: false, ...(of.upTo ? { guessed: [{ name: "", like: "" }] } : {}) }));
+
+/** How it grew since the limit or the month began, where it is, and where it goes. */
+function LineDrawn({ of, near }: { of: Line; near: boolean }) {
+	const [at, setAt] = useState<number | null>(null);
+	const [lastX, lastY] = of.line.at(-1)!;
+	const most = Math.max(...of.line.map(([, value]) => value), of.ahead?.value ?? 0, of.top?.value ?? 0, 0.01) * 1.12;
+	const x = (part: number) => part * 720, y = (value: number) => (1 - value / most) * 200, left = (part: number) => `${part * 100}%`, top = (value: number) => `${(1 - value / most) * 100}%`;
+	const path = of.line.map(([part, value], i) => `${i ? "L" : "M"}${x(part).toFixed(1)} ${y(value).toFixed(1)}`).join(" ");
+	const under = at === null || at > lastX ? null : of.line.reduce((best, one) => (Math.abs(one[0] - at) < Math.abs(best[0] - at) ? one : best));
+	const looked = under && under[2] && under !== of.line.at(-1) ? under : null;
+	const so = valueWords(lastY, of), then = of.ahead?.says;
+	const says = of.full ? `${so} so far, used up around ${of.full.says}` : then === undefined ? `${so} so far` : /^\d/.test(then) ? `${so} so far, about ${then} by ${of.to}` : `${so} so far, ${small(then)} by ${of.to}`;
+	const side = (part: number) => (part < 0.16 ? " is-right" : "");
+	return (
+		<div className={`use-picture${near ? " is-near" : ""}`} role="img" aria-label={says} onPointerMove={(event) => { const box = event.currentTarget.getBoundingClientRect(); setAt((event.clientX - box.left) / box.width); }} onPointerLeave={() => setAt(null)}>
+			<svg viewBox="0 0 720 200" preserveAspectRatio="none" aria-hidden="true">
+				<path className="use-under" d={`${path} L${x(lastX)} 200 L0 200 Z`} />
+				{of.top && <line className="use-top-line" x1={0} x2={720} y1={y(of.top.value)} y2={y(of.top.value)} />}
+				{of.full && of.top ? <line className="use-ahead" x1={x(lastX)} y1={y(lastY)} x2={x(of.full.at)} y2={y(of.top.value)} /> : of.ahead !== undefined && <line className="use-ahead" x1={x(lastX)} y1={y(lastY)} x2={720} y2={y(of.ahead.value)} />}
+				<path className="use-drawn" d={path} />
+			</svg>
+			{of.top && <span className="use-tag is-top" style={{ top: top(of.top.value) }}>{of.top.says}</span>}
+			{looked ? (
+				<>
+					<span className="use-dot" style={{ left: left(looked[0]), top: top(looked[1]) }} />
+					<span className={`use-tag is-now${side(looked[0])}`} style={{ left: left(looked[0]), top: top(looked[1]) }}>{valueWords(looked[1], of)} <small>{looked[2]}</small></span>
+				</>
+			) : (
+				<>
+					<span className="use-dot" style={{ left: left(lastX), top: top(lastY) }} />
+					<span className={`use-tag is-now${side(lastX)}`} style={{ left: left(lastX), top: top(lastY) }}>{valueWords(lastY, of)}</span>
+				</>
+			)}
+			{of.full && of.top && <span className={`use-tag is-full${side(of.full.at)}`} style={{ left: left(of.full.at), top: top(of.top.value) }}>{of.full.says}</span>}
+			{of.ahead !== undefined && lastX < 0.86 && <span className="use-tag is-end" style={{ top: top(of.ahead.value) }}>{of.ahead.says}</span>}
+			<div className="use-axis"><span style={{ left: 0 }}>{of.from}</span>{lastX > 0.16 && lastX < 0.84 && <span className="is-mid" style={{ left: left(lastX) }}>Now</span>}<span style={{ right: 0 }}>{of.to}</span></div>
+		</div>
+	);
+}
+
+/** One day's bar is a block without a scale: bars are drawn once three of them stand beside each other. */
+const hasShape = (bars: Bars["bars"]) => bars.filter((bar) => bar.count > 0).length > 2;
+
+/** The answers of each day, or of each month over a longer time. */
+function BarsDrawn({ bars, all }: { bars: Bars["bars"]; all: number }) {
+	const [at, setAt] = useState<number | null>(null);
+	const most = Math.max(1, ...bars.map((bar) => bar.count)), busiest = bars.find((bar) => bar.count === most);
+	const tip = at === null ? undefined : bars[at], place = at === null ? 0 : ((at + 0.5) / bars.length) * 100;
+	return (
+		<div className="use-picture is-bars" role="img" aria-label={busiest?.today ? `${counted(all)}, the most today: ${most}` : `${counted(all)}, the most on ${busiest?.name ?? ""}: ${most}`} onPointerLeave={() => setAt(null)}>
+			<div className="use-bars">{bars.map((bar, i) => <span key={bar.start} className={at === i ? "is-shown" : undefined} onPointerEnter={() => setAt(i)}>{bar.count > 0 && <i style={{ height: `${(bar.count / most) * 100}%` }} />}</span>)}</div>
+			{tip && tip.count > 0 && <span className="use-tip" style={{ left: `${place}%`, transform: `translateX(-${place}%)` }}><strong>{counted(tip.count)}</strong> {tip.name}</span>}
+			<div className="use-axis">{bars.map((bar, i) => {
+				if (!bar.short) return null;
+				// At the page's edges a name keeps inside; few bars have room to stand over theirs.
+				const mid = bars.length < 10 || (i > 1 && i < bars.length - 2);
+				return <span key={bar.start} className={mid ? "is-mid" : undefined} style={mid ? { left: `${((i + 0.5) / bars.length) * 100}%` } : i > 1 ? { right: 0 } : { left: `${(i / bars.length) * 100}%` }}>{bar.short}</span>;
+			})}</div>
+		</div>
+	);
+}
+
+const LISTED = 6;
+type By = "rooms" | "kinds" | "models";
+const BY: Record<By, string> = { rooms: "Rooms", kinds: "Kinds of work", models: "Models" };
+
+/** Who used it: by room, by kind of work, or by model. */
+function Went({ ai, usage }: { ai: AiView; usage: Usage }) {
+	const [by, setBy] = useState<By>("rooms");
+	const [whole, setWhole] = useState(false);
+	const paid = ai.paid === "use";
+	const lists = useMemo((): Record<By, Share[]> => ({
+		// A room no longer there counts among the archived and deleted ones.
+		rooms: sharesOf(ai.sums, ({ room }) => (room === ASK_YOUR_ROOMS ? { key: room, name: KIND_NAMES.hivemind } : usage.rooms.has(room) ? { key: room, name: usage.rooms.get(room)! } : { key: GONE, name: t("Archived or deleted") }), paid),
+		kinds: sharesOf(ai.sums, ({ kind }) => ({ key: kind, name: KIND_NAMES[kind] ?? t("Other") }), paid),
+		models: sharesOf(ai.sums, ({ source: { model } }) => (model ? { key: model, name: model } : null), paid),
+	}), [ai.sums, usage.rooms, paid]);
+	const choices = (Object.keys(BY) as By[]).filter((one) => one === "rooms" || lists[one].length > 1), now = choices.includes(by) ? by : "rooms", list = lists[now];
+	if (lists.rooms.length === 0) return null;
+	const most = list[0]!.part, shares = wholeShares(list.map((one) => one.part));
+	const side = choices.length > 1 && <span className="use-by" role="group" aria-label="Show by">{choices.map((one) => <button key={one} type="button" aria-pressed={one === now} onClick={() => { setBy(one); setWhole(false); }}>{BY[one]}</button>)}</span>;
+	const lead = ({ key, name }: Share): ReactNode => (now !== "rooms" ? undefined : key === GONE ? <span className="use-lead"><ArchiveIcon /></span> : key === ASK_YOUR_ROOMS ? <span className="use-lead"><RoomsIcon size={16} /></span> : <RoomDoor id={key} name={name} size={20} />);
+	const href = (key: string) => (now !== "rooms" || key === GONE ? undefined : key === ASK_YOUR_ROOMS ? appRouteHash({ screen: "home" }) : appRouteHash({ screen: "room", agentId: key }));
+	return (
+		<List className={`use-went${list.some((one) => one.money) ? " has-money" : ""}`} label={paid && ai.money.cost > 0 && !ai.money.unpriced ? "Where the money went" : "What used your AI most"} side={side}>
+			{(whole ? list : list.slice(0, LISTED)).map((one, at) => (
+				<ListRow key={one.key} lead={lead(one)} title={one.name} href={href(one.key)} end={<>
+					{list.length > 1 && <span className="use-part" aria-hidden="true"><i style={{ width: `${(one.part / most) * 100}%` }} /></span>}
+					{one.money && <span className="use-money">{sumWords(one.money)}</span>}
+					{list.length > 1 && <span className="use-share">{one.part < 0.01 ? "<1%" : `${shares[at]}%`}</span>}
+				</>} />
+			))}
+			{list.length > LISTED && <ListRow className="is-quiet" title={whole ? "Show fewer" : `Show all ${list.length}`} onPress={() => setWhole((was) => !was)} />}
+		</List>
+	);
+}
+
+/** When the person works with their rooms, over all AIs. */
+function YourRhythm({ usage, period, now }: { usage: Usage; period: Period; now: number }) {
+	const time = rhythmTime(period, now), week = useMemo(() => weekOf(usage.sums.filter((sum) => sum.hour >= time.from && sum.hour < time.to)), [usage.sums, time.from, time.to]);
+	const words = rhythmWords(week);
+	if (!words) return null;
+	return (
+		<section className="use-section" aria-label="Your rhythm">
+			<header className="list-head"><h2>Your rhythm</h2><span className="use-aside">{time.says}, all AIs</span></header>
+			<p className="use-said">{words}</p>
+			<Rhythm week={week} />
+		</section>
+	);
+}
+
+const roughly = (tokens: number): string => (tokens < 1000 ? String(tokens) : tokens < 999_500 ? `${Math.round(tokens / 1000)}k` : `${(tokens / 1_000_000).toFixed(1)}M`);
+
+/** Behind one press: each AI and model with its counts, and the answers of each day over all of them. */
+function AllNumbers({ ais, sums, period, now }: { ais: readonly AiView[]; sums: readonly Sum[]; period: Period; now: number }) {
+	const [open, setOpen] = useState(false);
+	const rows = !open ? [] : ais.flatMap((ai) => {
+		const models = new Map<string, Sum[]>();
+		for (const sum of ai.sums) models.set(sum.source.model, [...(models.get(sum.source.model) ?? []), sum]);
+		return [...models].map(([model, of]) => ({ key: `${ai.key} ${model}`, ai: ai.name, model, answers: of.reduce((count, sum) => count + sum.answers, 0), tokens: of.reduce((count, sum) => count + sum.tokens, 0), /* A gateway may say what a picture cost, and no tokens. */ spent: of.reduce((all, sum) => all + sum.cost, 0), cost: ai.paid === "use" ? sumWords(moneyOf(of)) : ai.paid === "plan" ? "Included" : "Not known" })).filter((row) => row.tokens > 0 || row.spent > 0).sort((a, b) => b.tokens - a.tokens);
+	});
+	const answers = rows.reduce((count, row) => count + row.answers, 0), days = open ? barsOf(sums, period, now).bars : [];
+	return (
+		<section className={`use-section use-numbers${open ? " is-open" : ""}`} aria-label="All numbers">
+			<button type="button" className="use-open" aria-expanded={open} onClick={() => setOpen((was) => !was)}>All numbers<ChevronDownIcon size={16} /></button>
+			{open && (
+				<>
+					<p className="use-aside">{!hasShape(days) ? counted(answers) : period.all ? `${counted(answers)}, by month` : `${counted(answers)}, by day`}</p>
+					{hasShape(days) && <BarsDrawn bars={days} all={answers} />}
+					<div className="use-table"><table>
+						<thead><tr><th scope="col">AI</th><th scope="col">Answers</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead>
+						<tbody>{rows.map((row) => <tr key={row.key}><th scope="row">{row.model || row.ai}{row.model && <small>{row.ai}</small>}</th><td>{row.answers.toLocaleString(numberLocale())}</td><td>{roughly(row.tokens)}</td><td>{row.cost}</td></tr>)}</tbody>
+					</table></div>
+				</>
+			)}
+		</section>
+	);
+}
+
+/** What was used in the time shown and is not connected any more: one closed line. Each can be taken off it, and what it used stays in every sum. */
+function NotConnected({ ais: all, hidden }: { ais: readonly AiView[]; hidden: Record<string, number> }) {
+	const [open, setOpen] = useState(false);
+	// One taken off just now keeps its row, with the way back, while the page is open.
+	const [pressed, setPressed] = useState<Record<string, boolean>>({}), [failed, setFailed] = useState(false);
+	const { remote } = useRemoteClientContext();
+	const ais = all.filter((ai) => ai.key in pressed || !((hidden[ai.key] ?? 0) > (ai.sums.at(-1)?.hour ?? 0)));
+	const hide = async (ai: string, off: boolean): Promise<void> => {
+		const saved = await apiFetch("/api/usage/hidden", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ai, hidden: off }) }).then((answer) => answer.ok, () => false);
+		setFailed(!saved);
+		if (saved) setPressed((now) => ({ ...now, [ai]: off }));
+	};
+	if (ais.length === 0) return null;
+	return (
+		<section className={`use-section use-numbers${open ? " is-open" : ""}`} aria-label="No longer connected">
+			<button type="button" className="use-open" aria-expanded={open} onClick={() => setOpen((was) => !was)}><span>No longer connected <small>{ais.filter((ai) => !pressed[ai.key]).length || ""}</small></span><ChevronDownIcon size={16} /></button>
+			{open && <ul className="use-gone">{ais.map((ai) => (
+				<li key={ai.key}>
+					<Logo provider={ai.provider} name={ai.name} />
+					<span className="use-tab-name">{ai.name}</span>
+					<small>{pressed[ai.key] ? "Off this list, still in your totals" : ai.money.cost > 0 ? `${counted(ai.answers)}, ${sumWords(ai.money).replace(/^[A-Z]/, (first) => first.toLowerCase())}` : counted(ai.answers)}</small>
+					{!remote && <button type="button" className="rs-btn rs-btn-sm rs-btn-quiet" aria-label={pressed[ai.key] ? `Put ${ai.name} back` : `Remove ${ai.name} from this list`} onClick={() => void hide(ai.key, !pressed[ai.key])}>{pressed[ai.key] ? "Undo" : "Remove"}</button>}
+				</li>
+			))}</ul>}
+			{open && failed && <p className="use-aside" role="alert">That couldn't be saved. Try again.</p>}
+		</section>
+	);
+}
+
+/** Nothing to show: a line that says why, and the way on. */
+const Nothing = ({ line, children }: { line: string; children: ReactNode }) => <div className="use-nothing"><p>{line}</p>{children}</div>;
+
+/** Usage: one AI at a time, how much of it is used and where it goes, then who used it and when. */
+export function UsagePage({ onLeave }: { onLeave?: () => void }) {
+	const { usage, plans, connected, hidden, again } = useUsage();
+	const limits = useMonthLimits();
+	const onlyLooks = onlyLooksHere(useRemoteClientContext());
+	const [time, setTime] = useState("");
+	const [picked, setPicked] = useState<string | null>(null);
+	const now = Date.now();
+	const level = limitLevel(limits.answer), limit = limits.answer?.state === "ok" ? limits.answer.all.limit : null;
+	const minute = Math.floor(now / 60_000);
+	const shown = useMemo(() => {
+		if (!usage || usage === "unreadable" || !plans) return null;
+		const periods = periodsOf(usage, now), period = periods.find((one) => one.key === time) ?? periods[0]!;
+		return { periods, period, ais: aisOf(usage, period, plans, { level, all: limit }, now, connected), sums: within(usage.sums, period) };
+		// The clock moves the words by the minute.
+	}, [usage, plans, connected, time, level, limit, minute]);
+	// Their order is settled as the page opens: a tab must not move away from the hand that goes to it.
+	const order = useRef<{ time: string; keys: string[] }>({ time: "", keys: [] });
+	if (!usage || (usage !== "unreadable" && (!shown || !limits.asked))) return <div className="use-page" aria-busy="true"><PaneHeader title="Usage" /></div>;
+	if (!shown || usage === "unreadable") return <div className="use-page"><PaneHeader title="Usage" /><UnreadLine line={SHARED_USAGE_UNREADABLE} onAgain={again} /><MonthlyLimit limits={limits} only="wanted" /></div>;
+	const { periods, period, ais: all, sums } = shown;
+	// With nothing connected of what was used, the boxes show what there was.
+	const here = all.filter((one) => !one.gone), found = here.length > 0 ? here : all, gone = here.length > 0 ? all.filter((one) => one.gone) : [];
+	if (order.current.time !== period.key) order.current = { time: period.key, keys: [] };
+	const keys = order.current.keys;
+	for (const ai of found) if (!keys.includes(ai.key)) keys.push(ai.key);
+	const ais = [...found].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
+	const ai = ais.find((one) => one.key === picked) ?? ais[0];
+	const thisMonth = period.now && !period.all, anyPaid = all.some((one) => one.paid === "use");
+	return (
+		<div className="use-page" onClick={(event) => { if (!event.metaKey && !event.ctrlKey && (event.target as Element).closest('a[href^="#"]')) onLeave?.(); }}>
+			<PaneHeader title="Usage" actions={usage.sums.length > 0 && <div className="use-top">
+					{periods.length > 1 && <RoomMenu label="Choose the month" face={<>{period.name}<ChevronDownIcon size={16} /></>} items={periods.map((one) => ({ label: one.name, apart: one.all, onPick: () => setTime(one.key) }))} />}
+					{!onlyLooks && <a className="rs-btn rs-btn-icon rs-btn-quiet" href="/api/usage/export.csv" download aria-label="Download as a spreadsheet" title="Download as a spreadsheet"><DownloadIcon size={16} /></a>}
+				</div>} />
+			{!ai ? (
+				<>
+					{usage.sums.length === 0 ? <Nothing line={SHARED_USAGE_EMPTY}><a className="rs-btn" href={appRouteHash({ screen: "home" })}>Go to your rooms</a></Nothing>
+						: <Nothing line={`Nothing used in ${period.name} yet.`}><button type="button" className="rs-btn" onClick={() => setTime(periods[1]?.key ?? "")}>{t("Show {period}", { period: periods[1]?.name ?? "" })}</button></Nothing>}
+					{thisMonth && <MonthlyLimit limits={limits} only="wanted" />}
+				</>
+			) : (
+				<>
+					{ais.length > 1 && <Tabs ais={ais} picked={ai.key} onPick={setPicked} />}
+					<div className="use-answer" key={ai.key}>
+						<p className="use-head">{ai.head}</p>
+						<p className="use-line">{ai.line}{ai.link && <> <a href={ai.link.href} target="_blank" rel="noreferrer">{ai.link.says}</a></>}</p>
+						{ai.picture && (ai.picture.kind === "line" ? <LineDrawn of={ai.picture} near={ai.pressed === true} /> : hasShape(ai.picture.bars) && <BarsDrawn bars={ai.picture.bars} all={ai.answers} />)}
+						{ai.fiveHours && <List className="use-five" label={ai.fiveHours.name} quietLabel><ListRow title={ai.fiveHours.name} end={<><Full used={ai.fiveHours.used} label={ai.fiveHours.name} /><span className="use-share">{Math.floor(ai.fiveHours.used * 100)}%</span><span className="use-again">{ai.fiveHours.says}</span></>} /></List>}
 					</div>
-				)}
-			</header>
-			{!shown ? <p className="usage-empty">{SHARED_USAGE_UNREADABLE}</p>
-				: !shown.used ? <p className="usage-empty">{usage === "unreadable" || usage.sums.length === 0 ? SHARED_USAGE_EMPTY : room !== null || account !== null ? "Nothing used here in this time." : typeof time === "object" ? `Nothing used on ${spanOf(time.from, time.to)}.` : `Nothing used in the last ${TIMES[time]}.`}</p>
-				: (
-					<div className="usage-cards" key={JSON.stringify([time, room, account])}>
-						<Card about="Answers" className="is-wide" figure={shown.count.toLocaleString()} line={change === null ? (time === "all" ? "since you started" : typeof time === "object" ? spanOf(time.from, time.to) : `in the last ${TIMES[time]}`) : `${change === 0 ? "as many as" : `${Math.abs(change)}% ${change > 0 ? "more" : "fewer"} than`} ${shown.days === 1 ? "the day" : `in the ${shown.days} days`} before`}>
-							{top && top.count > 0 && <dl className="usage-facts"><div><dt>{shown.weekly ? "Busiest week" : "Busiest day"}</dt><dd>{top.name.replace(/^\w+, /, "")}</dd></div><div><dt>{shown.weekly ? "Answers that week" : "Answers that day"}</dt><dd>{top.count.toLocaleString()}</dd></div></dl>}
-							<AnswersChart bars={shown.bars} />
-						</Card>
-						<Card about="Rhythm" className="is-rhythm" figure={shown.busiest.of > 0 ? `${WEEKDAYS[shown.busiest.day]}s at ${hourOf(shown.busiest.hour)}` : "Nothing yet"} line="is when you ask the most">
-							<Rhythm week={shown.week} />
-						</Card>
-						<Card about="Cost" figure={cost.figure} line={cost.line}>
-							<Accounts accounts={shown.accounts} />
-						</Card>
-						{room === null && <Card about="Rooms" className="is-half" figure={shown.rooms[0]?.name} line="is used the most"><ShareList shares={shown.rooms} /></Card>}
-						<Card about="Models" className={room === null ? "is-half" : "is-wide is-plain"} figure={shown.models[0]?.name} line="does most of the work"><ShareList shares={shown.models} /></Card>
-						<a className="usage-more usage-download" href="/api/usage/export.csv" download>Download as a spreadsheet</a>
-					</div>
-				)}
+					{thisMonth && ai.paid === "use" && !countsNothing(limits.answer) && <MonthlyLimit limits={limits} said={ai.line} />}
+					<Went key={`${ai.key} ${period.key}`} ai={ai} usage={usage} />
+					<YourRhythm usage={usage} period={period} now={now} />
+					{thisMonth && !anyPaid && <MonthlyLimit limits={limits} only="wanted" />}
+					{thisMonth && ai.paid === "use" && countsNothing(limits.answer) && <MonthlyLimit limits={limits} />}
+					{gone.length > 0 && <NotConnected ais={gone} hidden={hidden} />}
+					{sums.length > 0 && <AllNumbers ais={[...ais, ...gone]} sums={sums} period={period} now={now} />}
+				</>
+			)}
 		</div>
 	);
 }

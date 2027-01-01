@@ -14,10 +14,10 @@
  *    runs, so no tool call ever opens a connection to an ungranted server
  *    on the room's behalf. Session START is scoped separately: the cold-cache
  *    bootstrap (which would otherwise connect every configured server once)
- *    is replaced by a granted-only warm-up in prepareRoomScopedMcpSessionCache;
- *    eager/keep-alive lifecycles and the adapter's direct-tools cache
- *    bootstrap deliberately keep their global warm behavior (the user opted
- *    those servers into background connections);
+ *    is replaced by a granted-only warm-up in prepareRoomScopedMcpSessionCache,
+ *    and of the servers set to start by themselves (eager, keep-alive, direct
+ *    tools not known yet) only the granted ones do (index.ts and
+ *    scripts/patch-mcp-adapter.mjs, patch 32);
  *  - what a tool may DO is the person's choice for it, read on every call: a
  *    blocked tool never runs, an allowed one runs, and with nothing chosen a
  *    tool runs by itself only when the connection that will run it marks it
@@ -67,18 +67,35 @@ import {
 	roomUsableMcpConnectors,
 	type PersistentRoomMcpSettingsStorageOptions,
 } from "../../../apps/web-server/src/persistent-room-mcp-settings.js";
-import { connectorApprovalSubject, connectorApprovalTitle, connectorBlockedLine } from "../../../apps/web-server/src/room-approval-titles.js";
+import { type Beside, besideFor, cleanBeside, everydayCallParts, everydayCallText, type EverydayStep, type ShownPart, UNSURE, withBeside } from "../../../apps/web-server/src/everyday-apps/call-shown.js";
+import { tellMailSent } from "../../../apps/web-server/src/everyday-apps/mail-sent.js";
+import { cardMail, changedMailNote, shownCall } from "../../../apps/web-server/src/everyday-apps/card-mail.js";
+import { changedEventNote } from "../../../apps/web-server/src/everyday-apps/card-words.js";
+import { type FileThatCame, picturesLine, readConnectorAnswer } from "../../../apps/web-server/src/connector-answer.js";
+import { dropFolder, readyMailFiles, savedLine, takeSavedAttachments } from "../../../apps/web-server/src/everyday-apps/mail-files.js";
+import { type LookedAt, lookBeforeAsking } from "../../../apps/web-server/src/everyday-apps/before-asking.js";
+import { EVENT_TO_ADD, PREPARE_EVENT, readEventToAdd } from "../../../apps/web-server/src/everyday-apps/event-to-add.js";
+import { serviceNames } from "../../../apps/web-server/src/everyday-apps/service-names.js";
+import { microsoftOffered } from "../../../apps/web-server/src/everyday-apps/microsoft-offered.js";
+import { isServiceApp } from "../../../apps/web-server/src/everyday-apps/service-words.js";
+import { alsoCovers, isOwnProgram, onlyReadsWhy, sendsFrom } from "../../../apps/web-server/src/everyday-apps/everyday-rights.js";
+import { accountAway, everydayAppOf, everydayToolAlwaysAsks, INVITES_BY_MAIL, kindOfTool } from "../../../apps/web-server/src/everyday-apps/everyday-tools.js";
+import { connectorApprovalSubject, connectorApprovalTitle, connectorBlockedLine, everydayApprovalTitle, serviceApprovalTitle } from "../../../apps/web-server/src/room-approval-titles.js";
 import { connectorShownName } from "../../../apps/web-server/src/connector-form.js";
-import { connectorFailureModelWords, failedOnTheWayIn, refusalFailure, refusalStatus, type ConnectorAccessFacts, type ConnectorCallFailure } from "../../../apps/web-server/src/connector-call-failures.js";
+import { connectorFailureModelWords, failedOnTheWayIn, PERSON_WROTE_ERROR, refusalFailure, refusalStatus, type ConnectorAccessFacts, type ConnectorCallFailure } from "../../../apps/web-server/src/connector-call-failures.js";
 import { connectorAwayNote } from "../../../apps/web-server/src/thread-items-by-id.js";
+import { MAY_BE_DONE, OPEN_CALL, type ChatEntry, type OpenConnectorCalls } from "../../../apps/web-server/src/connector-call-open.js";
 import { CONNECTOR_CALL_END_RESULTS, connectorCallEnd } from "../../../apps/web-server/src/connector-call-ends.js";
 import { isSharedServer } from "../../../apps/web-server/src/server-hooks.js";
 import { answerAskerOf } from "../../../apps/web-server/src/room-answer-asker.js";
-import type { ConnectorApply, ConnectorCard, ConnectorFormAnswer, ConnectorFormCard } from "../../../apps/web-server/src/web-ui-context.js";
+import { type CardMail, type ConnectorApply, type ConnectorCard, type ConnectorFormAnswer, type ConnectorFormCard, QuestionDeclined } from "../../../apps/web-server/src/web-ui-context.js";
 import { connectorFormModelLine, type ConnectorFormCheck, type ConnectorFormParams } from "../../../apps/web-server/src/connector-form-ask.js";
 import { scanInvisibleUnicode } from "../../../apps/web-server/src/skills-import.js";
 import { declareRoomAbilities } from "../../../apps/web-server/src/connector-abilities.js";
 import { classifyAddress } from "../fetch_url/address-class.js";
+import { knowConnectorSecrets, knowConnectorSignIns, withoutConnectorSecrets } from "../../../apps/web-server/src/connector-secrets.js";
+import { connectorAccountPin } from "../../../apps/web-server/src/connector-sign-ins.js";
+import type { KeepChatWords } from "../../../apps/web-server/src/room-jobs/chat-words.js";
 import { connectorEntryPrint, connectorPin, connectorWhere, readConnectorToolChoices, roomConnectorsPrint, setConnectorToolChoices, toolChoiceIn } from "../../../apps/web-server/src/connector-tool-choices.js";
 import { marksReadOnly, toolOwnTitle, type MarkedTool } from "./tool-marks.js";
 
@@ -100,6 +117,8 @@ interface ProxyToolResultLike {
 	content: Array<{ type: "text"; text: string }>;
 	details?: Record<string, unknown>;
 	isError?: boolean;
+	/** The app's own words: the connector was never asked (carried-words.ts). */
+	refused?: true;
 }
 
 interface McpProxyParams {
@@ -133,7 +152,7 @@ interface RoomGrantContext {
 	granted: Set<string>;
 	/** Configured server names in config order (the adapter's scan order). */
 	configuredNames: string[];
-	config: { mcpServers: Record<string, Record<string, unknown>>; settings?: { toolPrefix?: PrefixMode } };
+	config: { mcpServers: Record<string, Record<string, unknown>>; settings?: { toolPrefix?: PrefixMode; elicitation?: boolean } };
 	prefixMode: PrefixMode;
 	/** The room's stored grants it may use, as read (before the configured intersection, sorted). */
 	storedGrantedConnectors: string[];
@@ -158,7 +177,7 @@ function ensureAgentDirEnv(): void {
 }
 
 function refusalResult(text: string, details: Record<string, unknown>): ProxyToolResultLike {
-	return { content: [{ type: "text", text }], details, isError: true };
+	return { content: [{ type: "text", text }], details, isError: true, refused: true };
 }
 
 /** `connector`: its name as the person knows it, said beside its key when the room knows it. */
@@ -214,6 +233,7 @@ function roomGrantContextFrom({ configMod, utilsMod }: AdapterModules, roomId: s
 	// connector defined only in the override file would be granted-but-refused
 	// by the configured intersection.
 	const config = configMod.loadMcpConfig(utilsMod.getConfigPathFromArgv(), roomConnectorConfigCwd());
+	knowConnectorSecrets(config.mcpServers ?? {}, utilsMod.interpolateEnvVars);
 	const configuredNames = Object.keys(config.mcpServers ?? {});
 	const settings = readPersistentRoomMcpSettings(roomId);
 	const usableGrants = roomUsableGrants(roomId, settings.grantedConnectors);
@@ -223,7 +243,7 @@ function roomGrantContextFrom({ configMod, utilsMod }: AdapterModules, roomId: s
 }
 
 /** The stored grants the room may use, for the person the answer is for: every tool and call of the room, and its connector print, read them here. */
-function roomUsableGrants(roomId: string, grantedConnectors: readonly string[] = readPersistentRoomMcpSettings(roomId).grantedConnectors): string[] {
+export function roomUsableGrants(roomId: string, grantedConnectors: readonly string[] = readPersistentRoomMcpSettings(roomId).grantedConnectors): string[] {
 	return roomUsableMcpConnectors(roomId, [...grantedConnectors], answerAskerOf(roomId));
 }
 
@@ -413,9 +433,11 @@ interface ConnectorCall {
 	/** The tool's own name on the connector. */
 	toolName: string;
 	/** The tool as the connection that will run it listed it; none when it did not. */
-	liveTool?: { title?: unknown; annotations?: { title?: unknown; readOnlyHint?: unknown; destructiveHint?: unknown } | null; _meta?: unknown };
+	liveTool?: { title?: unknown; annotations?: { title?: unknown; readOnlyHint?: unknown; destructiveHint?: unknown } | null; inputSchema?: unknown; _meta?: unknown };
 	resourceRead: boolean;
 	args: unknown;
+	/** Asks the same connection for something else first (scripts/patch-mcp-adapter.mjs, patch 12). */
+	askConnector?: (name: string, input: Record<string, unknown>, ms: number) => Promise<{ isError?: unknown; content?: unknown; structuredContent?: unknown }>;
 	/** The call comes from the connector's own page, which a call in this room opened, not from the assistant. */
 	fromPage?: true;
 }
@@ -457,7 +479,7 @@ function riskMarks(liveTool: ConnectorCall["liveTool"]): Pick<ConnectorCard, "re
 const CARD_NAME_MAX_CHARS = 80;
 
 /** Characters a person can't see, written out: a page or a model can hide words in them. */
-function withHiddenCharactersShown(text: string): string {
+export function withHiddenCharactersShown(text: string): string {
 	const controlsShown = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, (character) => `[U+${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}]`);
 	let shown = "";
 	let at = 0;
@@ -610,10 +632,12 @@ export async function roomConnectorPrintsReader(): Promise<(roomId: string) => R
  * honours no lasting yes.
  */
 export async function connectorPlacesReader(): Promise<(configPath: string | undefined) => ConnectorPlaces> {
-	const { configMod } = await adapterModules();
+	const { configMod, utilsMod } = await adapterModules();
 	return (configPath) => {
 		try {
 			const servers: Record<string, Record<string, unknown>> = configMod.loadMcpConfig(configPath, roomConnectorConfigCwd()).mcpServers ?? {};
+			// The session goes on with these after the settings changed.
+			knowConnectorSecrets(servers, utilsMod.interpolateEnvVars);
 			return new Map(Object.entries(servers).map(([name, definition]) => [name, connectorWhere(definition)]));
 		} catch {
 			return new Map();
@@ -742,6 +766,11 @@ async function connectorCallWithdrawn(roomId: string, call: ConnectorCall, asked
  * choices file that can't be read honours nothing lasting and asks before
  * every call. A shared server reads no choice and keeps no yes.
  *
+ * The mail and calendar programs that ship with the app ask before every change
+ * (everyday-apps/everyday-tools.ts): an Always allow, an old room yes and a
+ * room that asks nothing count for none of those tools, and the question
+ * offers no lasting answer.
+ *
  * A room that asks nothing (`asksNothing`: Auto with protection off) runs what
  * would ask with no question, after the same withdrawn check, and stores
  * nothing; a read that throws asks. Auto with protection on is not read here:
@@ -754,34 +783,60 @@ async function connectorCallWithdrawn(roomId: string, call: ConnectorCall, asked
  * them (step-lines.ts). A refusal keeps what the card asked to use in its
  * details, the page's words for the step; the model never sees details.
  */
-async function askBeforeConnectorCall(roomId: string, ctx: unknown, call: ConnectorCall, connectedPlace: string | undefined, asksNothing: RoomScopeExecuteOptions["asksNothing"], heard?: (use: string) => void, toolCallId?: string): Promise<ProxyToolResultLike | undefined> {
+async function askBeforeConnectorCall(roomId: string, ctx: unknown, call: ConnectorCall, connectedPlace: string | undefined, asksNothing: RoomScopeExecuteOptions["asksNothing"], heard?: (use: string, everyday?: EverydayStep) => void, toolCallId?: string, keepWords?: KeepChatWords, again = false): Promise<ProxyToolResultLike | undefined> {
 	const modules = await adapterModules();
 	let definition: Record<string, unknown> | undefined;
+	let switchedOff: (tool: string) => boolean = () => true;
 	// Every call to the connector, a reading one too, drops the yeses of its tools excluded now.
 	try {
 		const context = roomGrantContextFrom(modules, roomId);
 		definition = context.config.mcpServers[call.server];
+		switchedOff = (tool) => modules.typesMod.isToolExcluded(tool, call.server, context.prefixMode, definition?.excludeTools);
 		dropExcludedYeses(roomId, context, modules.typesMod, call.server);
 	} catch {
 		// A read that fails drops nothing; the yes is read again, and honoured only where the tool is not excluded.
 	}
 	const choices = readConnectorToolChoices();
-	const stored = choices.readable ? toolChoiceIn(choices, call.server, call.toolName) : null;
+	const chosen = choices.readable ? toolChoiceIn(choices, call.server, call.toolName) : null;
+	// The everyday apps ask before every change, however they were added: nothing lasting lets one through, and Blocked still blocks.
+	const app = everydayAppOf(definition);
+	const alwaysAsks = everydayToolAlwaysAsks(app, call.toolName, marksReadOnly(call.liveTool)) && !call.resourceRead;
+	// The same may have been done already, though nobody knows (connector-call-open.ts): only a yes given now lets it go once more.
+	const stored = (alwaysAsks || again) && chosen?.choice === "allow" ? null : chosen;
 	const words: CallWords = { tool: toolWords(call.toolName, call.liveTool), connector: connectorWords(call.server, definition) };
 	const connector = words.connector;
-	const title = connectorApprovalTitle(words.tool, connector);
+	// A mail or an event through a Microsoft account is asked about as one through our mail and calendar programs.
+	const kind = kindOfTool(app, call.toolName);
+	const title = kind === "mail" || kind === "calendar" ? everydayApprovalTitle(words.tool, connector, call.args) : isServiceApp(kind) && alwaysAsks ? serviceApprovalTitle(kind, call.toolName, words.tool, connector, call.args) : connectorApprovalTitle(words.tool, connector);
 	const use = connectorApprovalSubject(title);
+	// The files of a mail are read before the question, so it shows the very ones that would go.
+	const fileTrouble = (kind === "mail" || kind === "microsoft") && isRecord(call.args) ? await readyMailFiles(roomId, call.toolName, call.args, toolCallId) : null;
+	// A reading tool the person blocked, switched off or wants to be asked about is not used on the way to another's question.
+	const readsFreely = (tool: string) => choices.readable && [undefined, "allow"].includes(toolChoiceIn(choices, call.server, tool)?.choice) && !switchedOff(tool);
+	// A change our own programs would refuse is refused before the person is asked, so what the card says of an event is so.
+	const look = () => (alwaysAsks && stored?.choice !== "blocked" && isOwnProgram(definition) ? lookBeforeAsking(call) : Promise.resolve({} as LookedAt));
+	// Google's and Microsoft's programs also say what the call's numbers stand for, which the step needs.
+	const told = kind === "google" || kind === "microsoft" ? await look() : null;
 	// The step names what the call uses by the live connection's words, whatever comes of it.
-	if (use) heard?.(use);
+	const parts = app && alwaysAsks ? everydayCallParts(kind!, call.toolName, call.args, withHiddenCharactersShown, call.liveTool?.inputSchema, sendsFrom(definition), stored?.choice === "blocked" ? undefined : told?.things ?? await serviceNames(app, call.toolName, call.args, call.askConnector, readsFreely)) : null;
+	if (use) heard?.(use, kind && !call.resourceRead ? { app: kind, tool: call.toolName, ...(parts ? { parts } : {}) } : undefined);
 	if (stored?.choice === "blocked") return blockedResult(call, words, use);
+	if (fileTrouble) return refusalResult(fileTrouble, { mode: "call", error: "mail_file_refused", server: call.server, use });
+	// Such a call names what it is for by a number, or a name others may have too: a card without who reads it, whom it tells or where it lies asks for a yes to something unseen.
+	if (told?.unseen) return refusalResult(`${connector} didn't answer in time what this is for, so the person wasn't asked. Nothing was sent or changed. Try once more, and if it stays so, tell the person that ${connector} doesn't answer now.`, { mode: "call", error: "everyday_change_misfit", server: call.server, use });
 	if (choices.readable && call.resourceRead && !stored) return undefined;
-	const before = lastingNow(modules, roomId, call, connectedPlace, choices.readable);
+	const read = lastingNow(modules, roomId, call, connectedPlace, choices.readable);
+	const before = alwaysAsks || again ? { ...read, roomYes: false, pin: null } : read;
 	if (stored?.choice === "allow" && before.pin !== null && stored.where === before.pin && (stored.readOnly !== true || marksReadOnly(call.liveTool))) return undefined;
-	if (choices.readable && !stored) {
-		if (marksReadOnly(call.liveTool)) return undefined;
+	if (choices.readable && !stored && !again) {
+		if (marksReadOnly(call.liveTool) && !alwaysAsks) return undefined;
 		if (before.roomYes) return undefined;
 	}
-	if (choices.readable && asksNothingNow(asksNothing)) return connectorCallWithdrawn(roomId, call, before.where, words, use);
+	if (choices.readable && !alwaysAsks && !again && asksNothingNow(asksNothing)) return connectorCallWithdrawn(roomId, call, before.where, words, use);
+	const { misfit, beside } = told ?? await look();
+	if (misfit) return refusalResult(misfit, { mode: "call", error: "everyday_change_misfit", server: call.server, use });
+	// Right before the question, with nothing awaited in between: a message that comes later finds the question open (room-socket.ts, routeSteer).
+	if (alwaysAsks && personWroteMeanwhile(ctx)) return refusalResult(PERSON_WROTE_FIRST, { mode: "call", error: PERSON_WROTE_ERROR, server: call.server, use });
 	const apply: ConnectorApply = (choice, answeredBy) => {
 		if (choice !== "room" || answeredBy !== "computer" || before.pin === null) return "once";
 		// Read again: the connector may have been switched off, the tool excluded or blocked, or the connector moved while this waited.
@@ -801,6 +856,15 @@ async function askBeforeConnectorCall(roomId: string, ctx: unknown, call: Connec
 		return "room";
 	};
 	let choice: "once" | "room" | "decline";
+	const asked = parts && withBeside(parts, beside && cleanBeside(beside, withHiddenCharactersShown));
+	const mail = kind && asked && isRecord(call.args) ? cardMail(kind, call.toolName, call.args, asked, (args) => shownCall(kind, call.toolName, args, withHiddenCharactersShown, sendsFrom(definition), besideFor(beside, call.args as Record<string, unknown>, args)), withHiddenCharactersShown) : null;
+	let kept = false;
+	// The step shows what the person wrote, sent or not.
+	const notSent = (how: "no" | "message" | "other") => {
+		const theirs = mail?.taken();
+		if (theirs && kind && use) heard?.(use, { app: kind, tool: call.toolName, parts: theirs.parts, changed: true });
+		if (mail && toolCallId) keepWords?.ended(toolCallId, how);
+	};
 	// Kept by connector while it waits, so the connector's removal can end it (endConnectorQuestions).
 	const wait = new AbortController();
 	const waits = waitingQuestions.get(call.server) ?? new Set<AbortController>();
@@ -809,8 +873,23 @@ async function askBeforeConnectorCall(roomId: string, ctx: unknown, call: Connec
 	try {
 		const ui = (ctx as ConnectorCardContext).ui;
 		if (!ui?.askConnector) throw new Error("Nobody can answer a question here.");
-		choice = await ui.askConnector({ title, connector, ...sentShown(call.args), lasting: before.pin !== null, ...riskMarks(call.liveTool), ...(toolCallId ? { toolCallId } : {}) }, apply, wait.signal);
+		const accountPin = accountPinOf(call.server, definition);
+		const sent = asked ? { sent: everydayCallText(asked), parts: asked } : sentShown(call.args);
+		const risk = alwaysAsks && marksReadOnly(call.liveTool) ? {} : riskMarks(call.liveTool);
+		const change: CardMail["change"] = (theirs, leaving) => {
+			const next = mail!.card.change(theirs, leaving), taken = mail!.taken();
+			if (taken && !("trouble" in next) && toolCallId && accountPin !== null) keepWords?.changed(toolCallId, { title, connector, sent: next.sent, parts: next.parts, ...risk, call: { server: call.server, tool: call.toolName, args: taken.args, pin: accountPin } });
+			return next;
+		};
+		if (mail && asked && toolCallId && accountPin !== null && isRecord(call.args) && keepWords) {
+			keepWords.asked(toolCallId, { title, connector, sent: sent.sent, parts: asked, ...risk, call: { server: call.server, tool: call.toolName, args: structuredClone(call.args), pin: accountPin } });
+			kept = true;
+		}
+		choice = await ui.askConnector({ title, connector, ...sent, ...(mail ? { mail: { ...mail.card, change } } : {}), lasting: before.pin !== null, ...(again ? { mayBeDone: true as const } : {}), ...risk, ...(toolCallId ? { toolCallId } : {}), ...(!call.resourceRead && !call.fromPage && isRecord(call.args) && accountPin !== null ? { call: { server: call.server, tool: call.toolName, args: call.args, pin: accountPin } } : {}) }, apply, wait.signal);
 	} catch (error) {
+		notSent(error instanceof QuestionDeclined ? "message" : "other");
+		// A message sent instead of an answer is the person's no: they were there.
+		if (error instanceof QuestionDeclined) return declinedResult(call, connector, use, ` They sent a message instead: go by that one. Nothing was sent or changed, so don't let them think it was.${mail?.taken() ? keptWordsNote(mail.taken()!.args) : kept ? KEPT_NOTE : ""}`);
 		return refusalResult(
 			`${error instanceof Error ? error.message : String(error)} Nothing was sent to ${connector}. Leave this undone and say so.`,
 			{ mode: "call", error: "connector_call_unanswered", server: call.server, use },
@@ -819,13 +898,87 @@ async function askBeforeConnectorCall(roomId: string, ctx: unknown, call: Connec
 		waits.delete(wait);
 		if (waits.size === 0 && waitingQuestions.get(call.server) === waits) waitingQuestions.delete(call.server);
 	}
-	if (choice === "decline") {
-		return refusalResult(
-			`${declinedLine(connector)} Don't try it again unless the person asks.`,
-			{ mode: "call", error: "connector_call_declined", server: call.server, use },
-		);
+	if (choice === "decline") notSent("no");
+	if (choice === "decline") return declinedResult(call, connector, use, " Don't try it again unless the person asks.");
+	const changed = mail?.taken();
+	if (kind && changed && isRecord(call.args)) {
+		// What the person read on the card is what goes, so their words take the place of the room's in the call itself, and a file they left out goes from it.
+		for (const name of Object.keys(call.args)) delete call.args[name];
+		Object.assign(call.args, changed.args);
+		if (use) heard?.(use, { app: kind, tool: call.toolName, parts: changed.parts, changed: true });
 	}
 	return connectorCallWithdrawn(roomId, call, before.where, words, use);
+}
+
+/** What the model hears when the person wrote while it worked: "no, without the offer" must count before the mail it is about is on a card, not after its yes. */
+const PERSON_WROTE_FIRST = "The person wrote to you while you worked, and you haven't read it yet. So they weren't asked, and nothing was sent or changed. You get their message now: go by it, and ask for this again only as far as it still fits.";
+
+/** Whether a message of the person's waits in this answer for the model to read. */
+function personWroteMeanwhile(ctx: unknown): boolean {
+	const waits = (ctx as { hasPendingMessages?: () => boolean } | null)?.hasPendingMessages;
+	return typeof waits === "function" && waits.call(ctx);
+}
+
+/** A small question in between is answered, not met with the same card again. */
+const KEPT_NOTE = " It is kept in the chat with a button that asks them again, so don't ask for the same again unless they want it.";
+
+/** Words they wrote on the card aren't lost to a question in between. */
+function keptWordsNote(args: Record<string, unknown>): string {
+	const words = Object.fromEntries(["subject", "text", "title", "place", "notes", "message"].flatMap((name) => (typeof args[name] === "string" ? [[name, args[name]]] : [])));
+	return ` They had changed your words on the card first. If they still want it, use theirs exactly: ${JSON.stringify(words)}`;
+}
+
+function declinedResult(call: ConnectorCall, connector: string, use: string | null, more: string): ProxyToolResultLike {
+	return refusalResult(`${declinedLine(connector)}${more}`, { mode: "call", error: "connector_call_declined", server: call.server, use });
+}
+
+/** A kept mail or event as its question shows it for the account it would go through now, with other words in it where the person changed them; null for any other call. */
+export async function heldCallShown(roomId: string, call: { server: string; tool: string; args: Record<string, unknown> }, beside?: Beside): Promise<{ sent: string; parts: ShownPart[] } | null> {
+	const { config } = await loadRoomGrantContext(roomId);
+	const definition = config.mcpServers[call.server];
+	const app = kindOfTool(everydayAppOf(definition), call.tool);
+	return app === "mail" || app === "calendar" ? shownCall(app, call.tool, call.args, withHiddenCharactersShown, sendsFrom(definition), beside) : null;
+}
+
+/** Which account the connector is on (connector-sign-ins.ts); null when that can't be told, and a call isn't kept then. */
+function accountPinOf(server: string, definition: Record<string, unknown> | undefined): string | null {
+	try {
+		return definition ? connectorAccountPin(server, definition) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The same for a room's connector as it is now, for a kept call that is asked about again; null where the room has it no more. */
+export async function connectorAccountPinNow(roomId: string, server: string): Promise<string | null> {
+	const { config, granted } = await loadRoomGrantContext(roomId);
+	return granted.has(server) ? accountPinOf(server, config.mcpServers[server]) : null;
+}
+
+/** Why a kept change of mail or calendar can't be made as long as the person's choice for that account stands: rooms may only read there. Null where they may. */
+export async function onlyReadsNow(roomId: string, held: { server: string; tool: string }): Promise<string | null> {
+	const { config } = await loadRoomGrantContext(roomId);
+	const entry = config.mcpServers[held.server];
+	return entry && onlyReadsWhy(entry, held.tool) ? `Rooms may only read in ${connectorWords(held.server, entry)} now. Let them act there in Settings, under Connectors, then ask for this again.` : null;
+}
+
+/**
+ * A call a scheduled task kept until the person said yes (room-jobs/held-step.ts): the connector's entry to run it with, or why
+ * it may not run any more, in words for the person. The same reading as after a card that waited.
+ */
+export async function connectorForHeldCall(roomId: string, held: { server: string; tool: string; args: Record<string, unknown>; pin: string }, shownName: string): Promise<{ entry: Record<string, unknown>; settings: { elicitation?: boolean } | undefined } | { refused: string }> {
+	const { config } = await loadRoomGrantContext(roomId);
+	const entry = config.mcpServers[held.server];
+	// Once it is gone from the settings only the question still knows how the person called it.
+	const connector = entry ? connectorWords(held.server, entry) : shownName;
+	const reads = await onlyReadsNow(roomId, held);
+	if (reads) return { refused: reads };
+	if (entry && accountPinOf(held.server, entry) !== held.pin) return { refused: `${connector} was connected anew or changed since this was written.` };
+	const refused = await connectorCallWithdrawn(roomId, { server: held.server, toolName: held.tool, args: held.args, resourceRead: false }, connectorWhere(entry), { tool: connectorToolWords(held.tool), connector }, null);
+	// Our Google program says plainly that Google wants to ask the person itself, where it hears that nobody can be asked.
+	if (!refused && entry) return { entry, settings: everydayAppOf(entry) === "google" ? { ...config.settings, elicitation: false } : config.settings };
+	const error = refused && detailsErrorOf(refused);
+	return { refused: error === "connector_moved" ? `${connector} was connected anew or changed since this was written.` : error === "connector_tool_blocked" || error === "connector_tool_withdrawn" ? `This is switched off for ${connector} in Settings.` : `${connector} is no longer on in this room.` };
 }
 
 /** The person's No, as the model's refusal starts and the page's call says it; step-lines.ts reads the step by it. */
@@ -897,10 +1050,14 @@ async function askBeforeConnectorPageCall(roomId: string, ctx: unknown, call: Co
  * assistant's call, which its question names so the page puts the question
  * on that call's step.
  */
-function roomConnectorGate(roomId: string, ctx: unknown, options: RoomScopeExecuteOptions, heard: (use: string) => void, toolCallId: string): ConnectorCallGate {
-	return (call) => {
+function roomConnectorGate(roomId: string, ctx: unknown, options: RoomScopeExecuteOptions, heard: (use: string, everyday?: EverydayStep) => void, toolCallId: string): ConnectorCallGate {
+	return async (call) => {
 		const connectedPlace = options.connectedPlaces?.()?.get(call.server);
-		return call.fromPage === true ? askBeforeConnectorPageCall(roomId, ctx, call, connectedPlace, options.asksNothing) : askBeforeConnectorCall(roomId, ctx, call, connectedPlace, options.asksNothing, heard, toolCallId);
+		if (call.fromPage === true) return askBeforeConnectorPageCall(roomId, ctx, call, connectedPlace, options.asksNothing);
+		const changes = !call.resourceRead && !marksReadOnly(call.liveTool);
+		const refused = await askBeforeConnectorCall(roomId, ctx, call, connectedPlace, options.asksNothing, heard, toolCallId, options.keepWords, changes && options.openCalls?.mayHaveGone(call, () => (ctx as { sessionManager?: { getBranch(): ChatEntry[] } } | undefined)?.sessionManager?.getBranch()) === true);
+		if (!refused && changes) options.openCalls?.handed(toolCallId, call);
+		return refused;
 	};
 }
 
@@ -913,6 +1070,10 @@ export interface RoomScopeExecuteOptions {
 	connectedPrints?: () => ConnectorPrints | null | undefined;
 	/** Whether the room asks nothing now: Auto with protection off, read at each call. A live conversation passes it; a scheduled run doesn't. */
 	asksNothing?: () => boolean;
+	/** Keeps what the person writes on a mail's or an event's card in a live chat, for when the card goes without a yes (room-jobs/chat-words.ts). */
+	keepWords?: KeepChatWords;
+	/** This session's calls that may have been done though nobody knows (index.ts makes one per session). */
+	openCalls?: OpenConnectorCalls;
 	/** This session's connector calls running now, for the line a connector's form leaves for the model (index.ts makes one per session). */
 	formNotes?: ConnectorFormNotes;
 }
@@ -925,12 +1086,15 @@ function asksNothingNow(asksNothing: RoomScopeExecuteOptions["asksNothing"]): bo
 	}
 }
 
+/** The adapter's errors that end a call before its connector did anything: a misspelled tool reads nothing of the person's. */
+const NEVER_ASKED = new Set(["tool_not_found", "tool_not_found_after_reconnect", "native_tool", "not_found", "server_not_found", "missing_server", "missing_input", "empty_query", "query_too_long", "invalid_pattern", "unsafe_pattern", "auth_required", "server_backoff", "server_not_connected", "not_connected"]);
 /**
  * The adapter answers a refusal with `details.error` and no error flag; the
  * room's card and the model read failures by the flag, so it is set here.
  */
 function withErrorFlag(result: ProxyToolResultLike): ProxyToolResultLike {
-	return detailsErrorOf(result) && !result.isError ? { ...result, isError: true } : result;
+	const error = detailsErrorOf(result);
+	return error ? { ...result, isError: true, ...(NEVER_ASKED.has(error) ? { refused: true as const } : {}) } : result;
 }
 
 /**
@@ -967,7 +1131,7 @@ function asSignIn(result: ProxyToolResultLike, params: McpProxyParams): ProxyToo
 function withCallEndWords<T extends ProxyToolResultLike>(result: T): T {
 	const end = connectorCallEnd(result.details);
 	if (!end) return result;
-	return { ...result, content: [{ type: "text", text: CONNECTOR_CALL_END_RESULTS[end] }], isError: true };
+	return { ...result, content: [{ type: "text", text: CONNECTOR_CALL_END_RESULTS[end] }], isError: true, refused: true };
 }
 
 /**
@@ -1048,7 +1212,7 @@ export function roomFormAsk(ui: { askForm(card: ConnectorFormCard, closed?: Abor
 		const connector = connectorWords(server, file?.config.mcpServers[server]);
 		let answer: ConnectorFormAnswer | { action: "cancel" };
 		try {
-			answer = await ui.askForm({ connector, params, check }, closed);
+			answer = await ui.askForm({ connector, params: { ...params, message: withoutConnectorSecrets(params.message) }, check }, closed);
 		} catch {
 			answer = { action: "cancel" };
 		}
@@ -1166,10 +1330,11 @@ async function bareToolWords(file: ConnectorFile, server: string, callName: stri
 }
 
 /** What the gate hears a call use, kept for its result; the step is told again when it differs from the name it was first given. */
-function hearingFor(place: CallPlace, onUpdate: unknown): (use: string) => void {
-	return (use) => {
+function hearingFor(place: CallPlace, onUpdate: unknown): (use: string, everyday?: EverydayStep) => void {
+	return (use, everyday) => {
 		place.heard = use;
-		if (place.server && place.names && use !== place.names.use) tellPlaced(onUpdate, place.server, { ...place.names, use });
+		place.everyday = everyday;
+		if (place.server && place.names && (everyday || use !== place.names.use)) tellPlaced(onUpdate, place.server, { ...place.names, use }, everyday);
 	};
 }
 
@@ -1178,10 +1343,10 @@ function hearingFor(place: CallPlace, onUpdate: unknown): (use: string) => void 
  * call's naming update: a step shows it while the call runs, with no
  * question asked. Nothing for a tool the room can't name yet.
  */
-function tellPlaced(onUpdate: unknown, server: string, names: CallNames): void {
+function tellPlaced(onUpdate: unknown, server: string, names: CallNames, everyday?: EverydayStep): void {
 	if (typeof onUpdate !== "function" || !names.use) return;
 	try {
-		onUpdate({ content: [], details: { connector: names.connector, connectorId: server, use: names.use } });
+		onUpdate({ content: [], details: { connector: names.connector, connectorId: server, use: names.use, ...(everyday ? { everyday } : {}) } });
 	} catch {
 		// The step keeps the tool's own name until the result names it.
 	}
@@ -1288,6 +1453,25 @@ interface CallPlace {
 	callName?: string;
 	names?: CallNames;
 	heard?: string;
+	/** A person's own mail, calendar, Slack or Drive: which tool, and what it asked to do, for a step that reads as the letter it was. */
+	everyday?: EverydayStep;
+}
+
+/** What a call that worked brought, whole (connector-answer.ts); null where the adapter's own text says it all already. */
+function wholeAnswer(roomId: string, result: ProxyToolResultLike, raw: unknown, connector: string, tool?: string): { content: ProxyToolResultLike["content"]; files: FileThatCame[] } | null {
+	const answer = readConnectorAnswer(roomId, raw, { connector, tool });
+	if (!answer) return null;
+	const pictures = answer.files.filter((file) => file.picture).map((file) => file.roomFile);
+	const others = answer.files.filter((file) => !file.picture).map((file) => file.roomFile);
+	const said = [
+		...answer.content,
+		...(pictures.length > 0 ? [{ type: "text" as const, text: picturesLine(pictures) }] : []),
+		...(others.length > 0 ? [{ type: "text" as const, text: savedLine(others) }] : []),
+	];
+	// The adapter ends the answer of a tool that opened a page of its own with a line about that page.
+	const aboutPage = result.details?.uiOpen === true ? String(result.content.at(-1)?.text ?? "").split("\n\n").at(-1) : "";
+	if (aboutPage) said.push({ type: "text", text: aboutPage });
+	return said.length > 0 ? { content: said as ProxyToolResultLike["content"], files: answer.files } : null;
 }
 
 /**
@@ -1299,7 +1483,7 @@ interface CallPlace {
  * module's words for the failures the transport's words would mislead it
  * on; a call one of ours ended keeps its own end and no failure.
  */
-async function placedResult(roomId: string, result: ProxyToolResultLike, place: CallPlace, connectedPrints?: RoomScopeExecuteOptions["connectedPrints"]): Promise<ProxyToolResultLike> {
+async function placedResult(roomId: string, result: ProxyToolResultLike, place: CallPlace, toolCallId: string, connectedPrints?: RoomScopeExecuteOptions["connectedPrints"]): Promise<ProxyToolResultLike> {
 	const server = place.server;
 	if (!server || typeof result.details?.connectorId === "string") return result;
 	const names = place.names ?? (await callNamesOf(roomId, server, place.callName));
@@ -1310,7 +1494,15 @@ async function placedResult(roomId: string, result: ProxyToolResultLike, place: 
 		const file = await connectorFileNow();
 		const definition = file?.config.mcpServers[server];
 		if (file && !definition) failure = "removed";
-		else if (definition) failure = await failureOf(result, server, definition);
+		else if (definition) {
+			failure = await failureOf(result, server, definition);
+			const reads = failure === "no-such-tool" ? onlyReadsWhy(definition, place.callName) : null;
+			if (reads) {
+				failure = reads.why;
+				place.everyday = { app: kindOfTool(reads.app, reads.tool)!, tool: reads.tool };
+			}
+		}
+		if (accountAway(everydayAppOf(definition), (result.content ?? []).map((part) => (part.type === "text" ? String(part.text) : "")).join("\n").replace(/^Error: /, ""))) failure = "account-away";
 		// The session connects from its start's read: a way in that failed after the connector changed since went with the old settings.
 		// Only while the settings read whole, as the room's check before an answer reads them: otherwise no answer is built
 		// again, and asking again wouldn't help.
@@ -1321,10 +1513,22 @@ async function placedResult(roomId: string, result: ProxyToolResultLike, place: 
 		}
 	} else connectFailures.delete(server);
 	const words = failure ? connectorFailureModelWords(failure, withKey(names.connector, server), isSharedServer()) : null;
+	const letter = !failed && !connectorCallEnd(result.details) && place.everyday?.app === "mail" ? place.everyday : undefined;
+	if (letter?.tool === "send_mail") tellMailSent(letter.parts, isRecord(result.details?.mcpResult) ? result.details.mcpResult._meta : undefined);
+	const opened = !failed && !connectorCallEnd(result.details) && place.everyday?.app === "microsoft" && place.everyday.tool === "open_file";
+	const came = letter?.tool === "save_attachments" || opened ? takeSavedAttachments(roomId, toolCallId, isRecord(result.details?.mcpResult) ? result.details.mcpResult._meta : undefined) : null;
+	const event = !failed && !connectorCallEnd(result.details) && place.everyday?.app === "calendar" ? place.everyday : undefined;
+	const adds = event?.tool === PREPARE_EVENT && isRecord(result.details?.mcpResult) && isRecord(result.details.mcpResult._meta) ? readEventToAdd(result.details.mcpResult._meta[EVENT_TO_ADD]) : null;
+	const note = letter?.changed ? (INVITES_BY_MAIL.includes(letter.tool) ? changedEventNote : changedMailNote)(letter.parts) : event?.changed ? changedEventNote(event.parts) : came?.length ? savedLine(came) : null;
+	// The answer as it came is read here and goes no further: kept with the step, it would stand in the chat's file a second time, its files whole.
+	const { mcpResult, ...details } = result.details ?? {};
+	const whole = failed || words ? null : wholeAnswer(roomId, result, mcpResult, names.connector, place.callName);
+	const content = whole?.content ?? result.content;
+	const files = [...(came ?? []).map((name) => ({ path: name, created: true, roomFile: name })), ...(whole?.files ?? [])];
 	return {
 		...result,
-		...(words ? { content: [{ type: "text" as const, text: words }] } : {}),
-		details: { ...(result.details ?? {}), connector: names.connector, connectorId: server, ...(use ? { use } : {}), ...(failure ? { failure } : {}) },
+		...(words ? { content: [{ type: "text" as const, text: words }] } : note ? { content: [...content, { type: "text" as const, text: note }] } : { content }),
+		details: { ...details, connector: names.connector, connectorId: server, ...(use ? { use } : {}), ...(place.everyday ? { everyday: { ...place.everyday, at: Date.now(), ...(adds ? { adds } : {}) } } : {}), ...(failure ? { failure } : {}), ...(files.length > 0 ? { madeFiles: files } : {}) },
 	};
 }
 
@@ -1363,19 +1567,38 @@ async function withToolTitles(result: ProxyToolResultLike): Promise<ProxyToolRes
 	return titled === text ? result : { ...result, content: [{ type: "text", text: titled }, ...result.content.slice(1)] };
 }
 
+/** What came of a call the person said yes to, for the words they had written on its card. */
+function cameOf(result: ProxyToolResultLike | undefined): "sent" | "failed" | "maybe" | "other" {
+	if (!result) return "other";
+	if (connectorCallEnd(result.details) || result.content.some((part) => part.type === "text" && UNSURE.test(String(part.text)))) return "maybe";
+	return result.isError === true || detailsErrorOf(result) ? "failed" : "sent";
+}
+
+/** A result that leaves open whether the call went through says so, unless it says it already. */
+function withOpenWords<T extends ProxyToolResultLike | undefined>(result: T, open: OpenCall): T {
+	if (!open || !result) return result;
+	const said = connectorCallEnd(result.details) || result.content.some((part) => part.type === "text" && UNSURE.test(String(part.text)));
+	return { ...result, details: { ...result.details, [OPEN_CALL]: { server: open.server, toolName: open.toolName } }, ...(said ? {} : { content: [...result.content, { type: "text", text: MAY_BE_DONE }] }) };
+}
+
+type OpenCall = ReturnType<OpenConnectorCalls["ended"]>;
+
 function createRoomScopedProxyExecute(roomId: string, originalExecute: ProxyExecute, executeOptions: RoomScopeExecuteOptions = {}): ProxyExecute {
 	return async (toolCallId, params, signal, onUpdate, ctx) => {
 		const place: CallPlace = {};
 		const scoped = createRoomScopedProxyAnswer(roomId, originalExecute, executeOptions, place);
-		let result: ProxyToolResultLike;
-		let formLines: string[] = [];
+		let result: ProxyToolResultLike | undefined;
+		let formLines: string[] = [], open: OpenCall = null;
 		try {
 			const answer = asSignIn(withCallEndWords(await scoped(toolCallId, params, signal, onUpdate, ctx)), params);
-			result = withErrorFlag(await placedResult(roomId, answer, place, executeOptions.connectedPrints));
+			result = withErrorFlag(await placedResult(roomId, answer, place, toolCallId, executeOptions.connectedPrints));
 		} finally {
+			dropFolder(toolCallId);
+			executeOptions.keepWords?.ended(toolCallId, cameOf(result));
+			open = executeOptions.openCalls?.ended(toolCallId, result) ?? null;
 			formLines = executeOptions.formNotes?.ended(toolCallId) ?? [];
 		}
-		return withFormLines(result, formLines);
+		return withFormLines(withOpenWords(result, open), formLines);
 	};
 }
 
@@ -1392,6 +1615,7 @@ function createRoomScopedProxyAnswer(roomId: string, originalExecute: ProxyExecu
 				place.server = server;
 				place.callName = params.tool;
 				place.heard = undefined;
+				place.everyday = undefined;
 				place.names = await callNamesOf(roomId, server, params.tool);
 				tellPlaced(onUpdate, server, place.names);
 				executeOptions.formNotes?.started(server, toolCallId);
@@ -1443,6 +1667,13 @@ function createRoomScopedProxyAnswer(roomId: string, originalExecute: ProxyExecu
 					`Tool "${params.tool}" belongs to a connector that is not enabled for this room. ${ROOM_SETTINGS_SENTENCE}`,
 					{ mode: "call", error: "connector_not_enabled", requestedTool: params.tool },
 				);
+			}
+			// A change of the person's mail or calendar, called by its bare name, where they chose that rooms only read.
+			const reads = context.configuredNames.find((name) => granted.has(name) && onlyReadsWhy(context.config.mcpServers[name], params.tool));
+			if (reads) {
+				place.server = reads;
+				place.callName = params.tool;
+				return refusalResult(`Tool "${params.tool}" not found.`, { mode: "call", error: "tool_not_found", server: reads, requestedTool: params.tool });
 			}
 			// The adapter's native-tool redirect, preserved for rooms.
 			const nativeTool = executeOptions.getAllTools?.().find((registered) => registered.name === params.tool && registered.name !== "mcp");
@@ -1526,6 +1757,11 @@ function createRoomScopedProxyAnswer(roomId: string, originalExecute: ProxyExecu
  * a settings file couldn't be read whole.
  */
 export async function buildRoomScopedProxyDescription(roomId: string, onBoundGrants?: (fingerprint: string) => void, onBoundConnectors?: (print: string | null) => void): Promise<string> {
+	return (await proxyWords(roomId, onBoundGrants, onBoundConnectors)).description;
+}
+
+/** The description, and whether the room has a connector to call: both from one read of its grants. */
+async function proxyWords(roomId: string, onBoundGrants?: (fingerprint: string) => void, onBoundConnectors?: (print: string | null) => void): Promise<{ description: string; connectors: boolean }> {
 	const [context, cacheMod, directToolsMod, modules] = await Promise.all([
 		loadRoomMcpGrantContextSafe(roomId),
 		import(ADAPTER_CACHE),
@@ -1546,11 +1782,71 @@ export async function buildRoomScopedProxyDescription(roomId: string, onBoundGra
 	const filteredCache = cache
 		? { ...cache, servers: Object.fromEntries(Object.entries(cache.servers ?? {}).filter(([serverName]) => context.granted.has(serverName))) }
 		: null;
-	const description = String(directToolsMod.buildProxyDescription({ ...context.config, mcpServers: grantedServers }, filteredCache, []));
+	const missing = everydayMissingLine(Object.values(grantedServers));
+	// How to call a connector is of no use without one, and these words go to the AI with every message. One added later binds the room anew.
 	if (context.granted.size === 0) {
-		return `${description}\n\nNo MCP connectors are enabled for this room. ${ROOM_SETTINGS_SENTENCE}`;
+		return { description: `Calls the tools of the services connected to this room. No MCP connectors are enabled for this room. ${ROOM_SETTINGS_SENTENCE}${missing}`, connectors: false };
 	}
-	return `${description}\n\n${await shownNamesLine(roomId, { config: context.config, prefixMode: context.prefixMode }, Object.keys(grantedServers))}`;
+	const description = inRoomWords(String(directToolsMod.buildProxyDescription({ ...context.config, mcpServers: grantedServers }, filteredCache, [])));
+	return { description: `${description}\n\n${await shownNamesLine(roomId, { config: context.config, prefixMode: context.prefixMode }, Object.keys(grantedServers))}${missing}`, connectors: true };
+}
+
+/** What the adapter's description begins with, and where its list of ways to call it begins. */
+const ADAPTER_HEAD = "MCP gateway - connect to MCP servers and call their tools. Non-MCP Pi tools should be called directly, not through mcp.\n";
+const ADAPTER_USAGE = "\nUsage:\n";
+const HOW_TO_CALL = `\nFind a tool with mcp({ search: "words" }), which gives its parameters, or list one server's with mcp({ server: "name" }); then call it: mcp({ tool: "name", args: '{"key": "value"}' }). mcp({ connect: "name" }) connects a server that isn't yet, mcp({ }) shows how each one stands.`;
+
+/**
+ * The adapter's description in a room's words: which connectors there are and what each says of itself stay as they
+ * are, and its list of nine calls, some for a developer's terminal, becomes the few a room makes. One the adapter
+ * writes in another way stays whole (room-tool-tokens-smoke.ts tells).
+ */
+function inRoomWords(description: string): string {
+	const usage = description.lastIndexOf(ADAPTER_USAGE);
+	if (!description.startsWith(ADAPTER_HEAD) || usage < 0) return description;
+	return `Calls the tools of the services connected to this room.\n${description.slice(ADAPTER_HEAD.length, usage).trimEnd()}\n${HOW_TO_CALL}`;
+}
+
+/** The adapter's parameters, those whose words speak to a developer in plain ones. */
+const PLAIN_PARAMETERS: Readonly<Record<string, string>> = {
+	tool: "The tool to call",
+	args: "Its arguments, as a JSON string",
+	connect: "A server to connect",
+	describe: "A tool whose parameters to show",
+	search: "Words in a tool's name or description",
+	regex: "search is a regular expression",
+	includeSchemas: "false: search without the parameters",
+	server: "Only this server; with tool, the one it belongs to",
+	action: "auth-start gives the address of a server's sign-in page, auth-complete ends it with args {\"redirectUrl\": \"…\"}, ui-messages reads what a tool's own window sent",
+};
+function plainParameters(parameters: unknown): unknown {
+	if (!isRecord(parameters) || !isRecord(parameters.properties)) return parameters;
+	const properties = Object.fromEntries(Object.entries(parameters.properties).map(([name, schema]) => [name, isRecord(schema) && PLAIN_PARAMETERS[name] ? { ...schema, description: PLAIN_PARAMETERS[name] } : schema]));
+	return { ...parameters, properties };
+}
+
+const EVERYDAY_LINKS = [
+	["mail", "[Connect mail](#connect-mail)"],
+	["calendar", "[Connect calendar](#connect-calendar)"],
+	["slack", "[Connect Slack](#connect-slack)"],
+	["google", "[Connect Google](#connect-google)"],
+	["microsoft", "[Connect Microsoft](#connect-microsoft)"],
+	["notion", "[Connect Notion](#connect-notion)"],
+	["linear", "[Connect Linear](#connect-linear)"],
+] as const;
+
+/**
+ * What the model says when a request needs the person's mail or calendar and
+ * the room has none: a link the page opens the connect window from
+ * (apps/web-ui/src/everyday-apps/connect-link.ts). Not on a shared server,
+ * where nobody connects an account of their own.
+ */
+function everydayMissingLine(granted: Array<Record<string, unknown>>): string {
+	if (isSharedServer()) return "";
+	const has = new Set(granted.flatMap((entry) => [everydayAppOf(entry), ...alsoCovers(entry)]));
+	const links = EVERYDAY_LINKS.filter(([app]) => !has.has(app) && (app !== "microsoft" || microsoftOffered())).map(([, link]) => link);
+	if (links.length === 0) return "";
+	return `\n\nWhen a request needs the person's own mail, calendar, Google Drive, Docs or Sheets, ${microsoftOffered() ? "OneDrive, SharePoint, Teams, " : ""}Slack, Notion or Linear and no connector here gives it, say so in one short sentence and put the link on a line of its own, exactly as written: ${links.join(" or ")}. It opens a window where they connect it. Never ask for a password in the chat.`;
 }
 
 /**
@@ -1790,6 +2086,7 @@ export async function prepareRoomScopedMcpSessionCache(roomId: string): Promise<
 									resources: cacheMod.serializeResources(connection.resources ?? []),
 									// Kept by the adapter's connection (scripts/patch-mcp-adapter.mjs, patch 24); without it the entry stays without them.
 									...(typeof connection.instructions === "string" ? { instructions: connection.instructions } : {}),
+									...(managerMod.listWasCut(connection.tools) ? { toolsCut: true } : {}),
 									cachedAt: Date.now(),
 								};
 							} catch {
@@ -1854,6 +2151,31 @@ export interface RoomScopeRegistrationOptions extends RoomScopeExecuteOptions {
 }
 
 /**
+ * The adapter's tool with every connector's keys and sign-ins taken out of what
+ * comes back (connector-secrets.ts): its result, what it tells while it runs
+ * and the error it ends with. The one way from a connector into a room's chat,
+ * its file and to the AI.
+ */
+function executeWithoutSecrets(execute: RegisteredToolLike["execute"]): RegisteredToolLike["execute"] {
+	return async (toolCallId, params, signal, onUpdate, ctx) => {
+		const { authMod } = await adapterModules();
+		// Read again each time: a sign-in may be renewed while the call runs, and the service may name the old one or the new one.
+		const clean = <T>(value: T): T => {
+			knowConnectorSignIns(authMod.getAuthEntry);
+			return withoutConnectorSecrets(value);
+		};
+		knowConnectorSignIns(authMod.getAuthEntry);
+		try {
+			return clean(await execute(toolCallId, params, signal, typeof onUpdate === "function" ? (update: unknown) => onUpdate(clean(update)) : onUpdate, ctx));
+		} catch (error) {
+			const said = error instanceof Error ? error.message : String(error);
+			const cleaned = clean(said);
+			throw cleaned === said ? error : Object.assign(new Error(cleaned), error instanceof Error ? { name: error.name } : {});
+		}
+	};
+}
+
+/**
  * Room-scope a tool the adapter registers. The `mcp` proxy tool gets the
  * gated execute above plus the filtered description; a per-server direct
  * tool is dropped when its connector is not granted at registration time and
@@ -1864,10 +2186,12 @@ export interface RoomScopeRegistrationOptions extends RoomScopeExecuteOptions {
 export async function roomScopedMcpToolRegistration(roomId: string, tool: RegisteredToolLike, options: RoomScopeRegistrationOptions = {}): Promise<RegisteredToolLike | null> {
 	if (tool.asksBeforeConnectorCalls !== true) return null;
 	if (tool.name === "mcp") {
-		const originalExecute = tool.execute as unknown as ProxyExecute;
+		const originalExecute = executeWithoutSecrets(tool.execute) as unknown as ProxyExecute;
+		const { description, connectors } = await proxyWords(roomId, options.onBoundGrants, options.onBoundConnectors);
 		return {
 			...tool,
-			description: await buildRoomScopedProxyDescription(roomId, options.onBoundGrants, options.onBoundConnectors),
+			description,
+			parameters: connectors ? plainParameters(tool.parameters) : { type: "object", properties: {} },
 			execute: createRoomScopedProxyExecute(roomId, originalExecute, options) as unknown as RegisteredToolLike["execute"],
 		};
 	}
@@ -1876,7 +2200,7 @@ export async function roomScopedMcpToolRegistration(roomId: string, tool: Regist
 	const [context, specServers] = await Promise.all([loadRoomMcpGrantContextSafe(roomId), directToolSpecServers()]);
 	const serverName = specServers.get(tool.name) ?? null;
 	if (!serverName || !context.granted.has(serverName)) return null;
-	const originalExecute = tool.execute;
+	const originalExecute = executeWithoutSecrets(tool.execute);
 	return {
 		...tool,
 		execute: async (toolCallId: unknown, params: unknown, signal: unknown, onUpdate: unknown, ctx: unknown) => {
@@ -1887,14 +2211,17 @@ export async function roomScopedMcpToolRegistration(roomId: string, tool: Regist
 			tellPlaced(onUpdate, serverName, place.names!);
 			const gate = roomConnectorGate(roomId, ctx, options, hearingFor(place, onUpdate), String(toolCallId));
 			options.formNotes?.started(serverName, String(toolCallId));
-			let result: ProxyToolResultLike;
-			let formLines: string[] = [];
+			let result: ProxyToolResultLike | undefined;
+			let formLines: string[] = [], open: OpenCall = null;
 			try {
-				result = withErrorFlag(await placedResult(roomId, withCallEndWords(await originalExecute(toolCallId, params, signal, onUpdate, gate)), place, options.connectedPrints));
+				result = withErrorFlag(await placedResult(roomId, withCallEndWords(await originalExecute(toolCallId, isRecord(params) ? { ...params } : params, signal, onUpdate, gate)), place, String(toolCallId), options.connectedPrints));
 			} finally {
+				dropFolder(String(toolCallId));
+				options.keepWords?.ended(String(toolCallId), cameOf(result));
+				open = options.openCalls?.ended(String(toolCallId), result) ?? null;
 				formLines = options.formNotes?.ended(String(toolCallId)) ?? [];
 			}
-			return withFormLines(result, formLines);
+			return withFormLines(withOpenWords(result, open), formLines);
 		},
 	};
 }

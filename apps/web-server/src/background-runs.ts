@@ -1,8 +1,10 @@
 import * as crypto from "node:crypto";
+import type { RunAiFailure } from "./run-after-limit.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseFrontmatter, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
+import { SPENDING_LIMIT_CODE } from "./spending-limit-words.js";
 
 export type BackgroundRunKind = "scheduled-prompt" | "room-consult" | "global-memory-refresh";
 export type BackgroundRunStatus = "queued" | "running" | "deferred" | "blocked" | "succeeded" | "failed" | "cancelled";
@@ -87,7 +89,7 @@ export interface BackgroundRunRecord {
 	target?: BackgroundRunTarget;
 	artifacts?: BackgroundRunArtifacts;
 	warnings: string[];
-	error?: { code: string; message: string };
+	error?: { code: string; message: string; ai?: RunAiFailure };
 }
 
 export interface CreateBackgroundRunInput {
@@ -105,7 +107,7 @@ export interface CreateBackgroundRunInput {
 	target?: BackgroundRunTarget;
 	artifacts?: BackgroundRunArtifacts;
 	warnings?: unknown[];
-	error?: { code: unknown; message: unknown };
+	error?: { code: unknown; message: unknown; ai?: unknown };
 	now?: Date;
 }
 
@@ -119,7 +121,7 @@ export interface UpdateBackgroundRunInput {
 	target?: BackgroundRunTarget | null;
 	artifacts?: BackgroundRunArtifacts | null;
 	warnings?: unknown[];
-	error?: { code: unknown; message: unknown } | null;
+	error?: { code: unknown; message: unknown; ai?: unknown } | null;
 	now?: Date;
 }
 
@@ -163,7 +165,7 @@ export interface UpdateClaimedBackgroundRunStatusInput {
 	target?: BackgroundRunTarget | null;
 	artifacts?: BackgroundRunArtifacts | null;
 	warnings?: unknown[];
-	error?: { code: unknown; message: unknown } | null;
+	error?: { code: unknown; message: unknown; ai?: unknown } | null;
 	readiness?: BackgroundRunReadiness | null;
 	now?: Date;
 	clearLease?: boolean;
@@ -174,6 +176,8 @@ export interface RecoverExpiredBackgroundRunLeasesInput {
 	limit?: unknown;
 	kind?: BackgroundRunKind;
 	scope?: BackgroundRunScope;
+	/** A run that still works in this process: a computer that slept wakes with its lease run out, and it goes on. */
+	stillRuns?: (runId: string) => boolean;
 	/** Asked for each run whose lease ran out: an ending cancels the run with it instead of deferring it to run again. */
 	endInsteadOfRetry?: (record: BackgroundRunRecord) => { reason: string; message: string } | null;
 }
@@ -270,6 +274,7 @@ function readJsonFile(file: string): unknown {
 
 function atomicWriteJson(file: string, value: unknown): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+	finishedRuns.delete(path.basename(path.dirname(file)));
 	writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`, { hiddenTemp: true });
 }
 
@@ -445,12 +450,23 @@ function normalizeWarnings(value: unknown): string[] {
 	return value.map((warning) => requireNonEmptyString(warning, "warning", MAX_MESSAGE_LENGTH));
 }
 
-function normalizeError(value: unknown): { code: string; message: string } {
+/** Only for the page's words and the second try after a limit: one that doesn't read as such is left out, and the run stays. */
+function normalizeAiFailure(value: unknown): RunAiFailure | undefined {
+	const raw = value as Partial<Record<keyof RunAiFailure, unknown>> | null | undefined;
+	const word = (one: unknown): one is string => typeof one === "string" && one.length > 0 && one.length <= MAX_MESSAGE_LENGTH;
+	if (!raw || typeof raw !== "object" || !word(raw.cause) || !word(raw.provider) || !word(raw.model) || !word(raw.said)) return undefined;
+	const way = raw.quotaWay as RunAiFailure["quotaWay"] | undefined;
+	return { cause: raw.cause as RunAiFailure["cause"], provider: raw.provider, model: raw.model, said: raw.said, ...(word(raw.label) ? { label: raw.label } : {}), ...(raw.underWay === true ? { underWay: true as const } : {}), ...(way && typeof way === "object" && word(way.kind) ? { quotaWay: way } : {}), ...(word(raw.key) ? { key: raw.key as RunAiFailure["key"] } : {}) };
+}
+
+function normalizeError(value: unknown): NonNullable<BackgroundRunRecord["error"]> {
 	if (!value || typeof value !== "object") throw new Error("invalid background run error");
-	const raw = value as { code?: unknown; message?: unknown };
+	const raw = value as { code?: unknown; message?: unknown; ai?: unknown };
+	const ai = normalizeAiFailure(raw.ai);
 	return {
 		code: requireNonEmptyString(raw.code, "error code", 120),
 		message: requireNonEmptyString(raw.message, "error message", MAX_MESSAGE_LENGTH),
+		...(ai ? { ai } : {}),
 	};
 }
 
@@ -554,12 +570,32 @@ function createRecord(input: CreateBackgroundRunInput): BackgroundRunRecord {
 	return normalizeRecord(record);
 }
 
+/**
+ * The id of the run one due time of a task gets. Always the same one: two copies of the app on one data folder, an older
+ * one left running beside a new one say, look for what is due at the same moment, and only one of them can make it.
+ */
+export function backgroundRunIdOfDueTime(roomId: string, schedulerJobId: string, dueAt: string, secondTry = false): string {
+	return `bg_${crypto.createHash("sha256").update(JSON.stringify([roomId, schedulerJobId, normalizeIsoDateString(dueAt, "dueAt"), ...(secondTry ? ["again"] : [])])).digest("hex").slice(0, 32)}`;
+}
+
+/** A run with this id is there already, or is being made this moment by another copy of the app. */
+export class BackgroundRunTakenError extends Error {
+	constructor(readonly runId: string) {
+		super(`background run already exists: ${runId}`);
+	}
+}
+
 export function createBackgroundRun(input: CreateBackgroundRunInput): BackgroundRunRecord {
 	const record = createRecord(input);
 	const file = backgroundRunRecordPath(record.runId);
-	if (fs.existsSync(file)) throw new Error(`background run already exists: ${record.runId}`);
-	atomicWriteJson(file, record);
-	return record;
+	if (fs.existsSync(file)) throw new BackgroundRunTakenError(record.runId);
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+	// Looked for once more and written under the run's lock, which holds between processes too.
+	return underMutationLock(record.runId, () => {
+		if (fs.existsSync(file)) throw new BackgroundRunTakenError(record.runId);
+		atomicWriteJson(file, record);
+		return record;
+	}, () => new BackgroundRunTakenError(record.runId));
 }
 
 export function readBackgroundRun(runIdRaw: unknown): BackgroundRunRecord {
@@ -695,6 +731,7 @@ export function recoverExpiredBackgroundRunLeases(input: RecoverExpiredBackgroun
 	const candidates = readAllBackgroundRuns()
 		.filter((record) => record.status === "running")
 		.filter((record) => !!record.lease && !isBackgroundRunLeaseActive(record.lease, now))
+		.filter((record) => !input.stillRuns?.(record.runId))
 		.filter((record) => !input.kind || record.kind === input.kind)
 		.filter((record) => !scope || scopesEqual(record.scope, scope))
 		.sort((a, b) => (a.lease?.expiresAt ?? a.updatedAt).localeCompare(b.lease?.expiresAt ?? b.updatedAt))
@@ -759,9 +796,13 @@ const TRANSIENTLY_BLOCKED_REASONS = new Set([
 	"model_policy_unavailable",
 	"schedule_store_unreadable",
 	"room_error",
+	// The monthly limit is reached: the run goes, late, once it is raised or the month turns.
+	SPENDING_LIMIT_CODE,
 	// The empty conversation Remember or Forget prepared: the run goes, late, once the person has started it.
 	PREPARED_CONVERSATION_BLOCK,
 ]);
+/** Blocked by what is expected to clear: the run comes back by itself. */
+export const blockedForNow = (record: Pick<BackgroundRunRecord, "status" | "reason">): boolean => record.status === "blocked" && TRANSIENTLY_BLOCKED_REASONS.has(record.reason ?? "");
 // Floor between revive attempts so a run that immediately re-blocks is not readiness-checked on
 // every tick, only about once per backoff window.
 const TRANSIENT_BLOCK_REVIVE_BACKOFF_MS = 60 * 1000;
@@ -814,6 +855,32 @@ export function wholeBackgroundRunRecord(runId: string): BackgroundRunRecord | n
 	}
 }
 
+/**
+ * The runs that are over, as read before. Their number only grows, by thousands a year, and the scheduler asks for all
+ * of them several times a minute, so none is read twice. Only this module writes a record, which drops it here; a file
+ * from the last day is still looked at, as somebody may have put it there by hand.
+ */
+const finishedRuns = new Map<string, { size: number; mtimeMs: number; record: BackgroundRunRecord }>();
+let finishedRunsIn = "";
+const FILE_SETTLED_MS = 24 * 60 * 60 * 1000;
+
+/** Everybody gets the same one, so nobody may change it. */
+function frozen<T>(value: T): T {
+	if (value && typeof value === "object") for (const each of Object.values(Object.freeze(value))) frozen(each);
+	return value;
+}
+
+function knownBackgroundRunRecord(runsDir: string, runId: string): BackgroundRunRecord | null {
+	const known = finishedRuns.get(runId);
+	if (known && Date.now() - known.mtimeMs > FILE_SETTLED_MS) return known.record;
+	const stat = fs.statSync(path.join(runsDir, runId, "run.json"), { throwIfNoEntry: false });
+	if (known && known.size === stat?.size && known.mtimeMs === stat.mtimeMs) return known.record;
+	finishedRuns.delete(runId);
+	const record = wholeBackgroundRunRecord(runId);
+	if (stat && record && isTerminalBackgroundRunStatus(record.status)) finishedRuns.set(runId, { size: stat.size, mtimeMs: stat.mtimeMs, record: frozen(record) });
+	return record;
+}
+
 /** The damaged runs this process has named in the log. */
 const damagedRunsNamed = new Set<string>();
 
@@ -823,9 +890,13 @@ const damagedRunsNamed = new Set<string>();
  * be the run a due time already had, and passed over, that task would run twice.
  */
 function* backgroundRunFolders(): Generator<{ runId: string; record: BackgroundRunRecord | null }> {
-	for (const entry of readBackgroundRunDirectoryEntries()) {
+	const runsDir = backgroundRunsDirectoryPath();
+	const entries = readBackgroundRunDirectoryEntries();
+	if (finishedRunsIn !== runsDir || finishedRuns.size > entries.length) finishedRuns.clear();
+	finishedRunsIn = runsDir;
+	for (const entry of entries) {
 		if (!entry.isDirectory() || !isValidBackgroundRunId(entry.name)) continue;
-		const record = wholeBackgroundRunRecord(entry.name);
+		const record = knownBackgroundRunRecord(runsDir, entry.name);
 		if (!record && !damagedRunsNamed.has(entry.name)) {
 			damagedRunsNamed.add(entry.name);
 			console.warn(`Skipped a background run with a missing or damaged record: ${entry.name}`);
@@ -965,13 +1036,15 @@ export function reviveTransientlyBlockedBackgroundRuns(input: ReviveTransientlyB
 	const limit = normalizeListLimit(input.limit);
 	const scope = input.scope ? normalizeScope(input.scope) : undefined;
 	const records = readAllBackgroundRuns();
-	// A run that met the prepared conversation comes back once per task: the newest run of its task, while that
-	// conversation is still the room's. Older occurrences, and runs that met an earlier conversation, stay blocked.
-	const newestDue = newestDueByTask(records);
-	/** For a prepared-conversation block: null when it comes back, the final reason when it never will, "" when that cannot be told yet. */
+	// A blocked run comes back once per task: the newest of its task. Days without a sign-in or over the monthly limit
+	// leave one for each time it was due, and each would cost a run and bring an old report. One that met the prepared
+	// conversation comes back only while that conversation is still the room's.
+	let newestDue: Map<string, string> | undefined;
+	/** Null when it comes back, the final reason when it never will, "" when that cannot be told yet. */
 	const endsAs = (record: BackgroundRunRecord): string | null => {
-		if (record.reason !== PREPARED_CONVERSATION_BLOCK) return null;
+		newestDue ??= newestDueByTask(records);
 		if (runDueAt(record) !== newestDue.get(runTaskKey(record))) return SUPERSEDED_BY_LATER_RUN;
+		if (record.reason !== PREPARED_CONVERSATION_BLOCK) return null;
 		const met = input.metCurrentConversation?.(record) ?? null;
 		if (met === null) return "";
 		return met ? null : record.target?.threadId ? PREPARED_CONVERSATION_ENDED : PREPARED_CONVERSATION_NOT_RECORDED;
@@ -983,11 +1056,12 @@ export function reviveTransientlyBlockedBackgroundRuns(input: ReviveTransientlyB
 		.filter((record) => !record.lease || !isBackgroundRunLeaseActive(record.lease, now))
 		.filter((record) => !input.kind || record.kind === input.kind)
 		.filter((record) => !scope || scopesEqual(record.scope, scope))
-		.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-		.slice(0, limit);
+		.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
 	const revived: BackgroundRunRecord[] = [];
 	for (const candidate of candidates) {
 		const ending = endsAs(candidate);
+		// Ending one costs nothing, so only those that come back count.
+		if (!ending && revived.length >= limit) continue;
 		// Cannot tell yet: left as it is for a later pass.
 		if (ending === "") continue;
 		let updated: BackgroundRunRecord | null = null;
@@ -1068,6 +1142,9 @@ export function listBackgroundRuns(options: ListBackgroundRunsOptions = {}): Bac
 	return listBackgroundRunsWithNewestPerSchedule(options).runs;
 }
 
+/** ISO times compare as they are written: localeCompare takes ten times as long, which years of runs make felt. */
+const laterFirst = (a: string, b: string): number => (a < b ? 1 : a > b ? -1 : 0);
+
 /** A listing, and each schedule job's newest run among all the runs it matched, however far past the limit that run sits. */
 export function listBackgroundRunsWithNewestPerSchedule(options: ListBackgroundRunsOptions = {}): { runs: BackgroundRunRecord[]; newestPerSchedule: BackgroundRunRecord[] } {
 	const limit = normalizeListLimit(options.limit);
@@ -1079,7 +1156,7 @@ export function listBackgroundRunsWithNewestPerSchedule(options: ListBackgroundR
 		.filter((record) => !scope || scopesEqual(record.scope, scope))
 		.filter((record) => !schedulerJobId || record.source.schedulerJobId === schedulerJobId)
 		// Runs made in one pass share a time: the later due time is the newer run.
-		.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (b.source.dueAt ?? "").localeCompare(a.source.dueAt ?? ""));
+		.sort((a, b) => laterFirst(a.createdAt, b.createdAt) || laterFirst(a.source.dueAt ?? "", b.source.dueAt ?? ""));
 	const newestPerSchedule = new Map<string, BackgroundRunRecord>();
 	for (const record of records) {
 		const jobId = record.source.schedulerJobId;
@@ -1088,36 +1165,49 @@ export function listBackgroundRunsWithNewestPerSchedule(options: ListBackgroundR
 	return { runs: records.slice(0, limit), newestPerSchedule: [...newestPerSchedule.values()] };
 }
 
+/** When a run was for, else when it began. */
+export const runMoment = (run: BackgroundRunRecord): number => Date.parse(run.source.dueAt ?? run.startedAt ?? run.createdAt);
+
+/** Every run of the tasks for a time from `from` until `to`, the oldest first, however many came after it. */
+export function scheduledRunsBetween(from: number, to: number): BackgroundRunRecord[] {
+	return readAllBackgroundRuns().filter((run) => run.kind === "scheduled-prompt" && runMoment(run) >= from && runMoment(run) < to).sort((a, b) => runMoment(a) - runMoment(b));
+}
+
 export function findBackgroundRunByScheduledOccurrence(input: FindBackgroundRunByScheduledOccurrenceInput): Pick<BackgroundRunRecord, "runId"> | null {
 	const scope = normalizeScope({ kind: "persistent-room", roomId: input.roomId });
 	const roomId = validateSafeId(input.roomId, "room id");
 	const schedulerJobId = normalizeSchedulerJobId(input.schedulerJobId);
 	if (!schedulerJobId) throw new Error("scheduler job id is required");
 	const dueAt = normalizeIsoDateString(input.dueAt, "dueAt");
+	const isIt = (record: BackgroundRunRecord): boolean => record.kind === "scheduled-prompt" && record.source.schedulerJobId === schedulerJobId && scopesEqual(record.scope, scope)
+		&& !!record.source.dueAt && normalizeIsoDateString(record.source.dueAt, "dueAt") === dueAt;
+	// Asked for every task several times a minute, and its run is nearly always over: that one is looked for first, without
+	// listing the whole folder.
+	const runsDir = backgroundRunsDirectoryPath();
+	if (finishedRunsIn === runsDir) for (const [runId, { record }] of finishedRuns) if (isIt(record) && fs.existsSync(path.join(runsDir, runId, "run.json"))) return record;
 	for (const { runId, record } of backgroundRunFolders()) {
 		if (!record) {
 			const head = damagedRunHead(runId);
 			if (head?.roomId === roomId && head.scheduleId === schedulerJobId && head.dueAt === dueAt) return { runId };
 			continue;
 		}
-		if (record.kind !== "scheduled-prompt") continue;
-		if (!scopesEqual(record.scope, scope)) continue;
-		if (record.source.schedulerJobId !== schedulerJobId) continue;
-		if (!record.source.dueAt) continue;
-		if (normalizeIsoDateString(record.source.dueAt, "dueAt") === dueAt) return record;
+		if (isIt(record)) return record;
 	}
 	return null;
 }
 
 function withBackgroundRunMutationLock<T>(runIdRaw: unknown, action: () => T): T {
 	const runId = validateBackgroundRunId(runIdRaw);
-	const recordFile = backgroundRunRecordPath(runId);
-	const runDir = path.dirname(recordFile);
-	if (!fs.existsSync(recordFile)) throw new Error(`background run not found: ${runId}`);
-	const lockDir = path.join(runDir, MUTATION_LOCK_DIRNAME);
+	if (!fs.existsSync(backgroundRunRecordPath(runId))) throw new Error(`background run not found: ${runId}`);
+	return underMutationLock(runId, action);
+}
+
+/** `held`: what is thrown when someone else has the lock. */
+function underMutationLock<T>(runId: string, action: () => T, held = () => new Error(`background run mutation lock is already held: ${runId}`)): T {
+	const lockDir = path.join(path.dirname(backgroundRunRecordPath(runId)), MUTATION_LOCK_DIRNAME);
 	let acquired = false;
 	try {
-		acquireBackgroundRunMutationLock(lockDir, runId);
+		acquireBackgroundRunMutationLock(lockDir, held);
 		acquired = true;
 		return action();
 	} finally {
@@ -1131,12 +1221,15 @@ function withBackgroundRunMutationLock<T>(runIdRaw: unknown, action: () => T): T
 	}
 }
 
-function acquireBackgroundRunMutationLock(lockDir: string, runId: string): void {
+/** Whether the lock's folder couldn't be made because someone has it. Windows says EPERM while the last one's is just being taken away. */
+const isHeldNow = (error: unknown): boolean => ["EEXIST", ...(process.platform === "win32" ? ["EPERM"] : [])].includes((error as NodeJS.ErrnoException).code ?? "");
+
+function acquireBackgroundRunMutationLock(lockDir: string, held: () => Error): void {
 	try {
 		fs.mkdirSync(lockDir, { mode: 0o700 });
 		return;
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		if (!isHeldNow(error)) throw error;
 	}
 	let lockMtimeMs: number | null = null;
 	try {
@@ -1145,19 +1238,19 @@ function acquireBackgroundRunMutationLock(lockDir: string, runId: string): void 
 		// The holder released between the failed mkdir and the stat; fall through to the retry.
 	}
 	if (lockMtimeMs !== null && Date.now() - lockMtimeMs <= MUTATION_LOCK_STALE_MS) {
-		throw new Error(`background run mutation lock is already held: ${runId}`);
+		throw held();
 	}
 	if (lockMtimeMs !== null) {
 		try {
 			fs.rmSync(lockDir, { recursive: true, force: true });
 		} catch {
-			// A failed reclaim surfaces as EEXIST on the retry below.
+			// A failed reclaim surfaces on the retry below.
 		}
 	}
 	try {
 		fs.mkdirSync(lockDir, { mode: 0o700 });
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`background run mutation lock is already held: ${runId}`);
+		if (isHeldNow(error)) throw held();
 		throw error;
 	}
 }

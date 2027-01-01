@@ -26,13 +26,6 @@
 	border-radius: 0;
 	padding: 8px 0;
 }
-.rs-shell .room-skills-picker {
-	background: transparent;
-	border-color: var(--border-soft);
-}
-.rs-shell .room-skills-picker-list {
-	gap: 0;
-}
 
 /* Review: the depth picker borrows the chooser's rows; the picked row shows a check. */
 .review-depth-section .maintain-actions { margin-top: 12px; }
@@ -40,11 +33,11 @@
 .review-depth-option.selected { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 .review-depth-option.selected .maintain-action-title { text-decoration: underline; text-underline-offset: 4px; }
 /* Review card: the changes of one topic open together; a note leaving carries the reason it left. */
-.review-change-note { margin: 6px 0 0; font-size: 13.5px; color: var(--fg-soft); }
+.review-change-note { margin: 6px 0 0; font-size: var(--size-small); color: var(--fg-soft); }
 .review-topic-group > summary { cursor: pointer; }
 .review-topic-group .absorb-run-conversation-body { display: grid; gap: 12px; padding-top: 10px; }
-.review-change + .review-change { border-top: 1px solid var(--border); padding-top: 12px; }
-.review-change-reason { font-size: 12.5px; color: var(--fg-soft); text-transform: lowercase; }
+.review-change + .review-change {padding-top: 12px; }
+.review-change-reason { font-size: var(--size-meta); color: var(--fg-soft); text-transform: lowercase; }
 .review-change-leaving { opacity: 0.8; }
 .review-run-topics { margin-top: 12px; }
 

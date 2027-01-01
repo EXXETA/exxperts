@@ -1,3 +1,4 @@
+import { listOf, plural, said, t } from "./words";
 /**
  * Words the skills pages show that their smokes check: a room's Skills page;
  * Settings, Skills, its Add skill menu and the ways to add a skill, and the
@@ -6,25 +7,20 @@
  * page cannot delete it and what the library table shows where it came from;
  * and what the review screen says of a skill's files.
  */
-
-/** A room's Skills page: its lead, its two groups (the old settings look) and its search field. */
-export const ROOM_SKILLS_LEAD = "Switch a skill on to use it in this room.";
-export const ROOM_SKILL_GROUPS = { on: "On in this room", off: "Off in this room" } as const;
-/** The new settings look: the way from a room's Skills page to Settings, Skills, at the end of its lead. */
-export const ROOM_SKILLS_MANAGE = "Manage skills in Settings";
+import { PLUGINS_OFFERED } from "../../web-server/src/plugins/plugins-offered";
 /** The room's Skills page: the two buttons that turn every switchable skill on or off at once. */
 export const ROOM_SKILLS_ENABLE_ALL = "Enable all";
 export const ROOM_SKILLS_DISABLE_ALL = "Disable all";
-/** The new settings look: the one heading over a room's skills or connectors, how many of them are on here. */
+/** The one heading over a room's skills or connectors, how many of them are on here. */
 export function roomListOnCount(on: number, total: number): string {
-	return `${on} of ${total} on`;
+	return t("{on} of {total} on", { on, total });
 }
 export const ROOM_SKILLS_SEARCH = "Search skills";
 export function roomSkillsNoMatch(query: string): string {
 	return `No skill matches “${query}”.`;
 }
-/** The room's page with an empty library, and the link that opens Settings, Skills; on a shared server, the company's library, which only its admin adds to. */
-export const ROOM_SKILLS_EMPTY_LIBRARY = { line: "No skills in your library yet.", link: "Add one in Settings, Skills.", company: "Your company's library has no skills yet." } as const;
+/** The room's page with an empty library; on a shared server, the company's library, which only its admin adds to. */
+export const ROOM_SKILLS_EMPTY_LIBRARY = { line: "No skills in your library yet.", company: "Your company's library has no skills yet." } as const;
 /** What a screen reader hears for a skill's switch on a room's page. */
 export function roomSkillSwitchName(name: string): string {
 	return `Use ${name} in this room`;
@@ -48,27 +44,21 @@ export function skillPickHowLine(name: string): string {
 
 /** The heading of the list a "/" at the start of a room's message box opens. */
 export const SKILL_PICK_HEADING = "Skills on in this room";
-
-/** Settings, Skills: the line under the title, and the Add skill menu's ways in (Browse featured on the empty page too). */
-export const SKILLS_PAGE_LINE = "Know-how your rooms can use: instructions, documents, templates and scripts.";
 export const ADD_SKILL_WAYS = { write: "Write it yourself", upload: "Upload a file", repository: "From a repository address", featured: "Browse featured" } as const;
 /** The end of the empty page's line, its own way to the featured skills. */
 export const BROWSE_FEATURED_LINK = "browse featured skills";
-/** The way back to Settings, Skills from a skill's page: its words in the old settings look; in the new, the arrow's name for a screen reader, on each way to add one too. */
-export const SKILL_PAGE_BACK = "← Skills";
 export const SKILL_PAGE_BACK_NAME = "Back to Skills";
 
 /** Writing a skill, and the description field it shares with an upload's review. */
 export const WRITE_SKILL_LEAD = "Write what the assistant should do when this skill is used. Rooms use it once you switch it on there.";
-export const SKILL_DESCRIPTION_LABEL = "Description: one line on when to use this skill.";
-/** In the new settings look the description field's label and its help under it, in place of the one label. */
+/** The description field's label and its help under it, in place of the one label. */
 export const SKILL_DESCRIPTION_FIELD = { label: "Description", help: "One line on when to use this skill" } as const;
-/** In the new settings look, under a name with no letter or number, which can't be saved. */
+/** Under a name with no letter or number, which can't be saved. */
 export const SKILL_NAME_REFUSED_LINE = "Use at least one letter or number in the name.";
 
 /** Adding skills from a repository: the help above the address. */
 export const REPOSITORY_HELP = [
-	"Paste the address of a repository on GitHub, GitLab or another git host. You review each skill before it's added.",
+	`Paste the address of a repository on GitHub, GitLab or another git host. You look at each skill${PLUGINS_OFFERED ? " or plugin" : ""} before it's added.`,
 	"A private repository works only if this computer already has access to it.",
 ] as const;
 
@@ -96,8 +86,8 @@ export function repositoryRefMissingLine(ref: string): string {
 export const REPOSITORY_UPLOAD_INSTEAD_LINE = `Or download the skill's folder as a zip and use ${ADD_SKILL_WAYS.upload}.`;
 /** The sentence for a failed fetch of a repository by its reason (the server's `RepoReachReason`) and the ref after `#`. */
 export function repositoryFailedLine(failure: { reason: string; message: string; host?: string }, ref: string | undefined, where: "pasted" | "browse"): string {
-	if (failure.reason === "sign-in" && where === "pasted") return `${failure.message}\n${REPOSITORY_UPLOAD_INSTEAD_LINE}`;
-	if (failure.reason === "sign-in" || failure.reason === "missing-tool") return failure.message;
+	if (failure.reason === "sign-in" && where === "pasted") return `${said(failure.message)}\n${REPOSITORY_UPLOAD_INSTEAD_LINE}`;
+	if (failure.reason === "sign-in" || failure.reason === "missing-tool") return said(failure.message);
 	if (failure.reason === "offline") return REPOSITORY_FAILED_LINES.offline;
 	// Browse's addresses aren't the person's to change, so its own line stays.
 	if (failure.reason === "connect-failed" && failure.host && where === "pasted") return repositoryConnectFailedLine(failure.host);
@@ -188,7 +178,7 @@ export function skillChangedSinceReviewLine(id: string): string {
 /** A Replace that failed: the server's answer, true whether the old skill stayed in place or could not be put back yet. */
 export const SKILL_REPLACE_FAILED_LINE = "Couldn't replace this skill.";
 
-/** In the new settings look, the section that lists a skill's files by kind. */
+/** The section that lists a skill's files by kind. */
 export const SKILL_FILES_HEADING = "Files";
 /** The kinds of a skill's files, in the order the review and a skill's page list them. */
 export const SKILL_FILE_KIND_NAMES = {
@@ -218,9 +208,9 @@ export const SKILL_FILES_LINES = {
 	readOnly: { one: SKILL_SCRIPTS_READ_ONLY_LINE, many: SKILL_SCRIPTS_READ_ONLY_LINE },
 } as const;
 
-/** In the new settings look, the review's message on a skill with scripts: their count before the Scripts line, and its button, which opens Scripts. */
+/** The review's message on a skill with scripts: their count before the Scripts line, and its button, which opens Scripts. */
 export function skillScriptsCount(count: number): string {
-	return count === 1 ? "1 script." : `${count} scripts.`;
+	return plural(count, "{n} script.|{n} scripts.");
 }
 export const SHOW_SCRIPTS = "Show scripts";
 
@@ -280,8 +270,7 @@ export const UPDATE_SKILL = "Update";
 
 /** Names joined as a sentence says them: "A", "A and B", "A, B and C". */
 export function joinWithAnd(names: string[]): string {
-	if (names.length <= 1) return names.join("");
-	return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+	return listOf(names);
 }
 
 /**
@@ -312,12 +301,18 @@ function noAnswer(failure: SkillUpdateFailure): boolean {
 /** The line when a check, or an update that fetches again, could not ask the named skills' repository, on the list. One host without an answer says nothing of the person's own internet. */
 export function skillUpdatesFailedLine(failure: SkillUpdateFailure, names: readonly string[], doing: "check" | "update" = "check", hosts: readonly string[] = failure.host ? [failure.host] : []): string {
 	const named = joinWithAnd(names.map((name) => `“${name}”`));
-	if (noAnswer(failure)) return `Couldn't ${doing} ${named}: ${joinWithAnd([...hosts])} didn't answer.`;
-	const what = doing === "check" ? `check ${named} for updates` : `update ${named}`;
-	if (failure.reason === "connect-failed" && failure.host) return `Couldn't connect to ${failure.host} to ${what}. If it needs your company's VPN, turn it on and try again.`;
+	const check = doing === "check", host = failure.host, who = joinWithAnd([...hosts]);
+	if (noAnswer(failure)) return check ? `Couldn't check ${named}: ${who} didn't answer.` : `Couldn't update ${named}: ${who} didn't answer.`;
+	if (failure.reason === "connect-failed" && host) {
+		return check
+			? `Couldn't connect to ${host} to check ${named} for updates. If it needs your company's VPN, turn it on and try again.`
+			: `Couldn't connect to ${host} to update ${named}. If it needs your company's VPN, turn it on and try again.`;
+	}
+	const couldnt = check ? `Couldn't check ${named} for updates.` : `Couldn't update ${named}.`;
 	// A sign-in or a missing tool comes with the server's own advice, which says what to do.
-	if (failure.reason === "sign-in" || failure.reason === "missing-tool") return `Couldn't ${what}. ${failure.message.charAt(0).toUpperCase()}${failure.message.slice(1)}`;
-	return `Couldn't ${what}. Try again later.`;
+	const advice = said(failure.message);
+	if (failure.reason === "sign-in" || failure.reason === "missing-tool") return `${couldnt} ${advice.charAt(0).toUpperCase()}${advice.slice(1)}`;
+	return `${couldnt} Try again later.`;
 }
 
 /** The same on the skill's own page, whose title is its name. */
@@ -405,9 +400,9 @@ export function skillRenamedLine(newName: string, canAdd: boolean): string {
 export function skillRefText(refKind: string, ref: string | undefined): string | null {
 	if (!ref) return null;
 	// A no-break space keeps the word with what it names when From wraps.
-	if (refKind === "branch") return `branch\u00a0${ref}`;
-	if (refKind === "tag") return `tag\u00a0${ref}`;
-	if (refKind === "commit") return `commit\u00a0${ref.slice(0, 7)}`;
+	if (refKind === "branch") return t("branch\u00a0{name}", { name: ref });
+	if (refKind === "tag") return t("tag\u00a0{name}", { name: ref });
+	if (refKind === "commit") return t("commit\u00a0{name}", { name: ref.slice(0, 7) });
 	return null;
 }
 
@@ -438,14 +433,15 @@ export function skillUpdateAllLine(updated: number, notUpdated: readonly SkillNo
 	const waiting = notUpdated.filter((skill) => skill.why === "waits" && skill.hasUpdate);
 	const failed = notUpdated.filter((skill) => !waiting.includes(skill));
 	const named = (skills: readonly SkillNotUpdated[]) => joinWithAnd(skills.map((skill) => `“${skill.name}”`));
-	const wayOn = (skills: readonly SkillNotUpdated[], to: string) => {
+	const wayOn = (skills: readonly SkillNotUpdated[], to: "why" | "again") => {
 		const withUpdate = skills.filter((skill) => skill.hasUpdate);
 		if (withUpdate.length === 0) return "";
-		if (skills.length === 1) return ` Use its Update ${to}`;
-		return withUpdate.length === skills.length ? ` Use the Update beside each ${to}` : ` Use the Update beside ${named(withUpdate)} ${to}`;
+		if (skills.length === 1) return to === "why" ? " Use its Update to see why." : " Use its Update to try again.";
+		if (withUpdate.length === skills.length) return to === "why" ? " Use the Update beside each to see why." : " Use the Update beside each to try again.";
+		return ` ${to === "why" ? t("Use the Update beside {skills} to see why.", { skills: named(withUpdate) }) : t("Use the Update beside {skills} to try again.", { skills: named(withUpdate) })}`;
 	};
-	const notDone = failed.length === 0 ? "" : `${named(failed)} didn't update.${wayOn(failed, "to try again.")}`;
-	const waits = waiting.length === 0 ? "" : `${named(waiting)} ${waiting.length === 1 ? "is" : "are"} waiting for you.${wayOn(waiting, "to see why.")}`;
+	const notDone = failed.length === 0 ? "" : `${plural(failed.length, "{skills} didn't update.|{skills} didn't update.", { skills: named(failed) })}${wayOn(failed, "again")}`;
+	const waits = waiting.length === 0 ? "" : `${plural(waiting.length, "{skills} is waiting for you.|{skills} are waiting for you.", { skills: named(waiting) })}${wayOn(waiting, "why")}`;
 	return [done, notDone, waits].filter(Boolean).join(" ");
 }
 

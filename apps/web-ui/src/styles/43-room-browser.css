@@ -1,0 +1,208 @@
+/* The Computer's browser (components/room-browser.tsx): tabs, one bar, the page over all the rest, one line while the room waits for
+   the person, and at the computer one more for what the room ran. */
+.browser-panel { --browser-accent: var(--exx-plan); position: relative; outline: none; }
+.browser-panel > * { flex: none; }
+.browser-strip { container: browser-strip / inline-size; display: flex; align-items: center; gap: 2px; padding: 0 12px 4px; overflow-x: auto; scrollbar-width: none; }
+/* With three pages or more in little room each name was one letter: only the open page keeps its own. */
+@container browser-strip (max-width: 480px) {
+	.browser-strip:has(.browser-page-tab:nth-child(3)) .browser-page-tab:not(.is-current) {
+		flex: none; min-width: 0; & button:not(:first-child) { display: none; } & button:first-child { padding: 0 10px; } & button:first-child > span:last-child { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+	}
+}
+.browser-page-tab { display: flex; align-items: center; flex: 0 1 210px; min-width: 92px; height: 30px; border-radius: var(--exx-radius-pill); color: var(--exx-text-muted); }
+.browser-page-tab:hover { background: var(--exx-row-hover); }
+.browser-page-tab.is-current { background: color-mix(in srgb, var(--exx-text) 7%, transparent); color: var(--exx-text); }
+.browser-page-tab button { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 11px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; font-size: var(--size-small); cursor: pointer; }
+.browser-page-tab button:first-child { flex: 1; min-width: 0; }
+.browser-page-tab button:first-child > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.browser-page-tab button:where(:not(:first-child)) { width: 22px; height: 22px; margin-right: 6px; padding: 0; justify-content: center; border-radius: 50%; opacity: 0; }
+.browser-page-tab:is(.is-current, :hover, :focus-within) button:where(:not(:first-child)) { opacity: 0.7; }
+.browser-page-tab button:where(:not(:first-child)):hover { background: var(--exx-row-press); opacity: 1; }
+.browser-strip > .rs-btn { --btn-h: 28px; flex: none; margin-left: 2px; }
+.browser-mark { display: grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px; object-fit: contain; font-size: 10px; font-weight: 700; }
+span.browser-mark { background: color-mix(in srgb, var(--exx-text) 14%, transparent); color: var(--exx-text-soft); }
+.browser-spinner { flex: none; box-sizing: border-box; width: 14px; height: 14px; border: 2px solid color-mix(in srgb, var(--exx-working) 28%, transparent); border-top-color: var(--exx-working); border-radius: 50%; animation: browser-turn 0.7s linear infinite; }
+@keyframes browser-turn { to { transform: rotate(1turn); } }
+
+.browser-bar { display: flex; align-items: center; gap: 2px; margin: 0; padding: 0 12px 8px; background: none; }
+/* With no page the one field stands in line with the cards under it. */
+.browser-bar[data-rest] { padding-inline: 14px; }
+.browser-bar .rs-btn { --btn-h: 32px; &:not(.rs-btn-primary) { --btn-fg: var(--exx-text-soft); } }
+.browser-forward svg { transform: scaleX(-1); }
+.browser-turn-press { display: contents; }
+.browser-bar .browser-turn-press > .rs-btn { flex: none; margin: 0 4px; }
+.browser-turn-press > small { flex: none; margin-inline: 4px; color: var(--exx-text-muted); font-size: var(--size-meta); white-space: nowrap; }
+/* Beside the button a narrow panel kept two letters of the address. */
+@container room-panel (max-width: 420px) { .browser-bar:has(.browser-turn-press > .rs-btn) :is(.browser-full, .browser-where > .rs-btn) { display: none; } }
+.browser-where { display: flex; align-items: center; flex: 1; min-width: 0; gap: 7px; height: 36px; box-sizing: border-box; margin: 0 4px; padding: 0 4px 0 14px; border: 1px solid transparent; border-radius: var(--exx-radius-pill); background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
+.browser-where:has(> input:focus) { border-color: var(--exx-focus); background: var(--exx-surface); }
+.browser-where > span { display: grid; flex: none; color: var(--exx-text-muted); }
+/* What belongs to the page stands with its address. */
+.browser-where > .rs-btn { --btn-h: 28px; --btn-radius: 50%; flex: none; }
+.browser-where > .rs-btn + .rs-btn { margin-left: -5px; }
+.browser-address { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--exx-text); font: inherit; font-size: var(--size-small); text-overflow: ellipsis; }
+.browser-more { position: relative; }
+.browser-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 8; }
+.browser-menu small { color: var(--exx-text-muted); font-size: var(--size-meta); }
+
+.browser-progress { position: relative; z-index: 1; height: 2px; margin: 0 12px -2px; border-radius: 2px; overflow: hidden; }
+.browser-progress[data-on]::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--exx-working); animation: browser-load 1.1s ease-in-out infinite; }
+@keyframes browser-load { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+.browser-line { display: flex; align-items: center; justify-content: space-between; margin: 0; padding: 4px 8px 4px 16px; background: color-mix(in srgb, var(--exx-danger) 12%, var(--exx-surface)); color: var(--exx-text); font-size: var(--size-small); }
+.browser-line[data-tone="note"] { gap: 12px; padding-block: 8px; background: var(--exx-surface-card); & > a { flex: none; } }
+
+.browser-panel > .browser-main { position: relative; flex: 1; min-height: 0; background: var(--exx-canvas); }
+@media (min-width: 761px) { .browser-panel:not([data-start]) > .browser-main { margin: 0 10px 10px; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--calm-edge); } }
+.browser-stage { position: absolute; inset: 0; overflow: hidden; }
+.browser-sheet { position: relative; margin: 0 auto; overflow: hidden; background: inherit; }
+.browser-sheet > canvas { display: block; width: 100%; height: auto; user-select: none; touch-action: none; }
+/* The room is at work on the page: a thin line along its edge, which goes as the person takes over. */
+.browser-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 0 1.5px var(--browser-accent); transition: opacity 0.3s; }
+.browser-stage[data-works]::after { opacity: 1; }
+.browser-panel:is([data-turn="person"], [data-turn="teach"]) .browser-stage::after { opacity: 1; box-shadow: inset 0 0 0 2px var(--exx-success); }
+/* The room waits for the person there: in the one colour that says so everywhere. */
+.browser-panel[data-turn="needs"] .browser-stage::after { opacity: 1; box-shadow: inset 0 0 0 2px var(--exx-input-needed); }
+/* The keyboard is at the page: beside it or in it, which the line under it tells apart. */
+.browser-stage[data-keys]::before { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; box-shadow: inset 0 0 0 3px var(--exx-focus); }
+@keyframes browser-glow { 50% { opacity: 0.45; } }
+.browser-pointer { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; transition: transform 0.16s cubic-bezier(0.25, 0.7, 0.3, 1); }
+.browser-pointer[data-gone] { opacity: 0; transition: opacity 0.25s ease-out; }
+/* In the colour of the person's words in this room, name and arrow alike. On the other side where the page ends. */
+.browser-pointer b { position: absolute; left: 18px; top: 20px; max-width: 132px; box-sizing: border-box; padding: 3px 9px; border-radius: 8px; overflow: hidden; background: var(--exx-on); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7), 0 2px 6px rgb(0 0 0 / 0.25); color: var(--exx-on-ink); font-size: var(--size-meta); font-weight: 500; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.browser-pointer b::before { content: attr(data-name); }
+.browser-pointer b[data-left] { left: auto; right: 100%; }
+.browser-pointer b[data-above] { top: auto; bottom: 100%; }
+.browser-pointer svg { display: block; fill: var(--exx-on); stroke: #fff; stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.35)); }
+.browser-pointer i { position: absolute; left: -17px; top: -17px; width: 36px; height: 36px; border-radius: 50%; background: var(--browser-accent); animation: browser-press 0.5s ease-out both; }
+.browser-hand { position: absolute; z-index: 2; width: 28px; height: 28px; margin: -14px; border-radius: 50%; background: var(--browser-accent); pointer-events: none; animation: browser-press 0.45s ease-out both; }
+@keyframes browser-press { from { transform: scale(0.2); opacity: 0.6; } to { transform: scale(1.3); opacity: 0; } }
+/* Holds the keyboard for the page, a phone's too; never seen. */
+.browser-typing { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; font-size: var(--size-body); }
+.browser-stage > .browser-keyboard { display: none; position: absolute; right: 10px; bottom: 10px; z-index: 3; border-radius: 10px; background: var(--exx-surface); box-shadow: var(--exx-menu-shadow); }
+@media (pointer: coarse) { .browser-stage > .browser-keyboard { display: block; } }
+@media (hover: none), (max-width: 760px) { .browser-bar .rs-btn { --btn-h: 44px; } }
+.browser-choices { position: absolute; z-index: 3; display: flex; flex-direction: column; box-sizing: border-box; min-width: 160px; max-width: 236px; max-height: 300px; overflow-y: auto; padding: 4px; border: 1px solid var(--exx-border); border-radius: var(--exx-radius-control); background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow); }
+.browser-choices button { flex: none; min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--exx-radius-sm); background: none; color: var(--exx-text); font: inherit; font-size: var(--size-small); text-align: left; cursor: pointer; }
+.browser-choices button:is(:hover, [aria-selected="true"]) { background: var(--exx-row-press); }
+.browser-waits { position: absolute; inset: 0; display: grid; place-items: center; background: var(--exx-surface); }
+/* A page that is only on its way back to the screen shows none: it blinked there for a tenth of a second. */
+.browser-waits .browser-spinner { width: 26px; height: 26px; border-width: 3px; animation: browser-turn 0.7s linear infinite, loads-late 1ms 0.6s both; }
+.browser-cut { position: absolute; left: 50%; top: 12px; z-index: 4; padding: 7px 14px; transform: translateX(-50%); border-radius: var(--exx-radius-pill); background: var(--exx-text); color: var(--exx-surface); font-size: var(--size-small); white-space: nowrap; }
+.browser-stopped { position: absolute; left: 50%; bottom: 24px; z-index: 3; box-sizing: border-box; width: min(380px, calc(100% - 32px)); padding: 16px 20px; transform: translateX(-50%); border-radius: var(--exx-radius-card); background: var(--exx-surface); box-shadow: var(--exx-menu-shadow); color: var(--exx-text); font-size: var(--size-small); }
+.browser-stopped h3 { margin: 0 0 4px; font-size: var(--size-body); font-weight: 500; }
+.browser-stopped p { margin: 0; color: var(--exx-text-muted); line-height: 1.5; }
+.browser-stopped > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* What the page asks, over the page it stands still for. */
+.browser-asks { position: absolute; inset: 0; z-index: 4; display: flex; align-items: flex-start; justify-content: center; padding: 20px; background: rgb(0 0 0 / 0.22); animation: browser-asks 0.15s ease-out both; }
+@keyframes browser-asks { from { opacity: 0; } }
+.browser-asks form { box-sizing: border-box; width: min(420px, 100%); max-height: 100%; overflow-y: auto; padding: 18px 20px; border-radius: var(--exx-radius-card); background: var(--exx-surface); color: var(--exx-text); box-shadow: var(--exx-menu-shadow); font-size: var(--size-body); }
+.browser-asks h3 { margin: 0 0 6px; font-size: var(--size-body); font-weight: 500; overflow-wrap: anywhere; }
+.browser-asks p { margin: 0; color: var(--exx-text-muted); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.browser-asks input { box-sizing: border-box; width: 100%; margin-top: 12px; padding: 8px 10px; border: 1px solid var(--exx-border); border-radius: var(--exx-radius-control); background: var(--exx-surface); color: inherit; font: inherit; }
+.browser-asks form > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+/* The page before any page: whose browser it is, the way to the address, and what was open last. */
+.browser-start { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; overflow-y: auto; padding: 40px 16px 32px; background: var(--exx-surface); color: var(--exx-text-muted); text-align: center; font-size: var(--size-body); line-height: 22px; }
+.browser-start > * { flex: none; }
+.browser-panel > .browser-start { position: relative; flex: 1; }
+.browser-panel > .browser-start, .browser-problem { justify-content: center; }
+.browser-start h2 { margin: 16px 0 0; color: var(--exx-text); font-size: var(--size-title); line-height: 28px; font-weight: 700; text-wrap: balance; overflow-wrap: anywhere; }
+.browser-start p { margin: 4px 0 0; max-width: 44ch; text-wrap: balance; }
+.browser-start > .rs-btn { margin-top: 20px; }
+.browser-heading { margin: 0 0 8px; color: var(--exx-text); font-size: var(--size-body); line-height: 22px; font-weight: 700; }
+
+.browser-turn { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 46px; padding: 7px 10px 7px 16px; border-top: 1px solid var(--exx-divider); background: var(--exx-surface); font-size: var(--size-small); }
+.browser-turn > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--exx-icon-quiet); }
+.browser-turn p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.browser-turn b { color: var(--exx-text); font-weight: 500; }
+.browser-turn p > span { color: var(--exx-text-muted); }
+.browser-turn p > span::before { content: " · "; }
+.browser-turn > .rs-btn { flex: none; }
+.browser-turn > small { flex: none; color: var(--exx-text-muted); font-size: var(--size-meta); white-space: nowrap; }
+:is(.browser-turn, .browser-turn-press) kbd { padding: 1px 6px; border: 1px solid var(--exx-border); border-radius: 5px; background: var(--exx-surface); color: var(--exx-text); font: inherit; }
+@media (min-width: 761px) { .browser-turn { margin: 0 10px 10px; padding-left: 14px; border: 0; border-radius: 12px; } }
+/* Made large, its head makes room for the app's own button over it. */
+@media (min-width: 761px) { .workbench.artifact-pane-maximized > .attachments-panel .att-head { padding-left: calc(12px + var(--head-left, 0px)); } }
+.browser-turn[data-tone="idle"] b { color: var(--exx-text-muted); font-weight: 400; }
+.browser-turn[data-tone="room"] > i { background: var(--browser-accent); animation: browser-glow 1.2s ease-in-out infinite; }
+.browser-turn[data-tone="person"] > i { background: var(--exx-success); }
+.browser-turn[data-tone="teach"] { background: color-mix(in srgb, var(--browser-accent) 18%, var(--exx-surface)); }
+.browser-turn[data-tone="teach"] > i { background: var(--browser-accent); }
+.browser-turn:is([data-tone="asks"], [data-tone="needs"]) { background: color-mix(in srgb, var(--exx-input-needed) 14%, var(--exx-surface)); }
+.browser-turn:is([data-tone="asks"], [data-tone="needs"]) > i { background: var(--exx-input-needed); }
+
+/* What the room ran, under its page: one line, and over the lower part of the page once it is opened, so that both are seen. */
+
+.browser-drawer { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--exx-surface); animation: browser-drawer 0.16s ease-out; }
+@keyframes browser-drawer { from { transform: translateY(8px); } }
+.browser-drawer > header { display: flex; align-items: center; gap: 6px; padding: 10px 16px 10px 8px; }
+.browser-drawer h2 { flex: 1; margin: 0; color: var(--exx-text); font-size: var(--size-body); font-weight: 500; }
+.browser-drawer > div { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 24px; }
+.browser-heading:not(:first-child) { margin-top: 26px; }
+.browser-note { margin: 0 0 10px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 1.5; }
+
+
+.browser-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.browser-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--exx-sp-2); padding: 10px 0;font-size: var(--size-small); }
+.browser-list > li:last-child { border-bottom: 0; }
+.browser-list > li > div:first-child { display: grid; flex: 1; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.browser-list .sched-sure { flex-basis: 100%; }
+.browser-list b { font-weight: 500; color: var(--exx-text); }
+.browser-list span { color: var(--exx-text-muted); font-size: var(--size-meta); }
+.browser-receipts > li { display: block; padding: 0; }
+.browser-receipt { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; padding: 10px 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.browser-receipt > :is(img, i) { grid-row: 1 / 3; width: 76px; height: 48px; border: 1px solid var(--exx-border-soft); border-radius: var(--exx-radius-sm); object-fit: cover; object-position: top; }
+.browser-receipt > i { display: grid; place-items: center; box-sizing: border-box; color: var(--exx-icon-quiet); }
+.browser-receipt b { align-self: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-receipt span { grid-row: 2; grid-column: 2; }
+.browser-receipt em { grid-row: 1 / 3; grid-column: 3; align-self: center; color: var(--exx-success); font-size: var(--size-meta); font-style: normal; }
+.browser-receipt em[data-stopped] { color: var(--exx-warning); }
+.browser-receipt-body { display: grid; gap: var(--exx-sp-3); padding: 0 0 14px; font-size: var(--size-small); }
+.browser-receipt-body p { margin: 0; color: var(--exx-text-muted); }
+.browser-receipt-body img { width: 100%; border: 1px solid var(--exx-border-soft); border-radius: var(--exx-radius-control); }
+.browser-sent { display: grid; gap: 2px; }
+.browser-sent pre { max-height: 200px; margin: 4px 0 0; padding: 8px 10px; overflow: auto; border-radius: var(--exx-radius-sm); background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text); font-size: var(--size-meta); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.browser-card { display: grid; gap: var(--exx-sp-3); margin: 0; }
+.browser-card label { display: grid; gap: 4px; color: var(--exx-text-muted); font-size: var(--size-meta); }
+.browser-card textarea { resize: vertical; line-height: 1.5; }
+.browser-card-actions { display: flex; justify-content: flex-end; gap: var(--exx-sp-2); }
+.browser-card :is(input, textarea, select) { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--exx-border-soft); border-radius: var(--exx-radius-control); background: var(--exx-surface); color: var(--exx-text); font: inherit; font-size: var(--size-small); }
+:is(.browser-receipt, .browser-page-tab button, .browser-choices button, .browser-rows button, .browser-asks input, .browser-card input, .browser-card textarea, .browser-card select):focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -1px; }
+.browser-forward:disabled { display: none; }
+@media (max-width: 760px) {
+	/* The panel has the whole screen under the room's bar already; only a low one gives that up too (43-zoomed-window.css). */
+	.browser-full { display: none; }
+}
+@media (max-width: 520px) { .browser-turn[data-tone="needs"] p > span { display: none; } }
+@container room-panel (max-width: 420px) { .browser-turn[data-tone="needs"] p > span { display: none; } }
+/* One page alone needs no tab, and the ⋯ menu opens the next. */
+.browser-strip:not(:has(.browser-page-tab + .browser-page-tab)) { display: none; }
+@media (max-height: 560px) {
+	.browser-bar { padding-block: 2px; }
+	.browser-turn { min-height: 0; padding-block: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.browser-pointer { transition: none; }
+	:is(.browser-stage, .browser-asks, .browser-turn > i, .browser-drawer), .browser-stage::after { animation: none !important; }
+}
+
+/* What a browser step in the chat opens to (browser-step-body.tsx). */
+.wk-out.browser-step { display: grid; gap: 10px; font-family: inherit; font-size: var(--size-small); line-height: 18px; }
+.browser-step :is(p, ul, ol, figure) { margin: 0; }
+.browser-step :is(ul, ol) { display: grid; gap: 4px; padding-left: 20px; }
+.browser-step li > span { margin-left: 8px; color: var(--exx-text-muted); }
+.browser-step-sent { display: grid; gap: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.browser-step-sent > span { color: var(--exx-text-muted); }
+.browser-step img { display: block; width: 100%; max-width: 420px; border: 1px solid var(--exx-border-card); border-radius: 8px; }
+.browser-step figcaption { margin-top: 4px; color: var(--exx-text-muted); font-size: var(--size-meta); }
+
+
+/* In the place of its steps, over an answer that opened nothing though the message held an address (nothing-opened.ts). */
+.nothing-opened { display: flex; flex-wrap: wrap; align-items: center; gap: 0 9px; width: min(var(--chat-rail-width), 100%); margin-top: 0; padding: 5px 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 22px; }
+/* The answer under it says what isn't so: as plain as the answer itself. */
+.said-early { width: min(var(--chat-rail-width), 100%); }
+.said-early > summary { cursor: pointer; list-style: none; }
+.said-early > summary::-webkit-details-marker { display: none; }
+.said-early > summary:hover { color: var(--exx-text); }
+.nothing-opened[data-false] { color: var(--exx-text); font-weight: 500; }

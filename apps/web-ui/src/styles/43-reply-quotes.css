@@ -1,0 +1,47 @@
+/* What a message replies to: the quoted words behind one line, above the message's own, in the box as in the chat. */
+.reply-quotes { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.bubble > .reply-quotes { margin-bottom: 8px; }
+.reply-quote {
+	display: block;
+	max-width: 100%;
+	min-width: 0;
+	margin: 0;
+	padding: 0 0 0 10px;
+	border: none;
+	border-left: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+	background: none;
+	color: var(--exx-text-muted);
+	font: inherit;
+	font-size: var(--type-small);
+	line-height: 1.45;
+	text-align: left;
+}
+button.reply-quote { cursor: pointer; transition: color 120ms ease, border-color 120ms ease; }
+button.reply-quote:is(:hover, :focus-visible) { color: var(--exx-text); border-left-color: currentColor; }
+button.reply-quote:focus-visible { outline: 2px solid var(--exx-plan); outline-offset: 3px; border-radius: 2px; }
+.reply-quote-words {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow: hidden;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+.reply-quote-file { display: block; overflow: hidden; font: var(--type-meta); white-space: nowrap; text-overflow: ellipsis; opacity: .85; }
+
+/* In the box: a quiet line each, over the words of the message, with its way out at the end. Many scroll. */
+.reply-quotes.is-in-box { gap: 2px; max-height: 32vh; padding: 4px 0 0 10px; overflow-y: auto; }
+.reply-quote-row { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; color: var(--exx-text-muted); }
+.reply-quote-row > .ui-icon { flex: none; }
+.reply-quote-row > .reply-quote { display: flex; flex: 1 1 auto; gap: 6px; padding: 0; border: 0; font: var(--type-small); }
+.reply-quote-row .reply-quote-words { display: block; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.reply-quote-row .reply-quote-file { flex: 0 1 auto; max-width: 40%; font: inherit; }
+.reply-quote-row > .rs-btn { flex: none; --btn-radius: 50%; }
+/* A low window has room for one, and the edge of the next: Send stays in it, also with a picture and a notice over the box. */
+@media (max-height: 480px) { .reply-quotes.is-in-box { max-height: 50px; } }
+.reply-quotes-note { margin: 0; color: var(--exx-text-muted); font-size: var(--type-meta); line-height: 1.4; }
+
+/* Beside marked words, over the ones that follow: nothing shines through. */
+.marked-reply { position: fixed; z-index: 28; border-radius: 8px; background: var(--exx-surface-card); box-shadow: var(--exx-shadow-popover); animation: marked-reply-in 120ms ease; }
+@keyframes marked-reply-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .marked-reply { animation: none; } }

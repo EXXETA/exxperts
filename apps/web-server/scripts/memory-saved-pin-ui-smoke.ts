@@ -17,11 +17,12 @@ import type { AddressInfo } from "node:net";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { SAVED_ADDED_NOTES_HEADING } from "../../web-ui/src/memory-v2-copy.js";
 import { keptLine } from "../../web-ui/src/memory-surface-copy.js";
+import { openAppHome } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(150);
 
@@ -142,10 +143,7 @@ try {
 	try {
 		for (const [width, room, name] of [[1280, rooms.desktop, "Desk Pin Room"], [390, rooms.phone, "Phone Pin Room"]] as const) {
 			const page: Page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: "Maintain", exact: true }).click({ timeout: 20_000 });
 			await page.locator(".maintain-action").filter({ hasText: "Memorize" }).first().click();
 			const memorize = page.locator('[aria-label="Memory absorption workflow"]');

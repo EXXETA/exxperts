@@ -1,6 +1,7 @@
 import type { FastifyReply } from "fastify";
 import fs from "node:fs";
 import { ensureProductAppStateRoot, productAppStatePath } from "../../../pi-package/product-state-paths.js";
+import { isValidPersistentAgentId, PERSISTENT_AGENTS_ROOT } from "./persistent-agent-store.js";
 
 // Per-room remote exposure. Every room is reachable remotely by default
 // (full remote power is the point of remote mode); the user can hide any
@@ -40,55 +41,82 @@ interface RemoteRoomExposureLogger {
 export interface RemoteRoomExposureStore {
 	hiddenRooms(): ReadonlySet<string>;
 	isHidden(roomId: string): boolean;
+	/** The list on disk could not be read, so every room there was at the start is hidden until the person chooses again. */
+	listLost(): boolean;
 	setExposed(roomId: string, exposed: boolean): void;
 }
 
+let made: RemoteRoomExposureStore | undefined;
+
+/**
+ * A room deleted for good keeps its hide, so its use stays out of what a phone reads. The hide goes as a new room
+ * takes the id: that one starts as every new room does. Refused by the disk, it throws and the room isn't made.
+ */
+export function dropHideOfDeletedRoom(roomId: string): void {
+	if (made?.isHidden(roomId)) made.setExposed(roomId, true);
+}
+
 export function createRemoteRoomExposureStore(log: RemoteRoomExposureLogger): RemoteRoomExposureStore {
-	let hidden = load();
+	let lost = false;
+	const hidden = load();
 
 	function load(): Set<string> {
 		try {
-			const parsed = JSON.parse(fs.readFileSync(EXPOSURE_FILE(), "utf8")) as { hidden?: unknown };
-			if (!Array.isArray(parsed?.hidden)) return new Set();
-			return new Set(parsed.hidden.map((id) => String(id)).filter(Boolean));
+			const parsed = JSON.parse(fs.readFileSync(EXPOSURE_FILE(), "utf8")) as { hidden?: unknown } | null;
+			if (!Array.isArray(parsed?.hidden)) throw new Error("it holds no list");
+			return new Set(parsed.hidden.filter((id): id is string => typeof id === "string" && id !== ""));
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				// Fail toward exposure DEFAULTS, which is the documented default
-				// state; hiding is a user preference, not a security boundary
-				// against the user's own enrolled devices. Still say so loudly.
-				log.warn(`remote room exposure file unreadable (${(error as Error).message}); treating all rooms as exposed`);
-			}
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+			// Which rooms were hidden is not known, so none is shown: a room shown by mistake can't be taken back.
+			lost = true;
+			log.warn(`the list of rooms hidden from phones could not be read (${(error as Error).message}); every room is hidden from them until the list is chosen again`);
+			return everyRoom();
+		}
+	}
+
+	function everyRoom(): Set<string> {
+		try {
+			return new Set(fs.readdirSync(PERSISTENT_AGENTS_ROOT, { withFileTypes: true }).filter((entry) => entry.isDirectory() && isValidPersistentAgentId(entry.name)).map((entry) => entry.name));
+		} catch {
+			// With no folder to read there is no room to show either.
 			return new Set();
 		}
 	}
 
-	// Written beside the file, flushed, then renamed over it: a cut mid-write leaves the old list whole, never an
-	// unreadable file that the next start reads as no hidden rooms.
-	function save(): void {
+	// Written beside the file, flushed, then renamed over it: a cut mid-write leaves the old list whole.
+	function save(rooms: ReadonlySet<string>): void {
 		ensureProductAppStateRoot();
 		const file = EXPOSURE_FILE();
 		const temp = `${file}.tmp-${process.pid}`;
 		const fd = fs.openSync(temp, "w", 0o600);
 		try {
-			fs.writeSync(fd, `${JSON.stringify({ hidden: [...hidden].sort() }, null, "\t")}\n`);
+			fs.writeFileSync(fd, `${JSON.stringify({ hidden: [...rooms].sort() }, null, "\t")}\n`);
 			fs.fsyncSync(fd);
 		} finally {
 			fs.closeSync(fd);
 		}
 		fs.renameSync(temp, file);
+		lost = false;
 	}
 
-	return {
+	made = {
 		hiddenRooms(): ReadonlySet<string> {
 			return hidden;
 		},
 		isHidden(roomId: string): boolean {
 			return hidden.has(roomId);
 		},
+		listLost(): boolean {
+			return lost;
+		},
+		// A write the disk refuses leaves the room hidden, whichever way it was to go.
 		setExposed(roomId: string, exposed: boolean): void {
+			if (!exposed) hidden.add(roomId);
+			const next = new Set(hidden);
+			if (exposed) next.delete(roomId);
+			save(next);
 			if (exposed) hidden.delete(roomId);
-			else hidden.add(roomId);
-			save();
 		},
 	};
+	return made;
 }

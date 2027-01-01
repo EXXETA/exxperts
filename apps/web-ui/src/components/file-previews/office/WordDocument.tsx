@@ -20,15 +20,14 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "./t3-shims";
+import { markRanges, rangesOf } from "../place-in-file";
+import { useWordPlace, wordsOfPage } from "./word-place";
 
 /** Every page's words after Select All, read from the engine: `done` once all are read. */
 type EveryPage = { stop: AbortController; text: Promise<string>; done: string | null };
 
-/** A page's words as a copy gives them: a line break or a tab where the text layer puts one. */
-const wordsOfPage = (spans: readonly WordSpan[]) =>
-  spans.map((span) => span.text + (span.after === "br" ? "\n" : span.after === "tab" ? "\t" : "")).join("");
 
-type Opened = {
+export type Opened = {
   // The bytes this engine opened: a version saved again shows loading until its own engine has opened it.
   bytes: ArrayBuffer;
   pages: readonly WordPageSize[];
@@ -49,7 +48,8 @@ export default function WordDocument(props: {
   const { onError, bytes, onDetails } = props;
   const askLink = useContext(OfficeLinkContext);
   const [opened, setOpened] = useState<Opened>();
-  const scroll = useRef<((index: number, y?: number) => void) | null>(null);
+  const scroll = useRef<((index: number, y?: number) => boolean) | null>(null);
+  const place = useWordPlace(opened, scroll);
   // Select All takes every page, as Word does, though only the pages near are drawn with their words: those of the
   // rest are read from the engine for the copy. The reading stops when another selection starts or the file closes.
   const surface = useRef<HTMLDivElement>(null);
@@ -252,6 +252,7 @@ export default function WordDocument(props: {
             engine={opened.engine}
             index={index}
             page={opened.pages[index]}
+            marked={place?.index === index ? place.words : undefined}
             follow={follow}
           />
         )}
@@ -265,9 +266,13 @@ function WordTextLayer(props: {
   index: number;
   page: WordPageSize | undefined;
   follow: (link: WordLink) => void;
+  /** Words of this page an answer rests on. */
+  marked: readonly string[] | undefined;
 }) {
-  const { engine, index, page, follow } = props;
+  const { engine, index, page, follow, marked } = props;
   const [spans, setSpans] = useState<readonly WordSpan[]>([]);
+  const layer = useRef<HTMLDivElement>(null);
+  useEffect(() => (marked && layer.current && spans.length > 0 ? markRanges(rangesOf(layer.current, marked, null)) : undefined), [marked, spans]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Request selectable text from the document worker and cancel the request when its page leaves the viewport.
   useEffect(() => {
     if (!page) return;
@@ -280,6 +285,7 @@ function WordTextLayer(props: {
   }, [engine, index, page]);
   return (
     <div
+      ref={layer}
       className="absolute inset-0 select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
       style={{ containerType: "inline-size", fontFamily: layerFont, fontSize: 0, lineHeight }}
     >

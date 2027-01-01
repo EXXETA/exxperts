@@ -345,7 +345,7 @@ async function main(): Promise<void> {
 	});
 }
 
-main().catch((error) => {
+await main().catch((error) => {
 	failures.push(`crashed: ${(error as Error).stack}`);
 }).finally(async () => {
 	await box.endTurn().catch(() => {});

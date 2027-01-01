@@ -1,9 +1,9 @@
 // The room's Memory tab, beside its files in the panel next to the chat, driven in the page against a real server:
-// - the panel's strip holds the files and Memory, opens on the tab last used (a reload too), and has no count and no
-//   switch at the Memory tab's top; on a phone the tab covers the chat as the files do;
-// - Notes: under their topics, hers first, a search that marks its matches and says when nothing matches, the empty tab's words;
-// - topics start folded with their name and count, Open items open; what she opens or folds stays after a reload, in
-//   that room only; a search shows its matches unfolded; Add a note here opens its topic; folds kept from before stay;
+// - the panel's strip holds Memory, the files and the computer, opens on the tab last used (a reload too), counts its notes at the
+//   Memory tab's top, and Learning in its menu; on a phone the tab covers the chat as the files do;
+// - Notes: under their topics, what is pinned first and then the newest, a search that marks its matches and says when nothing matches, the empty tab's words;
+// - the order says itself: each day once, at the end of its first note; a full memory keeps a long subject's older notes
+//   behind one button;
 // - where a note stands, by mouse, keyboard and touch: add one or an open item, change its words, its topic, pin it,
 //   tick it off, archive it with its way back; the history holds each change without a reload; the archive at the end
 //   of the notes brings a note back or, asked first, deletes it for good; Room settings, Memory keeps the budget, with
@@ -28,14 +28,14 @@ import http from "node:http";
 import path from "node:path";
 import { chromium, type APIResponse, type Browser, type BrowserContextOptions, type Locator, type Page, type Request, type Response, type Route } from "playwright";
 import { agentsRoot, assert, baseUrl, answersHeld, HOLD_ANSWER_MARKER, openRoom, releaseHeldAnswers, requestJson, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { clickInSidebar, closeRoomPanel, openAppHome, openRoomPanel, openSettingsHere, roomShown, withPanelClosed } from "./smoke-open-app.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { sendFromBox } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
 import { classifyRemoteRoute, remoteRoutePolicyKeys } from "../src/remote-route-policy.js";
 import { DARK, desktop, installColourTools, LIGHT, phone } from "./settings-look-smoke-parts.js";
-import { ADD_LINE, changeWords as wordsOfRows, memoryPanel, noteRow, OPEN_EVERY_TOPIC, openNote, searchBox, toMemory, toView } from "./memory-panel-smoke-parts.js";
-import { archiveDeleteCopy, ARCHIVE_DELETE_WAITS_LINE, ARCHIVE_PRESS_FAILED_LINE, ARCHIVE_READ_FAILED_LINE, archiveRowMeta, DISAGREES_WITH_PINNED, FORGET_NOTE_LABEL, HISTORY_UNDO_LABEL, MEMORY_BUDGET_LINE, MEMORY_TAB_LABEL, notesEmptySentence, notesNoMatchSentence } from "../../web-ui/src/memory-surface-copy.js";
+import { ADD_LINE, changeWords as wordsOfRows, learningShown, memoryPanel, moveNote, noteRow, noteSource, openAddLine, openNote, searchBox, toMemory, toView } from "./memory-panel-smoke-parts.js";
+import { archiveDeleteCopy, ARCHIVE_DELETE_WAITS_LINE, ARCHIVE_PRESS_FAILED_LINE, ARCHIVE_READ_FAILED_LINE, archiveRowMeta, DISAGREES_WITH_PINNED, HISTORY_UNDO_LABEL, MEMORY_TAB_LABEL, notesNoMatchSentence } from "../../web-ui/src/memory-surface-copy.js";
+import { EMPTY_LINE, EMPTY_LINE_VIEW, ITEMS_HEAD } from "../../web-ui/src/memory-panel-words.js";
 import { MEMORY_EDIT_BLOCKED_SENTENCE } from "../../web-ui/src/memory-v2-copy.js";
 import { MEMORY_NOTE_MAX_CHARS } from "../src/memory-typed-text.js";
 import { DELETE_CHANGED_SENTENCE, DELETE_EARLIER_CONVERSATION_SENTENCE, DELETE_NOT_FINISHED_SENTENCE, DELETE_WAITS_SENTENCE } from "../src/forget-note-words.js";
@@ -49,6 +49,8 @@ import { DELETE_CHANGED_SENTENCE, DELETE_EARLIER_CONVERSATION_SENTENCE, DELETE_N
 }
 
 const NOTES_ROOM = "Harbour Notes";
+/** A room of enough notes to search them. */
+const MANY_ROOM = "Many Shelves";
 const LONG_ROOM = "Long Words";
 const LONG_TOPIC = "Riverside cold storage and the pallet schedule for the northern depots";
 const LONG_WORD = "Kühlhauslagerungsvertragsverlängerungsvereinbarungsentwurf";
@@ -75,7 +77,7 @@ const CALM_ROOM = "Calm Notes";
 const CALM_NOTE = "The delivery at the Riverside depot comes before noon, and the driver calls ahead when the gate on the north side is closed.";
 const LATE_ROOM = "Late Reads";
 const DRAFT_ROOM = "Kept Drafts";
-const DRAFT_A = "The gate code changes every month.";
+const DRAFT_A = "The rack code changes every month.";
 const DRAFT_B = "Visitors sign in at reception.";
 const LATE_KEPT = "The forklift is serviced in March.";
 const LATE_EDITED = "The forklift is serviced in April.";
@@ -97,15 +99,15 @@ const STALE_ROOM = "Stale Read";
 const STALE_NOTE = "The yard code is 6620.";
 const STALE_GONE = "The yard code is 4108.";
 const STALE_KEPT = "The yard code is 2297.";
-const OLDER_NOW = "The side gate code is 2210.";
-const OLDER_THEN = "The side gate code is 1105.";
+const OLDER_NOW = "The side rack code is 2210.";
+const OLDER_THEN = "The side rack code is 1105.";
 /**
  * A note in use, an older archive's row under its id, and an archived note of its own: the row under the id in use goes
  * from the archive alone, so only its question says its earlier versions stay.
  */
 const FILED_TWICE_ROOM = "Filed Twice";
-const FILED_TWICE_IN_USE = "The yard gate code is 3321.";
-const FILED_TWICE_ARCHIVED = "The yard gate code is 1190.";
+const FILED_TWICE_IN_USE = "The yard rack code is 3321.";
+const FILED_TWICE_ARCHIVED = "The yard rack code is 1190.";
 const FILED_ALONE = "The yard lamp is on a timer.";
 /**
  * Rooms seeded as Filed Twice, plus a second note in use: while a Delete's question is open in the panel, or its Delete
@@ -117,15 +119,12 @@ const FILED_ALL_MEANWHILE_ROOM = "Yard Archive Meanwhile";
 const FILED_ARCHIVED_ELSEWHERE = "The yard bins go out on Mondays.";
 // A room whose note is forgotten in another window while this one's first read is on its way.
 const FORGET_ROOM = "Forgotten Reads";
-const FORGOTTEN = "The gate code is 4417.";
+const SHELF_ROOM = "Shelf List";
+const longNote = (n: number) => `Shelf number ${n} holds the boxes for order ${100 + n}${n % 3 === 0 ? ", the ones that came back from the printer in autumn and still have to be counted before they go out again" : ""}.`;
+const FORGOTTEN = "The rack code is 4417.";
 const FORGET_STAYS = "Visitors sign in at reception.";
-// Two rooms with a topic of the same name, for the folds.
-const FOLDS_ROOM = "Folded Topics";
-const FOLDS_OTHER_ROOM = "Folded Elsewhere";
-const FOLD_PRICE = "Diesel costs 1.70 a litre.";
-const FOLD_PRICE_TWO = "Tyres are replaced at 40000 km.";
-const FOLD_SIGN = "Mira signs off the fuel card.";
-const FOLD_ITEM = "Ask about the winter tyres.";
+// A room whose notes are from different days, first a few and then many.
+const ORDER_ROOM = "In Order";
 /** Open items' topic as the memory names it; the tab shows it as Open items. */
 const ITEMS_TOPIC = "Active Items";
 // A room of open items ticked off while it answers.
@@ -158,6 +157,11 @@ const TAB_OTHER = "The visitors' car park is at the front.";
 const UNDO_FIRST = "The bins go out on Monday.";
 const UNDO_EDITED = "The bins go out on Tuesday.";
 const UNDO_HERS = "The bins go out on Friday.";
+/** In the ticks room: a note changed in another window while it is open here, and again while words typed here are on their way. */
+const TWO_FIRST = "The side door opens at eight.";
+const TWO_ELSEWHERE = "The side door opens at nine.";
+const TWO_HERS = "The side door opens at seven.";
+const TWO_LATER = "The side door stays shut in winter.";
 /** In the ticks room: a note given new words, archived and brought back with Undo while they are on their way, and the words refused. */
 const UNDO_ARCHIVED_NOTE = "The paper towels are in the store room.";
 const UNDO_ARCHIVED_WORDS = "The paper towels are in the cupboard.";
@@ -207,25 +211,24 @@ const changeRows = (page: Page) => memoryPanel(page).locator(".memory-change");
 
 async function enter(page: Page, room: string): Promise<void> {
 	await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
-	await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+	await roomShown(page);
 }
 
 async function home(page: Page): Promise<void> {
 	await page.locator(".sidebar-home-btn").filter({ visible: true }).first().click().catch(async () => {
-		await page.getByRole("button", { name: "Show sidebar" }).first().click();
-		await page.locator(".sidebar-home-btn").filter({ visible: true }).first().click();
+		await clickInSidebar(page, page.locator(".sidebar-home-btn"));
 	});
 	await page.getByRole("heading", { name: "All rooms", exact: true }).waitFor({ timeout: 15_000 });
 }
 
 /** The panel opened from the room's bar, on whichever tab it opens on. */
 async function openPanel(page: Page): Promise<void> {
-	await page.locator(".attachments-entry").click();
+	await openRoomPanel(page, "Files");
 	await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
 }
 
 async function toTab(page: Page, tab: "files" | "memory"): Promise<void> {
-	await page.locator(".attachments-browser .panel-tabs").getByRole("tab", { name: tab === "memory" ? MEMORY_TAB_LABEL : "Files", exact: true }).click();
+	await openRoomPanel(page, tab === "memory" ? "Memory" : "Files");
 	await (tab === "memory" ? memoryPanel(page) : filesPanel(page)).waitFor({ timeout: 10_000 });
 }
 
@@ -237,12 +240,16 @@ async function changeWords(page: Page): Promise<string[]> {
 
 const addLine = (page: Page) => memoryPanel(page).getByRole("textbox", { name: ADD_LINE, exact: true });
 /** Every control that changes a note, a search and a fold left out: none of them for someone who may only read. */
-const noteControls = (page: Page) => memoryPanel(page).locator(".note-add, .note-acts button, .note-topic > h3 > .note-act, .memory-note-tick:not(:disabled)");
+const noteControls = (page: Page) => memoryPanel(page).locator(".note-add, .note-acts button, .note .note-more > button, .note-topic > h3 > .note-act, .memory-note-tick:not(:disabled)");
 const typed = (row: Locator) => row.getByRole("textbox", { name: "Note", exact: true });
-/** A note's small action at its row's end, shown while the mouse is on the row. */
-async function rowAction(row: Locator, name: "Archive" | "Pin"): Promise<void> {
-	await row.hover();
-	await row.getByRole("button", { name, exact: true }).click();
+/** One of what a note's ⋯ offers, which shows at its row's end while the mouse is on the row, and stays there while it is open; for a finger under its words. */
+async function rowAction(row: Locator, name: string | RegExp): Promise<void> {
+	if (await row.locator("textarea").count() === 0) {
+		await row.page().mouse.move(5, 5);
+		await row.hover();
+	}
+	await row.locator(".note-more > button").click();
+	await row.getByRole("menuitem", { name, ...(typeof name === "string" ? { exact: true } : {}) }).click();
 }
 const archiveFold = (page: Page) => memoryPanel(page).locator(".note-archive-fold");
 async function openArchive(page: Page): Promise<void> {
@@ -250,21 +257,25 @@ async function openArchive(page: Page): Promise<void> {
 	await name.waitFor({ timeout: 10_000 });
 	if (await name.getAttribute("aria-expanded") !== "true") await name.click();
 }
-/** The open note's topic, picked from its menu. */
+/** The topic of the line that adds, picked from its menu. */
 async function pickTopic(row: Locator, topic: string): Promise<void> {
 	await row.locator(".topic-pick > .note-act").click();
 	await row.getByRole("menuitemradio", { name: topic, exact: true }).click();
 }
 
-/** The topics the Notes view shows, each with its notes, in order. */
+/** The notes shown, by the topic each is in, in order; a room of few notes shows them as one list, with no topic named. */
 async function shownTopics(page: Page): Promise<Array<{ title: string; notes: string[] }>> {
-	const topics = memoryPanel(page).locator(".note-topic:not(.note-archive-fold)");
-	const out: Array<{ title: string; notes: string[] }> = [];
-	for (let i = 0; i < await topics.count(); i++) {
-		const topic = topics.nth(i);
-		out.push({ title: (await topic.locator(".note-topic-name").innerText()).trim(), notes: (await topic.locator(".memory-entry-text").allInnerTexts()).map((text) => text.trim()) });
-	}
-	return out;
+	return memoryPanel(page).locator(".note-topic:not(.note-archive-fold) .note[data-in-topic]:not(.is-gone)").evaluateAll((rows, items) => {
+		const out: Array<{ title: string; notes: string[] }> = [];
+		for (const row of rows as HTMLElement[]) {
+			const title = row.dataset.inTopic === items ? "Open items" : row.dataset.inTopic!;
+			const words = row.querySelector<HTMLElement>(".memory-entry-text")?.innerText.trim();
+			if (words === undefined) continue;
+			const topic = out.find((one) => one.title === title) ?? out[out.push({ title, notes: [] }) - 1]!;
+			topic.notes.push(words);
+		}
+		return out;
+	}, ITEMS_TOPIC);
 }
 
 /** A room's notes into the archive: all of them, or the one with these words. */
@@ -277,7 +288,7 @@ async function emptyNotes(roomId: string, only?: string): Promise<void> {
 }
 
 async function addNote(roomId: string, topic: string, text: string): Promise<void> {
-	const made = await requestJson(`/api/persistent-agents/${roomId}/memory/entries`, { method: "POST", body: JSON.stringify({ topic, kind: "fact", text, newTopic: true }) });
+	const made = await requestJson(`/api/persistent-agents/${roomId}/memory/entries`, { method: "POST", body: JSON.stringify({ topic, kind: "fact", text, newTopic: topic !== ITEMS_TOPIC }) });
 	assert(made.status === 200, `seeding a note: ${made.status} ${JSON.stringify(made.body)}`);
 }
 
@@ -331,12 +342,10 @@ function roomFilesHolding(roomId: string, words: string): string[] {
 	return found;
 }
 
-async function newPage(browser: Browser, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, before?: (page: Page) => Promise<void>, { folds = false }: { /** Leaves each topic as the page shows it, for the rows about folding. */ folds?: boolean } = {}): Promise<Page> {
+async function newPage(browser: Browser, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, before?: (page: Page) => Promise<void>): Promise<Page> {
 	const context = await browser.newContext({ reducedMotion: "reduce", ...options });
-	await keepARoute(context);
 	// tsx wraps named functions in a helper the page does not have.
 	await context.addInitScript("globalThis.__name = (target) => target");
-	if (!folds) await context.addInitScript(OPEN_EVERY_TOPIC);
 	const page = await context.newPage();
 	await before?.(page);
 	await openAppHome(page, baseUrl);
@@ -346,45 +355,32 @@ async function newPage(browser: Browser, options: BrowserContextOptions = { view
 async function checkStrip(browser: Browser): Promise<void> {
 	const page = await newPage(browser);
 	await enter(page, NOTES_ROOM);
-	await openPanel(page);
-	assert(await filesPanel(page).isVisible(), "a first open shows the files");
-	const strip = filesPanel(page).locator(".panel-tabs").getByRole("tab");
-	assert(JSON.stringify(await strip.allInnerTexts()) === JSON.stringify(["Files", MEMORY_TAB_LABEL]), `the strip names the files and Memory, got ${JSON.stringify(await strip.allInnerTexts())}`);
+	await openRoomPanel(page, "Files");
+	assert(await filesPanel(page).isVisible(), "each icon opens its own place");
 	await toTab(page, "memory");
+	const strip = memoryPanel(page).locator(".panel-tabs .panel-tab-label");
+	assert(JSON.stringify(await strip.allInnerTexts()) === JSON.stringify([MEMORY_TAB_LABEL, "Files", "Browser"]), `the strip names Memory, the files and the computer, got ${JSON.stringify(await strip.allInnerTexts())}`);
 	const head = memoryPanel(page).locator(".att-head");
-	assert((await head.getByRole("tab", { name: MEMORY_TAB_LABEL, exact: true }).innerText()).trim() === MEMORY_TAB_LABEL, "Memory's tab carries no count");
-	assert(await memoryPanel(page).locator(".att-count").count() === 0, "no count at the Memory tab's top");
-	assert(await memoryPanel(page).locator("input[type=checkbox], [role=switch]").count() === 0, "no switch on the Memory tab");
-	await memoryPanel(page).getByRole("button", { name: "Close memory" }).click();
+	// Counted as it waits: a fast computer opens the tab before its notes are drawn.
+	await memoryPanel(page).locator(".note[data-note]").first().waitFor();
+	const shownNotes = () => memoryPanel(page).locator(".note[data-note]").count();
+	await waitUntil(async () => (await head.locator("[data-tab=memory]").getAttribute("aria-description") ?? "").startsWith(`${await shownNotes()} `) && await head.getByRole("tab", { name: MEMORY_TAB_LABEL, exact: true }).count() === 1, "to who hears the page Memory says how many notes it shows, and its tab is named Memory alone");
+	assert(await memoryPanel(page).getByRole("switch").count() === 0 && await learningShown(page) === true, "no switch stands among a room's notes: Learning is in the + of the message box");
+	await closeRoomPanel(page);
 	await waitUntil(async () => (await page.locator(".attachments-browser").count()) === 0, "the panel closes");
 	await openPanel(page);
-	assert(await memoryPanel(page).isVisible(), "the panel opens again on Memory, the tab last used");
+	assert(await filesPanel(page).isVisible(), "the files are one tab further");
+	await closeRoomPanel(page);
 	await page.reload();
-	await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
-	await openPanel(page);
-	assert(await memoryPanel(page).isVisible(), "after a reload the panel still opens on Memory");
-	await toTab(page, "files");
-	await filesPanel(page).getByRole("button", { name: "Close files" }).click();
-	await openPanel(page);
-	assert(await filesPanel(page).isVisible(), "back on the files, the panel opens on the files");
-	await toTab(page, "memory");
+	await roomShown(page);
+	await openRoomPanel(page, "Files");
+	assert(await page.locator(".attachments-browser").first().isVisible() && await page.locator(".topbar .side-button").count() === 0, "after a reload the button opens the panel again, and the bar's makes way for the panel's");
 	await closeContext(page.context());
-	ok("the panel's strip holds the files and Memory, opens on the tab last used, a reload too, with no count and no switch on Memory");
+	ok("the panel's strip holds Memory, the files and the computer, by name, and one button opens and closes it, with Memory's count and Learning in its menu");
 }
 
-/** A topic's name, its button, and the notes it shows. */
+/** A topic's section, with its name and the notes it shows. */
 const topicOf = (page: Page, title: string) => memoryPanel(page).locator(`.note-topic[data-topic="${title}"]`);
-const topicName = (page: Page, title: string) => topicOf(page, title).locator("h3 > .note-topic-name");
-async function topicShows(page: Page, title: string): Promise<{ open: boolean; count: string; notes: number }> {
-	const name = topicName(page, title);
-	await name.waitFor({ timeout: 10_000 });
-	return { open: await name.getAttribute("aria-expanded") === "true", count: (await name.locator("small").allInnerTexts()).join(""), notes: await topicOf(page, title).locator(".note[data-note]").count() };
-}
-async function waitTopic(page: Page, title: string, open: boolean, why: string): Promise<void> {
-	await waitUntil(async () => (await topicShows(page, title)).open === open, why).catch(async (error) => {
-		throw new Error(`${(error as Error).message}: ${title} shows ${JSON.stringify(await topicShows(page, title))}`);
-	});
-}
 
 /** The room's Memory tab, its panel opened first where it is closed. */
 async function memoryOpen(page: Page): Promise<void> {
@@ -392,71 +388,55 @@ async function memoryOpen(page: Page): Promise<void> {
 	await toMemory(page);
 }
 
-/** Topics start folded, with their name and count; Open items open. What she opens or folds stays, in its room. */
-async function checkFolds(browser: Browser, rooms: { folded: string; other: string }): Promise<void> {
-	const page = await newPage(browser, undefined, undefined, { folds: true });
-	await enter(page, FOLDS_ROOM);
+/**
+ * The order says itself: under a subject what she pinned stands first, then the newest, and a day is said once, at the
+ * end of its first note. A subject of one note too. In a full memory a long subject shows its newest
+ * notes and the rest at a press, except those that are pinned; a search shows every match.
+ */
+async function checkOrder(browser: Browser): Promise<void> {
+	const { roomId } = await openRoom(ORDER_ROOM);
+	await emptyNotes(roomId);
+	const said = (n: number) => `Crate ${n} stands in the hall.`;
+	for (let n = 1; n <= 9; n += 1) await addNote(roomId, "Crates", said(n));
+	await addNote(roomId, "Yard", "The yard gate squeaks.");
+	const file = path.join(agentsRoot, roomId, "L1b", "current.md");
+	const today = new Date(), day = (back: number) => { const at = new Date(today); at.setDate(at.getDate() - back); return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`; };
+	// Crates 1 to 3 from last year, 4 to 6 from yesterday, 7 to 9 from today.
+	const { parseMemoryDocument, renderMemoryDocument } = await import("../src/memory-entries.js");
+	const doc = parseMemoryDocument(fs.readFileSync(file, "utf-8"));
+	for (const topic of doc.topics) for (const entry of topic.entries) {
+		const n = Number(/Crate (\d+)/.exec(entry.text)?.[1] ?? 9);
+		entry.saved = entry.learned = n <= 3 ? day(400) : n <= 6 ? day(1) : day(0);
+		if (n === 2) entry.pinned = true;
+	}
+	fs.writeFileSync(file, renderMemoryDocument(doc, "storage"));
+	const page = await newPage(browser);
+	await enter(page, ORDER_ROOM);
 	await memoryOpen(page);
-	await waitTopic(page, "Prices", false, "Prices starts folded");
-	const prices = await topicShows(page, "Prices");
-	const sign = await topicShows(page, "Sign-off");
-	assert(prices.count === "2" && prices.notes === 0, `a folded topic shows its name and its count, and no note, got ${JSON.stringify(prices)}`);
-	assert(!sign.open && sign.count === "1" && sign.notes === 0, `every topic starts folded, got Sign-off ${JSON.stringify(sign)}`);
-	const items = await topicShows(page, ITEMS_TOPIC);
-	assert(items.open && items.notes === 1, `Open items starts open, got ${JSON.stringify(items)}`);
+	const rows = () => topicOf(page, "Crates").locator(".note[data-note]:not([hidden])").evaluateAll((all) => all.map((row) => [/\d+/.exec(row.querySelector(".note-words")!.textContent!)![0], row.querySelector(".note-pinned") ? "pinned" : ""].join("|")));
+	const all = ["2|pinned", "9|", "8|", "7|", "6|", "5|", "4|", "3|", "1|"];
+	await waitUntil(async () => JSON.stringify(await rows()) === JSON.stringify(all), "pinned, then the newest").catch(async (error) => { throw new Error(`${(error as Error).message}, got ${JSON.stringify(await rows())}`); });
+	assert(await topicOf(page, "Crates").getByRole("heading", { name: /^Crates/ }).count() === 1, "a subject of several notes has its name over them");
+	assert(await topicOf(page, "Yard").getByText("yard gate").isVisible(), "a subject of one note has its name over it too");
+	assert(await topicOf(page, "Crates").locator(".note-older").count() === 0, "a memory of few notes keeps none back");
 
-	await topicName(page, "Prices").click();
-	await waitTopic(page, "Prices", true, "a press opens the topic");
-	assert((await topicShows(page, "Prices")).notes === 2, "the opened topic shows its notes");
-	await topicName(page, ITEMS_TOPIC).click();
-	await waitTopic(page, ITEMS_TOPIC, false, "a press folds Open items");
-
-	// A search shows its matches unfolded; cleared, the topics are as she left them.
-	const box = await searchBox(page);
-	await box.fill("fuel card");
-	await waitUntil(async () => (await topicShows(page, "Sign-off")).notes === 1, "the search shows its match in a folded topic");
-	await box.fill("");
-	await waitTopic(page, "Sign-off", false, "cleared, the topic is folded again");
-
+	for (let n = 1; n <= 31; n += 1) await addNote(roomId, n % 2 ? "Shelves" : "Weights", longNote(n));
+	for (let n = 1; n <= 12; n += 1) await addNote(roomId, ITEMS_TOPIC, `Call supplier ${n} back`);
 	await page.reload();
 	await memoryOpen(page);
-	await waitTopic(page, "Prices", true, "after a reload the opened topic is open");
-	await waitTopic(page, ITEMS_TOPIC, false, "after a reload the folded Open items is folded");
-	assert(!(await topicShows(page, "Sign-off")).open, "after a reload the untouched topic is folded");
-
-	// The same topic name in another room starts folded.
-	await home(page);
-	await enter(page, FOLDS_OTHER_ROOM);
-	await memoryOpen(page);
-	await waitTopic(page, "Prices", false, "another room's topic of the same name starts folded");
-	await waitTopic(page, ITEMS_TOPIC, true, "another room's Open items starts open");
-
-	// Add a note here opens the topic it adds to.
-	await home(page);
-	await enter(page, FOLDS_ROOM);
-	await memoryOpen(page);
-	await waitTopic(page, "Sign-off", false, "Sign-off is folded");
-	await topicOf(page, "Sign-off").getByRole("button", { name: "Add a note to Sign-off", exact: true }).click();
-	await waitTopic(page, "Sign-off", true, "Add a note here opens its topic");
-	assert((await topicShows(page, "Sign-off")).notes === 1 && await topicOf(page, "Sign-off").getByRole("textbox").count() === 1, "the opened topic shows its notes and the add line");
+	await waitUntil(async () => JSON.stringify(await rows()) === JSON.stringify(all.slice(0, 6)), "a full memory shows a long subject's newest notes").catch(async (error) => { throw new Error(`${(error as Error).message}, got ${JSON.stringify(await rows())}`); });
+	assert(await topicOf(page, ITEMS_TOPIC).locator(".note[data-note]:not([hidden])").count() === 12 && await topicOf(page, ITEMS_TOPIC).locator(".note-older").count() === 0, "nothing still to do is ever put away");
+	const box = await searchBox(page);
+	await box.fill("Crate 1 ");
+	await noteRow(page, said(1)).waitFor({ timeout: 5_000 });
+	await box.fill("");
+	const older = topicOf(page, "Crates").getByRole("button", { name: "3 older notes", exact: true });
+	await older.focus();
+	await page.keyboard.press("Enter");
+	await waitUntil(async () => JSON.stringify(await rows()) === JSON.stringify(all), "the older ones show at a press");
+	await waitUntil(() => page.evaluate(() => document.activeElement?.textContent?.includes("Crate 4") === true), "and the keyboard goes on at the first of them");
 	await closeContext(page.context());
-
-	// A browser that kept folds from before: those stay folded, the rest start as any.
-	const before = await newPage(browser, undefined, async (opening) => {
-		await opening.addInitScript(({ room, topic }) => { try { if (localStorage.getItem(`exxperts.memory-topics-opened.${room}`) === null) localStorage.setItem(`exxperts.memory-folds.${room}`, JSON.stringify([topic])); } catch {} }, { room: rooms.other, topic: ITEMS_TOPIC });
-	}, { folds: true });
-	await enter(before, FOLDS_OTHER_ROOM);
-	await memoryOpen(before);
-	await waitTopic(before, ITEMS_TOPIC, false, "Open items folded before stays folded");
-	await topicName(before, "Prices").click();
-	await waitTopic(before, "Prices", true, "a press opens a topic");
-	await before.reload();
-	await memoryOpen(before);
-	await waitTopic(before, "Prices", true, "after a reload the opened topic is open");
-	await waitTopic(before, ITEMS_TOPIC, false, "and the fold from before is not lost");
-	await closeContext(before.context());
-	assert(rooms.folded !== rooms.other, "two rooms");
-	ok("topics start folded with their name and count, Open items open; what she opens or folds stays after a reload, in that room only; a search shows its matches unfolded; Add a note here opens its topic; folds kept from before stay");
+	ok("under a subject the pinned notes stand first, then the newest, with each day said once; a full memory keeps a long subject's older notes behind one button, and a search shows them");
 }
 
 async function checkNotes(browser: Browser): Promise<void> {
@@ -469,48 +449,53 @@ async function checkNotes(browser: Browser): Promise<void> {
 	});
 	const topics = await shownTopics(page);
 	// A new room starts with no open item: only the notes added to it.
-	assert(JSON.stringify(topics) === JSON.stringify([{ title: "Prices", notes: [COLD, ORDER] }, { title: "Sign-off", notes: [SIGN] }]), `the notes under their topics, in the memory's order, got ${JSON.stringify(topics)}`);
+	assert(JSON.stringify(topics) === JSON.stringify([{ title: "Prices", notes: [ORDER, COLD] }, { title: "Sign-off", notes: [SIGN] }]), `the notes under their topics, the newest first, got ${JSON.stringify(topics)}`);
+	assert(await memoryPanel(page).getByRole("button", { name: "Search", exact: true }).count() === 0, "a few notes are read at a glance: no search over them");
+	await home(page);
+	await enter(page, MANY_ROOM);
+	await openPanel(page);
+	await toMemory(page);
+	await noteRow(page, COLD).waitFor({ timeout: 10_000 });
 	const box = await searchBox(page);
 	await box.fill("PALLET");
-	await waitUntil(async () => JSON.stringify(await shownTopics(page)) === JSON.stringify([{ title: "Prices", notes: [COLD, ORDER] }]), "the search keeps the notes that hold its words");
+	await waitUntil(async () => JSON.stringify(await shownTopics(page)) === JSON.stringify([{ title: "Prices", notes: [ORDER, COLD] }]), "the search keeps the notes that hold its words");
 	const marks = await memoryPanel(page).locator(".memory-entry-text mark").allInnerTexts();
 	assert(marks.length === 2 && marks.every((mark) => mark === "pallet"), `each match is marked, whatever its case, got ${JSON.stringify(marks)}`);
 	await box.fill("zebra");
 	await memoryPanel(page).getByText(notesNoMatchSentence("zebra"), { exact: true }).waitFor({ timeout: 5_000 });
 	await box.fill("");
 	await waitUntil(async () => (await shownTopics(page)).length === 2, "clearing the search brings every note back");
-	// Hers first: what she wrote ("yours") and what she keeps ("kept by you"), then the rest in the memory's order.
-	// A pin from before says "pinned": nobody knows whose it was, so it stays with the rest.
+	// What is pinned first, whoever pinned it, then the rest day by day back.
 	await home(page);
 	await enter(page, WHOSE_ROOM);
 	await openPanel(page);
 	await toMemory(page);
-	const her = [KEPT_NOTE, HER_NOTE];
 	await waitUntil(async () => (await shownTopics(page))[0]?.notes.length === 5, "the mixed topic reads");
 	const mixed = (await shownTopics(page))[0];
-	assert(JSON.stringify(mixed) === JSON.stringify({ title: "Suppliers", notes: [...her, READ_NOTE, OLD_PIN, OLD_NOTE] }), `her notes first, then the rest in the memory's order, got ${JSON.stringify(mixed)}`);
+	assert(JSON.stringify(mixed) === JSON.stringify({ title: "Suppliers", notes: [KEPT_NOTE, OLD_PIN, HER_NOTE, OLD_NOTE, READ_NOTE] }), `the pinned notes first, then the rest day by day back, got ${JSON.stringify(mixed)}`);
 	// A note that disagrees with a pinned one says so under its words; no other note does.
 	for (const words of mixed!.notes) {
 		const says = (await noteRow(page, words).locator(".note-problem").allInnerTexts()).map((text) => text.trim());
 		assert(JSON.stringify(says) === JSON.stringify(words === READ_NOTE ? [DISAGREES_WITH_PINNED] : []), `"${words}" ${words === READ_NOTE ? "says it disagrees with a pinned note" : "says nothing under its words"}, got ${JSON.stringify(says)}`);
 	}
-	// A pin shows on its row; what a note came from shows once it is open.
+	// A pin shows on its row; what a note came from stands in its menu.
 	for (const words of mixed!.notes) {
 		const row = await openNote(page, words);
-		const from = (await row.locator(".note-from").innerText()).trim();
-		const pinned = await row.locator(".note-foot").getByRole("button", { name: "Pin", exact: true }).getAttribute("aria-pressed") === "true";
+		const from = (await (await noteSource(row)).innerText()).trim();
+		const pinned = await row.getByRole("menuitem", { name: "Unpin", exact: true }).count() === 1;
+		await page.keyboard.press("Escape");
 		assert(pinned === (words === KEPT_NOTE || words === OLD_PIN), `"${words}" shows ${pinned ? "a" : "no"} pin`);
-		assert((from === "Added by you") === (words === HER_NOTE) && !/confirmed/i.test(from), `"${words}" says where it came from, got ${JSON.stringify(from)}`);
+		assert(/^Added by you\b/.test(from) === (words === HER_NOTE) && !/confirmed/i.test(from), `"${words}" says where it came from, got ${JSON.stringify(from)}`);
 		await page.keyboard.press("Escape");
 	}
 	await home(page);
 	await enter(page, EMPTY_ROOM);
 	await openPanel(page);
 	await toMemory(page);
-	await memoryPanel(page).getByText(notesEmptySentence(true), { exact: true }).waitFor({ timeout: 10_000 });
+	await memoryPanel(page).getByText(EMPTY_LINE, { exact: true }).waitFor({ timeout: 10_000 });
 	assert(await memoryPanel(page).getByRole("button", { name: "Search", exact: true }).count() === 0, "a room with no note offers a search over nothing");
 	await closeContext(page.context());
-	ok("Notes shows the notes under their topics, hers first, its search marks the matches and says when none matches, and an empty room says how notes come");
+	ok("Notes shows the notes under their topics, what is pinned first, its search marks the matches and says when none matches, and an empty room says how notes come");
 }
 
 async function checkKeyboard(browser: Browser): Promise<void> {
@@ -529,12 +514,15 @@ async function checkKeyboard(browser: Browser): Promise<void> {
 	await words.focus();
 	await page.keyboard.press("Enter");
 	await focusIs(typed(row), "Enter on a note opens it for typing");
-	await typed(row).fill("Words she gave up on.");
+	await typed(row).fill("Words she thinks better of.");
 	await page.keyboard.press("Escape");
 	await waitUntil(async () => (await typed(row).count()) === 0, "Escape closes the note");
 	await panelStays("Escape in a note");
 	await focusIs(words, "the keyboard is back on the note after Escape");
-	assert((await words.innerText()).trim() === COLD, "the note keeps its words");
+	await waitUntil(() => savedWords(page, NOTES_ROOM, "Words she thinks better of."), "what she typed is saved");
+	await row.getByRole("button", { name: /^Undo: / }).press("Enter");
+	await waitUntil(() => savedWords(page, NOTES_ROOM, COLD), "Undo beside it brings the words from before back");
+	await focusIs(words, "the keyboard is back on the note again");
 	// Enter saves, then gives the keyboard back; the second puts the note's words back.
 	for (const next of [`${COLD} For now.`, COLD]) {
 		await page.keyboard.press("Enter");
@@ -548,28 +536,28 @@ async function checkKeyboard(browser: Browser): Promise<void> {
 	await page.keyboard.press("Shift+Enter");
 	assert((await typed(row).inputValue()) === `${COLD}\n`, "Shift and Enter start a new line");
 
-	// The topic's menu takes the keyboard; Escape ends it alone, then the note.
-	await row.locator(".topic-pick > .note-act").focus();
+	// The note's menu takes the keyboard; Escape ends it alone, then the note.
+	await typed(row).fill(COLD);
+	const more = row.locator(".note-more > button");
+	await more.focus();
 	await page.keyboard.press("Enter");
-	await focusIs(row.getByRole("menuitemradio", { name: "Prices", exact: true }), "the note's own topic has the keyboard");
+	await focusIs(row.getByRole("menuitem", { name: "Edit", exact: true }), "the first of what the note can do has the keyboard");
 	await page.keyboard.press("Escape");
-	await waitUntil(async () => (await row.getByRole("menu").count()) === 0, "Escape closes the topics");
-	await focusIs(row.locator(".topic-pick > .note-act"), "the keyboard is back on the topic");
-	// The page's frames are held from here until she is on Archive, as on a page busy for a moment.
-	await holdFrames(page);
+	await waitUntil(async () => (await row.getByRole("menu").count()) === 0, "Escape closes the menu");
+	await focusIs(more, "the keyboard is back on the note's menu");
 	await page.keyboard.press("Escape");
-	await waitUntil(async () => (await row.locator(".note-foot").count()) === 0, "Escape closes the note");
-	await panelStays("Escape in the topics and the note");
+	await waitUntil(async () => (await typed(row).count()) === 0, "Escape closes the note");
+	await panelStays("Escape in the menu and the note");
 	assert((await words.innerText()).trim() === COLD, "the note keeps its words again");
 
-	// She moved the keyboard on to Archive before the page's next frame: it stays there. Archived from the keyboard, its
-	// Undo has the keyboard, and gives the note back.
-	const archiveButton = row.getByRole("button", { name: "Archive", exact: true });
-	await archiveButton.focus();
-	await releaseFrames(page);
-	assert(await archiveButton.evaluate((element: Element) => element === document.activeElement), "the keyboard stays on Archive, where she moved it after Escape");
+	// Forgotten from the keyboard, its Undo has the keyboard, and gives the note back.
+	await focusIs(words, "the keyboard is back on the note");
 	await page.keyboard.press("Enter");
-	await focusIs(row.getByRole("button", { name: "Undo", exact: true }), "an archived note's Undo has the keyboard");
+	await row.locator(".note-more > button").focus();
+	await page.keyboard.press("Enter");
+	await row.getByRole("menuitem", { name: "Forget", exact: true }).focus();
+	await page.keyboard.press("Enter");
+	await focusIs(row.getByRole("button", { name: "Undo", exact: true }), "a forgotten note's Undo has the keyboard");
 	await page.keyboard.press("Enter");
 	await focusIs(words, "the keyboard is on the note Undo brought back");
 	await waitUntil(() => savedWords(page, NOTES_ROOM, COLD), "the note is back");
@@ -578,7 +566,8 @@ async function checkKeyboard(browser: Browser): Promise<void> {
 	const rewritten = `${COLD} Rewritten before it was archived.`;
 	await words.click();
 	await typed(row).fill(rewritten);
-	await row.getByRole("button", { name: "Archive", exact: true }).click();
+	await row.locator(".note-more > button").click();
+	await row.getByRole("menuitem", { name: "Forget", exact: true }).click();
 	await waitUntil(() => archivedHas(NOTES_ROOM, rewritten), "the archive keeps the words she changed", 10_000);
 	assert(!(await savedWords(page, NOTES_ROOM, COLD)), "the old words are not left in the notes");
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
@@ -603,27 +592,29 @@ async function checkKeyboard(browser: Browser): Promise<void> {
 	await focusIs(bin, "the keyboard is back on the note's bin");
 	assert(await archiveFold(page).locator(".note").count() === archivedBefore, "the note is not deleted");
 
-	// The line that adds a note: Escape empties it and stays there. Under a topic, Escape ends the line.
-	await addLine(page).fill("A note she gave up on.");
-	await page.keyboard.press("Escape");
-	await waitUntil(async () => (await addLine(page).inputValue()) === "", "Escape empties the line");
-	await panelStays("Escape in the line");
-	await focusIs(addLine(page), "the keyboard stays in the line");
-	const here = memoryPanel(page).getByRole("button", { name: "Add a note to Prices", exact: true });
-	await here.focus();
-	await page.keyboard.press("Enter");
-	const under = memoryPanel(page).getByRole("textbox", { name: "Add a note to Prices", exact: true });
-	await focusIs(under, "a topic's line has the keyboard");
-	await page.keyboard.press("Escape");
-	await waitUntil(async () => (await under.count()) === 0, "Escape ends the topic's line");
-	await panelStays("Escape in a topic's line");
-	await focusIs(here, "the keyboard is back on the topic's plus");
+	// The line that adds a note, opened by its Add: Escape ends it and keeps its words for when it opens again; Cancel lets them go. The same for a topic's own.
+	for (const [button, field] of [["Add a note", ADD_LINE], ["Add a note to Prices", "Add a note to Prices"]] as const) {
+		const here = memoryPanel(page).getByRole("button", { name: button, exact: true });
+		await here.focus();
+		await page.keyboard.press("Enter");
+		const line = memoryPanel(page).getByRole("textbox", { name: field, exact: true });
+		await focusIs(line, "the line has the keyboard");
+		await page.keyboard.type("Words she gave up on.");
+		await page.keyboard.press("Escape");
+		await waitUntil(async () => (await line.count()) === 0, "Escape ends the line");
+		await panelStays("Escape in the line");
+		await focusIs(here, "the keyboard is back on its Add");
+		await page.keyboard.press("Enter");
+		assert(await line.inputValue() === "Words she gave up on.", "opened again, the line has her words");
+		await memoryPanel(page).locator(".note-add").getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+		await focusIs(here, "the keyboard is back on its Add again");
+	}
 
 	// With nothing open, Escape closes the panel, as it always has.
 	await page.keyboard.press("Escape");
 	await waitUntil(async () => (await memoryPanel(page).count()) === 0, "Escape with nothing open closes the panel");
 	await closeContext(page.context());
-	ok("by keyboard: Enter opens a note and saves it, Escape in a note, its topics, the delete question or the line that adds ends that alone and gives the keyboard back to where it opened, an archived note's Undo has it, and with nothing open Escape closes the panel");
+	ok("by keyboard: Enter opens a note and saves it, Escape in a note, its menu, the delete question or the line that adds ends that alone and gives the keyboard back to where it opened, an archived note's Undo has it, and with nothing open Escape closes the panel");
 }
 
 /** Whether the server holds a note with these words in a room. */
@@ -633,27 +624,6 @@ async function archivedHas(room: string, words: string): Promise<boolean> {
 	const id = (rooms.body as Array<{ id: string; displayName: string }>).find((one) => one.displayName === room)!.id;
 	const archive = await requestJson(`/api/persistent-agents/${id}/memory/archive`);
 	return ((archive.body?.entries ?? []) as Array<{ text: string }>).some((entry) => entry.text === words);
-}
-
-/** Holds the page's animation frames until releaseFrames, as a page busy for a moment does. */
-async function holdFrames(page: Page): Promise<void> {
-	await page.evaluate(() => {
-		const held: FrameRequestCallback[] = [];
-		Object.assign(window, { heldFrames: held, realFrame: window.requestAnimationFrame.bind(window) });
-		window.requestAnimationFrame = (callback) => { held.push(callback); return 0; };
-	});
-}
-
-/** Runs the frames held, in the page's next frame, and gives the page one more frame after them. */
-async function releaseFrames(page: Page): Promise<void> {
-	await page.evaluate(() => new Promise<void>((resolve) => {
-		const { heldFrames, realFrame } = window as unknown as { heldFrames: FrameRequestCallback[]; realFrame: typeof requestAnimationFrame };
-		window.requestAnimationFrame = realFrame;
-		realFrame((time) => {
-			for (const callback of heldFrames.splice(0)) callback(time);
-			realFrame(() => resolve());
-		});
-	}));
 }
 
 async function savedWords(page: Page, room: string, words: string): Promise<boolean> {
@@ -670,42 +640,43 @@ async function checkActions(browser: Browser): Promise<void> {
 	await toMemory(page);
 	await noteRow(page, COLD).waitFor({ timeout: 10_000 });
 
-	// A note opened offers its actions, never Forget, and no Forget window opens: forgetting is asked of the room in the chat.
+	// A note opened offers Forget, which has its Undo, and no window that erases it: that is asked of the room in the chat.
 	const opened = await openNote(page, COLD);
-	assert(await opened.getByRole("button", { name: "Archive", exact: true }).count() === 1, "an opened note offers Archive");
-	assert(await memoryPanel(page).getByRole("button", { name: FORGET_NOTE_LABEL, exact: true }).count() === 0 && await page.locator(".forget-note-sheet").count() === 0, "an opened note offers no Forget, and no Forget window is open");
+	await opened.locator(".note-more > button").click();
+	assert(await opened.getByRole("menuitem", { name: "Forget", exact: true }).count() === 1, "an opened note's menu offers Forget");
+	await page.keyboard.press("Escape");
 	await page.keyboard.press("Escape");
 
 	// One line adds a note under the topic picked for it.
-	await addLine(page).fill(ADDED);
+	await (await openAddLine(page)).fill(ADDED);
 	await pickTopic(memoryPanel(page).locator(".note-add").first(), "Prices");
 	await addLine(page).press("Enter");
 	const added = memoryPanel(page).locator(".note.is-new");
 	await added.waitFor({ timeout: 10_000 });
-	// Its tint is set in from its words, with round corners, never edge to edge with the text.
-	const [inset, corner] = await added.evaluate((row): [number, string] => [Math.round(row.querySelector(".memory-entry-text")!.getBoundingClientRect().left - row.getBoundingClientRect().left), getComputedStyle(row).borderTopLeftRadius]);
-	assert(inset >= 8 && corner !== "0px", `the added note's tint keeps clear of its words, got ${inset} px in, corner ${corner}`);
+	// Its tint is set in from its words, never edge to edge with the text.
+	const inset = await added.evaluate((row) => Math.round(row.querySelector(".memory-entry-text")!.getBoundingClientRect().left - row.getBoundingClientRect().left));
+	assert(inset >= 8, `the added note's tint keeps clear of its words, got ${inset} px in`);
 	const under = async (title: string) => (await shownTopics(page)).find((topic) => topic.title === title)?.notes ?? [];
 	assert(JSON.stringify((await under("Prices")).sort()) === JSON.stringify([ADDED, COLD, ORDER].sort()), `the added note is under Prices, got ${JSON.stringify(await shownTopics(page))}`);
 	await toView(page, "history");
-	assert((await changeWords(page))[0] === `Added: "${ADDED}"`, `the history holds the add first, got ${JSON.stringify(await changeWords(page))}`);
+	assert((await changeWords(page))[0] === ADDED, `the history holds the add first, got ${JSON.stringify(await changeWords(page))}`);
 	assert(await changeRows(page).first().getByRole("button", { name: new RegExp(`^${HISTORY_UNDO_LABEL}: `) }).count() === 1, "the add has its Undo");
 	await toView(page, "notes");
-	// With no topic picked it goes to General; Save does what Enter does.
-	await addLine(page).fill("The canteen closes at two.");
+	// With no topic picked it goes to General; Save does what Enter does, and both close the field.
+	await (await openAddLine(page)).fill("The canteen closes at two.");
 	await memoryPanel(page).locator(".note-add").first().getByRole("button", { name: "Save", exact: true }).click();
 	await waitUntil(async () => (await under("General")).includes("The canteen closes at two."), "a note with no topic picked is under General");
-	// Under a topic's plus it goes to that topic.
-	await memoryPanel(page).getByRole("button", { name: "Add a note to Sign-off", exact: true }).click();
-	await memoryPanel(page).getByRole("textbox", { name: "Add a note to Sign-off", exact: true }).fill("Ana signs when Jonas is away.");
-	await page.keyboard.press("Enter");
-	await waitUntil(async () => (await under("Sign-off")).includes("Ana signs when Jonas is away."), "a note typed under a topic is there");
-	await page.keyboard.press("Escape");
+	await waitUntil(async () => (await memoryPanel(page).locator(".note-add").count()) === 0, "a saved note's field closes");
+	await (await openAddLine(page)).fill("Ana signs when Jonas is away.");
+	await pickTopic(memoryPanel(page).locator(".note-add").first(), "Sign-off");
+	await addLine(page).press("Enter");
+	await waitUntil(async () => (await under("Sign-off")).includes("Ana signs when Jonas is away."), "a note with a topic picked is there");
+	await waitUntil(async () => (await memoryPanel(page).locator(".note-add").count()) === 0, "a saved note's field closes");
 
 	// An open item: added, ticked off, open again, and ticked off for good it is in the archive.
 	const item = "Ask Riverside for the new rates.";
-	await addLine(page).fill(item);
-	await pickTopic(memoryPanel(page).locator(".note-add").first(), "Open items");
+	await (await openAddLine(page)).fill(item);
+	await pickTopic(memoryPanel(page).locator(".note-add").first(), "Still to do");
 	await addLine(page).press("Enter");
 	const itemRow = noteRow(page, item);
 	// The ticks are saved one after another: the history is read once the three have landed.
@@ -717,11 +688,11 @@ async function checkActions(browser: Browser): Promise<void> {
 	await waitUntil(async () => ticksSaved === 3, "the three ticks are saved", 10_000);
 	await toView(page, "history");
 	const ticks = (await changeWords(page)).slice(0, 4);
-	assert(JSON.stringify(ticks) === JSON.stringify([`Marked done: "${item}"`, `Open again: "${item}"`, `Marked done: "${item}"`, `Added: "${item}"`]), `the history holds each tick, got ${JSON.stringify(ticks)}`);
+	assert(JSON.stringify(ticks) === JSON.stringify([`Marked done: "${item}"`, `Open again: "${item}"`, `Marked done: "${item}"`, item]), `the history holds each tick, got ${JSON.stringify(ticks)}`);
 	await toView(page, "notes");
 	await openArchive(page);
 	const archivedItem = archiveFold(page).locator(".note").filter({ hasText: item });
-	await archivedItem.getByRole("button", { name: "Bring back", exact: true }).click();
+	await archivedItem.getByRole("button", { name: "Put back", exact: true }).click();
 	await itemRow.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 10_000 });
 	assert((await under("Open items")).includes(item), "a ticked item brought back is an open item again");
 
@@ -729,7 +700,7 @@ async function checkActions(browser: Browser): Promise<void> {
 	const order = await openNote(page, ORDER);
 	assert(await typed(order).inputValue() === ORDER, `the note opens on its words, got ${JSON.stringify(await typed(order).inputValue())}`);
 	await typed(order).fill("We order about 45 pallets a month.");
-	await memoryPanel(page).getByRole("heading", { name: "Open items" }).click();
+	await memoryPanel(page).getByRole("heading", { name: ITEMS_HEAD }).click();
 	await noteRow(page, "We order about 45 pallets a month.").locator(".note-words").waitFor({ timeout: 10_000 });
 	await waitUntil(() => savedWords(page, NOTES_ROOM, "We order about 45 pallets a month."), "a click beside the note saves it");
 	await toView(page, "history");
@@ -737,40 +708,50 @@ async function checkActions(browser: Browser): Promise<void> {
 	await toView(page, "notes");
 
 	// To another topic.
-	await pickTopic(await openNote(page, "45 pallets"), "Sign-off");
+	await moveNote(page, "45 pallets", "Sign-off");
 	await waitUntil(async () => (await under("Sign-off")).includes("We order about 45 pallets a month."), "the note moves under Sign-off");
 	await toView(page, "history");
 	assert((await changeWords(page))[0] === `Moved to Sign-off from Prices: "We order about 45 pallets a month."`, `the history holds the move, got ${(await changeWords(page))[0]}`);
 	await toView(page, "notes");
 
-	// Pin, then its way back: the same button, where it stands.
+	// Pin, then its way back, in the same place of its menu.
 	const sign = noteRow(page, SIGN);
-	const pressed = (value: string) => waitUntil(async () => await sign.getByRole("button", { name: "Pin", exact: true }).getAttribute("aria-pressed") === value, `the pin is ${value === "true" ? "on" : "off"}`);
 	await rowAction(sign, "Pin");
-	await pressed("true");
-	await rowAction(sign, "Pin");
-	await pressed("false");
+	await sign.locator(".note-pinned").waitFor({ state: "attached" });
+	await rowAction(sign, "Unpin");
+	await sign.locator(".note-pinned").waitFor({ state: "detached" });
 	await toView(page, "history");
 	await waitUntil(async () => (await changeWords(page))[0] === `Unpinned: "${SIGN}"` && (await changeWords(page))[1] === `Pinned: "${SIGN}"`, "the history holds the pin and the unpin");
 	await toView(page, "notes");
 
 	// Archived at once, with Undo in its place; left there it is in the archive.
-	await rowAction(noteRow(page, COLD), "Archive");
+	await rowAction(noteRow(page, COLD), "Forget");
 	const gone = memoryPanel(page).locator(".note.is-gone");
 	await gone.getByRole("button", { name: "Undo", exact: true }).click();
 	await noteRow(page, COLD).waitFor({ timeout: 10_000 });
-	await rowAction(noteRow(page, COLD), "Archive");
+	await rowAction(noteRow(page, COLD), "Forget");
 	await gone.waitFor({ timeout: 10_000 });
 	await toView(page, "history");
-	await waitUntil(async () => (await changeWords(page))[0] === `Moved to the archive: "${COLD}"`, "the history holds the archiving");
+	await waitUntil(async () => (await changeWords(page))[0] === `Forgotten: "${COLD}"`, "the history holds the Forget");
 
 	// Room settings, Memory: the budget, with no notes, no history and no archive; Archived notes brings the note back.
-	await page.getByRole("button", { name: "Room settings" }).click();
+	await openSettingsHere(page);
 	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Memory$/ }).first().click();
 	const pane = page.locator(".room-maintenance-section");
 	await pane.waitFor({ timeout: 10_000 });
-	// The new look shows the size only once memory is above it; below, the row says what the slider sets.
-	await waitUntil(async () => (await pane.innerText()).includes(MEMORY_BUDGET_LINE) && !/% full/.test(await pane.innerText()), "the budget row says what it sets, and no percent while memory fits");
+	// The standard size is asked about only once the notes nearly fill it; a size somebody chose always stands there, with no percent while memory fits.
+	await waitUntil(async () => /\d+ notes?/.test(await pane.innerText()), "the memory at a glance shows");
+	await page.waitForLoadState("networkidle");
+	assert(!(await pane.innerText()).includes("Memory size") && !/% full/.test(await pane.innerText()), "memory that fits its standard size asks nothing about it");
+	const roomId = ((await requestJson("/api/persistent-agents")).body as Array<{ id: string; displayName: string }>).find((one) => one.displayName === NOTES_ROOM)!.id;
+	const sizeTo = (tokens: number) => requestJson(`/api/persistent-agents/${roomId}/maintenance-settings`, { method: "PUT", body: JSON.stringify({ memoryBudgetTokens: tokens }) });
+	assert((await sizeTo(25_000)).status === 200, "[setup] another size is kept");
+	await page.keyboard.press("Escape");
+	await page.locator(".rs-shell").waitFor({ state: "detached", timeout: 10_000 });
+	await openSettingsHere(page);
+	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Memory$/ }).first().click();
+	await waitUntil(async () => (await pane.innerText()).includes("Memory size") && await pane.locator(".memory-budget-slider").inputValue() === "25000" && !/% full/.test(await pane.innerText()), "a size somebody chose shows, with no percent while memory fits");
+	assert((await sizeTo(20_000)).status === 200, "[setup] the standard size again");
 	const paneWords = await pane.innerText();
 	assert(await pane.locator(".note-topic, .note, .memory-change").count() === 0 && !paneWords.includes("History"), "Room settings has no notes list and no history");
 	assert(!/archive/i.test(paneWords) && !paneWords.includes(COLD) && await pane.getByRole("button", { name: /^(Show|Restore|Delete)$/ }).count() === 0, `Room settings lists no archive, got ${JSON.stringify(paneWords)}`);
@@ -778,15 +759,15 @@ async function checkActions(browser: Browser): Promise<void> {
 	await page.locator(".rs-shell").waitFor({ state: "detached", timeout: 10_000 });
 	await toView(page, "notes");
 	await openArchive(page);
-	await archiveFold(page).locator(".note").filter({ hasText: COLD }).getByRole("button", { name: "Bring back", exact: true }).click();
+	await archiveFold(page).locator(".note").filter({ hasText: COLD }).getByRole("button", { name: "Put back", exact: true }).click();
 	await noteRow(page, COLD).waitFor({ timeout: 10_000 });
 	await toView(page, "history");
-	await waitUntil(async () => (await changeWords(page))[0] === `Brought back from the archive: "${COLD}"`, "the history holds the bringing back");
+	await waitUntil(async () => (await changeWords(page))[0] === `Put back: "${COLD}"`, "the history holds the bringing back");
 	await toView(page, "notes");
 
 	// The archive at the end of the notes: deleted for good only once asked, one or all of them.
-	await rowAction(noteRow(page, "The canteen closes at two."), "Archive");
-	await rowAction(noteRow(page, "Ana signs when Jonas is away."), "Archive");
+	await rowAction(noteRow(page, "The canteen closes at two."), "Forget");
+	await rowAction(noteRow(page, "Ana signs when Jonas is away."), "Forget");
 	await openArchive(page);
 	const canteen = archiveFold(page).locator(".note").filter({ hasText: "The canteen closes at two." });
 	await canteen.hover();
@@ -859,7 +840,7 @@ async function endTheAnswer(page: Page, roomId: string): Promise<void> {
 
 /**
  * A message sent with the notes, then the history, open: the list stays where it is before, during and after the answer.
- * A note's Pin and the add line stay on, as a change made then is saved once the answer ends; Undo stays in its place, off.
+ * A note's menu and the add line stay on, as a change made then is saved once the answer ends; Undo stays in its place, off.
  */
 async function checkNothingMoves(browser: Browser, roomId: string): Promise<void> {
 	for (const view of ["notes", "history"] as const) {
@@ -872,7 +853,7 @@ async function checkNothingMoves(browser: Browser, roomId: string): Promise<void
 		await toMemory(page);
 		await toView(page, view);
 		const action = view === "notes"
-			? noteRow(page, CALM_NOTE).getByRole("button", { name: "Pin", exact: true })
+			? noteRow(page, CALM_NOTE).locator(".note-more > button")
 			: changeRows(page).first().getByRole("button", { name: new RegExp(`^${HISTORY_UNDO_LABEL}: `) });
 		await action.waitFor({ timeout: 10_000 });
 		let before = await placesDrawn(page, view);
@@ -887,7 +868,7 @@ async function checkNothingMoves(browser: Browser, roomId: string): Promise<void
 		if (view === "history") await waitUntil(async () => (await action.count()) === 0 || (await action.isDisabled()), "history: the answer reaches the tab");
 		const during = await placesDrawn(page, view);
 		assert(before.length === 1 && during.length === 1, `${view}: the list moved as the room began to answer: before ${JSON.stringify(before)}, during ${JSON.stringify(during)}`);
-		if (view === "notes") assert(await action.isEnabled() && await addLine(page).isEditable(), "notes: while the room answers, a note's Pin and the add line stay on");
+		if (view === "notes") assert(await action.isEnabled() && await memoryPanel(page).getByRole("button", { name: "Add a note", exact: true }).isEnabled(), "notes: while the room answers, a note's menu and Add stay on");
 		else assert(await offWithReason(action), `history: while the room answers, Undo stays in its place, off, with the reason; it is ${await action.count() === 0 ? "gone" : JSON.stringify(await action.evaluate((element) => element.outerHTML))}`);
 		await endTheAnswer(page, roomId);
 		await waitUntil(async () => await action.count() === 1 && await action.isEnabled() && await action.getAttribute("title") !== MEMORY_EDIT_BLOCKED_SENTENCE, `${view}: the action is on once the answer ends`, 10_000);
@@ -913,21 +894,21 @@ async function checkOpenForms(browser: Browser, roomId: string): Promise<void> {
 	await noteRow(page, CALM_NOTE).waitFor({ timeout: 10_000 });
 	const half = "Half a note.";
 	const edit = `${CALM_NOTE} Half an edit.`;
-	await addLine(page).fill(half);
+	await (await openAddLine(page)).fill(half);
 	const row = await openNote(page, CALM_NOTE);
 	await typed(row).fill(edit);
 	await holdAnAnswer(page, roomId, "and for the forms?");
 	const lineKept = async (when: string) => assert((await addLine(page).inputValue()) === half && await addLine(page).isEditable(), `${when}: the add line keeps its words and stays on`);
 	await lineKept("while the room answers");
 	const again = await openNote(page, edit);
-	assert((await typed(again).inputValue()) === edit && await again.getByRole("button", { name: "Archive", exact: true }).isEnabled(), "while the room answers, the note opens again with the words she typed, and its Archive stays on");
+	assert((await typed(again).inputValue()) === edit && await again.locator(".note-more > button").isEnabled(), "while the room answers, the note opens again with the words she typed, and its menu stays on");
 	await typed(again).press("Escape");
-	await again.locator(".note-foot").waitFor({ state: "detached", timeout: 5_000 });
+	await typed(again).waitFor({ state: "detached", timeout: 5_000 });
 	await endTheAnswer(page, roomId);
 	await lineKept("once the answer ends");
 	await waitUntil(async () => await savedWords(page, CALM_ROOM, edit), "the note's words are saved", 15_000);
 	await addLine(page).press("Escape");
-	await waitUntil(async () => (await addLine(page).inputValue()) === "", "Escape empties the add line");
+	await waitUntil(async () => (await addLine(page).count()) === 0, "Escape ends the add line");
 	assert(!(await savedWords(page, CALM_ROOM, half)), "the add line's words, left with Escape, are not written");
 	await closeContext(page.context());
 	ok("a note open as she sends a message keeps her words, saved, and opens with them while the room answers; the add line keeps its words through the answer, and Escape leaves them unsaved");
@@ -936,20 +917,20 @@ async function checkOpenForms(browser: Browser, roomId: string): Promise<void> {
 /** Words typed in the add line and not saved yet stay through a search: the line is out of view while it runs, and back with them once it is cleared. */
 async function checkAddLineThroughSearch(browser: Browser): Promise<void> {
 	const page = await newPage(browser);
-	await enter(page, CALM_ROOM);
+	await enter(page, MANY_ROOM);
 	await openPanel(page);
 	await toMemory(page);
 	await toView(page, "notes");
-	await noteRow(page, CALM_NOTE).waitFor({ timeout: 10_000 });
+	await noteRow(page, COLD).waitFor({ timeout: 10_000 });
 	const draft = "Half a note, typed before a search.";
-	await addLine(page).fill(draft);
+	await (await openAddLine(page)).fill(draft);
 	const box = await searchBox(page);
 	await box.fill("zebra");
 	await waitUntil(async () => !(await addLine(page).isVisible()), "the add line is out of view while the search runs");
 	await box.fill("");
 	await addLine(page).waitFor({ timeout: 5_000 });
 	assert((await addLine(page).inputValue()) === draft, `the add line keeps its words through a search, got ${JSON.stringify(await addLine(page).inputValue())}`);
-	assert(!(await savedWords(page, CALM_ROOM, draft)), "the add line's words are not written by the search");
+	assert(!(await savedWords(page, MANY_ROOM, draft)), "the add line's words are not written by the search");
 	await addLine(page).press("Escape");
 	await closeContext(page.context());
 	ok("words typed in the add line and not saved yet stay through a search");
@@ -978,7 +959,7 @@ async function checkChangedAddAfterLateFirst(browser: Browser, roomId: string): 
 		await route.abort("connectionreset");
 	});
 	const line = memoryPanel(page).locator(".note-add").first();
-	await addLine(page).fill(first);
+	await (await openAddLine(page)).fill(first);
 	await addLine(page).press("Enter");
 	await waitUntil(async () => lost !== null && (await line.locator(".note-foot-said").innerText()).trim() !== "" && await line.getByRole("button", { name: "Save", exact: true }).isEnabled(), "the first add is said not saved", 10_000);
 	assert(!(await savedWords(page, CALM_ROOM, first)), "the first add hasn't reached the server yet");
@@ -986,17 +967,18 @@ async function checkChangedAddAfterLateFirst(browser: Browser, roomId: string): 
 	const late = await requestJson(`/api/persistent-agents/${roomId}/memory/entries`, { method: "POST", body: lost! });
 	assert(late.status === 200 && await savedWords(page, CALM_ROOM, first), `the first add lands late: ${late.status}`);
 	// She changes the words and saves again.
-	await addLine(page).fill(changed);
+	await (await openAddLine(page)).fill(changed);
 	await addLine(page).press("Enter");
-	// The line is read in one look: once an add lands, its said-line and Save leave with its words, so a read of one
+	// The line is read in one look: once an add lands, the line leaves with its words, so a read of one
 	// after another can wait for a said-line that is gone for good.
-	await waitUntil(() => line.evaluate((add) => {
+	await waitUntil(() => memoryPanel(page).locator(".note-add").evaluateAll(([add]) => {
+		if (!add) return true;
 		const words = add.querySelector("textarea")?.value ?? "";
 		const said = add.querySelector<HTMLElement>(".note-foot-said")?.innerText.trim() ?? "";
 		const save = [...add.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Save");
 		return words === "" || (said !== "" && save !== undefined && !save.disabled);
 	}), "the changed words have their answer", 10_000);
-	assert(await savedWords(page, CALM_ROOM, changed), `her changed words are saved, not answered with the first ones; the line holds ${JSON.stringify(await addLine(page).inputValue())}`);
+	assert(await savedWords(page, CALM_ROOM, changed), `her changed words are saved, not answered with the first ones`);
 	await noteRow(page, changed).waitFor({ timeout: 10_000 });
 	await page.unroute(adds);
 	await closeContext(page.context());
@@ -1020,8 +1002,8 @@ async function checkAddLineAfterHistory(browser: Browser, roomId: string): Promi
 		if (route.request().method() !== "POST") return route.fallback();
 		held = route;
 	});
-	const before = await addLine(page).boundingBox();
-	await addLine(page).fill(words);
+	const before = await (await openAddLine(page)).boundingBox();
+	await (await openAddLine(page)).fill(words);
 	await addLine(page).press("Enter");
 	await waitUntil(() => held !== null, "the add is held", 5_000);
 	await toView(page, "history");
@@ -1030,12 +1012,13 @@ async function checkAddLineAfterHistory(browser: Browser, roomId: string): Promi
 	await answered;
 	await waitUntil(() => savedWords(page, CALM_ROOM, words), "the add is saved", 10_000);
 	// Out of view behind History, the line is found by its place, not its name.
-	await waitUntil(async () => (await memoryPanel(page).locator(".note-add textarea").first().inputValue()) === "", "the line empties once the add is saved", 10_000);
+	await waitUntil(async () => (await memoryPanel(page).locator(".note-add").count()) === 0, "the line closes once the add is saved", 10_000);
 	await toView(page, "notes");
-	// It is measured again once shown, in the frame after.
+	// Opened again it is as tall as a new one, not as the words that were in it.
+	await openAddLine(page);
 	let after: Awaited<ReturnType<Locator["boundingBox"]>> = null;
 	await waitUntil(async () => { after = await addLine(page).boundingBox(); return before !== null && after !== null && Math.abs(after.height - before.height) < 1; }, `back from History the add line is as tall as before: ${JSON.stringify(before)}`, 3_000).catch(() => { throw new Error(`back from History the add line is as tall as before: ${JSON.stringify(before)} then ${JSON.stringify(after)}`); });
-	await addLine(page).click({ timeout: 5_000 });
+	await (await openAddLine(page)).click({ timeout: 5_000 });
 	await page.keyboard.type("Back at the notes.");
 	assert((await addLine(page).inputValue()) === "Back at the notes.", "back from History, the add line takes her words");
 	await addLine(page).press("Escape");
@@ -1047,7 +1030,7 @@ async function checkAddLineAfterHistory(browser: Browser, roomId: string): Promi
 
 /**
  * Nothing of a note behind the panel's head as the notes scroll under it: the notes are drawn in one loud colour, with a
- * note just added and its topic menu open among them, and none of it may show in the head. Also at a screen scale that
+ * note just added and its menu open among them, and none of it may show in the head. Also at a screen scale that
  * puts the head's edge between two pixels, as the browser's zoom does.
  */
 async function checkNotesHeader(browser: Browser): Promise<void> {
@@ -1067,16 +1050,18 @@ async function checkNotesHeader(browser: Browser): Promise<void> {
 		await toView(page, "notes");
 		await noteRow(page, LONG_WORD).waitFor({ timeout: 10_000 });
 		const words = `Header check ${where}.`;
-		await addLine(page).fill(words);
+		await (await openAddLine(page)).fill(words);
 		await addLine(page).press("Enter");
 		await memoryPanel(page).locator(".note.is-new").filter({ hasText: words }).waitFor({ timeout: 10_000 });
 		// With room under the list, its last note scrolls under the head too.
 		await page.addStyleTag({ content: ".memory-notes::after { content: \"\"; display: block; height: 900px; } .note-topic, .note-topic * { color: #f0f !important; background: #f0f !important; border-color: #f0f !important; box-shadow: none !important; }" });
 		const added = await openNote(page, words);
-		await added.locator(".note-foot .topic-pick > button").click();
-		await added.getByRole("menu", { name: "Topic" }).waitFor({ timeout: 5_000 });
+		await added.locator(".note-more > button").click();
+		await added.getByRole("menu").waitFor({ timeout: 5_000 });
 		const header = await memoryPanel(page).evaluate((panel) => {
-			const head = panel.querySelector(":scope > .att-head")!.getBoundingClientRect();
+			// On a phone the notes stand under the room's own tabs, with no head of theirs.
+			const own = panel.querySelector(":scope > .att-head")!.getBoundingClientRect();
+			const head = own.height > 0 ? own : document.querySelector(".room-places")!.getBoundingClientRect();
 			const box = panel.getBoundingClientRect();
 			return { x: box.left, y: head.top, width: box.width, height: Math.floor(head.bottom - head.top) - 1 };
 		});
@@ -1121,7 +1106,7 @@ async function checkSavedWhileAnswering(browser: Browser, roomId: string): Promi
 	await openPanel(page);
 	await toMemory(page);
 	await noteRow(page, BUSY_NOTE).waitFor({ timeout: 10_000 });
-	await addLine(page).fill(BUSY_LATER);
+	await (await openAddLine(page)).fill(BUSY_LATER);
 	await addLine(page).press("Enter");
 	await waitUntil(() => savedWords(page, BUSY_ROOM, BUSY_LATER), "the added note is saved while the room answers", 10_000);
 	const changed = `${BUSY_NOTE} Not on Fridays.`;
@@ -1131,7 +1116,7 @@ async function checkSavedWhileAnswering(browser: Browser, roomId: string): Promi
 	await waitUntil(() => savedWords(page, BUSY_ROOM, changed), "the changed note is saved while the room answers", 10_000);
 	const itemRow = await openNote(page, item);
 	await typed(itemRow).fill(itemNow);
-	await itemRow.getByRole("button", { name: "Archive", exact: true }).click();
+	await rowAction(itemRow, "Forget");
 	await waitUntil(() => archivedHas(BUSY_ROOM, itemNow), "the item is archived with its new words while the room answers", 10_000);
 	assert(await answering(roomId), "the room is still answering after all three are saved");
 	assert(await memoryPanel(page).locator(".note-problem").count() === 0, "nothing asks her to wait");
@@ -1171,6 +1156,78 @@ async function checkDeleteWhileAnswering(browser: Browser, roomId: string): Prom
 	ok("an archived note deleted for good while the room answers is refused with when she can, and goes once the answer has ended");
 }
 
+/**
+ * In a long list, an archived note's Undo stands where the note was and as tall, so a second press at the same place takes
+ * no other note, and stays while the pointer is on it. A note corrected while a search shows it stays until the search
+ * changes. The panel and the empty chat count the same.
+ */
+async function checkUndoInPlace(browser: Browser): Promise<void> {
+	const { roomId } = await openRoom(SHELF_ROOM);
+	await emptyNotes(roomId);
+	for (let n = 1; n <= 40; n += 1) await addNote(roomId, n > 36 ? "Weights" : "Shelves", longNote(n));
+	await addNote(roomId, "Paint", "The paint tins stand by the door.");
+	await addNote(roomId, "Yard", "The yard gate squeaks.");
+	const page = await newPage(browser);
+	await enter(page, SHELF_ROOM);
+	await openPanel(page);
+	await toMemory(page);
+	const ids = () => memoryPanel(page).locator(".note[data-note]").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.note!));
+	const boxOf = async (row: Locator) => (await row.boundingBox())!;
+	// A full memory keeps a long subject's older notes behind a button, and draws only their places: a room of years has hundreds.
+	await topicOf(page, "Shelves").locator(".note-older").waitFor({ timeout: 15_000 });
+	const [places, drawn] = await topicOf(page, "Shelves").locator(".note[data-note][hidden]").evaluateAll((rows) => [rows.length, rows.filter((one) => one.childElementCount > 0).length]);
+	assert(places! > 0 && drawn === 0, `the notes behind the button wait undrawn: ${drawn} of ${places} are drawn`);
+	await topicOf(page, "Shelves").locator(".note-older").click();
+	await noteRow(page, longNote(3)).waitFor({ timeout: 15_000 });
+	const before = await ids();
+	const third = noteRow(page, longNote(3));
+	const id = (await third.getAttribute("data-note"))!;
+	const next = noteRow(page, longNote(2));
+	await third.hover();
+	const nextWas = await boxOf(next);
+	const more = await boxOf(third.locator(".note-more > button"));
+	const at: [number, number] = [more.x + more.width / 2, more.y + more.height / 2];
+	await rowAction(third, "Forget");
+	const gone = memoryPanel(page).locator(`.note.is-gone[data-note="${id}"]`);
+	await gone.getByRole("button", { name: "Undo", exact: true }).waitFor({ timeout: 10_000 });
+	await waitUntil(async () => !(await gone.innerText()).includes("Saving"), "the archive has landed");
+	assert(JSON.stringify(await ids()) === JSON.stringify(before), "the archived note's Undo stands where the note was, once the archive has landed too");
+	assert(Math.abs((await boxOf(next)).y - nextWas.y) < 1, `the next note stays where it was: ${nextWas.y}, now ${(await boxOf(next)).y}`);
+	const counted = async () => /\d+/.exec(await memoryPanel(page).locator("[data-tab=memory]").getAttribute("aria-description") ?? "")?.[0];
+	await waitUntil(async () => await counted() === "41", "the panel counts the notes left").catch(async (error) => { throw new Error(`${(error as Error).message}, got ${await counted()}`); });
+	// A second press at the same place takes no other note, and under the pointer it waits past its time.
+	await page.mouse.click(at[0], at[1]);
+	await page.keyboard.press("Escape");
+	await gone.hover();
+	await page.waitForTimeout(10_500);
+	assert(await gone.count() === 1, "under the pointer the Undo stays");
+	assert(await noteRow(page, longNote(2)).count() === 1 && await memoryPanel(page).locator(".note.is-gone").count() === 1, "a second press at the same place takes no other note");
+	await gone.getByRole("button", { name: "Undo", exact: true }).click();
+	await gone.waitFor({ state: "detached", timeout: 10_000 });
+	await waitUntil(async () => JSON.stringify(await ids()) === JSON.stringify(before), "brought back, the note stands where it was").catch(async () => { throw new Error(`brought back, the note stands at ${(await ids()).indexOf(id)}, it was at ${before.indexOf(id)}`); });
+	// A topic's only note: its topic keeps its place too.
+	const paint = noteRow(page, "The paint tins stand by the door.");
+	await rowAction(paint, "Forget");
+	await waitUntil(async () => { const row = memoryPanel(page).locator(".note.is-gone"); return await row.count() === 1 && !(await row.innerText()).includes("Saving"); }, "the topic's only note is archived");
+	const paintNow = await ids();
+	assert(JSON.stringify(paintNow) === JSON.stringify(before), `a topic whose only note was archived keeps its place while the Undo shows: ${before} is now ${paintNow}`);
+	await page.mouse.move(5, 5);
+	await waitUntil(async () => await memoryPanel(page).locator(".note.is-gone").count() === 0, "once the pointer has moved on, the row goes", 15_000);
+
+	// Corrected under a search its new words no longer fit.
+	const box = await searchBox(page, "notes");
+	await box.fill("shelf number 7 ");
+	const found = await openNote(page, longNote(7));
+	await typed(found).fill("The seventh one holds lamps.");
+	await page.keyboard.press("Enter");
+	await waitUntil(() => savedWords(page, SHELF_ROOM, "The seventh one holds lamps."), "the correction is saved");
+	assert(await noteRow(page, "The seventh one holds lamps.").count() === 1, "a note corrected under a search stays in sight");
+	await box.fill("shelf number 8 ");
+	await waitUntil(async () => await noteRow(page, "The seventh one holds lamps.").count() === 0 && await noteRow(page, longNote(8)).count() === 1, "it leaves once the search changes");
+	await closeContext(page.context());
+	ok("in a long list an archived note's Undo stands where the note was, under the pointer it stays and no other note slides there, brought back the note is where it was, the counts agree, and a note corrected under a search stays until the search changes");
+}
+
 /** An open item changed and ticked off at once: its new words are saved before it leaves the notes, never lost. */
 async function checkTickWithNewWords(browser: Browser, roomId: string): Promise<void> {
 	const made = await requestJson(`/api/persistent-agents/${roomId}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "item", text: TICK_ITEM }) });
@@ -1182,6 +1239,8 @@ async function checkTickWithNewWords(browser: Browser, roomId: string): Promise<
 	const row = await openNote(page, TICK_ITEM);
 	await typed(row).fill(TICK_ITEM_CHANGED);
 	await row.getByRole("button", { name: "Done", exact: true }).click();
+	// Under the pointer it stays, so the next item doesn't slide there.
+	await page.mouse.move(5, 5);
 	await waitUntil(async () => (await noteRow(page, TICK_ITEM_CHANGED).count()) === 0 && (await noteRow(page, TICK_ITEM).count()) === 0, "the ticked item leaves the notes", 20_000);
 	const items = ((await requestJson(`/api/persistent-agents/${roomId}/memory/entries`)).body.topics as Array<{ entries: Array<{ text: string; status?: string }> }>).flatMap((topic) => topic.entries);
 	const ticked = items.find((entry) => entry.text.includes(TICK_ITEM_CHANGED));
@@ -1279,7 +1338,7 @@ async function holdFirstChange(page: Page, noteId: string, answerHeld = false): 
  */
 async function everySentAnswered(page: Page, laterId: string, first: HeldChange): Promise<void> {
 	const pinned = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith(`/memory/entries/${laterId}`), { timeout: 10_000 });
-	await rowAction(memoryPanel(page).locator(`.note[data-note="${laterId}"]`), "Pin");
+	await rowAction(memoryPanel(page).locator(`.note[data-note="${laterId}"]`), /^(Pin|Unpin)$/);
 	await pinned;
 	await waitUntil(() => first.laterAnswered() === first.laterSent(), "every change sent before the pin has its answer", 10_000);
 }
@@ -1287,7 +1346,7 @@ async function everySentAnswered(page: Page, laterId: string, first: HeldChange)
 /** The held change let go: waits until the change after it has its answer and the row says Saving… no more. */
 async function releaseAndSettle(page: Page, row: Locator, first: HeldChange): Promise<void> {
 	first.release();
-	await waitUntil(async () => first.laterSent() >= 1 && first.laterAnswered() === first.laterSent() && await row.locator(".note-saving").count() === 0, "both changes have their answers", 10_000);
+	await waitUntil(async () => first.laterSent() >= 1 && first.laterAnswered() === first.laterSent() && await row.locator(".note-state", { hasText: "Saving" }).count() === 0, "both changes have their answers", 10_000);
 	await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
@@ -1423,7 +1482,7 @@ async function checkFirstWordsBackAfterHistory(browser: Browser, roomId: string,
 	const heldAnswered = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith(`/memory/entries/${noteId}`), { timeout: 10_000 });
 	first.release();
 	await heldAnswered;
-	await waitUntil(async () => first.laterAnswered() === first.laterSent() && await row.locator(".note-saving").count() === 0, "every change of the note has its answer", 10_000);
+	await waitUntil(async () => first.laterAnswered() === first.laterSent() && await row.locator(".note-state", { hasText: "Saving" }).count() === 0, "every change of the note has its answer", 10_000);
 	const stored = await storedNote(roomId, noteId);
 	assert(stored?.text === BACK_NOTE, `the server keeps her first words, saved back after the held save, got ${JSON.stringify(stored)}`);
 	assert(first.laterSent() === 1, `her first words are sent once, after the held save, got ${first.laterSent()} saves`);
@@ -1460,7 +1519,7 @@ async function checkFirstWordsBackAfterTabSwitch(browser: Browser, roomId: strin
 	const heldAnswered = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith(`/memory/entries/${noteId}`), { timeout: 10_000 });
 	first.release();
 	await heldAnswered;
-	await waitUntil(async () => first.laterAnswered() === first.laterSent() && await row.locator(".note-saving").count() === 0, "every change of the note has its answer", 10_000);
+	await waitUntil(async () => first.laterAnswered() === first.laterSent() && await row.locator(".note-state", { hasText: "Saving" }).count() === 0, "every change of the note has its answer", 10_000);
 	const stored = await storedNote(roomId, noteId);
 	assert(stored?.text === TAB_NOTE, `the server keeps her first words, saved back after the held save, got ${JSON.stringify(stored)}`);
 	assert(first.laterSent() === 1, `her first words are sent once, after the held save, got ${first.laterSent()} saves`);
@@ -1471,7 +1530,8 @@ async function checkFirstWordsBackAfterTabSwitch(browser: Browser, roomId: strin
 
 /**
  * A note changed in another window, then given her words here; while their save is held, that other change is undone
- * in History. Her words land after the Undo, so they are what the server keeps and the note shows.
+ * in History. Her words reach a note that says something else by then: it shows what it says, and hers wait under it,
+ * where opening the note puts them in the field again and saves them over what it says now.
  */
 async function checkHistoryUndoWhileWordsHeld(browser: Browser, roomId: string): Promise<void> {
 	const noteId = await seedNote(roomId, "fact", UNDO_FIRST);
@@ -1494,13 +1554,53 @@ async function checkHistoryUndoWhileWordsHeld(browser: Browser, roomId: string):
 	await toView(page, "notes");
 	const heldAnswered = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith(`/memory/entries/${noteId}`), { timeout: 10_000 });
 	first.release();
-	assert((await heldAnswered).ok(), "her words are saved once they reach the server");
-	await waitUntil(async () => await row.locator(".note-saving").count() === 0, "her words have their answer", 10_000);
-	const stored = await storedNote(roomId, noteId);
-	assert(stored?.text === UNDO_HERS, `the server keeps her words, which landed after the Undo, got ${JSON.stringify(stored)}`);
-	await waitUntil(async () => (await row.locator(".note-words").innerText()) === UNDO_HERS && await row.locator(".note-problem").count() === 0, "the note shows her words, with nothing said against them", 10_000);
+	assert((await heldAnswered).status() === 409, "her words, typed over what the note no longer says, are not saved over it without a word");
+	await waitUntil(async () => await row.locator(".note-state", { hasText: "Saving" }).count() === 0, "her words have their answer", 10_000);
+	assert((await storedNote(roomId, noteId))?.text === UNDO_FIRST, "the Undo stands");
+	await waitUntil(async () => (await row.locator(".note-refused").count()) === 1 && (await row.locator(".note-words").innerText()) === UNDO_FIRST, "the note shows what it says, and hers beside it", 10_000);
+	await row.locator(".note-words").click();
+	assert(await typed(row).inputValue() === UNDO_HERS, `the note opens with her words, got ${await typed(row).inputValue()}`);
+	await typed(row).press("Enter");
+	await waitUntil(async () => (await storedNote(roomId, noteId))?.text === UNDO_HERS, "saved again from there, her words are kept", 10_000);
+	await waitUntil(async () => (await row.locator(".note-problem").count()) === 0, "with nothing said against them", 10_000);
 	await closeContext(page.context());
-	ok("a note saved while another change of it is undone in History: her words, landing after the Undo, are kept and shown");
+	ok("a note saved while another change of it is undone in History: her words are not lost and not put over it unseen, and one press saves them");
+}
+
+/**
+ * Two windows on one note. Words finished here over what the note said before the other window changed it are not saved
+ * over that; both show. A field open with nothing typed takes the other window's words, and closing it changes nothing.
+ */
+async function checkTwoWindowsOneNote(browser: Browser, roomId: string): Promise<void> {
+	const noteId = await seedNote(roomId, "fact", TWO_FIRST);
+	const elsewhere = async (text: string) => {
+		const changed = await requestJson(`/api/persistent-agents/${roomId}/memory/entries/${noteId}`, { method: "PUT", body: JSON.stringify({ text }) });
+		assert(changed.status === 200, `the other window's change: ${changed.status}`);
+	};
+	const page = await newPage(browser);
+	await enter(page, TICKS_ROOM);
+	await openPanel(page);
+	await toMemory(page);
+	const row = memoryPanel(page).locator(`.note[data-note="${noteId}"]`);
+	await row.locator(".note-words").click();
+	await elsewhere(TWO_ELSEWHERE);
+	await waitUntil(async () => (await typed(row).inputValue()) === TWO_ELSEWHERE, "a field nobody typed in takes the other window's words", 10_000);
+	await typed(row).press("Escape");
+	await page.waitForTimeout(500);
+	assert((await storedNote(roomId, noteId))?.text === TWO_ELSEWHERE && (await row.locator(".note-problem").count()) === 0, "closed, it changes nothing and says nothing");
+	// The save is held on its way, as where the connection is slow, and the other window's lands first.
+	const first = await holdFirstChange(page, noteId);
+	await row.locator(".note-words").click();
+	await typed(row).fill(TWO_HERS);
+	await typed(row).press("Enter");
+	await waitUntil(() => first.held(), "her words are on their way", 10_000);
+	await elsewhere(TWO_LATER);
+	first.release();
+	await waitUntil(async () => (await row.locator(".note-refused").count()) === 1 && (await row.locator(".note-words").innerText()) === TWO_LATER, "the note shows the other window's words, and hers beside them", 10_000);
+	assert((await row.locator(".note-refused").innerText()).includes(TWO_HERS) && (await storedNote(roomId, noteId))?.text === TWO_LATER, "nothing was saved over the other window's words");
+	await row.getByRole("button", { name: "Discard", exact: true }).click();
+	await closeContext(page.context());
+	ok("one note changed in two windows: the later save takes neither one's words without a word, and a field nobody typed in follows");
 }
 
 /**
@@ -1519,12 +1619,12 @@ async function checkUndoAfterArchiveOverRefusedWords(browser: Browser, roomId: s
 	await typed(row).fill(UNDO_ARCHIVED_WORDS);
 	await typed(row).press("Enter");
 	await waitUntil(() => first.held(), "the new words are on their way", 10_000);
-	await rowAction(row, "Archive");
+	await rowAction(row, "Forget");
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
 	const restored = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith(`/memory/archive/${noteId}/restore`), { timeout: 10_000 });
 	await first.refuse();
 	assert((await restored).ok(), "the note is brought back once the archive has gone through");
-	await waitUntil(async () => await row.locator(".note-saving").count() === 0, "every change of the note has its answer", 10_000);
+	await waitUntil(async () => await row.locator(".note-state", { hasText: "Saving" }).count() === 0, "every change of the note has its answer", 10_000);
 	const stored = await storedNote(roomId, noteId);
 	assert(stored?.text === UNDO_ARCHIVED_WORDS, `the note is back among the notes with her words, got ${JSON.stringify(stored)}`);
 	assert(await typed(row).count() === 0, `the note is not opened to type words the archive has saved, got it open with ${await typed(row).count() ? JSON.stringify(await typed(row).inputValue()) : "nothing"}`);
@@ -1534,8 +1634,8 @@ async function checkUndoAfterArchiveOverRefusedWords(browser: Browser, roomId: s
 }
 
 /**
- * A note saved, opened again while that save is held, other words typed and Escape pressed: those go, and when the
- * held save is refused, her note opens again with the words she saved, said not saved, and they are kept once saved.
+ * A note saved, opened again while that save is held, other words typed and Escape pressed: those are the newest, so
+ * they are the ones kept, also when the held save is refused.
  */
 async function checkEscapeWhileWordsHeld(browser: Browser, roomId: string): Promise<void> {
 	const noteId = await seedNote(roomId, "fact", ESC_NOTE);
@@ -1554,15 +1654,11 @@ async function checkEscapeWhileWordsHeld(browser: Browser, roomId: string): Prom
 	await typed(row).fill(ESC_OTHER);
 	await typed(row).press("Escape");
 	await typed(row).waitFor({ state: "detached", timeout: 5_000 });
-	const reread = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/${roomId}/memory/entries`), { timeout: 10_000 });
 	await first.refuse();
-	await reread;
-	await waitUntil(async () => (await typed(row).count()) === 1 && (await typed(row).inputValue()) === ESC_HELD && await row.locator(".note-problem").count() === 1, "her note opens again with the words she saved, said not saved", 10_000);
-	assert((await storedNote(roomId, noteId))?.text === ESC_NOTE, "the refused words are not saved, nor the words left with Escape");
-	await typed(row).press("Enter");
-	await waitUntil(async () => (await storedNote(roomId, noteId))?.text === ESC_HELD, "saved again, her words are kept", 10_000);
+	await waitUntil(async () => (await storedNote(roomId, noteId))?.text === ESC_OTHER, "the newest words are kept though the save before them was refused", 10_000);
+	await waitUntil(async () => (await row.locator(".note-words").innerText()).trim() === ESC_OTHER && await row.locator(".note-problem").count() === 0, "and the note shows them, with nothing said against them", 10_000);
 	await closeContext(page.context());
-	ok("a note saved, opened again while that save was on its way and left with Escape, the save then refused: it opens again with her saved words, kept once saved");
+	ok("a note saved, opened again while that save was on its way, given other words and closed with Escape, the first save then refused: the newest words are kept");
 }
 
 /**
@@ -1615,7 +1711,7 @@ async function checkUndoBeforeArchiveAnswer(browser: Browser, roomId: string, la
 	const row = memoryPanel(page).locator(`.note[data-note="${noteId}"]`);
 	await row.waitFor({ timeout: 10_000 });
 	reads.hold();
-	await rowAction(row, "Archive");
+	await rowAction(row, "Forget");
 	await waitUntil(() => first.held(), "the archive is done and its answer held", 10_000);
 	await waitUntil(() => reads.held() >= 1, "the read the archive caused is held", 10_000);
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
@@ -1658,7 +1754,7 @@ async function checkUndoRefusedAfterDelete(browser: Browser, roomId: string): Pr
 	await toMemory(page);
 	const row = memoryPanel(page).locator(`.note[data-note="${noteId}"]`);
 	await row.waitFor({ timeout: 10_000 });
-	await rowAction(row, "Archive");
+	await rowAction(row, "Forget");
 	await waitUntil(() => first.held(), "the archive is done and its answer held", 10_000);
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
 	await row.locator(".note-words").filter({ hasText: UNDO_REFUSED_NOTE }).waitFor({ timeout: 10_000 });
@@ -1698,7 +1794,7 @@ async function checkArchiveAfterRefusedWords(browser: Browser, roomId: string): 
 	await typed(row).fill(REFUSED_WORDS);
 	await typed(row).press("Enter");
 	await waitUntil(() => held !== null, "the new words are on their way", 10_000);
-	await rowAction(row, "Archive");
+	await rowAction(row, "Forget");
 	const archived = page.waitForResponse((response) => response.request().method() === "DELETE" && new URL(response.url()).pathname.endsWith(`/memory/entries/${noteId}`), { timeout: 10_000 });
 	await held!.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "The room is answering. Try again when it's done.", code: "busy" }) });
 	assert((await archived).ok(), "the archive goes through once the words are refused");
@@ -1769,7 +1865,7 @@ async function refusedWithPanelClosed(browser: Browser, roomId: string, note: st
 	await typed(row).fill(words);
 	await typed(row).press("Enter");
 	await waitUntil(() => first.held(), "the new words are on their way", 10_000);
-	await memoryPanel(page).getByRole("button", { name: "Close memory" }).click();
+	await closeRoomPanel(page);
 	await memoryPanel(page).waitFor({ state: "detached", timeout: 10_000 });
 	const reread = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/${roomId}/memory/entries`), { timeout: 10_000 });
 	await first.refuse();
@@ -1790,7 +1886,7 @@ async function checkWordsKeptAcrossPanelClose(browser: Browser, roomId: string):
 	assert(await typed(row).inputValue() === CLOSED_REFUSED_WORDS, "her note opens with her words");
 	await typed(row).press("Enter");
 	await waitUntil(async () => (await storedNote(roomId, noteId))?.text === CLOSED_REFUSED_WORDS, "saved again, her words are kept", 10_000);
-	await waitUntil(async () => (await row.locator(".note-problem, .note-saving").count()) === 0, "saved, the note no longer says they weren't saved", 10_000);
+	await waitUntil(async () => (await row.locator(".note-problem").count()) === 0 && !(await row.locator(".note-state").allInnerTexts()).join().includes("Saving"), "saved, the note no longer says they weren't saved", 10_000);
 	await closeContext(page.context());
 	ok("a note given new words, the panel closed while they were on their way, the words then refused: the panel opened again shows them on her note, and kept once saved");
 }
@@ -1944,7 +2040,7 @@ async function checkDeleteTakesOlderText(browser: Browser): Promise<void> {
 }
 
 /**
- * Archived notes lists an older value kept as history with the words it is kept under and no Bring back; Delete for
+ * Archived notes lists an older value kept as history with the words it is kept under and no Put back; Delete for
  * good takes its row and its words from the room's files, and Delete all, asked with the count of every row, leaves
  * the archive file with no row.
  */
@@ -1960,11 +2056,11 @@ async function checkOlderValuesListed(browser: Browser, roomId: string): Promise
 	const line = archiveRowMeta("2026-10-02", "history", { learned: "2026-06-01", until: "2026-10-01" });
 	assert((await older.innerText()).includes(line), `the older value says what it is, got ${JSON.stringify(await older.innerText())}`);
 	await older.hover();
-	assert(await older.getByRole("button", { name: "Bring back", exact: true }).count() === 0, "an older value offers no Bring back");
+	assert(await older.getByRole("button", { name: "Put back", exact: true }).count() === 0, "an older value offers no Put back");
 	assert(await older.getByRole("button", { name: archiveDeleteCopy(false).label, exact: true }).count() === 1, "an older value offers Delete for good");
 	const ordinary = archiveFold(page).locator(".note").filter({ hasText: OLDER_VALUE_ARCHIVED });
 	await ordinary.hover();
-	assert(await ordinary.getByRole("button", { name: "Bring back", exact: true }).count() === 1, "an archived note of its own keeps Bring back");
+	assert(await ordinary.getByRole("button", { name: "Put back", exact: true }).count() === 1, "an archived note of its own keeps Put back");
 	await older.getByRole("button", { name: archiveDeleteCopy(false).label, exact: true }).click();
 	// The room's files are read once the delete is answered: until then its own record of the erase still names the words.
 	const deleted = () => page.waitForResponse((answer) => answer.request().method() === "POST" && new URL(answer.url()).pathname.endsWith("/memory/archive/delete"));
@@ -1987,7 +2083,7 @@ async function checkOlderValuesListed(browser: Browser, roomId: string): Promise
 	assert(holding.length === 0, `no file of the room holds a deleted row's words: ${holding.join(", ")}`);
 	assert(await noteRow(page, OLDER_VALUE_NOTE).count() === 1, "the note in use stays");
 	await closeContext(page.context());
-	ok("Archived notes lists an older value with its line and no Bring back; its Delete for good takes its row and words from the room's files, and Delete all, asked with every row's count, leaves no archive row");
+	ok("Archived notes lists an older value with its line and no Put back; its Delete for good takes its row and words from the room's files, and Delete all, asked with every row's count, leaves no archive row");
 }
 
 /**
@@ -2089,7 +2185,7 @@ async function checkDeleteKeepsItsQuestion(browser: Browser, one: { roomId: stri
 	let sent = sentDelete(page);
 	await row.locator(".note-sure").getByRole("button", { name: "Delete", exact: true }).click();
 	const body = (await sent).postDataJSON() as { ids: string[]; inUse: string[] };
-	assert(JSON.stringify(body) === JSON.stringify({ ids: [one.inUseIds[0]], inUse: [one.inUseIds[0]] }), `the press sends the row as its question showed it, got ${JSON.stringify(body)}`);
+	assert(JSON.stringify(body) === JSON.stringify({ ids: [one.inUseIds[0]], inUse: [one.inUseIds[0]], over: [{ id: one.inUseIds[0], text: FILED_TWICE_ARCHIVED }] }), `the press sends the row as its question showed it, got ${JSON.stringify(body)}`);
 	const refused = archiveFold(page).locator(".note-problem");
 	await refused.waitFor({ timeout: 10_000 });
 	assert((await refused.innerText()).trim() === DELETE_CHANGED_SENTENCE, `the archive says why nothing was deleted, got ${JSON.stringify(await refused.innerText())}`);
@@ -2169,15 +2265,15 @@ async function checkBudgetFollowsNotes(browser: Browser, roomId: string): Promis
 	await enter(page, BUDGET_ROOM);
 	await page.waitForLoadState("networkidle");
 	holding = true;
-	await page.getByRole("button", { name: "Room settings" }).click();
+	await openSettingsHere(page);
 	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Memory$/ }).first().click();
 	const pane = page.locator(".room-maintenance-section");
-	await waitUntil(async () => (await pane.innerText()).includes(MEMORY_BUDGET_LINE), "the size row shows");
 	await waitUntil(() => release !== null, "[setup] the pane's first read is held");
 	holding = false;
 	assert(await pane.locator(".memory-budget-over").count() === 0, "two notes fit");
 	await addNote(roomId, "Yard", BUDGET_THIRD);
 	await pane.locator(".memory-budget-over").waitFor({ timeout: 10_000 });
+	assert(await pane.locator(".memory-budget-slider").count() === 1, "over its size, the row that changes it shows");
 	await release!();
 	await page.waitForLoadState("networkidle");
 	assert(await pane.locator(".memory-budget-over").count() === 1, "the pane's first read, answered late, never takes the newer size off the screen");
@@ -2214,7 +2310,7 @@ async function holdReadAfter(page: Page, after: string, path: string): Promise<(
 	};
 }
 
-/** A read that a Bring back started and that arrives after her own edit never takes the edit off the screen. */
+/** A read that a Put back started and that arrives after her own edit never takes the edit off the screen. */
 async function checkLateRead(browser: Browser): Promise<void> {
 	const page = await newPage(browser);
 	await enter(page, LATE_ROOM);
@@ -2222,13 +2318,13 @@ async function checkLateRead(browser: Browser): Promise<void> {
 	await toMemory(page);
 	await noteRow(page, LATE_KEPT).waitFor({ timeout: 10_000 });
 
-	// Bring back's read of the notes is held past an edit.
+	// Put back's read of the notes is held past an edit.
 	const releaseNotes = await holdReadAfter(page, "/restore", "/memory/entries");
 	await openArchive(page);
 	const archived = archiveFold(page).locator(".note").filter({ hasText: LATE_ARCHIVED });
 	await archived.hover();
-	await archived.getByRole("button", { name: "Bring back", exact: true }).click();
-	await waitUntil(async () => (await archived.count()) === 0, "Bring back takes the note out of Archived notes");
+	await archived.getByRole("button", { name: "Put back", exact: true }).click();
+	await waitUntil(async () => (await archived.count()) === 0, "Put back takes the note out of Archived notes");
 	await typed(await openNote(page, LATE_KEPT)).fill(LATE_EDITED);
 	await page.keyboard.press("Enter");
 	await noteRow(page, LATE_EDITED).waitFor({ timeout: 10_000 });
@@ -2236,7 +2332,7 @@ async function checkLateRead(browser: Browser): Promise<void> {
 	await waitUntil(async () => await noteRow(page, LATE_ARCHIVED).count() === 1, "the restored note shows");
 	assert(await noteRow(page, LATE_EDITED).count() === 1 && await noteRow(page, LATE_KEPT).count() === 0, `the edit stays on screen after a read from before it, got ${JSON.stringify(await shownTopics(page))}`);
 	await closeContext(page.context());
-	ok("a read a Bring back started that arrives after her edit keeps the edit on screen, and the note brought back");
+	ok("a read a Put back started that arrives after her edit keeps the edit on screen, and the note brought back");
 }
 
 /** Archived notes read again after a Delete for good there, held while another window deletes a second note: it never comes back. */
@@ -2337,7 +2433,7 @@ async function checkDraftsKept(browser: Browser, roomId: string): Promise<void> 
 	await aRow.locator(".note-words").click();
 	await typed(aRow).waitFor({ timeout: 5_000 });
 	// Left by the line above it, so nothing below moves under the pointer.
-	await addLine(page).click();
+	await (await openAddLine(page)).click();
 	await typed(aRow).waitFor({ state: "detached", timeout: 5_000 });
 	// The other note too long to save, its line saying so, when the refusal comes.
 	const otherFirst = `${DRAFT_B} ${"Badges at the desk. ".repeat(1_100)}`;
@@ -2356,7 +2452,7 @@ async function checkDraftsKept(browser: Browser, roomId: string): Promise<void> 
 	// An archive refused while another note is open.
 	const archived = `${DRAFT_A} Ask the porter on duty.`;
 	await typed(aRow).fill(archived);
-	await aRow.getByRole("button", { name: "Archive", exact: true }).click();
+	await rowAction(aRow, "Forget");
 	const otherNext = `${DRAFT_B} Badges at the side desk.`;
 	await typed(await openNote(page, DRAFT_B)).fill(otherNext);
 	await refuse("DELETE");
@@ -2474,8 +2570,8 @@ async function checkForgottenStaysGone(browser: Browser): Promise<void> {
 	// An open item ticked off here keeps its row and words a few seconds; forgotten meanwhile in another window, the row
 	// and its words go as soon as this page reads the change, not when those seconds end.
 	const ticked = "Collect the visitor badges.";
-	await addLine(page).fill(ticked);
-	await pickTopic(memoryPanel(page).locator(".note-add").first(), "Open items");
+	await (await openAddLine(page)).fill(ticked);
+	await pickTopic(memoryPanel(page).locator(".note-add").first(), "Still to do");
 	await addLine(page).press("Enter");
 	const tickedRow = noteRow(page, ticked);
 	let tickSaved = false;
@@ -2493,7 +2589,7 @@ async function checkForgottenStaysGone(browser: Browser): Promise<void> {
 	// A Pin whose answer comes only after the note was forgotten in another window, and after this page has read that,
 	// never puts the forgotten note back on screen.
 	const pinned = "The loading bay closes at four.";
-	await addLine(page).fill(pinned);
+	await (await openAddLine(page)).fill(pinned);
 	await addLine(page).press("Enter");
 	const pinnedRow = noteRow(page, pinned);
 	await pinnedRow.waitFor({ timeout: 10_000 });
@@ -2537,7 +2633,7 @@ async function checkUndoAnswerAfterForget(browser: Browser, roomId: string): Pro
 	await toMemory(page);
 	const row = memoryPanel(page).locator(`.note[data-note="${noteId}"]`);
 	await row.waitFor({ timeout: 10_000 });
-	await rowAction(row, "Archive");
+	await rowAction(row, "Forget");
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
 	await waitUntil(() => release !== null, "the restore is done and its answer held", 10_000);
 	// The read the Forget causes: sent after the Forget, and without the note.
@@ -2638,8 +2734,9 @@ async function checkViewOnlyDevice(browser: Browser): Promise<void> {
 			await page.route(/\/api\/remote\/client-context$/, (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability, sharedServer: false }) }));
 		});
 		if (capability === "read-only") {
-			// A device that may only look can't go into a room: its door opens the room's notes to read.
+			// A device that may only look can't go into a room: its door opens the room to read, with its notes behind Memory.
 			await page.locator(".persistent-agent-card").filter({ hasText: NOTES_ROOM }).getByRole("link").click();
+			await page.locator(".look-room").getByRole("button", { name: "Memory" }).click();
 			await memoryPanel(page).waitFor({ timeout: 15_000 });
 		} else {
 			await enter(page, NOTES_ROOM);
@@ -2650,7 +2747,7 @@ async function checkViewOnlyDevice(browser: Browser): Promise<void> {
 		const actions = await noteControls(page).count();
 		await toView(page, "history");
 		await changeRows(page).first().waitFor({ timeout: 10_000 });
-		const undos = await memoryPanel(page).getByRole("button", { name: /^(Undo|Redo): / }).count();
+		const undos = await memoryPanel(page).getByRole("button", { name: /^(Undo|Put back): / }).count();
 		assert(capability === "read-only" ? actions === 0 && undos === 0 : actions > 0 && undos > 0, `a ${capability} device: ${actions} note actions, ${undos} Undo buttons`);
 		await closeContext(page.context());
 	}
@@ -2682,40 +2779,41 @@ async function lookOnlyDevice(page: Page, refused: string[]): Promise<void> {
 }
 
 /**
- * A device that may only look can't open a room (every way in saves its conversation), so a room's name on Home opens
- * its memory over the page: Notes and Changes, no action, no write, and the page stays where it is.
+ * A device that may only look can't open a room (every way in saves its conversation), so a room's name on All rooms opens
+ * the room to read, with its memory behind Memory: Notes and Changes, no action, no write.
  */
-async function checkLookOnlyFromHome(browser: Browser): Promise<void> {
+async function checkLookOnlyFromAllRooms(browser: Browser): Promise<void> {
 	const rooms = (await requestJson("/api/persistent-agents")).body as Array<{ id: string; displayName: string }>;
 	const item = await requestJson(`/api/persistent-agents/${rooms.find((room) => room.displayName === NOTES_ROOM)!.id}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "item", text: "Ask for new pallet rates." }) });
-	assert(item.status === 200, `an open item for Home: ${item.status}`);
+	assert(item.status === 200, `an open item for All rooms: ${item.status}`);
 	for (const options of [desktop(), phone()]) {
 		const at = options.isMobile ? "phone" : "desktop";
 		const refused: string[] = [];
 		const page = await newPage(browser, options, (page) => lookOnlyDevice(page, refused));
-		await page.evaluate(() => { location.hash = "#/"; });
-		const link = page.locator(".home-group").filter({ hasText: "Ask for new pallet rates." }).getByRole("button", { name: NOTES_ROOM, exact: true });
+		await page.evaluate(() => { location.hash = "#/rooms"; });
+		const link = page.locator(options.isMobile ? ".room-row" : ".rooms-sidebar li").filter({ hasText: NOTES_ROOM }).getByRole("link").first();
 		await link.waitFor({ timeout: 20_000 });
-		assert(await page.locator(".home-tick, .home-start, .memory-ask-box").count() === 0, `${at}: a look-only device can't tick an item, start on it or ask`);
+		assert(await page.locator(".home-page").locator(".home-tick, .memory-ask-box").count() === 0, `${at}: a look-only device can't tick an item, start on it or ask`);
 		// What the page did before the link (a room it remembers, say) is not the link's.
 		refused.length = 0;
 		await link.click();
+		await page.locator(".look-room").getByRole("button", { name: "Memory" }).click();
 		await noteRow(page, SIGN).waitFor({ timeout: 10_000 }).catch(async () => {
 			throw new Error(`${at}: the link on a look-only device showed no notes; refused ${JSON.stringify(refused)}; the page reads ${JSON.stringify((await page.locator("body").innerText()).slice(0, 300))}`);
 		});
-		assert(await memoryPanel(page).locator(".panel-tabs").count() === 0, `${at}: over Home the panel has no Files tab`);
-		assert(await page.locator(".home-open").isVisible(), `${at}: Home stays behind the panel`);
+		assert(await memoryPanel(page).locator(".panel-tabs").count() === 0, `${at}: over the room it reads the panel has no Files tab`);
+		assert(await page.locator(".look-room").isVisible(), `${at}: the room's page stays behind the panel`);
 		const actions = await noteControls(page).count();
 		await toView(page, "history");
 		await changeRows(page).first().waitFor({ timeout: 10_000 });
-		const undos = await memoryPanel(page).getByRole("button", { name: /^(Undo|Redo): / }).count();
+		const undos = await memoryPanel(page).getByRole("button", { name: /^(Undo|Put back): / }).count();
 		assert(actions === 0 && undos === 0, `${at}: a look-only device gets no action, got ${actions} note actions and ${undos} Undo or Redo`);
 		assert(refused.length === 0, `${at}: reading a room's memory asks for nothing a look-only device may not do, got ${JSON.stringify(refused)}`);
 		await page.keyboard.press("Escape");
 		await memoryPanel(page).waitFor({ state: "detached", timeout: 5_000 });
 		await closeContext(page.context());
 	}
-	ok("on a device that may only look, a room's name on Home shows its Notes and Changes over the page, with no action and nothing it may not do");
+	ok("on a device that may only look, a room's name on All rooms opens it to read, and Memory shows its Notes and Changes, with no action and nothing it may not do");
 }
 
 /** A member of a shared room, as a shared server says it, and the room's owner beside. */
@@ -2733,7 +2831,7 @@ async function checkMember(browser: Browser): Promise<void> {
 		const actions = await noteControls(page).count();
 		await toView(page, "history");
 		await changeRows(page).first().waitFor({ timeout: 10_000 });
-		const undos = await memoryPanel(page).getByRole("button", { name: /^(Undo|Redo): / }).count();
+		const undos = await memoryPanel(page).getByRole("button", { name: /^(Undo|Put back): / }).count();
 		assert(role === "member" ? actions === 0 && undos === 0 : actions > 0 && undos > 0, `the room's ${role}: ${actions} note actions, ${undos} Undo buttons`);
 		// An empty room tells a member how notes come, and offers "add one yourself" only to whoever has Add a note.
 		await home(page);
@@ -2741,9 +2839,9 @@ async function checkMember(browser: Browser): Promise<void> {
 		await openPanel(page);
 		await toMemory(page);
 		await toView(page, "notes");
-		const empty = memoryPanel(page).locator(".memory-notes-line");
+		const empty = memoryPanel(page).locator(".place-empty p");
 		await empty.waitFor({ timeout: 10_000 });
-		assert((await empty.innerText()).trim() === notesEmptySentence(role !== "member"), `an empty room's Notes for its ${role}: ${JSON.stringify(await empty.innerText())}`);
+		assert((await empty.innerText()).trim() === (role === "member" ? EMPTY_LINE_VIEW : EMPTY_LINE), `an empty room's Notes for its ${role}: ${JSON.stringify(await empty.innerText())}`);
 		await page.unrouteAll({ behavior: "ignoreErrors" });
 		await closeContext(page.context());
 	}
@@ -2769,7 +2867,7 @@ async function runsOut(page: Page, at: string): Promise<string[]> {
 		const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
 		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 			const text = (node.textContent ?? "").trim();
-			if (!text || !node.parentElement || !shown(node.parentElement)) continue;
+			if (!text || !node.parentElement || !shown(node.parentElement) || node.parentElement.closest(".sr-only")) continue;
 			const range = document.createRange();
 			range.selectNodeContents(node);
 			// A line cut with "…" shows only as far as its own box.
@@ -2783,6 +2881,8 @@ async function runsOut(page: Page, at: string): Promise<string[]> {
 					// An open menu is drawn over the notes: what lies under it is covered, not crossed.
 					const menu = (element: Node) => element.parentElement?.closest(".topic-pick-menu") ?? (element instanceof Element ? element.closest(".topic-pick-menu") : null);
 					if (control.contains(node) || menu(control) !== menu(node)) continue;
+					// What a row can do shows only under the pointer: on a ground of its own that covers the words' end.
+					if (control.closest(".note-acts") && !node.parentElement.closest(".note-acts")) continue;
 					if (Math.min(rect.right, box.right) - Math.max(rect.left, box.left) > 0.5 && Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top) > 0.5) out.push(`"${text.slice(0, 40)}" lies on ${control.tagName.toLowerCase()} "${(control.textContent || control.getAttribute("aria-label") || "").trim().slice(0, 30)}"`);
 				}
 			}
@@ -2831,13 +2931,14 @@ async function checkLook(browser: Browser): Promise<void> {
 		problems.push(...await runsOut(page, `${where}, notes`));
 		// The archive is read after the notes.
 		await archiveFold(page).locator(".note-topic-name").waitFor({ timeout: 10_000 });
-		await atLeast(4.5, { "a note's words": ".note[data-note] .memory-entry-text", "a topic's name": ".note-topic-name", "the archive's name": ".note-archive-fold .note-topic-name", "the files' tab, not chosen": ".memory-panel .panel-tabs [aria-selected=\"false\"]" });
-		await atLeast(3, { "History's clock": ".memory-panel .att-head [aria-label=\"History\"]", "the line's plus": ".note-add > label > svg" });
+		await atLeast(4.5, { "a note's words": ".note[data-note] .memory-entry-text", "a topic's name": ".note-topic > h3 > span", "the archive's name": ".note-archive-fold .note-topic-name", "the files' tab, not chosen": (await page.locator(".room-places").isVisible()) ? ".room-places [aria-selected=\"false\"]" : ".memory-panel .panel-tabs [aria-selected=\"false\"]" });
+		await atLeast(3, { "the panel's menu": ".memory-more svg" });
 		// The chosen tab stands off its strip, in both themes, as the app's other segments do (1.12:1 in light, its least);
 		// on a phone each tab is a finger's height.
 		problems.push(...(await memoryPanel(page).evaluate((panel, onPhone) => {
 			const out: string[] = [];
-			const strip = panel.querySelector(".panel-tabs")!;
+			// On a phone the tabs stand under the room's name, not in the panel.
+			const strip = [...document.querySelectorAll(".room-places")].find((places) => places.getClientRects().length > 0) ?? panel.querySelector(".panel-tabs")!;
 			const chosen = strip.querySelector("[aria-selected=\"true\"]")!;
 			const other = strip.querySelector("[aria-selected=\"false\"]")!;
 			const [a, b] = [getComputedStyle(chosen), getComputedStyle(other)];
@@ -2857,11 +2958,11 @@ async function checkLook(browser: Browser): Promise<void> {
 			problems.push(...[...new Set(short)].map((line) => `${where}, ${what}: ${line}`));
 		};
 		await reach("the notes", ".att-head button, .note-acts button, .note-topic > h3 > .note-act, .memory-note-tick");
-		// The searches and the boxes: 32 tall with a mouse; on a phone 44 tall with 16 px text.
+		// The notes' search over their cards: 36 tall with a mouse; on a phone 44 tall with 16 px text.
 		const search = await searchBox(page);
 		const field = (locator: Locator) => locator.evaluate((element): [number, string] => [Math.round(element.getBoundingClientRect().height), getComputedStyle(element).fontSize]);
 		const [height, size] = await field(search);
-		if (onPhone ? height < 44 || size !== "16px" : height !== 32) problems.push(`${where}: the notes' search ${height} tall at ${size}`);
+		if (onPhone ? height < 44 || size !== "16px" : height !== 36) problems.push(`${where}: the notes' search ${height} tall at ${size}`);
 		const placeholder = async (box: Locator) => {
 			const ratio = await box.evaluate((field) => {
 				const probe = document.createElement("span");
@@ -2884,7 +2985,7 @@ async function checkLook(browser: Browser): Promise<void> {
 		await search.fill("zebra-no-match");
 		await memoryPanel(page).getByText(notesNoMatchSentence("zebra-no-match"), { exact: true }).waitFor({ timeout: 5_000 });
 		problems.push(...await runsOut(page, `${where}, a search with no match`));
-		await atLeast(4.5, { "no match": ".memory-notes-line", "the search's words": ".memory-head-search" });
+		await atLeast(4.5, { "no match": ".memory-notes-line", "the search's words": ".memory-search" });
 		// A match is marked in the note's own words: the note's size, the app's tint, never the browser's yellow.
 		await search.fill("rates");
 		const mark = memoryPanel(page).locator(".note .memory-entry-text mark").first();
@@ -2893,41 +2994,44 @@ async function checkLook(browser: Browser): Promise<void> {
 		if (markSize !== textSize) problems.push(`${where}: a search match at ${markSize}, its note at ${textSize}`);
 		if (markFill === "rgb(255, 255, 0)") problems.push(`${where}: a search match on the browser's own yellow`);
 		await atLeast(4.5, { "a search match": ".note .memory-entry-text mark" });
-		// In the Mac app the panel's head drags the window, and the search in it takes the caret, as its buttons click.
+		// In the Mac app the panel's head drags the window, and its buttons click.
 		if (!onPhone) {
 			const regions = await memoryPanel(page).evaluate((panel) => {
 				document.documentElement.classList.add("desktop-app-mac");
 				const region = (element: Element | null) => (element ? getComputedStyle(element).getPropertyValue("-webkit-app-region") : "missing");
-				const found = { head: region(panel.querySelector(".att-head")), search: region(panel.querySelector(".att-head input")), buttons: [...panel.querySelectorAll(".att-head button")].map(region) };
+				const found = { head: region(panel.querySelector(".att-head")), buttons: [...panel.querySelectorAll(".att-head button")].map(region) };
 				document.documentElement.classList.remove("desktop-app-mac");
 				return found;
 			});
-			if (regions.head !== "drag" || regions.search !== "no-drag" || regions.buttons.length === 0 || regions.buttons.some((each) => each !== "no-drag")) problems.push(`${where}: in the Mac app the head and its search: ${JSON.stringify(regions)}`);
+			if (regions.head !== "drag" || regions.buttons.length === 0 || regions.buttons.some((each) => each !== "no-drag")) problems.push(`${where}: in the Mac app the head and its buttons: ${JSON.stringify(regions)}`);
 		}
 		await page.keyboard.press("Escape");
-		await placeholder(addLine(page));
-		await addLine(page).fill(LONG_NOTE);
+		await placeholder(await openAddLine(page));
+		await (await openAddLine(page)).fill(LONG_NOTE);
 		problems.push(...await runsOut(page, `${where}, the line that adds`));
 		if (onPhone && (await field(addLine(page)))[1] !== "16px") problems.push(`${where}: the line that adds at ${(await field(addLine(page)))[1]}`);
 		await reach("the line that adds", ".note-add .note-foot button");
 		await atLeast(4.5, { "the topic a note goes to": ".note-add .topic-pick .note-act" });
 		// Saved, the note just added sits on its tint: its words keep 4.5:1 against it.
-		await addLine(page).fill(`Look check ${where}.`);
+		await (await openAddLine(page)).fill(`Look check ${where}.`);
 		await memoryPanel(page).locator(".note-add").first().getByRole("button", { name: "Save", exact: true }).click();
 		await memoryPanel(page).locator(".note.is-new").waitFor({ timeout: 10_000 });
 		await atLeast(4.5, { "a note just added": ".note.is-new .memory-entry-text" });
-		// An open note: its field is as wide and as large as its words were, and what it can do stands under it.
+		// An open note: its field is at least as wide as its words were, and as large, and what it can do stands under it.
 		const closed = noteRow(page, LONG_WORD).locator(".note-words");
 		const [wide, large] = await closed.evaluate((element): [number, string] => [Math.round(element.getBoundingClientRect().width), getComputedStyle(element).fontSize]);
 		const long = await openNote(page, LONG_WORD);
 		const [typedWide, typedLarge] = await typed(long).evaluate((element): [number, string] => [Math.round(element.getBoundingClientRect().width), getComputedStyle(element).fontSize]);
-		if (Math.abs(typedWide - wide) > 1 || typedLarge !== large || (onPhone && typedLarge !== "16px")) problems.push(`${where}: a note's words ${wide} wide at ${large}, typed ${typedWide} at ${typedLarge}`);
+		// Open for typing it takes the room its buttons stood in.
+		if (typedWide < wide || typedLarge !== large || (onPhone && typedLarge !== "16px")) problems.push(`${where}: a note's words ${wide} wide at ${large}, typed ${typedWide} at ${typedLarge}`);
 		problems.push(...await runsOut(page, `${where}, an open note`));
-		await reach("an open note", ".note-foot button");
-		await atLeast(4.5, { "where a note came from": ".note-from", "a note's topic": ".note.is-open .topic-pick .note-act" });
-		await atLeast(3, { "an open note's Archive": ".note-foot [aria-label=\"Archive\"]", "an open note's Pin": ".note-foot [aria-label=\"Pin\"]" });
-		await long.locator(".topic-pick > .note-act").click();
-		await long.getByRole("menu").waitFor({ timeout: 5_000 });
+		await reach("an open note", ".note-line-ends button");
+		await atLeast(3, { "an open note's menu": ".note.is-open .note-more svg" });
+		await noteSource(long);
+		await atLeast(4.5, { "where a note came from": ".note-from" });
+		if (!(await long.getByRole("menu").isVisible())) await long.locator(".note-more > button").click();
+		await long.getByRole("menuitem", { name: "Move to…", exact: true }).click();
+		await long.getByRole("menu", { name: "Move to" }).waitFor({ timeout: 5_000 });
 		// The menu grows into place as it opens: measured once it stands still.
 		await long.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
 		problems.push(...await runsOut(page, `${where}, a note's topics`));
@@ -2936,24 +3040,25 @@ async function checkLook(browser: Browser): Promise<void> {
 		await page.keyboard.press("Escape");
 		await page.keyboard.press("Escape");
 		// A note just archived: its Undo, while it shows, is a finger's size and reads, as the sweep leaves it to this check.
-		const firstWords = (await memoryPanel(page).locator(".note[data-note]:not(.is-open) .memory-entry-text").first().innerText()).trim();
+		const firstWords = (await memoryPanel(page).locator(".note[data-note]:not(.is-open) .memory-entry-text").allInnerTexts()).map((words) => words.trim()).find((words) => words && !words.includes("\n"))!;
 		const goneRow = await openNote(page, firstWords);
 		const goneId = await goneRow.getAttribute("data-note");
-		await goneRow.locator('.note-foot [aria-label="Archive"]').click();
-		const goneUndo = memoryPanel(page).locator(`.note.is-gone[data-note="${goneId}"] button`);
+		await goneRow.locator(".note-more > button").click();
+		await goneRow.getByRole("menuitem", { name: "Forget", exact: true }).click();
+		const goneUndo = memoryPanel(page).locator(`.note.is-gone[data-note="${goneId}"] button`).filter({ hasText: "Undo" });
 		await goneUndo.waitFor({ timeout: 5_000 });
 		await reach("a gone note's Undo", ".note.is-gone button");
-		await atLeast(4.5, { "a gone note's Undo": ".note.is-gone button", "a gone note's line": ".note.is-gone > span" });
+		await atLeast(4.5, { "a gone note's Undo": ".note.is-gone button", "a gone note's words": ".note.is-gone q" });
 		await goneUndo.click();
 		await memoryPanel(page).locator(`.note[data-note="${goneId}"]:not(.is-gone)`).waitFor({ timeout: 10_000 });
-		// The last note's topics open where they can be seen, all of them.
+		// The last note's menu opens where it can be seen, all of it.
 		const last = memoryPanel(page).locator(".note[data-note]").last();
 		const lastNote = await openNote(page, (await last.locator(".memory-entry-text").innerText()).trim());
-		await lastNote.locator(".topic-pick > .note-act").click();
+		await lastNote.locator(".note-more > button").click();
 		const menu = lastNote.getByRole("menu");
 		await menu.waitFor({ timeout: 5_000 });
 		const [menuBottom, shownBottom] = await menu.evaluate((element): [number, number] => [element.getBoundingClientRect().bottom, Math.min(window.innerHeight, element.closest(".memory-panel-body")!.getBoundingClientRect().bottom)]);
-		if (menuBottom > shownBottom - 11.5) problems.push(`${where}: the last note's topics end ${Math.round(shownBottom - menuBottom)} px above the panel's edge, not 12`);
+		if (menuBottom > shownBottom - 11.5) problems.push(`${where}: the last note's menu ends ${Math.round(shownBottom - menuBottom)} px above the panel's edge, not 12`);
 		await page.keyboard.press("Escape");
 		await page.keyboard.press("Escape");
 		// The question before a note is deleted for good.
@@ -2975,19 +3080,20 @@ async function checkLook(browser: Browser): Promise<void> {
 		await scroll("end");
 		if (!(await onTop(memoryPanel(page).getByRole("button", { name: "Search", exact: true })))) problems.push(`${where}: scrolled, the history's search is gone from its head`);
 		await scroll("top");
-		// An undone change's words are in the grey of the line under it, so they never read as the note's wording now.
+		// An undone change's words are in the grey of its card's time, so they never read as the note's wording now.
 		const [undoneWords, liveWords, lineColour] = await memoryPanel(page).evaluate((panel) => {
 			const undone = panel.querySelector(".memory-change-undone")!.closest(".memory-change")!;
 			const live = [...panel.querySelectorAll(".memory-change")].find((row) => !row.querySelector(".memory-change-undone"))!;
-			return [getComputedStyle(undone.querySelector(".memory-change-words")!).color, getComputedStyle(live.querySelector(".memory-change-words")!).color, getComputedStyle(undone.querySelector(".memory-change-time")!).color];
+			return [getComputedStyle(undone.querySelector(".memory-change-words")!).color, getComputedStyle(live.querySelector(".memory-change-words")!).color, getComputedStyle(undone.closest(".memory-change-group")!.querySelector("header time")!).color];
 		});
-		if (undoneWords !== lineColour || undoneWords === liveWords) problems.push(`${where}: an undone change's words are ${undoneWords}, a live one's ${liveWords}, the line under it ${lineColour}`);
-		await atLeast(4.5, { "an undone change's words": ".memory-change-undone-row .memory-change-words", "a change's words": ".memory-change:not(.memory-change-undone-row) .memory-change-words", "a change's line": ".memory-change-time", "a day's head": ".memory-change-day", "Undone": ".memory-change-undone" });
+		if (undoneWords !== lineColour || undoneWords === liveWords) problems.push(`${where}: an undone change's words are ${undoneWords}, a live one's ${liveWords}, its card's time ${lineColour}`);
+		await atLeast(4.5, { "an undone change's words": ".memory-change-undone-row .memory-change-words", "a change's words": ".memory-change:not(.memory-change-undone-row) .memory-change-words", "a card's head": ".memory-change-group > header", "a day's head": ".memory-change-day", "Undone": ".memory-change-undone" });
 		// On a phone a change's Undo or Redo answers a finger over 44 px of height.
 		await reach("the history", ".memory-change-acts .rs-text-btn");
 		const changesSearch = await searchBox(page, "history");
 		const [changesHeight, changesSize] = await field(changesSearch);
-		if (changesHeight !== height || changesSize !== size) problems.push(`${where}: the history's search ${changesHeight} tall at ${changesSize}, the notes' ${height} at ${size}`);
+		// It stands in the head, as tall as the buttons there.
+		if (changesHeight !== (onPhone ? height : 32) || changesSize !== size) problems.push(`${where}: the history's search ${changesHeight} tall at ${changesSize}, the notes' ${height} at ${size}`);
 		await placeholder(changesSearch);
 		await page.keyboard.press("Escape");
 		// A refused Undo's line under its change.
@@ -3048,7 +3154,7 @@ const ITEM_UNDONE_REFUSED = "Mop the cold room floor.";
 const itemRow = (page: Page, itemId: string) => memoryPanel(page).locator(`.note[data-note="${itemId}"]`);
 /** What an archived row says while it leaves: its line, and whether Undo is there. */
 async function leavingLine(row: Locator): Promise<{ line: string; undo: number }> {
-	return { line: (await row.locator(":scope > span").innerText()).trim(), undo: await row.getByRole("button", { name: "Undo", exact: true }).count() };
+	return { line: await row.locator(":scope > span").evaluate((span) => (span.firstChild?.textContent ?? "").trim()), undo: await row.getByRole("button", { name: "Undo", exact: true }).count() };
 }
 
 /**
@@ -3067,10 +3173,10 @@ async function checkItemArchivedAtOnce(browser: Browser, roomId: string): Promis
 	await page.evaluate((id) => {
 		const seen = globalThis as unknown as { pressedAt?: number; shownAt?: number; leftAt?: number };
 		const rowNow = () => document.querySelector(`.memory-panel .note[data-note="${CSS.escape(id)}"]`);
-		document.addEventListener("click", (event) => { if ((event.target as Element).closest?.("[aria-label=Archive]")) seen.pressedAt = performance.now(); }, true);
+		document.addEventListener("click", (event) => { if ((event.target as Element).closest?.("button")?.textContent === "Forget") seen.pressedAt = performance.now(); }, true);
 		new MutationObserver(() => {
 			const now = rowNow();
-			if (seen.shownAt === undefined && now?.classList.contains("is-gone") && now.querySelector("button")?.textContent === "Undo") seen.shownAt = performance.now();
+			if (seen.shownAt === undefined && now?.classList.contains("is-gone") && [...now.querySelectorAll("button")].some((button) => button.textContent === "Undo")) seen.shownAt = performance.now();
 			if (seen.shownAt !== undefined && seen.leftAt === undefined && !now) seen.leftAt = performance.now();
 		}).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
 	}, itemId);
@@ -3078,7 +3184,7 @@ async function checkItemArchivedAtOnce(browser: Browser, roomId: string): Promis
 		const { pressedAt, shownAt, leftAt } = globalThis as unknown as { pressedAt?: number; shownAt?: number; leftAt?: number };
 		return { pressedAt, shownAt, leftAt };
 	});
-	await row.getByRole("button", { name: "Archive", exact: true }).click();
+	await rowAction(row, "Forget");
 	await waitUntil(() => first.held(), "the archive is done and its answer held", 10_000);
 	await waitUntil(async () => (await times()).shownAt !== undefined, "the item's row says it is archived, with Undo, before the server's answer", 5_000);
 	const pressed = await times();
@@ -3090,11 +3196,12 @@ async function checkItemArchivedAtOnce(browser: Browser, roomId: string): Promis
 		return focused?.textContent === "Undo" && focused.closest(".note.is-gone")?.getAttribute("data-note") === id;
 	}, itemId), "after the press the keyboard is on Undo", 5_000);
 	first.release();
-	await waitUntil(async () => (await leavingLine(row)).line === "Archived", "on the answer the row says Archived", 10_000);
+	await waitUntil(async () => (await leavingLine(row)).line === "Forgotten", "on the answer the row says Forgotten", 10_000);
 	assert((await leavingLine(row)).undo === 1, "on the answer Undo is still there");
+	await page.mouse.move(5, 5);
 	await waitUntil(async () => (await times()).leftAt !== undefined, "the archived item's row leaves", 20_000);
 	const left = await times();
-	assert(left.leftAt! - left.pressedAt! > 7_500 && left.leftAt! - left.pressedAt! < 12_000, `the row leaves when an archived note's does, eight seconds after the press, took ${Math.round(left.leftAt! - left.pressedAt!)} ms`);
+	assert(left.leftAt! - left.pressedAt! > 9_500 && left.leftAt! - left.pressedAt! < 14_000, `the row leaves when a forgotten note's does, ten seconds after the press, took ${Math.round(left.leftAt! - left.pressedAt!)} ms`);
 	assert(await storedNote(roomId, itemId) === undefined && await archivedHas(ITEMS_ROOM, ITEM_AT_ONCE), "the item is archived on the server");
 	await closeContext(page.context());
 	ok("an open item archived from its open row says so at once with Undo, the keyboard on it, Archived on the answer, and leaves when a note's row does");
@@ -3103,7 +3210,7 @@ async function checkItemArchivedAtOnce(browser: Browser, roomId: string): Promis
 /** The item's row back as an open item with these words, and the server's copy the same. */
 async function itemBackOpen(page: Page, roomId: string, itemId: string, words: string): Promise<void> {
 	const row = itemRow(page, itemId);
-	await waitUntil(async () => await row.locator(".note-words").filter({ hasText: words }).count() === 1 && await row.locator(".note-saving").count() === 0, "the item is back with her words, saved", 10_000);
+	await waitUntil(async () => await row.locator(".note-words").filter({ hasText: words }).count() === 1 && await row.locator(".note-state", { hasText: "Saving" }).count() === 0, "the item is back with her words, saved", 10_000);
 	assert(await row.getByRole("button", { name: "Done", exact: true }).count() === 1 && !(await row.getAttribute("class"))!.includes("is-done"), `the item is back open, with its tick, got ${JSON.stringify(await row.getAttribute("class"))}`);
 	const stored = await storedNote(roomId, itemId);
 	assert(stored?.text === words && stored.status === "open", `the server has the item back open with her words, got ${JSON.stringify(stored)}`);
@@ -3119,7 +3226,7 @@ async function checkItemUndoBeforeAnswer(browser: Browser, roomId: string): Prom
 	await toMemory(page);
 	const row = await openNote(page, ITEM_UNDONE);
 	await typed(row).fill(ITEM_UNDONE_WORDS);
-	await row.getByRole("button", { name: "Archive", exact: true }).click();
+	await rowAction(row, "Forget");
 	await waitUntil(() => first.held(), "the archive is done and its answer held", 10_000);
 	assert(await archivedHas(ITEMS_ROOM, ITEM_UNDONE_WORDS), "the words typed and not yet saved went with the archive");
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
@@ -3138,8 +3245,8 @@ async function checkItemUndoAfterAnswer(browser: Browser, roomId: string): Promi
 	await toMemory(page);
 	const row = await openNote(page, ITEM_UNDONE_LATE);
 	await typed(row).fill(ITEM_UNDONE_LATE_WORDS);
-	await row.getByRole("button", { name: "Archive", exact: true }).click();
-	await waitUntil(async () => (await leavingLine(row)).line === "Archived", "on the answer the row says Archived", 10_000);
+	await rowAction(row, "Forget");
+	await waitUntil(async () => (await leavingLine(row)).line === "Forgotten", "on the answer the row says Forgotten", 10_000);
 	assert(await archivedHas(ITEMS_ROOM, ITEM_UNDONE_LATE_WORDS), "the words typed and not yet saved went with the archive");
 	const restored = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith(`/memory/archive/${itemId}/restore`), { timeout: 10_000 });
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
@@ -3161,7 +3268,7 @@ async function checkItemArchiveRefused(browser: Browser, roomId: string): Promis
 	await openPanel(page);
 	await toMemory(page);
 	const row = await openNote(page, ITEM_REFUSED);
-	await row.getByRole("button", { name: "Archive", exact: true }).click();
+	await rowAction(row, "Forget");
 	await waitUntil(async () => await row.locator(".note-problem").count() === 1, "the refused archive says why on the row", 10_000);
 	assert((await row.locator(".note-problem").innerText()).trim() === ITEM_REFUSED_WHY, `the row says why, got ${JSON.stringify(await row.locator(".note-problem").innerText())}`);
 	assert(!(await row.getAttribute("class"))!.includes("is-gone") && await row.getByRole("button", { name: "Undo", exact: true }).count() === 0, "the row is back as it was, with no Undo");
@@ -3186,7 +3293,7 @@ async function checkItemUndoThenArchiveRefused(browser: Browser, roomId: string)
 	await openPanel(page);
 	await toMemory(page);
 	const row = await openNote(page, ITEM_UNDONE_REFUSED);
-	await row.getByRole("button", { name: "Archive", exact: true }).click();
+	await rowAction(row, "Forget");
 	await waitUntil(() => held !== null, "the archive is on its way", 10_000);
 	await row.getByRole("button", { name: "Undo", exact: true }).click();
 	let restores = 0;
@@ -3220,7 +3327,7 @@ async function checkTickedItemRowUnchanged(browser: Browser, roomId: string): Pr
 	await row.getByRole("button", { name: "Done", exact: true }).click();
 	await waitUntil(() => first.held(), "the tick is on its way", 10_000);
 	const shows = async () => ({ ticked: (await row.getAttribute("class"))!.split(" ").sort().join(" "), tick: await row.getByRole("button", { name: "Not done", exact: true }).count(), words: (await row.locator(".note-words").innerText()).trim(), undo: await row.getByRole("button", { name: "Undo", exact: true }).count() });
-	const ticked = { ticked: "is-done note", tick: 1, words: ITEM_TICKED, undo: 0 };
+	const ticked = { ticked: "is-done is-item is-row note", tick: 1, words: ITEM_TICKED, undo: 1 };
 	const before = await shows();
 	assert(JSON.stringify(before) === JSON.stringify(ticked), `before the answer the ticked item's row is as today, got ${JSON.stringify(before)}`);
 	const answered = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith(`/memory/entries/${itemId}`), { timeout: 10_000 });
@@ -3228,9 +3335,9 @@ async function checkTickedItemRowUnchanged(browser: Browser, roomId: string): Pr
 	assert((await answered).ok() && (await storedNote(roomId, itemId))?.status === "done", "the server has the item ticked off");
 	await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 	const after = await shows();
-	assert(JSON.stringify(after) === JSON.stringify(ticked), `on the answer the ticked item's row is the same, got ${JSON.stringify(after)}`);
+	assert(JSON.stringify(after) === JSON.stringify(ticked), `on the answer the ticked item's row is the same, its Undo still beside it, got ${JSON.stringify(after)}`);
 	await closeContext(page.context());
-	ok("an item ticked off keeps its ticked row, with no archived line, before the server's answer and after it");
+	ok("an item ticked off keeps its ticked row, with no archived line, before the server's answer and after it, when Undo stands beside it");
 }
 
 let failure: unknown;
@@ -3244,6 +3351,11 @@ try {
 	await addNote(notes.roomId, "Prices", COLD);
 	await addNote(notes.roomId, "Prices", ORDER);
 	await addNote(notes.roomId, "Sign-off", SIGN);
+	const many = await openRoom(MANY_ROOM);
+	await emptyNotes(many.roomId);
+	await addNote(many.roomId, "Prices", COLD);
+	await addNote(many.roomId, "Prices", ORDER);
+	for (let n = 1; n <= 12; n++) await addNote(many.roomId, "Shelves", `Shelf ${n} holds spare cables.`);
 	// Her own note through the route, then the room's notes and her kept one written into its memory ahead of it.
 	const whose = await openRoom(WHOSE_ROOM);
 	await emptyNotes(whose.roomId);
@@ -3335,20 +3447,10 @@ try {
 	await addNote(tooLong.roomId, "Doors", TOO_LONG_OTHER);
 	const itemsPutAway = await openRoom(ITEMS_ROOM);
 	await emptyNotes(itemsPutAway.roomId);
-	const folded = await openRoom(FOLDS_ROOM);
-	const foldedOther = await openRoom(FOLDS_OTHER_ROOM);
-	for (const roomId of [folded.roomId, foldedOther.roomId]) {
-		await emptyNotes(roomId);
-		await addNote(roomId, "Prices", FOLD_PRICE);
-		await addNote(roomId, "Prices", FOLD_PRICE_TWO);
-		await addNote(roomId, "Sign-off", FOLD_SIGN);
-		const item = await requestJson(`/api/persistent-agents/${roomId}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "item", text: FOLD_ITEM }) });
-		assert(item.status === 200, `seeding an open item: ${item.status}`);
-	}
-	const browser = await chromium.launch();
+	const browser = withPanelClosed(await chromium.launch());
 	try {
-		await checkFolds(browser, { folded: folded.roomId, other: foldedOther.roomId });
-		for (const row of [checkStrip, checkNotes, checkKeyboard, checkActions, checkViewOnlyDevice, checkLookOnlyFromHome, checkMember, checkPhone, checkLook]) await row(browser);
+		await checkOrder(browser);
+		for (const row of [checkStrip, checkNotes, checkKeyboard, checkActions, checkViewOnlyDevice, checkLookOnlyFromAllRooms, checkMember, checkPhone, checkLook]) await row(browser);
 		await checkNotesHeader(browser);
 		await checkNothingMoves(browser, calm.roomId);
 		await checkOpenForms(browser, calm.roomId);
@@ -3357,6 +3459,7 @@ try {
 		await checkChangedAddAfterLateFirst(browser, calm.roomId);
 		await checkSavedWhileAnswering(browser, busy.roomId);
 		await checkDeleteWhileAnswering(browser, busy.roomId);
+		await checkUndoInPlace(browser);
 		await checkTickWithNewWords(browser, ticks.roomId);
 		await checkTickAnswersOutOfOrder(browser, ticks.roomId, laterId);
 		await checkTickAnswerAfterNewerWords(browser, ticks.roomId, laterId);
@@ -3367,6 +3470,7 @@ try {
 		await checkFirstWordsBackAfterHistory(browser, ticks.roomId, laterId);
 		await checkFirstWordsBackAfterTabSwitch(browser, ticks.roomId, laterId);
 		await checkHistoryUndoWhileWordsHeld(browser, ticks.roomId);
+		await checkTwoWindowsOneNote(browser, ticks.roomId);
 		await checkUndoAfterArchiveOverRefusedWords(browser, ticks.roomId);
 		await checkEscapeWhileWordsHeld(browser, ticks.roomId);
 		await checkArchiveAfterRefusedWords(browser, ticks.roomId);

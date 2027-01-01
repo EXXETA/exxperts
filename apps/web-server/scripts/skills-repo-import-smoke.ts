@@ -568,6 +568,13 @@ try {
 	fs.writeFileSync(path.join(canonicalDir, "old-name", "SKILL.md"), ["---", "name:", "  new-name", "description: kept under its folder", "---", "", "A body.", ""].join("\n"));
 	const keptNames = ((await requestJson("/api/skills")).body as any[]).map((skill) => skill.name);
 	check(keptNames.includes("old-name") && !keptNames.includes("new-name"), `a name below its key keeps the skill under its folder, got ${JSON.stringify(keptNames)}`);
+	// So does one whose head an older version couldn't read: the invisible mark of some Windows editors before it, or a blank behind its fence.
+	for (const [folder, opens] of [["marked", "\uFEFF---"], ["blank-behind", "--- "]] as const) {
+		fs.mkdirSync(path.join(canonicalDir, folder), { recursive: true });
+		fs.writeFileSync(path.join(canonicalDir, folder, "SKILL.md"), [opens, `name: ${folder}-in-its-head`, "description: Named by its folder until now", "---", "", "A body.", ""].join("\n"));
+		const row = ((await requestJson("/api/skills")).body as any[]).find((skill) => skill.name === folder || skill.name === `${folder}-in-its-head`);
+		check(row?.name === folder && row.displayName === `${folder}-in-its-head` && row.description === "Named by its folder until now" && resolveLibrarySkillManifest(folder) !== null, `a skill rooms have on as ${folder} is still that one, got ${JSON.stringify([row?.name, row?.displayName, row?.description])}`);
+	}
 	// A repository that keeps a copy of a skill for each coding tool: one row per
 	// name. An ordinary folder's copy wins; with none, the shared `.agents/skills`
 	// copy, else `.claude/skills`, else the first by path. Content never decides.

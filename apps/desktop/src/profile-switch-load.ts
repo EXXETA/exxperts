@@ -7,9 +7,16 @@
 // that is not signed in goes to the sign-in page).
 export const SIGN_IN_LOAD_TRIES = 3;
 
-// How electron's loadURL rejects when another navigation took the window over.
+// How electron's loadURL rejects when another navigation took the window over: by its number, as the word beside it,
+// ERR_ABORTED, is empty at times on Windows.
 export function isTakenOver(error: unknown): boolean {
-  return (error as { code?: unknown } | null)?.code === "ERR_ABORTED";
+  return (error as { errno?: unknown } | null)?.errno === -3;
+}
+
+// Whether what broke the load off was the new page's own sign to the shell, such as exxperts://task-done: the shell
+// stopped that way itself, and the page stays. Only for a window that had no page before, whose sign it could be.
+export function isOwnSign(error: unknown): boolean {
+  return isTakenOver(error) && String((error as { url?: unknown }).url).startsWith("exxperts:");
 }
 
 // Asks the load again while a page's navigation takes it over. Being on the

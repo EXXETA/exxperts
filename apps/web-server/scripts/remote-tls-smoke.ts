@@ -296,8 +296,9 @@ try {
 	assert(/HttpOnly/i.test(setCookie) && /SameSite=Strict/i.test(setCookie), "the device cookie must keep HttpOnly and SameSite=Strict");
 
 	// 7. Loopback is untouched by all of this: still plain http, still the
-	// exact loopback CSP with its ws:// origins.
-	const loopbackPage = await fetch(`${baseUrl}/`, { redirect: "manual" });
+	// exact loopback CSP with its ws:// origins. Asked as a signed-in browser:
+	// the page for one that is not (plain-page.ts) has a stricter policy.
+	const loopbackPage = await authedFetch(`${baseUrl}/`, { redirect: "manual" });
 	assert(loopbackPage.status !== 301 && loopbackPage.status !== 302, `loopback must never get the canonical-address redirect, got ${loopbackPage.status}`);
 	const loopbackCsp = String(loopbackPage.headers.get("content-security-policy") ?? "");
 	assert(loopbackCsp.includes("ws://127.0.0.1:*"), `loopback CSP must be unchanged, got: ${loopbackCsp}`);

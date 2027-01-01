@@ -3,6 +3,7 @@ import { useEscapeKey } from "./use-escape-key";
 import { nothingToMaintain, NOTHING_TO_MAINTAIN_SENTENCE, fmtMemoryDay, undoneSavedSentence } from "../memory-surface-copy";
 import { fmtTokensK } from "./RoomMaintenanceSection";
 import { MarkdownRenderer } from "./Markdown";
+import { ArrowUpIcon } from "./icons";
 import { type ModelWait, modelWaitLine, ModelNoticePanel } from "./model-notice";
 import { fetchAbsorbStatus } from "../absorb-run-api";
 import { memorizeNotesText, memorizeChooserText, DISCUSS_FIRST_TITLE, DISCUSS_FIRST_LABEL, maintainChooserFootnote, reviewChangeCounts, reviewRunFullPercent, reviewRunNothingToSave, reviewRunTopicsLeft, FIRST_READ_MISSING_SENTENCE, REVIEW_RUN_ACTIVE_SENTENCE, REVIEW_RUN_ACTIVE_ACTION, ABSORB_CHOOSE_MODEL_LABEL, AUTOMATIC_APPLY_ON_SENTENCE, absorbRunNothingToSave, absorbRunSavedHeadline, absorbRunSortedRows, absorbRunSavedSentence, absorbRunNewTopics, absorbRunFullPercent, LIMIT_LOWERED_ON_UNDO_SENTENCE, LIMIT_RAISED_ON_SAVE_SENTENCE, OPEN_CONVERSATION_KEEPS_MEMORY_SENTENCE, absorbRunAllSummarized, absorbRunAllSummarizedSentence, absorbRunOutageModelName, absorbRunNotesChanged, absorbRunNotesSaved, heldWaitingSentence, ABSORB_RUN_ACTIVE_SENTENCE, ABSORB_RUN_ACTIVE_ACTION, overLimitFirstRead, plainFirstReadLine } from "../memory-v2-copy";
@@ -14,6 +15,7 @@ import type { MaintainTarget } from "../room-thread-items";
 import type { AbsorbWorkflowState, ReviewWorkflowState } from "../maintain-workflow-state";
 import { absorbUnavailableCopy, ROOM_TURN_WAIT_LINE } from "../maintenance-errors";
 import { MEMORY_RUN_FORGOTTEN_SENTENCE } from "../../../web-server/src/forget-note-words";
+import { plural, t } from "../words";
 
 // In-flow replacement for the browser confirm at the Maintain flow's sensitive
 // moments: same visual language as the rest of the product, Escape cancels.
@@ -530,7 +532,7 @@ function AbsorbWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 						{!state.undo?.done && !state.approvalResult.heldOnly && <div className="absorb-review-strip">
 							<div className="absorb-review-status"><span>Conversations</span><strong>{(state.approvalResult.foldedSessions?.length ?? 0)} of {state.run.progress.total}</strong></div>
 							<div className="absorb-review-status"><span>Notes</span><strong>{absorbRunNotesSaved(state.run, new Set((state.approvalResult.held ?? []).map((change) => change.noteId)))} added or updated</strong></div>
-							{(state.approvalResult.archivedEntries ?? 0) > 0 && <div className="absorb-review-status"><span>Archive</span><strong>{state.approvalResult.archivedEntries} {state.approvalResult.archivedEntries === 1 ? "note" : "notes"}</strong></div>}
+							{(state.approvalResult.archivedEntries ?? 0) > 0 && <div className="absorb-review-status"><span>Archive</span><strong>{plural(state.approvalResult.archivedEntries!, "{n} note|{n} notes")}</strong></div>}
 							<div className="absorb-review-status"><span>Memory</span><strong>{absorbRunFullPercent(state.run)}% full</strong></div>
 						</div>}
 						{!state.undo?.done && <SavedAddedNotes run={state.run} onPinned={() => setPinnedAfterRun(state.run!.runId)} />}
@@ -682,9 +684,9 @@ function MaintenanceDiscussion({ assessmentMarkdown, aside, outcome = "update", 
 	const counterTone = transcriptFull ? " full" : messages.length >= DISCUSSION_MAX_MESSAGES * 0.75 || transcriptChars >= DISCUSSION_MAX_TRANSCRIPT_CHARS * 0.75 ? " near" : "";
 	// With openContinue no count of messages shows: the limit says itself when it is reached.
 	const counter = [
-		!openContinue && `${messages.length} of ${DISCUSSION_MAX_MESSAGES} messages`,
-		transcriptChars >= DISCUSSION_MAX_TRANSCRIPT_CHARS * 0.75 && `${compactCount(transcriptChars)} of ${compactCount(DISCUSSION_MAX_TRANSCRIPT_CHARS)} characters`,
-		input.length >= DISCUSSION_MAX_MESSAGE_CHARS * 0.75 && `this message ${compactCount(input.length)} of ${compactCount(DISCUSSION_MAX_MESSAGE_CHARS)}`,
+		!openContinue && t("{count} of {most} messages", { count: messages.length, most: DISCUSSION_MAX_MESSAGES }),
+		transcriptChars >= DISCUSSION_MAX_TRANSCRIPT_CHARS * 0.75 && t("{count} of {most} characters", { count: compactCount(transcriptChars), most: compactCount(DISCUSSION_MAX_TRANSCRIPT_CHARS) }),
+		input.length >= DISCUSSION_MAX_MESSAGE_CHARS * 0.75 && t("this message {count} of {most}", { count: compactCount(input.length), most: compactCount(DISCUSSION_MAX_MESSAGE_CHARS) }),
 		transcriptFull && "limit reached: go on or go back",
 	].filter(Boolean).join(" · ");
 	// openContinue: Continue never waits for a message. With none it goes on from the first read alone; an answer
@@ -778,7 +780,7 @@ function MaintenanceDiscussion({ assessmentMarkdown, aside, outcome = "update", 
 							{aside ? (openContinue && sending ? "Continue waits for the reply. " : messages.length > 0 ? "When you are done, press Continue →. " : "Nothing here is saved; what you agree goes into the notes. ") : ""}
 							{counter}
 						</div>
-						<button className="absorb-discussion-send" aria-label="Send" title={sending ? "Waiting for the reply…" : "Send"} disabled={!input.trim() || sending || !canContinue} onClick={send}>↑</button>
+						<button className="absorb-discussion-send" aria-label="Send" title={sending ? "Waiting for the reply…" : "Send"} disabled={!input.trim() || sending || !canContinue} onClick={send}><ArrowUpIcon size={20} /></button>
 					</div>
 				</div>
 				<div className="absorb-discussion-actions">
@@ -792,7 +794,7 @@ function MaintenanceDiscussion({ assessmentMarkdown, aside, outcome = "update", 
 	return (
 		<div className="absorb-discussion-split">
 			<aside className="absorb-discussion-aside" aria-label="The first read">
-				<p className="absorb-discussion-aside-label">The first read, before this discussion. What you agree here goes into the {outcome}, not into this list.</p>
+				<p className="absorb-discussion-aside-label">{outcome === "tidy" ? t("The first read, before this discussion. What you agree here goes into the tidy, not into this list.") : t("The first read, before this discussion. What you agree here goes into the update, not into this list.")}</p>
 				{aside}
 			</aside>
 			{panel}

@@ -50,9 +50,12 @@ export function judge(sites: Site[], known: readonly KnownSite[], run: Run): str
 		const named = ours.some((one) => one.tree === site.tree.name && one.file === site.file && one.fn === site.fn && one.calls.includes(site.call));
 		if (!named) fails.push(`a touch the list doesn't name: ${site.call} in ${site.tree.name} (${[...site.paths].join(", ")}) at ${site.file} ${site.fn}, ${site.count} time(s)${site.routes.size ? `, serving ${[...site.routes].join(", ")}` : ""}\n        ${site.stack.join("\n        ")}`);
 	}
+	const seen = (one: KnownSite, call: string) => sites.some((site) => site.tree.name === one.tree && site.file === one.file && site.fn === one.fn && site.call === call);
+	const seenInstead = (one: KnownSite) => one.either !== undefined && ours.some((other) => other !== one && other.either === one.either && other.tree === one.tree && other.calls.every((call) => seen(other, call)));
 	for (const one of ours) {
+		if (seenInstead(one) || (one.macOnly && process.platform !== "darwin")) continue;
 		for (const call of one.calls) {
-			if (!sites.some((site) => site.tree.name === one.tree && site.file === one.file && site.fn === one.fn && site.call === call)) fails.push(`a stale line: the list names ${call} in ${one.tree} at ${one.file} ${one.fn}, and this run never saw it`);
+			if (!seen(one, call)) fails.push(`a stale line: the list names ${call} in ${one.tree} at ${one.file} ${one.fn}, and this run never saw it`);
 		}
 	}
 	return fails;
@@ -61,7 +64,7 @@ export function judge(sites: Site[], known: readonly KnownSite[], run: Run): str
 // The one look at the account home's data folder files a run may make, whichever
 // of them exist: the box finds their real paths to close them to a room's
 // commands (appDataPlaces in box-closed.ts), never opening them.
-const BOX_CLOSING = { file: "apps/web-server/src/room-box/box-closed.ts", fn: "realPathOf", call: "realpathSync.native" };
+const BOX_CLOSING = { file: "apps/web-server/src/room-box/box-closed.ts", fn: "spelled", call: "realpathSync.native" };
 
 /** The fails: every other touch of the account home's data folder files (ACCOUNT_HOME_FILES in layout.ts). */
 export function accountHomeTouches(sites: Site[]): string[] {

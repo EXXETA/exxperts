@@ -13,7 +13,8 @@ import { askUntilAnswered, noteLimitLine, SAVE_ANSWER_LOST_SENTENCE, SAVE_NOT_LA
 import { fetchMemoryEntries, updateMemoryEntry } from "../memory-entries-api";
 import { TopicMove } from "./topic-move";
 import { MEMORY_CARD_NOTE_MAX_CHARS } from "../../../web-server/src/memory-typed-text";
-import { absorbRunAddedNotes, SAVED_ADDED_NOTES_HEADING, ABSORB_REREAD_ROW_LABEL, absorbRunSortedRows, absorbRunSortedTitle, absorbRunAllSummarizedSentence, ABSORB_NOTHING_READ_SAVE_TITLE, ABSORB_NOTHING_READ_SENTENCE, absorbRunNothingRead, absorbRunNothingToSave, ABSORB_CHOOSE_MODEL_LABEL, absorbRunAllSummarized, absorbRunOutageModelName, absorbRunOutageSentence, absorbRunPausedSentence, absorbRunRows, absorbRunWaitingCount, ARCHIVE_EXPLANATION, absorbRunFailedSessionNote, absorbRunGuidanceSummary, absorbRunNotDoneSentence, absorbRunNotesChanged, absorbRunProgressLine, absorbRunReadCount, archiveHeading, archiveLimitSummary, archiveRowTag, archiveTopicGroupSummary, automaticApplyNeedsReviewSentence, changeBesideTag, changeKindLabel, entryFirstLine, HISTORY_ROW_LINE, KEEP_BOTH_LABEL, entryGroupPage, entryKindLabel, entryOriginSentence, filterEntriesByText, groupEntriesByTopic, KEEP_NOTE_HINT, KEEP_TOPIC_LABEL, MEMORY_LIMIT_BAR_LABEL, NEW_TOPIC_TAG, showMoreLabel, topicKept, topicLabel } from "../memory-v2-copy";
+import { absorbRunAddedNotes, SAVED_ADDED_NOTES_HEADING, ABSORB_REREAD_ROW_LABEL, absorbRunSortedRows, absorbRunSortedTitle, absorbRunAllSummarizedSentence, ABSORB_NOTHING_READ_SAVE_TITLE, ABSORB_NOTHING_READ_SENTENCE, absorbRunNothingRead, absorbRunNothingToSave, ABSORB_CHOOSE_MODEL_LABEL, absorbRunAllSummarized, absorbRunOutageModelName, absorbRunOutageSentence, absorbRunPausedSentence, absorbRunRows, absorbRunWaitingCount, ARCHIVE_EXPLANATION, absorbRunFailedSessionNote, absorbRunGuidanceSummary, absorbRunNotDoneSentence, absorbRunNotesChanged, absorbRunProgressLine, absorbRunReadCount, archiveHeading, archiveLimitSummary, archiveRowTag, archiveTopicGroupSummary, automaticApplyNeedsReviewSentence, changeBesideTag, changeKindLabel, entryFirstLine, reviewedNote, HISTORY_ROW_LINE, KEEP_BOTH_LABEL, entryGroupPage, entryKindLabel, entryOriginSentence, filterEntriesByText, groupEntriesByTopic, KEEP_NOTE_HINT, KEEP_TOPIC_LABEL, MEMORY_LIMIT_BAR_LABEL, NEW_TOPIC_TAG, showMoreLabel, topicKept, topicLabel } from "../memory-v2-copy";
+import { said, t } from "../words";
 
 /** The words of a note, editable in place: the textarea holds the text without its bullet marker. */
 /** A card's Move: rejects with the server's refusal; `onLost` shows the lost-answer line while the page finds out. */
@@ -41,7 +42,7 @@ function SortedRow({ row, topics, onMove }: { row: NonNullable<AbsorbRun["sorted
 	};
 	return (
 		<li className="absorb-run-sorted-row">
-			<span>{row.text.split("\n")[0].replace(/^\s*[-*]\s+/, "")}</span> <span className="absorb-run-sorted-topic">under {topicLabel(row.topic)}</span>
+			<span>{entryFirstLine(row.text)}</span> <span className="absorb-run-sorted-topic">under {topicLabel(row.topic)}</span>
 			{onMove && !moving && <> <button type="button" className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet" onClick={() => setMoving(true)}>Move</button></>}
 			{moving && <TopicMove topics={topics} current={row.topic} busy={busy} onMove={(topic) => void save(topic)} onCancel={() => { setMoving(false); setError(null); }} />}
 			{error && <p className="checkpoint-proposal-error" role="alert">{error}</p>}
@@ -130,16 +131,16 @@ function ChangeRow({ change, onEdit, onChoose }: { change: NonNullable<AbsorbRun
 				<div className="absorb-run-change-diff">
 					<div className="absorb-run-change-side">
 						<span className="absorb-run-change-side-label">Before</span>
-						<MarkdownRenderer>{change.before || "Not recorded."}</MarkdownRenderer>
+						<MarkdownRenderer>{reviewedNote(change.before, "Not recorded.")}</MarkdownRenderer>
 					</div>
 					<div className="absorb-run-change-side">
 						<span className="absorb-run-change-side-label">After</span>
-						{editing ? editor : <MarkdownRenderer>{change.after || "Not recorded."}</MarkdownRenderer>}
+						{editing ? editor : <MarkdownRenderer>{reviewedNote(change.after, "Not recorded.")}</MarkdownRenderer>}
 						{editControls}
 						{errorLine}
 					</div>
 				</div>
-				{change.reason && <p className="absorb-run-change-reason">{change.reason}</p>}
+				{change.reason && <p className="absorb-run-change-reason">{said(change.reason)}</p>}
 			</details>
 		);
 	}
@@ -157,7 +158,7 @@ function ChangeRow({ change, onEdit, onChoose }: { change: NonNullable<AbsorbRun
 		<div className="absorb-run-change">
 			<span className="absorb-run-change-label">{label}</span>
 			<span className="absorb-run-change-topic">{topicLabel(change.topic)}{newTopicTag && " "}{newTopicTag}{besideTag && " "}{besideTag}</span>
-			{editing ? editor : change.after && <div className="absorb-run-change-text"><MarkdownRenderer>{change.after}</MarkdownRenderer></div>}
+			{editing ? editor : change.after && <div className="absorb-run-change-text"><MarkdownRenderer>{reviewedNote(change.after)}</MarkdownRenderer></div>}
 			{besideBlock}
 			{editControls}
 			{errorLine}
@@ -182,13 +183,13 @@ function EntryRow({ row, keptById, keptByTopic, onToggleKeep }: { row: ArchiveRo
 				<button type="button" className="absorb-run-entry-open" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
 					<span className="absorb-run-entry-meta">
 						<span className="memory-entry-kind">{entryKindLabel(row.kind)}</span>
-						<span className="absorb-run-entry-date">{origin ?? `saved ${row.saved}`}</span>
+						<span className="absorb-run-entry-date">{origin ?? t("saved {day}", { day: row.saved })}</span>
 						{tag && <span className="absorb-run-entry-tag">{tag}</span>}
 					</span>
-					{row.reason && <span className="absorb-run-entry-reason">{row.reason}</span>}
+					{row.reason && <span className="absorb-run-entry-reason">{said(row.reason)}</span>}
 					{!open && <span className="absorb-run-entry-line">{entryFirstLine(row.text)}</span>}
 				</button>
-				{open && <div className="absorb-run-entry-full"><MarkdownRenderer>{row.text}</MarkdownRenderer></div>}
+				{open && <div className="absorb-run-entry-full"><MarkdownRenderer>{reviewedNote(row.text)}</MarkdownRenderer></div>}
 			</div>
 			{keepable && (
 				<label className="absorb-run-entry-keep" title={keptByTopic && !keptById ? "Kept with its topic" : KEEP_NOTE_HINT}>

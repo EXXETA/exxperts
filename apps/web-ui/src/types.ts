@@ -1,29 +1,25 @@
+import type { JobPlanView } from "../../web-server/src/room-jobs/job-plan-words";
+import type { RoomLook } from "../../web-server/src/room-look-choice";
+import type { RunAiFailure } from "../../web-server/src/run-after-limit";
+import type { StoppedQuestion } from "../../web-server/src/stopped-question";
+import type { ReplyQuote } from "./reply-quote";
+import type { NotesMark } from "../../web-server/src/call-notes/shapes";
+import type { CallMark } from "./voice/call-line";
+import type { PageAskKind } from "../../web-server/src/room-browser/send-words";
+import type { ShownPart } from "../../web-server/src/everyday-apps/call-shown";
+import type { CardWords } from "../../web-server/src/everyday-apps/card-words";
+import type { WrittenSince } from "../../web-server/src/everyday-apps/mail-on-card";
 import type { RememberRead } from "./remember-read";
 import type { MemorySaveEvent, MemoryUndoLeftNote } from "./memory-surface-copy";
 import type { CredentialKey } from "../../web-server/src/model-not-offered";
-import type { FolderPanelPress, SuggestedFolder } from "../../web-server/src/room-box/card-text";
+import type { FolderPanelPress, SuggestedFolder, WorkAsk } from "../../web-server/src/room-box/card-text";
+import type { RoundTable } from "../../web-server/src/round-table";
 import type { RoomSharing } from "../../web-server/src/shared-room-label";
 import type { NoteOrigin } from "../../web-server/src/memory-entries";
 import type { CardClosing } from "../../web-server/src/thread-items-by-id";
 import type { FailureCause, FailureLineParts, GatewayFind, QuotaWay, Unreached } from "./turn-failure-line";
 import type { LearnedSave, MessageSender, QuotedLine, RoomCarried, ShownNote, ShownRoom } from "../../web-server/src/thread-items-by-id";
 import type { ConnectorFormField } from "../../web-server/src/connector-form-ask";
-
-/**
- * Display label for an agent id in usage/history views. Rooms are labelled by
- * their id; the fixed entries cover ids from retired agents that can still
- * appear in historical usage data.
- */
-export function agentLabel(id: string): string {
-	const RETIRED: Record<string, string> = {
-		coordinator: "Coordinator",
-		exxcode: "exxperts CLI Agent",
-		"knowledge-weaver": "Knowledge Weaver",
-		"content-producer": "Content Producer",
-		researcher: "Researcher",
-	};
-	return RETIRED[id] ?? id;
-}
 
 export interface AuthProviderStatus {
 	id: string;
@@ -34,7 +30,39 @@ export interface AuthProviderStatus {
 	oauth: boolean;
 	/** The stored credential is a subscription sign-in (not an API key). */
 	signedInWithOAuth?: boolean;
+	/** The person's own Claude Code answers on a login that bills every message, not on a plan. */
+	billed?: boolean;
+	/** An earlier Claude sign-in the app no longer uses, with nothing connected since. */
+	signInRetired?: boolean;
+	/** ChatGPT only: OpenAI's sign-in for apps, or the one from before it. */
+	chatgptSignIn?: "official" | "earlier";
+	/** Copilot only: GitHub's own program, or the sign-in from before it. */
+	copilotSignIn?: "official" | "earlier";
 }
+
+/** What a Copilot sign-in through GitHub's own program shows or asks (copilot-connect.ts on the server). */
+export type CopilotStep =
+	| { step: "getting"; megabytes: number }
+	| { step: "starting" }
+	| { step: "code"; url: string; code: string }
+	| { step: "may-keep-in-file" };
+
+/** What a Claude plan still needs before it can be used (claude-code-connect.ts on the server). */
+export interface ClaudeCodeSetup {
+	need: "install" | "update" | "look" | "billed" | "sign-in";
+	failed?: true;
+	notReached?: true;
+	version?: string;
+	place?: string;
+	minimumVersion?: string;
+	command?: string;
+	page?: string;
+	/** The person had it looked at again, and it stands as before. */
+	looked?: true;
+}
+
+/** Claude Code on its way, at the person's press, before its sign-in. */
+export type ClaudeCodeFetching = "installing" | "updating";
 
 export interface AuthStatusResponse {
 	anyConfigured: boolean;
@@ -47,6 +75,8 @@ export interface WebChatModelOption {
 	model: string;
 	label: string;
 	recommended?: boolean;
+	/** Only its service has named it: this version doesn't know it. */
+	fromService?: true;
 	contextWindow?: number;
 }
 
@@ -124,6 +154,10 @@ export interface RoomModelProviderView {
 	label: string;
 	/** Signed in or holding a key. */
 	ready: boolean;
+	/** Claude Code, on a login that bills every message instead of the plan. */
+	billed?: true;
+	/** The model to offer first where none is recommended. */
+	suggested?: string;
 	conversation: WebChatModelOption[];
 	memory: WebChatModelOption[];
 	/** On a shared server only. */
@@ -173,6 +207,7 @@ export interface PersistentRoomCapabilityPolicyView {
 
 export interface PersistentRoomWorkspaceDefaultInput {
 	root?: string;
+	fromList?: boolean;
 	displayLabel?: string;
 	workspaceAccessMode?: PersistentRoomWorkspaceAccessMode;
 	toolSelection?: PersistentRoomWorkspaceToolSelectionView;
@@ -187,6 +222,8 @@ export interface PersistentRoomWorkspaceDefaultResponse {
 	deleted?: boolean;
 	/** The line to show when this computer has no shell for commands (Windows without Git); null when one is found. */
 	shellMissingNote?: string | null;
+	/** What would bring this computer its protection; null where nothing is missing or nothing helps. */
+	protectionHelp?: string | null;
 	/** A room with no folder yet whose first folder comes with commands on. */
 	commandsStartOn?: boolean;
 	/** The saved folder is there, but it is one no room may use: the room's files and commands stop until another is chosen. */
@@ -200,8 +237,10 @@ export interface PersistentRoomBashSettings {
 	schemaVersion: 1;
 	/** Commands run without asking: Semi and Auto alike. */
 	autoApprove: boolean;
-	/** Auto in a protected room: public websites are reached without asking too. Only while the room is protected; absent from an older server. */
-	free?: true;
+	/** A protected room opens public websites without asking, in whichever mode. */
+	opensSites?: true;
+	/** What was chosen for public websites alone; without it they go with the mode. */
+	ownSites?: "open" | "ask";
 	updatedAt: string;
 }
 
@@ -226,6 +265,12 @@ export interface PersistentAgentAiProfileStatus {
 		label?: string;
 		/** The service refused the saved key at the last call, or refused it as made outside a workspace; or the last call found the sign-in gone. */
 		keyRefused?: "refused" | "no-workspace" | "signed-out";
+		/** The last call could not reach it; "local-connection" is an AI on this computer. */
+		unreached?: "connection" | "local-connection";
+		/** An AI at an address that was connected without a key. */
+		needsNoKey?: true;
+		/** Its saved key or sign-in can't be opened on this computer now. */
+		closed?: true;
 	};
 	/** On a shared server only: where its models run, and whether the install set it up (it offers no Remove). */
 	runsIn?: ModelsRunIn;
@@ -273,8 +318,12 @@ export interface LoginProviderCatalogEntry {
 	authTypes: Array<"oauth" | "api_key">;
 	configured: boolean;
 	profileId: string | null;
+	/** The company's own program, which its plan is used through, is on this computer. */
+	programHere?: true;
 	/** A saved key under a built-in profile this server does not offer: it can only be removed. */
 	removeOnly?: boolean;
+	/** Its saved key or sign-in can't be opened on this computer now. */
+	closed?: boolean;
 }
 
 export interface ProviderModelCatalog {
@@ -282,13 +331,22 @@ export interface ProviderModelCatalog {
 	providerLabel: string;
 	suggested: string;
 	note?: string;
+	/** The account's own list didn't come: the note says so, and asking again may help. */
+	unread?: true;
 	models: Array<{
 		id: string;
 		name: string;
 		contextWindow?: number;
 		maxTokens?: number;
 		suggestedDefault: boolean;
+		/** Known from its service alone: this version doesn't list it yet, and may not know its price. */
+		new?: true;
+		noPrice?: true;
+		/** The last day its service has it, as "2026-12-28". */
+		until?: string;
 	}>;
+	/** Ticked by name earlier, and no longer offered by the service. */
+	gone?: Array<{ id: string; name: string }>;
 }
 
 export interface MaintenanceWorkerModelStatus {
@@ -554,6 +612,10 @@ export interface EntryCard {
 	pinnedOn?: string;
 	/** The notes it disagrees with: a kept pair's other note, or the pinned note a learn set it beside. Absent on an older server. */
 	disagrees?: string[];
+	/** The room follows it, as a way of working. */
+	way?: true;
+	/** The message it came from can be asked for (fetchNoteMessage). Absent on an older server. */
+	said?: true;
 	tokens: number;
 	/** Full markdown text of the entry, without its metadata line. */
 	text: string;
@@ -616,6 +678,8 @@ export interface ArchivedEntryCard extends EntryCard {
 	until?: string;
 	/** A note the chat took out at the person's ask: the conversation and step that took it (forgottenRowKey). */
 	askedIn?: string;
+	/** An Undo took it out, not a Forget. */
+	undone?: true;
 	/** The note is still in memory under this id or another version of it, so it cannot be restored. */
 	standing?: true;
 	/**
@@ -834,7 +898,7 @@ export interface AbsorbRun {
 }
 
 /** Why a Memorize or Review run stopped on its Memory model: the notice's sentence and its buttons follow it. */
-export type MemoryModelStopCause = "not-answering" | "busy" | "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "restarted";
+export type MemoryModelStopCause = "not-answering" | "busy" | "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "spending-limit" | "gateway-refused" | "gateway-not-found" | "restarted";
 
 /** The 202 answer to a v2 propose: the run to poll, not a finished draft. */
 export interface AbsorbRunStart {
@@ -1003,6 +1067,8 @@ export interface MemoryEntriesResponse {
 	readOnly?: boolean;
 	reason?: string;
 	topics: MemoryEntriesTopicGroup[];
+	/** What the room's person is called, for notes that name them (notes-to-you.ts); absent on a shared server. */
+	you?: { name: string; calledBy: string };
 	/** The summaries Remember saved that are not notes yet, newest first: read-only. Absent when none waits. */
 	summaries?: SavedSummary[];
 	/** Present only while the move is owed or unfinished, Memory on or off; never on a shared server. */
@@ -1011,6 +1077,8 @@ export interface MemoryEntriesResponse {
 	archive: { count: number; history?: number; byTopic: { section: string; topic: string; count: number; earliest: string; latest: string }[] };
 	/** The lines of deletes asked in the chat whose Undo was pressed, by their key (forgottenRowKey): they read back after a reload. */
 	undoneInChat?: string[];
+	/** What all rooms read (Settings, Instructions) for each note given to them, by its id: other words than the note's where it changed since. */
+	inAllRooms?: Record<string, string>;
 }
 
 export interface MemoryArchiveResponse {
@@ -1144,7 +1212,7 @@ export interface PersistentRoomInstructionsResponse {
 	};
 }
 
-/** Settings → Instructions: the one text every room follows before its own, unless a room switched it off. */
+/** Settings → General → Instructions for all rooms: the one text every room follows before its own, unless a room switched it off. */
 export interface GlobalInstructionsResponse {
 	instructions: PersistentRoomInstructions;
 	maxChars: number;
@@ -1228,7 +1296,6 @@ export type PersistentAgentThreadStateValue = "active" | "standby" | "closed";
 export type PersistentAgentThreadOrigin = "launcher" | "home" | "sidequest" | "checkpoint" | "memento" | "unknown";
 export type PersistentAgentThreadClosedReason = "checkpoint" | "memento";
 export type PersistentAgentRuntimeBoundaryReason = "checkpoint" | "memento";
-export type PersistentAgentThreadRuntimeKind = "transcript-recap-v1" | "pi-session-jsonl";
 
 export type PersistentAgentId = string;
 
@@ -1264,6 +1331,9 @@ export interface PersistentAgentPiSessionJsonlThreadRuntime {
 }
 
 export type PersistentAgentThreadRuntime = PersistentAgentTranscriptRecapThreadRuntime | PersistentAgentPiSessionJsonlThreadRuntime;
+
+/** Which of the person's screens took the room from this one; "window" when the server doesn't say. */
+export type RoomScreen = "phone" | "computer" | "window";
 
 /** One part of a chat's earlier messages, as `GET .../threads/:threadId/earlier` answers: none when nothing earlier is kept. */
 export interface EarlierMessagesAnswer {
@@ -1348,8 +1418,6 @@ export interface PersistentAgentActiveThreadSummary {
 	preparedByCheckpoint: boolean;
 	/** Still empty, so its first message runs on the room's conversation pick. */
 	followsConversationPick?: boolean;
-	/** The last thing said, as one short line; absent on an older server. */
-	lastLine?: string;
 	activeTurn?: PersistentAgentActiveTurnState;
 	inFlight?: boolean;
 	working?: boolean;
@@ -1376,8 +1444,12 @@ export interface PersistentRoomScheduleJob {
 	tellOnlyNew?: boolean;
 	/** Its runs teach the room nothing. */
 	memoryOff?: boolean;
+	/** The zone its daily or weekly time is read in, where that isn't the server's. */
+	timeZone?: string;
 	/** In a room shared with others, who set it up, as the conversation names them to this reader. */
 	setUpBy?: MessageSender;
+	/** The Create of the chat's card that made it; absent on a shared server. */
+	offer?: string;
 }
 
 export interface PersistentRoomScheduleSummary {
@@ -1397,7 +1469,12 @@ export interface PersistentRoomSchedulesResponse {
 	summary: PersistentRoomScheduleSummary;
 	/** The zone the server reads daily and weekly times in. */
 	timeZone: string;
+	/** Each reminder that came due, by its id. Absent after a change, and on a shared server. */
+	reminders?: Record<string, DueReminder>;
 }
+
+/** When a reminder last came due, and whether the person ticked it off since. */
+export interface DueReminder { dueAt: string; saidAt?: string; done?: true }
 
 export type PersistentRoomBackgroundRunStatus = "queued" | "running" | "deferred" | "blocked" | "succeeded" | "failed" | "cancelled";
 export type PersistentRoomBackgroundRunKind = "scheduled-prompt" | "room-consult" | "global-memory-refresh";
@@ -1463,7 +1540,8 @@ export interface PersistentRoomBackgroundRunView {
 	target?: PersistentRoomBackgroundRunTargetView;
 	artifacts?: PersistentRoomBackgroundRunArtifactSummaryView;
 	warnings: string[];
-	error?: { code: string; message: string };
+	/** `ai`: why the AI didn't answer, as facts; the desktop's only. */
+	error?: { code: string; message: string; ai?: RunAiFailure };
 }
 
 export interface PersistentRoomBackgroundRunHistorySummary {
@@ -1487,6 +1565,8 @@ export interface PersistentRoomBackgroundRunsResponse {
 	summary: PersistentRoomBackgroundRunHistorySummary;
 }
 
+export interface SiteName { host: string; port: number }
+
 export interface PersistentRoomScheduleCreateRequest {
 	name: string;
 	type?: PersistentRoomScheduleType;
@@ -1495,6 +1575,10 @@ export interface PersistentRoomScheduleCreateRequest {
 	enabled?: boolean;
 	tellOnlyNew?: boolean;
 	memoryOff?: boolean;
+	/** The zone the person's page is in, with a daily or weekly time. */
+	timeZone?: string;
+	/** Sites the room has opened before, for its tasks to open from now on. */
+	openSites?: SiteName[];
 }
 
 export interface PersistentRoomScheduleUpdateRequest {
@@ -1507,18 +1591,29 @@ export interface PersistentRoomScheduleUpdateRequest {
 	switchOnIfMissed?: true;
 	tellOnlyNew?: boolean;
 	memoryOff?: boolean;
+	timeZone?: string;
+	openSites?: SiteName[];
 }
 
 /** A room as a list of its tasks names it. */
-export type ScheduledRoom = Pick<PersistentAgentStatus, "id" | "displayName" | "sharing" | "waitsForYou" | "lastUsedAt">;
+export type ScheduledRoom = Pick<PersistentAgentStatus, "id" | "displayName" | "temporary" | "sharing" | "waitsForYou" | "lastUsedAt">;
 
 /** A task's run; in the list over all rooms, a finished one with its answer as one line. */
-export type ScheduledRun = PersistentRoomBackgroundRunView & { answer?: string };
+export type ScheduledRun = PersistentRoomBackgroundRunView & {
+	answer?: string;
+	/** The pages it couldn't open, nobody being there to allow them, and the sites they are on, while those still aren't allowed. */
+	/** What became of a step it left for the person's yes, a mail to send above all: it stands with the long jobs. */
+	held?: "waits" | "failed" | "no" | "done";
+	closed?: { pages: number; sites: string[]; /** This person may allow them here. */ mayAllow: boolean };
+};
+
+/** One run of a task that has ended: a tick, or what kept it from one. */
+export interface PastTaskRun { runId: string; roomId: string; jobId: string; at: string; as: "done" | "bad" | "no" }
 
 /** Every task of every room this person may see. */
 export interface ScheduledTasksResponse {
 	timeZone: string;
-	rooms: { room: ScheduledRoom; jobs: PersistentRoomScheduleJob[]; runs: ScheduledRun[]; unread?: true }[];
+	rooms: { room: ScheduledRoom; jobs: PersistentRoomScheduleJob[]; runs: ScheduledRun[]; /** A time each task was due and won't run for any more, as this computer slept or exxperts was closed for days. */ skipped?: Record<string, { dueAt: string; why: "slept" | "closed" }>; /** The finished runs before the newest, of the last 24 hours. */ earlier?: ScheduledRun[]; /** When each task was due whose run for that time hasn't begun, by its id. */ due?: Record<string, string>; /** Each reminder that came due, by its id. */ reminders?: Record<string, DueReminder>; unread?: true }[];
 }
 
 export interface PersistentRoomScheduleManagementResponse extends PersistentRoomSchedulesResponse {
@@ -1530,20 +1625,42 @@ export interface PersistentRoomScheduleManagementResponse extends PersistentRoom
 
 export interface PersistentAgentStatus {
 	id: PersistentAgentId;
+	/** Its door, kept on the computer (room-look-store.ts); absent from an older one. */
+	look?: RoomLook;
 	exists: boolean;
+	/** A temporary chat: it notes nothing, and goes with its files once it is ended or exxperts closes. */
+	temporary?: true;
 	status: "missing" | "ready" | "needs_absorb" | "error";
 	/** The room list leaves it out; the one-room status carries it. */
 	root?: string;
 	runtime: PersistentAgentRuntimeState;
 	activeThread: PersistentAgentActiveThreadSummary | null;
 	/** A detached turn landed its answer while no session was connected; the server clears it when a session next binds to the room. */
-	unseenLandedAnswer?: { threadId: string; turnId: string; terminalReason: "completed" | "failed"; landedAt: number; origin?: "detached-turn" | "scheduled-run" };
+	unseenLandedAnswer?: { threadId: string; turnId: string; terminalReason: "completed" | "failed"; landedAt: number; origin?: "detached-turn" | "scheduled-run"; /** All that is unopened is what this due reminder's run said. */ reminder?: { id: string; name: string } };
+	/** The room list only: the reminder the room said within the last minutes, whether anybody has seen it or not. */
+	reminded?: { turnId: string; id: string; name: string };
+	/** exxperts closed before the room's last answer was finished, and nobody has opened the room since. */
+	stoppedEarly?: true;
 	/** Set when this room is currently open or busy in another surface (browser, or scheduled background work). */
 	activeLock?: { surface: "web" | "scheduler" | string; acquiredAt: number } | null;
 	/** The web lock is held by a detached turn still cooking with NO client attached, so stepping back in is offered; a room genuinely open in another window stays locked out. */
 	answeringDetached?: boolean;
-	/** A card of the room's running answer waits for this person's answer; false for anyone else in the room, and after a restart. */
+	/** The room can't go on without this person: a question of its running answer or a long job, or its browser; false for anyone else in the room, and after a restart. */
 	waitsForYou?: boolean;
+	/** What that card asks, in the card's own words on one line; absent while nothing waits, and on an older server. */
+	asks?: string;
+	/** What it waits for is in its browser: the words it was handed over with, such as a sign-in. */
+	waitsInBrowser?: string;
+	/** Only a long job of the room waits, which All rooms' jobs show with what it asks. */
+	waitsInJob?: true;
+	/** A long job of the room is at work, or ended (`at`) and the person hasn't looked in since. */
+	longJob?: { is: "works" | "done" | "failed"; name: string; at?: number };
+	/** What its newest long job came to, read or not. `words`: what became of a step that waited for a yes. */
+	jobEnd?: { is: "done" | "failed" | "no" | "stopped"; name: string; words?: string; at: number };
+	/** What its running answer does now, in a few words: "Reading casadorio.example". */
+	stepNow?: string;
+	/** What the room's chat last asked when exxperts was closed on it, and that got no answer: it needs the person until they write, ask again or set it aside. */
+	stoppedQuestion?: StoppedQuestion;
 	/** On a shared server: the asker's role, whose room it is and whether it is new to them; absent on the desktop. */
 	sharing?: RoomSharing;
 	/** When the room at this address was made: a room made again at a gone room's address has a new one. */
@@ -1556,6 +1673,8 @@ export interface PersistentAgentStatus {
 	oneChat?: boolean;
 	/** The last message the person put out of view with Clear screen. */
 	clearedUpTo?: string;
+	/** The room list only: the newest message the chat shows, as one line. `someone`: on a shared server, another person in the room, `name` where it is known. Absent for a chat with none in view, and on an older server. */
+	lastMessage?: { from: "you" | "someone" | "room"; name?: string; /** `name` is a scheduled task's. */ task?: true; words: string; at: string; /** What the person had said, where the room's answer is as short as "Got it". */ asked?: string; /** What its answer leaves to the person: the question it ends with, or the tasks nobody has created (web-server room-last-message.ts). */ wants?: { is: "answer"; words: string } | { is: "create"; name: string; others?: string[]; here?: true; asks?: string }; /** The task created from that answer. */ created?: string };
 	displayName?: string;
 	description?: string;
 	/** The room list leaves it out; the one-room status carries it. */
@@ -1568,7 +1687,7 @@ export interface PersistentAgentStatus {
 	messageBox?: {
 		model: RoomModelLockView | null;
 		effort: { level: string; ladder: Array<{ level: string; label: string }> } | null;
-		commands?: { settings: PersistentRoomBashSettings; protection: PersistentRoomProtection } | null;
+		noPictures?: true;
 		memory?: { on: boolean; paused?: "sign-in" | "choose-model" };
 	};
 	/** The room list leaves it out; the one-room status carries it. */
@@ -1592,6 +1711,10 @@ export interface PersistentAgentStatus {
 	};
 	/** How many open items the room's memory holds; absent on an older server. */
 	openItems?: number;
+	/** The first of them in one line. */
+	firstOpenItem?: string;
+	/** How many notes its Memory tab shows, open items among them; absent on an older server. */
+	notes?: number;
 	scheduleSummary: PersistentRoomScheduleSummary;
 	/** The room list leaves it out; the one-room status carries it. */
 	promptBudget?: {
@@ -1620,6 +1743,14 @@ export interface PersistentAgentCreateRequest {
 	userName: string;
 	preferredUserAddress?: string;
 	mode?: string;
+	/** The door the person saw while they made it. */
+	look?: RoomLook;
+	/** The name came from the first job by rule, nobody typed it: the room's AI may give it a better one. */
+	nameSuggested?: true;
+	/** They asked for another door than the one the name gives. */
+	doorChosen?: true;
+	/** A temporary chat, which the server names itself. */
+	temporary?: true;
 }
 
 export interface PersistentAgentCreateResponse {
@@ -1638,11 +1769,6 @@ export interface PersistentAgentCreateResponse {
 	warnings: string[];
 }
 
-export interface PersistentAgentRenameMemoryMention {
-	line: number;
-	text: string;
-}
-
 export interface PersistentAgentRenameResponse {
 	agentId: PersistentAgentId;
 	displayName: string;
@@ -1652,8 +1778,6 @@ export interface PersistentAgentRenameResponse {
 	/** True only when both constitution anchors (heading + Identity line) matched the old name and were rewritten. */
 	constitutionUpdated: boolean;
 	constitutionAnchors: { heading: boolean; identity: boolean };
-	/** Word-boundary exact mentions of the old name in the room's learned memory. */
-	memoryMentions: { count: number; lines: PersistentAgentRenameMemoryMention[] };
 	memoryUpdated: boolean;
 	archivedL1b: string | null;
 }
@@ -1669,13 +1793,30 @@ export interface PersistentAgentArchiveResponse {
 	status: "archived";
 }
 
-/** Real numbers for the danger zone and the archived-rooms list: conversations = threads, memories = the notes the Memory view lists, scheduledTasks = the room's schedules, files = the shelf, documents = shelf files the room itself produced. */
+/** Real numbers for the danger zone and the archived-rooms list: conversations = threads, memories = the notes the Memory view lists, jobs = the jobs that ran beside the chat, scheduledTasks = the room's schedules, files = the shelf, documents = shelf files the room itself produced. */
 export interface PersistentAgentLifecycleCounts {
 	conversations: number;
 	memories: number;
+	jobs: number;
 	scheduledTasks: number;
 	files: number;
 	documents: number;
+}
+
+/** The files the app keeps for the room, which go with it; `more` where the count stopped short. */
+export interface RoomOwnFolderFiles {
+	files: number;
+	more: boolean;
+}
+
+export interface PersistentAgentLifecycleCountsResponse {
+	agentId: PersistentAgentId;
+	/** Null when a part of the room could not be read: no number is better than a wrong 0. */
+	counts: PersistentAgentLifecycleCounts | null;
+	/** Only on the computer itself, and only with files in it. */
+	ownFolder?: RoomOwnFolderFiles;
+	/** It keeps files, and how many isn't told: on another device, or where they couldn't be counted. */
+	filesUncounted?: true;
 }
 
 export interface ArchivedPersistentAgentSummary {
@@ -1709,6 +1850,9 @@ export interface PersistentAgentPurgeResponse {
 	status: "purged";
 	removedTaskFolders: number;
 	removedBackgroundRuns: number;
+	/** What became of the files the app kept for it: "later" where one is still open, so the next start deletes them, "kept" where they are still at `keptAt`. */
+	ownFolder?: "deleted" | "later" | "kept";
+	keptAt?: string;
 	/** Targets the OS refused to remove after the room dir was gone; reasons are error codes, never paths. */
 	failed: { target: string; reason: string }[];
 }
@@ -1722,7 +1866,7 @@ type ChatItemOfKind =
 	// `steered`: the room took it while it answered (its id is the queued message's, steer-route.ts bubbleIdOf), so it is part of that answer's turn.
 	// `afterAnswer`: it went in once the answer's last message asked for no step, so it starts an answer of its own (deletable-message.ts).
 	// `sender`: on a shared server, who sent it as this page is shown it; only the server sets it, and a save never writes it.
-	| { kind: "user"; id: string; text: string; ts?: number; attachments?: { name: string; bytes: number; extension: string }[]; steered?: true; afterAnswer?: true; sender?: MessageSender }
+	| { kind: "user"; id: string; text: string; ts?: number; attachments?: { name: string; bytes: number; extension: string }[]; steered?: true; afterAnswer?: true; sender?: MessageSender; /** Said in the call that began then (epoch ms). */ call?: number; /** What it replies to, as the server shows it (reply-quote.ts). */ quotes?: readonly ReplyQuote[]; /** Sent by this scheduled task, not by a person; no time for one the person started. */ task?: { name: string; dueAt?: string } }
 	// `stoppedAt`: a Stop kept this many characters of the answer's words; the rest of its text is the Stop note.
 	| { kind: "assistant"; id: string; text: string; ts?: number; streaming?: boolean; stoppedAt?: number }
 	// The model thinking before it answers: drawn only, never saved. `ms` once it has ended; its words live in thinking-text-store.ts.
@@ -1743,6 +1887,10 @@ type ChatItemOfKind =
 			startedAt?: number;
 			/** When it ended, by the same clock, so the row shows its own time: drawn only, never saved. */
 			endedAt?: number;
+			/** A browser step: when the room waited in it for the person to give the browser back, the last one open while it still does. Drawn only. */
+			yours?: { from: number; to?: number }[];
+			/** A browser step: there is a page to look at. Drawn only. */
+			pageShows?: true;
 			/** The call's id, which a connector's question names, so the question sits on this step. */
 			callId?: string;
 	  }
@@ -1750,7 +1898,7 @@ type ChatItemOfKind =
 			kind: "approval";
 			id: string;            // chat item id
 			requestId: string;     // server-side ui_request id
-			uiKind: "confirm" | "select" | "input" | "site" | "outside" | "run" | "folder" | "commands" | "connector" | "form";
+			uiKind: "confirm" | "select" | "input" | "site" | "outside" | "run" | "folder" | "commands" | "computer" | "connector" | "form" | "pages" | "plan";
 			title: string;
 			/** A folder card: the access it asks for, whether the room has a folder of its own, whether Choose a folder… still works, and the line a refused pick left. */
 			access?: "read" | "write";
@@ -1760,19 +1908,37 @@ type ChatItemOfKind =
 			/** A commands card: which line it shows, and whether its yes is Turn on anyway. */
 			commandsLine?: "in-box" | "in-box-read-only" | "no-box" | "unprotected";
 			anyway?: boolean;
+			/** A card for a computer of the room's own: which computer it runs in, and what is left to download, 0 where another room has one. */
+			on?: "mac" | "other";
+			downloadBytes?: number;
 			/** A site or connector card: whether the answer may last for the room; for the web reader's card the page's address, hidden characters already written out. */
 			lasting?: boolean;
 			/** A connector card: the connector's name as shown, and what the room would send (one line of JSON, whole, hidden characters already written out). */
 			connector?: string;
 			sent?: string;
+			/** The same in parts, for a tool of an everyday app. */
+			parts?: ShownPart[];
+			/** A mail or an event: the words the person may change on the card, whether they did, what the same people got since, and the state a yes names. */
+			/** What a research job would do, before it starts. */
+			plan?: JobPlanView;
+			words?: CardWords;
+			changed?: true;
+			since?: WrittenSince[];
+			stamp?: number;
 			/** A connector card: the connector marks the tool read-only (no risk line), or as not destructive (`destructive: false`, the softer line); and the call that asks, whose step the card belongs to. */
 			readOnly?: true;
 			destructive?: false;
+			/** A connector card: the same may have been done already, though nobody knows. */
+			mayBeDone?: true;
 			toolCallId?: string;
+			/** A connector card that a page in the room's browser asks, its site in `connector`: what it is about, the room's step, and what the page itself asks. */
+			page?: { kind: PageAskKind; asks?: string; shows?: string; before?: string; wrote?: string; again?: string; earlier?: string; missing?: string };
 			/** A connector's form (also `connector`, its message in `message`, and `toolCallId`): its fields, and the server's line under each field whose value didn't fit, drawn only. */
 			fields?: ConnectorFormField[];
 			fieldLines?: Record<string, string>;
 			address?: string;
+			/** The question before a picture, whose words stand in `detail`: what it costs and who gets what. */
+			picture?: string[];
 			/** The run-outside and run questions: the command and the model's reason, hidden characters already written out. */
 			command?: string;
 			reason?: string;
@@ -1789,20 +1955,26 @@ type ChatItemOfKind =
 			stopped?: true;
 			/** On a shared server, how the server saw the card close as answered or chosen: the card's words are built from it. */
 			closed?: CardClosing;
-			/** When it was asked, by this page's clock: a message the person started typing after this declines it (question-keys.ts). Drawn only. */
+			/** When it was asked, by this page's clock: a message the person started typing after this declines it (question-keys.ts), and the wait for the answer begins. */
 			openedAt?: number;
+			/** When the room asked it, by this page's clock, also where the page came to it later. */
+			waitsFrom?: number;
+			/** When it stopped asking, by this page's clock: from `waitsFrom` until then the room waited for the person, which no step's time counts. */
+			answeredAt?: number;
 			/** When the server last sent this card, by this page's clock: the panel's pause counts from the later of this and `openedAt`. Drawn only. */
 			shownAt?: number;
 			/** A folder card the server is working on a press for (its window open, or a folder being looked at): which press. Drawn only. */
 			choosing?: FolderPanelPress | null;
 			/** A folder card's folder, as the server shows it: its real name and path, whether one click may give it and the file the room named in it; or only the room's own words for a place. Drawn only. */
 			suggested?: SuggestedFolder;
+			/** The room would work in that folder from now on, and could do this there. */
+			work?: WorkAsk;
 			/** A site or commands card whose yes couldn't be saved: the line it shows with its buttons back. Drawn only. */
 			failure?: string;
 			/** When the server says it was asked, by its clock (epoch ms): the card shows how long it has waited. */
 			askedAt?: number;
-			/** A shared room's question this page can't answer, drawn waiting with no answers: in another person's answer it waits for them (`name`, null when unknown), with `refused` once an answer from here was refused; in a schedule's run, which is no one's answer, for the room's owner and editors (`editors`); on a device that can only view, for the person elsewhere (`viewOnly`). Drawn only, never saved. */
-			waitingFor?: { name: string | null; refused?: true } | { editors: true } | { viewOnly: true };
+			/** A shared room's question this page can't answer, drawn waiting with no answers: in another person's answer it waits for them (`name`, null when unknown), with `refused` once an answer from here was refused; in a schedule's run, which is no one's answer, for the room's owner and editors (`editors`); on a device that can only view, for the person elsewhere (`viewOnly`); on a screen another one took the room from, for the person at that one (`screen`). Drawn only, never saved. */
+			waitingFor?: { name: string | null; refused?: true } | { editors: true } | { viewOnly: true } | { screen: RoomScreen };
 			/** A shared room's question in a person's answer: that person (`name`, null when unknown), saved so the card says who answered it, and `here` on that person's own page, drawn only. */
 			askedBy?: { name: string | null; here?: true };
 	  }
@@ -1814,8 +1986,9 @@ type ChatItemOfKind =
 	// `ts`: when the server wrote the line, where it says (a room's line, a note).
 	// `stopTold`: a room's line saying who stopped an answer; the answer above it then draws no stop mark of its own.
 	// `stopMine`: the same line for the person who stopped it: drawn as the answer's stop mark where the answer keeps none of its own.
+	// `call`: where a call with the room began, or ended (voice/call-line.ts).
 	// `forOthers`: a failure line of a turn another person asked for: drawn as a plain mark under the part of the answer that showed, or not at all.
-	| { kind: "system"; id: string; text: string; ts?: number; level?: "info" | "error"; details?: string; quotaWay?: QuotaWay; gatewayFind?: GatewayFind; returnedId?: string; failure?: FailureCause; provider?: string; detailsFrom?: string; parts?: FailureLineParts; messageAbove?: true; messageBack?: true; messageHeld?: true; note?: ShownNote; passing?: true; stopTold?: true; stopMine?: true; forOthers?: true; learned?: LearnedSave; startedFrom?: { room: ShownRoom; carried: RoomCarried; undo: boolean; made?: string }; startedHere?: { room: ShownRoom }; quote?: { room: ShownRoom; day: string; messages: QuotedLine[] }; roomCard?: { topic: string } }
+	| { kind: "system"; id: string; text: string; ts?: number; level?: "info" | "error"; details?: string; quotaWay?: QuotaWay; gatewayFind?: GatewayFind; returnedId?: string; failure?: FailureCause; provider?: string; /** The scheduled run it ended, which has the way on (task-ways.ts). */ task?: string; detailsFrom?: string; parts?: FailureLineParts; messageAbove?: true; messageBack?: true; messageHeld?: true; note?: ShownNote; passing?: true; stopTold?: true; stopMine?: true; forOthers?: true; call?: CallMark; callNotes?: NotesMark; learned?: LearnedSave; startedFrom?: { room: ShownRoom; carried: RoomCarried; undo: boolean; made?: string; /** Waits in the message box until something is said there. */ firstJob?: string }; startedHere?: { room: ShownRoom }; quote?: { room: ShownRoom; day: string; messages: QuotedLine[] } }
 	| {
 			// Consult MR-5 (§4.4): the permanent thread item left by a transfer.
 			// `l1bFingerprint` is the `algorithm:value` string — machine provenance
@@ -1831,6 +2004,8 @@ type ChatItemOfKind =
 			transferred: true;
 			/** The consult it came from (the card's last id): a second Add of the same consult adds nothing. */
 			consultId?: string;
+			/** Several rooms asked at once: each one's answer and how they compare; `answer` has it all in words (round-table.ts). */
+			table?: RoundTable;
 			/** The server joined it by itself (the desktop): an edit of the message before it leaves it, for the edited message to bring. */
 			joined?: true;
 			// Stacked consult (§8.4): the whole conversation, oldest-first, present

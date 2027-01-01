@@ -2,7 +2,8 @@
 // its rooms leaves each one whole: the old value or the new one, read back
 // through the store's own reader. The stores: a room's maintenance settings,
 // its global-instructions switch, a schedule edit, a run record's update and a
-// connector's removal from the connectors' file. None needs a room or a server,
+// connector's removal from the connectors' file; and what a person chose: a
+// room's skills and connectors, the gateways, and the AI in use. None needs a room or a server,
 // so a child process runs the store's own function under
 // kill-at-write-preload.mjs: traced once, then killed at each step it traces.
 //
@@ -151,7 +152,57 @@ const stores: Store[] = [
 		},
 		read: async (home) => connectorsLeft(home),
 	},
+	{
+		name: "room's skills",
+		file: (home) => path.join(placesOf(home).agentsRoot, ROOM, "runtime", "skill-settings.json"),
+		prepare: async (home) => { await skillOn(home, "first-skill"); },
+		save: async (home) => { await skillOn(home, "second-skill"); },
+		read: async (home) => {
+			const { readPersistentRoomSkillSettings } = await import("../src/persistent-room-skill-settings.js");
+			const names = readPersistentRoomSkillSettings(ROOM, { persistentAgentsRoot: useHome(home).agentsRoot }).enabledSkills.map((skill) => skill.name).join(",");
+			return names === "first-skill" ? "old" : names === "first-skill,second-skill" ? "new" : `the skills ${names || "(none)"}`;
+		},
+	},
+	{
+		name: "room's connectors",
+		file: (home) => path.join(placesOf(home).agentsRoot, ROOM, "runtime", "mcp-settings.json"),
+		prepare: async (home) => {
+			const { writePersistentRoomMcpSettings } = await import("../src/persistent-room-mcp-settings.js");
+			writePersistentRoomMcpSettings(ROOM, ["kill-a"], { persistentAgentsRoot: useHome(home).agentsRoot });
+		},
+		save: async (home) => {
+			const { writePersistentRoomMcpSettings } = await import("../src/persistent-room-mcp-settings.js");
+			writePersistentRoomMcpSettings(ROOM, ["kill-a", "kill-b"], { persistentAgentsRoot: useHome(home).agentsRoot });
+		},
+		read: async (home) => {
+			const { readPersistentRoomMcpSettings } = await import("../src/persistent-room-mcp-settings.js");
+			const names = readPersistentRoomMcpSettings(ROOM, { persistentAgentsRoot: useHome(home).agentsRoot }).grantedConnectors.join(",");
+			return names === "kill-a" ? "old" : names === "kill-a,kill-b" ? "new" : `the connectors ${names || "(none)"}`;
+		},
+	},
+	{
+		name: "gateways",
+		file: (home) => path.join(home, ".exxperts", "app", "gateways.json"),
+		prepare: async (home) => { await gatewayNamed(home, "Old name"); },
+		save: async (home) => { await gatewayNamed(home, "New name"); },
+		read: async (home) => {
+			const { readOpenAiCompatibleGateways } = await import("../src/openai-compatible-gateways.js");
+			const label = readOpenAiCompatibleGateways({ gatewaysPath: path.join(home, ".exxperts", "app", "gateways.json"), legacyPolicyPath: path.join(home, ".exxperts", "app", "legacy.json") }).gateways.map((gateway) => gateway.label).join(",");
+			return label === "Old name" ? "old" : label === "New name" ? "new" : `the gateways ${label || "(none)"}`;
+		},
+	},
 ];
+
+async function skillOn(home: string, name: string): Promise<void> {
+	const { enablePersistentRoomSkill } = await import("../src/persistent-room-skill-settings.js");
+	const done = enablePersistentRoomSkill(ROOM, name, () => "Say hello.", { persistentAgentsRoot: useHome(home).agentsRoot });
+	if (!done.ok) throw new Error(`the skill ${name} was refused: ${done.reason}`);
+}
+
+async function gatewayNamed(home: string, label: string): Promise<void> {
+	const { writeOpenAiCompatibleGateway } = await import("../src/openai-compatible-gateways.js");
+	writeOpenAiCompatibleGateway({ id: "gw-kill", label, providerId: "openai-gateway-kill", baseUrl: "https://gateway.example.invalid/v1", roomModels: [{ modelId: "m", label: "M" }], maintenanceModel: "m" } as never, { gatewaysPath: path.join(home, ".exxperts", "app", "gateways.json"), legacyPolicyPath: path.join(home, ".exxperts", "app", "legacy.json") });
+}
 
 /** The connectors in the file: "old" with both, "new" with only kill-b. */
 function connectorsLeft(home: string): string {

@@ -41,6 +41,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DELETE_WAITS_SENTENCE, FORGET_WAITS_SENTENCE } from "./forget-note-words.js";
+import { LEFT_COPY, removeLeftCopies } from "./left-copies.js";
 
 export type CommitKind = "remember" | "memory" | "forget" | "forget-note" | "forget-messages";
 
@@ -103,11 +104,20 @@ export function writeCommitIntent(roomDir: string, kind: CommitKind, intent: obj
 	writeFileAtomic(file, JSON.stringify({ version: 1, ...intent }, null, 2) + "\n");
 }
 
+/**
+ * The save that waits, or null for none and for a file that holds none. One the disk doesn't give just now throws: read
+ * as none it would be cleared, and with it what finishes the save, or a Forget.
+ */
 export function readCommitIntent<T>(roomDir: string, kind: CommitKind): T | null {
-	const file = commitIntentPath(roomDir, kind);
-	if (!fs.existsSync(file)) return null;
+	let text: string;
 	try {
-		const parsed = JSON.parse(fs.readFileSync(file, "utf-8"));
+		text = fs.readFileSync(commitIntentPath(roomDir, kind), "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+		throw error;
+	}
+	try {
+		const parsed = JSON.parse(text);
 		return parsed && typeof parsed === "object" && parsed.version === 1 ? parsed as T : null;
 	} catch {
 		return null;
@@ -120,16 +130,16 @@ export function clearCommitIntent(roomDir: string, kind: CommitKind): void {
 
 /**
  * Takes away an intent's temporary file a kill left before its rename: no save waits on it, and a Forget's holds the
- * note's words. Intents are written synchronously, so none of this process's is half written while the settle runs.
+ * note's words. Not one another process of the app is writing just then: its save failed for want of it.
  */
 function clearStaleIntentTemps(roomDir: string): void {
-	let names: string[];
+	let left: boolean;
 	try {
-		names = fs.readdirSync(commitDir(roomDir));
+		left = fs.readdirSync(commitDir(roomDir)).some((name) => LEFT_COPY.test(name));
 	} catch {
 		return;
 	}
-	for (const name of names) if (KINDS.some((kind) => name.startsWith(`${kind}.json.tmp-`))) fs.rmSync(path.join(commitDir(roomDir), name), { force: true });
+	if (left) for (const kind of KINDS) removeLeftCopies(commitIntentPath(roomDir, kind));
 }
 
 /** Finishes or drops one pending save. It must be safe to run twice, and it clears the intent when it is done. */
@@ -161,7 +171,13 @@ export function settleCommits(agentId: string, roomDir: string): void {
 	try {
 		clearStaleIntentTemps(roomDir);
 		for (const kind of KINDS) {
-			const intent = readCommitIntent<unknown>(roomDir, kind);
+			let intent: unknown;
+			try {
+				intent = readCommitIntent<unknown>(roomDir, kind);
+			} catch (error) {
+				console.error(`[memory-commit] a pending ${kind} save in ${agentId} can't be read yet: ${(error as NodeJS.ErrnoException)?.code ?? "Error"}`);
+				continue;
+			}
 			if (!intent) {
 				clearCommitIntent(roomDir, kind);
 				continue;

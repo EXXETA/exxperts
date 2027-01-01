@@ -6,6 +6,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Zip from "jszip";
+import { partsOf } from "./office-changes.js";
+import { wordFile, wordParagraph } from "./office-fixtures.js";
 import { symlinkOrSkip } from "./smoke-server-process.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxeta-room-shelf-home-"));
@@ -40,7 +43,8 @@ const {
 const { readShelfFileText, shelfFileReading, sniffShelfFileBuffer } = await import("../src/persistent-room-shelf-reading.js");
 const { SHELF_UNREADABLE_LINE } = await import("../src/shelf-file-unreadable.js");
 const { createPersistentRoomShelfTools } = await import("../src/persistent-room-shelf-tools.js");
-const { createTaskLedgerRecord, finalizeTaskLedgerRecord, appendTaskLedgerExport, listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
+const { createTaskLedgerRecord, finalizeTaskLedgerRecord } = await import("./old-task-rows.js");
+const { appendTaskLedgerExport, listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
 const { PERSISTENT_ROOM_SHELF_TOOL_NAMES, getPersistentRoomToolPolicy } = await import("../src/persistent-room-tool-policy.js");
 
 const roomId = "room-shelf-smoke";
@@ -158,6 +162,10 @@ try {
 	assert(sanitizeShelfFilename("...") === "file", "dot-only names must fall back");
 	assert(sanitizeShelfFilename("invoice\u202Efdp.exe") === "invoicefdp.exe", "a direction override must come out of a name");
 	assert(sanitizeShelfFilename("\u2067notes\u2069.txt") === "notes.txt", "a direction isolate must come out of a name");
+	for (const [raw, windows] of [["Photo 12:30.jpg", "Photo 12_30.jpg"], ['What "now"?', "What _now__"], ["nul.txt", "nul_.txt"], ["COM1", "COM1_"], ["console.log", "console.log"], ["and so on...", "and so on"]]) {
+		assert(sanitizeShelfFilename(raw, "win32") === windows, `Windows takes "${raw}" as "${windows}", got "${sanitizeShelfFilename(raw, "win32")}"`);
+		assert(sanitizeShelfFilename(raw, "linux") === raw, `elsewhere "${raw}" keeps its name`);
+	}
 	assert(isShelfRelativePath("files/deck.html"), "files/deck.html must be shelf-relative");
 	assert(!isShelfRelativePath("files/a/b.html"), "nested shelf paths do not exist");
 	assert(!isShelfRelativePath("tasks/tsk-1/deck.html"), "store paths are not shelf paths");
@@ -166,11 +174,21 @@ try {
 	const taken = new Set(["report.html", "report (2).html"]);
 	assert(allocateShelfFilename("report.html", (name) => taken.has(name)) === "report (3).html", "collision rule must count up OS-style");
 	assert(allocateShelfFilename("fresh.md", () => false) === "fresh.md", "free names allocate unchanged");
+	// A name at the limit, taken: with its number it must still be one the list shows and the disk takes.
+	for (const long of [`${"a".repeat(240)}.txt`, `${"\u6587".repeat(120)}.txt`, `${"\u{1f44d}".repeat(90)}.txt`]) {
+		const first = allocateShelfFilename(long, () => false), second = allocateShelfFilename(long, (name) => name === first);
+		assert(second !== first && second.endsWith(" (2).txt"), `a long name that is taken gets its number, got ${second}`);
+		for (const name of [first, second]) {
+			assert(validateShelfFilename(name) === name && Buffer.byteLength(name) <= 220, `a long name fits, got ${Buffer.byteLength(name)} bytes`);
+			assert(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(name), "and no character of it is cut in half");
+		}
+	}
 
 	// ---- Files on disk -------------------------------------------------------
 	fs.writeFileSync(path.join(shelfDir, "notes.md"), "alpha line\nbeta line with TERM inside\ngamma line\n");
 	fs.writeFileSync(path.join(shelfDir, "data.csv"), "id,term\n1,TERM\n2,other\n");
 	fs.writeFileSync(path.join(shelfDir, ".internal"), "hidden");
+	fs.writeFileSync(path.join(shelfDir, "~$budget.xlsx"), "Excel has it open");
 	fs.mkdirSync(path.join(shelfDir, "subdir"), { recursive: true });
 	const listed = listShelfFiles(roomId);
 	assert(listed.length === 2, `dotfiles and directories must not list (got ${listed.map((entry) => entry.name).join(", ")})`);
@@ -260,7 +278,7 @@ try {
 	// search_file across all files, then scoped, then no-match.
 	const searchAll = await searchFileTool!.execute("smoke-4", { query: "term" }, undefined as any, undefined as any, undefined as any);
 	const searchAllText = resultText(searchAll);
-	assert(searchAllText.includes("notes.md:2:") && searchAllText.includes("data.csv:"), `search must hit both files (got: ${searchAllText})`);
+	assert(searchAllText.includes("notes.md:1:") && searchAllText.includes("data.csv:"), `search must hit both files (got: ${searchAllText})`);
 	const searchOne = await searchFileTool!.execute("smoke-5", { query: "TERM", name: "data.csv" }, undefined as any, undefined as any, undefined as any);
 	assert(!resultText(searchOne).includes("notes.md:"), "scoped search must stay in one file");
 	const searchMiss = await searchFileTool!.execute("smoke-6", { query: "zzz-not-there" }, undefined as any, undefined as any, undefined as any);
@@ -273,6 +291,12 @@ try {
 	assert(docx.kind === "docx", "docx must sniff as docx");
 	assert(docx.text.includes("renewal is automatic & annual"), `docx text must decode entities (got: ${docx.text})`);
 	assert(docx.text.includes("Second paragraph"), "docx paragraphs must both extract");
+	// As Word now and then names its parts.
+	const second = new Zip();
+	for (const [name, bytes] of await partsOf(await wordFile(wordParagraph("The ferry leaves at nine.")))) second.file(name.replace("document.xml", "document2.xml"), bytes.toString().replaceAll("word/document.xml", "word/document2.xml"));
+	fs.writeFileSync(path.join(shelfDir, "second-name.docx"), await second.generateAsync({ type: "nodebuffer" }));
+	const secondName = await readShelfFileText(roomId, "second-name.docx");
+	assert(secondName.kind === "docx" && secondName.text.includes("The ferry leaves at nine."), `a docx whose text is in word/document2.xml reads as any other (got: ${secondName.text})`);
 
 	fs.writeFileSync(path.join(shelfDir, "terms.pdf"), minimalPdf());
 	const pdf = await readShelfFileText(roomId, "terms.pdf");
@@ -307,7 +331,7 @@ try {
 	const deckAgain = await readShelfFileText(roomId, "review.pptx");
 	assert(deckAgain.text === expectedDeck && deckAgain.slides === 2, "a second read of the deck comes from the cache whole");
 	const deckSearch = resultText(await searchFileTool!.execute("smoke-pptx-search", { query: "hiring freeze" }, undefined as any, undefined as any, undefined as any));
-	assert(deckSearch.includes("review.pptx:4:"), `search_file finds a deck's notes (got: ${deckSearch})`);
+	assert(/^review\.pptx:1: \[slide 1\][\s\S]*hiring freeze/m.test(deckSearch), `search_file finds a deck's notes (got: ${deckSearch})`);
 	fs.rmSync(path.join(shelfDir, "review.pptx"));
 
 	// A file named as a deck that isn't one is kept and says so, to the assistant and in its list, read after read.
@@ -339,6 +363,11 @@ try {
 	assert(shelfFileReading(roomId, { ...pdfEntry, bytes: pdfEntry.bytes + 1 }).pages === null, "stale size must miss the cache");
 	const pdfAgain = await readShelfFileText(roomId, "terms.pdf");
 	assert(pdfAgain.text === pdf.text, "second read must reproduce the cached extraction");
+	const keptAs = path.join(persistentRoomReadingCacheDirPath(roomId), (await import("node:crypto")).createHash("sha256").update("terms.pdf").digest("hex").slice(0, 16)), keptMeta = JSON.parse(fs.readFileSync(`${keptAs}.json`, "utf-8"));
+	fs.writeFileSync(`${keptAs}.txt`, "[page 1]\nas an older reader read it");
+	assert((await readShelfFileText(roomId, "terms.pdf")).text.includes("an older reader"), "a kept text is given again while the reader is the same");
+	fs.writeFileSync(`${keptAs}.json`, JSON.stringify({ ...keptMeta, reader: keptMeta.reader - 1 }));
+	assert((await readShelfFileText(roomId, "terms.pdf")).text === pdf.text, "a pdf's text from an older reader is read anew");
 	// The model's list keeps the size once a file is parsed; only the Attachments panel shows pages.
 	const manifestAfterParse = buildShelfManifestSection(roomId) ?? "";
 	assert(/terms\.pdf · [\d.]+ (B|KB|MB) ·/.test(manifestAfterParse) && !/\d+ pages?\b/.test(manifestAfterParse), `the manifest shows the size, never pages, once a file is parsed (got: ${manifestAfterParse})`);
@@ -418,6 +447,27 @@ try {
 	assert(undoShelfFileDelete(roomId, twinB) === "twin.md" && fs.readFileSync(path.join(shelfDir, "twin.md"), "utf-8") === "second bytes", "window B still holds its own bytes");
 	commitShelfFileDelete(roomId, twinA); // A's holding already emptied by undo; commit is a harmless no-op
 	fs.rmSync(path.join(shelfDir, "twin.md"));
+	// Its earlier versions wait with a deleted file: they come back with it under another name too, and are never the newcomer's.
+	const { chatFileVersions, chatTextForEdit, saveChatText } = await import("../src/room-chat-file-edits.js");
+	const { forgetVersions } = await import("../src/room-file-versions.js");
+	const versionCount = async (name: string) => (await chatFileVersions(roomId, name)).versions.length;
+	fs.writeFileSync(path.join(shelfDir, "plan.txt"), "first plan");
+	await saveChatText(roomId, "plan.txt", { from: (await chatTextForEdit(roomId, "plan.txt")).version, text: "second plan", editing: "0123456789abcdef" });
+	assert(await versionCount("plan.txt") === 2, "a saved file has the version before it");
+	const planTok = stageShelfFileDelete(roomId, "plan.txt");
+	// A file that is added under the name, as an upload does it.
+	fs.writeFileSync(path.join(shelfDir, "plan.txt"), "another file's plan");
+	forgetVersions(roomId, path.join(shelfDir, "plan.txt"));
+	assert(undoShelfFileDelete(roomId, planTok) === "plan (2).txt" && await versionCount("plan (2).txt") === 2, "undo brings a file's earlier versions back with it");
+	assert(await versionCount("plan.txt") === 0, "a file that took the name has none of them");
+	const again = renameShelfFile(roomId, "plan (2).txt", "plan.txt");
+	assert(again.name === "plan (2).txt" && again.collided && again.unchanged && await versionCount("plan (2).txt") === 2, `asked for the name that is taken, it keeps its own and its versions: ${JSON.stringify(again)}`);
+	// One that is given the name is asked for its own versions only, before and after the deletion is final.
+	const planTok2 = stageShelfFileDelete(roomId, "plan (2).txt");
+	assert(renameShelfFile(roomId, "plan.txt", "plan (2).txt").name === "plan (2).txt" && await versionCount("plan (2).txt") === 0, "a renamed file doesn't show a deleted one's versions");
+	commitShelfFileDelete(roomId, planTok2);
+	assert(await versionCount("plan (2).txt") === 0 && !fs.readFileSync(path.join(tempAgentsRoot, roomId, "runtime", "file-versions", "index.json"), "utf-8").includes("plan"), "deleted for good, a file's versions are gone too");
+	fs.rmSync(path.join(shelfDir, "plan (2).txt"));
 	// Commit: bytes and the reading-cache pair go.
 	fs.writeFileSync(path.join(shelfDir, "cached.pdf"), minimalPdf());
 	await readShelfFileText(roomId, "cached.pdf");

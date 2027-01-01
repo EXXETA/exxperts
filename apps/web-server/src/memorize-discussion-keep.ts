@@ -14,6 +14,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { removeLeftCopies } from "./forget-erase.js";
+import { createPersistentAgentInstance } from "./persistent-agent-store.js";
+import { whenRoomIsDeleted } from "./room-deleted.js";
 
 interface KeptRead {
 	assessmentMarkdown: string;
@@ -208,6 +210,16 @@ export function dropKeptFirstReadsForForget(roomDir: string): void {
 		if (!removeLeftCopies(file)) throw new Error("a copy of a first read a killed write left can't be removed");
 	}
 }
+
+// A first read still being made is not kept: its file would stand in a room made again under the name.
+whenRoomIsDeleted((agentId) => {
+	const room = `${createPersistentAgentInstance(agentId).rootDir}\u0000`;
+	for (const [key, reading] of READING) {
+		if (!key.startsWith(room)) continue;
+		READING.delete(key);
+		reading.controller.abort();
+	}
+});
 
 /** The two files a room keeps its first reads in. */
 export function keptFirstReadFiles(roomDir: string): string[] {

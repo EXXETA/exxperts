@@ -25,6 +25,9 @@ import path from "node:path";
 import { classifyRemoteRoute } from "../src/remote-route-policy.js";
 import { assert, SizeLimitRoom, SizeLimitRooms, useScratchHome, waitUntil } from "./size-limit-setup.js";
 
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
+
 const failures: string[] = [];
 // chmod has no teeth on Windows or as root (the Linux gate runs as root): a refusal from the file system is only forced where it holds.
 const permissionsBite = process.platform !== "win32" && process.getuid?.() !== 0;
@@ -42,6 +45,7 @@ const rooms = new SizeLimitRooms({ settings: {}, introspection: true });
 // The smoke reads the server's files in process: its modules load after the home is set.
 useScratchHome(rooms.home);
 const { CONSULT_TRIGGER_PROMPT } = await import("../src/ai-profile-models.js");
+const { ROOM_STATE_HEADING } = await import("../src/room-state-message.js");
 
 // A message with this word gets its answer only once the row lets it go, so the answer runs meanwhile; so does an @
 // question asked with CONSULT_HOLD, whose last message is the room's own ask.
@@ -60,10 +64,10 @@ const modelBodies: string[] = [];
 		const writes: Array<() => void> = [];
 		let held: boolean | undefined;
 		// Only the request whose newest message asks for it: later requests carry that message too. A request with no
-		// messages (not a chat) is never held.
+		// messages (not a chat) is never held. The app's own room state may stand after the person's words: it is read past.
 		const holding = () => (held ??= (() => {
 			try {
-				const last = JSON.stringify((JSON.parse(body).messages as any[]).at(-1) ?? null);
+				const last = (JSON.parse(body).messages as any[]).map((message) => JSON.stringify(message)).filter((message) => !message.includes(ROOM_STATE_HEADING)).at(-1) ?? "";
 				return last.includes(HOLD) || (last.includes(CONSULT_TRIGGER_PROMPT) && body.includes(CONSULT_HOLD));
 			} catch {
 				return false;
@@ -1678,10 +1682,6 @@ try {
 	const cutAll = await rooms.room("Delete Cut Close All Room");
 	await say(cutAll, "The first cut code PC3611", "i_ca_first");
 	await say(cutAll, "The second cut code PC3612", "i_ca_second");
-	// The page's close at the answer's end runs on after the answer has ended, and would read the summary and the cut made
-	// below and finish the part itself: they are made once the bin's question, asked while the page is open, says the
-	// delete can go, as it says only once that close is done.
-	await waitUntil(async () => (await post(cutAll, { item: "i_ca_first", preview: true })).status === 200, "the page's close at the answer's end is done");
 	cutAll.close();
 	// A summary whose kept tail starts after her newest message: the close puts every screen item in its part.
 	const cutAllEntries = entriesOf(cutAll);
@@ -2090,7 +2090,8 @@ try {
 		const added = await rooms.json(`/api/persistent-agents/${hand.id}/memory/entries`, "POST", { kind: "fact", topic: "Pumps", newTopic: true, text: "The pump code is PC1761." });
 		assert(added.status === 200 && added.body?.entry?.id, `a note is added by hand, got ${added.status} ${JSON.stringify(added.body).slice(0, 200)}`);
 		const toldIn = (messages: { role: string; text: string }[]): boolean => {
-			const text = messages.filter((message) => message.role === "user").at(-1)?.text ?? "";
+			// Her newest message: a new copy of the room state may stand after it.
+			const text = messages.filter((message) => message.role === "user" && message.text.includes("And now something new")).at(-1)?.text ?? "";
 			return text.startsWith(MEMORY_CHANGED_OPEN) && text.includes("PC1761");
 		};
 		const first = await sentNext(hand, "i_hd_told");
@@ -2098,6 +2099,7 @@ try {
 		await gone(hand, { item: "i_hd_told" });
 		const again = await sentNext(hand, "i_hd_again");
 		assert(toldIn(again), `after that message is deleted, the next one tells the model again, got ${JSON.stringify(again.at(-1)?.text.slice(0, 200))}`);
+		assert(!again.some((message) => message.text.includes("## Earlier in this chat")), "a delete that cuts nothing off is no reason to tell the model that the chat began earlier");
 		const after = await sentNext(hand, "i_hd_after");
 		assert(!toldIn(after), `told again once: the message after carries no line, got ${JSON.stringify(after.at(-1)?.text.slice(0, 200))}`);
 		assert(notesOf(hand).some((note) => note.id === added.body.entry.id), "the note stays");

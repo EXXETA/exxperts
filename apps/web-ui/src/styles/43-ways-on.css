@@ -1,0 +1,6 @@
+/* What a way on costs, under the buttons that offer it (ways-on.ts). */
+.ways-on-note { font-size: var(--size-small); line-height: 18px; color: var(--exx-text-muted); }
+.failure-next.ways-on-note { margin-top: 6px; }
+.room-workspace-nudge-text .ways-on-note { display: block; }
+.task-ways { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.task-row > .task-ways { position: relative; z-index: 1; grid-column: 2 / -1; margin: 0 0 4px; }

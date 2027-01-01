@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SkillPickEntry } from "../skill-pick-list";
 import { SKILL_PICK_HEADING } from "../skill-source-copy";
 import { SkillByHandTag } from "./skill-facts";
@@ -8,15 +9,21 @@ export function SkillPickList({
 	activeIndex,
 	onHover,
 	onSelect,
+	heading = SKILL_PICK_HEADING,
+	children,
 }: {
 	entries: SkillPickEntry[];
 	activeIndex: number;
 	onHover: (index: number) => void;
 	onSelect: (entry: SkillPickEntry) => void;
+	/** What the list is called where it holds no skill. */
+	heading?: string;
+	/** Its rows after the skills (saved-prompts.tsx). */
+	children?: ReactNode;
 }) {
 	return (
-		<div className="mention-pop skill-pick-pop" role="listbox" aria-label={SKILL_PICK_HEADING}>
-			<div className="pop-kicker">{SKILL_PICK_HEADING}</div>
+		<div className="mention-pop skill-pick-pop" role="listbox" aria-label={entries.length > 0 ? SKILL_PICK_HEADING : heading}>
+			{entries.length > 0 && <div className="pop-kicker">{SKILL_PICK_HEADING}</div>}
 			<div className="mention-rows">
 				{entries.map((entry, index) => (
 					<div
@@ -35,6 +42,7 @@ export function SkillPickList({
 						{entry.byHand && <SkillByHandTag />}
 					</div>
 				))}
+				{children}
 			</div>
 		</div>
 	);

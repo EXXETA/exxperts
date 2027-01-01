@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { countPersistentRoomInstructionsControlCharacters, normalizePersistentRoomInstructionsText } from "../../../web-server/src/persistent-room-instructions-text";
 import { fmtMemoryMoment } from "../memory-surface-copy";
+import { serverSentence } from "../api";
+import { said, t } from "../words";
 
 /**
- * What the two Instructions panes (Settings → Instructions for the global text,
+ * What the two Instructions panes (Settings → General → Instructions for all rooms for the global text,
  * Room settings → Instructions for one room) have in common: how a reply
  * is read, how a draft is measured, and how the counter and the saved-at
  * line are worded. One module, so the two panes cannot drift apart.
@@ -20,8 +22,8 @@ export async function readInstructionsReply<T>(response: Response, fallback: str
 	try { payload = text.trim() ? JSON.parse(text) : null; } catch { payload = text; }
 	if (!response.ok) {
 		const record = payload && typeof payload === "object" ? (payload as { error?: unknown; message?: unknown }) : {};
-		const sentence = [record.error, record.message].find((value) => typeof value === "string" && value.trim() && !BARE_STATUS_PHRASE.test(value.trim())) as string | undefined;
-		throw new Error(sentence ? sentence.trim() : `${fallback} (${response.status}).`);
+		const sentence = response.status >= 500 ? serverSentence(payload) : [record.error, record.message].find((value) => typeof value === "string" && value.trim() && !BARE_STATUS_PHRASE.test(value.trim())) as string | undefined;
+		throw new Error(sentence ? said(sentence.trim()) : `${fallback} (${response.status}).`);
 	}
 	return payload as T;
 }
@@ -41,17 +43,12 @@ export function useSavedAtLabel(iso: string | null | undefined): string | null {
 	const [, setTick] = useState(0);
 	const label = savedAtLabel(iso);
 	useEffect(() => {
-		if (label !== "just now" || !iso) return;
-		const left = JUST_NOW_MS - (Date.now() - new Date(iso).getTime());
-		const timer = setTimeout(() => setTick((tick) => tick + 1), Math.max(0, left) + 50);
+		const left = iso ? JUST_NOW_MS - (Date.now() - new Date(iso).getTime()) : 0;
+		if (left <= 0) return;
+		const timer = setTimeout(() => setTick((tick) => tick + 1), left + 50);
 		return () => clearTimeout(timer);
 	}, [iso, label]);
 	return label;
-}
-
-/** Discard and Clear beside Save: quiet in the new settings look, as a page's cancel is. */
-export function instructionsQuietButton(lookNext: boolean): string {
-	return lookNext ? "rs-btn rs-btn-quiet" : "rs-btn";
 }
 
 /**
@@ -86,7 +83,7 @@ export function measureInstructionsDraft(draft: string, maxChars: number): { mea
 		over,
 		controls,
 		counter: `${length} / ${max}`,
-		counterSpoken: `${length} of ${max} characters${over > 0 ? `, ${over.toLocaleString()} over the limit` : ""}`,
+		counterSpoken: over > 0 ? t("{length} of {max} characters, {over} over the limit", { length, max, over }) : t("{length} of {max} characters", { length, max }),
 		controlsLine: controls > 0
 			? `${controls.toLocaleString()} invisible control ${controls === 1 ? "character" : "characters"}, usually from a paste. Remove ${controls === 1 ? "it" : "them"} to save.`
 			: null,
@@ -120,9 +117,9 @@ export type InstructionsBoxEvent =
 export const EMPTY_INSTRUCTIONS_BOX: InstructionsBoxState = { draft: "", remembered: null };
 
 /** What the link reads, or null for no link. Disabled while saving, in both words. */
-export function instructionsClearLink(state: InstructionsBoxState, saving: boolean): { label: "Clear" | "Undo"; disabled: boolean } | null {
-	if (state.remembered !== null) return { label: "Undo", disabled: saving };
-	if (state.draft !== "") return { label: "Clear", disabled: saving };
+export function instructionsClearLink(state: InstructionsBoxState, saving: boolean): { label: string; disabled: boolean } | null {
+	if (state.remembered !== null) return { label: t("Undo"), disabled: saving };
+	if (state.draft !== "") return { label: t("Clear"), disabled: saving };
 	return null;
 }
 

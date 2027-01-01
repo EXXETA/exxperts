@@ -16,13 +16,14 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
-import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
-const TURN_OFF_SENTENCE = "Commands will be able to access any files you have access to.";
-const TURN_OFF_SENTENCE_COMMANDS_OFF = "If you turn commands on later, they will be able to access any files you have access to.";
+const TURN_OFF_SENTENCE = "Commands can then read, change and delete any file you can, also in folders marked “Only read”, and send them to websites.";
+const TURN_OFF_SENTENCE_COMMANDS_OFF = "If you turn commands on later, they can read, change and delete any file you can, also in folders marked “Only read”, and send them to websites.";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -63,7 +64,7 @@ const { createPersistentRoomWorkspaceTools } = await import("../src/persistent-r
 const { closedRefusal } = await import("../src/room-files.js");
 const fetchUrl = await import("../../../pi-package/extensions/fetch_url/index.js");
 const webSearch = await import("../../../pi-package/extensions/web-search/index.js");
-const { createArtifactsExtension } = await import("../../../pi-package/extensions/artifacts/index.js");
+const artifacts = await import("../../../pi-package/extensions/artifacts/index.js");
 const folderQuestion = await import("../src/room-box/folder-question.js");
 const windowsLines = await import("../src/room-box/windows/model-lines.js");
 const { RoomBox, refusedLines } = await import("../src/room-box/box-session.js");
@@ -101,7 +102,7 @@ async function route(method: "GET" | "PUT" | "POST", url: string, payload?: obje
 	const answer = await app.inject({ method, url, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN }, ...(payload ? { payload } : {}) });
 	return { status: answer.statusCode, body: answer.body ? JSON.parse(answer.body) : null };
 }
-/** What the room's Folder pane reads for its Protection switch. */
+/** What the window "What the room may do" reads for its protection switch. */
 const shown = async (roomId: string) => (await route("GET", roomPath(roomId, "/workspace-default"))).body?.protection;
 const turn = (roomId: string, state: unknown) => route("PUT", roomPath(roomId, "/protection"), { state });
 const fileOf = (roomId: string) => protection.persistentRoomProtectionPath(roomId);
@@ -249,7 +250,7 @@ try {
 		const room = newRoom("Store Room");
 		// A build as the store holds one, left writable by its files' own modes: only the box keeps a command from changing it.
 		const store = storeFolder();
-		const build = path.join(store, "builds", "python-3.14.10");
+		const build = path.join(store, "builds", "python-3.14.11");
 		fs.mkdirSync(path.join(build, "python", "bin"), { recursive: true });
 		const program = path.join(fs.realpathSync(build), "python", "bin", "python3.14");
 		fs.writeFileSync(program, "#!/bin/sh\necho store-python-ran \"$@\"\n", { mode: 0o755 }); // portability-ok: only the Mac's real box below runs it
@@ -341,7 +342,7 @@ try {
 		assert(writes.includes(asked(room.folder)), `the room's own folder takes a write: ${JSON.stringify(writes)}`);
 	});
 
-	await row("6 the confirm before Turn off says, whole, that commands will be able to access any of the person's files, with commands on and with them off", () => {
+	await row("6 the confirm before Turn off says, whole, what commands can then do with any of the person's files, with commands on and with them off", () => {
 		assert(cards.TURN_OFF_PROTECTION_BODY === TURN_OFF_SENTENCE, `with commands on it reads: ${cards.TURN_OFF_PROTECTION_BODY}`);
 		assert(cards.TURN_OFF_PROTECTION_BODY_COMMANDS_OFF === TURN_OFF_SENTENCE_COMMANDS_OFF, `with commands off it reads: ${cards.TURN_OFF_PROTECTION_BODY_COMMANDS_OFF}`);
 	});
@@ -349,7 +350,7 @@ try {
 	await row("7 live: a paired phone's Turn off is refused and changes nothing, while its read of the room goes through", async () => {
 		const room = newRoom("Phone Room");
 		const base = `http://127.0.0.1:${port}`;
-		server = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: path.join(repoRoot, "apps", "web-server"), env: smokeHomeEnv(home) as NodeJS.ProcessEnv });
+		server = startSmokeServer({ env: smokeHomeEnv(home) as NodeJS.ProcessEnv });
 		server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 		await waitForServer(server, base, 60_000);
 		const enabled = await authedFetch(`${base}/api/remote/enable`, { method: "POST" });
@@ -395,7 +396,7 @@ try {
 		const asks = folderQuestion.createRoomAsks({ roomId: room.id, reasonOf: () => "To run the tests.", folderOf: () => undefined, questions, room: () => ({ folder: room.folder, canChangeFiles: true, commands: "may-ask" as const, boxed: true, unprotected: false }), pickFolder: async () => null, turnOnCommands: () => {}, notNow: new folderQuestion.NotNowCount(), answer: () => undefined as any, opensWithoutAsking: () => null } as any);
 		const registered: any[] = [];
 		const pi = { registerTool: (tool: any) => registered.push(tool), on: () => {}, registerCommand: () => {}, registerFlag: () => {}, getFlag: () => undefined } as any;
-		for (const extension of [fetchUrl.default, webSearch.default, createArtifactsExtension()]) await extension(pi);
+		for (const extension of [fetchUrl.default, webSearch.default, artifacts.default]) await extension(pi);
 		const tools = [
 			...createPersistentRoomWorkspaceTools(policy, {}),
 			...createRoomCommandTools(room.folder).tools,
@@ -436,10 +437,11 @@ try {
 			["its route", /\/protection\b/i],
 			// The page holds other switches too, and a line may send the person there for Commands.
 			["its page", /\bfolder (page|pane|tab|section)\b[^.]*protection|protection[^.]*\bfolder (page|pane|tab|section)\b/i],
+			["its window", /\bwhat (it|the room|this room) may do\b|\bworkspace\b[^.]*protection|protection[^.]*\bworkspace\b/i],
 			["the switch", /\bprotection (switch|toggle|row|control|setting)/i],
 			["how to move it", /\bturn(s|ing)? (off|on) (the room's |this room's )?protection\b|\bturn(s|ing)? (the room's |this room's )?protection (off|on)\b/i],
 			["its settings", /room settings[^.]*protection|protection[^.]*room settings/i],
-			...[cards.PROTECTION_LINE, cards.PROTECTION_OFF_LINE, cards.TURN_OFF_PROTECTION_TITLE, cards.TURN_OFF_PROTECTION_BODY, cards.TURN_OFF_PROTECTION_BODY_COMMANDS_OFF].map((words): [string, RegExp] => [`the switch's own words "${words}"`, new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))]),
+			...[cards.OTHER_FILES, cards.OTHER_FILES_NO_LINE, cards.OTHER_FILES_ALL_LINE, cards.TURN_OFF_PROTECTION_TITLE, cards.TURN_OFF_PROTECTION_BODY, cards.TURN_OFF_PROTECTION_BODY_COMMANDS_OFF].map((words): [string, RegExp] => [`the switch's own words "${words}"`, new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))]),
 		];
 		const named = said.flatMap(([where, text]) => SWITCH_PLACES.filter(([, place]) => place.test(text)).map(([what]) => `${where} names ${what}`));
 		assert(named.length === 0, `the assistant is told where the switch is:\n${named.join("\n")}`);

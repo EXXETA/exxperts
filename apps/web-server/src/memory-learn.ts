@@ -27,28 +27,84 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { APP_PROMPT_MARK, ROOM_STATE_CUSTOM_TYPE, writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { APP_PROMPT_MARK, buildSessionContext, ROOM_STATE_CUSTOM_TYPE, type SessionEntry, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { hasActiveAbsorbRun, memoryUseForRanking } from "./absorb-run.js";
 import { applyFoldOps, decideFoldOps, readFoldOp, type AreaRow, type FoldOp } from "./absorb-ops.js";
 import { noteWordsOnly } from "./absorb-summary.js";
+import { withoutAllRoomsLead } from "./all-rooms-ask.js";
+import { answeredSinceUpdate } from "./answered-since-update.js";
 import { applyNoteChangesLocked, eraseHeldChangesLocked, notesChangedByHerLocked, readHeldChanges, runChangeRowsOf, type ApplyEventRecordInput } from "./memory-apply.js";
+import { tellMemoryChanged } from "./memory-changed-frame.js";
 import { readChangeSaves, undoneRowKey, undoneRowsOf } from "./memory-changes.js";
 import { removeLeftCopies } from "./forget-erase.js";
 import { commitIntentPath, refuseWhileForgetWaits, withRoomSaveLock } from "./memory-commit.js";
 import { undoMemorySave } from "./memory-undo.js";
-import { applyUserEdit, cloneDocument, demoteToBudget, doneMarked, entryBaseId, findEntryLocation, listAreas, MEMORY_ACTIVE_ITEMS_TOPIC, MEMORY_GENERAL_TOPIC, nextVersionedEntryId, parseMemoryDocument, renderMemoryContext, renderMemoryDocument, type MemoryDocument, type MemoryEntry, type NoteOrigin, type ReadKind } from "./memory-entries.js";
+import { broughtFrom } from "./memory-brought.js";
+import { applyUserEdit, cloneDocument, demoteToBudget, doneMarked, entryBaseId, findEntryLocation, formatEntryId, listAreas, MEMORY_ACTIVE_ITEMS_TOPIC, MEMORY_GENERAL_TOPIC, nextVersionedEntryId, parseMemoryDocument, renderMemoryContext, renderMemoryDocument, type MemoryDocument, type MemoryEntry, type NoteOrigin, type ReadKind } from "./memory-entries.js";
 import { noteRepeatValues, saysValue } from "./memory-duplicates.js";
 import { placeByCode } from "./memory-placement.js";
 import { loadMemoryDocument, memoryBudgetState, memoryEditRecordsWhere, readArchive, type MemoryArchiveAppend, type MemoryEventRecordPlan } from "./memory-entries-store.js";
 import { holdsSecret, maskSecrets, SECRET_MASK } from "./memory-learn-mask.js";
 import { learnModelOf } from "./memory-learn-model.js";
-import { CHAT_LEARN_RULES, chatLearnNotes, LEARN_CLOSEST_NOTES_TOKENS, LEARN_RULES, matchedNotes, LEARN_INSTRUCTIONS_TOKENS, LEARN_OUTPUT_LIMIT_TOKENS, LEARN_TRIGGER, learnItemTokens, learnPrompt, overLimit, readLearnOps, SHORTEN_TRIGGER, shortenPrompt, SUMMARY_AGAIN_LINE, withShorterNotes, withoutYearsNotGiven, type LearnChatItem, type LearnNoteInView, type LearnOp, type WordsOp } from "./memory-learn-prompt.js";
+import { isSmallModel, notesModelRefused, SMALL_MODEL_NOTES_TOKENS } from "./memory-learn-small-model.js";
+import { estimateTokens } from "./token-estimate.js";
+import { isWay, isWaysTopic, wayMark, WAYS_MOST } from "./ways-of-working.js";
+import { askedBefore, askedBeforeText, outgrownDoubts, outgrownOps, passedOverOps, plainWishes, toldOfThemselves, waysJudged, waysPassedOver, waysTouched, waysUnsettled, withoutOutgrown } from "./ways-judged.js";
+import { type DoubtedWay, WAY_NOW_TRIGGER, WAY_RIGHT_TRIGGER, WAYS_OUTGROWN_TRIGGER, wayNowPrompt, wayRightPrompt, waysNow, waysOutgrown, waysOutgrownPrompt, waysRight } from "./way-now.js";
+import { listedWays } from "./ways-listed.js";
+import { CHAT_LEARN_RULES, CHAT_LEARN_RULES_SENSITIVE } from "./note-taking-rules.js";
+import { chatLearnNotes, LEARN_CLOSEST_NOTES_TOKENS, LEARN_RULES, matchedNotes, LEARN_INSTRUCTIONS_TOKENS, LEARN_OUTPUT_LIMIT_TOKENS, inAnotherLanguage, LANGUAGE_TRIGGER, languagePrompt, learnItemTokens, learnPrompt, roomLine, learnTrigger, overLimit, readLearnOps, SHORTEN_TRIGGER, shortenPrompt, SUMMARY_AGAIN_LINE, withoutForeign, withRightLanguage, withSameNotes, withShorterNotes, withoutYearsNotGiven, type LearnChatItem, type LearnNoteInView, type LearnOp, type WordsOp } from "./memory-learn-prompt.js";
+import { justBeforeText, readByLearn, wasReadByLearn } from "./learn-just-before.js";
+import { withoutAsides } from "./note-asides.js";
+import { bringsBackOldValue } from "./old-value-quoted.js";
+import { placesForgotten } from "./forgotten-by-hand.js";
+import { takenOutSince, takenOutText, toldOfForgotten, withoutTakenOut } from "./notes-taken-out.js";
+import { readTaskOffer, TASK_OFFER_TOOL } from "./room-jobs/task-offer.js";
+import { quotesForNotes, repliesIn, repliesTo, withoutQuotedWords, withReplyBlockOf } from "./reply-quotes.js";
+import { askedForNow, asksToKeep, asksToKeepTheOneBefore, CONFIDENCE_MARK, confidencesIn, inConfidence, meansTheOneBefore, meantBy, tellsConfidence } from "./told-in-confidence.js";
+import { withoutWrongTotal } from "./note-totals.js";
+import { askedAsSaidText } from "./asked-as-said.js";
+import { mayAskToKeep, notesSensitiveSince, statesSensitive, withoutSensitive } from "./sensitive-notes.js";
+import { bringsBackTheForgotten, onlyOnAnAskMet } from "./ask-met-in-chat.js";
+import { ownAnswer } from "./own-answer-noted.js";
+import { askedGone, newId, notesLeft, toldAfterGone, toldWithIt, withoutAskedGone } from "./asked-gone.js";
+import { settledVerdicts } from "./somebody-elses-part.js";
+import { wordsTakenOut } from "./words-taken-out.js";
+import { TOLD_WITH_IT_TRIGGER, toldWithItPrompt, toldWithItVerdicts } from "./told-with-it.js";
+import { asksToForget, asksToForgetTold } from "./forget-unmet.js";
+import { askedToForget } from "./forget-ask-found.js";
+import { goesOnTheNameAlone } from "./only-the-name.js";
+import { withWhoTheyAre } from "./who-they-are.js";
+import { whenRoomIsDeleted } from "./room-deleted.js";
+import { offerFate, scheduledTasks } from "./room-offer-created.js";
+import { itemsNowScheduled, withoutSetClaims } from "./reminder-waits.js";
+import { doneOnNotes, maybeDone, STILL_TO_DO_TRIGGER, stillToDoPrompt, withDoneTakenOut } from "./still-to-do.js";
+import { halfNoted, promiseUnkept, TOLD_TRIGGER, toldNotNoted, toldOps, toldPrompt, toldUnderAPaste, withoutHalves, withoutPutRight } from "./told-not-noted.js";
+import { saysOnlyTheName } from "./about-the-person.js";
+import { isPassingDetail, takesUp } from "./passing-details.js";
+import { GENDER_TRIGGER, genderPrompt, mayGuessGender, withoutGuessAtStart, withoutGuessedGender } from "./guessed-gender.js";
+import { theOneCall, type CallSpan } from "./call-span.js";
+import { withNameNow } from "./name-in-notes.js";
+import { personNames, roomNameOf } from "./your-name.js";
+import { mainLanguage } from "./written-language.js";
+import { withoutWrongTotals } from "./wrong-totals.js";
+import type { BranchEntry } from "./room-web-reader.js";
+import { deedsLeftUndone, withoutDeedsNeverDone } from "./deeds-noted.js";
+import { fileIsKnown, type FileWitness, withoutFilesNeverMade, withoutRemindersNoted } from "./room-claims.js";
+import { withoutWrongSumsOfATable } from "./table-totals.js";
+import { caught } from "./learn-catches.js";
+import { withTheDayCome, withValueUntilThen } from "./until-then.js";
+import { withWhatItIsFrom } from "./said-in-passing.js";
+import { ofTheSame, onTheirWord, saidOfThemselves, speaksAgainst, tells, withWriterNamed, worthNoNote } from "./whose-word.js";
+import { withDayBack, withYearsAhead, withYearsGiven } from "./years-in-notes.js";
+import { OLDER_NOTES_TRIGGER, olderNotesFor, olderNotesPrompt, withOlderNotesChanged, withOldValueLeft, withSameButOne, withWhatWasSaid } from "./memory-learn-older.js";
 import { chatFromBeforeLearnedLocked, keepSummaryFromBeforeLocked, learnsFrom, summaryFromBeforeKept } from "./memory-update-pass.js";
 import { registerStartupResume } from "./memory-resume.js";
 import type { MemoryUse } from "./memory-use.js";
 import { memoryOn, memoryOnByUpdate, memoryOnSince } from "./memory-switch.js";
 import { classifyModelFailure, connectionNeverOpened, failureWords, type ModelFailure } from "./model-call-causes.js";
-import { evidenceFromMessages, parseNoteParts, type NotePart, type PageEvidence } from "./note-provenance.js";
+import { nothingFoundIn } from "./nothing-found.js";
+import { evidenceFromMessages, holdsWords, parseNoteParts, personStates, readOriginOf, saysNoMoreThan, type NotePart, type PageEvidence } from "./note-provenance.js";
 import { persistentAgentModelLocksEqual, type PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import { openPersistentAgentPiSessionManager, readPersistentAgentBootPromptSnapshot } from "./persistent-agent-conversation-model.js";
 import { l1bStateMetrics } from "./persistent-agent-memory-files.js";
@@ -58,6 +114,7 @@ import { getPersistentAgentThread } from "./persistent-agent-threads.js";
 import { transcriptItemsOfSession } from "./persistent-agent-transcript.js";
 import { getRememberGeneration } from "./persistent-agent-turns.js";
 import type { PersistentAgentThreadRecord } from "./persistent-agent-types.js";
+import { isPlainQuestion } from "./plain-question.js";
 import { userAuthoredPromptText } from "./persistent-room-delegate-tool.js";
 import { hasActiveReviewRun } from "./review-run.js";
 import { insertRoomChangeLine, openConversation, roomChangeLineItem } from "./room-change-line.js";
@@ -65,14 +122,16 @@ import { SCHEDULED_PROMPT_MARK } from "./memory-off-marks.js";
 import { roomChangeCountAtStart, roomChangeCountMoved } from "./room-change-count.js";
 import { settleRoom } from "./room-settle.js";
 import { addLearnedEntries, addSkippedEntries, addTypedEntries, readLearnedEntries, readTypedEntries, removeLearnedEntriesLocked } from "./room-learned-mark.js";
-import { forgottenRowKey, forgottenRowKeyOfSave, PERSISTENT_ROOM_FORGET_TOOL_NAME } from "./persistent-room-tool-policy.js";
+import { forgottenRowKey, forgottenRowKeyOfSave, PERSISTENT_ROOM_FORGET_TOOL_NAME, PERSISTENT_ROOM_MEMORY_TOOL_NAMES } from "./persistent-room-tool-policy.js";
 import { persistentRoomLiveSessions } from "./room-live-sessions.js";
 import { createRoomModelCatalog } from "./room-models.js";
 import { adoptedIdIn, type ClosedSegmentSession, closedSegmentFiles, readClosedSegment, readOffTurn } from "./room-segments.js";
-import { roomNumbers, startTextTokens } from "./room-shortening-numbers.js";
+import { nextCut } from "./room-next-cut.js";
+import { atNet, chatInView, chatMeasured, lastAnswerRead, roomNumbers, type RoomNumbers, RUNTIME_KEPT_TAIL, startTextTokens } from "./room-shortening-numbers.js";
 import { isSharedServer } from "./server-hooks.js";
+import { wasSpoken } from "./spoken-message.js";
 import { memoryThinking, PROMPT_OUTPUT_RESERVE_TOKENS, promptRealTokenBudget, promptTokenBudget } from "./token-estimate.js";
-import type { LearnedCounts, LearnedReadKind, ThreadItem } from "./thread-items-by-id.js";
+import { LEARNED_KEPT_MOST, type LearnedCounts, type LearnedReadKind, type ThreadItem } from "./thread-items-by-id.js";
 
 export type LearnTrigger = "mark" | "quiet" | "now" | "edit" | "pause" | "resume";
 
@@ -82,6 +141,8 @@ export const QUIET_SPELL_MS = 3 * 60 * 60 * 1000;
 export const QUIET_MIN_TOKENS = 3_000;
 /** One call reads at most this much of the chat, in estimated tokens. */
 export const LEARN_PART_TOKENS = 20_000;
+/** The notes closest to what was told, beside the small call for it, at most, in estimated tokens. */
+const TOLD_NOTES_TOKENS = 600;
 /** Paid tries of a whole part before its halves get one each. */
 const WHOLE_PART_TRIES = 2;
 /** A tool's output, cut as Remember cuts it (checkpoint-compression.ts CHECKPOINT_PROMPT_TOOL_RESULT_TEXT_CAP). */
@@ -117,14 +178,28 @@ export interface ChatRow {
 	what?: string;
 	/** Read text: what kind of thing it came from, and its source. */
 	read?: { kind: ReadKind; source: string };
+	/** The room only looked in its own memory. */
+	lookedUp?: true;
 	/** Secrets masked; read text cut first. */
 	text: string;
 	/** Longer than the most a learn takes of one message: `text` is its start. */
 	cut?: true;
 	/** A person's message: her own words, secrets masked. */
 	typed?: string;
+	/** Said in a call. */
+	spoken?: true;
 	/** Her message in a turn where the forget tool ran: the calls' ids, each the key of what that forget did (forgottenRowKey). */
 	asksToForget?: string[];
+	/** The tool ran for it and took nothing, "No note in memory says that": the ask is still open. */
+	forgotNothing?: boolean;
+	forgotSome?: true;
+	forgot?: string[];
+	/** The notes, by id, its forget showed and the person said no to: they stay. */
+	saidNoTo?: string[];
+	/** What her message replies to that a learn is not shown (keepQuotesOut). */
+	quotesOut?: Array<{ words: string; inConfidence: boolean }>;
+	/** The scheduled tasks the room filled in for her in answer to it. `set`: a plain reminder, set without her press. */
+	tasks?: Array<{ step: string; name: string; instructions: string; set?: true }>;
 }
 
 interface ChatRead {
@@ -139,8 +214,14 @@ interface ChatRead {
 	fromBefore: ChatRow[] | null;
 	/** The summary an older release had shortened the chat to, once she has sent a message since the update. */
 	summaryFromBefore: string | null;
+	/** The live session's path. */
+	branch: SessionEntry[];
 	/** Each message of hers on the path, by its place, learned or not: where a line goes. */
 	personAt: number[];
+	/** Her messages learned already, oldest first, since her last ask to forget: a wish that comes back shows there (ways-of-working.ts). */
+	learnedAsks: ChatRow[];
+	/** What the last learn read of this chat, oldest first, since her last ask to forget (learn-just-before.ts). */
+	readBefore: ChatRow[];
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -309,8 +390,19 @@ export function leftOutOfLearning(branch: readonly PathEntry[]): Set<string> {
 	return out;
 }
 
+const holdsNoSecret = nothingFoundIn(holdsSecret);
+/** A message of the chat with its secrets masked, as maskSecrets does it. */
+const maskedInChat = (text: string): string => (holdsNoSecret(text) ? text : maskSecrets(text));
+const asksNothingForgotten = nothingFoundIn(asksToForget);
+
 /** The ids of the forget tool's calls in a message's content. */
 const forgetCallsIn = (content: unknown): string[] => (Array.isArray(content) ? content : []).flatMap((part: { type?: string; id?: unknown; name?: unknown }) => (part?.type === "toolCall" && part.name === PERSISTENT_ROOM_FORGET_TOOL_NAME && typeof part.id === "string" ? [part.id] : []));
+
+/** The scheduled tasks a message fills in for her; one that can't run draws no card and is none. */
+const taskOffersIn = (content: unknown): NonNullable<ChatRow["tasks"]> => (Array.isArray(content) ? content : []).flatMap((part: { type?: string; id?: unknown; name?: unknown; arguments?: unknown }) => {
+	const offer = part?.type === "toolCall" && part.name === TASK_OFFER_TOOL ? readTaskOffer(part.arguments) : undefined;
+	return offer && !("problem" in offer) ? [{ step: String(part.id ?? ""), name: offer.name, instructions: offer.instructions }] : [];
+});
 
 /** A session path's rows in order, learned or not, and the place of each message of hers. */
 function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager)): { all: ChatRow[]; personAt: number[] } {
@@ -321,6 +413,9 @@ function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager))
 	// Her messages whose turn ran a forget, read from the whole path: the step keeps its answer out of learning, its
 	// call too, so the rows read below never show it.
 	const forgetAsked = new Map<string, string[]>();
+	// What those forgets came to. Their results are kept out of learning as well: read from the rows below, a No on the
+	// question was never seen here, and the learn took out the note they had just kept.
+	const cameTo = new Map<string, Pick<ChatRow, "forgotNothing" | "forgotSome" | "forgot" | "saidNoTo">>();
 	let markSeen = false;
 	let hersLast: string | undefined;
 	for (const entry of branch) {
@@ -331,6 +426,16 @@ function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager))
 			if (message.role === "user" && markSeen) appPrompted.add(entry.id);
 			const forgets = message.role === "assistant" ? forgetCallsIn(message.content) : [];
 			if (hersLast && forgets.length) forgetAsked.set(hersLast, [...(forgetAsked.get(hersLast) ?? []), ...forgets]);
+			if (hersLast && message.role === "toolResult" && (message as { toolName?: unknown }).toolName === PERSISTENT_ROOM_FORGET_TOOL_NAME) {
+				const { outcome, deleted, stay } = ((message as { details?: unknown }).details ?? {}) as { outcome?: unknown; deleted?: unknown; stay?: unknown };
+				const came = cameTo.get(hersLast) ?? {};
+				if (outcome === "deleted" || outcome === "removed") {
+					came.forgotSome = true;
+					if (Array.isArray(deleted)) came.forgot = [...(came.forgot ?? []), ...deleted.map((note: { text?: unknown; removed?: unknown } | null) => String(note?.removed ?? note?.text ?? ""))];
+				} else if (typeof outcome === "string") came.forgotNothing = outcome === "none";
+				if (Array.isArray(stay)) came.saidNoTo = [...(came.saidNoTo ?? []), ...stay.map(String)];
+				cameTo.set(hersLast, came);
+			}
 			markSeen = false;
 		}
 	}
@@ -359,6 +464,10 @@ function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager))
 			for (const part of raw.content as Array<{ type?: string; id?: unknown; name?: unknown }>) {
 				if (part?.type === "toolCall" && typeof part.id === "string") calls.set(part.id, message);
 			}
+			for (const task of taskOffersIn(raw.content)) {
+				const hers = hersIn.get(turn);
+				if (hers && !inAppRun) hers.tasks = [...(hers.tasks ?? []), task];
+			}
 			const forgets = forgetCallsIn(raw.content);
 			if (forgets.length) forgetTurns.set(turn, [...(forgetTurns.get(turn) ?? []), ...forgets]);
 		}
@@ -371,8 +480,9 @@ function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager))
 			endAppRun();
 			turn += 1;
 			personAt.push(at);
-			const text = maskSecrets(item.text ?? "");
-			const row = fitPart({ entryId, at, ts, who: "person", text, typed: maskSecrets(typedWordsOf(raw.content)) });
+			const text = maskedInChat(item.text ?? "");
+			const typed = typedWordsOf(raw.content);
+			const row = fitPart({ entryId, at, ts, who: "person", text, typed: typed === item.text ? text : maskedInChat(typed), ...(wasSpoken(textOfContent(raw.content)) ? { spoken: true as const } : {}) });
 			hersIn.set(turn, row);
 			all.push(row);
 			continue;
@@ -380,11 +490,15 @@ function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager))
 		if (raw.role === "assistant") {
 			// What Try again left behind is no answer: a failed attempt.
 			if (raw.stopReason === "error" || !item.text) continue;
-			const row = fitPart({ entryId, at, ts, who: "assistant", text: maskSecrets(item.text) });
+			const row = fitPart({ entryId, at, ts, who: "assistant", text: maskedInChat(item.text) });
 			turnOf.set(row, turn);
 			if (inAppRun) appAnswer = row;
 			else all.push(row);
 			continue;
+		}
+		if (raw.role === "toolResult" && (raw as { details?: { set?: unknown } }).details?.set) {
+			const task = hersIn.get(turn)?.tasks?.find((each) => each.step === raw.toolCallId);
+			if (task) task.set = true;
 		}
 		if (inAppRun || !item.text) continue;
 		if (item.kind === "toolResult" || raw.role === "custom") {
@@ -393,7 +507,7 @@ function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager))
 			const read = said ? { kind: said.kind, source: holdsSecret(said.source) ? "" : said.source.slice(0, READ_SOURCE_CHARS) } : { kind: "tool" as const, source: "" };
 			// The result's own text, masked before any cut: the transcript item is bounded already, and a bound could split a secret.
 			const own = raw.role === "toolResult" ? textOfContent(raw.content) : raw.role === "bashExecution" ? `Ran command: ${String(raw.command ?? "").trim()}\n${String(raw.output ?? "").trim() ? `Output:\n${String(raw.output).trim()}` : "(no output)"}` : item.text;
-			const row: ChatRow = { entryId, at, ts, who: "read", read, what: whatOf(read), text: maskSecrets(own.replace(/\r\n/g, "\n").trim()).slice(0, READ_TEXT_CHARS) };
+			const row: ChatRow = { entryId, at, ts, who: "read", read, what: whatOf(read), ...((raw as { toolName?: unknown }).toolName === PERSISTENT_ROOM_MEMORY_TOOL_NAMES[0] ? { lookedUp: true as const } : {}), text: maskedInChat(own.replace(/\r\n/g, "\n").trim()).slice(0, READ_TEXT_CHARS) };
 			turnOf.set(row, turn);
 			all.push(row);
 		}
@@ -403,7 +517,11 @@ function rowsIn(manager: ChatSession, items = transcriptItemsOfSession(manager))
 		if (row && calls?.length) row.asksToForget = [...new Set([...(row.asksToForget ?? []), ...calls])];
 	};
 	for (const [turn, calls] of forgetTurns) asks(hersIn.get(turn), calls);
-	for (const row of all) if (row.who === "person") asks(row, forgetAsked.get(row.entryId));
+	for (const row of all) if (row.who === "person") {
+		asks(row, forgetAsked.get(row.entryId));
+		Object.assign(row, cameTo.get(row.entryId));
+	}
+	keepQuotesOut(all);
 	return { all: all.filter((row) => !forgetTurns.has(turnOf.get(row) ?? -1)), personAt };
 }
 
@@ -437,6 +555,7 @@ function readChat(agentId: string, conversationId: string): ChatRead | null {
 	const start = beforeStart(agentId, conversationId, thread, manager);
 	if (!start) return null;
 	const { all, personAt } = rowsIn(manager, items);
+	const justRead = wasReadByLearn(conversationId);
 	const sinceOn = (row: ChatRow) => row.ts >= since.getTime();
 	// Her first own message since the update begins the chat from before: never a scheduled run's prompt, a start or an
 	// opening. A switch she moved herself since starts it from there instead.
@@ -463,15 +582,83 @@ function readChat(agentId: string, conversationId: string): ChatRead | null {
 		rows,
 		fromBefore: byUpdate ? rows.filter((row) => start.before.has(row.entryId)) : null,
 		summaryFromBefore: byUpdate ? start.atUpdate!.summary : null,
+		branch: manager.getBranch(),
 		personAt,
+		learnedAsks: learnedAsksIn(all.filter((row) => row.who === "person" && sinceOn(row)), learned),
+		readBefore: sinceForgotten(all, justRead).filter((row) => learned.has(row.entryId) && !typedOnly.has(row.entryId) && justRead.has(row.entryId)),
 	};
 }
 
+/** The person's own words that a note of this very chat rests on; none for a note of another chat. `placeOf`: where each entry of the chat stands, read once for all notes. */
+function learnedWordsOf(conversationId: string, read: ChatRead, placeOf: ReadonlyMap<string, number>, parts: string | undefined): string {
+	const ranges = parseNoteParts(parts).filter((part) => part.conversationId === conversationId).flatMap((part) => { const first = placeOf.get(part.first), last = placeOf.get(part.last); return first === undefined || last === undefined ? [] : [{ first, last }]; });
+	if (ranges.length === 0) return "";
+	return [...read.learnedAsks, ...read.rows].filter((row) => { const at = placeOf.get(row.entryId); return row.who === "person" && at !== undefined && ranges.some(({ first, last }) => first <= at && at <= last); }).map((row) => row.typed ?? "").join("\n");
+}
+
+const forgets = (row: ChatRow): boolean => row.who === "person" && (!!row.asksToForget || !asksNothingForgotten(row.typed ?? ""));
+
+/** The rows after the last ask to forget, from the first of `wanted` on: looking for an ask in all of a year's chat held the app up at every learn. */
+function sinceForgotten(all: readonly ChatRow[], wanted: ReadonlySet<string>): readonly ChatRow[] {
+	const first = all.findIndex((row) => wanted.has(row.entryId));
+	const from = first < 0 ? [] : all.slice(first);
+	return from.slice(from.reduce((last, row, at) => (forgets(row) ? at : last), -1) + 1);
+}
+
+/** None from before an ask to forget: one of them may name what she asked to forget. */
+function learnedAsksIn(hers: readonly ChatRow[], learned: ReadonlySet<string>): ChatRow[] {
+	const forgot = hers.reduce((last, row, at) => (row.asksToForget ? at : last), -1);
+	return hers.slice(forgot + 1).filter((row) => learned.has(row.entryId));
+}
+
+/**
+ * Only those from after the person last took something out of memory: an earlier one may say what they took out, and a
+ * learn never reads that again.
+ */
+function sinceTakenOut(agentId: string, asks: readonly ChatRow[]): readonly ChatRow[] {
+	if (asks.length === 0) return asks;
+	const edits = memoryEditRecordsWhere(agentId, (record) => record.kind === "undo" || record.kind === "forget" || record.entryOperation === "archive_delete" || !!record.archived?.length).map((record) => Date.parse(record.approvedAt) || 0);
+	// A way the person took back in the chat, too.
+	const learns = readChangeSaves(createPersistentAgentInstance(agentId), asks[0]!.ts).filter((save) => save.kind === "chat-learn" && save.changes?.some((row) => row.what === "note" && !!row.before && isWaysTopic(row.before.topic) && row.after?.entry.text !== row.before.entry.text)).map((save) => save.ts);
+	const last = Math.max(0, ...edits, ...learns);
+	return asks.filter((row) => row.ts > last);
+}
+
 // A summary is from a day, not a minute.
-const itemOf = (row: ChatRow, ref: string): LearnChatItem => ({ ref, at: row.ts ? (row.who === "summary" ? localDay(row.ts) : localMinute(row.ts)) : "", who: row.who, ...(row.what ? { what: row.what } : {}), text: row.text });
+/**
+ * Marks the quotes a learn is not shown, as they would bring back what it was not to note: words told in confidence, and
+ * the room's answer to them, however far back. Nor any where the message is a plain question: it tells nothing about them.
+ * One from a part that is no longer here, where nobody can say how it was told, is shown when they ask to note it.
+ */
+function keepQuotesOut(rows: readonly ChatRow[]): void {
+	const quoting = rows.filter((row) => row.who === "person" && repliesIn(row.text).length > 0);
+	if (quoting.length === 0) return;
+	const { shown } = confidencesIn(rows.map((row) => ({ ref: row.entryId, who: row.who, text: row.text, ...(row.typed === undefined ? {} : { typed: row.typed }) })));
+	const wordsOf = (some: readonly ChatRow[]) => some.map((row) => row.typed ?? row.text);
+	const told = wordsOf(rows.filter((row) => shown.has(row.entryId))), here = wordsOf(rows);
+	for (const row of quoting) {
+		const typed = row.typed ?? "", asked = asksToKeep(typed) || asksToKeepTheOneBefore(typed);
+		const hidden = repliesIn(row.text).flatMap((replied) => {
+			const isOf = (words: string) => repliesTo(replied, words);
+			const secret = inConfidence(replied.words).length > 0 || told.some(isOf) || (!!replied.earlier && !asked && !here.some(isOf));
+			return secret || isPlainQuestion(typed) ? [{ words: replied.words, inConfidence: secret }] : [];
+		});
+		if (hidden.length > 0) row.quotesOut = hidden;
+	}
+}
+
+/** The words told in confidence that these messages quote: the room's answer may say them again. */
+const quotedInConfidence = (rows: readonly ChatRow[]): string[] => rows.flatMap((row) => (row.quotesOut ?? []).filter((quote) => quote.inConfidence).map((quote) => quote.words));
+
+/** The words of her message `row` as a learn reads them: each quote says that it is old, and those it is not shown are left out. */
+const quotesRead = (text: string, row: ChatRow): string => quotesForNotes(text, (replied) => row.quotesOut?.some((quote) => quote.words === replied.words) ?? false);
+
+const itemOf = (row: ChatRow, ref: string): LearnChatItem => ({ ref, at: row.ts ? (row.who === "summary" ? localDay(row.ts) : localMinute(row.ts)) : "", who: row.who, ...(row.what ? { what: row.what } : {}), text: row.text, ...(row.spoken ? { spoken: true as const } : {}) });
 const rowTokens = (row: ChatRow) => learnItemTokens(itemOf(row, "M000"));
 /** A message as learning reads it: at most LEARN_PART_TOKENS of it, its line's own words included, marked where it was cut. */
 function fitPart(row: ChatRow): ChatRow {
+	// Far below the limit whatever its line says: every message of a year's chat comes by here at each learn.
+	if (row.text.length < ROW_TEXT_CHARS / 2) return row;
 	const text = row.text.slice(0, ROW_TEXT_CHARS);
 	const over = rowTokens({ ...row, text }) - LEARN_PART_TOKENS;
 	const kept = over > 0 ? text.slice(0, Math.max(0, text.length - over * 4)) : text;
@@ -498,6 +685,16 @@ export function unlearnedTokens(agentId: string, conversationId: string): number
 		return readChat(agentId, conversationId)?.rows.reduce((sum, row) => sum + rowTokens(row), 0) ?? 0;
 	} catch {
 		return 0;
+	}
+}
+
+/** No lock. Whether the chat not yet learned holds nothing but plain questions of hers and their answers: nothing told, and nothing read but the room's own memory. */
+export function onlyQuestionsNew(agentId: string, conversationId: string): boolean {
+	try {
+		const rows = readChat(agentId, conversationId)?.rows ?? [];
+		return rows.some((row) => row.typed !== undefined) && rows.every((row) => (!row.read || row.lookedUp) && row.who !== "summary" && (row.typed === undefined || isPlainQuestion(row.typed)));
+	} catch {
+		return false;
 	}
 }
 
@@ -549,13 +746,30 @@ function rowsToRead(rows: readonly ChatRow[], trigger: LearnTrigger, keptTail: n
 	return rows.slice(0, cut);
 }
 
+/**
+ * What the next cut of a chat at the net still waits for (room-shortening.ts), whatever the mark: the rows before its kept
+ * tail, up to the start of one of her messages. Learning reads a long result only in part, so by its own count such a chat
+ * may never reach the mark, nor may the few messages said since the last learn, and the cut would wait for the next pause.
+ */
+function rowsTheCutWaitsFor(read: ChatRead, numbers: RoomNumbers): ChatRow[] {
+	const view = chatInView(buildSessionContext(read.branch).messages);
+	if (!atNet(view, numbers, chatMeasured(view, numbers.startText, lastAnswerRead(read.branch)))) return [];
+	const cut = nextCut(read.branch, numbers.roomGivesTail ? numbers.keptTail : RUNTIME_KEPT_TAIL);
+	if (!cut) return [];
+	const goes = new Set(cut.entries.map((entry) => entry.id));
+	let end = read.rows.length;
+	while (end > 0 && !goes.has(read.rows[end - 1]!.entryId)) end -= 1;
+	while (end > 0 && end < read.rows.length && read.rows[end]!.who !== "person") end -= 1;
+	return read.rows.slice(0, end);
+}
+
 /** What one call on this model holds of the chat and of the notes, in estimated tokens, and its reply's ceiling: together they fit its window. */
 function callSizes(lock: PersistentAgentModelLock): { part: number; notes: number; reply: number } {
 	const contextWindow = Number((createRoomModelCatalog().registry.find(lock.provider, lock.model) as { contextWindow?: unknown } | undefined)?.contextWindow);
 	if (!Number.isFinite(contextWindow) || contextWindow <= 0) return { part: LEARN_PART_TOKENS, notes: LEARN_CLOSEST_NOTES_TOKENS, reply: LEARN_OUTPUT_LIMIT_TOKENS };
 	const window = { contextWindow, maxOutputTokens: PROMPT_OUTPUT_RESERVE_TOKENS };
 	const room = promptTokenBudget(window, lock) - LEARN_INSTRUCTIONS_TOKENS;
-	const notes = Math.min(LEARN_CLOSEST_NOTES_TOKENS, Math.floor(room / 4));
+	const notes = Math.min(isSmallModel(lock) ? SMALL_MODEL_NOTES_TOKENS : LEARN_CLOSEST_NOTES_TOKENS, Math.floor(room / 4));
 	return { part: Math.min(LEARN_PART_TOKENS, room - notes), notes, reply: Math.min(LEARN_OUTPUT_LIMIT_TOKENS, contextWindow - promptRealTokenBudget(window)) };
 }
 
@@ -567,11 +781,16 @@ function pieceEnd(text: string, from: number, chars: number): number {
 	return breaks.find((at) => at > from + chars / 2) ?? end;
 }
 
-/** In chat order, each part at most `partTokens`. A message longer than that is read in pieces, each a part of its own. */
-function partsOf(rows: readonly ChatRow[], partTokens: number): Array<Pick<JournalPart, "entryIds" | "piece">> {
+/**
+ * In chat order, each part at most `partTokens`. A message longer than that is read in pieces, each a part of its own.
+ * `since`: a part begins with the first message the person wrote then or later, so no part holds messages of both sides.
+ */
+function partsOf(rows: readonly ChatRow[], partTokens: number, since: number | null = null): Array<Pick<JournalPart, "entryIds" | "piece">> {
 	const parts: Array<Pick<JournalPart, "entryIds" | "piece">> = [];
 	let tokens = Infinity;
+	const firstSince = since === null || rows[0] === undefined || rows[0].ts >= since ? undefined : rows.find((row) => row.who === "person" && row.ts >= since);
 	for (const row of rows) {
+		if (row === firstSince) tokens = Infinity;
 		const cost = rowTokens(row);
 		if (cost > partTokens) {
 			const chars = row.text.length - (cost - partTokens) * 4;
@@ -613,6 +832,28 @@ interface JournalPart {
 	ops?: JournalOp[];
 	/** The part's one ask for notes over the limit was made, counted before it was: it is never made again. */
 	shortened?: true;
+	/** The part's one ask whether its new notes replace older ones it was not shown was made, counted the same way. */
+	olderAsked?: true;
+	/** Its one ask for notes in another language than the person's, as `shortened`. */
+	languageAsked?: true;
+	/** Its one ask for notes that may guess who is a man or a woman, as `shortened`. */
+	genderAsked?: true;
+	/** What the person told and no note held was asked for once more (told-not-noted.ts). */
+	toldAsked?: true;
+	/** Its one ask whether what a note calls still to do was just told as done (still-to-do.ts). */
+	doneAsked?: true;
+	/** Its one ask which notes go with a matter they don't name (told-with-it.ts). */
+	withItAsked?: true;
+	/** Asked how the ways of working it touches read now (way-now.ts). */
+	waysAsked?: true;
+	/** Asked which of the others no longer fit what the person told (way-now.ts). */
+	waysOutgrown?: true;
+	/** And whether that is right, where code can't tell. */
+	waysChecked?: true;
+	/** The notes of which that couldn't be told: they stay, and the line says so. */
+	keptBeside?: string[];
+	/** The room said that it noted something, and no note came of it. */
+	unkept?: true;
 }
 
 interface LearnJournal {
@@ -627,6 +868,8 @@ interface LearnJournal {
 	/** Memory as the learn read it, ids given. */
 	sourceL1b: string;
 	parts: JournalPart[];
+	/** Begun by a version that lets a chat from before the update wait for the person: one cut short without it may be an older version's. */
+	waitsForPerson?: true;
 }
 
 interface JournalFile {
@@ -693,12 +936,21 @@ const roomQueues = new Map<string, Promise<unknown>>();
  * Conversations whose learn works or waits: a second ask adds nothing, but a pause asked meanwhile keeps its check
  * here and is asked once that learn ends.
  */
-const asked = new Map<string, { pauseDue?: () => boolean; again?: true; started?: true }>();
+const asked = new Map<string, { pauseDue?: () => boolean; nowDue?: true; again?: true; started?: true }>();
+/** Conversations she asked to learn from while an answer ran: that answer's own ask is hers then, and takes everything. */
+const pressed = new Set<string>();
 /** A working learn's stop, by conversation. */
 const stops = new Map<string, AbortController>();
 const savedListeners = new Set<(saved: LearnSaved) => void>();
 
 const keyOf = (agentId: string, conversationId: string) => `${agentId}\u0000${conversationId}`;
+
+// Every learn of the room stops, and so does the move of its old summaries (withLearnStop): a stopped one writes nothing more.
+whenRoomIsDeleted((agentId) => {
+	const room = `${agentId}\u0000`;
+	for (const [key, stop] of stops) if (key.startsWith(room)) stop.abort();
+	for (const key of pressed) if (key.startsWith(room)) pressed.delete(key);
+});
 
 function inRoomQueue<T>(agentId: string, run: () => Promise<T>): Promise<T> {
 	const before = roomQueues.get(agentId) ?? Promise.resolve();
@@ -736,6 +988,20 @@ export function learnWaits(agentIdRaw: string): boolean {
 	return false;
 }
 
+/**
+ * Where the conversation's learn stands: "now" while one works or waits for its turn; "paused" where one stopped part way,
+ * as when the AI could not be reached, and goes on with its next trigger; null where there is none. No lock.
+ */
+export function learnStands(agentIdRaw: string, conversationId: string): "now" | "paused" | null {
+	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
+	if (asked.has(keyOf(agentId, conversationId))) return "now";
+	try {
+		return readJournal(agentId, conversationId).learn ? "paused" : null;
+	} catch {
+		return null;
+	}
+}
+
 /** After each learn's save lands (outside the lock). */
 export function onLearnSaved(listener: (saved: LearnSaved) => void): () => void {
 	savedListeners.add(listener);
@@ -758,6 +1024,9 @@ function queueLearn(agentIdRaw: string, conversationId: string, trigger: LearnTr
 	const waiting = asked.get(key);
 	if (waiting) {
 		if (trigger === "pause") waiting.pauseDue = stillDue ?? (() => true);
+		// Her ask while one works or waits: that one may have taken its messages before she wrote the newest, or leave the
+		// newest for the pause, so what it leaves is learned next. With nothing left, that reads and pays for nothing.
+		else if (trigger === "now") waiting.nowDue = true;
 		return Promise.resolve();
 	}
 	asked.set(key, {});
@@ -768,10 +1037,10 @@ function queueLearn(agentIdRaw: string, conversationId: string, trigger: LearnTr
 	})
 		.catch((error) => console.warn(`[memory-learn] a learn ended early: ${errorForLog(error)}`))
 		.finally(() => {
-			const { pauseDue, again } = asked.get(key) ?? {};
+			const { pauseDue, nowDue, again } = asked.get(key) ?? {};
 			asked.delete(key);
 			// Her removal stopped this learn: what it read of hers is learned again now (the journal's `again`).
-			if (again) {
+			if (again || nowDue) {
 				void queueLearn(agentId, conversationId, "now");
 				const next = asked.get(key);
 				if (next && pauseDue) next.pauseDue = pauseDue;
@@ -796,12 +1065,23 @@ function relearnWaits(agentId: string, conversationId: string): boolean {
 /**
  * Returns at once. Queues one learn of the conversation's chat not yet learned; one learn at a time across rooms.
  * Nothing when Memory is off, on a shared server, or when nothing is unlearned; a second ask for a conversation whose
- * learn works or waits adds nothing, but a pause's is asked again once that learn ends. `stillDue`: checked as the
+ * learn works or waits adds nothing, but a pause's, and hers while one works, is asked again once that learn ends. `stillDue`: checked as the
  * learn's turn comes; false, and it reads and pays for nothing.
  */
 export function requestLearn(agentId: string, conversationId: string, trigger: LearnTrigger, options: { stillDue?: () => boolean } = {}): void {
 	if (!isSharedServer() && (trigger === "mark" || trigger === "now")) watchQuiet(createPersistentAgentInstance(agentId).agentId, conversationId);
-	void queueLearn(agentId, conversationId, trigger, options.stillDue);
+	const hers = trigger === "mark" && pressed.delete(keyOf(createPersistentAgentInstance(agentId).agentId, conversationId));
+	void queueLearn(agentId, conversationId, hers ? "now" : trigger, options.stillDue);
+}
+
+/** Her ask to learn now while an answer runs: kept, and done as that answer ends. */
+export function learnOnceAnswered(agentId: string, conversationId: string): void {
+	pressed.add(keyOf(createPersistentAgentInstance(agentId).agentId, conversationId));
+}
+
+/** No lock. Whether she asked to learn now and the answer that ran has not ended yet. */
+export function learnsOnceAnswered(agentId: string, conversationId: string): boolean {
+	return pressed.has(keyOf(createPersistentAgentInstance(agentId).agentId, conversationId));
 }
 
 /**
@@ -872,9 +1152,10 @@ export function keepAnswersSoFarOutOfLearningLocked(agentIdRaw: string, conversa
 				writeJournal(agentId, conversationId, { ...file, again: { trigger: running.trigger, entryIds: [...new Set([...(file.again?.entryIds ?? []), ...running.parts.flatMap((part) => part.entryIds)])] } });
 				const waiting = asked.get(keyOf(agentId, conversationId));
 				if (waiting) waiting.again = true;
-				else void queueLearn(agentId, conversationId, "now");
+				else if (running.waitsForPerson || backSinceUpdate(agentId, conversationId)) void queueLearn(agentId, conversationId, "now");
 			}
 		} catch { /* a journal that can't be read is read again before any learn pays (learnOnce) */ }
+		readByLearn(conversationId, []);
 		const answers = new Map<string, Set<string>>();
 		const hers = new Map<string, Set<string>>();
 		const mark = (to: Map<string, Set<string>>, file: string, ids: readonly string[]) => {
@@ -923,25 +1204,6 @@ export function stopLearnsOfDeletedLocked(agentIdRaw: string, conversationId: st
 		stopLearn(agentId, id);
 		fs.rmSync(journalPath(agentId, id), { force: true });
 	}
-}
-
-/**
- * Locked. The changes still waiting for her pick that rest on any of these entries of the conversation go, words and
- * all: a delete of messages took them. One of a learn of the conversation whose sources were never noted (an earlier
- * version noted none for a change the apply held) rests on all of its chat.
- */
-export function eraseHeldFromEntriesLocked(agentId: string, conversationId: string, entryIds: ReadonlySet<string>): void {
-	// A conversation that loses only an item, another room's answer, loses no chat a learn read.
-	if (entryIds.size === 0) return;
-	const file = readJournal(agentId, conversationId);
-	const rests = (file.heldFrom ?? []).filter((held) => held.entryIds.some((id) => entryIds.has(id)));
-	const learns = new Set(file.learnIds ?? []);
-	if (rests.length === 0 && learns.size === 0) return;
-	const noted = (change: { runId: string; noteId: string }) => (file.heldFrom ?? []).some((held) => held.runId === change.runId && held.noteId === change.noteId);
-	const ids = readHeldChanges(agentId).filter((change) => rests.some((held) => held.runId === change.runId && held.noteId === change.noteId) || (learns.has(change.runId) && !noted(change))).map((change) => change.id);
-	if (ids.length === 0) return;
-	eraseHeldChangesLocked(agentId, { ids: new Set(ids) });
-	writeJournal(agentId, conversationId, { ...file, heldFrom: (file.heldFrom ?? []).filter((held) => !rests.includes(held)) });
 }
 
 /**
@@ -1004,6 +1266,9 @@ export function notTaken(failure: ModelFailure, error: unknown): boolean {
 	return failure.detail !== "stalled" && failure.detail !== "timed-out";
 }
 
+/** Refusals of the model named, not of the sign-in or the provider. */
+const NOT_THIS_MODEL: ReadonlySet<string> = new Set(["not-offered", "not-on-account", "region-or-plan"]);
+
 /** The parts of a learn's record that held the entry: their entries, and the notes they took out or ticked off. */
 function partHolding(record: any, entryId: string): { entryIds: string[]; removed: string[] } | undefined {
 	const parts: unknown = record?.run?.parts;
@@ -1044,6 +1309,12 @@ function moveLearn(agentId: string, conversationId: string, learn: LearnJournal,
 	return true;
 }
 
+/** Whether the person wrote in the room since the update, in this conversation or in the one open now. */
+function backSinceUpdate(agentId: string, conversationId: string): boolean {
+	const open = openConversation(agentId)?.threadId;
+	return answeredSinceUpdate(agentId, conversationId) || (!!open && open !== conversationId && answeredSinceUpdate(agentId, open));
+}
+
 async function learnOnce(agentId: string, conversationId: string, trigger: LearnTrigger, stillDue?: () => boolean): Promise<void> {
 	// Checked again once its turn comes: the chat may have moved on while it waited.
 	if (!memoryOn(agentId) || memoryRunWorks(agentId, conversationId) || (stillDue && !stillDue())) return;
@@ -1057,6 +1328,8 @@ async function learnOnce(agentId: string, conversationId: string, trigger: Learn
 	if ((["forget", "forget-messages"] as const).some((kind) => fs.existsSync(commitIntentPath(roomDir, kind)))) return;
 	let file = readJournal(agentId, conversationId);
 	let learn = file.learn;
+	// One an older version left half done goes on only once the person wrote in the room again, or asked for it.
+	if (learn && !learn.waitsForPerson && (trigger === "resume" || trigger === "mark" || trigger === "quiet") && !backSinceUpdate(agentId, conversationId)) return;
 	// A cut learn, too, runs on the chat's model as it is now.
 	const model = learnModelOf(agentId, conversationId);
 	if (!model.lock) return;
@@ -1068,8 +1341,12 @@ async function learnOnce(agentId: string, conversationId: string, trigger: Learn
 	}
 	if (!learn) {
 		if (trigger === "resume") return;
+		// A scheduled run's answer asks for this learn as well, and it is no word of the person's: what only an older version
+		// answered still waits for that.
+		if (trigger === "mark" && !answeredSinceUpdate(agentId, conversationId)) return;
 		const read = readChat(agentId, conversationId);
 		if (!read) return;
+		await takeBackConfidence(agentId, conversationId, read);
 		if (read.summaryFromBefore && !summaryFromBeforeKept(agentId, conversationId)) {
 			const lock = model.lock;
 			await withRoomSaveLock(agentId, () => {
@@ -1093,8 +1370,10 @@ async function learnOnce(agentId: string, conversationId: string, trigger: Learn
 			rows = read.fromBefore;
 		} else if (trigger === "mark") {
 			const numbers = markOf(agentId, conversationId);
-			if (!numbers || read.rows.reduce((sum, row) => sum + rowTokens(row), 0) < numbers.mark) return;
-			rows = rowsToRead(read.rows, trigger, numbers.keptTail);
+			if (!numbers) return;
+			rows = read.rows.reduce((sum, row) => sum + rowTokens(row), 0) < numbers.mark ? [] : rowsToRead(read.rows, trigger, numbers.keptTail);
+			const owed = rowsTheCutWaitsFor(read, numbers);
+			if (owed.length > rows.length) rows = owed;
 		} else rows = rowsToRead(read.rows, trigger, 0);
 		if (rows.length === 0) {
 			// What an edit or her removal left to learn again was learned meanwhile by another learn: nothing waits any more.
@@ -1114,7 +1393,8 @@ async function learnOnce(agentId: string, conversationId: string, trigger: Learn
 			changeCount,
 			model: model.lock,
 			sourceL1b: renderMemoryDocument(load.doc, "storage"),
-			parts: partsOf(rows, callSizes(model.lock).part).map((part) => ({ ...part, state: "waiting", tries: 0, halfTries: [0, 0] })),
+			parts: partsOf(rows, callSizes(model.lock).part, notesSensitiveSince(agentId)).map((part) => ({ ...part, state: "waiting", tries: 0, halfTries: [0, 0] })),
+			waitsForPerson: true,
 		};
 		writeJournal(agentId, conversationId, { ...file, learn, ...(again ? { again: undefined } : trigger === "edit" ? { relearn: [] } : {}) });
 	}
@@ -1135,6 +1415,41 @@ async function learnOnce(agentId: string, conversationId: string, trigger: Learn
 	}
 	// The chat moved to another model while it worked: it goes on with that one, its parts answered so far kept.
 	if (moved) await learnOnce(agentId, conversationId, "resume", stillDue);
+}
+
+/**
+ * "That stays between us" may come once the message it means is noted. Its notes then go back, each as with Undo on it:
+ * one it added goes to the bin, one it changed says what it said before, and the chat's line says so. A note the person
+ * changed since stays. Where notes can't be changed now the learn waits, so the message is read again.
+ */
+async function takeBackConfidence(agentId: string, conversationId: string, read: ChatRead): Promise<void> {
+	const [says, next] = read.rows.filter((row) => row.who === "person");
+	// Written as a reply, it means the message it replies to, however far back.
+	const replies = says ? repliesIn(says.text) : [];
+	const told = replies.length > 0 ? read.learnedAsks.filter((row) => meantBy(replies, row.typed ?? "")).at(-1) : read.learnedAsks.at(-1);
+	if (!says || !told || !meansTheOneBefore(says.typed ?? "") || asksToKeep(told.typed ?? "") || asksToKeepTheOneBefore(next?.typed ?? "")) return;
+	if (replies.length === 0 && read.personAt.filter((at) => at < says.at).at(-1) !== told.at) return;
+	let tookBack = false;
+	await withRoomSaveLock(agentId, () => {
+		const saves = readChangeSaves(createPersistentAgentInstance(agentId), told.ts);
+		const undone = undoneRowsOf(saves.filter((save) => save.kind === "memory-edit").map((save) => save.record));
+		const others = read.learnedAsks.filter((row) => row !== told).map((row) => row.typed ?? "");
+		for (const save of [...saves].reverse()) {
+			if (save.kind !== "chat-learn" || save.record?.conversationId !== conversationId || !partHolding(save.record, told.entryId)) continue;
+			for (const row of save.changes ?? []) {
+				if (row.what !== "note" || !row.after || undone.rows.has(undoneRowKey(save.saveId, row.id))) continue;
+				const onIt = parseNoteParts(row.after.entry.parts).some((range) => range.conversationId === conversationId && range.first === told.entryId);
+				if (!onIt && !tellsConfidence(row.after.entry.text, [told.typed ?? ""], others)) continue;
+				try {
+					undoMemorySave(agentId, save.saveId, new Date(), { note: row.id, inConfidence: true });
+					tookBack = true;
+				} catch (error) {
+					if (!["memory_undo_changed_since", "memory_undo_done", "memory_undo_row", "memory_undo_forgotten"].includes((error as { code?: string })?.code ?? "")) throw error;
+				}
+			}
+		}
+	});
+	if (tookBack) tellMemoryChanged(agentId);
 }
 
 /** Memory on and the learn not stopped, before anything is paid or saved. */
@@ -1182,10 +1497,12 @@ async function learnPart(agentId: string, conversationId: string, learn: LearnJo
 		return;
 	}
 	const working = workingDoc(agentId, conversationId, learn, read, index).doc;
-	const notes: LearnNoteInView[] = working.topics.flatMap((topic) => topic.entries.map((entry) => ({ id: entry.id, topic: topic.title, text: entry.status === "done" ? doneMarked(entry.text) : entry.text })));
+	const notes: LearnNoteInView[] = working.topics.flatMap((topic) => topic.entries.map((entry) => ({ id: entry.id, topic: topic.title, text: entry.status === "done" ? doneMarked(entry.text) : entry.text, ...(broughtFrom(entry) ? { broughtFrom: broughtFrom(entry)! } : {}) })));
 	const topics = [...new Set(notes.map((note) => note.topic))];
-	// Her open items are shown in every call, so the one a part shows done is ticked.
-	const openIds = new Set(working.topics.flatMap((topic) => topic.entries.filter((entry) => entry.kind === "item" && entry.status !== "done").map((entry) => entry.id)));
+	// Her open items are shown in every call, so the one a part shows done is ticked. So are her ways of working: one is
+	// changed in its place, and only here, where the reply's words for it are judged.
+	const ways = new Map(working.topics.flatMap((topic) => topic.entries.filter((entry) => isWay(topic.title, entry)).map((entry) => [entry.id, entry.text] as const)));
+	const openIds = new Set(working.topics.flatMap((topic) => topic.entries.filter((entry) => ways.has(entry.id) || (entry.kind === "item" && entry.status !== "done")).map((entry) => entry.id)));
 	const open = notes.filter((note) => openIds.has(note.id));
 
 	const sizes = callSizes(learn.model);
@@ -1194,6 +1511,28 @@ async function learnPart(agentId: string, conversationId: string, learn: LearnJo
 	const thinkingAgain = (again: boolean) => (again ? memoryThinking(learn.model) : undefined);
 	const call = async (slice: ChatRow[], again: boolean): Promise<JournalOp[]> => {
 		const items = slice.map((row, i) => itemOf(row, `M${i + 1}`));
+		// A call is one sitting: with a minute between each two sentences, "No, that was my daughter" no longer took back the one before.
+		let callAt = "";
+		slice.forEach((row, i) => {
+			if (row.who === "person") callAt = !row.spoken ? "" : callAt.slice(0, 10) === items[i].at.slice(0, 10) ? callAt : items[i].at;
+			if (callAt) items[i].at = callAt;
+		});
+		// "Please note that" may ask for what was told in confidence just before, which the learn at that answer passed over.
+		const firstHers = slice.findIndex((row) => row.who === "person");
+		const now = read.rows[0]?.entryId === slice[0]?.entryId && firstHers >= 0 ? askedForNow(slice[firstHers].typed ?? "", read.learnedAsks.map((row) => row.typed ?? ""), repliesIn(slice[firstHers].text)) : null;
+		const typedOf = (row: ChatRow, i: number) => (now !== null && i === firstHers ? now : row.typed);
+		if (now !== null) items[firstHers].text = now;
+		// What was told in confidence never reaches the call, nor what the room answered to it.
+		const confidences = confidencesIn(slice.map((row, i) => ({ ref: `M${i + 1}`, who: row.who, text: items[i].text, typed: typedOf(row, i) })), writtenAfter(read, slice));
+		items.forEach((item, i) => {
+			item.text = confidences.shown.get(item.ref)?.text ?? item.text;
+			if (item.who === "person") item.text = quotesRead(item.text, slice[i]);
+		});
+		// With nothing else said there is nothing to ask.
+		if (items.some((item) => item.text === CONFIDENCE_MARK) && items.every((item) => item.who === "assistant" || item.text === CONFIDENCE_MARK)) {
+			if (confidences.promised) part.unkept = true;
+			return [];
+		}
 		const byRef = new Map(items.map((item, i) => [item.ref, slice[i].entryId]));
 		// Her asks to forget that a later part reads go below this one too, so the rule on them holds for what she said
 		// here. They take at most half the notes' share, cut where it ends, so the call still fits; their refs name no source.
@@ -1202,8 +1541,8 @@ async function learnPart(agentId: string, conversationId: string, learn: LearnJo
 		let left = share;
 		const later: LearnChatItem[] = [];
 		for (const row of read.rows.slice(last + 1)) {
-			if (!row.asksToForget || left <= 0) continue;
-			const item = itemOf(row, `L${later.length + 1}`);
+			if ((!row.asksToForget && !(row.who === "person" && asksToForgetTold(row.typed ?? "").length > 0)) || left <= 0) continue;
+			const item = itemOf({ ...row, text: quotesRead(row.text, row) }, `L${later.length + 1}`);
 			const cost = learnItemTokens(item);
 			later.push(cost <= left ? item : { ...item, text: item.text.slice(0, left * 4) });
 			left -= cost;
@@ -1213,11 +1552,212 @@ async function learnPart(agentId: string, conversationId: string, learn: LearnJo
 		// the next one. The model's module is loaded here, not at the top: it reaches the server app's start, and Forget
 		// loads this module, so a load at the top would make every room store wait on the app's start (server-app.ts).
 		const { resolveAbsorbModel, runIsolatedLifecycleWorker } = await import("./ai-profile-models.js");
-		const result = await runIsolatedLifecycleWorker(learnPrompt(CHAT_LEARN_RULES, items, chatLearnNotes(open, notes.filter((note) => !open.includes(note)), items, Math.max(0, sizes.notes - laterTokens)), topics, later), learn.model, resolveAbsorbModel, "chat learn worker", LEARN_TRIGGER, "the learn worker produced no text", { agent: agentId, kind: "upkeep" }, { signal, maxTokens: sizes.reply, callKind: "chat-learn", ...(thinkingAgain(again) ? { thinkingLevel: thinkingAgain(again) } : {}) });
+		const said = slice.map((row, i) => ({ ref: `M${i + 1}`, who: row.who, text: items[i].text, ...(row.typed === undefined ? {} : { typed: confidences.shown.get(`M${i + 1}`)?.typed ?? typedOf(row, i) }), ...(row.spoken ? { spoken: true as const } : {}) }));
+		const before = askedBefore(said, sinceTakenOut(agentId, read.learnedAsks));
+		const taken = takenOutSince(agentId, Math.min(...slice.map((row) => row.ts)), new Set(notes.map((note) => note.id))).concat(toldOfForgotten(placesForgotten(agentId), slice));
+		const first = read.rows.findIndex((row) => row.entryId === slice[0]?.entryId);
+		const doneNow = new Set(learn.parts.filter((each) => each.state === "done").flatMap((each) => each.entryIds));
+		// Nothing from before she last took something out, and nothing where this part or a later one asks to forget.
+		const earlier = read.rows.some(forgets) ? [] : [...read.readBefore, ...read.rows.slice(0, Math.max(0, first)).filter((row) => doneNow.has(row.entryId))];
+		const asks = [justBeforeText(sinceTakenOut(agentId, earlier), slice.find((row) => row.who === "person")?.typed ?? ""), askedBeforeText(before.map((row) => ({ at: row.ts ? localDay(row.ts) : "", typed: row.typed ?? "" }))), takenOutText(taken, localMinute), askedAsSaidText(later.length > 0 || slice.some(forgets) ? [] : said)].filter(Boolean).join("\n\n");
+		const shown = new Set(chatLearnNotes(open, notes.filter((note) => !open.includes(note)), items, Math.max(0, sizes.notes - laterTokens - estimateTokens(asks))));
+		const hidden = notes.filter((note) => !shown.has(note) && !openIds.has(note.id));
+		// Turned on since, it holds for no message of before.
+		const since = notesSensitiveSince(agentId);
+		const sensitive = since !== null && slice.every((row) => row.ts >= since);
+		const result = await runIsolatedLifecycleWorker(learnPrompt(sensitive ? CHAT_LEARN_RULES_SENSITIVE : CHAT_LEARN_RULES, items, [...shown], topics, later, hidden.length > 0, asks, roomLine(roomNameOf(agentId), names?.name ?? "", items.some((item) => item.who === "read"))), learn.model, resolveAbsorbModel, "chat learn worker", learnTrigger(items), "the learn worker produced no text", { agent: agentId, kind: "upkeep" }, { signal, maxTokens: sizes.reply, callKind: "chat-learn", ...(thinkingAgain(again) ? { thinkingLevel: thinkingAgain(again) } : {}) });
 		const reply = readLearnOps(result.text);
 		if (reply.unreadable) throw new Error("the learn's reply could not be read");
-		const ops = await shorterOnce(reply.ops);
-		return ops.map((op) => ({ ...op, sources: op.sources.flatMap((ref) => byRef.get(ref) ?? []) }));
+		// A note written in a form nobody can read is asked for once more; on the last ask, what can be read counts.
+		if (reply.malformed > 0 && !again) throw new Error("some of the learn's notes could not be read");
+		// An old value the person put right further down in this very part is no note.
+		const right = withoutPutRight(reply.ops, said);
+		reply.ops = caught("put right further down", reply.ops, right.ops);
+		// Beside a matter they asked to have forgotten altogether, what they told after it stays.
+		const whole = slice.map((row, i) => ({ ref: `M${i + 1}`, who: row.who, text: row.text, ...(row.typed === undefined ? {} : { typed: row.typed }) }));
+		const gone = askedGone(whole, { forgetRan: new Set(slice.flatMap((row, i) => (row.asksToForget ? [`M${i + 1}`] : []))), after: writtenAfter(read, slice), notes: notes.map((note) => note.text) });
+		// A note may say "Odile" alone: the message it comes from tells which one.
+		// Loaded here: at the top it would load in a circle.
+		const wordsOfNotes = gone.length === 0 ? null : (await import("./note-message.js")).messageWordsOfNotes;
+		const heldIn = new Map(working.topics.flatMap((topic) => topic.entries.map((entry) => [entry.id, entry] as const)));
+		const known: Array<LearnNoteInView & { from?: () => string; goesToo?: true; rest?: string }> = notes.map((note) => ({ ...note }));
+		if (wordsOfNotes) {
+			const placeOf = new Map(read.branch.map((entry, at) => [entry.id, at]));
+			const rows = known.flatMap((note) => { const entry = heldIn.get(note.id); return entry ? [{ note, entry, words: learnedWordsOf(conversationId, read, placeOf, entry.parts) }] : []; });
+			const elsewhere = rows.filter((row) => !row.words);
+			try {
+				const theirs = wordsOfNotes(agentId, elsewhere.map((row) => row.entry));
+				for (const [at, row] of elsewhere.entries()) row.words = theirs[at]!;
+			} catch {
+				// A part of the chat that can't be read: the notes that say the name go all the same.
+			}
+			for (const row of rows) row.note.from = () => row.words;
+		}
+		// Those that don't name it, told in one message with it: the AI says which are on it too.
+		const withIt = toldWithIt(reply.ops, gone, whole, known);
+		if (withIt.length > 0) {
+			const verdicts = settledVerdicts(withIt, toldWithItVerdicts(withIt, part.withItAsked ? null : await askOnceMore("withItAsked", toldWithItPrompt(withIt), TOLD_WITH_IT_TRIGGER)), gone);
+			const restOf = (id: string) => { const verdict = verdicts.get(id); return typeof verdict === "object" ? verdict.rest : undefined; };
+			for (const note of known) {
+				if (verdicts.get(note.id) === "goes") note.goesToo = true;
+				const rest = restOf(note.id);
+				if (rest !== undefined) note.rest = rest;
+			}
+			reply.ops = reply.ops.flatMap((op, n) => (verdicts.get(newId(n)) === "goes" ? [] : [op.op === "add" ? { ...op, text: restOf(newId(n)) ?? op.text } : op]));
+			part.keptBeside = [...verdicts].flatMap(([id, verdict]) => (verdict === "unclear" && heldIn.has(id) ? [id] : []));
+		}
+		// A note already in memory goes only after the person was shown it and said yes, which the room's own step asks
+		// (persistent-room-forget-tool.ts): here the ones the ask seems to mean stay, and the chat's line names them.
+		const others = new Set(notesLeft(known, gone).map((note) => note.id));
+		const meant = known.filter((note) => !others.has(note.id)).map((note) => note.id);
+		if (meant.length > 0) part.keptBeside = [...new Set([...(part.keptBeside ?? []), ...meant])];
+		const after = toldAfterGone(reply.ops, gone, whole, []);
+		reply.ops = caught("told after a forget", reply.ops, after.ops);
+		// A standing order in plain words that the reply passed over is a way all the same, by code.
+		const lastForget = said.reduce((last, item, at) => (item.who === "person" && asksToForget(item.typed ?? "") ? at : last), -1);
+		const touched = waysTouched(reply.ops, said, ways);
+		const passedOverWays = later.length === 0 ? waysPassedOver(said.slice(lastForget + 1), ways, touched) : [];
+		const askedWays = [...touched, ...passedOverWays];
+		const readsNow = waysNow(askedWays, askedWays.length === 0 || part.waysAsked ? null : await askOnceMore("waysAsked", wayNowPrompt(askedWays), WAY_NOW_TRIGGER));
+		const takenBack = caught("a wish taken back in passing", [], passedOverOps(passedOverWays, readsNow));
+		reply.ops = [...takenBack, ...reply.ops.filter((op) => !("id" in op) || !takenBack.some((each) => "id" in each && each.id === op.id))];
+		// What they only told of themselves may have ended a rule that no word of theirs names.
+		const unsettled = later.length === 0 ? waysUnsettled(ways, readsNow) : new Map<string, string>(), toldSince = unsettled.size > 0 ? toldOfThemselves(said.slice(lastForget + 1)) : [];
+		const outgrown = outgrownDoubts(waysOutgrown(unsettled, toldSince.length === 0 || part.waysOutgrown ? null : await askOnceMore("waysOutgrown", waysOutgrownPrompt(unsettled, toldSince), WAYS_OUTGROWN_TRIGGER)), said, ways, (text) => !sensitive && statesSensitive(text));
+		const heard = { ways, askedBefore: before.map((row) => row.typed ?? ""), now: readsNow, isPrivate: (text: string) => !sensitive && statesSensitive(text) };
+		// What code can't tell to be right, or to be the person's own wish, is looked at once more. With a "no" both sentences stand.
+		const doubts = new Map<string, DoubtedWay>();
+		waysJudged(reply.ops, said, { ...heard, doubted: (way) => doubts.set(way.id, way) });
+		const doubted = [...outgrown, ...[...doubts.values()].filter((way) => !outgrown.some((each) => each.id === way.id))];
+		const rulesRight = waysRight(doubted, doubted.length === 0 || part.waysChecked ? null : await askOnceMore("waysChecked", wayRightPrompt(doubted), WAY_RIGHT_TRIGGER));
+		const askedOf = { ...heard, right: rulesRight };
+		const over = caught("a wish that no longer fits", [], outgrownOps(outgrown, rulesRight));
+		reply.ops = withoutOutgrown(reply.ops, over, outgrown);
+		const plain = later.length === 0 ? caught("a plain wish", [], plainWishes(said.slice(lastForget + 1), reply.ops, [...ways.values(), ...taken.map((note) => note.text)], waysJudged(reply.ops, said, askedOf))) : [];
+		const listed = later.length === 0 ? caught("rules in a list", [], listedWays(said.slice(lastForget + 1), ways, taken.map((note) => note.text))) : [];
+		const isWay = new Set([...plain, ...listed].flatMap((op) => op.sources));
+		// What they only told, and what the room said it noted, is asked for once more where no note came of it.
+		const leftOut = (typed: string) => !sensitive && !mayAskToKeep(typed) && statesSensitive(typed);
+		const passedOver = toldNotNoted(said.map((item, i) => ({ ...item, at: items[i].at })), reply.ops, { forgetsLater: later.length > 0, atOnce: learn.trigger === "now", leftOut, keepsTheOneBefore: asksToKeepTheOneBefore, corrections: [...right.corrections, ...after.again] }).filter((each) => !isWay.has(each.ref));
+		const under = later.length > 0 ? [] : toldUnderAPaste(said, reply.ops, notes.map((note) => note.text), leftOut).filter((each) => !isWay.has(each.ref));
+		// Where the room said "noted" to such a message, its own word is asked for without the text above it all the same.
+		const told = [...under.map((each) => ({ ...each, promised: passedOver.some((other) => other.ref === each.ref && other.promised), ...(passedOver.some((other) => other.ref === each.ref && other.wanted) ? { wanted: true as const } : {}) })), ...passedOver.filter((each) => !under.some((other) => other.ref === each.ref))];
+		const halves = told.length === 0 && later.length === 0 ? halfNoted(said, reply.ops, notes.map((note) => note.text)) : [];
+		if (halves.length > 0 && !part.toldAsked) {
+			const again = await askOnceMore("toldAsked", toldPrompt(halves, said.map((item, i) => ({ ...item, at: items[i].at })), [], topics, sensitive), TOLD_TRIGGER);
+			const whole = again === null ? [] : toldOps(halves, readLearnOps(again).ops);
+			if (whole.length > 0) reply.ops = caught("half of it noted", reply.ops, [...withoutHalves(reply.ops, halves, whole), ...whole]);
+		}
+		if (told.length > 0 && !part.toldAsked) {
+			const written = reply.ops.flatMap((op, i) => ("text" in op ? [{ id: `new-${i + 1}`, topic: op.op === "add" ? op.topic : "", text: op.text }] : []));
+			const again = await askOnceMore("toldAsked", toldPrompt(told, said.map((item, i) => ({ ...item, at: items[i].at })), [...written, ...matchedNotes(notesLeft(known, gone), items.filter((item) => told.some((each) => each.ref === item.ref)), TOLD_NOTES_TOKENS)], topics, sensitive), TOLD_TRIGGER);
+			if (again !== null) reply.ops.push(...caught("told, not noted", [], withoutPutRight(toldOps(told, readLearnOps(again).ops, written.map((note) => note.text)), said).ops));
+		}
+		reply.ops.push(...plain);
+		const judged: LearnOp[] = [...over, ...listed.slice(0, Math.max(0, WAYS_MOST - ways.size)), ...waysJudged(reply.ops, said, askedOf).filter((op) => !("text" in op) || !op.way || !listed.some((rule) => op.sources.some((ref) => rule.sources.includes(ref))))];
+		// Where the reply's ordinary notes were none: one job's order, a remark on one answer, "don't ask me".
+		const ordinary = (ops: readonly LearnOp[]) => ops.flatMap((op) => ("text" in op && !op.way && !(op.op === "add" ? isWaysTopic(op.topic) : ways.has(op.id)) ? [op.text] : []));
+		caught("a rule nobody gave", ordinary(reply.ops), ordinary(judged));
+		// A way holds the person's own words: none of the asks below, which rewrite notes, is sent one.
+		const isJudged = (op: LearnOp) => (op.op === "add" || op.op === "change") && op.way === true;
+		const atRef = new Map(items.map((item, i) => [item.ref, slice[i].ts]));
+		const typed = items.filter((item) => item.who === "person").map((item) => withoutQuotedWords(item.text));
+		const itself = (op: LearnOp): LearnOp => ("text" in op ? { ...op, text: withoutAllRoomsLead(op.text, typed) } : op);
+		const typedRefs = new Set(items.flatMap((item) => (item.who === "person" ? [item.ref] : [])));
+		let facts = doneOnNotes(judged.filter((op) => !isJudged(op)), notes, (ref) => typedRefs.has(ref));
+		const chat = read.branch.flatMap((entry) => (entry.type === "message" ? [entry.message as FileWitness] : entry.type === "custom_message" ? [{ role: "custom", customType: entry.customType, content: entry.content } as FileWitness] : []));
+		const fileKnown = (name: string) => notes.some((note) => note.text.toLowerCase().includes(name.toLowerCase())) || fileIsKnown(name, chat, ROOM_STATE_CUSTOM_TYPE);
+		const steps: ReadonlyArray<readonly [string, (ops: LearnOp[]) => LearnOp[] | Promise<LearnOp[]>]> = [
+			["an old value in another note", (ops) => olderOnce(ops, hidden, items)],
+			["still to do", (ops) => doneOnce(ops, said)],
+			["too long", shorterOnce],
+			["another language", (ops) => rightLanguageOnce(ops, items)],
+			["a sum the room made", (ops) => withoutWrongTotals(withoutWrongSumsOfATable(ops, items), items)],
+			["a file nobody made", (ops) => withoutFilesNeverMade(ops, fileKnown)],
+			["a deed nobody did", (ops) => withoutDeedsNeverDone(ops, deedsLeftUndone(read.branch as readonly BranchEntry[]), (id) => notes.find((note) => note.id === id)?.text)],
+			["a word on the note itself", (ops) => withoutAsides(ops, items)],
+			["he or she", (ops) => noGuessOnce(ops, items)],
+			["a word on the note itself", (ops) => withoutAsides(ops, items)],
+			["who somebody is", (ops) => withWhoTheyAre(ops, said)],
+			["the person's name", (ops) => withNamesRight(ops, items)],
+			["taken out before", (ops) => withoutTakenOut(ops, taken, (ref) => atRef.get(ref))],
+		];
+		for (const [name, step] of steps) facts = caught(name, facts, await step(facts));
+		const noted = [...judged.filter(isJudged).map(itself), ...facts];
+		// What they asked to have forgotten altogether becomes no new note, also where the room only said "understood".
+		const rowOf = new Map(slice.map((row, i) => [`M${i + 1}`, row]));
+		const written = caught("asked to forget", noted, withoutAskedGone(noted, gone, whole, []).filter((op) => op.op !== "add" || op.sources.length === 0 || !bringsBackTheForgotten(op.text, op.sources.flatMap((ref) => rowOf.get(ref) ?? []))));
+		const ops = sensitive ? written : caught("sensitive", written, withoutSensitive(written, said, writtenAfter(read, slice), (id) => notes.find((note) => note.id === id)?.text));
+		// A reminder that is set stands under Scheduled. An open item beside it would stay open after the task ran or was
+		// deleted. One whose card still waits for a press is nowhere yet: the open item is all there is of it.
+		const offered = slice.flatMap((row) => row.tasks ?? []);
+		const tasks = offered.filter((task) => task.set || offerFate(agentId, { ...task, mail: false }) !== "waits");
+		const typedBy = new Map(said.flatMap((item) => (item.who === "person" ? [[item.ref, item.typed ?? ""] as const] : [])));
+		const inRoom = scheduledTasks(agentId);
+		const readRefs = new Set(items.flatMap((item) => (item.who === "read" || item.who === "summary" ? [item.ref] : [])));
+		const unset = caught("a reminder as a note", ops, withoutRemindersNoted(ops, [...tasks, ...inRoom.map((job) => ({ name: job.name, instructions: job.prompt }))], offered.filter((task) => !tasks.includes(task)), typedBy, readRefs));
+		if (promiseUnkept(told, ops) || confidences.promised) part.unkept = true;
+		const isTask = (op: LearnOp) => op.op === "add" && op.topic === MEMORY_ACTIVE_ITEMS_TOPIC && tasks.some(({ name }) => holdsWords(op.text, name));
+		const elsewhere = items.filter((item) => item.who !== "assistant").map((item) => withoutQuotedWords(item.text));
+		const isConfidence = (op: LearnOp) => "text" in op && tellsConfidence(op.text, [...confidences.words, ...quotedInConfidence(slice)], elsewhere);
+		// A key's name or a session's end, read on the way: a small AI kept some though its rules say not to.
+		const theirs = [roomNameOf(agentId), ...said.filter((item) => item.who === "person").map((item) => item.typed ?? item.text)];
+		const inPassing = (op: LearnOp) => op.op === "add" && op.way !== true && isPassingDetail(op.text) && !theirs.some((words) => takesUp(words, op.text));
+		const passing = caught("a key in passing", unset, unset.filter((op) => !inPassing(op)));
+		// One that waited when it was noted, and was created since, has its item taken off the list.
+		const nowSet = itemsNowScheduled(working.topics.flatMap((topic) => (topic.section === "Active Items" ? topic.entries : [])), inRoom).filter((id) => !passing.some((op) => "id" in op && op.id === id));
+		const kept = [...caught("a reminder said to be set", passing, withoutSetClaims(passing, offered.filter((task) => !tasks.includes(task)))), ...nowSet.map((id): LearnOp => ({ op: "remove", id, sources: [] }))];
+		return caught("in confidence", kept, kept.filter((op) => !isConfidence(op))).filter((op) => !isTask(op)).map(({ ...op }) => {
+			if (op.op === "add") delete op.find;
+			return { ...op, sources: op.sources.flatMap((ref) => byRef.get(ref) ?? []) };
+		});
+	};
+	const names = personNames(agentId);
+	const withNamesRight = (written: LearnOp[], items: readonly LearnChatItem[]): LearnOp[] => {
+		const typed = items.filter((item) => item.who === "person").map((item) => withoutQuotedWords(item.text));
+		const ops = written.map((op) => ("text" in op ? { ...op, text: withoutAllRoomsLead(op.text, typed) } : op));
+		if (!names) return ops;
+		// What the person wrote and the older notes tell where an earlier name of theirs is a place or a firm too.
+		const beside = [...items.map((item) => item.text), ...notes.map((note) => note.text)];
+		const known = [names.name, names.calledBy];
+		// Whoever they, or the room's notes, still call by a name the person had before is somebody else.
+		const others = [...typed, ...notes.map((note) => note.text)].join("\n").toLowerCase(), now = { ...names, was: names.was.filter((old) => !others.includes(old.toLowerCase())) };
+		return ops.map((op) => ("text" in op ? { ...op, text: withNameNow(op.text, now, beside) } : op)).filter((op) => !(op.op === "add" && saysOnlyTheName(op.text, known)));
+	};
+	/** Any one more ask of the part, as before any call: Memory still on, the chat still on the learn's model, and the ask counted before it is made. */
+	const askOnceMore = async (counted: "shortened" | "olderAsked" | "languageAsked" | "genderAsked" | "toldAsked" | "doneAsked" | "withItAsked" | "waysAsked" | "waysOutgrown" | "waysChecked", prompt: string, trigger: string): Promise<string | null> => {
+		stillOn(agentId, signal);
+		const named = learnModelOf(agentId, conversationId).lock;
+		if (!named || !persistentAgentModelLocksEqual(named, learn.model)) throw new LearnModelMoved("the chat runs on another model");
+		part[counted] = true;
+		keepLearn(agentId, conversationId, learn, signal);
+		const { resolveAbsorbModel, runIsolatedLifecycleWorker } = await import("./ai-profile-models.js");
+		try {
+			return (await runIsolatedLifecycleWorker(prompt, learn.model, resolveAbsorbModel, "chat learn worker", trigger, "the learn worker produced no text", { agent: agentId, kind: "upkeep" }, { signal, maxTokens: sizes.reply, callKind: "chat-learn" })).text;
+		} catch (error) {
+			if (signal.aborted) throw error;
+			console.warn(`[memory-learn] one more ask failed (${counted}): the first notes stay (${errorForLog(error)})`);
+			return null;
+		}
+	};
+	/**
+	 * Where a new note may give a newer value of a note the call was not shown, or reads like one it was shown but for a
+	 * name or a figure, one small ask says which: the older note then changes in place of a second one beside it. No ask
+	 * where no such note is found.
+	 */
+	const olderOnce = async (ops: LearnOp[], hidden: readonly LearnNoteInView[], items: readonly LearnChatItem[]): Promise<LearnOp[]> => {
+		if (part.olderAsked) return ops;
+		const saidFor = (op: LearnOp) => items.filter((item) => item.who === "person" && op.sources.includes(item.ref)).map((item) => item.text).join("\n");
+		const older = withWhatWasSaid(withOldValueLeft(ops, withSameButOne(ops, olderNotesFor(ops, hidden, saidFor), notes.filter((note) => !hidden.includes(note))), notes), (at) => saidFor(ops[at]!));
+		if (older.length === 0) return ops;
+		const reply = await askOnceMore("olderAsked", olderNotesPrompt(older), OLDER_NOTES_TRIGGER);
+		return reply === null ? ops : withOlderNotesChanged(ops, older, reply);
+	};
+	/** A note that calls something still to do that the person just told as done: one small ask says whether it is the same. */
+	const doneOnce = async (ops: LearnOp[], said: Parameters<typeof maybeDone>[2]): Promise<LearnOp[]> => {
+		const each = part.doneAsked ? [] : maybeDone(ops, notes, said);
+		const reply = each.length === 0 ? null : await askOnceMore("doneAsked", stillToDoPrompt(each), STILL_TO_DO_TRIGGER);
+		return reply === null ? ops : withDoneTakenOut(ops, each, reply);
 	};
 	/**
 	 * Notes over the limit are asked for once more, once a part, the ask counted before it is made. What that answer
@@ -1226,21 +1766,27 @@ async function learnPart(agentId: string, conversationId: string, learn: LearnJo
 	const shorterOnce = async (ops: LearnOp[]): Promise<LearnOp[]> => {
 		const long = overLimit(ops);
 		if (long.length === 0 || part.shortened) return ops;
-		// As before any call: Memory still on, and the chat still on the learn's model.
-		stillOn(agentId, signal);
-		const named = learnModelOf(agentId, conversationId).lock;
-		if (!named || !persistentAgentModelLocksEqual(named, learn.model)) throw new LearnModelMoved("the chat runs on another model");
-		part.shortened = true;
-		keepLearn(agentId, conversationId, learn, signal);
-		const { resolveAbsorbModel, runIsolatedLifecycleWorker } = await import("./ai-profile-models.js");
-		try {
-			const again = await runIsolatedLifecycleWorker(shortenPrompt(long.map((at) => (ops[at] as WordsOp).text)), learn.model, resolveAbsorbModel, "chat learn worker", SHORTEN_TRIGGER, "the learn worker produced no text", { agent: agentId, kind: "upkeep" }, { signal, maxTokens: sizes.reply, callKind: "chat-learn" });
-			return withShorterNotes(ops, long, again.text, (id) => notes.find((note) => note.id === id)?.topic);
-		} catch (error) {
-			if (signal.aborted) throw error;
-			console.warn(`[memory-learn] the ask for shorter notes failed: the first notes stay (${errorForLog(error)})`);
-			return ops;
-		}
+		const again = await askOnceMore("shortened", shortenPrompt(long.map((at) => (ops[at] as WordsOp).text)), SHORTEN_TRIGGER);
+		return again === null ? ops : withShorterNotes(ops, long, again, (id) => notes.find((note) => note.id === id)?.topic, (await import("./memory-summaries-to-notes.js")).rewriteLoses);
+	};
+	/**
+	 * Notes that came in another language than the person writes in, or than the note they change was in, are asked for
+	 * once more, by the language's name. The rules ask for it, and AIs that keep every other rule still broke this one.
+	 */
+	const rightLanguageOnce = async (ops: LearnOp[], items: readonly LearnChatItem[]): Promise<LearnOp[]> => {
+		if (part.languageAsked) return ops;
+		const foreign = inAnotherLanguage(ops, items.map((item) => ({ ...item, text: withoutQuotedWords(item.text) })), (id) => notes.find((note) => note.id === id)?.text);
+		if (foreign.length === 0) return ops;
+		const again = await askOnceMore("languageAsked", languagePrompt(foreign.map((each) => ({ text: (ops[each.at] as WordsOp).text, language: each.language }))), LANGUAGE_TRIGGER);
+		return again === null ? ops : withoutForeign(withRightLanguage(ops, foreign, again), foreign, items, (ref) => items.some((item) => item.ref === ref && item.who !== "assistant" && (item.who !== "person" || tells(item.text))));
+	};
+	/** No note guesses that someone is a man or a woman: an English one is put right by code, the others are asked for once more. */
+	const noGuessOnce = async (ops: LearnOp[], items: readonly LearnChatItem[]): Promise<LearnOp[]> => {
+		const told = { texts: items.filter((item) => item.who !== "assistant").map((item) => withoutQuotedWords(item.text)), names: names ? [names.name, names.calledBy, ...names.was] : [], notes: notes.map((note) => note.text), language: mainLanguage(items.filter((item) => item.who === "person").map((item) => withoutQuotedWords(item.text))) };
+		const right = withoutGuessedGender(ops, told);
+		const guesses = part.genderAsked ? [] : mayGuessGender(right, told);
+		const again = guesses.length === 0 ? null : await askOnceMore("genderAsked", genderPrompt(guesses.map((at) => (right[at] as WordsOp).text)), GENDER_TRIGGER);
+		return withoutGuessAtStart(again === null ? right : withSameNotes(right, guesses, again), told);
 	};
 	/**
 	 * One paid try, counted before it is made so a stop during the call never buys another. A call the provider never
@@ -1261,6 +1807,15 @@ async function learnPart(agentId: string, conversationId: string, learn: LearnJo
 			if (notTaken(failure, error)) {
 				count(-1);
 				keepLearn(agentId, conversationId, learn, signal);
+				// The account may not have the AI that takes the notes though the list shows it, and one of another account may be
+				// out of reach for a reason the chat's isn't: the chat's own model goes on with the learn.
+				const chat = getPersistentAgentThread(agentId, conversationId)?.model;
+				if (chat && !persistentAgentModelLocksEqual(chat, learn.model) && (chat.provider !== learn.model.provider || (failure.cause === "unreachable" && NOT_THIS_MODEL.has(failure.detail)))) {
+					console.warn(`[memory-learn] ${learn.model.provider}/${learn.model.model} didn't take the notes (${failure.cause}${failure.cause === "unreachable" ? `, ${failure.detail}` : ""}): the chat's own model does`);
+					notesModelRefused(learn.model, chat.provider);
+					const own = learnModelOf(agentId, conversationId).lock;
+					if (own && !persistentAgentModelLocksEqual(own, learn.model)) throw new LearnModelMoved("the notes' model was refused");
+				}
 				console.warn(`[memory-learn] the learn's model didn't take the call (${failure.cause}): it waits for its next trigger`);
 				throw new LearnPaused("model out of reach");
 			}
@@ -1411,6 +1966,26 @@ interface Replayed {
 	itemsFromLong: number;
 }
 
+/** The person's next two messages below these rows, as they wrote them. */
+function writtenAfter(read: ChatRead, rows: readonly ChatRow[]): string[] {
+	const last = Math.max(...rows.map((row) => row.at));
+	return read.rows.filter((row) => row.who === "person" && row.at > last).slice(0, 2).map((row) => (row.typed === undefined ? row.text : withReplyBlockOf(row.text, row.typed)));
+}
+
+/** "That stays between us" may be written while the call works on the message it means: asked again as the notes are saved. */
+function withoutConfidences(ops: readonly JournalOp[], rows: readonly ChatRow[], read: ChatRead): readonly JournalOp[] {
+	const { shown, words: told, whole } = confidencesIn(rows.map((row) => ({ ref: row.entryId, who: row.who, text: row.text, ...(row.typed === undefined ? {} : { typed: row.typed }) })), writtenAfter(read, rows));
+	const words = [...told, ...quotedInConfidence(rows)];
+	if (words.length === 0) return ops;
+	const hers = new Set(rows.filter((row) => row.who === "person").map((row) => row.entryId));
+	const elsewhere = rows.filter((row) => row.who !== "assistant").map((row) => withoutQuotedWords(shown.get(row.entryId)?.text ?? row.text));
+	return ops.filter((op) => {
+		if (!("text" in op)) return true;
+		const on = (op.sources ?? []).filter((id) => hers.has(id));
+		return !(on.length > 0 && on.every((id) => whole.has(id))) && !tellsConfidence(op.text, words, elsewhere);
+	});
+}
+
 const READ_KINDS: ReadonlySet<string> = new Set(["file", "web", "email", "tool"]);
 
 /** What a part says, by role, for where each note came from: her messages and what the room read. */
@@ -1434,17 +2009,26 @@ function evidenceOf(rows: readonly ChatRow[]): PageEvidence {
  */
 export const ITEM_MESSAGE_MOST = 2_000;
 
+/** What stands around a pasted page, in characters: her own words before it and after it. */
+const AROUND_A_PASTE = 300;
+const LIST_ASKED = /\b(?:put|add|set|note|write)\b[^.!?\n]{0,120}\b(?:on|to|onto|in)\s+(?:my|the)\s+(?:to-?dos?|to-?do list|list|open items)\b|(?<!\p{L})(?:auf|in)\s+(?:meine|die)\s+(?:liste|to-?do\p{L}*|merkliste|aufgabenliste)(?!\p{L})|(?<!\p{L})sur\s+ma\s+liste|(?<!\p{L})(?:a|en)\s+mi\s+lista|(?<!\p{L})(?:alla|nella)\s+mia\s+lista|(?<!\p{L})(?:à|na)\s+minha\s+lista|(?<!\p{L})op\s+(?:mijn|de)\s+lijst/iu;
+const longWords = (text: string) => new Set(text.toLowerCase().match(/\p{L}{4,}/gu) ?? []);
+/** Whether one text speaks of what a note is about: a longer word or a figure of it. */
+const speaksOf = (words: string, note: string): boolean => { const said = longWords(words); return [...longWords(note)].some((word) => said.has(word)) || (note.match(/\d{2,}/g) ?? []).some((figure) => words.includes(figure)); };
+/** Whether a long message asks in her own words, before or after what she pasted, to put this on her list. */
+const asksForTheList = (message: string, item: string): boolean => [message.trim().slice(0, AROUND_A_PASTE), message.trim().slice(-AROUND_A_PASTE)].some((edge) => LIST_ASKED.test(edge) && speaksOf(edge, item));
+
 function replayParts(agentId: string, conversationId: string, learn: LearnJournal, read: ChatRead, parts: readonly JournalPart[], hersSince: ReadonlySet<string> = new Set(), gone: ReadonlySet<string> = new Set()): Replayed {
 	let doc = parseMemoryDocument(learn.sourceL1b);
 	const out: Replayed = { doc, archiveAppend: [], writtenFrom: new Map(), added: new Set(), changed: new Set(), personal: new Set(), fromRead: new Map(), beside: new Set(), removedOf: new Map(), entryIds: [], lastAt: -1, skippedIds: [], cutIds: [], itemsFromLong: 0 };
 	// Judged on her whole message, not the piece of it a part read, and on her own words: a handoff or notes in front are not hers.
 	const long = new Set(read.rows.filter((row) => (row.typed === undefined ? row.cut || row.text.length > ITEM_MESSAGE_MOST : row.typed.length > ITEM_MESSAGE_MOST)).map((row) => row.entryId));
-	const newItemOn = (sources: readonly ChatRow[]) => {
-		if (sources.some((row) => row.who === "person" && !long.has(row.entryId))) return true;
+	const newItemOn = (sources: readonly ChatRow[], item: string) => {
+		if (sources.some((row) => row.who === "person" && (!long.has(row.entryId) || asksForTheList(row.typed ?? row.text, item)))) return true;
 		out.itemsFromLong += 1;
 		return false;
 	};
-	const savedDate = learn.startedAt.slice(0, 10);
+	const savedDate = localDay(Date.parse(learn.startedAt));
 	const fromBefore = new Set((read.fromBefore ?? []).map((row) => row.entryId));
 	// The notes each ask's forget named, by id, from its saves under the call's key: those its shortening made, and those
 	// its Undo brought back. Read from every save, however many came since, and only once an op rests on an ask.
@@ -1478,15 +2062,32 @@ function replayParts(agentId: string, conversationId: string, learn: LearnJourna
 		out.skippedIds.push(...rows.filter((row) => skipped.has(row.entryId)).map((row) => row.entryId));
 		// Each part's notes are told apart, for the entries a held change rests on.
 		const ofPart = { ...out, added: new Set<string>(), changed: new Set<string>() };
-		const applied = applyLearnOps(doc, part.ops ?? [], { rows: rows.filter((row) => !skipped.has(row.entryId)), sessionId: learn.learnId, savedDate, conversationId, hersSince, gone, newItemOn, fromBefore, forgetNamed, marksLasting: true }, ofPart);
+		const applied = applyLearnOps(doc, withoutConfidences((part.ops ?? []).map((op) => ("text" in op ? { ...op, text: withoutWrongTotal(op.text, rows.map((row) => row.text)) } : op)), rows, read), { rows: rows.filter((row) => !skipped.has(row.entryId)), sessionId: learn.learnId, savedDate, conversationId, hersSince, gone, newItemOn, fromBefore, forgetNamed, marksLasting: true }, ofPart);
 		doc = applied.doc;
 		for (const id of ofPart.added) out.added.add(id);
 		for (const id of ofPart.changed) out.changed.add(id);
 		for (const id of [...ofPart.added, ...ofPart.changed].filter((id) => !applied.removed.includes(id))) out.writtenFrom.set(id, [...new Set([...(out.writtenFrom.get(id) ?? []), ...part.entryIds])]);
 		if (applied.removed.length > 0) out.removedOf.set(part, [...(out.removedOf.get(part) ?? []), ...applied.removed]);
 	}
-	out.doc = doc;
+	out.doc = notesOfToday(doc, savedDate, new Set([...hersSince, ...gone]), out.changed);
 	return out;
+}
+
+/** Notes whose change has come since they were written, saying what holds now (until-then.ts): never one of her own, a pinned one, a way or an open item. */
+function notesOfToday(doc: MemoryDocument, today: string, keep: ReadonlySet<string>, changed: Set<string>): MemoryDocument {
+	const next = cloneDocument(doc);
+	for (const topic of next.topics) {
+		if (topic.section === "Active Items" || isWaysTopic(topic.title)) continue;
+		for (const entry of topic.entries) {
+			if (entry.pinned || entry.origin === "you" || keep.has(entry.id) || holdsSecret(entry.text)) continue;
+			const now = withTheDayCome(entry.text, today);
+			if (!now) continue;
+			Object.assign(entry, { text: now.text, updated: today, ...(entry.learned && entry.learned < now.since ? { learned: now.since } : {}) });
+			caught("a day that has come", "", now.text);
+			changed.add(entry.id);
+		}
+	}
+	return next;
 }
 
 /** What a learn's ops say, from the rows they rest on: the chat's, or a saved summary's (memory-summaries-to-notes.ts). */
@@ -1506,14 +2107,14 @@ export interface LearnOpsInput {
 	hersSince: ReadonlySet<string>;
 	gone: ReadonlySet<string>;
 	/** Whether a new open item may rest on these rows: the chat learn's own judge. None for a summary's rows. */
-	newItemOn?: (sources: readonly ChatRow[]) => boolean;
+	newItemOn?: (sources: readonly ChatRow[], item: string) => boolean;
 	/**
 	 * The rows of the chat from before the update (ChatRead.fromBefore): what an op resting on them alone puts on the
-	 * list is a note under the topic its words fit. The update makes the old version's items notes (itemsAsNotes), and
-	 * a learn of the old chat never puts them back as new ones.
+	 * list is a note under the topic its words fit. What was still to do then stands on
+	 * the list already, so a learn of the old chat adds nothing to it.
 	 */
 	fromBefore?: ReadonlySet<string>;
-	/** The call was asked to mark a note lasting (CHAT_LEARN_LASTING_LINE): the chat learn's. A summary's notes stay facts. */
+	/** The call was asked to mark a note lasting (note-taking-rules.ts): the chat learn's. A summary's notes stay facts. */
 	marksLasting?: true;
 	/** Her messages that asked to forget, each with the notes that forget named (shortened, or brought back by its Undo). */
 	forgetNamed?: (source: string) => ReadonlySet<string>;
@@ -1544,6 +2145,8 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 		// A message asking to forget is never a reason to take out, tick off or change a note that forget named: her Undo
 		// of it stands, and the learn never finishes one. Any other note is the learn's to change on that message.
 		if (op.op !== "add" && (op.sources ?? []).some((id) => input.forgetNamed?.(id).has(op.id))) continue;
+		// Shown the notes their ask would delete, they said no: the learn takes out none on that ask, and changes none of those.
+		if (op.op !== "add" && (op.sources ?? []).some((id) => { const no = byId.get(id)?.saidNoTo; return no !== undefined && (op.op === "remove" || no.includes(op.id)); })) continue;
 		if (op.op === "remove" || op.op === "done") {
 			const found = findEntryLocation(doc, op.id);
 			// A note with a secret was shown to the learn masked: it never takes it away.
@@ -1552,7 +2155,16 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 			// A ticked item is finished: it leaves a week after its tick, never by a learn's op.
 			if (item && found.entry.status === "done") continue;
 			// A note goes only on her own word: the room's reply can still speak of a forget she asked for long ago.
-			if (!item && (!rows.some((row) => row.who === "person") || !(op.sources ?? []).every((id) => byId.get(id)?.who === "person"))) continue;
+			// One that names no message of theirs rests on nothing, unless a message of theirs in the part speaks of the note.
+			const named = op.sources ?? [];
+			const on = named.length > 0 ? named.flatMap((id) => byId.get(id) ?? []) : rows.filter((row) => row.who === "person" && speaksOf(row.typed ?? row.text, found.entry.text));
+			if (!item && !(named.length > 0 ? on.length === named.length && on.every((row) => row.who === "person") : on.length > 0)) continue;
+			// A small AI names no message with it: their No, and what their forget named, hold all the same.
+			if (named.length === 0 && on.some((row) => (row.saidNoTo !== undefined && (op.op === "remove" || row.saidNoTo.includes(op.id))) || input.forgetNamed?.(row.entryId).has(op.id))) continue;
+			// Nor on an ask to forget that the room has met without it (ask-met-in-chat.ts).
+			if (op.op === "remove" && !("asked" in op && op.asked) && onlyOnAnAskMet(found.entry.text, on.filter((row) => row.who === "person"), rows)) continue;
+			// Nor on one that has only a name in common with it (only-the-name.ts).
+			if (op.op === "remove" && !("asked" in op && op.asked) && goesOnTheNameAlone(on.map((row) => row.typed ?? row.text), found.entry.text, () => rows.filter((row) => row.who === "person" && !row.asksToForget && !asksToForget(row.typed ?? row.text)).map((row) => row.typed ?? row.text).join("\n"))) continue;
 			if (op.op === "done") {
 				// Only an open item is ticked off.
 				if (!item) continue;
@@ -1563,17 +2175,36 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 			}
 			const next = cloneDocument(doc);
 			const at = findEntryLocation(next, op.id)!;
+			// Taken out on their ask to forget, it is a forgotten note: no search of the room reads it again.
+			// Of a note that is on somebody else too, their part stays as a note of its own: the one that goes is forgotten whole.
+			const rest = "rest" in op && op.rest && wordsTakenOut(found.entry.text, op.rest) !== null ? op.rest : undefined;
+			if (rest !== undefined) {
+				const id = formatEntryId(next.nextEntryNumber++);
+				at.topic.entries.splice(at.topic.entries.indexOf(at.entry), 0, { ...structuredClone(found.entry), id, text: `${found.entry.text.match(/^\s*[-*]\s+/)?.[0] ?? ""}${rest}` });
+				out.added.add(id);
+			}
+			const forgotten = ("asked" in op && op.asked) || askedToForget(doc, found.entry, (op.sources ?? []).flatMap((id) => byId.get(id)?.typed ?? []));
 			at.topic.entries = at.topic.entries.filter((entry) => entry.id !== op.id);
-			out.archiveAppend.push({ entry: structuredClone(found.entry), why: "stale", topic: found.topic.title, section: found.topic.section });
+			out.archiveAppend.push({ entry: structuredClone(found.entry), why: forgotten ? "asked" : "stale", topic: found.topic.title, section: found.topic.section });
 			out.changed.add(op.id);
 			removed.push(op.id);
 			doc = next;
 			continue;
 		}
 		const sources = (op.sources ?? []).map((id) => byId.get(id)).filter((row): row is ChatRow => !!row);
-		// A year none of its sources gives (her messages, the days she wrote them, the note it rewrites) is left out of its words.
+		// A year none of its sources gives (her messages, the days she wrote them, the note it rewrites) is left out of its
+		// words, unless it is the nearest for that day; a day the chat gives with its year gets it (years-in-notes.ts).
 		const rewrites = op.op === "change" ? findEntryLocation(doc, op.id)?.entry.text : undefined;
-		const said = withoutYearsNotGiven(op.text, [...sources.flatMap((row) => [row.text, ...(row.ts ? [localDay(row.ts)] : [])]), ...(rewrites ? [rewrites] : [])]);
+		const given = [...sources.map((row) => row.text), ...(rewrites ? [rewrites] : [])];
+		const saidOn = sources.flatMap((row) => (row.ts ? [localDay(row.ts)] : []));
+		// And one still to come has no year that is over.
+		const dated = caught("a day left out", op.text, withDayBack(op.text, sources.flatMap((row) => (row.ts ? [{ text: row.text, on: localDay(row.ts), person: row.who === "person" }] : []))));
+		const ofDay = caught("a year nobody gave", dated, withoutYearsNotGiven(dated, [...given, ...saidOn], saidOn));
+		const withYear = caught("a year left out", ofDay, withYearsGiven(withYearsGiven(ofDay, given), rows.map((row) => row.text)));
+		const ahead = caught("a year that is over", withYear, withYearsAhead(withYear, rows.flatMap((row) => (row.ts && row.who !== "read" ? [{ text: row.text, on: localDay(row.ts), person: row.who === "person" }] : [])), rewrites ? [rewrites] : []));
+		// A change that comes later leaves today's value standing until then (until-then.ts).
+		const whole = op.op === "change" && !op.way && rewrites ? caught("today's value left out", ahead, withValueUntilThen(rewrites, ahead, savedDate)) : ahead;
+		const said = op.op === "add" && !op.way ? caught("a letter's writer left out", whole, withWriterNamed(whole, sources.flatMap((row) => (row.who === "person" && row.typed ? [row.typed] : [])))) : whole;
 		// Never a secret, or the mask that stands for one, in a note's words or the topic an add names.
 		const words = [said, ...(op.op === "add" && op.topic ? [op.topic] : [])];
 		if (sources.length === 0 || sources.length !== (op.sources ?? []).length || words.some((text) => holdsSecret(text) || text.includes(SECRET_MASK))) continue;
@@ -1590,9 +2221,29 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 			...(evidence ? { evidence } : {}),
 			...(input.ground?.parts ? { parts: input.ground.parts } : input.conversationId ? { parts: [{ conversationId: input.conversationId, first: oldest.entryId, last: newest.entryId }] } : {}),
 		};
+		// Where a note rests on her messages alone, they are asked first whether they tell it. What decides over a note of
+		// hers (ownWords, below) is not: there any read text that gives its words stays in the way.
+		const ctxTold = evidence && onHerWord(op.sources) ? { ...ctx, evidence: { ...evidence, told: sources.flatMap((row) => (row.typed ? [{ text: row.typed, ts: row.ts }] : [])) } } : ctx;
+		// A new note that only repeats one brought from another assistant is no news: that one stands, with its mark.
+		if (op.op === "add" && doc.topics.some((topic) => topic.entries.some((entry) => broughtFrom(entry) !== null && saysNoMoreThan(entry.text, said))) && !personStates(said, evidence)) continue;
+		// An old message they replied to brings no old day or figure back by itself (old-value-quoted.ts).
+		if ("text" in op && !op.way && bringsBackOldValue(said, rewrites, doc.topics.flatMap((topic) => topic.entries.map((entry) => entry.text)), sources)) continue;
+		// What the person told changes on their word alone, and the room's own answer, a command's output or a list of search
+		// results is no note until they take it up (whose-word.ts). A way has its own judge; a summary's rows have no chat.
+		const target = op.op === "change" ? findEntryLocation(doc, op.id)?.entry : undefined;
+		// What was still to do at the update stays as it was: the chat from before made that item, and rewrites none.
+		if (target?.kind === "item" && input.fromBefore && sources.every((row) => input.fromBefore!.has(row.entryId))) continue;
+		let onlyRead = false;
+		if (input.marksLasting && !op.way && caught("an answer nobody gave", false, ownAnswer(said, target?.text, sources, rows))) continue;
+		if (input.marksLasting && evidence && !op.way && !sources.some((row) => row.who === "summary") && !onTheirWord(said, target?.text, withWhatItIsFrom(said, target?.text, sources, rows), rows)) {
+			const from = readOriginOf(said, evidence);
+			const told = !target || !READ_KINDS.has(target.origin ?? "chat");
+			if (caught("a note nobody told", false, told && worthNoNote(from))) continue;
+			if (op.op === "add" && evidence && caught("what a page's writer says of themselves", false, saidOfThemselves(said, evidence.read.map((item) => item.text)))) continue;
+			onlyRead = told;
+		}
 		let fold: FoldOp[];
 		if (op.op === "change") {
-			const target = findEntryLocation(doc, op.id)?.entry;
 			// A ticked item is finished: the learn never rewrites it, so the mark it was shown never lands in its words.
 			if (!target || target.status === "done" || gone.has(op.id)) continue;
 			// One she wrote and did not pin takes her own new words at once (the fold would only set them beside it): only
@@ -1607,13 +2258,22 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 			// advice) is a fact, under the topic its words fit.
 			const onList = (title: string) => title.trim().toLowerCase() === MEMORY_ACTIVE_ITEMS_TOPIC.toLowerCase() || doc.topics.some((topic) => topic.section === "Active Items" && topic.title.trim().toLowerCase() === title.trim().toLowerCase());
 			const topic = onList(op.topic) && !sources.some((row) => row.who === "person") ? placeByCode(doc, said, MEMORY_GENERAL_TOPIC) : op.topic;
-			fold = decideFoldOps([readFoldOp({ op: "add", topic, kind: "fact", text: said }, 0)], areasOf(doc), { text: partText, ...(ctx.sessionDate ? { date: ctx.sessionDate } : {}) }, { homeTopic: topic, ...sameDay }).ops;
+			// A way judged is read beside the other ways alone: what an ordinary note says already still becomes one.
+			const beside = op.way ? areasOf(doc).filter((area) => isWaysTopic(area.topic)) : areasOf(doc);
+			fold = decideFoldOps([readFoldOp({ op: "add", topic, kind: "fact", text: said }, 0)], beside, { text: partText, ...(ctx.sessionDate ? { date: ctx.sessionDate } : {}) }, { homeTopic: topic, ...sameDay }).ops;
 			// An add set beside a practice is not one by that alone: only the lasting mark makes a learned note a practice, below.
 			fold = fold.map((decided) => (decided.op === "add" && decided.kind === "practice" ? { ...decided, kind: "fact" as const } : decided));
 		}
 		fold = fold.filter((decided) => !(decided.op === "add" && decided.besideOf !== undefined && gone.has(decided.besideOf)));
+		// Read by the room, two notes that disagree look alike, and nothing there says that one is only a page's. So a page
+		// that speaks against what the person told in the chat leaves no note. One they wrote by hand has its own rule: beside it.
+		if (onlyRead) {
+			const against = doc.topics.flatMap((topic) => topic.entries).filter((entry) => entry.origin !== "you" && !READ_KINDS.has(entry.origin ?? "chat") && speaksAgainst(said, entry.text));
+			const over = (decided: FoldOp) => against.some((entry) => (decided.op === "add" ? decided.besideOf === entry.id || ofTheSame(said, entry.text) : decided.op === "history" ? decided.of === entry.id : decided.op !== "drop" && decided.id === entry.id));
+			fold = caught("a page over a told note", fold, fold.filter((decided) => !over(decided)));
+		}
 		if (fold.length === 0) continue;
-		let applied = applyFoldOps(doc, fold, ctx);
+		let applied = applyFoldOps(doc, fold, ctxTold);
 		if (input.fromBefore && sources.every((row) => input.fromBefore!.has(row.entryId))) {
 			for (const row of applied.record.added) if (findEntryLocation(applied.doc, row.id)?.topic.section === "Active Items") applied = { ...applied, doc: itemAsNote(applied.doc, row.id) };
 		}
@@ -1626,7 +2286,7 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 		if (!sources.some((row) => row.who === "person") && itemAdded) continue;
 		// Nor a new one resting only on messages of hers too long to be her own ask: it is not set down as a note either.
 		// The chat from before's are notes already (above), so neither drop reaches them: they are saved as notes.
-		if (op.op === "add" && itemAdded && input.newItemOn && !input.newItemOn(sources)) continue;
+		if (op.op === "add" && itemAdded && input.newItemOn && !input.newItemOn(sources, said)) continue;
 		const prior = doc;
 		// A note set beside one she pinned names it, so the room's read and the panel say the two disagree.
 		doc = applied.doc;
@@ -1649,6 +2309,7 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 			const entry = findEntryLocation(doc, id)?.entry;
 			if (entry && (entry.kind === "fact" || entry.kind === "practice") && !entry.pinned && findEntryLocation(prior, id)?.entry.origin !== "you") entry.kind = lasting ? "practice" : "fact";
 		}
+		if (op.way) doc = markedWays(doc, ids, out);
 		for (const id of ids) {
 			if (op.personal) out.personal.add(id);
 			const origin = findEntryLocation(doc, id)?.entry.origin;
@@ -1658,9 +2319,28 @@ export function applyLearnOps(doc: MemoryDocument, ops: readonly JournalOp[], in
 	return { doc, removed };
 }
 
+/** The notes a judged way wrote, marked as ways, and an ordinary note that says the same words gone: it is one now. */
+function markedWays(doc: MemoryDocument, ids: readonly string[], out: Pick<Replayed, "archiveAppend" | "changed">): MemoryDocument {
+	const next = cloneDocument(doc);
+	for (const id of ids) {
+		const way = findEntryLocation(next, id);
+		if (!way || !isWaysTopic(way.topic.title)) continue;
+		way.entry.way = wayMark(way.entry.text);
+		for (const topic of next.topics) {
+			const same = topic.section === "Deep Memory" ? topic.entries.filter((entry) => entry.id !== id && !entry.pinned && !isWay(topic.title, entry) && wayMark(entry.text) === way.entry.way) : [];
+			for (const entry of same) {
+				topic.entries.splice(topic.entries.indexOf(entry), 1);
+				out.archiveAppend.push({ entry: structuredClone(entry), why: "duplicate", topic: topic.title, section: topic.section });
+				out.changed.add(entry.id);
+			}
+		}
+	}
+	return next;
+}
+
 /**
  * An open item made an ordinary note under the topic its words fit, never under the open items, with its words, its day
- * and where it came from: what the update makes of an item from before (memory-summaries-to-notes.ts itemsAsNotes).
+ * and where it came from: what a learn of the chat from before the update makes of one it would add.
  */
 export function itemAsNote(doc: MemoryDocument, id: string): MemoryDocument {
 	const next = cloneDocument(doc);
@@ -1680,7 +2360,7 @@ export function itemAsNote(doc: MemoryDocument, id: string): MemoryDocument {
 export function learnCallOver(rows: readonly ChatRow[], doc: MemoryDocument, lock: PersistentAgentModelLock, again = false): { prompt: string; shown: string[]; maxTokens: number; read: (reply: string) => LearnOp[] | null; sourced: (ops: readonly LearnOp[]) => JournalOp[]; topicOf: (id: string) => string | undefined } {
 	const items = rows.map((row, i) => itemOf(row, `M${i + 1}`));
 	const byRef = new Map(items.map((item, i) => [item.ref, rows[i].entryId]));
-	const notes: LearnNoteInView[] = doc.topics.flatMap((topic) => topic.entries.map((entry) => ({ id: entry.id, topic: topic.title, text: entry.status === "done" ? doneMarked(entry.text) : entry.text })));
+	const notes: LearnNoteInView[] = doc.topics.flatMap((topic) => topic.entries.map((entry) => ({ id: entry.id, topic: topic.title, text: entry.status === "done" ? doneMarked(entry.text) : entry.text, ...(broughtFrom(entry) ? { broughtFrom: broughtFrom(entry)! } : {}) })));
 	const sizes = callSizes(lock);
 	// The part's share the rows leave goes to notes: a summary is read beside as much of memory as fits.
 	const room = Math.max(sizes.notes, sizes.notes + sizes.part - items.reduce((sum, item) => sum + learnItemTokens(item), 0));
@@ -1691,7 +2371,10 @@ export function learnCallOver(rows: readonly ChatRow[], doc: MemoryDocument, loc
 		maxTokens: sizes.reply,
 		read: (reply) => {
 			const read = readLearnOps(reply);
-			return read.unreadable ? null : read.ops;
+			// A summary is not the person's typed words: nothing in it becomes a way of working.
+			if (read.unreadable) return null;
+			const ways = new Set(doc.topics.flatMap((topic) => topic.entries.filter((entry) => isWay(topic.title, entry)).map((entry) => entry.id)));
+			return read.ops.flatMap((op): LearnOp[] => (op.op === "add" ? [isWaysTopic(op.topic) ? { ...op, topic: MEMORY_GENERAL_TOPIC } : op] : ways.has(op.id) ? [] : [op]));
 		},
 		sourced: (ops) => ops.map((op) => ({ ...op, sources: op.sources.flatMap((ref) => byRef.get(ref) ?? []), ...(op.op === "change" && op.settled ? { settled: op.settled.flatMap((each) => (byRef.has(each.source) ? [{ ...each, source: byRef.get(each.source)! }] : [])) } : {}) })),
 		topicOf: (id) => notes.find((note) => note.id === id)?.topic,
@@ -1783,7 +2466,7 @@ const DONE_STAYS_DAYS = 7;
 
 /**
  * <room>/runtime/done-left.json = { "schemaVersion": 1, "left": { "<note id>": "<day of its tick>" } }: the items a learn
- * sent to the archive a week after their tick. One she brought back, by Bring back or an Undo, stays for that tick.
+ * sent to the archive a week after their tick. One she brought back, by Put back or an Undo, stays for that tick.
  * Ids and days, never her words. Written only under the room's save lock.
  */
 function doneLeftPath(agentId: string): string {
@@ -1860,6 +2543,8 @@ interface ChatLearnOwn {
 	trigger: LearnTrigger | "summaries";
 	lineId: string;
 	conversationId?: string;
+	/** The call the person said all of it in. */
+	call?: CallSpan;
 	model?: { provider: string; model: string };
 	run: (written: ReadonlySet<string>) => Record<string, unknown>;
 	archiveAppend: readonly MemoryArchiveAppend[];
@@ -1882,6 +2567,8 @@ export function chatLearnRecord(agentId: string, own: ChatLearnOwn, input: Apply
 			...(own.conversationId ? { conversationId: own.conversationId } : {}),
 			trigger: own.trigger,
 			lineId: own.lineId,
+			// Everything the person said in it was said in one call: the changes are listed as that call's.
+			...(own.call ? { call: own.call } : {}),
 			approvedAt: input.now.toISOString(),
 			...(own.model ? { model: own.model } : {}),
 			paths: {
@@ -1936,6 +2623,8 @@ async function saveLearn(agentId: string, conversationId: string, learn: LearnJo
 		replayed.archiveAppend.push(...fitted.movedOut);
 		replayed.archiveAppend.push(...olderValuesKept(agentId, learn.sourceL1b, doc, replayed.archiveAppend, hersSince));
 		const rows = runChangeRowsOf(learn.sourceL1b, renderMemoryDocument(doc, "storage"), { archiveAppend: replayed.archiveAppend });
+		const learnedIds = new Set(replayed.entryIds);
+		const call = theOneCall(openConversation(agentId)?.threadId === conversationId ? openConversation(agentId)!.items : [], read.rows.filter((row) => row.who === "person" && learnedIds.has(row.entryId)).map((row) => row.ts));
 		const applied = rows.length > 0
 			? applyNoteChangesLocked(agentId, { runKind: "chat-learn", runId: learn.learnId, readAt: learn.readAt, rows, archiveAppend: replayed.archiveAppend }, {
 				why: "chat-learn",
@@ -1947,6 +2636,7 @@ async function saveLearn(agentId: string, conversationId: string, learn: LearnJo
 					conversationId,
 					trigger: learn.trigger,
 					lineId: lineIdOf(learn.learnId),
+					...(call ? { call } : {}),
 					model: { provider: learn.model.provider, model: learn.model.model },
 					archiveAppend: replayed.archiveAppend,
 					// Ids only: the parts by their entries and the notes they took out or ticked off, so an edit or a Forget finds what
@@ -1969,12 +2659,14 @@ async function saveLearn(agentId: string, conversationId: string, learn: LearnJo
 		if (doneLeft && leftNow.length > 0) writeDoneLeft(agentId, { ...doneLeft, ...Object.fromEntries(leftNow.map((append) => [append.entry.id, append.entry.updated!])) });
 		const counted = (ids: Iterable<string>) => [...ids].filter((id) => landed.has(id));
 		const added = counted(replayed.added);
-		const changed = [...replayed.changed].filter((id) => !replayed.added.has(id) && (landed.has(id) || archived.has(id)));
+		// What went because they asked it to be forgotten is no change of a note.
+		const askedOut = new Set(replayed.archiveAppend.filter((append) => append.why === "asked" && archived.has(append.entry.id)).map((append) => append.entry.id));
+		const changed = [...replayed.changed].filter((id) => !replayed.added.has(id) && !askedOut.has(id) && (landed.has(id) || archived.has(id)));
 		const fromRead = [...replayed.fromRead.entries()].filter(([id]) => landed.has(id));
 		const counts: LearnedCounts = {
 			added: added.length,
 			changed: changed.length,
-			movedOut: [...movedOut].filter((id) => archived.has(id)).length,
+			movedOut: new Set([...[...movedOut].filter((id) => archived.has(id)), ...askedOut]).size,
 			fromRead: fromRead.length,
 			personal: counted(replayed.personal).length,
 		};
@@ -1987,7 +2679,12 @@ async function saveLearn(agentId: string, conversationId: string, learn: LearnJo
 		// start replays the learn, its save found already applied and its line put in once (by its id). Marked first,
 		// the start would find nothing left to replay, and the line would be lost.
 		// A part learned again after her edit gets no line of its own: the first learn's line stands.
-		if (learn.trigger !== "edit" && (counts.added + counts.changed + counts.movedOut > 0 || replayed.skippedIds.length > 0)) {
+		// One she asked for that kept nothing says so (LEARNED_NOTHING_LINE), and so does one after an answer that said "noted".
+		const keptBeside = [...new Set(learn.parts.flatMap((part) => part.keptBeside ?? []))].filter((id) => !movedOut.has(id) && !archived.has(id)).slice(0, LEARNED_KEPT_MOST);
+		const keptNothing = counts.added + counts.changed + counts.movedOut + keptBeside.length === 0 && replayed.skippedIds.length === 0;
+		// After "that stays between us" it doesn't: the answer has said it.
+		const lastWritten = read.rows.filter((row) => row.who === "person" && replayed.entryIds.includes(row.entryId)).at(-1)?.typed ?? "";
+		if (learn.trigger !== "edit" && (!keptNothing || (learn.trigger === "now" && !meansTheOneBefore(lastWritten)) || learn.parts.some((part) => part.unkept))) {
 			const kinds = new Set(fromRead.map(([, kind]) => kind));
 			const thread = openConversation(agentId);
 			const after = thread?.threadId === conversationId ? lineAfter(thread.items as ThreadItem[], read, replayed.lastAt) : "";
@@ -1997,8 +2694,10 @@ async function saveLearn(agentId: string, conversationId: string, learn: LearnJo
 				upTo,
 				counts,
 				...(note ? { note } : {}),
+				...(keptBeside.length > 0 ? { kept: keptBeside } : {}),
 				...(kinds.size === 1 ? { readKind: [...kinds][0] as LearnedReadKind } : {}),
 				...(replayed.skippedIds.length > 0 ? { skipped: true as const } : {}),
+				...(keptNothing ? { nothing: true as const } : {}),
 			}, Date.now(), lineIdOf(learn.learnId)));
 		}
 		// Skipped first: a stop between the two leaves them unlearned, and the replay marks them again.
@@ -2006,6 +2705,7 @@ async function saveLearn(agentId: string, conversationId: string, learn: LearnJo
 			addSkippedEntries(file, [...replayed.skippedIds, ...replayed.cutIds]);
 			addLearnedEntries(file, replayed.entryIds);
 		}
+		readByLearn(conversationId, read.rows.filter((row) => replayed.entryIds.includes(row.entryId) && !replayed.skippedIds.includes(row.entryId)).map((row) => row.entryId));
 		if (read.fromBefore?.every((row) => replayed.entryIds.includes(row.entryId))) chatFromBeforeLearnedLocked(agentId);
 		// What earlier learns left waiting for her pick stays named while it waits: Forget and an edit still find it.
 		const file = readJournal(agentId, conversationId);
@@ -2047,6 +2747,8 @@ export function learnIfQuiet(agentIdRaw: string, conversationId: string, now = D
 	if (isSharedServer()) return;
 	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
 	if (!memoryOn(agentId)) return;
+	// What only an older version answered waits for the person's next message there.
+	if (!answeredSinceUpdate(agentId, conversationId)) return;
 	const read = readChat(agentId, conversationId);
 	const last = read?.rows[read.rows.length - 1];
 	if (!read || !last || now - last.ts < QUIET_SPELL_MS || read.rows.reduce((sum, row) => sum + rowTokens(row), 0) < QUIET_MIN_TOKENS) return;
@@ -2106,6 +2808,9 @@ export function startQuietLearning(): () => void {
 }
 
 /** The conversations of the room with a learn cut short, as their journals say. */
+/** Whether a learn of the room has read its notes and not saved yet: nothing else may change them under it. */
+export const learnUnderWay = (agentId: string): boolean => cutLearns(agentId).length > 0;
+
 function cutLearns(agentId: string): string[] {
 	let names: string[];
 	try {

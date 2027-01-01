@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 /**
  * Close a transient surface (dialog, overlay) when Escape is pressed.
@@ -9,7 +9,8 @@ import { useEffect, useRef } from "react";
  * stack and a single document listener fires only the newest entry. Mount
  * order is the stacking order: the layer mounted last is the one on top.
  */
-type EscapeEntry = { fire: () => void };
+/** `leaves`: closing it goes to the page before, so a phone's Back is that already. */
+type EscapeEntry = { fire: () => void; openedAt: unknown; leaves: () => boolean };
 const escapeStack: EscapeEntry[] = [];
 let listenerAttached = false;
 
@@ -24,12 +25,24 @@ export function escapeLayerOpen(): boolean {
 	return escapeStack.length > 0;
 }
 
-export function useEscapeKey(onEscape: () => void, enabled = true): void {
+/** What Escape would do now, for another way to close what is on top (the browser's Back); false with nothing open. */
+export function closeTopLayer(): boolean {
+	const top = escapeStack.at(-1);
+	top?.fire();
+	return top !== undefined;
+}
+/** The newest surface that closes on Escape: closes it as Escape does, and the place in the history it opened at. For a phone's Back (phone/back.ts). */
+export const topEscapeLayer = (): EscapeEntry | undefined => escapeStack[escapeStack.length - 1];
+
+export function useEscapeKey(onEscape: () => void, enabled = true, leaves = false): void {
 	const handlerRef = useRef(onEscape);
 	handlerRef.current = onEscape;
-	useEffect(() => {
+	const leavesRef = useRef(leaves);
+	leavesRef.current = leaves;
+	// With the drawing of the surface, not after it: on a busy computer an Escape in between went to what lay under it.
+	useLayoutEffect(() => {
 		if (!enabled) return;
-		const entry: EscapeEntry = { fire: () => handlerRef.current() };
+		const entry: EscapeEntry = { fire: () => handlerRef.current(), openedAt: window.history.state?.appIndex, leaves: () => leavesRef.current };
 		escapeStack.push(entry);
 		if (!listenerAttached) {
 			document.addEventListener("keydown", onDocumentKeyDown);

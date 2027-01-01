@@ -1,0 +1,32 @@
+/* What a Claude plan still needs (claude-code-setup.tsx): on the first run and under its row in Settings. */
+.claude-code-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; box-sizing: border-box; width: 100%; padding: 16px 20px; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--exx-surface-card); color: var(--exx-text); text-align: left; }
+.claude-code-setup b { font-size: var(--size-body); font-weight: 500; line-height: 22px; }
+.claude-code-setup.claude-code-setup > p { margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.claude-code-command { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; background: var(--exx-surface-hover); }
+.claude-code-command code { flex: 1; min-width: 0; padding: 4px 0; background: none; color: var(--exx-text); font-size: var(--size-small); line-height: 18px; overflow-wrap: anywhere; user-select: all; }
+.claude-code-setup-end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.claude-code-setup-end a { margin-left: auto; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; text-underline-offset: 3px; }
+.claude-code-setup :is(button, a, summary):focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+/* Under a row that is itself on a card. */
+.claude-code-setup.in-row { margin: 0 0 16px; padding: 0; border: 0; border-radius: 0; background: none; }
+.claude-sign-in-changed.claude-sign-in-changed { margin: 0 0 16px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+@media (max-width: 760px) { .claude-code-setup-end a { flex-basis: 100%; margin: 4px 0 0; } }
+
+/* ChatGPT's way from before, a link inside the line that says to finish in the browser. */
+.sign-in-link { padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.sign-in-link:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+
+/* A Copilot sign-in through GitHub's own program: how far it is, and the code to type (copilot-steps.tsx). */
+.copilot-steps { display: grid; gap: 8px; padding: 0 0 16px; }
+.copilot-steps.copilot-steps p { margin: 0; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.copilot-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.copilot-code code { padding: 4px 12px; border-radius: 8px; background: var(--exx-surface-hover); color: var(--exx-text); font-size: var(--size-body); line-height: 22px; letter-spacing: 1px; user-select: all; }
+.claude-code-by-hand { margin-top: 12px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.claude-code-by-hand > summary { width: fit-content; border-radius: 4px; cursor: pointer; }
+/* On All rooms the reason stands beside two ways on; on a phone they go under it. */
+.home-resume-status .rs-btn + .rs-btn { margin-left: 0; }
+@media (max-width: 760px) {
+	.home-resume-status:has(.rs-btn + .rs-btn) { flex-wrap: wrap; }
+	.home-resume-status:has(.rs-btn + .rs-btn) > span { flex: 1 0 calc(100% - 20px); }
+	.home-resume-status > .rs-btn:not(:last-child) { margin-left: 20px; }
+}

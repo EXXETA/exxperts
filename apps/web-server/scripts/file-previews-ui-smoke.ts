@@ -23,12 +23,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Locator, type Page } from "playwright";
 import { baseUrl, openRoom, personsNewest, requestJson, requests, startRoomStateServer, stopRoomStateServer, tempHome } from "./room-state-setup.js";
+import { pdfScannedAsJpeg2000, pdfThatNamesItsMap } from "./pdf-stand-ins.js";
 import { RELS, type SlidePart, deckFile, esc, prefixedPackage, rels, sheetCell, slidePicture, slideText, wordFile, wordParagraph, workbookFile, zipOf } from "./office-fixtures.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { closeRoomPanel, openAppHome, openRoomPanel, roomShown, runPageFile, withPanelClosed } from "./smoke-open-app.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { freePort } from "./smoke-server-process.js";
-import { keepARoute } from "./smoke-keep-route.js";
-import { chooseForFile, fileMenuItems, flipAsWritten } from "./file-viewer-smoke-parts.js";
+import { fileMenuItems, flipAsWritten } from "./file-viewer-smoke-parts.js";
+import { shownFileName } from "../../web-ui/src/components/file-line.js";
 import { CANT_SHOW, CANT_SHOW_KIND, LINK_QUESTION, ONLY_PART, TOO_BIG } from "../../web-ui/src/components/file-previews/file-view-words.js";
 import { pageBackground } from "../../web-ui/src/components/file-previews/office/word-protocol.js";
 import { PANEL_FILE_DRAG } from "../../web-ui/src/panel-file-drag.js";
@@ -290,11 +291,16 @@ const FILES: Record<string, () => Buffer | Promise<Buffer>> = {
 	// A file's own words in its XML declaration, where the decoder's error repeats them.
 	"declared.docx": () => wordFile(wordParagraph("Dear neighbour."), [], {}, `<?xml version="1.0" encoding="${FILE_MARKER}"?>`),
 	"survey.pdf": () => pdfOf(SURVEY_PAGES),
+	"scan.pdf": pdfScannedAsJpeg2000,
+	"map.pdf": pdfThatNamesItsMap,
 	"notes.md": () => Buffer.from(`# Harbour notes\n\nThe **north pier** needs work, as [the plan](https://example.com/plan) says.[^1]\n\nCosts are <b>Budget</b> lines.\n\n<div>Totals</div>\n\n| Pier | State |\n| --- | --- |\n| North | poor |\n\n![outside picture](https://example.com/pier.png)\n\n<img src=\"https://example.com/raw.png\">\n\n- one\n- two\n\n${"A line of the notes.\n\n".repeat(60)}[^1]: The May survey.\n`),
 	"photo.png": () => PNG,
 	"drawing.svg": () => Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><rect width="200" height="120" fill="#1F4E79"/></svg>'),
 	"tides.txt": () => Buffer.from("High water at six.\n"),
 	"piers.csv": () => Buffer.from('Pier,Cost; net\r\n"North, old","1,200"\r\n<b>South</b>,90\r\n'),
+	// As Excel on Windows saves a CSV.
+	"werften.csv": () => Buffer.from("Werft;Ort\r\nM\xfcller & S\xf6hne;K\xf6ln\r\n", "latin1"),
+	"wide.csv": () => Buffer.from(`${Array.from({ length: 100 }, () => Array.from({ length: 4_000 }, () => 7).join(",")).join("\n")}\n`),
 	"report.py": () => Buffer.from("print('hello')\n# <b>done</b>\n"),
 	"app.ts": () => Buffer.from("export const a: number = 1;\n"),
 	"config.yaml": () => Buffer.from("name: room\n"),
@@ -322,17 +328,26 @@ const FILES: Record<string, () => Buffer | Promise<Buffer>> = {
 async function enterRoom(page: Page, room: string): Promise<void> {
 	await openAppHome(page, baseUrl);
 	await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
-	await page.locator(".attachments-entry").waitFor({ state: "visible", timeout: 15_000 });
+	await roomShown(page);
+}
+
+/** A chat file's row or card. Past twelve files the older ones stand behind a button. */
+async function listed(page: Page, name: string): Promise<Locator> {
+	const row = page.locator(".attachments-panel").getByTitle(`Open ${name}`, { exact: true }), older = page.locator(".attachments-panel .att-all");
+	await row.or(older).first().waitFor({ timeout: 10_000 });
+	if (!(await row.count())) await older.click();
+	return row;
 }
 
 async function openFile(page: Page, name: string): Promise<Locator> {
-	const viewer = page.locator("aside.artifact-viewer");
+	const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 	if (await viewer.count()) await viewer.getByRole("button", { name: "Back to Files" }).click();
 	// The list already showing (a file closed by Back to Files) stays; the entry would close it.
-	else if (!(await page.locator(".attachments-panel").isVisible())) await page.locator(".attachments-entry").click();
-	await page.locator(".attachments-panel").getByTitle(`Open ${name}`, { exact: true }).click();
+	else if (!(await page.locator(".attachments-panel").isVisible())) await openRoomPanel(page, "Files");
+	await (await listed(page, name)).click();
 	await viewer.waitFor({ timeout: 10_000 });
-	await viewer.locator(".artifact-viewer-template", { hasText: name }).waitFor({ timeout: 5_000 });
+	await viewer.locator(`.artifact-viewer-template[title="${name}"]`).waitFor({ timeout: 5_000 });
+	if (name.endsWith(".html")) await runPageFile(page);
 	return viewer;
 }
 
@@ -388,9 +403,8 @@ try {
 		assert(added.status === 200 && added.body.name === name, `${name} is added: ${added.status} ${JSON.stringify(added.body).slice(0, 300)}`);
 	}
 	const view = (name: string) => requestJson(`/api/persistent-agents/${roomId}/files/${encodeURIComponent(name)}/view`);
-	browser = await chromium.launch();
+	browser = withPanelClosed(await chromium.launch());
 	const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-	await keepARoute(context);
 	const page = await context.newPage();
 	const consoleErrors: string[] = [];
 	const consoleLines: string[] = [];
@@ -682,6 +696,7 @@ try {
 		await span.click({ clickCount: 3 });
 		const selected = await page.evaluate(() => String(window.getSelection()));
 		assert(selected.includes("north pier needs new decking"), `the text selects: ${JSON.stringify(selected)}`);
+		await viewer.getByRole("button", { name: "Find in this document" }).click();
 		const find = viewer.getByRole("searchbox", { name: "Find in this document" });
 		const count = viewer.locator(".file-pdf-find-count");
 		await find.fill("decking");
@@ -694,6 +709,9 @@ try {
 		await find.fill("lighthouse");
 		await find.press("Enter");
 		await count.filter({ hasText: "No matches" }).waitFor({ timeout: 5_000 });
+		await find.press("Escape");
+		await viewer.getByRole("button", { name: "Find in this document" }).waitFor({ timeout: 5_000 });
+		assert(await viewer.isVisible() && (await find.count()) === 0, "Escape closes the find line, not the file");
 		const width = () => firstPage.evaluate((each) => each.getBoundingClientRect().width);
 		const fitted = await width();
 		await viewer.getByRole("button", { name: "Zoom in" }).click();
@@ -702,6 +720,24 @@ try {
 		await page.waitForFunction((before) => Math.abs((document.querySelector('.pdfViewer .page[data-page-number="1"]')?.getBoundingClientRect().width ?? 0) - before) < 2, fitted);
 		await viewer.locator(".file-pdf-scroll").evaluate((scroller) => scroller.scrollTo({ top: scroller.scrollHeight }));
 		await lastPage.locator("canvas").waitFor({ timeout: 10_000 });
+	});
+
+	await row("4b a PDF that leaves its reader a part shows whole: a page scanned as JPEG 2000, and words only a named character map can read", async () => {
+		const scan = await openFile(page, "scan.pdf");
+		const canvas = scan.locator('.pdfViewer .page[data-page-number="1"] canvas');
+		await canvas.waitFor({ timeout: 20_000 });
+		const dark = () => canvas.evaluate((element) => {
+			const { width, height } = element as HTMLCanvasElement, context = (element as HTMLCanvasElement).getContext("2d")!;
+			return [0.25, 0.75].map((across) => 255 - context.getImageData(Math.floor(width * across), Math.floor(height / 2), 1, 1).data[0]!);
+		});
+		let sides = await dark();
+		for (let tries = 0; tries < 50 && sides[0]! < 150; tries++) {
+			await page.waitForTimeout(200);
+			sides = await dark();
+		}
+		assert(sides[0]! > 150 && sides[1]! < 60, `the scanned page is drawn, dark on its left half only: ${sides.join(" and ")}`);
+		const map = await openFile(page, "map.pdf");
+		await map.locator(".textLayer span", { hasText: "中文" }).waitFor({ timeout: 20_000 }).catch(() => { throw new Error("the words behind the character map show"); });
 	});
 
 	await row("5 Markdown drawn, its raw HTML as text and no picture fetched, the picture's address shown, with the file as written behind ⋯; pictures and SVG as pictures; a CSV file as a table, code with its lines, plain text as words; a web page in its sealed frame", async () => {
@@ -754,6 +790,11 @@ try {
 		const table = (await openFile(page, "piers.csv")).locator(".file-table");
 		await table.waitFor({ timeout: 10_000 });
 		assert(JSON.stringify(await table.locator("tr").evaluateAll((rows) => rows.map((each) => [...each.children].map((cell) => cell.textContent)))) === JSON.stringify([["Pier", "Cost; net"], ["North, old", "1,200"], ["<b>South</b>", "90"]]), `piers.csv as a table: ${await table.innerText()}`);
+		await (await openFile(page, "werften.csv")).locator(".file-table td", { hasText: "Müller & Söhne" }).waitFor({ timeout: 10_000 });
+		// A measurement's file of 4,000 columns: 400,000 cells drawn at once would hold up the whole page.
+		const wide = await openFile(page, "wide.csv");
+		await wide.getByText("The first 500 of 4,000 columns.").waitFor({ timeout: 10_000 });
+		assert(await wide.locator(".file-table tr").first().locator("th").count() === 500 && await wide.locator(".file-table td").count() <= 60_000, "a very wide table is drawn in part, and says so");
 		for (const [name, lines] of [["piers.json", ['{"north": "poor"}']], ["report.py", ["print('hello')", "# <b>done</b>"]], ["app.ts", ["export const a: number = 1;"]], ["config.yaml", ["name: room"]]] as const) {
 			const code = (await openFile(page, name)).locator(".file-code-line");
 			await code.first().waitFor({ timeout: 10_000 });
@@ -768,7 +809,7 @@ try {
 		const siteView = await openFile(page, "site.html");
 		const site = siteView.locator("iframe.artifact-viewer-frame");
 		await site.contentFrame().getByRole("heading", { name: "Site" }).waitFor({ timeout: 10_000 });
-		assert((await site.getAttribute("sandbox")) === "allow-scripts", "a web page in its sealed frame");
+		assert((await site.getAttribute("sandbox")) === "allow-scripts allow-forms", "a web page in its sealed frame");
 		assert(await claims(siteView) === 2, "a web page in its sealed frame says so");
 		assert(pictureAsks.length === 0, `pictures were fetched: ${pictureAsks.join(", ")}`);
 	});
@@ -854,6 +895,10 @@ try {
 			assert((await fileMenuItems(viewer)).includes("Download"), `${name} keeps Download`);
 			assert((await viewer.getByRole("button", { name: /Open in app/i }).count()) === 0, `${name} offers no Open in app`);
 		}
+		// "Download it" under the line downloads the file: no answer of the server's takes the app's place.
+		const shown = page.url(), viewer = await openFile(page, OLD_KINDS[0]!);
+		const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), viewer.getByRole("link", { name: "Download it" }).click()]);
+		assert(download.suggestedFilename() === OLD_KINDS[0] && await download.failure() === null && page.url() === shown, `Download it saves ${OLD_KINDS[0]}, got ${download.suggestedFilename()}`);
 	});
 
 	await row("6b a workbook named as a deck, a deck named as a workbook, and a Word file whose XML names an encoding no browser has say in one line that the panel can't show them, and the page stays", async () => {
@@ -908,11 +953,12 @@ try {
 	// How each opens on a Mac; Windows says Open for each kind on the list, and Linux offers neither.
 	const OPENS_ON_A_MAC: Record<string, string | null> = { "budget.xlsx": "Open in Excel", "review.pptx": "Open", "survey.pdf": "Open", "notes.md": "Open", "tides.txt": "Open", "photo.png": "Open", "letter.docx": "Open in Word", "drawing.svg": null, "site.html": null, "tide-notes.md": "Open" };
 	const opensAs = (name: string): string | null => (system === "mac" ? OPENS_ON_A_MAC[name]! : system === "windows" && OPENS_ON_A_MAC[name] ? "Open" : null);
-	const folderRow = (name: string) => page.locator(".ff-place .ff-file .ff-row").filter({ has: page.locator(".ff-name", { hasText: new RegExp(`^${name.replace(/[.]/g, "\\.")}$`) }) });
+	// A text's row is without its .md, as everywhere in Files.
+	const folderRow = (name: string) => page.locator(".attachments-panel .ff-row").filter({ has: page.locator(".ff-name", { hasText: new RegExp(`^${shownFileName(name).replace(/[.]/g, "\\.")}$`) }) });
 	const openFolderFile = async (name: string): Promise<Locator> => {
-		const viewer = page.locator("aside.artifact-viewer");
+		const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 		if (await viewer.count()) await viewer.getByRole("button", { name: "Back to Files" }).click();
-		else if (!(await folderRow(name).isVisible())) await page.locator(".attachments-entry").click();
+		else if (!(await folderRow(name).isVisible())) await openRoomPanel(page, "Files");
 		await folderRow(name).click({ timeout: 10_000 });
 		await viewer.locator(".artifact-viewer-template", { hasText: name }).waitFor({ timeout: 10_000 });
 		return viewer;
@@ -924,11 +970,9 @@ try {
 		return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
 	});
 
-	await row("6c a file in the room's folder opens in the same viewer on a click, kind by kind as a chat file shows; it has no Open in a new tab and no Download, and its head offers Open in its program and its ⋯ Show, as its menu in the list does; a chat file's menu and head offer Open in its program too", async () => {
+	await row("6c a file in the room's folder opens in the same viewer on a click, kind by kind as a chat file shows; it has no Open in a new tab, and its head offers Open in its program and its ⋯ Show, as its menu in the list does; a chat file's menu and head offer Open in its program too", async () => {
 		await enterRoom(page, "Harbour Folder");
-		// Every folder starts closed: she opens the room's own first.
-		if (!(await page.locator(".attachments-panel").isVisible())) await page.locator(".attachments-entry").click();
-		await page.locator(".ff-place > .ff-file > .ff-folder").first().click();
+		if (!(await page.locator(".attachments-panel").isVisible())) await openRoomPanel(page, "Files");
 		await folderRow("budget.xlsx").waitFor({ timeout: 10_000 });
 		const drawn: Array<[string, (viewer: Locator) => Locator]> = [
 			["budget.xlsx", (viewer) => viewer.locator("[role=grid] canvas")],
@@ -938,48 +982,56 @@ try {
 			["drawing.svg", (viewer) => viewer.locator("img.artifact-viewer-image")],
 			["photo.png", (viewer) => viewer.locator("img.artifact-viewer-image")],
 			["tides.txt", (viewer) => viewer.locator(".file-plain", { hasText: "High water at six." })],
-			["site.html", (viewer) => viewer.locator("iframe.artifact-viewer-frame[sandbox='allow-scripts']").contentFrame().getByRole("heading", { name: "Site" })],
+			["site.html", (viewer) => viewer.locator("iframe.artifact-viewer-frame[sandbox='allow-scripts allow-forms']").contentFrame().getByRole("heading", { name: "Site" })],
 			["letter.docx", (viewer) => viewer.getByRole("group", { name: "Page 1", exact: true }).locator("canvas")],
 		];
 		for (const [name, shown] of drawn) {
 			const viewer = await openFolderFile(name);
+			if (name === "site.html") await runPageFile(page);
 			await shown(viewer).waitFor({ timeout: 20_000 });
 			// An Office file is drawn by its engine into that canvas: ink shows it did.
 			if (/\.(docx|xlsx|pptx)$/.test(name)) await waitUntil(async () => (await inkOf(shown(viewer))) > 0, `${name} is drawn`, 20_000);
 			const opens = (await viewer.locator(".asset-viewer-open").allInnerTexts()).map((each) => each.trim());
 			assert(JSON.stringify(opens) === JSON.stringify([opensAs(name)].filter(Boolean)), `${name}'s Open: ${JSON.stringify(opens)}`);
-			const expected = [...(system ? [`Show in ${finder}`] : []), ...(name === "notes.md" ? ["Show formatting or plain text"] : [])];
+			const expected = name === "notes.md" ? [system ? `Show in ${finder}` : "Download", "Rename", "Download for Word", "Show formatting or plain text", "Delete"] : [];
 			const offered = expected.length ? await fileMenuItems(viewer) : [];
 			assert(JSON.stringify(offered) === JSON.stringify(expected), `${name}'s ⋯: ${JSON.stringify(offered)}, not ${JSON.stringify(expected)}`);
+			if (name === "notes.md") {
+				// The guide says so of every .md file, and one in the folder comes over a route that wants the page's own header.
+				await viewer.getByRole("button", { name: "More for this file" }).click();
+				const [word] = await Promise.all([page.waitForEvent("download", { timeout: 15_000 }), page.getByRole("menuitem", { name: "Download for Word" }).click()]);
+				assert(word.suggestedFilename() === "notes.docx", `a folder's text for Word: ${word.suggestedFilename()}`);
+			}
 		}
-		const viewer = page.locator("aside.artifact-viewer");
+		const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 		if (system) {
 			const before = held.length;
 			await viewer.getByRole("button", { name: "Open in Word" }).or(viewer.getByRole("button", { name: "Open", exact: true })).click();
-			await chooseForFile(viewer, `Show in ${finder}`);
+			await viewer.getByRole("button", { name: "More for this file" }).click();
+			await page.getByRole("menuitem", { name: `Show in ${finder}`, exact: true }).click();
 			await waitUntil(async () => held.length === before + 2, "the head's Open and Show are sent", 5_000);
 			const sent = held.slice(before).map((each) => ({ ...JSON.parse(each.body), mark: each.mark }));
 			assert(JSON.stringify(sent) === JSON.stringify([{ path: path.join(fs.realpathSync(folder), "letter.docx"), action: "open", mark: "folder-files" }, { path: path.join(fs.realpathSync(folder), "letter.docx"), action: "show", mark: "folder-files" }]), `the head sent: ${JSON.stringify(sent)}`);
 		}
 		// A chat file beside the folder: Open in its program sits in its menu and its head, for a fresh copy.
 		await viewer.getByRole("button", { name: "Back to Files" }).click();
-		await page.getByRole("button", { name: "More for tide-notes.md" }).click();
+		await page.locator(".att-row").filter({ hasText: "tide-notes" }).click({ button: "right" });
 		const items = (await page.locator(".att-menu [role=menuitem]").allInnerTexts()).map((each) => each.trim());
-		assert(JSON.stringify(items) === JSON.stringify([opensAs("tide-notes.md"), "Download", "Rename", "Delete"].filter(Boolean)), `a chat file's menu: ${JSON.stringify(items)}`);
+		assert(JSON.stringify(items) === JSON.stringify([opensAs("tide-notes.md"), "Download", "Download for Word", "Rename", "Move to another room…", "Delete"].filter(Boolean)), `a chat file's menu: ${JSON.stringify(items)}`);
 		const before = held.length;
 		if (system) {
 			await page.locator(".att-menu").getByRole("menuitem", { name: opensAs("tide-notes.md")!, exact: true }).click();
 			await waitUntil(async () => held.length === before + 1, "the menu's Open is sent", 5_000);
 			assert(held.at(-1)!.url.endsWith(`/files/tide-notes.md/open`) && held.at(-1)!.mark === "open-file", `the menu sent: ${JSON.stringify(held.at(-1))}`);
 		} else await page.keyboard.press("Escape");
-		await page.locator(".ff-place").first().waitFor();
-		await page.locator(".att-row-open", { hasText: "tide-notes.md" }).click();
+		await folderRow("budget.xlsx").waitFor();
+		await page.locator(".att-row-open", { hasText: "tide-notes" }).click();
 		await viewer.locator(".file-markdown-page h1", { hasText: "Tide notes" }).waitFor({ timeout: 10_000 });
 		const head = (await viewer.locator(".artifact-viewer-actions > button").allInnerTexts()).map((each) => each.trim());
-		// Open comes first, with its icon.
-		assert((system !== null) === (head[0] === opensAs("tide-notes.md")) && (await viewer.locator(".asset-viewer-open svg.ui-icon").count()) === (system ? 1 : 0), `a chat file's head: ${JSON.stringify(head)}`);
+		// Open comes first after Edit, with its icon.
+		assert((system !== null) === (head.filter((word) => word !== "Edit")[0] === opensAs("tide-notes.md")) && (await viewer.locator(".asset-viewer-open svg.ui-icon").count()) === (system ? 1 : 0), `a chat file's head: ${JSON.stringify(head)}`);
 		const offered = await fileMenuItems(viewer);
-		assert(JSON.stringify(offered) === JSON.stringify(["Download", "Save to a folder…", "Show formatting or plain text", "Open in a new tab"]), `a chat file's ⋯: ${JSON.stringify(offered)}`);
+		assert(JSON.stringify(offered) === JSON.stringify(["Download", "Rename", "Download for Word", "Save to a folder…", "Show formatting or plain text", "Open in a new tab", "Delete"]), `a chat file's ⋯: ${JSON.stringify(offered)}`);
 		await viewer.getByRole("button", { name: "Back to Files" }).click();
 	});
 
@@ -1105,7 +1157,7 @@ try {
 		assert(addressFor(mac, "/exxperts/apps/web-ui/src/components/file-previews/office-notes/notes.worker.ts") === null, "built on a Mac, a worker beside the engines' folder keeps its own address");
 	});
 
-	await row("6e the development and preview servers send a web page's frame and the Office engine's frame shut, however the address spells their names, so no script of a file runs there; the app's page beside them keeps its own answer", async () => {
+	await row("6e the development and preview servers send a web page's two frames and the Office engine's frame shut, however the address spells their names, so no script of a file runs there; the app's page beside them keeps its own answer", async () => {
 		const webUi = path.resolve(import.meta.dirname, "..", "..", "web-ui");
 		const shut = "sandbox; default-src 'none'";
 		const builtFrame = (name: string) => {
@@ -1116,13 +1168,13 @@ try {
 		// Each frame as named, with its last letter written as its code, and in capitals, which a disk that doesn't mind
 		// case serves as the same file; then a name whose code can't be read.
 		const spellings = (address: string, name: string) => [address, address.replace(name, `${name.slice(0, -1)}%${name.charCodeAt(name.length - 1).toString(16)}`), address.replace(name, name.toUpperCase())];
-		const frames = (pageFrame: string, engineFrame: string) => [...spellings(pageFrame, "page-frame"), ...spellings(engineFrame, "engine-frame"), pageFrame.replace("page-frame", "page-frame%ZZ")];
+		const frames = (pageFrame: string, chatPageFrame: string, engineFrame: string) => [...spellings(pageFrame, "page-frame"), ...spellings(chatPageFrame, "chat-page-frame"), ...spellings(engineFrame, "engine-frame"), pageFrame.replace("page-frame", "page-frame%ZZ")];
 		// Vite reads port 0 as its own default port, so each gets a free one. Both servers run in a process of their
 		// own: closed inside the smoke, Vite now and then leaves the smoke unable to exit after its last row, with nothing
 		// in it that Node can name. The process sends back each answer's status and header on one line, then ends.
 		const ask = [
-			["development", frames("src/components/file-previews/page-frame.html", "src/components/file-previews/office/engine-frame.html")],
-			["preview", frames(builtFrame("page-frame"), builtFrame("engine-frame"))],
+			["development", frames("src/components/file-previews/page-frame.html", "src/components/file-previews/chat-page-frame.html", "src/components/file-previews/office/engine-frame.html")],
+			["preview", frames(builtFrame("page-frame"), builtFrame("chat-page-frame"), builtFrame("engine-frame"))],
 		] as const;
 		const probe = `
 			const [config, devPort, previewPort, ask] = JSON.parse(process.argv[1]);
@@ -1162,7 +1214,7 @@ try {
 		for (const [where] of ask) {
 			const each = answers[where]!;
 			const page = each.pop()!;
-			// Both frames as named are there to be had, so a frame address answered below is the frame itself.
+			// The frames as named are there to be had, so a frame address answered below is the frame itself.
 			for (const answer of each.filter((one) => !/%|[A-Z]{4}/.test(one.address))) assert(answer.status === 200, `the ${where} server serves ${answer.address}`);
 			for (const answer of each) assert(answer.status >= 400 || answer.policy === shut, `the ${where} server's ${answer.address}: ${answer.status}, ${JSON.stringify(answer.policy)}`);
 			assert(page.address === "./" && page.status === 200 && page.policy !== shut, `the ${where} server's own page: ${page.status}, ${JSON.stringify(page.policy)}`);
@@ -1180,15 +1232,21 @@ try {
 		});
 		await watchDrags();
 		const dragTypes = () => page.evaluate(() => (window as unknown as { __dragTypes: string[][] }).__dragTypes.splice(0));
+		// A list read again in the middle of a press can take the row from under the pointer: that drag never starts, so it is made again.
+		const drags = (from: Locator, to: Locator) => waitUntil(async () => {
+			const before = await page.evaluate(() => (window as unknown as { __dragTypes: string[][] }).__dragTypes.length);
+			await from.dragTo(to);
+			return await page.evaluate(() => (window as unknown as { __dragTypes: string[][] }).__dragTypes.length) > before;
+		}, "the drag starts", 10_000);
 		// Elsewhere first: onto the panel itself and onto the chat.
-		for (const target of [page.locator(".ff-group > h3").first(), page.locator(".rooms-sidebar-list").first()]) await folderRow("budget.xlsx").dragTo(target);
-		await page.locator(".att-row-open", { hasText: "tide-notes.md" }).dragTo(page.locator(".ff-group > h3").first());
+		for (const target of [page.locator(".attachments-panel .ff-room"), page.locator(".rooms-sidebar-list").first()]) await drags(folderRow("budget.xlsx"), target);
+		await drags(page.locator(".att-row-open", { hasText: "tide-notes" }), page.locator(".attachments-panel .ff-room"));
 		assert((await box.inputValue()) === "" && (await chips.count()) === 0, `dropped elsewhere, something was added: ${JSON.stringify(await box.inputValue())}, ${await chips.count()} chips`);
 		// Another page can drag the app's own type with anything in it: nothing is added, and the page has no error.
 		const thrown: string[] = [];
 		const onPageError = (error: Error) => thrown.push(error.message);
 		page.on("pageerror", onPageError);
-		for (const payload of ["null", "7", "{}", '{"kind":"chat"}', '{"kind":"folder","path":7}', "not json"]) {
+		for (const payload of ["null", "7", "{}", '{"kind":"chat"}', '{"kind":"folder","path":7}', '{"kind":"chat","name":"tide-notes.md"}', '{"kind":"chat","name":"tide-notes.md","room":"elsewhere"}', "not json"]) {
 			await box.evaluate((element, [type, text]) => {
 				const dataTransfer = new DataTransfer();
 				dataTransfer.setData(type, text);
@@ -1199,9 +1257,9 @@ try {
 		page.off("pageerror", onPageError);
 		assert(thrown.length === 0 && (await box.inputValue()) === "" && (await chips.count()) === 0, `another page's drag: ${JSON.stringify(thrown)}, ${JSON.stringify(await box.inputValue())}, ${await chips.count()} chips`);
 		await box.fill("Read ");
-		await folderRow("budget.xlsx").dragTo(box);
+		await drags(folderRow("budget.xlsx"), box);
 		await waitUntil(async () => (await box.inputValue()) === `Read ${path.join(fs.realpathSync(folder), "budget.xlsx")} `, "the folder file's path goes in at the caret", 5_000);
-		await page.locator(".att-row-open", { hasText: "tide-notes.md" }).dragTo(box);
+		await drags(page.locator(".att-row-open", { hasText: "tide-notes" }), box);
 		await chips.filter({ hasText: "tide-notes.md" }).waitFor({ timeout: 5_000 });
 		// The chip's ✕ takes a dragged file out of the message only: the file was the room's before, and stays.
 		await page.getByRole("button", { name: "Remove tide-notes.md", exact: true }).click();
@@ -1209,15 +1267,15 @@ try {
 		await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 1_000)));
 		const shelf = await requestJson(`/api/persistent-agents/${folderRoom.roomId}/files`);
 		assert((shelf.body?.files ?? []).some((file: { name?: string }) => file.name === "tide-notes.md"), `a dragged chip's ✕ deleted the room's file: ${JSON.stringify(shelf.body).slice(0, 300)}`);
-		await page.locator(".att-row-open", { hasText: "tide-notes.md" }).dragTo(box);
+		await drags(page.locator(".att-row-open", { hasText: "tide-notes" }), box);
 		await chips.filter({ hasText: "tide-notes.md" }).waitFor({ timeout: 5_000 });
 		const types = await dragTypes();
 		assert(types.length === 6 && types.every((each) => JSON.stringify(each) === JSON.stringify([PANEL_FILE_DRAG])), `the drags carried: ${JSON.stringify(types)}`);
 		const sentBefore = requests.length;
 		await box.fill("Compare the notes.");
-		await page.locator('button.send-btn[aria-label="Send"]').click();
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').click();
 		await waitUntil(async () => requests.slice(sentBefore).some((request) => personsNewest(request).includes("[FILE ATTACHED: tide-notes.md")), "the message carries the chat file's note", 15_000);
-		await page.locator('button.send-btn[aria-label="Send"]').waitFor({ timeout: 15_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').waitFor({ timeout: 15_000 });
 		// A chat file where the room has no folder goes in the same way. From here a message with these words comes back
 		// refused, as when another window's answer runs: the page's own sends are wrapped, on every page it loads from here,
 		// and everything else goes as it is.
@@ -1237,8 +1295,9 @@ try {
 		}, refusedWords);
 		await enterRoom(page, "Harbour Files");
 		await watchDrags();
-		await page.locator(".attachments-entry").click();
+		await openRoomPanel(page, "Files");
 		// A chat file can be dragged once the room's files are listed, which comes after the panel shows them.
+		await listed(page, "tides.txt");
 		await page.locator('.attachments-panel [title="Open tides.txt"][draggable="true"]').waitFor({ timeout: 10_000 });
 		// The folder's part is read after the rows show and comes in above them, moving every row down, so a drag starts once it is there.
 		await page.locator(".attachments-panel .att-grid-rows > .ff-span:not(.att-chat)").waitFor({ timeout: 10_000 });
@@ -1249,11 +1308,12 @@ try {
 		await chips.filter({ hasText: "tides.txt" }).waitFor({ state: "detached", timeout: 5_000 });
 		// A message the room refused comes back by Edit with its files: ✕ on one the room had before still leaves the file.
 		const step = <T,>(what: string, work: Promise<T>) => work.catch((error: Error) => { throw new Error(`${what}: ${error.message.split("\n")[0]}`); });
+		await listed(page, "tides.txt");
 		await page.locator('.attachments-panel [title="Open tides.txt"][draggable="true"]').waitFor({ timeout: 10_000 });
 		await page.locator(".attachments-panel").getByTitle("Open tides.txt", { exact: true }).dragTo(box);
 		await step("the file dragged in again", chips.filter({ hasText: "tides.txt" }).waitFor({ timeout: 5_000 }));
 		await box.fill(refusedWords);
-		await page.locator('button.send-btn[aria-label="Send"]').click();
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').click();
 		const held = page.locator(".bubble-row.queued").filter({ hasText: refusedWords });
 		await step("the refused message is held", held.waitFor({ timeout: 10_000 }));
 		await held.hover();
@@ -1265,7 +1325,7 @@ try {
 		const files = await requestJson(`/api/persistent-agents/${roomId}/files`);
 		assert((files.body?.files ?? []).some((file: { name?: string }) => file.name === "tides.txt"), `✕ on a refused message's file, back by Edit, deleted the room's file: ${JSON.stringify(files.body).slice(0, 300)}`);
 		await box.fill("");
-		await page.locator(".attachments-panel").getByRole("button", { name: "Close files" }).click();
+		await closeRoomPanel(page);
 	});
 	await page.unroute(/\/api\/persistent-agents\/[^/]+\/(folder\/open|files\/[^/]+\/open)$/);
 
@@ -1311,6 +1371,7 @@ try {
 		const pageWidth = await viewer.locator('.pdfViewer .page[data-page-number="1"]').evaluate((each) => each.getBoundingClientRect().width);
 		assert(pageWidth > 300 && pageWidth <= 390, `the page fits the phone's width: ${pageWidth}`);
 		// The tools stay on one row: the find box, its count and arrows.
+		await viewer.getByRole("button", { name: "Find in this document" }).click();
 		const find = viewer.getByRole("searchbox", { name: "Find in this document" });
 		await find.fill("decking");
 		await find.press("Enter");

@@ -1,8 +1,9 @@
+import { hasNoModelYet } from "./persistent-agent-store.js";
 import type { FastifyRequest } from "fastify";
 import { MAINTENANCE_DIAGNOSTICS_KEEP, MAINTENANCE_DIAGNOSTICS_DEFAULT_LIMIT, listMaintenanceDiagnostics, exportMaintenanceDiagnostics } from "./maintenance-diagnostics.js";
-import { createPersistentAgentInstance, saveWithOpenConversationCheck, getPersistentRoomInstructionsView, savePersistentRoomGlobalInstructionsEnabled, savePersistentRoomInstructions } from "./persistent-agents.js";
+import { createPersistentAgentInstance, hasPersistentAgentTurnInFlight, saveWithOpenConversationCheck, getPersistentRoomInstructionsView, savePersistentRoomGlobalInstructionsEnabled, savePersistentRoomInstructions } from "./persistent-agents.js";
 import { normalizePersistentRoomWorkspaceToolSelectionInput } from "./persistent-room-tool-policy.js";
-import { PersistentRoomWorkspacePolicyError, assertPersistentRoomWorkspaceDefaultMutable, type PersistentRoomCapabilityPolicy, persistentRoomCapabilityPolicyView, readPersistentRoomCapabilityPolicy, PERSISTENT_ROOM_WORKSPACE_POLICY_STORAGE_SOURCE, deletePersistentRoomCapabilityPolicy, readPersistentRoomDefaultCapabilityPolicy, PERSISTENT_ROOM_WORKSPACE_DEFAULT_STORAGE_SOURCE, missingPersistentRoomWorkspaceRootWarnings, normalizePersistentRoomWorkspaceAccessModeInput, createPersistentRoomDefaultCapabilityPolicy, updatePersistentRoomCapabilityPolicyWorkspaceSettings, writePersistentRoomDefaultCapabilityPolicy, deletePersistentRoomDefaultCapabilityPolicy, createPersistentRoomCapabilityPolicy, writePersistentRoomCapabilityPolicy, persistentRoomCommandsStartOn, PERSISTENT_ROOM_WORKSPACE_DEFAULT_CONVERSATION_ID, resolvePersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
+import { PersistentRoomWorkspacePolicyError, assertPersistentRoomWorkspaceDefaultMutable, type PersistentRoomCapabilityPolicy, persistentRoomCapabilityPolicyView, readPersistentRoomCapabilityPolicy, PERSISTENT_ROOM_WORKSPACE_POLICY_STORAGE_SOURCE, deletePersistentRoomCapabilityPolicy, readPersistentRoomDefaultCapabilityPolicy, PERSISTENT_ROOM_WORKSPACE_DEFAULT_STORAGE_SOURCE, missingPersistentRoomWorkspaceRootWarnings, normalizePersistentRoomWorkspaceAccessModeInput, createPersistentRoomDefaultCapabilityPolicy, updatePersistentRoomCapabilityPolicyWorkspaceSettings, writePersistentRoomDefaultCapabilityPolicy, createPersistentRoomCapabilityPolicy, writePersistentRoomCapabilityPolicy, persistentRoomCommandsStartOn, PERSISTENT_ROOM_WORKSPACE_DEFAULT_CONVERSATION_ID, resolvePersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
 import { readPersistentRoomMaintenanceSettings, writePersistentRoomMaintenanceSettings } from "./persistent-room-maintenance-settings.js";
 import { settleMemoryBudget } from "./memory-entries-store.js";
 import { readPersistentRoomBashSettings, unprotectedRoomOnAuto, writePersistentRoomBashSettings } from "./persistent-room-bash-settings.js";
@@ -12,6 +13,7 @@ import { persistentRoomShellFound, PERSISTENT_ROOM_SHELL_MISSING_SENTENCE } from
 import { createRoomModelCatalog, resolveAiDefault, memoryModelTooSmallSentence, writeRoomModels } from "./room-models.js";
 import { ROOM_INSTRUCTIONS_MAX_CHARS } from "./persistent-room-instructions.js";
 import { readPersistentRoomSkillSettings, computeSkillStatuses, enablePersistentRoomSkill, disablePersistentRoomSkill } from "./persistent-room-skill-settings.js";
+import { backToOwnFolder, roomShown } from "./room-works-there.js";
 import { listConfiguredMcpConnectorDisplayNames, listConfiguredMcpConnectorNames } from "./mcp-status.js";
 import { allowedToolsOf, readPersistentRoomMcpSettings, computeGrantedConnectorStatuses, forgetPersistentRoomMcpTool, grantPersistentRoomMcpConnector, type PersistentRoomMcpSettings, revokePersistentRoomMcpConnector, roomUsableMcpConnectors } from "./persistent-room-mcp-settings.js";
 import { connectorToolWords } from "../../../pi-package/extensions/mcp/room-scope.js";
@@ -22,34 +24,36 @@ import { undoMemorySave } from "./memory-undo.js";
 import { answerHeldChange } from "./memory-apply.js";
 import { tellMemoryChanged } from "./memory-changed-frame.js";
 import { withRoomSaveLock } from "./memory-commit.js";
+import { throwIfRefusedOnceWaited } from "./room-thread-routes.js";
 import { isSharedServer } from "./server-hooks.js";
 import { memoryOn, setMemoryOn } from "./memory-switch.js";
 import { memorySwitchView } from "./message-box-row.js";
 import { learnModelOf } from "./memory-learn-model.js";
-import { noteMemorySwitched } from "./persistent-agent-conversation-model.js";
-import { MEMORY_OFF_LINE, MEMORY_ON_AGAIN_LINE, MEMORY_ON_LINE, MEMORY_SWITCH_WHILE_ANSWERING } from "../../web-ui/src/memory-surface-copy.js";
+import { memorySwitchLine } from "./memory-switch-line.js";
+import { MEMORY_SWITCH_WHILE_ANSWERING } from "../../web-ui/src/memory-surface-copy.js";
 import { openConversation } from "./room-change-line.js";
-import { writePersistentAgentThread } from "./persistent-agent-threads.js";
 import { getPersistentAgentActiveTurnState } from "./persistent-agent-store.js";
-import { rememberRemovedIds } from "./persistent-agent-turns.js";
-import { isMemorySwitchLine } from "./thread-items-by-id.js";
-import { randomBytes } from "node:crypto";
 import { skillFilesReach } from "./persistent-room-skill-tool.js";
 import { activeRoomLock, REPO_ROOT, roomLockBusyStatus } from "./server-install-root.js";
 import { app } from "./server-app.js";
+import { AnswerFolders, folderNotChosen, onlyReadFolder } from "./room-box/folder-question.js";
+import { linuxBoxMiss } from "./room-box/box-available.js";
+import { linuxInstaller } from "./room-box/linux/linux-check.js";
+import { keptFolderOf } from "./own-folder-names.js";
+import { isOwnFolder, ownFolderForOlderRoom, ownFolderToGoTo } from "./room-own-folder.js";
+import { folderToWorkIn, forgetFolderToWorkIn, goesOnIn, noteFolderToWorkIn, ownFolderLeft, realOf, saveChosenFolder } from "./room-folder-chosen.js";
 import { getUsablePersistentAgentStatusForNormalUse, persistentAgentNormalUseErrorReply } from "./room-status.js";
 import { parseRoomModelPatch, roomModelsPayload } from "./ai-models.js";
 import { memoryBudgetRaiseRefusal, refuseMemoryBudgetRaise, refuseMemoryModelTooSmall } from "./ai-profile-models.js";
 import { resolveLibrarySkillManifest, skillLibraryFingerprint, withSkillDisplayNames } from "./skills-library.js";
 import { readLibrary, roomSkillEntries } from "./skills-executable.js";
 import { addAlsoAllowedFolder, type AlsoAllowedEntry, readAlsoAllowed, removeAlsoAllowedEntry, removedAlsoAllowedEntry, restoreAlsoAllowedEntry } from "./room-box/also-allowed.js";
-import { CHANGE_SAVE_FAILED, FOLDER_ALREADY_USED, FOLDER_PICK_REFUSED, folderRefusedLine, NO_FOLDER_WINDOW, pathHoldsHidden, PROTECTION_UNAVAILABLE, PROTECTION_UNAVAILABLE_COMPUTER, PROTECTION_UNAVAILABLE_FOLDER } from "./room-box/card-text.js";
-import { folderGrantable, roomFolderRefusal, soundFolders, writeEntries } from "./room-box/folder-offer.js";
-import { chooseFolderForRoom, undoAllowChanges } from "./room-box/folder-question.js";
+import { FOLDER_PICK_REFUSED, folderRefusedLine, pathHoldsHidden, PROTECTION_LINUX_BLOCKED, protectionLinuxMissing, PROTECTION_UNAVAILABLE, PROTECTION_UNAVAILABLE_COMPUTER, PROTECTION_UNAVAILABLE_FOLDER } from "./room-box/card-text.js";
+import { roomFolderRefusal, soundFolders } from "./room-box/folder-offer.js";
+import { forgetPicked, fromWindow, notePicked } from "./room-box/picked-folders.js";
 import { isInside } from "./room-box/box-closed.js";
-import { chooseLocalFolder, folderPickerPrompt, type LocalFolderPickerResult } from "./local-folder-picker.js";
 import { roomFence } from "./room-files.js";
-import { isLocalSystemChooseFolderRequest } from "./request-checks.js";
+import { tellFilesChanged } from "./room-live-sessions.js";
 import path from "node:path";
 
 function parsePersistentRoomWorkspaceMode(value: unknown): "read" | "write" {
@@ -199,31 +203,6 @@ app.put("/api/persistent-agents/:id/maintenance-settings", async (req, reply) =>
 
 type MemorySwitchParams = { id: string };
 type MemorySwitchBody = { on?: unknown } | null | undefined;
-type SwitchLine = { kind: "system"; id: string; text: string; level: "info"; ts: number };
-
-/** The open chat's line for a flip: added, or the last flip's line taken away when nothing was said since. */
-function memorySwitchLine(agentId: string, on: boolean, at = Date.now()): { added?: SwitchLine; removed?: string } {
-	const thread = openConversation(agentId);
-	if (!thread) return {};
-	const items = thread.items as Array<{ kind?: string; id?: string; text?: string }>;
-	const last = items[items.length - 1];
-	const write = (next: unknown[]) => writePersistentAgentThread(agentId, thread.threadId, { state: thread.state, origin: thread.origin, model: thread.model, items: next }, { allowInactiveProfileModel: true });
-	if (isMemorySwitchLine(last)) {
-		// A page's save from before this flip would bring it back.
-		rememberRemovedIds(agentId, thread.threadId, [String(last.id)]);
-		write(items.slice(0, -1));
-		noteMemorySwitched(agentId, thread.threadId, on);
-		return { removed: String(last.id) };
-	}
-	// Any switch line but an on line went off: one an older version wrote has older words.
-	const offBefore = items.some((item) => isMemorySwitchLine(item) && item.text !== MEMORY_ON_LINE && item.text !== MEMORY_ON_AGAIN_LINE);
-	const line: SwitchLine = { kind: "system", id: `memory_switch_${at.toString(36)}_${randomBytes(4).toString("hex")}`, text: on ? (offBefore ? MEMORY_ON_AGAIN_LINE : MEMORY_ON_LINE) : MEMORY_OFF_LINE, level: "info", ts: at };
-	write([...items, line]);
-	// The chat's model is told with the next message, as the start text's rules move with it; so is a flip whose line
-	// went above, where the model was told of the one before.
-	noteMemorySwitched(agentId, thread.threadId, on);
-	return { added: line };
-}
 
 app.get("/api/persistent-agents/:id/memory-switch", async (req, reply) => {
 	const idRaw = String((req.params as MemorySwitchParams).id ?? "").trim();
@@ -232,7 +211,7 @@ app.get("/api/persistent-agents/:id/memory-switch", async (req, reply) => {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		// Where the chat's model can't make notes now (memory-learn-model.ts), what fixes it.
 		const open = openConversation(status.id);
-		const learn = open ? learnModelOf(status.id, open.threadId) : null;
+		const learn = open && !hasNoModelYet(open.model) ? learnModelOf(status.id, open.threadId) : null;
 		return { agentId: status.id, ...memorySwitchView(status.id, learn) };
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
@@ -286,7 +265,10 @@ app.post("/api/persistent-agents/:id/memory/undo", async (req, reply) => {
 			throw error;
 		}
 		const body = (req.body ?? {}) as { saveId?: unknown; note?: unknown; requestId?: unknown };
-		const undone = await withRoomSaveLock(status.id, async () => toldChangedByHand(status.id, await saveWithOpenConversationCheck(status.id, () => undoMemorySave(status.id, body.saveId, new Date(), { note: body.note, requestId: body.requestId }))));
+		const undone = await withRoomSaveLock(status.id, async () => {
+			throwIfRefusedOnceWaited(req, status.id);
+			return toldChangedByHand(status.id, await saveWithOpenConversationCheck(status.id, () => undoMemorySave(status.id, body.saveId, new Date(), { note: body.note, requestId: body.requestId })));
+		});
 		// Another window or device shows the notes Undo just changed.
 		tellMemoryChanged(status.id);
 		return undone;
@@ -312,7 +294,7 @@ app.post("/api/persistent-agents/:id/memory/held/:heldId", async (req, reply) =>
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		if (pick !== "hers" && pick !== "run") throw Object.assign(new Error("Choose your version or the run's."), { statusCode: 400, code: "memory_held_pick" });
-		return { agentId: status.id, ...(await answerHeldChange(status.id, heldId, pick)) };
+		return { agentId: status.id, ...(await answerHeldChange(status.id, heldId, pick, () => throwIfRefusedOnceWaited(req, status.id))) };
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
 	}
@@ -337,8 +319,8 @@ app.put("/api/persistent-agents/:id/bash-settings", async (req, reply) => {
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		const body = (req.body ?? {}) as any;
-		// The protection the chip last read: a yes is kept for the state the person saw, or refused. `free`: the chip's Auto in a protected room, beside its yes.
-		const settings = writePersistentRoomBashSettings(status.id, { autoApprove: body.autoApprove, free: body.free, protection: body.protection });
+		// The protection the chip last read: a yes is kept for the state the person saw, or refused. `sites`: what the room does with public websites, where the person sets that by itself.
+		const settings = writePersistentRoomBashSettings(status.id, { autoApprove: body.autoApprove, sites: body.sites, protection: body.protection });
 		return { agentId: status.id, settings, ...protectionView(status.id) };
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
@@ -543,8 +525,7 @@ app.put("/api/persistent-agents/:id/mcp-connectors", async (req, reply) => {
 });
 
 /** The room's own folder by its real path, and whether it can change files: what the list is judged against. */
-function roomReachOf(roomId: string): { folder: string; canChangeFiles: boolean } | null {
-	const policy = readPersistentRoomDefaultCapabilityPolicy(roomId);
+function roomReachOf(roomId: string, policy = readPersistentRoomDefaultCapabilityPolicy(roomId)): { folder: string; canChangeFiles: boolean } | null {
 	const room = policy ? roomFence(policy, () => []).room : null;
 	return room ? { folder: room.path, canChangeFiles: room.access === "write" } : null;
 }
@@ -552,24 +533,20 @@ function roomReachOf(roomId: string): { folder: string; canChangeFiles: boolean 
 const folderName = (folder: string): string => path.basename(folder) || folder;
 
 /**
- * The list as the pane draws it. A phone gets names, never a path. A Can read
- * folder says whether Allow changes can widen it, by the same check a pick has.
+ * The list as the pane draws it. A phone gets names, never a path.
  * A folder the room's own folder makes unusable isn't drawn: the room's list
  * keeps it for a conversation, or a Location, that can use it.
  */
 function alsoAllowedView(req: FastifyRequest, roomId: string) {
 	const withPaths = requestGetsLocalPaths(req);
-	const room = roomReachOf(roomId);
-	const listed = readAlsoAllowed(roomId);
-	const folders = room ? soundFolders(listed.folders, room.folder) : listed.folders;
-	const sites = listed.sites;
-	const writable = room ? [room.folder, ...writeEntries(folders)] : [];
+	const room = roomReachOf(roomId, roomShown(roomId).policy);
+	const { folders: listed, sites } = readAlsoAllowed(roomId);
+	const folders = room ? soundFolders(listed, room.folder, keptFolderOf(roomId)) : listed;
 	return {
 		folders: folders.map((entry) => ({
 			name: folderName(entry.path),
 			access: entry.access,
 			...(withPaths ? { path: entry.path } : {}),
-			canAllowChanges: entry.access === "read" && room !== null && room.canChangeFiles && folderGrantable(entry.path, "write", writable, room.folder),
 		})),
 		sites: sites.map((site) => ({ host: site.host, port: site.port })),
 	};
@@ -583,6 +560,8 @@ function refuseWhileAnswering(roomId: string): void {
 function listError(statusCode: number, code: string, error: string): Error {
 	return Object.assign(new Error(error), { statusCode, code });
 }
+
+const worksHere = (): Error => listError(409, "works_here", "This room works in this folder. Choose another one first.");
 
 /** Names one entry of the list from a request body: a folder by its path, or a site by host and port. */
 function namedEntry(body: unknown): { path: string } | { host: string; port: number } {
@@ -602,69 +581,19 @@ app.get("/api/persistent-agents/:id/also-allowed", async (req, reply) => {
 	}
 });
 
-// Add a folder…: the computer's own window, and the one way a pick goes on the
-// list. A path in the body is never read. A new folder starts at Can read.
-app.post("/api/persistent-agents/:id/also-allowed/folders", async (req, reply) => {
-	// The window opens only for the app's own page, as the room's folder's does.
-	if (!isLocalSystemChooseFolderRequest(req)) return reply.code(403).send({ error: "Folder chooser is only available from the local Exxperts app.", code: "local_request_required" });
-	try {
-		const status = getUsablePersistentAgentStatusForNormalUse(String((req.params as { id: string }).id ?? ""));
-		const roomId = status.id;
-		refuseWhileAnswering(roomId);
-		const room = roomReachOf(roomId);
-		if (!room) throw listError(400, "missing_root", "Choose a folder for this room.");
-		// The window closes when the page goes before it answers.
-		const window = new AbortController();
-		reply.raw.on("close", () => {
-			if (!reply.raw.writableFinished) window.abort();
-		});
-		let windowFailed: LocalFolderPickerResult | null = null;
-		const outcome = await chooseFolderForRoom({
-			roomId,
-			room: { folder: room.folder, canChangeFiles: room.canChangeFiles, commands: "unavailable", boxed: false },
-			access: "read",
-			pickFolder: async (signal) => {
-				const picked = await chooseLocalFolder({ prompt: folderPickerPrompt("room-asks"), timeoutMs: null, signal });
-				if (!picked.ok) windowFailed = picked;
-				// The room may have started answering while the window was open.
-				else if (!picked.cancelled) refuseWhileAnswering(roomId);
-				return picked;
-			},
-			signal: window.signal,
-			// Again in the same run as the write: the room may have started answering during the look.
-			beforeGive: () => refuseWhileAnswering(roomId),
-		});
-		const failed = windowFailed as LocalFolderPickerResult | null;
-		if (failed && !failed.ok && failed.code !== "folder_chooser_stopped") return { state: "refused", line: failed.supported ? CHANGE_SAVE_FAILED : NO_FOLDER_WINDOW, list: alsoAllowedView(req, roomId) };
-		if ("line" in outcome) return { state: "refused", line: outcome.line, list: alsoAllowedView(req, roomId) };
-		if ("done" in outcome && outcome.done.state === "already") return { state: "already", line: FOLDER_ALREADY_USED, list: alsoAllowedView(req, roomId) };
-		if ("done" in outcome && outcome.done.state === "picked") return { state: "added", name: outcome.done.name, list: alsoAllowedView(req, roomId) };
-		return { state: "unchanged", list: alsoAllowedView(req, roomId) };
-	} catch (e) {
-		const payload = persistentRoomWorkspaceErrorPayload(e);
-		return reply.code(payload.statusCode).send(payload.body);
-	}
-});
-
-// Allow changes, and the button back to Can read. Only a listed folder moves.
-// Back to Can read only narrows, so it works while the room answers, from the next command and the next file call.
 app.post("/api/persistent-agents/:id/also-allowed/access", async (req, reply) => {
 	try {
-		const status = getUsablePersistentAgentStatusForNormalUse(String((req.params as { id: string }).id ?? ""));
-		const roomId = status.id;
+		const roomId = getUsablePersistentAgentStatusForNormalUse(String((req.params as { id: string }).id ?? "")).id;
 		const { path: folder, access } = (req.body ?? {}) as { path?: unknown; access?: unknown };
 		if (typeof folder !== "string" || (access !== "read" && access !== "write")) throw listError(400, "entry_required", "Name a listed folder and read or write.");
-		const listed = readAlsoAllowed(roomId).folders;
-		const entry = listed.find((each) => each.path === folder);
-		if (!entry) throw listError(404, "not_listed", "That folder isn't on this room's list.");
-		if (access === "read") {
-			undoAllowChanges(roomId, folder);
-			return { list: alsoAllowedView(req, roomId) };
-		}
-		refuseWhileAnswering(roomId);
-		const room = roomReachOf(roomId);
-		if (!room?.canChangeFiles || !folderGrantable(folder, "write", [room.folder, ...writeEntries(listed)], room.folder)) throw listError(400, "folder_refused", "This room can't change files in that folder.");
-		addAlsoAllowedFolder(roomId, folder, "write");
+		if (goesOnIn(roomId) === folder) throw worksHere();
+		if (access === "write") {
+			const listed = readAlsoAllowed(roomId).folders, room = roomReachOf(roomId);
+			if (!listed.some((entry) => entry.path === folder)) throw listError(404, "not_listed", "That folder isn't on this room's list.");
+			const asChanged = listed.map((entry) => (entry.path === folder ? { path: folder, access: "write" as const } : entry));
+			if (!room?.canChangeFiles || !soundFolders(asChanged, room.folder, keptFolderOf(roomId)).some((entry) => entry.path === folder)) throw listError(400, "folder_refused", "This room can't change files in that folder.");
+			addAlsoAllowedFolder(roomId, folder, "write");
+		} else if (!onlyReadFolder(roomId, folder)) throw listError(404, "not_listed", "That folder isn't on this room's list.");
 		return { list: alsoAllowedView(req, roomId) };
 	} catch (e) {
 		const payload = persistentRoomWorkspaceErrorPayload(e);
@@ -678,12 +607,21 @@ app.post("/api/persistent-agents/:id/also-allowed/remove", async (req, reply) =>
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(String((req.params as { id: string }).id ?? ""));
 		const roomId = status.id;
-		const removed = removeAlsoAllowedEntry(roomId, namedEntry(req.body));
+		const named = namedEntry(req.body);
+		const ownLeft = ownFolderLeft(roomId);
+		if ("path" in named && ownLeft && realOf(ownLeft) === named.path) throw listError(400, "own_folder", "This room's own folder stays.");
+		if ("path" in named && goesOnIn(roomId) === named.path) throw worksHere();
+		if ("path" in named) {
+			forgetPicked(roomId, named.path);
+			AnswerFolders.stopIn(roomId, named.path);
+		}
+		const removed = removeAlsoAllowedEntry(roomId, named);
 		if (!removed) throw listError(404, "not_listed", "That isn't on this room's list.");
 		// A folder another row still lets the room read: the pane says which.
-		const room = roomReachOf(roomId);
-		const through = removed.kind === "folder" && room ? soundFolders(readAlsoAllowed(roomId).folders, room.folder).find((entry) => isInside(removed.path, entry.path)) : undefined;
-		return { removed: entryView(removed), ...(through ? { stillReadThrough: folderName(through.path) } : {}), list: alsoAllowedView(req, roomId) };
+		const room = roomReachOf(roomId, roomShown(roomId).policy);
+		const through = removed.kind === "folder" && room ? soundFolders(readAlsoAllowed(roomId).folders, room.folder, keptFolderOf(roomId)).find((entry) => isInside(removed.path, entry.path)) : undefined;
+		const ends = removed.kind === "folder" && folderToWorkIn(roomId) !== null && readPersistentRoomDefaultCapabilityPolicy(roomId)?.roots[0]?.realpath === removed.path;
+		return { removed: entryView(removed), ...(ends ? { ends } : {}), ...(through ? { stillReadThrough: folderName(through.path) } : {}), list: alsoAllowedView(req, roomId) };
 	} catch (e) {
 		const payload = persistentRoomWorkspaceErrorPayload(e);
 		return reply.code(payload.statusCode).send(payload.body);
@@ -695,7 +633,6 @@ app.post("/api/persistent-agents/:id/also-allowed/restore", async (req, reply) =
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(String((req.params as { id: string }).id ?? ""));
 		const roomId = status.id;
-		refuseWhileAnswering(roomId);
 		const kept = removedAlsoAllowedEntry(roomId, namedEntry(req.body));
 		if (!kept) throw listError(404, "not_removed", "There's nothing to put back.");
 		restoreAlsoAllowedEntry(roomId, kept);
@@ -725,7 +662,9 @@ app.get("/api/persistent-agents/:id/workspace-default", async (req, reply) => {
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		const id = status.id;
-		const policy = readPersistentRoomDefaultCapabilityPolicy(id);
+		// A room from before rooms had folders of their own gets one as it is looked at.
+		ownFolderForOlderRoom(id);
+		const { policy } = roomShown(id);
 		return {
 			agentId: id,
 			storage: { kind: PERSISTENT_ROOM_WORKSPACE_DEFAULT_STORAGE_SOURCE },
@@ -734,6 +673,7 @@ app.get("/api/persistent-agents/:id/workspace-default", async (req, reply) => {
 			// Looked up afresh on every read: the pane asks again when it opens.
 			// The note is the Windows line, so a shared server never looks; nor does a room whose commands run in Windows' box, where Git isn't used.
 			shellMissingNote: isSharedServer() || persistentRoomWindowsBoxed(id) || persistentRoomShellFound() ? null : PERSISTENT_ROOM_SHELL_MISSING_SENTENCE,
+			protectionHelp: protectionHelp(),
 			commandsStartOn: persistentRoomCommandsStartOn(id),
 			// Judged afresh too: a folder saved before the rule, or one that became a closed place since.
 			folderRefused: policy ? roomFence(policy, () => []).refused : false,
@@ -772,6 +712,7 @@ app.put("/api/persistent-agents/:id/workspace-default", async (req, reply) => {
 				toolSelection,
 				// Left out, the switch was never touched: a new room's first folder takes the start-on default.
 				bashEnabled: typeof body.bashEnabled === "boolean" ? body.bashEnabled : undefined,
+				refuseLinks: body.fromList === true,
 			});
 			refuseUnusableRoomFolder(policy);
 		} else {
@@ -783,15 +724,25 @@ app.put("/api/persistent-agents/:id/workspace-default", async (req, reply) => {
 				: undefined;
 			policy = updatePersistentRoomCapabilityPolicyWorkspaceSettings(existingDefault, { workspaceAccessMode, ...(toolSelection ? { toolSelection } : {}), ...(Object.prototype.hasOwnProperty.call(body, "bashEnabled") ? { bashEnabled: body.bashEnabled === true } : {}) });
 		}
-		assertPersistentRoomWorkspaceDefaultMutable(status.activeThread, "Save");
-		writePersistentRoomDefaultCapabilityPolicy(policy);
+		// Another folder alone may be chosen while the room answers: it goes on there once the answer is over.
+		const waits = root !== "" && !toolSelectionSent && typeof body.bashEnabled !== "boolean" && hasPersistentAgentTurnInFlight(id);
+		if (!waits) assertPersistentRoomWorkspaceDefaultMutable(status.activeThread, "Save");
+		const picked = root !== "" && fromWindow(root), chosen = policy.roots[0]?.realpath;
+		if (waits) folderNotChosen(id, chosen);
+		if (waits && chosen === readPersistentRoomDefaultCapabilityPolicy(id)?.roots[0]?.realpath) forgetFolderToWorkIn(id);
+		else if (waits && chosen) noteFolderToWorkIn(id, { folder: chosen });
+		else if (root) saveChosenFolder(id, policy);
+		if (picked && policy.roots[0]) notePicked(id, policy.roots[0].realpath, persistentRoomCapabilityPolicyView(policy).writeEnabled ? "write" : "read");
+		if (!root) writePersistentRoomDefaultCapabilityPolicy(policy);
 		// The answer is the room as the next read gives it: folded, and with its commands as they now stand.
-		const saved = readPersistentRoomDefaultCapabilityPolicy(id);
+		const saved = roomShown(id).policy;
+		if (root) tellFilesChanged(id);
 		return {
 			agentId: id,
 			storage: { kind: PERSISTENT_ROOM_WORKSPACE_DEFAULT_STORAGE_SOURCE },
 			policy: saved ? workspacePolicyViewFor(req, saved) : null,
 			warnings: [],
+			...(waits ? { waits } : {}),
 		};
 	} catch (e) {
 		const payload = persistentRoomWorkspaceErrorPayload(e);
@@ -804,20 +755,35 @@ app.delete("/api/persistent-agents/:id/workspace-default", async (req, reply) =>
 	try {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		const id = status.id;
-		assertPersistentRoomWorkspaceDefaultMutable(status.activeThread, "Clear");
-		const result = deletePersistentRoomDefaultCapabilityPolicy(id);
+		// While it answers, the room goes back once the answer is over.
+		const own = hasPersistentAgentTurnInFlight(id) ? ownFolderToGoTo(id) : null;
+		if (!own) assertPersistentRoomWorkspaceDefaultMutable(status.activeThread, "Clear");
+		let deleted = false;
+		if (own) folderNotChosen(id, own);
+		if (!own) deleted = backToOwnFolder(id);
+		else if (isOwnFolder(readPersistentRoomDefaultCapabilityPolicy(id))) forgetFolderToWorkIn(id);
+		else noteFolderToWorkIn(id, { folder: own, own: true });
+		const back = roomShown(id).policy;
+		tellFilesChanged(id);
 		return {
 			agentId: id,
 			storage: { kind: PERSISTENT_ROOM_WORKSPACE_DEFAULT_STORAGE_SOURCE },
-			policy: null,
-			deleted: result.deleted,
+			policy: back ? workspacePolicyViewFor(req, back) : null,
+			deleted,
 			warnings: [],
+			...(own ? { waits: true } : {}),
 		};
 	} catch (e) {
 		const payload = persistentRoomWorkspaceErrorPayload(e);
 		return reply.code(payload.statusCode).send(payload.body);
 	}
 });
+
+/** What would bring this computer its protection, where the person can do something about it. */
+function protectionHelp(): string | null {
+	const miss = isSharedServer() ? null : linuxBoxMiss();
+	return miss === "missing" ? protectionLinuxMissing(linuxInstaller()) : miss === "blocked" ? PROTECTION_LINUX_BLOCKED : null;
+}
 
 /** A room's protection as the reads carry it. None on a shared server, where no room's commands are boxed. */
 function protectionView(roomId: string): { protection?: PersistentRoomProtection } {

@@ -3,7 +3,7 @@
 // also of a room whose own model is another provider's: that model and no
 // other, those rooms and no other, and only once the person sends a question.
 //
-// M1  nothing is sent by opening Home, or by picking a model: through the routes, and on the page itself, Home
+// M1  nothing is sent by opening the window that asks all rooms, or by picking a model: through the routes, and on the page itself, the window
 //     opened and settled and a model picked in its menu [control: a question sent from that page reaches the pick]
 // M2  the model picked reads every room asked, and no other model gets a word
 // M3  only the rooms chosen are read
@@ -14,6 +14,7 @@
 //     with never show, and the rooms it used stand apart
 // M8  a kept pick that can't be read (its file damaged, or not a file) is no pick: the page is shown none, and a
 //     question with no model is refused and sends nothing, never the Memory model in its place
+// What answers while nothing was picked is in own-ai-only-smoke.
 //
 // Each absence has its control through the same judge: the same marker is
 // found when its room is asked, and the same model answers when it can run.
@@ -26,6 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { closeBrowser } from "./smoke-close-context.js";
+import { openAskAll } from "./smoke-all-rooms.js";
 import { openAppHome } from "./smoke-open-app.js";
 import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
@@ -115,12 +117,12 @@ try {
 	const models = () => requests.map((r) => r.model);
 
 	const before = JSON.stringify([roomModels.readStoredAiDefaults(), ...[first, second].map((id) => roomModels.readRoomModelsState(id))]);
-	for (const target of ["/api/home", "/api/memory/ask/chat", "/api/persistent-agents", "/api/memory/overview"]) assert.equal((await call("GET", target)).status, 200, `M1 ${target}`);
-	assert.deepEqual(await (await call("GET", "/api/memory/ask/model")).json(), { model: ONE }, "M1 the Memory model until one is picked");
+	for (const target of ["/api/home", "/api/memory/ask/chat", "/api/persistent-agents"]) assert.equal((await call("GET", target)).status, 200, `M1 ${target}`);
+	assert.deepEqual(await (await call("GET", "/api/memory/ask/model")).json(), { model: null }, "M1 rooms on two providers: none is shown until one is picked");
 	assert.equal((await call("PUT", "/api/memory/ask/model", TWO)).status, 200, "M1 the pick is kept");
 	assert.deepEqual(await (await call("GET", "/api/memory/ask/model")).json(), { model: TWO }, "M1 the pick is shown");
 	assert.deepEqual(models(), [], "M1 nothing was sent");
-	// The page itself: Home opened and settled, then a model picked in its menu. It needs Chromium; the rows after it run without.
+	// The page itself: the window opened and settled, then a model picked in its menu. It needs Chromium; the rows after it run without.
 	if (!chromiumInstalled) console.log("SKIPPED: ask-model-hard-line-smoke's part of M1 on the page (Chromium not installed); the other rows run");
 	else {
 		browser = await chromium.launch();
@@ -131,16 +133,18 @@ try {
 		await openAppHome(page, `http://127.0.0.1:${port}`);
 		const homeRead = (pathname: string) => page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === pathname, { timeout: 20_000 });
 		const reads = Promise.all([homeRead("/api/memory/ask/chat"), homeRead("/api/memory/ask/model")]);
-		await page.evaluate(() => { location.hash = "#/"; });
+		await openAskAll(page);
 		await reads;
+		// The box names the AI that answers once there are words for it.
+		await page.locator(".memory-ask-box textarea").first().fill("What is");
 		const modelButton = page.getByRole("button", { name: /^Model: / });
-		await waitEvery(100)(async () => (await modelButton.count()) === 1 && (await modelButton.textContent()) === "Two", "M1 the page shows the pick", 20_000);
+		await waitEvery(100)(async () => (await modelButton.count()) === 1 && (await modelButton.getAttribute("aria-label")) === "Model: Two", "M1 the page shows the pick", 20_000);
 		await page.evaluate(() => new Promise(requestAnimationFrame));
-		assert.deepEqual([questionsSent, models()], [[], []], "M1 nothing was sent by opening Home");
+		assert.deepEqual([questionsSent, models()], [[], []], "M1 nothing was sent by opening the window");
 		for (const name of ["One", "Two"]) {
 			const saved = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/memory/ask/model", { timeout: 15_000 });
 			await modelButton.click();
-			await page.getByRole("menuitemradio", { name, exact: true }).click();
+			await page.getByRole("option", { name: new RegExp(`^${name}\\b`) }).click();
 			await saved;
 		}
 		await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -154,7 +158,7 @@ try {
 		await closeBrowser(browser);
 		browser = undefined;
 	}
-	ok("M1", chromiumInstalled ? "opening Home and picking a model sends nothing, through the routes and on the page itself" : "opening Home and picking a model sends nothing, through the routes");
+	ok("M1", chromiumInstalled ? "opening the window and picking a model sends nothing, through the routes and on the page itself" : "opening the window and picking a model sends nothing, through the routes");
 
 	let reply = await ask();
 	assert.ok(reply.ok, `M2 ${JSON.stringify(reply)}`);

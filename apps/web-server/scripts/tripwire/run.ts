@@ -19,7 +19,7 @@ import { KNOWN_SITES, type Run } from "./known-sites.js";
 import { layout, plant } from "./layout.js";
 import { startGateway } from "./model.js";
 import { framesOf, recorder, siteOf } from "./records.js";
-import { NAMED_ROUTES, NAMED_TOOLS, NOT_ON_MAIN, SWEPT_ROUTES, sweep } from "./routes.js";
+import { NAMED_ROUTES, NAMED_TOOLS, NAMED_WITH_A_COMPUTER, NOT_ON_MAIN, SWEPT_ROUTES, sweep } from "./routes.js";
 import { accountHomeTouches, judge, registeredRoutes, sitesOf, uncovered } from "./verdict.js";
 
 const run = process.argv[2] as Run;
@@ -113,7 +113,7 @@ const exit = process.exit.bind(process);
 const askedExit: number[] = [];
 process.exit = ((code?: number) => void askedExit.push(code ?? 0)) as typeof process.exit;
 await step("a data folder move applied to a room's folder, adopting the data planted there", async () => {
-	await api.must("POST", "/api/settings/state-home/apply", { dir: at.live });
+	await api.must("POST", "/api/settings/state-home/apply", { dir: at.live, mode: "adopt" });
 	await waitUntil(() => askedExit.length > 0, "the server asked to end", 5_000);
 	const intent = JSON.parse(fs.readFileSync(path.join(at.home, ".exxperts.home-move.json"), "utf8"));
 	assert(intent.mode === "adopt" && intent.to === at.live, `the move's intent in the test home: ${JSON.stringify(intent)}`);
@@ -125,7 +125,10 @@ const rooms = driven.roomFolders;
 const sites = sitesOf(state, at, rooms);
 fails.push(...uncovered("route", routes, state.reached, NAMED_ROUTES));
 for (const route of SWEPT_ROUTES) if (!routes.includes(route)) fails.push(`the sweep names a route that no longer exists: ${route}`);
-fails.push(...uncovered("tool", [...gateway.offered].sort(), gateway.called, NAMED_TOOLS));
+// Loaded only now: the store's place follows the home the run set.
+const { linuxComputerOffered } = await import("../../src/room-linux/linux-store.js");
+const namedTools = run === "mac" && linuxComputerOffered() ? { ...NAMED_TOOLS, ...NAMED_WITH_A_COMPUTER } : NAMED_TOOLS;
+fails.push(...uncovered("tool", [...gateway.offered].sort(), gateway.called, namedTools));
 fails.push(...judge(sites, KNOWN_SITES, run));
 fails.push(...accountHomeTouches(sites));
 if (process.env.TRIPWIRE_SITES) fs.writeFileSync(process.env.TRIPWIRE_SITES, JSON.stringify(sites.map((site) => ({ ...site, tree: site.tree.name, listed: site.tree.listed, why: site.tree.why, paths: [...site.paths], routes: [...site.routes] }))));

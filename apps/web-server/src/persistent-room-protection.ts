@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath, readPersistentRoomDefaultCapabilityPolicy } from "./persistent-room-workspace-policy.js";
 import { roomBoxComputer } from "./room-box/box-available.js";
 import { localPath } from "./room-box/windows/box-request.js";
@@ -153,8 +154,6 @@ export function parsePersistentRoomProtection(value: unknown): PersistentRoomPro
 export function writePersistentRoomProtection(agentId: string, state: "on" | "off", options: PersistentRoomProtectionStorageOptions = {}, now = new Date()): void {
 	const file = persistentRoomProtectionPath(agentId, options);
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-	const temporary = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(temporary, JSON.stringify({ schemaVersion: 1, state, updatedAt: now.toISOString() }, null, 2) + "\n", { mode: 0o600 });
-	fs.renameSync(temporary, file);
+	writeFileAtomic(file, JSON.stringify({ schemaVersion: 1, state, updatedAt: now.toISOString() }, null, 2) + "\n");
 	turnedOff.set(file, state === "off");
 }

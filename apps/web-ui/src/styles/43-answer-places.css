@@ -1,0 +1,23 @@
+/* WHERE AN ANSWER'S FACT STANDS IN A FILE (answer-place.tsx, place-in-file.tsx): small grey words behind the fact, as
+   quiet as the text allows, and the words marked in the file they lead to. */
+.answer-place {
+	display: inline-block;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--exx-text-muted);
+	font: inherit;
+	font-size: var(--size-small);
+	font-weight: 400;
+	text-align: start;
+	white-space: normal;
+}
+td .answer-place { white-space: nowrap; }
+button.answer-place { cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+button.answer-place:hover { color: var(--exx-link); text-decoration-color: currentColor; }
+
+::highlight(file-place) { background-color: color-mix(in srgb, var(--exx-on) 30%, transparent); }
+.file-place-box { position: absolute; background: color-mix(in srgb, var(--exx-on) 30%, transparent); pointer-events: none; }
+
+.file-place-gone { margin: 0; padding: 8px 16px; color: var(--exx-text-muted); font: var(--type-small); }

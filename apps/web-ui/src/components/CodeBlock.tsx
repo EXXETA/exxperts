@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { ThemedToken } from "shiki/core";
-import { cacheColours, cachedColours, codeLanguage, codeLanguageLabel, colourLines, highlightVersion, prepareHighlight, subscribeHighlight, type ColouredLines } from "../code-highlight";
+import { cacheColours, codeLanguage, codeLanguageLabel, colourLines, highlightVersion, prepareHighlight, subscribeHighlight, type ColouredLines } from "../code-highlight";
+import { useColoursLater } from "../colours-later";
 import { CopyTextTool, FigureStrip, FigureTools } from "./figure-tools";
 import type { FenceState } from "./Markdown";
 
@@ -25,8 +26,9 @@ const ColouredLine = memo(function ColouredLine({ tokens, end }: { tokens: Theme
  * While the fence's first line is still being written the label waits for
  * it, so it never grows letter by letter. The code is coloured line by line
  * (code-highlight.ts): each finished line as soon as the next one starts,
- * the line being written plain. Until the language has loaded, and for
- * languages we do not colour, the block shows `children`, the plain code the
+ * the line being written plain. A block that comes whole is coloured after it
+ * is drawn (colours-later.ts). Until then, until the language has loaded, and
+ * for languages we do not colour, the block shows `children`, the plain code the
  * parser drew.
  */
 export function CodeBlock({ code, language: fenceLanguage, fence, streaming, preProps, children }: { code: string; language: string | undefined; fence: FenceState | undefined; streaming: boolean; preProps: React.ComponentProps<"pre">; children: React.ReactNode }) {
@@ -41,11 +43,15 @@ export function CodeBlock({ code, language: fenceLanguage, fence, streaming, pre
 	const previous = useRef<ColouredLines | undefined>(undefined);
 	const lineEnd = writing ? code.lastIndexOf("\n") : code.length;
 	const finished = lineEnd < 0 ? undefined : code.slice(0, lineEnd);
-	const coloured = useMemo(() => {
+	const written = useMemo(() => {
 		if (!language || finished === undefined) return undefined;
-		return (!writing ? cachedColours(language, code) : undefined) ?? colourLines(previous.current, language, finished);
+		// A block that was watched while it was written has only its last line left to colour, and never turns plain in between.
+		if (!writing && !(previous.current && finished.startsWith(previous.current.text))) return undefined;
+		return colourLines(previous.current, language, finished);
 		// `loaded` draws the block again once its grammar is ready.
-	}, [language, finished, writing, code, loaded]);
+	}, [language, finished, writing, loaded]);
+	const later = useColoursLater(!writing && !written ? language : undefined, code, true);
+	const coloured = written ?? later;
 	useEffect(() => {
 		previous.current = coloured;
 		if (coloured && !writing) cacheColours(coloured);

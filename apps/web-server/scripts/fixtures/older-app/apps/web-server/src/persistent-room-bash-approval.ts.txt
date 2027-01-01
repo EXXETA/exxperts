@@ -63,7 +63,7 @@ export function createPersistentRoomBashApprovalGuard(options: CreatePersistentR
 				PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE,
 				[
 					...(cwd ? [`Runs in: ${cwd}`] : []),
-					"You can auto-approve bash for this room in Room settings, Folder.",
+					"You can auto-approve bash for this room in Room settings, Files and folders.",
 					"",
 					// Anti-spoof separator: everything below is the room model's own
 					// text appended after the app-drawn facts above; a command that

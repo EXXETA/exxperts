@@ -2,8 +2,9 @@
 // GitHub for updates. It answers both update layers: "/" with the
 // GitHub-API-shaped JSON of the update notice (update-check.ts), and
 // latest-mac.yml / latest.yml with the channel file electron-updater's
-// generic provider reads (updater.ts). Any other path is 404, so nothing is
-// ever downloaded from it.
+// generic provider reads (updater.ts). No release is made for Linux; its
+// latest-linux.yml is there so that the smoke runs whole on Linux too. Any
+// other path is 404, so nothing is ever downloaded from it.
 //
 // A test steers the next requests by asking the feed itself, under /__test/:
 //   POST /__test/next     a JSON list of plans, used one per request in order:
@@ -38,9 +39,10 @@ function answer(res, pathname, version, status) {
     res.end(JSON.stringify({ tag_name: `v${version}`, prerelease: false, draft: false }));
     return 200;
   }
-  if (pathname.endsWith("/latest-mac.yml") || pathname.endsWith("/latest.yml")) {
+  const system = /\/latest(-mac|-linux(?:-\w+)?)?\.yml$/.exec(pathname);
+  if (system) {
     res.setHeader("content-type", "text/yaml");
-    res.end(channelFile(version, pathname.endsWith("-mac.yml") ? `exxperts-desktop-${version}-mac-arm64.zip` : `exxperts-setup-${version}.exe`));
+    res.end(channelFile(version, system[1] === "-mac" ? `exxperts-desktop-${version}-mac-arm64.zip` : system[1] ? `exxperts-${version}.AppImage` : `exxperts-setup-${version}.exe`));
     return 200;
   }
   res.statusCode = 404;
@@ -49,8 +51,9 @@ function answer(res, pathname, version, status) {
 }
 
 // Starts the feed on 127.0.0.1 (a free port unless one is given) and
-// resolves to its address and a close().
-export async function startTestUpdateFeed({ version, port = 0, label = "test feed" }) {
+// resolves to its address and a close(). onRequest gets each request as it
+// comes in, for a test that looks at what the app sends along.
+export async function startTestUpdateFeed({ version, port = 0, label = "test feed", onRequest }) {
   let plans = [];
   let held = [];
   const seen = [];
@@ -82,6 +85,7 @@ export async function startTestUpdateFeed({ version, port = 0, label = "test fee
       return;
     }
     seen.push(pathname);
+    onRequest?.(req);
     const plan = plans.shift() ?? {};
     const status = typeof plan.status === "number" ? plan.status : 0;
     if (plan.hold) {

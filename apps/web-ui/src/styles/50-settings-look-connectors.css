@@ -1,13 +1,12 @@
-/* The settings windows' new look: Settings' Connectors list ------------------
-   Loaded after the look's other page files, and built while the switch is off
-   as they are: every rule starts with .settings-dialog.settings-look-next, so
-   with the switch off nothing here applies. A connector's own page, a room's
-   Connectors and AI setup share some of these classes (the dot, the tile, the
-   tag, the row's button), so each rule names one of this page's own holders:
-   the list (.connector-list) and its section, the Directory
-   (.connector-directory), the foot (.connector-waiting-foot) and Add connector
-   (.connector-add-btn). The strip, the tag and the caret carry the same
-   numbers as the Skills list's own, for a later step to fold into one part. */
+/* The settings windows' look: Settings' Connectors list ------------------
+   Loaded after the look's other page files, and every rule starts as in
+   44-settings-look.css. A connector's own page, a room's Connectors and AI
+   setup share some of these classes (the dot, the tile, the tag, the row's
+   button), so each rule names one of this page's own holders: the list
+   (.connector-list) and its section, the Directory (.connector-directory) and
+   the foot (.connector-waiting-foot). The strip, the tag and the caret carry
+   the same numbers as the Skills list's own, for a later step to fold into
+   one part. */
 
 /* On the parts that use them, not the list's section, so an add form opened there inherits nothing new. */
 .settings-dialog.settings-look-next :is(.connector-list, .connector-list-section > :is(.connector-notice, .connector-load-error), .connector-directory, .connector-waiting-foot) {
@@ -33,21 +32,6 @@
 	margin: 0;
 	border-radius: 0;
 }
-.settings-dialog.settings-look-next .connector-list > .connector-item + .connector-item::before {
-	content: "";
-	position: absolute;
-	z-index: 1;
-	top: 0;
-	right: 16px;
-	left: 16px;
-	height: 1px;
-	pointer-events: none;
-}
-/* A focused row's ring stays whole: the lines above and under it give way. */
-.settings-dialog.settings-look-next .connector-list > .connector-item:has(.connector-item-hit:focus-visible)::before,
-.settings-dialog.settings-look-next .connector-list > .connector-item:has(.connector-item-hit:focus-visible) + .connector-item::before {
-	visibility: hidden;
-}
 /* A row (44's pattern): tile 32 | 12 | name over one status line, which ends
    with how many rooms have it on | the button's column | chevron 16. The
    button stands in the chevron's place on the right edge: its column is as
@@ -59,13 +43,13 @@
 	padding: 0;
 }
 .settings-dialog.settings-look-next .connector-list .connector-item-hit {
-	grid-template-columns: 32px 12px minmax(0, 1fr) var(--look-connectors-slot) 16px;
-	grid-template-rows: 64px;
+	grid-template-columns: 28px 12px minmax(0, 1fr) var(--look-connectors-slot) 16px;
+	grid-template-rows: 48px;
 	align-items: center;
 	gap: 0;
 	width: 100%;
-	height: 64px;
-	padding: 0 16px;
+	height: 48px;
+	padding: 0;
 	border-radius: 0;
 	transition: background-color 100ms ease;
 }
@@ -98,7 +82,7 @@
 .settings-dialog.settings-look-next .connector-list .connector-item-name {
 	flex-wrap: nowrap;
 	height: 20px;
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 }
@@ -135,7 +119,7 @@
 	position: absolute;
 	z-index: 2;
 	top: 50%;
-	right: 16px;
+	right: 0;
 	margin: 0;
 	transform: translateY(-50%);
 }
@@ -160,7 +144,7 @@
 	gap: 6px;
 	height: 18px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-list .connector-item-state.is-broken {
@@ -213,20 +197,20 @@
 	animation: spin 800ms linear infinite;
 }
 
-/* The tile: 32, radius 8; a service's mark at 20, else two initials 12/16 at 700 in soft text. */
+/* The tile: 28, radius 8; a service's mark at 18, else two initials 12/16 at 700 in soft text. */
 .settings-dialog.settings-look-next :is(.connector-list, .connector-directory) .connector-avatar {
-	width: 32px;
-	height: 32px;
+	width: 28px;
+	height: 28px;
 	border-radius: 8px;
 	background: var(--look-connectors-tile);
 	color: var(--fg-soft);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 16px;
 	font-weight: 700;
 }
 .settings-dialog.settings-look-next :is(.connector-list, .connector-directory) .connector-avatar > svg {
-	width: 20px;
-	height: 20px;
+	width: 18px;
+	height: 18px;
 	color: var(--fg);
 }
 
@@ -248,14 +232,14 @@
    only at the row's edge and its tag never. */
 @media (max-width: 760px) {
 	.settings-dialog.settings-look-next .connector-list .connector-item-hit {
-		grid-template-columns: 32px 12px minmax(0, 1fr) 12px 16px;
+		grid-template-columns: 28px 12px minmax(0, 1fr) 12px 16px;
 		grid-template-rows: 20px minmax(18px, auto);
 		row-gap: 2px;
 		height: auto;
-		padding: 12px 16px;
+		padding: 8px 0;
 	}
 	.settings-dialog.settings-look-next .connector-list .connector-item-row:has(.connector-item-side :is(button, a)) .connector-item-hit {
-		padding-bottom: calc(12px + 8px + var(--exx-btn-h));
+		padding-bottom: calc(8px + 8px + var(--exx-btn-h));
 	}
 	.settings-dialog.settings-look-next .connector-list .connector-item-hit > .connector-avatar {
 		grid-row: 1 / -1;
@@ -285,11 +269,6 @@
 	.settings-dialog.settings-look-next .connector-list .connector-item-status {
 		white-space: normal;
 	}
-	/* It wraps between its parts: one part is never cut in two, unless it alone is wider than the line. */
-	.settings-dialog.settings-look-next .connector-list .connector-item-part {
-		display: inline-block;
-		max-width: 100%;
-	}
 	.settings-dialog.settings-look-next .connector-list .connector-rooms-link .disclosure-chevron {
 		grid-column: 5;
 		grid-row: 1 / -1;
@@ -297,8 +276,8 @@
 	.settings-dialog.settings-look-next .connector-list .connector-item-side {
 		top: auto;
 		right: auto;
-		bottom: 12px;
-		left: calc(16px + 32px + 12px);
+		bottom: 8px;
+		left: calc(28px + 12px);
 		transform: none;
 	}
 }
@@ -322,12 +301,9 @@
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	min-height: 64px;
+	min-height: 48px;
 	box-sizing: border-box;
 	padding: 12px 0;
-}
-.settings-dialog.settings-look-next .connector-waiting-foot > .connector-waiting + .connector-waiting {
-	border-top: 1px solid var(--exx-hairline);
 }
 .settings-dialog.settings-look-next .connector-waiting-foot .connector-waiting-text {
 	display: flex;
@@ -339,7 +315,7 @@
 .settings-dialog.settings-look-next .connector-waiting-foot .connector-waiting-name {
 	overflow: hidden;
 	color: var(--fg);
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 20px;
 	font-weight: 500;
 	text-overflow: ellipsis;
@@ -347,7 +323,7 @@
 }
 .settings-dialog.settings-look-next .connector-waiting-foot .connector-waiting-line {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 .settings-dialog.settings-look-next .connector-waiting-foot .connector-slot-btn {
@@ -380,7 +356,7 @@
 	border-radius: 12px;
 	background: var(--look-connectors-tile);
 	color: var(--fg);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 	overflow-wrap: anywhere;
 }
@@ -408,7 +384,7 @@
 	border-radius: 0;
 	background: none;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
@@ -425,7 +401,7 @@
 .settings-dialog.settings-look-next .connector-directory .connector-dir-row {
 	align-items: center;
 	box-sizing: border-box;
-	height: 64px;
+	height: 48px;
 }
 .settings-dialog.settings-look-next .connector-directory .connector-dir-row > .settings-row-main {
 	flex: 1 1 auto;
@@ -449,7 +425,7 @@
 }
 .settings-dialog.settings-look-next .connector-directory .connector-dir-row > .settings-row-value {
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 /* The key row under its entry, at the name's edge: the field, Add, and where to get one. */
@@ -460,7 +436,7 @@
 .settings-dialog.settings-look-next .connector-directory > .cli-note {
 	margin: 0;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 @media (max-width: 760px) {
@@ -498,28 +474,30 @@
 }
 
 :root:root .settings-dialog.settings-look-next {
-	/* The apps to add, two beside each other. */
-	& .connector-other-ways { margin: -8px 0 4px; color: var(--exx-text-muted); font-size: 13.5px; line-height: 20px; }
 	& .connector-list-section:empty { display: none; }
 	& .connector-list-section:empty + .connector-directory { margin-top: 10px; }
-	& .connector-directory .settings-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; padding: 0; border: 0; border-radius: 0; background: none; }
-	& .connector-directory .settings-rows > * { margin: 0; padding: 0 16px; border: 1px solid var(--exx-settings-line); border-radius: 14px; background: var(--exx-settings-card); }
-	& .connector-directory .settings-row { gap: 12px; min-height: 66px; }
+	& .connector-directory .settings-row { gap: 12px; }
 
 	& .connector-directory .settings-row-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; }
-	& .connector-list { padding-inline: 4px; }
 }
 :root:root:root .settings-dialog.settings-look-next {
-	/* A long list's lines are the thin ones of every card. */
-	& .connector-list > .connector-item + .connector-item::before { background: var(--exx-settings-hair); }
 
 	/* CONNECTORS: an app that asks for its key takes the whole width, its field and buttons on one line. */
-	& .connector-directory .settings-rows > .connector-dir-row-group:has(> .connector-dir-token-row) { grid-column: 1 / -1; }
 	& .connector-directory .connector-dir-token-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 16px 48px; }
 	& .connector-directory .connector-dir-token-input { flex: 1 1 200px; width: auto; height: 36px; margin: 0; }
 }
+/* The last rows of the apps to add: the way to the rest, and what no list has. As the rows above them. */
+:root:root:root .settings-dialog.settings-look-next .connector-directory :is(.connector-more-row, .connector-other-row) {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 48px;
+	padding-block: 0;
+}
+:root:root:root .settings-dialog.settings-look-next .connector-directory :is(.connector-more-row, .connector-other-row) .settings-row-main {
+	flex: 1;
+	min-width: 0;
+}
 @media (max-width: 760px) {
-	:root:root .settings-dialog.settings-look-next {
-		& .connector-directory .settings-rows { grid-template-columns: minmax(0, 1fr); }
-	}
+	:root:root:root .settings-dialog.settings-look-next .connector-directory :is(.connector-more-row, .connector-other-row) { padding-block: 8px; }
 }

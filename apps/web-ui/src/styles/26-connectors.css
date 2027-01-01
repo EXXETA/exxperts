@@ -16,7 +16,7 @@
 	border: none;
 	padding: 0;
 	text-align: left;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 	cursor: pointer;
 }
@@ -37,20 +37,20 @@
 /* The fold's quietest action: help-line size and colour, underlined so it still reads as pressable. */
 .connector-text-btn.connector-header-add {
 	justify-self: start;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 }
 .connector-text-btn.connector-header-add:hover {
 	color: var(--fg);
 }
 .connector-form-field span {
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 }
 /* A part of the fold: a label's size, a step stronger, with the larger gap above it. */
 .connector-form-sub {
 	margin: 8px 0 -6px;
-	font-size: 13px;
+	font-size: var(--size-small);
 	font-weight: 500;
 	color: var(--fg);
 }
@@ -124,9 +124,6 @@
 .settings-dialog .connector-list {
 	overflow: clip;
 }
-.settings-dialog .connector-list > .connector-item:last-child:has(.connector-item-note:empty) {
-	margin-bottom: calc(-1 * var(--connector-note));
-}
 /* Light: the success and warning tokens are under 3:1 on the box, so the dots take a darker step of each. */
 :root[data-theme="light"] :is(.connector-list, .connector-page) {
 	--connector-dot-ok: #2e8545;
@@ -134,7 +131,7 @@
 }
 .connector-item {
 	margin: 0 -8px;
-	border-radius: 10px;
+	border-radius: 8px;
 }
 /* In dark the hover tint takes the usual muted text under 4.5:1 (4.0), so
    muted text inside it is one step lighter (4.7). */
@@ -162,7 +159,7 @@
 	margin: 0;
 	padding: 8px 0 6px 8px;
 	border: 0;
-	border-radius: 10px;
+	border-radius: 8px;
 	background: none;
 	color: inherit;
 	font: inherit;
@@ -195,7 +192,7 @@
 	display: flex;
 	align-items: baseline;
 	min-width: 0;
-	font-size: 14px;
+	font-size: var(--size-body);
 	font-weight: 400;
 	line-height: 1.5;
 	color: var(--fg);
@@ -220,7 +217,7 @@
 	align-items: center;
 	gap: 7px;
 	min-width: 0;
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 1.45;
 	color: var(--muted);
 }
@@ -239,25 +236,6 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-/* The line every row keeps room for, under the status at the status's edge
-   and as wide as the row's open button; one line, cut with "…" when it is
-   longer, and read in full on the connector's page. */
-.connector-item-note {
-	grid-column: 2 / -1;
-	grid-row: 2;
-	min-width: 0;
-	padding-left: 17px;
-	font-size: 12.5px;
-	line-height: var(--connector-note);
-	color: var(--muted);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-/* A step of the danger colour towards the text keeps 4.5:1 on a hovered row's darker fill too. */
-.connector-item-note.is-error {
-	color: color-mix(in srgb, var(--exx-danger) 85%, var(--fg));
 }
 /* Every dot sits in a 10 px box so the status words line up on every row: a
    solid 8 px dot, or the program's 10 px ring with a 1.5 px stroke. */
@@ -295,7 +273,7 @@
 	align-items: center;
 	gap: 5px;
 	margin-right: 8px;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 	white-space: nowrap;
 }
@@ -335,13 +313,9 @@
 	inset: 0;
 	margin: auto;
 }
-/* The Add connector menu's items, which sit in a portal outside the pane. */
-.connector-menu-item {
-	white-space: nowrap;
-}
 .connector-row-error {
 	margin: 0;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--exx-danger);
 }
 /* The page's own sentences never end on a word alone: a paragraph fills its
@@ -354,12 +328,12 @@
 	text-wrap: pretty;
 }
 .connector-dir-row .settings-row-sub {
-	text-wrap: balance;
+	text-wrap: pretty;
 }
 /* A command reads in the code face, as under Runs; a long example is cut with "…". */
 .connector-form-field .connector-command-input {
 	font-family: var(--exx-font-mono);
-	font-size: 13px;
+	font-size: var(--size-small);
 	text-overflow: ellipsis;
 }
 /* A connector's own page (connector-page.tsx): a back link, its logo, name
@@ -412,7 +386,7 @@
 	align-items: center;
 	gap: 12px;
 	max-width: 65%;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--fg);
 	text-align: right;
 	overflow-wrap: anywhere;
@@ -424,10 +398,6 @@
 .connector-fact .settings-row-main {
 	min-width: 0;
 }
-.connector-fact-line {
-	display: block;
-	color: var(--fg);
-}
 .connector-fact-edit .settings-row-main {
 	flex: 1 1 auto;
 	display: grid;
@@ -436,7 +406,7 @@
 /* A group of tools, one step under the section's own title. */
 .settings-dialog .connector-tools-kicker {
 	margin: 20px 0 8px;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	font-weight: 500;
 	color: var(--muted);
 }
@@ -478,7 +448,7 @@
 	margin-left: auto;
 }
 .connector-choice-words {
-	font-size: 13px;
+	font-size: var(--size-small);
 	white-space: nowrap;
 }
 /* The words in force and, unseen, every choice's words share one cell: the widest sets the button's width. */
@@ -504,18 +474,6 @@
 	border-bottom: 1.5px solid currentColor;
 	transform: rotate(45deg);
 }
-.connector-choice-item[aria-checked="true"] {
-	font-weight: 600;
-}
-.connector-choice-item[aria-checked="true"]::before {
-	content: "✓";
-	margin-right: 6px;
-}
-.connector-choice-item[aria-checked="false"]::before {
-	content: "✓";
-	margin-right: 6px;
-	visibility: hidden;
-}
 .connector-page-error {
 	display: flex;
 	flex-wrap: wrap;
@@ -537,7 +495,7 @@
 }
 code.connector-command {
 	font-family: var(--exx-font-mono);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 	overflow-wrap: anywhere;
 }
@@ -551,7 +509,7 @@ code.connector-command {
 }
 .connector-note {
 	margin: 12px 0 0;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 }
 .connector-text-btn {
@@ -568,7 +526,7 @@ code.connector-command {
 	margin-top: 6px;
 }
 .connector-tech summary {
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 /* The chevron's stroke starts 4 px inside its box: pull it back so the fold starts on the value edge. */
 .connector-tech > summary::before {
@@ -586,7 +544,7 @@ code.connector-command {
 }
 .connector-tech-body code {
 	flex: 1;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	color: var(--muted);
 	overflow-wrap: anywhere;
 	/* A program's own lines stay lines. */
@@ -604,7 +562,7 @@ code.connector-command {
 	background: var(--bg-2);
 	color: var(--fg);
 	font: inherit;
-	font-size: 14px;
+	font-size: var(--size-body);
 }
 .connector-edit-input:focus {
 	outline: 2px solid var(--exx-focus);
@@ -613,7 +571,7 @@ code.connector-command {
 .connector-edit-hint,
 .connector-form-hint {
 	margin: 0;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 }
 /* Cancel and Save at their own size, to the right under the field. */
@@ -658,13 +616,6 @@ code.connector-command {
 .connector-list-section > .group-head:has(+ .settings-empty) {
 	margin-bottom: 0;
 }
-/* Touch: the Add connector menu's items are 44 px; the row's buttons are 44 px themselves (01-base.css). */
-@media (pointer: coarse) {
-	/* The menu sits in a portal, outside the pane, so its items carry their own class. */
-	.connector-menu-item {
-		min-height: 44px;
-	}
-}
 @media (prefers-reduced-motion: reduce) {
 	.connector-dot-busy::before {
 		animation: none;
@@ -687,9 +638,6 @@ code.connector-command {
 		align-self: end;
 		margin: 0 0 4px;
 	}
-	.connector-rooms-words {
-		display: none;
-	}
 	.connector-item-row {
 		padding: 0;
 	}
@@ -703,9 +651,6 @@ code.connector-command {
 	}
 	.connector-item-row:has(.connector-slot-btn) .connector-item-name {
 		padding-right: calc(var(--connector-slot-now, var(--connector-slot)) + 12px);
-	}
-	.connector-item-note {
-		padding-left: 0;
 	}
 	/* The button centres on the name line (21 px, under the row's 12 px top padding). */
 	.connector-item-side {
@@ -766,17 +711,17 @@ code.connector-command {
 }
 
 /* A connector's icon: its brand glyph or monogram on a quiet tile, sized by
-   the caller (32 px in the list and the directory, 28 px in Room settings). */
+   the caller: 28 px in every list. */
 .connector-avatar {
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	flex: 0 0 auto;
-	border-radius: 7px;
+	border-radius: 6px;
 	background: color-mix(in srgb, var(--fg) 8%, transparent);
 	color: var(--fg);
-	font-size: 13px;
-	font-weight: 600;
+	font-size: var(--size-small);
+	font-weight: 500;
 	line-height: 1;
 }
 
@@ -805,38 +750,20 @@ code.connector-command {
 .connector-dir-kind {
 	margin-left: 8px;
 	white-space: nowrap;
-	font-size: 11px;
+	font-size: var(--size-meta);
 	font-weight: 400;
 	color: var(--muted);
 }
 .connector-dir-note {
 	margin: 0;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.5;
 	color: var(--muted);
-}
-/* The provider's guide under the form's guide text: a finger-sized target
-   (45px) whose padding the margin takes back, so the text keeps its place. */
-.connector-form-guide {
-	display: inline-block;
-	padding: 15px 0;
-	margin: -15px 0;
 }
 .connector-dir-token-input {
 	flex: 1 1 240px;
 	min-width: 0;
 	max-width: 320px;
-}
-
-/* Connectors polish ---------------------------------------------------- */
-.connectors-hero-title {
-	display: flex;
-	align-items: center;
-	gap: 16px;
-	flex-wrap: wrap;
-}
-.connectors-hero-title h1 {
-	margin: 0;
 }
 
 /* Connectors page: match home/dashboard framing — full width, no section
@@ -855,16 +782,3 @@ code.connector-command {
 	border-bottom: none;
 	padding: 0 0 8px;
 }
-/* Config/provenance plumbing lives as a quiet footnote, not a section:
-   muted prose under the list, no headings or status pills. */
-.connectors-page .connector-config-note {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	padding: 16px 0 8px;
-}
-.connectors-page .connector-config-note .cli-note {
-	margin: 0;
-	max-width: none;
-}
-

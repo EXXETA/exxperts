@@ -138,10 +138,10 @@ try {
 			await target.waitForTimeout(800);
 		};
 		const say = async (target: typeof page, text: string) => {
-			const before = await target.getByText("Answer from claude-fake.").count();
+			const before = await target.getByRole("main").getByText("Answer from claude-fake.").count();
 			await target.locator("textarea").first().fill(text);
 			await sendFromBox(target);
-			await waitUntil(async () => (await target.getByText("Answer from claude-fake.").count()) > before, "the answer");
+			await waitUntil(async () => (await target.getByRole("main").getByText("Answer from claude-fake.").count()) > before, "the answer");
 			await target.waitForTimeout(800);
 		};
 		const dialogOf = (target: typeof page) => target.getByRole("dialog", { name: "Remember this conversation" });
@@ -170,7 +170,7 @@ try {
 		};
 		await open(page);
 		await enterRoom(page);
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 		await say(page, "We moved the launch to May.");
 
 		// 1. The tab closes while Remember reads; the read ends; on return the entry waits, with no second read.

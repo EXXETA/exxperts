@@ -5,16 +5,17 @@
  * loading reads it too.
  */
 import { approvalPreviewFromItem } from "./approval-preview";
-import { ALLOW_FOR_ROOM_PICK, ALLOW_THIS_TIME_PICK, CARD_DECLINE, NOT_NOW, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, TURN_ON_ANYWAY, TURN_ON_COMMANDS } from "../../web-server/src/room-box/card-text";
+import { ALLOW_FOR_ROOM_PICK, ONLY_THIS_TIME, WORK_HERE, ALLOW_THIS_TIME_PICK, CARD_DECLINE, GIVE_COMPUTER, NOT_NOW, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, TURN_ON_ANYWAY, TURN_ON_COMMANDS } from "../../web-server/src/room-box/card-text";
 import { CONNECTOR_CHOICE_WORDS } from "../../web-server/src/room-approval-titles";
+import { PAGE_ASK_MINE } from "../../web-server/src/room-browser/send-words";
 import { FORM_SEND } from "../../web-server/src/connector-form-ask";
 import type { ChatItem } from "./types";
 
 type ApprovalItem = Extract<ChatItem, { kind: "approval" }>;
 
 // What an input card's buttons save.
-export const CANCELLED = "Cancelled";
-export const SUBMITTED = "Submitted";
+export const CANCELLED = "Cancelled"; // not shown
+export const SUBMITTED = "Submitted"; // not shown
 export const EMPTY_ANSWER = "(empty)";
 
 /**
@@ -26,7 +27,7 @@ export const EMPTY_ANSWER = "(empty)";
 export function splitFencedBrief(text?: string): { facts: string; label: string; brief: string } | null {
 	if (!text) return null;
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
-	const fenceAt = lines.findIndex((line) => /^─{3,}.*─{3,}\s*$/.test(line.trim()));
+	const fenceAt = lines.findIndex((line) => /^─{3}.*─{3}$/.test(line.trim()));
 	if (fenceAt < 0) return null;
 	const label = lines[fenceAt].trim().replace(/^─+\s*/, "").replace(/\s*─+$/, "");
 	return {
@@ -40,11 +41,11 @@ export function splitFencedBrief(text?: string): { facts: string; label: string;
  * The words a yes/no card resolves with: a fenced card (a command, a
  * delegate brief) says Approve/Decline, a plain one Yes/No. The composer's
  * Enter and Escape resolve through the same words, so the folded line reads
- * the same whichever way the answer came.
+ * the same whichever way the answer came. English, as they are kept: the page says them where it shows them.
  */
 export function confirmApprovalLabels(item: ApprovalItem): { approve: string; decline: string } {
 	const fenced = !item.done && !approvalPreviewFromItem(item) ? (splitFencedBrief(item.message) ?? splitFencedBrief(item.detail)) : null;
-	return fenced ? { approve: "Approve", decline: "Decline" } : { approve: "Yes", decline: "No" };
+	return fenced ? { approve: "Approve", decline: "Decline" } : { approve: "Yes", decline: "No" }; // not shown
 }
 
 /**
@@ -63,10 +64,12 @@ export function valueAnswerOf(item: ApprovalItem, value: unknown): string | unde
 
 /** The answer a card reads as once the server took it, from what the server says it took: the same words its buttons give. */
 export function answeredLabel(ask: ApprovalItem, taken: unknown): string {
-	if (ask.uiKind === "connector") return taken === "room" ? CONNECTOR_CHOICE_WORDS.allow : taken === "once" ? SITE_ALLOW_ONCE : CARD_DECLINE;
+	if (taken === "mine" && ask.page) return PAGE_ASK_MINE;
+	if (ask.uiKind === "connector") return taken === "room" ? ask.page ? SITE_ALLOW_ROOM : CONNECTOR_CHOICE_WORDS.allow : taken === "once" ? SITE_ALLOW_ONCE : CARD_DECLINE;
 	if (ask.uiKind === "form") return taken === "sent" ? FORM_SEND : CARD_DECLINE;
 	if (ask.uiKind === "site") return taken === "room" ? SITE_ALLOW_ROOM : taken === "once" ? SITE_ALLOW_ONCE : CARD_DECLINE;
 	if (ask.uiKind === "commands" && taken === true) return ask.anyway ? TURN_ON_ANYWAY : TURN_ON_COMMANDS;
+	if (ask.uiKind === "computer" && taken === true) return GIVE_COMPUTER;
 	return NOT_NOW;
 }
 
@@ -75,6 +78,9 @@ export function answeredLabel(ask: ApprovalItem, taken: unknown): string {
  * frame, or the `closed` it keeps on a shared server's card): the same words its buttons give.
  */
 export function closedCardLabel(ask: ApprovalItem, closing: { reason?: unknown; taken?: unknown; lasts?: unknown; value?: unknown }): string {
-	if (closing.reason === "chosen") return closing.lasts === "answer" ? ALLOW_THIS_TIME_PICK : ALLOW_FOR_ROOM_PICK;
+	if (closing.reason === "chosen") return ask.work ? (closing.lasts === "answer" ? ONLY_THIS_TIME : WORK_HERE) : closing.lasts === "answer" ? ALLOW_THIS_TIME_PICK : ALLOW_FOR_ROOM_PICK;
 	return valueAnswerOf(ask, closing.value) ?? answeredLabel(ask, closing.taken);
 }
+
+/** The moment a question stopped asking, kept from the first time it did: the server says an answer again after a lost connection. */
+export const answeredNow = (ask: { done?: string; answeredAt?: number }): { answeredAt?: number } => (ask.done || ask.answeredAt !== undefined ? {} : { answeredAt: Date.now() });

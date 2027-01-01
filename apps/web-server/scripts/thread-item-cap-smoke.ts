@@ -142,6 +142,12 @@ try {
 	assert(afterStale.filter((item) => item.id === NOTICE_ID).length === 1 && afterStale[0]?.id === NOTICE_ID && afterStale.length === 2001, `after the later save: expected 2000 + 1 items and one notice, got ${describe(afterStale)}`);
 	console.log("  ok  a later save from a browser that has not seen the landing keeps it");
 
+	// 6. A page wrote on while its room was left, and saved the piece under a name of its own: it goes, and what the answer doesn't say stays.
+	const pieces = [{ kind: "user", id: "k9", text: "A story?" }, { kind: "assistant", id: "k9-a1", text: "The slipway and was not a road.", landed: true }, { kind: "assistant", id: "stream_1_a", text: "way and was" }, { kind: "assistant", id: "stream_2_a", text: "Another thing." }, { kind: "assistant", id: "report-1", text: "not a road." }];
+	writePersistentAgentThread(roomId, threadId, { state: "standby", origin: current.origin, model: current.model, items: [...current.items, ...pieces] }, { allowInactiveProfileModel: true, keepRuntimeIfMoved: true });
+	assert((await read()).slice(-4).map((item) => item.id).join() === "k9,k9-a1,stream_2_a,report-1", `a piece of a landed answer: ${describe(await read())}`);
+	console.log("  ok  a piece of a landed answer, saved beside it, goes");
+
 	console.log("thread-item-cap smoke: PASS");
 } catch (error) {
 	console.error("thread-item-cap smoke: FAIL:", (error as Error).message);

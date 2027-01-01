@@ -4,16 +4,16 @@
 // smoke can drop, hold down and make repeat frames on:
 //
 // - at a drop the answer keeps revealing what already arrived, at the reading
-//   pace, then pauses; nothing is said in the answer while the room
-//   reconnects, and exactly one "Reconnecting…" shows, in the working dot's
-//   place; Stop stays (unavailable) and so does the header's spinner;
+//   pace, then pauses; the loss is said once, by the line over the message
+//   box; no Stop shows and the header doesn't say that the room works, but one
+//   line under the answer says that it can't be seen;
 // - after a short blip the text written while away comes at the reading pace;
 // - a slow replay never takes the answer off the screen, nor turns it into
 //   an older, shorter saved copy, and one still on its way when the person
 //   opens another room leaves that room alone;
-// - when reconnecting gives up the answer says the connection was lost, and
-//   that line is gone once the full answer arrives, also when it gave up
-//   before any text, the answer landed meanwhile or replayed after Reconnect;
+// - when the loss lasts the same line says so, nothing calls the answer cut
+//   off, and both lines are gone once the full answer arrives, also when it was
+//   lost before any text, the answer landed meanwhile or replayed after "Try now";
 // - a replayed frame that comes twice never shows its text twice;
 // - an answer the server lost (it died mid-answer and came back) says once
 //   that it stopped before it finished, as a clean stop does;
@@ -33,6 +33,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Page, type WebSocketRoute } from "playwright";
 import { authedFetch, killSmokeServer, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { sendFromBox } from "./smoke-wait.js";
+import { allRoomsLink } from "./smoke-open-app.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -70,6 +71,9 @@ const KEY_PROVIDER = "anthropic-api-key";
 const ON_KEY = { provider: KEY_PROVIDER, model: "claude-haiku-5-5" };
 const GATED = "[gated]";
 const CONNECTION_LOST = "Response interrupted: the connection was lost.";
+/** The line over the message box once the loss lasts, and the one for what ran when it came. */
+const LASTS = "No connection. If it stays, restart exxperts.";
+const UNSEEN = "Can't see whether this is still running.";
 const line = (n: number) => `Line ${n}: the answer keeps growing while the connection comes and goes.\n\n`;
 
 function sse(res: http.ServerResponse, event: string, payload: unknown): void {
@@ -309,7 +313,7 @@ try {
 			};
 			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > 0, "the room's connection is ready");
 			return {
 				page,
@@ -429,30 +433,31 @@ try {
 			const said = await shownCount(page, CONNECTION_LOST);
 			return said === 0 ? null : `"${CONNECTION_LOST}" shows while the room reconnects`;
 		});
-		await row("exactly one \"Reconnecting…\" shows, in the working dot's place", async () => {
+		await row("exactly one \"Reconnecting…\" shows, over the message box", async () => {
+			await page.locator(".connection-banner").waitFor({ timeout: 10_000 });
 			const places = await reconnectingPlaces(page);
 			if (places.length !== 1) return `it shows in ${places.length} places: ${JSON.stringify(places)}`;
-			return (await page.locator(".turn-status-line").filter({ hasText: "Reconnecting…" }).count()) === 1 ? null : `the one place is not the working dot's: ${places[0]}`;
+			return (await page.locator(".connection-banner").filter({ hasText: "Reconnecting…" }).count()) === 1 ? null : `the one place is not the line over the box: ${places[0]}`;
 		});
-		await row("while it reconnects Stop stays, unavailable, and so does the header's spinner", async () => {
-			const stop = page.locator(".stop-btn");
-			if ((await stop.count()) === 0) return "Stop is gone";
-			if (await stop.first().isEnabled()) return "Stop can be pressed while offline";
-			return (await page.locator(".topbar .title-row > .spinner").count()) === 1 ? null : "the header's spinner is gone";
+		await row("while it reconnects nothing says that the room works, and one line says that it can't be seen", async () => {
+			if ((await page.locator(".stop-btn").count()) > 0) return "Stop still shows";
+			if ((await page.locator(".topbar .title-row > .room-now.is-works").count()) > 0) return "the header still says that the room works";
+			return (await page.locator(".turn-status-line").allInnerTexts()).join() === UNSEEN ? null : "the line for what ran is missing";
 		});
 		// Reconnecting gives up: the page's clock is moved past the time it keeps trying.
 		await page.evaluate(() => (window as any).__moveClockOn(10 * 60_000));
-		await row("when reconnecting gives up, the answer says the connection was lost", async () => {
-			await page.getByText(CONNECTION_LOST).first().waitFor({ timeout: 20_000 });
+		await row("when the loss lasts, the line over the box says so and nothing calls the answer cut off", async () => {
+			await page.locator(".connection-banner").getByText(LASTS).waitFor({ timeout: 20_000 });
 			if (!(await lineShown(page, received))) return "what arrived is not all on screen";
-			return (await page.locator(".turn-status-line").count()) === 0 ? null : "the reconnecting line stays after giving up";
+			if ((await shownCount(page, CONNECTION_LOST)) > 0) return "the answer is called cut off, which nobody can know";
+			return (await page.locator(".turn-status-line").allInnerTexts()).join() === UNSEEN ? null : "the line for what ran is gone";
 		});
 		// More of the answer is written while the page is away; then the network is back, frames come twice, and the person reconnects.
 		const written = release(5);
 		drop.setDown(false);
 		drop.setRepeat(true);
 		const readiesBefore = drop.readies();
-		await page.getByRole("button", { name: "Reconnect" }).first().click();
+		await page.getByRole("button", { name: "Try now" }).first().click();
 		await waitUntil(() => drop.readies() > readiesBefore, "the room reconnects");
 		await row("the line is gone once the full answer arrives", async () => {
 			await waitUntil(() => lineShown(page, written), "the full answer so far is on screen");
@@ -594,7 +599,7 @@ try {
 		const toRooms = async () => {
 			const back = mp.getByRole("button", { name: "Back to rooms" });
 			if (await back.count()) await back.first().click();
-			else await mp.getByRole("button", { name: "All rooms", exact: true }).first().click();
+			else await allRoomsLink(mp).click();
 			await mp.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 		};
 		const openCard = async (room: string) => {
@@ -714,34 +719,34 @@ try {
 			thinking.setDown(true);
 			thinking.drop();
 			await thinking.page.evaluate(() => (window as any).__moveClockOn(10 * 60_000));
-			await thinking.page.getByText(CONNECTION_LOST).first().waitFor({ timeout: 20_000 });
+			await thinking.page.locator(".connection-banner").getByText(LASTS).waitFor({ timeout: 20_000 });
 			return thinking;
 		};
 		const think = await givesUpThinking("Think Room");
-		await row("gave up while it thought, the answer landed meanwhile: after Reconnect the line is gone beside the whole answer", async () => {
+		await row("gave up while it thought, the answer landed meanwhile: after \"Try now\" the line is gone beside the whole answer", async () => {
 			const all = release(3);
 			modelDone();
 			await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${rooms["Think Room"]}/status`)).json())?.activeThread?.inFlight === false, "the server has settled the turn");
 			think.setDown(false);
-			await think.page.getByRole("button", { name: "Reconnect" }).first().click();
+			await think.page.getByRole("button", { name: "Try now" }).first().click();
 			await waitUntil(() => lineShown(think.page, all), "the whole answer is on screen", 30_000);
 			await think.page.waitForTimeout(800);
-			return (await shownCount(think.page, CONNECTION_LOST)) === 0 ? null : "the connection-lost line stays beside the whole answer";
+			return (await shownCount(think.page, CONNECTION_LOST)) + (await think.page.locator(".connection-banner, .turn-status-line").count()) === 0 ? null : "the connection-lost line stays beside the whole answer";
 		});
 		await think.page.context().close();
 		const thinkReplay = await givesUpThinking("Think Replay Room");
-		await row("gave up while it thought, the answer still being written: after Reconnect its replay ends whole, and the line is gone", async () => {
+		await row("gave up while it thought, the answer still being written: after \"Try now\" its replay ends whole, and the line is gone", async () => {
 			release(2);
 			thinkReplay.setDown(false);
 			const readiesBefore = thinkReplay.readies();
-			await thinkReplay.page.getByRole("button", { name: "Reconnect" }).first().click();
+			await thinkReplay.page.getByRole("button", { name: "Try now" }).first().click();
 			await waitUntil(() => thinkReplay.readies() > readiesBefore, "the room reconnects");
 			const all = release(2);
 			modelDone();
 			await waitUntil(() => lineShown(thinkReplay.page, all), "the whole answer is on screen", 30_000);
 			await waitUntil(async () => (await thinkReplay.page.locator(".stop-btn").count()) === 0, "the turn has ended on the page", 30_000);
 			await thinkReplay.page.waitForTimeout(800);
-			return (await shownCount(thinkReplay.page, CONNECTION_LOST)) === 0 ? null : "the connection-lost line stays beside the whole answer";
+			return (await shownCount(thinkReplay.page, CONNECTION_LOST)) + (await thinkReplay.page.locator(".connection-banner, .turn-status-line").count()) === 0 ? null : "the connection-lost line stays beside the whole answer";
 		});
 		await thinkReplay.page.context().close();
 
@@ -762,7 +767,7 @@ try {
 			await waitUntil(() => gen.threadReadsHeld() > 0, "the first reconnect's check is reading the conversation", 30_000);
 			await dropWhile(gen, "Gen Room");
 			gen.setDown(false);
-			await waitUntil(async () => (await gen.page.locator(".stop-btn").count()) === 0, "the landed answer is in and the room takes a message", 30_000);
+			await waitUntil(async () => (await gen.page.locator(".stop-btn, .turn-status-line").count()) === 0, "the landed answer is in and the room takes a message", 30_000);
 			await send(gen.page, `Gen second question ${GATED}`);
 			const secondShown = release(1);
 			await waitUntil(async () => (await gen.page.getByText(`Line ${secondShown}:`).count()) > 1, "the second answer has begun on screen");
@@ -770,9 +775,10 @@ try {
 			gen.releaseThreadRead();
 			await gen.page.waitForTimeout(2000);
 			const lost = await shownCount(gen.page, CONNECTION_LOST);
-			const stop = await gen.page.locator(".stop-btn").count();
+			// Stop, or once the loss is said the line for what ran.
+			const runs = await gen.page.locator(".stop-btn, .turn-status-line").count();
 			if (lost > 0) return "the later answer says the connection was lost";
-			return stop > 0 ? null : "the later answer's turn was ended while its connection was still coming back";
+			return runs > 0 ? null : "the later answer's turn was ended while its connection was still coming back";
 		});
 		gen.setDown(false);
 		modelDone();
@@ -786,7 +792,7 @@ try {
 		await waitUntil(() => lineShown(first.page, 2), "the answer is on screen in the first window");
 		first.sendAndClose({ type: "error", code: "room_displaced", message: "This room is now open in another window." });
 		await row("a window another took the room from keeps what it showed, offers no Stop, and says where the room is", async () => {
-			await first.page.getByText("This room is now open in another window.").first().waitFor({ timeout: 15_000 });
+			await first.page.getByText("Answering in another window.").first().waitFor({ timeout: 15_000 });
 			if (!(await lineShown(first.page, 2))) return "the answer it showed is gone";
 			if ((await shownCount(first.page, CONNECTION_LOST)) > 0 || (await first.page.getByText("Response interrupted").count()) > 0) return "the answer is called interrupted";
 			if ((await first.page.locator(".stop-btn").count()) > 0) return "Stop shows in the window that lost the room";
@@ -797,7 +803,7 @@ try {
 			const before = first.readies();
 			await first.page.getByRole("button", { name: "Open here" }).click();
 			await waitUntil(() => first.readies() > before, "the first window's room connection is ready again");
-			if ((await first.page.getByText("This room is now open in another window.").count()) > 0) return "the line stays after Open here";
+			if ((await first.page.getByText("Answering in another window.").count()) > 0) return "the line stays after Open here";
 			const back = release(1);
 			await waitUntil(() => lineShown(first.page, back), "the answer goes on in the window that took the room back");
 			return (await first.page.locator(".stop-btn").count()) === 1 ? null : "no Stop in the window that took the room back";

@@ -1,211 +1,65 @@
-/* What's new window --------------------------------------------------
-   The one-time changelog window after an update. Same backdrop treatment
-   as the Settings overlay (own class so the phone full-screen-sheet rules
-   there do not apply: this pane keeps its margins on small screens), same
-   card tokens, one scrolling column of entries and one way forward. */
-.whats-new-backdrop {
-	position: fixed;
-	inset: 0;
-	z-index: 70;
-	background: color-mix(in srgb, var(--bg) 72%, transparent);
-	backdrop-filter: blur(10px);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	padding: 24px;
-}
-.whats-new-close {
-	position: absolute;
-	top: 12px;
-	right: 12px;
-	z-index: 5;
-}
+/* WHAT'S NEW, once after an update and again from How it works (whats-new-dialog.tsx). Its window is as large as Settings'
+   and the guide's, so one can take the other's place. A small update has a small one. */
+.whats-new-backdrop { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .whats-new-dialog {
-	position: relative;
-	width: min(560px, 100%);
-	max-height: min(640px, 70vh);
-	display: flex;
-	flex-direction: column;
-	border: 1px solid var(--exx-edge-dialog);
-	border-radius: 22px;
-	background: var(--panel);
-	box-shadow: none;
-	color: var(--fg);
-	overflow: hidden;
+	position: relative; display: flex; flex-direction: column; box-sizing: border-box; width: min(640px, 100%); max-height: min(700px, calc(100dvh - 72px)); overflow: hidden;
+	border: 1px solid var(--calm-edge); border-radius: 22px; background: var(--calm-ground); color: var(--exx-text); outline: none;
+	&.is-big { width: min(900px, 100%); height: min(700px, calc(100dvh - 72px)); max-height: none; }
 }
-.whats-new-dialog:focus {
-	outline: none;
+.whats-new-close { position: absolute; top: 16px; right: 16px; z-index: 1; }
+.whats-new-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; margin: 0; padding: 22px 60px 18px 32px; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: normal; }
+.whats-new-release-date { flex: none; color: var(--exx-text-muted); font: var(--type-small); }
+/* The last line fades where more follows, as in a chat. */
+.whats-new-entries { display: flex; flex-direction: column; gap: 24px; min-height: 0; overflow-y: auto; padding: 0 32px 28px; mask-image: linear-gradient(to top, transparent, #000 28px); }
+.whats-new-entry { margin: 0; color: var(--exx-text-muted); font: var(--type-small); line-height: 20px; }
+.whats-new-lead { margin: 0; color: var(--exx-text); font: var(--type-row); }
+
+/* What it is about: a picture, its subject and one line. */
+.whats-new-pictures {
+	display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 20px; margin: 0; padding: 0; list-style: none;
+	& .how-scene { flex: none; height: 128px; min-height: 0; margin-bottom: 12px; }
+	& :is(.whats-new-lead, .whats-new-entry) { padding-inline: 2px; }
+	& .whats-new-lead { font-size: 15px; }
 }
-/* Same typographic pattern as the Settings overlay's nav head. */
-.whats-new-title {
-	font-size: 22px;
-	line-height: 1;
-	letter-spacing: -0.025em;
-	margin: 0;
-	padding: 24px 52px 16px 28px;
-}
-.whats-new-entries {
-	min-height: 0;
-	overflow-y: auto;
-	padding: 2px 28px 8px;
-	display: flex;
-	flex-direction: column;
-	gap: 28px;
-}
-.whats-new-entry {
-	margin: 0;
-	font-size: 13px;
-	line-height: 1.55;
-	color: var(--fg-soft);
-}
-.whats-new-entry strong {
-	color: var(--fg);
-	font-weight: 700;
-}
-.whats-new-section {
-	display: flex;
-	flex-direction: column;
-	gap: 20px;
-}
-/* Each release says its number and its date: the headings over them are for a screen reader. */
-.whats-new-section-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.whats-new-release {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-}
-.whats-new-release-head {
-	margin: 0;
-	display: flex;
-	align-items: baseline;
-	gap: 8px;
-	font-size: 15px;
-	font-weight: 400;
-	line-height: 1.3;
-	color: var(--fg);
-}
-.whats-new-release-head-first {
-	font-size: 17px;
-}
-.whats-new-release-version {
-	font-weight: 700;
-	letter-spacing: -0.01em;
-}
-.whats-new-release-date {
-	font-size: 12px;
-	color: var(--muted);
-}
-.whats-new-rows {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	margin-top: -8px;
-}
-.whats-new-row-head {
-	margin: 0;
-	font-size: 15px;
-	font-weight: 400;
-	line-height: 1.3;
-}
+.new-site { display: grid; justify-items: start; gap: 8px; width: 214px; padding: 9px; border-radius: 14px; background: color-mix(in srgb, var(--exx-text) 5%, transparent); & .how-ask { width: 100%; max-width: none; box-shadow: none; } }
+.new-address { display: flex; align-items: center; gap: 6px; padding-inline: 4px; color: var(--exx-text-muted); font-size: 11px; & svg { width: 11px; height: 11px; } }
+.new-notes { display: grid; gap: 8px; width: 196px; & svg:last-child { margin-inline-start: auto; } }
+.new-apps { display: flex; gap: 10px; & > i { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--calm-ground); box-shadow: 0 0 0 1px var(--calm-edge); } & svg { color: var(--exx-text) !important; } }
+.new-voice { display: flex; align-items: center; gap: 5px; height: 44px; & > i { width: 4px; border-radius: 2px; background: var(--calm-own); } }
+.new-phone { align-self: end; display: grid; gap: 9px; box-sizing: border-box; width: 128px; height: 112px; margin-bottom: -14px; padding: 16px 14px 0; border-radius: 20px 20px 0 0; background: var(--calm-ground); box-shadow: 0 0 0 1px var(--calm-edge), 0 0 0 5px color-mix(in srgb, var(--exx-text) 7%, transparent); & > span { display: flex; align-items: center; gap: 8px; } }
+
+/* The rest: a small grey heading, one card under it, a subject at the left and its lines beside it. */
+.whats-new-section-head { margin: 0 0 8px; padding-inline: var(--calm-inset); color: var(--exx-text-muted); font: var(--type-small); }
+.whats-new-card { display: grid; gap: 12px; padding: 14px var(--calm-inset); border-radius: var(--calm-card); background: var(--calm-raised); box-shadow: inset 0 0 0 1px var(--calm-edge); }
+.whats-new-after .whats-new-entry { color: var(--exx-text); font-size: var(--size-body); }
+.whats-new-subject { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 4px 16px; & > .whats-new-lead { line-height: 20px; } & > .whats-new-entry { grid-column: 2; } & > .whats-new-entry:only-child { grid-column: 1 / -1; } }
+.whats-new-rows { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 4px; }
+.whats-new-row-head { margin: 0; }
 .whats-new-row-toggle {
-	width: calc(100% + 12px);
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	column-gap: 8px;
-	row-gap: 4px;
-	padding: 10px 6px;
-	margin: 0 -6px;
-	border: none;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--fg);
-	font: inherit;
-	text-align: left;
-	cursor: pointer;
+	display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--exx-text); font: var(--type-row); text-align: start; cursor: pointer;
+	&:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+	& > .disclosure-chevron { flex: none; }
 }
-.whats-new-row-toggle:hover .whats-new-row-labels {
-	color: var(--fg-soft);
-}
-.whats-new-row-toggle:focus-visible {
-	background: color-mix(in srgb, var(--fg) 14%, transparent);
-	outline: none;
-}
-.whats-new-row-toggle > .disclosure-chevron {
-	align-self: center;
-	/* The window has no motion, so the chevron turns at once. */
-	transition: none;
-}
-.whats-new-row-labels {
-	flex-basis: 100%;
-	padding-left: 20px;
-	font-size: 12px;
-	line-height: 1.45;
-	color: var(--muted);
-}
-.whats-new-row-lines {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	padding: 2px 0 14px 20px;
-}
-.whats-new-row-lines[hidden] {
-	display: none;
-}
-.whats-new-foot {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 28px 28px 20px;
-}
+.whats-new-release-version { flex: none; min-width: 44px; }
+.whats-new-row-labels { flex: 1; min-width: 0; overflow: hidden; color: var(--exx-text-muted); font: var(--type-small); text-overflow: ellipsis; white-space: nowrap; }
+.whats-new-row-toggle > .whats-new-release-date { margin-inline-start: auto; }
+.whats-new-row-lines { display: grid; gap: 12px; padding: 4px 0 14px; }
+.whats-new-row-lines[hidden] { display: none; }
 .whats-new-full-link {
-	display: inline-flex;
-	align-items: center;
-	min-height: 24px;
-	padding: 0 6px;
-	margin: 0 -6px;
-	border: none;
-	border-radius: 6px;
-	background: transparent;
-	font: inherit;
-	font-size: 12px;
-	color: var(--fg-soft);
-	text-decoration-line: underline;
-	text-decoration-color: var(--exx-divider);
-	text-decoration-thickness: 1px;
-	text-underline-offset: 3px;
-	cursor: pointer;
+	align-self: start; margin-inline: var(--calm-inset); border-radius: 6px; color: var(--exx-text-muted); font: var(--type-small); text-decoration: underline; text-decoration-color: var(--exx-divider); text-underline-offset: 3px;
+	&:hover { color: var(--exx-text); text-decoration-color: currentColor; }
+	&:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
 }
-.whats-new-full-link:hover {
-	color: var(--fg);
-	text-decoration-color: var(--fg-soft);
-}
-.whats-new-full-link:focus-visible {
-	background: color-mix(in srgb, var(--fg) 14%, transparent);
-	color: var(--fg);
-	outline: none;
-}
+/* With no card above it, it stands under the sentence. */
+.whats-new-entries > .whats-new-entry ~ .whats-new-full-link { margin-inline: 0; }
+/* From How it works it takes that window's place, and gives it back. */
+:root:root:root .settings-foot .whats-new-backdrop { background: none; }
 @media (max-width: 760px) {
-	.whats-new-backdrop {
-		padding: 16px;
-	}
-	.whats-new-title {
-		padding: 20px 52px 14px 20px;
-	}
-	.whats-new-entries {
-		padding: 2px 20px 8px;
-	}
-	.whats-new-foot {
-		padding: 24px 20px 16px;
-	}
-}
-
-
-/* At a finger's 44 px the closer keeps its 30 px place from the dialog's
-   side: it reaches out past it instead of in. Not upward too: in the
-   dialog's rounded corner its focus ring would be cut. */
-@media (hover: none), (max-width: 760px) {
-	.whats-new-close {
-		margin-right: calc((30px - var(--exx-btn-h)) / 2);
-	}
+	.whats-new-backdrop { padding: 0; }
+	:root:root:root .whats-new-dialog { width: 100%; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
+	.whats-new-title { padding: 18px 64px 14px 20px; }
+	.whats-new-entries { gap: 22px; padding: 0 20px 28px; }
+	.whats-new-pictures { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+	.whats-new-subject { grid-template-columns: minmax(0, 1fr); & > .whats-new-entry { grid-column: 1; } }
+	.whats-new-close { top: 10px; right: 8px; }
 }

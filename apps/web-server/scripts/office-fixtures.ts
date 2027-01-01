@@ -28,7 +28,7 @@ export async function zipOf(entries: Record<string, string | Buffer>): Promise<B
 const types = (defaults: Record<string, string>, overrides: Record<string, string>) =>
 	`${XML}<Types xmlns="${CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${Object.entries(defaults).map(([extension, type]) => `<Default Extension="${extension}" ContentType="${type}"/>`).join("")}${Object.entries(overrides).map(([part, type]) => `<Override PartName="${part}" ContentType="${type}"/>`).join("")}</Types>`;
 
-const MEDIA = { png: "image/png", emf: "image/x-emf", jpeg: "image/jpeg" };
+const MEDIA = { png: "image/png", emf: "image/x-emf", jpeg: "image/jpeg", svg: "image/svg+xml" };
 
 /** The same package with its content types and root relationships written with namespace prefixes, as some tools write them. */
 export async function prefixedPackage(file: Buffer): Promise<Buffer> {

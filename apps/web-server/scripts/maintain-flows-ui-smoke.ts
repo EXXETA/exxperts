@@ -38,10 +38,11 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { ifItComes, sendFromBox, waitEvery } from "./smoke-wait.js";
 import { MEMORY_RUN_FORGOTTEN_SENTENCE } from "../src/forget-note-words.js";
+import { openAppHome } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(150);
 // The server's patience waits (15 s, then longer) shortened for this run: a busy first read tries again after this.
@@ -329,9 +330,7 @@ try {
 		{
 			const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 			const desktopPage = await desktop.newPage();
-			await desktopPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await desktopPage.waitForLoadState("networkidle");
-			if (await desktopPage.locator(".whats-new-close").count()) await desktopPage.locator(".whats-new-close").click();
+			await openAppHome(desktopPage, baseUrl);
 			const desktopCard = desktopPage.locator(".persistent-agent-card").filter({ hasText: "Desktop Room" });
 			await desktopCard.getByRole("link").waitFor({ timeout: 15_000 });
 			assert(await desktopCard.getByRole("button", { name: "Maintain", exact: true }).count() === 0, "on the desktop the room's card has no Maintain");
@@ -345,10 +344,7 @@ try {
 		await startServer(true);
 
 		const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		const card = (name: string) => page.locator(".persistent-agent-card").filter({ hasText: name });
 		const hash = () => page.evaluate(() => window.location.hash);
 		const openMaintain = async (room: string, flow: "Memorize" | "Review") => {
@@ -391,34 +387,31 @@ try {
 		assert(await transcript.getByText("Noted: the renewal notes stay short.").count() === 1, "the discussion comes back whole on the next open");
 		console.log("  ok  Back during Review's discussion asks Leave; Keep discussing stays; Leave goes; the discussion comes back");
 
-		// The same refused move by the mac app's arrow: the arrow does nothing beyond Maintain's own question, and both arrows stay true.
+		// The same refused move by the mac app's key: it does nothing beyond Maintain's own question, and what Back and Forward can do stays true.
 		{
 			const mac: Page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC_APP })).newPage();
-			await mac.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await mac.waitForLoadState("networkidle");
-			if (await mac.locator(".whats-new-close").count()) await mac.locator(".whats-new-close").click();
+			await openAppHome(mac, baseUrl);
 			await mac.locator(".persistent-agent-card").filter({ hasText: "Review Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
 			await mac.locator(".maintain-action").filter({ hasText: "Review" }).first().click();
 			const discussion = mac.locator('[aria-label="Discussion transcript"]');
 			await discussion.getByText("Keep the renewal notes short.").waitFor({ timeout: 20_000 });
 			const shownAt = await mac.evaluate(() => window.location.hash);
-			const arrow = (name: string) => mac.locator(".history-arrows").getByRole("button", { name, exact: true });
-			const arrowsState = async () => [await arrow("Back").isEnabled(), await arrow("Forward").isEnabled()].join();
+			const arrowsState = () => mac.evaluate(() => { const { canGoBack, canGoForward } = (window as unknown as { navigation: { canGoBack: boolean; canGoForward: boolean } }).navigation; return [canGoBack, canGoForward].join(); });
 			const stateBefore = await arrowsState();
 			assert(stateBefore === "true,false", `in Maintain, Back can go and Forward cannot, got ${stateBefore}`);
 			const leave = mac.getByRole("dialog", { name: "Leave Review?" });
-			await arrow("Back").click();
+			await mac.keyboard.press("Meta+[");
 			await leave.waitFor({ timeout: 10_000 });
 			await leave.getByRole("button", { name: "Keep discussing" }).click();
 			await leave.waitFor({ state: "detached", timeout: 10_000 });
-			await waitUntil(async () => (await mac.evaluate(() => window.location.hash)) === shownAt && (await arrowsState()) === stateBefore, `a refused Back leaves the address and both arrows as they were, got ${await arrowsState()}`, 5_000);
+			await waitUntil(async () => (await mac.evaluate(() => window.location.hash)) === shownAt && (await arrowsState()) === stateBefore, `a refused Back leaves the address, Back and Forward as they were, got ${await arrowsState()}`, 5_000);
 			assert(await discussion.getByText("Keep the renewal notes short.").count() === 1, "a refused Back stays in the discussion");
-			await arrow("Back").click();
+			await mac.keyboard.press("Meta+[");
 			await leave.waitFor({ timeout: 10_000 });
 			await leave.getByRole("button", { name: "Leave", exact: true }).click();
 			await waitUntil(async () => (await discussion.count()) === 0, "Leave goes");
 			await mac.context().close();
-			console.log("  ok  a Back refused by Maintain leaves the screen, the address and both arrows true");
+			console.log("  ok  a Back refused by Maintain leaves the screen, the address, Back and Forward true");
 		}
 
 		// 3. The tidy from the discussion, its card, Save and the saved screen.
@@ -512,11 +505,11 @@ try {
 		// 5. Back to rooms from an ordinary saved Remember: the rooms, and nothing is written into the conversation the save closed.
 		await card("Saved Room").getByRole("link").click();
 		const composer = page.locator("textarea").first();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15_000 });
 		await page.waitForTimeout(800);
 		await composer.fill("We moved the launch to May.");
 		await sendFromBox(page);
-		await page.getByText("Answer from claude-fake.").waitFor({ timeout: 20_000 });
+		await page.getByRole("main").getByText("Answer from claude-fake.").waitFor({ timeout: 20_000 });
 		await page.waitForTimeout(800);
 		const closedId = await page.evaluate(async (id) => (await (await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/status`)).json()).activeThread?.threadId as string, savedRoom.agentId);
 		const dialog = page.getByRole("dialog", { name: "Remember this conversation" });
@@ -535,7 +528,7 @@ try {
 		await card("Saved Room").waitFor({ timeout: 10_000 });
 		await page.waitForTimeout(2_000);
 		const after = closedFiles();
-		assert(await page.locator(".system-line.error").count() === 0, "no red line on the way Home");
+		assert(await page.locator(".system-line.error").count() === 0, "no red line on the way out");
 		assert(toClosed.length === 0, `nothing is sent to the closed conversation, got ${toClosed.join(" | ")}`);
 		assert([...before].every(([file, sum]) => after.get(file) === sum) && after.size === before.size, "the closed conversation's files are unchanged after Back to rooms");
 		console.log("  ok  Back to rooms from the ordinary saved page goes to the rooms and leaves the closed conversation as it was");
@@ -575,7 +568,7 @@ try {
 
 
 		// 8. Back onto the address of a room that is gone never keeps the person there: the next Back goes on.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/scheduled"; });
 		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Gone Room").getByRole("link").click();
 		await waitUntil(async () => (await hash()) === `#/room/${goneRoom.agentId}`, "the room is open");
@@ -584,17 +577,23 @@ try {
 		const archived = await page.evaluate(async (id) => (await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/archive`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmation: `DELETE ${id}` }) })).status, goneRoom.agentId);
 		assert(archived < 300, `the room is archived, got ${archived}`);
 		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-		await waitUntil(async () => (await card("Gone Room").count()) === 0, "Home no longer lists the room");
-		for (let backs = 0; backs < 4 && (await hash()) !== "#/"; backs += 1) {
+		await waitUntil(async () => (await card("Gone Room").count()) === 0, "All rooms no longer lists the room");
+		for (let backs = 0; backs < 4 && (await hash()) !== "#/scheduled"; backs += 1) {
 			await page.goBack();
 			await page.waitForTimeout(600);
 		}
-		assert((await hash()) === "#/", `Back gets past the gone room's address, got ${await hash()}`);
-		console.log("  ok  Back gets past the address of a room that is gone");
+		assert((await hash()) === "#/scheduled", `Back gets past the gone room's address, got ${await hash()}`);
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
+		await page.locator(".home-page").waitFor({ timeout: 10_000 });
+		await page.evaluate((id) => { window.location.hash = `#/room/${id}`; }, goneRoom.agentId);
+		await page.getByText("The room this link leads to is archived. You find it under All rooms.").first().waitFor({ timeout: 10_000 });
+		await page.evaluate(() => { window.location.hash = "#/room/never-was-here"; });
+		await page.getByText("The room this link leads to isn't here any more.").first().waitFor({ timeout: 10_000 });
+		console.log("  ok  Back gets past the address of a room that is gone, and a link to it says so");
 
 		// 9. The Scheduled page says plainly what a task's run waits for, never the engine's words.
 		await page.evaluate(() => { window.location.hash = "#/scheduled"; });
-		const tasksList = page.locator(".task-list");
+		const tasksList = page.locator(".sched-page");
 		await tasksList.getByText("Waits until the next conversation in this room has started").waitFor({ timeout: 15_000 });
 		assert(await tasksList.getByText(/transient condition|rechecked before execution|prepared .*boundary/).count() === 0, "no engine words on the page");
 		console.log("  ok  the Scheduled page says what a run waits for");
@@ -626,7 +625,8 @@ try {
 		await notFinished.waitFor({ timeout: 60_000 });
 		assert(tidyCallsBefore > 0 && tidyCalls() === tidyCallsBefore * 2 && calls.filter((kind) => kind === "review-read").length === readCallsBefore, `Try again asks only for the topic left, as many calls as the first tidy and no first read, got ${calls.join(",")}`);
 		assert(reviewRequests.join(",") === "start,resume", `Try again goes on with the same run, got ${reviewRequests.join(",")}`);
-		assert((await failing.innerText()).includes("The Memory model could not tidy Renewals this time"), "a second failure gives the same card, with the topic named");
+		// The first failure's heading may still stand for a moment: the card is read once the second has drawn it.
+		await waitUntil(async () => (await failing.innerText()).includes("The Memory model could not tidy Renewals this time"), "a second failure gives the same card, with the topic named");
 		await failing.getByRole("button", { name: "Close", exact: true }).click();
 		await waitUntil(async () => (await failing.count()) === 0, "Close leaves Review");
 		assert(await page.getByRole("dialog", { name: "Stop this tidy?" }).count() === 0, "Close asks nothing: nothing could be lost");
@@ -890,10 +890,7 @@ try {
 			await viewerContext.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(viewer) }));
 			await viewerContext.route(/\/review\/assess$/, (route) => route.request().method() !== "POST" ? route.fallback() : route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Acme Model refused this request: the gateway may not accept the saved key, or the model may not be offered to you. Nothing was lost.", code: "model_unreachable", details: { detail: "gateway-refused", provider: "acme-gw", model: "acme-model", key: "refused" } }) }));
 			const viewerPage = await viewerContext.newPage();
-			await viewerPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-			await viewerPage.waitForLoadState("networkidle");
-			const close = viewerPage.locator(".whats-new-close");
-			if (await close.count()) await close.click();
+			await openAppHome(viewerPage, baseUrl);
 			await viewerPage.locator(".persistent-agent-card").filter({ hasText: "Read Again Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
 			await viewerPage.locator(".maintain-action").filter({ hasText: "Review" }).first().click();
 			const notice = viewerPage.locator('[aria-label="Review workflow"] .model-notice');
@@ -907,9 +904,7 @@ try {
 		// Scenes 20 to 22 start from their own page: the scenes before may leave this one inside a card.
 		const fixes = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const fixPage = await fixes.newPage();
-		await fixPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await fixPage.waitForLoadState("networkidle");
-		if (await fixPage.locator(".whats-new-close").count()) await fixPage.locator(".whats-new-close").click();
+		await openAppHome(fixPage, baseUrl);
 		const fixCard = (name: string) => fixPage.locator(".persistent-agent-card").filter({ hasText: name });
 		const fixConfirm = (title: string) => fixPage.getByRole("dialog", { name: title });
 		const fixTranscript = fixPage.locator('[aria-label="Discussion transcript"]');
@@ -977,9 +972,7 @@ try {
 				throw new Error(`Back and Continue are on screen and open at phone width, ${height} high, got ${last}`);
 			});
 		};
-		await phonePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
-		await phonePage.waitForLoadState("networkidle");
-		if (await phonePage.locator(".whats-new-close").count()) await phonePage.locator(".whats-new-close").click();
+		await openAppHome(phonePage, baseUrl);
 		await phonePage.locator(".persistent-agent-card").filter({ hasText: "Plain Talk Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
 		await phonePage.locator(".maintain-action").filter({ hasText: "Memorize" }).first().click();
 		const plain = phonePage.locator('[aria-label="Memory absorption workflow"]');

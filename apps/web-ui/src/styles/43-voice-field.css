@@ -1,0 +1,59 @@
+/* Dictation outside the message box (components/voice-field.tsx): its bar
+   beside the field, and voice's notices where no message box is in sight.
+   Both lie over every window. */
+.voice-field-bar {
+	position: fixed;
+	z-index: 1100;
+	box-sizing: border-box;
+	display: flex;
+	padding: 4px;
+	border: 1px solid var(--exx-border-card);
+	border-radius: 12px;
+	background: var(--exx-surface-raised);
+	color: var(--exx-text);
+	box-shadow: var(--exx-shadow-popover);
+	animation: voice-field-in 120ms var(--move-ease);
+}
+/* In the field itself it is a part of it, not something that lies over it. */
+.voice-field-bar[data-inside] { border-color: var(--exx-divider); border-radius: 8px; box-shadow: none; }
+@keyframes voice-field-in { from { opacity: 0; } }
+/* The promise about the voice wraps here rather than being cut short. */
+.voice-field-bar .voice-setup-words { display: block; flex: 1 1 180px; white-space: normal; }
+.voice-field-bar .voice-bar .voice-progress { flex: 0 1 80px; }
+.voice-field-bar .voice-bar .voice-bar-status { display: block; margin-right: 8px; }
+/* The microphone in a field's corner; the text ends before it. Over the field, which 60-calm.css lifts in a narrow window. */
+.field-mic-anchor { position: absolute; z-index: 3; width: 0; height: 0; }
+/* It scrolls with its field, also where nothing between the two and the page is placed. */
+[data-holds-field-mic] { position: relative; }
+.field-mic {
+	position: absolute;
+	z-index: 1;
+	left: var(--x, 0);
+	top: var(--y, 0);
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: var(--exx-text-muted);
+	cursor: pointer;
+}
+.field-mic:hover:not(:disabled) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); }
+.field-mic:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.field-mic:disabled { opacity: .5; cursor: default; }
+.field-mic[hidden] { display: none; }
+/* Beside Ask in the box that asks all rooms, and in the instructions' own row of buttons, it is as quiet as in a room's: no edge until the pointer or the keys are on it. */
+:is(.ask-under-row, .room-instructions-foot) .voice-mic-btn { flex: none; width: 32px; height: 32px; border-color: transparent; background: none; }
+:is(.ask-under-row, .room-instructions-foot) .voice-mic-btn:is(:hover, :focus-visible):not(:disabled) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+@media (hover: none) { .room-instructions-foot .voice-mic-btn { width: 40px; height: 40px; } }
+/* Before each field's own rules, the strictest of which name the root twice. */
+:root:root:root textarea.has-field-mic { padding-right: 36px; }
+/* Narrow, the megabytes say it alone. */
+@media (max-width: 640px) { .voice-field-bar .voice-bar .voice-progress { display: none; } }
+.voice-field-toasts .composer-toasts { position: fixed; bottom: 16px; z-index: 1100; }
+/* Over the phone app's own bar, never on it. */
+html.phone-app .voice-field-toasts .composer-toasts { bottom: calc(var(--phone-bar) + env(safe-area-inset-bottom, 0px) + 12px); }
+@media (prefers-reduced-motion: reduce) { .voice-field-bar { animation: none; } }

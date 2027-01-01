@@ -16,7 +16,8 @@
 // a few named sites, and the app's page, its storage, any fetch and leaving the
 // page stay out of reach (row 2e); its width is read in a frame given none of
 // its hints to look up a name or open a connection (row 2f); its refresh line
-// asks for no outside address (row 2g).
+// asks for no outside address (row 2g); a call's own way out is shut in every
+// frame it makes, or the page waits for the person's press (row 2h).
 // Nothing drawn is kept anywhere (row 3); a shared server refuses the view itself and never gives its worker
 // a file to check (row 4), and its page shows every kind as before (row 5) and
 // puts no chat file into the message box by a drag (row 5b).
@@ -28,18 +29,20 @@ import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import { chromium, type Page, type Request } from "playwright";
 import { agentsRoot, baseUrl, openRoom, requestJson, startRoomStateServer, stopRoomStateServer, tempHome } from "./room-state-setup.js";
-import { openAppHome } from "./smoke-open-app.js";
+import { openAppHome, openRoomPanel, roomShown, runPageFile, withPanelClosed } from "./smoke-open-app.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { authedFetch } from "./smoke-server-process.js";
 import JSZip from "jszip";
 import { RELS, SLIDE_HEIGHT, SLIDE_WIDTH, deckFile, prefixedPackage, rels, sheetCell, slidePicture, slideText, wordFile, wordParagraph, wordPicture, workbookFile, zipOf } from "./office-fixtures.js";
 import { fileMenuItems, flipAsWritten } from "./file-viewer-smoke-parts.js";
-import { LINK_QUESTION, LINK_REFUSED } from "../../web-ui/src/components/file-previews/file-view-words.js";
+import { shownFileName } from "../../web-ui/src/components/file-line.js";
+import { LINK_QUESTION, LINK_REFUSED, RUN_PAGE, RUN_PAGE_ASKED } from "../../web-ui/src/components/file-previews/file-view-words.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -249,7 +252,7 @@ const FILES: Record<string, () => Buffer | Promise<Buffer>> = {
 	"old.doc": () => Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(504)]),
 	"hostile.pdf": hostilePdf,
 	"hostile.html": () => Buffer.from(`<!doctype html><h1>Page</h1><script>fetch("${OUTSIDE}/html-script")</script><form action="${OUTSIDE}/html-form" method="post"><input name="a" value="b"></form><script>document.forms[0].submit(); navigator.sendBeacon("${OUTSIDE}/html-beacon", "x")</script><img src="${OUTSIDE}/html-picture.png">`),
-	"chart.html": () => Buffer.from(`<!doctype html><h1>Harbour chart</h1><p id="chart"></p><script>localStorage.setItem("theme", "dark")</script><script src="${CHART_TOOL}"></script><script>drawChart(document.getElementById("chart"))</script>`),
+	"chart.html": () => Buffer.from(`<!doctype html><h1>Harbour chart</h1><p id="chart"></p><script>localStorage.setItem("theme", "dark")</script><script src="${CHART_TOOL}"></script><script>let t = document.getElementById("chart"); drawChart(t)</script>`),
 	"hostile.svg": () => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><rect width="200" height="120" fill="#1F4E79"/><script>fetch("${OUTSIDE}/svg-script")</script><image href="${OUTSIDE}/svg-picture.png" width="10" height="10"/></svg>`),
 	"hostile.md": () => Buffer.from(`# Hostile notes\n\n[the plan](${OUTSIDE}/md-link), [a mail](mailto:harbour@example.com), [the app](${baseUrl}/api/persistent-agents), [a script](javascript:alert(1)), [the end](#the-end), [the app's memory](#/memory)\n\n![outside picture](${OUTSIDE}/md-picture.png)\n\n<img src="${OUTSIDE}/md-raw-picture.png"> <script>fetch("${OUTSIDE}/md-script")</script>\n\n${"Line of the notes.\n\n".repeat(80)}## The end\n`),
 };
@@ -308,13 +311,18 @@ const RECORD_OPENS = `window.__opened = []; window.open = (url, target, features
 /** What the page is doing, so a window that opens says which step opened it. */
 let step = "";
 
-async function openFile(page: Page, name: string): Promise<void> {
+async function openFile(page: Page, name: string, run = name.endsWith(".html")): Promise<void> {
 	step = `opening ${name}`;
-	const viewer = page.locator("aside.artifact-viewer");
+	const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 	if (await viewer.count()) await viewer.getByRole("button", { name: "Back to Files" }).click();
-	else await page.locator(".attachments-entry").click();
-	await page.locator(".attachments-panel").getByTitle(`Open ${name}`, { exact: true }).click();
+	else await openRoomPanel(page, "Files");
+	// Past twelve files the older ones stand behind a button.
+	const row = page.locator(".attachments-panel").getByTitle(`Open ${name}`, { exact: true }), older = page.locator(".attachments-panel .att-all");
+	await row.or(older).first().waitFor({ timeout: 10_000 });
+	if (!(await row.count())) await older.click();
+	await row.click();
 	await viewer.waitFor({ timeout: 10_000 });
+	if (run) await runPageFile(page);
 }
 
 /** Waits for a link's question to show, or to go; a wait that runs out says which step and link it was. */
@@ -356,7 +364,8 @@ const PAGE_POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'un
 const FRAME_POLICY = /^sandbox allow-scripts; default-src 'none'; script-src 'sha256-[A-Za-z0-9+/]{43}=' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'$/;
 // A web page's frame: an opaque origin, scripts, styles and fonts from the named sites alone, and no connection at all.
 const TOOL_SITES = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.plot.ly https://d3js.org https://code.jquery.com https://cdn.tailwindcss.com";
-const PAGE_FRAME_POLICY = `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${TOOL_SITES}; style-src 'unsafe-inline' ${TOOL_SITES}; img-src data: blob:; font-src data: ${TOOL_SITES}; media-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
+const PAGE_FRAME_LIST = `(response-origin ${TOOL_SITES.split(" ").map((site) => `"${site}"`).join(" ")}); redirects=allow; webrtc=block`;
+const PAGE_FRAME_POLICY = `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${TOOL_SITES}; style-src 'unsafe-inline' ${TOOL_SITES}; img-src data: blob:; font-src data: ${TOOL_SITES}; media-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
 
 const opened = (page: Page) => page.evaluate(() => (window as unknown as { __opened: Array<{ url: string; target: string; features: string }> }).__opened.splice(0));
 
@@ -405,7 +414,7 @@ try {
 	});
 
 	await row("2 in the page, each hostile file drawn and each of its links clicked: nothing reaches the listener (TCP or UDP), no window opens and the page stays; a link shows its address first, and only a web or mail address that is not the app's own opens, on Open", async () => {
-		browser = await chromium.launch();
+		browser = withPanelClosed(await chromium.launch());
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 		await context.addInitScript(RECORD_OPENS);
 		const page = await context.newPage();
@@ -417,10 +426,11 @@ try {
 		context.on("request", (request) => {
 			if (!request.url().startsWith(`${baseUrl}/`) && !/^(blob|data):/.test(request.url())) elsewhere.push({ step, request });
 		});
-		const viewer = page.locator("aside.artifact-viewer");
+		const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
-		await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+		await roomShown(page);
+		await page.waitForURL(/#\/room\//);
 		const roomPage = page.url();
 
 		// Each Office file is drawn, in the engine's frame, before its links are clicked.
@@ -514,10 +524,10 @@ try {
 			}).observe(document, { childList: true, subtree: true });
 		});
 		await openFile(page, "hostile.html");
-		await viewer.frameLocator("iframe[sandbox='allow-scripts']").getByRole("heading", { name: "Page", exact: true }).waitFor({ timeout: 10_000 });
+		await viewer.frameLocator("iframe[sandbox='allow-scripts allow-forms']").getByRole("heading", { name: "Page", exact: true }).waitFor({ timeout: 10_000 });
 		await page.waitForFunction(() => (window as any).__frames.includes("allow-same-origin") && !document.querySelector("iframe[sandbox='allow-same-origin']"), undefined, { timeout: 10_000 });
 		const frames = await page.evaluate(() => [...new Set((window as any).__frames as string[])].sort());
-		assert(JSON.stringify(frames) === JSON.stringify(["allow-same-origin", "allow-scripts"]), `the web page's frames: ${JSON.stringify(frames)}`);
+		assert(JSON.stringify(frames) === JSON.stringify(["allow-same-origin", "allow-scripts allow-forms"]), `the web page's frames: ${JSON.stringify(frames)}`);
 		await openFile(page, "hostile.svg");
 		await viewer.locator("img.artifact-viewer-image").waitFor();
 
@@ -598,14 +608,15 @@ try {
 		const page = await context.newPage();
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
-		await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+		await roomShown(page);
 		await openFile(page, "hostile.docx");
-		const viewer = page.locator("aside.artifact-viewer");
+		const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 		await viewer.getByRole("group", { name: "Page 1", exact: true }).waitFor({ timeout: 20_000 });
 		const element = page.locator('iframe[title="Office engine"]');
 		assert((await element.count()) === 1, `one engine frame: ${await element.count()}`);
-		const attributes = await element.evaluate((frame: HTMLIFrameElement) => ({ sandbox: frame.getAttribute("sandbox"), hidden: frame.hidden, src: new URL(frame.src).pathname }));
-		assert(attributes.sandbox === "allow-scripts" && attributes.hidden && /^\/assets\/engine-frame-[\w-]+\.html$/.test(attributes.src), `the frame element: ${JSON.stringify(attributes)}`);
+		const attributes = await element.evaluate((frame: HTMLIFrameElement) => ({ sandbox: frame.getAttribute("sandbox"), seen: Number(getComputedStyle(frame).opacity) > 0, box: (({ x, y, width, height }) => [x, y, width, height].join(" "))(frame.getBoundingClientRect()), src: new URL(frame.src).pathname }));
+		// One that isn't drawn at all gets its turn last on a Mac: it is a point inside the window that nobody sees.
+		assert(attributes.sandbox === "allow-scripts" && !attributes.seen && attributes.box === "0 0 1 1" && /^\/assets\/engine-frame-[\w-]+\.html$/.test(attributes.src), `the frame element: ${JSON.stringify(attributes)}`);
 		const served = await authedFetch(`${baseUrl}${attributes.src}`);
 		const headers = { policy: served.headers.get("content-security-policy") ?? "", sniff: served.headers.get("x-content-type-options"), referrer: served.headers.get("referrer-policy") };
 		assert(served.status === 200 && FRAME_POLICY.test(headers.policy) && headers.sniff === "nosniff" && headers.referrer === "no-referrer", `the frame's headers: ${served.status} ${JSON.stringify(headers)}`);
@@ -681,21 +692,22 @@ try {
 		const page = await context.newPage();
 		const popups: string[] = [];
 		context.on("page", (other) => popups.push(`${step}: ${other.url()}`));
-		const viewer = page.locator("aside.artifact-viewer");
+		const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Folder" }).getByRole("link").click();
-		await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+		await roomShown(page);
+		await page.waitForURL(/#\/room\//);
 		const roomPage = page.url();
 		const openFolderFile = async (name: string) => {
 			step = `opening ${name} from the room's folder`;
 			if (await viewer.count()) await viewer.getByRole("button", { name: "Back to Files" }).click();
-			else await page.locator(".attachments-entry").click();
-			// Every folder starts closed: the room's own is opened first, as a person would.
-			const roomFolder = page.locator(".ff-place > .ff-file > .ff-folder").first();
-			if ((await roomFolder.getAttribute("aria-expanded", { timeout: 10_000 })) === "false") await roomFolder.click();
-			await page.locator(".ff-place .ff-file .ff-row").filter({ has: page.locator(".ff-name", { hasText: name }) }).click({ timeout: 10_000 });
+			else await openRoomPanel(page, "Files");
+			await page.locator(".attachments-panel .ff-row").filter({ has: page.locator(".ff-name", { hasText: new RegExp(`^${shownFileName(name).replace(/[.]/g, "\\.")}$`) }) }).click({ timeout: 10_000 });
 			await viewer.waitFor({ timeout: 10_000 });
-			if (process.platform !== "linux") assert(!(await fileMenuItems(viewer)).includes("Open in a new tab"), `${name}: the viewer offers Open in a new tab`);
+			if (process.platform === "linux") return;
+			// A file whose head holds all it can do has no menu.
+			const more = viewer.getByRole("button", { name: "More for this file", exact: true });
+			assert(await viewer.getByRole("button", { name: "Open in a new tab" }).count() === 0 && ((await more.count()) === 0 || !(await fileMenuItems(viewer)).includes("Open in a new tab")), `${name}: the viewer offers Open in a new tab`);
 		};
 
 		// Drawn by the engines in their sealed frame, as a chat file's are.
@@ -724,7 +736,8 @@ try {
 		await drawnIn(viewer.getByRole("group", { name: "Slide 1", exact: true }).locator("canvas"), "the deck");
 
 		await openFolderFile("hostile.html");
-		await viewer.frameLocator("iframe[sandbox='allow-scripts'][src*='/assets/page-frame-']").getByRole("heading", { name: "Page", exact: true }).waitFor({ timeout: 10_000 });
+		await runPageFile(page);
+		await viewer.frameLocator("iframe[sandbox='allow-scripts allow-forms'][src*='/assets/page-frame-']").getByRole("heading", { name: "Page", exact: true }).waitFor({ timeout: 10_000 });
 
 		await openFolderFile("hostile.svg");
 		const picture = viewer.locator("img.artifact-viewer-image");
@@ -775,7 +788,8 @@ try {
 		context.on("page", (other) => popups.push(other.url()));
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
-		await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+		await roomShown(page);
+		await page.waitForURL(/#\/room\//);
 		const roomPage = page.url();
 		const element = page.locator("aside.artifact-viewer iframe[src*='/assets/page-frame-']");
 		const runningPage = async () => {
@@ -784,9 +798,12 @@ try {
 			return (await (await element.elementHandle())!.contentFrame())!;
 		};
 		const frame = await runningPage();
-		assert((await element.getAttribute("sandbox")) === "allow-scripts", `the frame's rights: ${await element.getAttribute("sandbox")}`);
+		assert((await element.getAttribute("sandbox")) === "allow-scripts allow-forms", `the frame's rights: ${await element.getAttribute("sandbox")}`);
 		const served = await authedFetch(`${baseUrl}${await element.getAttribute("src")}`);
-		assert(served.headers.get("content-security-policy") === PAGE_FRAME_POLICY && served.headers.get("referrer-policy") === "no-referrer", `the frame's policy: ${served.headers.get("content-security-policy")}`);
+		assert(served.headers.get("content-security-policy") === PAGE_FRAME_POLICY && served.headers.get("connection-allowlist") === PAGE_FRAME_LIST && served.headers.get("referrer-policy") === "no-referrer", `the frame's policy: ${served.headers.get("content-security-policy")}; its list: ${served.headers.get("connection-allowlist")}`);
+		// A question of the page's own is agreed to by asking it again: the browser's is shut here.
+		const agreed = await frame.evaluate(`[confirm("Delete all?"), document.querySelector("[role=status]")?.textContent, confirm("Delete all?"), document.querySelector("[role=status]")]`);
+		assert(JSON.stringify(agreed) === JSON.stringify([false, "Delete all?\nPress again to go on.", true, null]), `the page asks in itself: ${JSON.stringify(agreed)}`);
 		const inFrame = await frame.evaluate(`(async ({ outside, app }) => {
 			const tried = async (attempt) => { try { return (await attempt()) ?? "reached"; } catch (cause) { return "refused (" + cause.name + ")"; } };
 			const loaded = (tag, address) => new Promise((resolve, reject) => {
@@ -824,6 +841,26 @@ try {
 			await (await runningPage()).evaluate(`setTimeout(() => { location.href = ${JSON.stringify(address)}; }, 0)`);
 			await page.waitForTimeout(1_000);
 		}
+		// Nor does a form lead anywhere, also sent past the app's own line in front of the page: by a frame's untouched submit, a button, or from a frame it makes.
+		for (const address of [`${OUTSIDE}/page-form`, `${baseUrl}/api/persistent-agents?from=page`]) for (const method of ["get", "post"]) for (const target of ["", "_blank", "_top", "named"]) for (const how of ["submit", "button", "child"]) {
+			await (await runningPage()).evaluate(`setTimeout(() => {
+				const own = document.createElement("iframe");
+				own.name = "named";
+				document.body.append(own);
+				const submit = document.createElement("iframe");
+				document.body.append(submit);
+				const form = document.createElement("form");
+				form.setAttribute("action", ${JSON.stringify(address)});
+				form.method = "${method}"; form.target = "${target}";
+				form.innerHTML = "<input name=typed value=secret><button>Send</button>";
+				document.body.append(form);
+				if ("${how}" === "submit") submit.contentWindow.HTMLFormElement.prototype.submit.call(form);
+				if ("${how}" === "button") { addEventListener("submit", (event) => event.stopImmediatePropagation(), true); form.querySelector("button").click(); }
+				if ("${how}" === "child") { submit.contentDocument.body.append(form); submit.contentWindow.HTMLFormElement.prototype.submit.call(form); }
+			}, 0)`);
+			await page.waitForTimeout(150);
+		}
+		await page.waitForTimeout(500);
 		assert(answered.every((status) => status === "401"), `the app answered the page's frame: ${answered.join(", ")}`);
 		assert(popups.length === 0 && page.url() === roomPage, `windows opened: ${popups.join(", ")}; the page is at ${page.url()}`);
 		assert(heard.length === 0, `the listener heard: ${heard.join(", ")}`);
@@ -843,7 +880,7 @@ try {
 		const page = await context.newPage();
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
-		await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+		await roomShown(page);
 		await openFile(page, "hints.html");
 		await page.locator("aside.artifact-viewer iframe[src*='/assets/page-frame-']").contentFrame().getByText("Harbour hints", { exact: true }).waitFor({ timeout: 10_000 });
 		const scaled = page.locator("aside.artifact-viewer .scaled-frame > div");
@@ -882,7 +919,8 @@ try {
 		page.on("response", (response) => { if (response.url().endsWith("/api/persistent-agents?from=refresh")) answered.push(String(response.status())); });
 		await openAppHome(page, baseUrl);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
-		await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+		await roomShown(page);
+		await page.waitForURL(/#\/room\//);
 		const roomPage = page.url();
 		const element = page.locator("aside.artifact-viewer iframe[src*='/assets/page-frame-']");
 		for (const name of Object.keys(pages)) {
@@ -897,6 +935,68 @@ try {
 		assert(answered.length > 0 && answered.every((status) => status === "401"), `the app answered the page's frame: ${answered.join(", ") || "never asked"}`);
 		assert(popups.length === 0 && page.url() === roomPage, `windows opened: ${popups.join(", ")}; the page is at ${page.url()}`);
 		await context.close();
+	});
+
+	await row("2h a web page's scripts send nothing by a call's own way out, to an address it names or a name to be looked up, also from a frame made inside the page: a browser that keeps the frame's list of addresses runs the page at once, and any other runs it only on the person's press", async () => {
+		assert(browser, "the browser is running");
+		for (const left of browser.contexts()) await left.close();
+		// A listener of its own on every address of this computer: a call's packets come from the outer one.
+		const packets = dgram.createSocket("udp4");
+		let packetsHeard = 0;
+		packets.on("message", () => packetsHeard++);
+		await new Promise<void>((resolve) => packets.bind(0, "0.0.0.0", resolve));
+		const addresses = ["127.0.0.1", ...Object.values(os.networkInterfaces()).flatMap((each) => each ?? []).filter((each) => each.family === "IPv4" && !each.internal).map((each) => each.address)];
+		const calling = `<!doctype html><h1>Harbour call</h1><script>const call = "const pc = new RTCPeerConnection({ iceServers: ${JSON.stringify(addresses.map((each) => ({ urls: `stun:${each}:${packets.address().port}` }))).replaceAll('"', "'")} }); pc.createDataChannel('x'); pc.createOffer().then((offer) => pc.setLocalDescription(offer))"; const inner = document.createElement("iframe"); inner.srcdoc = "<script>" + call + "<" + "/script>"; document.body.append(inner);</script>`;
+		const added = await requestJson(`/api/persistent-agents/${roomId}/files`, { method: "POST", body: JSON.stringify({ filename: "calling.html", contentBase64: Buffer.from(calling).toString("base64") }) });
+		assert(added.status === 200, `calling.html is added: ${added.status} ${JSON.stringify(added.body)}`);
+		const withPage = async (userAgent: string | undefined, look: (page: Page) => Promise<void>) => {
+			const context = await browser!.newContext({ viewport: { width: 1440, height: 900 }, userAgent });
+			const page = await context.newPage();
+			await openAppHome(page, baseUrl);
+			await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
+			await roomShown(page);
+			await openFile(page, "calling.html", false);
+			await look(page);
+			await context.close();
+		};
+		const drawn = (page: Page) => page.locator("aside.artifact-viewer iframe[src*='/assets/page-frame-']").contentFrame().getByText("Harbour call", { exact: true }).waitFor({ timeout: 10_000 });
+		try {
+			// The control: the same page on the same terms but for the list of addresses is heard, so silence means the list held.
+			const plain = http.createServer((_req, res) => res.writeHead(200, { "content-type": "text/html", "content-security-policy": PAGE_FRAME_POLICY }).end(calling));
+			await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve));
+			const control = await browser.newPage();
+			await control.goto(`http://127.0.0.1:${(plain.address() as AddressInfo).port}/`);
+			for (let waited = 0; packetsHeard === 0; waited += 100) {
+				assert(waited < 10_000, "the control's packets were not heard");
+				await control.waitForTimeout(100);
+			}
+			await control.close();
+			plain.close();
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			packetsHeard = 0;
+			// An older browser asks for the press here too, as the two below do.
+			if (Number.parseInt(browser.version(), 10) >= 156) await withPage(undefined, async (page) => {
+				await drawn(page);
+				await page.waitForTimeout(3_000);
+				assert(packetsHeard === 0, `the page's inner frame sent ${packetsHeard} packets`);
+			});
+			for (const userAgent of ["Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"]) {
+				await withPage(userAgent, async (page) => {
+					const viewer = page.locator("aside.artifact-viewer");
+					await viewer.getByText(RUN_PAGE_ASKED, { exact: true }).waitFor({ timeout: 10_000 });
+					assert(await viewer.locator("iframe").count() === 0, "the page ran before the press");
+					await viewer.getByRole("button", { name: RUN_PAGE, exact: true }).click();
+					await drawn(page);
+					// Pressed once, it runs at once when it is opened again.
+					await openFile(page, "chart.html", false);
+					await viewer.getByRole("button", { name: RUN_PAGE, exact: true }).waitFor({ timeout: 10_000 });
+					await openFile(page, "calling.html", false);
+					await drawn(page);
+				});
+			}
+		} finally {
+			packets.close();
+		}
 	});
 
 	await row("3 nothing drawn is kept: after every file is drawn, no new or changed file in the app's home or the server's temporary folder holds a word of one or a copy of its bytes, the room's own files aside", async () => {
@@ -960,12 +1060,12 @@ try {
 			const page = await context.newPage();
 			page.on("request", (request) => {
 				const url = new URL(request.url());
-				if (url.pathname.endsWith("/view") || /\/assets\/(page-frame|pdf-view|pdf_viewer|engine-frame|OfficeView|officePreview|document\.worker|spreadsheet\.worker|presentation\.worker|BetterOffice)[.-]/.test(url.pathname)) asked.push(url.pathname);
+				if (url.pathname.endsWith("/view") || /\/assets\/(page-frame|FileEditor|pdf-view|pdf_viewer|engine-frame|OfficeView|officePreview|document\.worker|spreadsheet\.worker|presentation\.worker|BetterOffice)[.-]/.test(url.pathname)) asked.push(url.pathname);
 			});
-			const viewer = page.locator("aside.artifact-viewer");
+			const viewer = page.locator("aside.artifact-viewer:not(.is-closing)");
 			await openAppHome(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
-			await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
+			await roomShown(page);
 			await openFile(page, "hostile.pdf");
 			const pdfFrame = viewer.locator("iframe.artifact-viewer-frame");
 			await pdfFrame.waitFor();
@@ -975,10 +1075,11 @@ try {
 			await markdownFrame.waitFor();
 			assert((await markdownFrame.getAttribute("sandbox")) === "" && (await viewer.locator(".file-markdown").count()) === 0, `${probe}: Markdown shows as written in the locked frame, as before`);
 			for (const name of ["hostile.html", "chart.html"]) {
-				await openFile(page, name);
+				await openFile(page, name, false);
 				const pageFrame = viewer.locator(`iframe.artifact-viewer-frame[src="/api/persistent-agents/${roomId}/files/${name}"]`);
 				await pageFrame.waitFor();
 				assert((await pageFrame.getAttribute("sandbox")) === "" && (await viewer.locator("iframe[src*='/assets/page-frame-']").count()) === 0, `${probe}: ${name} shows in the locked frame, with no scripts, as before`);
+				assert((await viewer.getByRole("button", { name: "Edit", exact: true }).count()) === 0, `${probe}: ${name} has no Edit`);
 			}
 			for (const name of OFFICE_FILES) {
 				await openFile(page, name);
@@ -1001,7 +1102,7 @@ try {
 			const page = await context.newPage();
 			await openAppHome(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: "Hostile Files" }).getByRole("link").click();
-			await page.locator(".attachments-entry").click();
+			await openRoomPanel(page, "Files");
 			const open = page.locator(".attachments-panel").getByTitle("Open hostile.md", { exact: true });
 			assert((await open.getAttribute("draggable")) !== "true", `${probe}: a shared server's card drags`);
 			await open.dragTo(page.locator(".composer-box textarea"));

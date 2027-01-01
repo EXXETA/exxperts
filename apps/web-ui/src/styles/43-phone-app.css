@@ -1,0 +1,199 @@
+/* The app on a paired phone (phone/phone-app.ts sets the class): the bar at the bottom, its sheet, a room's way back, and
+   pages in a thumb's reach. A narrow window at the computer keeps the list of 35-sidebar-remote.css. */
+html.phone-app {
+	--phone-bar: 56px;
+	--phone-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+/* The bar and the page of rooms have all the list had. */
+html.phone-app :is(.sidebar-toggle-floating, aside.rooms-sidebar) { display: none; }
+html.phone-app :is(.app, .landing-shell.with-product-sidebar) { grid-template-columns: minmax(0, 1fr); }
+@media (max-height: 500px) {
+	html.phone-app .composer textarea { min-height: 0; }
+}
+/* A room's Files, Memory or open file, sideways: over the room from the right, as tall as the screen. Under the room, as a
+   small window shows it, it would begin below the screen's edge. */
+@media (min-width: 761px) and (max-height: 500px) {
+	html.phone-app .workbench.workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+	html.phone-app .workbench > .pane-resizer { display: none; }
+	html.phone-app .workbench > :is(.attachments-panel, .artifact-viewer, .preview-pane) {
+		position: fixed;
+		inset: 0 0 0 auto;
+		z-index: 55;
+		width: min(460px, 100%);
+		height: auto;
+		min-height: 0;
+		padding-right: env(safe-area-inset-right, 0px);
+		border-top: 0;
+		border-left: 1px solid var(--exx-divider);
+		box-shadow: var(--exx-shadow-popover);
+	}
+	html.phone-app .workbench > .att-backdrop { display: block; position: fixed; inset: 0; z-index: 54; background: var(--exx-veil-sheet); }
+}
+
+/* THE BAR */
+.phone-dock { position: fixed; right: 0; bottom: 0; left: 0; z-index: 45; }
+.phone-dock[hidden] { display: none; }
+.phone-bar {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	padding: 4px max(6px, env(safe-area-inset-right, 0px)) calc(4px + var(--phone-safe-bottom)) max(6px, env(safe-area-inset-left, 0px));
+	border-top: 1px solid var(--exx-hairline);
+	background: var(--bg);
+}
+.phone-bar-place {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	min-height: calc(var(--phone-bar) - 4px);
+	padding: 0;
+	border: 0;
+	border-radius: 14px;
+	background: none;
+	color: var(--exx-text-muted);
+	font: inherit;
+	font-size: 11.5px;
+	line-height: 14px;
+	text-decoration: none;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+	-webkit-touch-callout: none;
+	user-select: none;
+}
+.phone-bar-place > span:last-child { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.phone-bar-icon { position: relative; display: grid; place-items: center; width: 56px; height: 28px; border-radius: 999px; transition: background-color .16s ease; }
+.phone-bar-place:is([aria-current], [aria-expanded="true"]) { color: var(--exx-text); font-weight: 600; }
+.phone-bar-place:is([aria-current], [aria-expanded="true"]) .phone-bar-icon { background: color-mix(in srgb, var(--exx-text) 11%, transparent); }
+.phone-bar-place:active .phone-bar-icon { background: color-mix(in srgb, var(--exx-text) 16%, transparent); }
+:is(.phone-bar-place, .phone-sheet-row):focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+/* How many rooms wait for an answer, in the colour their marks have everywhere. */
+.phone-badge {
+	position: absolute;
+	top: -2px;
+	left: calc(50% + 5px);
+	min-width: 18px;
+	height: 18px;
+	box-sizing: border-box;
+	padding: 0 5px;
+	border: 2px solid var(--bg);
+	border-radius: 999px;
+	background: var(--exx-input-needed);
+	color: var(--bg);
+	font-size: 10.5px;
+	font-weight: 700;
+	line-height: 14px;
+	text-align: center;
+}
+
+/* MORE */
+.phone-sheet-veil { position: fixed; inset: 0; z-index: 44; display: flex; align-items: flex-end; background: var(--exx-veil-sheet); animation: phone-veil-in .16s ease both; }
+.phone-sheet {
+	width: 100%;
+	max-height: 100%;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	box-sizing: border-box;
+	padding: 10px 12px calc(var(--phone-dock, 64px) + 8px);
+	border-radius: 20px 20px 0 0;
+	background: var(--exx-surface-card);
+	outline: none;
+	animation: phone-sheet-in .22s cubic-bezier(.2, .8, .3, 1) both;
+}
+:root[data-theme="light"] .phone-sheet { background: var(--bg); }
+.phone-sheet-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--exx-text); font: inherit; font-size: 16px; text-align: left; -webkit-tap-highlight-color: transparent; }
+button.phone-sheet-row { cursor: pointer; }
+button.phone-sheet-row:active, .phone-sheet-row[aria-current] { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+.phone-sheet-icon { display: grid; place-items: center; width: 24px; color: var(--exx-text-muted); }
+.phone-sheet-icon svg { width: 20px; height: 20px; }
+.phone-sheet-theme { justify-content: space-between; margin-top: 6px; border-radius: 0; padding-top: 8px; }
+.phone-sheet-theme .settings-segments { height: 46px; border-radius: 12px; }
+.phone-sheet-theme .settings-segment { display: grid; place-items: center; min-width: 54px; min-height: 44px; }
+@keyframes phone-veil-in { from { opacity: 0; } }
+@keyframes phone-sheet-in { from { transform: translateY(40%); } }
+@media (prefers-reduced-motion: reduce) { .phone-sheet-veil, .phone-sheet { animation: none; } }
+
+/* A ROOM'S TOP BAR is the one every narrow window has (43-room-frame.css), clear of the phone's own corners, with its way back turned sideways too. */
+:root:root:root.phone-app .app .topbar.topbar { padding-left: env(safe-area-inset-left, 0px); padding-right: max(4px, env(safe-area-inset-right, 0px)); }
+html.phone-app .app .topbar .topbar-home-btn { position: static; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; min-width: 48px; height: 48px; padding: 0 8px; border: 0; border-radius: var(--exx-radius-control); background: none; color: var(--exx-text); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+html.phone-app .app .topbar .topbar-home-btn:active { background: color-mix(in srgb, var(--exx-text) 10%, transparent); }
+html.phone-app .topbar .title { font-size: 17px; }
+
+/* PAGES end above the bar, and start below the phone's own status bar. */
+html.phone-app .landing-shell > .landing { padding: calc(18px + env(safe-area-inset-top, 0px)) 16px calc(var(--phone-dock, 64px) + 20px); }
+
+/* What a phone that can only look is told before it tries. */
+.phone-looks { margin: 0; padding: 10px 20px; border-top: 1px solid var(--exx-hairline); background: var(--bg); color: var(--exx-text-muted); font-size: 13.5px; line-height: 19px; text-align: center; }
+
+/* A ROOM */
+/* The person's own picture opens at a tap, with what to do with it; its buttons would cover their words. */
+html.phone-app .bubble.user .image-actions { display: none; }
+
+html.phone-app .composer-box-bottom, html.phone-app .composer-box-bottom .composer-actions { gap: 2px; }
+/* With no button to hover, the word beside the moving line is what says that the phone listens. */
+html.phone-app .voice-bar .voice-bar-status { display: inline; margin-left: 8px; }
+
+/* THE KEYBOARD (phone/keyboard.ts) takes half the page. A job above the message box then keeps to what it asks or found, and
+   gives way before the box does; a page can scroll its last field above the keyboard. */
+html.phone-typing .above-composer-dock, html.phone-typing .jobs-dock { min-height: 0; }
+html.phone-typing .jobs-dock :is(.job-steps, .job-how) { display: none; }
+html.phone-typing.phone-app .landing-shell > .landing { padding-bottom: calc(var(--phone-keyboard-lift, 0px) + 20px); }
+
+/* NO CONNECTION: one line above whatever page is open, which moves down for it, so it covers nothing. Gone by itself. */
+html.phone-lost { --phone-lost-line: 30px; }
+html.phone-lost body { box-sizing: border-box; padding-top: var(--phone-lost-line); }
+.phone-no-connection {
+	position: fixed;
+	inset: 0 0 auto;
+	z-index: 60;
+	padding: calc(5px + env(safe-area-inset-top, 0px)) 12px 5px;
+	background: color-mix(in srgb, var(--exx-text) 10%, var(--bg));
+	color: var(--exx-text);
+	font-size: 13px;
+	line-height: 20px;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* A PHONE THAT MAY ONLY LOOK: a room is a page to read (phone/look-room.tsx). The buttons it goes without are in 01-base.css. */
+.look-room .topbar .left { gap: 8px; }
+.look-room-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+.look-room-part { display: contents; }
+.look-room-empty { display: grid; justify-items: center; gap: 16px; margin: auto; padding: 32px; max-width: 320px; color: var(--exx-text-muted); font-size: 15px; line-height: 23px; text-align: center; }
+.look-room-empty p { margin: 0; }
+
+/* PHONE ACCESS AT THE COMPUTER: a phone's name, which the person may change, and what is known of it. */
+.phone-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.phone-name > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.phone-name-input { box-sizing: border-box; width: min(260px, 100%); height: 32px; margin: 0 0 0 -9px; padding: 0 8px; border: 1px solid var(--exx-border-card); border-radius: 8px; background: var(--exx-surface-card); color: var(--exx-text); font: inherit; }
+.phone-name-input:focus { outline: 2px solid var(--exx-focus); outline-offset: -1px; }
+.phone-name-failed { color: var(--exx-danger, var(--exx-text)); font-size: 13px; font-weight: 400; }
+.remote-secure-row { flex-wrap: wrap; }
+.remote-secure-steps { flex: 1 0 100%; min-width: 0; padding-bottom: 4px; }
+.remote-secure-steps a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.remote-secure-check { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; margin-top: 12px; }
+.remote-secure-check > span { flex: 1 1 240px; }
+.remote-devices + .settings-rows, .settings-rows + .remote-devices > .remote-pairing-panel:first-child { margin-top: 16px; }
+
+/* TABLES AS CARDS: a table that doesn't fit the phone shows each row as a card under its first cell, every value with its
+   column's name, so no column is out of sight (markTableFrame in Markdown.tsx). */
+html.phone-app .md .md-table-frame[data-cards] {
+	& table, & tbody { display: block; width: auto; min-width: 0; }
+	& thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	& tbody tr { display: grid; gap: 4px; padding: 12px 14px; border-bottom: 1px solid var(--exx-border-card); }
+	& tbody tr:last-child { border-bottom: 0; }
+	& tbody :is(td, th) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 12px; position: static; min-width: 0; padding: 0; border: 0; background: none; white-space: normal; text-align: left !important; }
+	& tbody :is(td, th)::before { content: attr(data-column); color: var(--exx-text-muted); font-size: 13px; font-weight: 400; line-height: inherit; }
+	& tbody :is(td, th):first-child { display: block; font-size: 15px; font-weight: 700; }
+	& tbody :is(td, th):first-child::before, & tbody :is(td, th):first-child::after { content: none; }
+	& tbody td:empty { display: none; }
+}
+
+/* THE PANEL'S PLACES, with the phone sideways: a thumb goes by place, so all three are one width and never move. */
+html.phone-app .panel-tabs-row { display: grid; flex: 0 1 285px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+html.phone-app .panel-tab { padding: 0 4px; }
+/* It lies over the chat here, so its way out is a cross, not the sign of a pane beside something. */
+html.phone-app .panel-right > svg { display: none; }
+html.phone-app .panel-right::before { content: ""; width: 18px; height: 18px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E") center / contain no-repeat; }

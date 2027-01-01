@@ -25,7 +25,7 @@ import type { AnswerAsker } from "./room-answer-asker.js";
 import { trackRoomQuestions } from "./room-live-sessions.js";
 import { serverHooks } from "./server-hooks.js";
 import type { RoomSharing } from "./shared-room-label.js";
-import { cardShownTo, createWebUiContext, type QuestionAuthority, type WebUiAutoDeclinedQuestion, type WebUiContext } from "./web-ui-context.js";
+import { cardShownTo, createWebUiContext, questionTitleOf, type QuestionAuthority, type WebUiAutoDeclinedQuestion, type WebUiContext } from "./web-ui-context.js";
 
 /** What a scheduled run's question is answered with when nobody can answer it: words for the model. */
 export const SCHEDULED_QUESTION_DECLINED = "scheduled background room work cannot answer interactive UI requests.";
@@ -70,6 +70,8 @@ export interface ScheduledRunAsks {
 	/** Ends the run as its limit does: the error's message is the run's line, its code the run's reason. */
 	stop(reason: Error): void;
 	cardOpened?(): void;
+	/** A long job's cards (room-jobs/jobs.ts): they wait for as long as it takes, and Not now leaves out that step and not the job. */
+	readonly job?: true;
 }
 
 /** A run's open card as one person on one device is shown it. */
@@ -82,6 +84,8 @@ export interface ScheduledQuestion {
 	readonly card: Record<string, unknown> & { id: string };
 	/** Whether this person may say yes; when not, only Not now. */
 	readonly mayAllow: boolean;
+	/** A long job's card, answered on the job. */
+	readonly job?: true;
 }
 
 /**
@@ -106,12 +110,17 @@ type HeldRun = {
 	readonly cards: Map<string, { payload: Record<string, unknown>; askedAt: number }>;
 };
 
+/** Whether a task's question is shown while it runs, for as long as `waitMs`: what gets no answer then has had its chance. */
+export const scheduledQuestionsWait = (): boolean => waitMs > 0;
+const waitOf = (asks: ScheduledRunAsks): number => (asks.job ? Number.POSITIVE_INFINITY : waitMs);
+
 // The runs with a card open, by run. A run is in it only while a card waits.
 const waitingRuns = new Map<string, HeldRun>();
 
 /** Whether a card acts under the run's account: a connector's action or form. */
 function usesAccount(payload: Record<string, unknown>): boolean {
-	return payload.kind === "connector" || payload.kind === "form";
+	// A page in the room's browser asks with a connector's card, but acts under no connector's account.
+	return (payload.kind === "connector" && payload.page === undefined) || payload.kind === "form";
 }
 
 /** Whether this is the person whose account the run acts under. */
@@ -165,7 +174,7 @@ function declineUnusableAccount(run: HeldRun): void {
 
 /** Whether a card of the run has waited out the wait on the wall clock; if so, the run stops with the ceiling's line. */
 function stoppedAsUnanswered(run: HeldRun): boolean {
-	if (![...run.cards.values()].some((card) => wallClock() - card.askedAt >= waitMs)) return false;
+	if (![...run.cards.values()].some((card) => wallClock() - card.askedAt >= waitOf(run.asks))) return false;
 	run.asks.stop(Object.assign(new Error(unansweredStoppedRunSentence(waitMs)), { code: QUESTION_UNANSWERED_REASON }));
 	return true;
 }
@@ -178,6 +187,12 @@ export interface ScheduledRunQuestions {
 	readonly bridge: WebUiContext;
 	/** The run ends: every open card is declined with `sentence`, and every later question at once. */
 	endAll(sentence: string): void;
+	/** Whether a card of the run waits for an answer now. */
+	waiting(): boolean;
+	/** What its open cards ask, each by its title and the whole address it is about. */
+	asking(): string[];
+	/** What the oldest open card asks, by its title. */
+	asks(): string | undefined;
 	/** The run has ended: whatever is still held here goes. */
 	close(): void;
 }
@@ -192,6 +207,7 @@ export function openScheduledRunQuestions(input: { roomId: string; runId: string
 	const { roomId, runId, asks } = input;
 	const cards: HeldRun["cards"] = new Map();
 	let opened = false;
+	const asksNow = () => questionTitleOf([...cards.values()][0]?.payload);
 	// What the run lets go of when its last card ends: the rooms' registry and the ceiling's clock.
 	let letGo: (() => void) | undefined;
 	const forget = () => {
@@ -203,7 +219,8 @@ export function openScheduledRunQuestions(input: { roomId: string; runId: string
 	const hold = (run: HeldRun) => {
 		if (letGo) return;
 		waitingRuns.set(runId, run);
-		const release = trackRoomQuestions(roomId, { asker: undefined, waiting: () => cards.size > 0, nobodyCanAnswer: (sentence) => ui.detach(sentence), pagesChanged: () => {} });
+		// The room's own place is its answer's: a job's cards beside it are read from here (room-jobs/jobs.ts).
+		const release = asks?.job ? () => {} : trackRoomQuestions(roomId, { asker: undefined, waiting: () => cards.size > 0, asks: asksNow, nobodyCanAnswer: (sentence) => ui.detach(sentence), pagesChanged: () => {} });
 		// The wall clock, not a timer of the wait's length: a computer asleep stops its timers, so the first check after waking ends a wait that ran out meanwhile.
 		const ceiling = setInterval(() => {
 			if (!stoppedAsUnanswered(run)) declineUnusableAccount(run);
@@ -236,12 +253,15 @@ export function openScheduledRunQuestions(input: { roomId: string; runId: string
 	};
 	const ui = createWebUiContext(send, input.onAutoDecline, "computer", { closesAnsweredCards: true });
 	const run: HeldRun = { roomId, runId, asks: asks ?? { taskName: "", account: "nobody", stop: () => {} }, ui, cards };
-	const waits = asks !== undefined && waitMs > 0;
+	const waits = asks !== undefined && waitOf(asks) > 0;
 	if (waits) ui.away("computer");
 	else ui.detach(SCHEDULED_QUESTION_DECLINED);
 	return {
 		ui: waits ? ui : Object.create(ui, { askForm: { value: undefined } }),
 		bridge: ui,
+		waiting: () => cards.size > 0,
+		asking: () => [...cards.values()].map(({ payload }) => [payload.title, payload.address].filter((each) => typeof each === "string" && each).join("\n")).filter(Boolean),
+		asks: asksNow,
 		endAll: (sentence) => ui.declineOpenQuestions(sentence),
 		close: forget,
 	};
@@ -266,7 +286,7 @@ export function scheduledQuestionsOf(roomId: string, by: ScheduledAnswerer): Sch
 		.flatMap((run) => [...run.cards].filter(([, card]) => seesCard(run, card.payload, by)).map(([id, card]) => {
 			const allows = mayAllow(run, card.payload, by);
 			const shown = cardShownTo(by.device, card.payload);
-			return { runId: run.runId, taskName: run.asks.taskName, askedAt: card.askedAt, card: { ...shown, ...(allows ? {} : { lasting: false }), id }, mayAllow: allows };
+			return { runId: run.runId, taskName: run.asks.taskName, askedAt: card.askedAt, card: { ...shown, ...(allows ? {} : { lasting: false }), id }, mayAllow: allows, ...(run.asks.job ? { job: true as const } : {}) };
 		}))
 		.sort((a, b) => a.askedAt - b.askedAt);
 }
@@ -294,6 +314,10 @@ export function notNowScheduledQuestion(roomId: string, id: string, by: Schedule
 	const payload = run?.cards.get(id)?.payload;
 	if (!run || !payload || !seesCard(run, payload, by)) return "gone";
 	if (stoppedAsUnanswered(run)) return "expired";
+	if (run.asks.job) {
+		run.ui.resolveResponse(id, "decline", by.device, true);
+		return run.cards.has(id) ? "open" : "answered";
+	}
 	run.asks.stop(Object.assign(new Error(NOT_NOW_STOPPED_RUN_SENTENCE), { code: QUESTION_NOT_NOW_REASON }));
 	return "answered";
 }

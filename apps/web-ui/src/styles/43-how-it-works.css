@@ -1,0 +1,26 @@
+/* THE GUIDE, How exxperts works (how-it-works.tsx): six cards, each with a small picture over its words. */
+.help-modal:has(.how-cards) { max-width: none; width: min(900px, calc(100vw - 48px)); height: min(700px, calc(100vh - 72px)); max-height: none; border-color: var(--calm-edge); border-radius: 22px; background: var(--calm-ground); box-shadow: var(--exx-shadow-window); }
+.help-modal:has(.how-cards) > .help-head { padding: 16px 16px 0 32px; & h2 { padding-top: 6px; font-size: 22px; line-height: 28px; font-weight: 500; } }
+.help-modal:has(.how-cards) > .help-body { flex: 1; display: grid; padding: 18px 32px 30px; }
+.help-news { --btn-radius: 999px; margin: 4px 12px 0 auto; }
+/* From Settings it takes that window's place, and gives it back. */
+:root:root:root:root .settings-dialog-backdrop .help-overlay,
+:root:root:root:root .settings-dialog-backdrop ~ .help-overlay { background: none; }
+.help-guide.how-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 24px 20px; padding: 0; & li { display: flex; flex-direction: column; align-items: stretch; gap: 14px; } & p { min-height: 83px; padding: 0 2px; line-height: 20px; } & strong { margin-bottom: 3px; color: var(--exx-text); font-size: 15px; } & svg { margin: 0; } }
+.how-scene { display: grid; place-items: center; box-sizing: border-box; flex: 1; min-height: 132px; padding: 14px; overflow: hidden; border-radius: 18px; background: var(--calm-raised); box-shadow: inset 0 0 0 1px var(--calm-edge); color: var(--exx-text); font-size: 12px; line-height: 16px; & b { font-weight: 400; } & svg { flex: none; color: var(--exx-text-muted); } }
+.how-doors { display: flex; align-items: end; gap: 18px; & > span { display: grid; justify-items: center; gap: 8px; color: var(--exx-text-muted); } }
+.how-said { justify-self: end; padding: 7px 12px; border-radius: 15px; background: var(--calm-own); color: #fff; }
+.how-notes { display: grid; gap: 14px; }
+:is(.how-line, .how-ask, .how-box, .how-task) { box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 9px 13px; border-radius: 14px; background: var(--calm-ground); box-shadow: 0 0 0 1px var(--calm-edge); }
+.how-ask { flex-wrap: wrap; justify-content: end; max-width: 210px; & > span { flex: 1 0 100%; } & > i { padding: 5px 11px; border-radius: 999px; background: color-mix(in srgb, var(--exx-text) 8%, transparent); font-style: normal; &.is-main { background: var(--exx-action-primary-bg); color: var(--exx-action-primary-fg); } } }
+.how-box { border-radius: 999px; color: var(--exx-text-muted); & > b { margin-left: 4px; color: var(--exx-text); } }
+.how-task { & small { display: block; color: var(--exx-text-muted); font-size: 11px; } }
+@media (max-width: 760px) {
+	/* The whole screen, as What's new and Settings have it. */
+	.help-overlay:has(.how-cards) { padding: 0; }
+	:root .help-modal:has(.how-cards) { width: 100%; height: 100dvh; border: 0; border-radius: 0; }
+	.help-guide.how-cards { grid-template-columns: minmax(0, 1fr); }
+	.help-modal:has(.how-cards) > .help-body { padding-inline: 20px; }
+	.help-modal:has(.how-cards) > .help-head { padding: 10px 8px 10px 20px; & h2 { padding-top: 0; font-size: 20px; } }
+	.help-news { --btn-pad: 0 12px; margin-right: 4px; }
+}

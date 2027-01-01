@@ -1,0 +1,69 @@
+/* THE FINDER (components/finder.tsx): one window from anywhere, over everything but a question. It keeps one size and one
+   place while the person types, so only the rows change. */
+.finder-veil { position: fixed; inset: 0; z-index: 97; display: flex; justify-content: center; align-items: flex-start; padding: 12dvh 24px 24px; background: var(--exx-veil); animation: finder-dims var(--move-small) var(--move-ease); }
+:is(.finder, .ask-window) { display: flex; flex-direction: column; box-sizing: border-box; width: min(680px, 100%); height: min(600px, 78dvh); overflow: hidden; border: 1px solid var(--exx-border-card); border-radius: 12px; background: var(--panel); color: var(--exx-text); animation: finder-opens var(--move-small) var(--move-ease); }
+@keyframes finder-dims { from { opacity: 0; } }
+@keyframes finder-opens { from { transform: translateY(-4px) scale(.99); } }
+
+.finder-head { display: flex; flex: none; align-items: center; gap: 12px; height: 56px; box-sizing: border-box; padding: 0 20px; border-bottom: 1px solid var(--exx-border-card); color: var(--exx-text-muted); }
+.finder-head input { flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: none; color: var(--exx-text); font: 400 var(--size-window)/24px var(--exx-font-sans); }
+.finder-head input::placeholder { color: var(--exx-text-muted); opacity: 1; }
+.finder-close { display: none; }
+
+.finder-list { flex: 1; min-height: 0; padding: 8px; overflow-y: auto; overscroll-behavior: contain; scroll-padding: 8px; }
+.finder-group + .finder-group { margin-top: 8px; }
+.finder-group-name { padding: 8px 12px 4px; color: var(--exx-text-muted); font: var(--type-small); }
+.finder-hint { float: right; font-weight: 400; }
+.finder-line { margin: 0; padding: 16px 12px 12px; color: var(--exx-text-muted); font-size: var(--size-body); line-height: 20px; overflow-wrap: anywhere; }
+.finder-line b { color: var(--exx-text); font-weight: 500; }
+
+.finder-row { display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 40px; margin: 0; padding: 4px 12px; border: 0; border-radius: var(--exx-radius-control); background: none; color: var(--exx-text); font: 400 var(--size-body)/20px var(--exx-font-sans); text-align: left; text-decoration: none; cursor: pointer; }
+.finder-row[aria-selected="true"] { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+.finder-icon { display: grid; flex: none; place-items: center; width: 24px; color: var(--exx-text-muted); }
+.finder-row[aria-selected="true"] .finder-icon { color: var(--exx-text); }
+.finder-words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.finder-title, .finder-under { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finder-under, .finder-side { color: var(--exx-text-muted); font-size: var(--size-small); }
+.finder-side { flex: none; font-size: var(--size-meta); }
+.finder-under .is-asking { color: var(--exx-input-needed); }
+.finder-row.is-short { min-height: 36px; }
+.finder-row b { font-weight: 500; }
+.finder-row.is-short .finder-title { color: var(--exx-text-soft); }
+.finder-row.is-short[aria-selected="true"] .finder-title { color: var(--exx-text); }
+.finder-row mark, .finder-row.is-short mark { border-radius: 3px; background: color-mix(in srgb, var(--exx-plan) 28%, transparent); color: inherit; }
+/* A room is one line where there is width for it: its name, then what was said last. */
+.finder-row.is-room .finder-words { flex-direction: row; align-items: baseline; gap: 12px; }
+.finder-row.is-room .finder-title { flex: 0 1 auto; max-width: 60%; font-weight: 500; }
+.finder-row.is-room .finder-under { flex: 1; min-width: 0; }
+
+
+/* WHERE A FOUND NOTE OR MESSAGE IS (finder-jump.ts): lit for a moment. */
+[data-found] { --found: color-mix(in srgb, var(--exx-plan) 14%, transparent); animation: finder-lit 2.4s ease-out; }
+/* An answer has no box of its own: the light reaches a little past its words. Your own message keeps its box, with an edge around it. */
+.bubble[data-found] { animation-name: finder-lit-answer; }
+.bubble.user[data-found] { animation-name: finder-lit-own; }
+.note[tabindex="-1"]:focus-visible { outline: none; }
+@keyframes finder-lit { 0%, 45% { background: var(--found); } }
+@keyframes finder-lit-answer { 0%, 45% { border-radius: 4px; background: var(--found); box-shadow: 0 0 0 8px var(--found); } }
+@keyframes finder-lit-own { 0%, 45% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--exx-plan) 45%, transparent); } }
+
+@media (max-width: 760px) {
+	.finder-veil { padding: 0; }
+	:is(.finder, .ask-window) { width: 100%; height: calc(100dvh - var(--phone-keyboard-lift, 0px)); padding-top: env(safe-area-inset-top, 0px); border: 0; border-radius: 0; background: var(--bg); }
+	.finder-head { padding: 0 8px 0 16px; }
+	.finder-close { display: block; }
+	.finder-list { padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+	.finder-row, .finder-row.is-short { min-height: 48px; padding: 8px; }
+	.finder-row:not(.is-short) { min-height: 56px; align-items: flex-start; }
+	.finder-row:not(.is-short) .finder-icon { margin-top: 2px; }
+	.finder-row.is-room .finder-words { flex-direction: column; align-items: stretch; gap: 0; }
+	.finder-row.is-room .finder-title { max-width: none; }
+	.finder-row:not(.is-room, .is-short) .finder-title { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+	.finder-group-name { padding: 8px 8px 4px; }
+	.finder-side { line-height: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	:is(.finder-veil, .finder, .ask-window) { animation: none; }
+	[data-found] { background: var(--found); animation: none; }
+	.bubble.user[data-found] { background: revert-layer; box-shadow: 0 0 0 3px color-mix(in srgb, var(--exx-plan) 45%, transparent); }
+}

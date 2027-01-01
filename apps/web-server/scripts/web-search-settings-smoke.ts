@@ -97,13 +97,14 @@ try {
 	process.env.USERPROFILE = tempHome;
 	delete process.env.EXXETA_SEARCH_PROVIDER;
 	delete process.env.EXXETA_SEARCH_BASE_URL;
-	const { resolveWebSearchSettings } = await import("../../../pi-package/extensions/web-search/index.js");
+	const { resolveWebSearchSettings, webSearchDescription } = await import("../../../pi-package/extensions/web-search/index.js");
 	assert(resolveWebSearchSettings().provider === "duckduckgo", "with nothing configured, search is DuckDuckGo");
 	assert(resolveWebSearchSettings().source === "default", `nobody chose it, so nobody is credited with it, got ${JSON.stringify(resolveWebSearchSettings())}`);
 	fs.writeFileSync(configPath, JSON.stringify({ provider: "searxng", baseUrl: "http://localhost:8080" }), { mode: 0o600 });
 	assert(resolveWebSearchSettings().provider === "searxng", "a file written under the resolver's feet is read on the next call");
 	fs.writeFileSync(configPath, JSON.stringify({ provider: "disabled" }), { mode: 0o600 });
 	assert(resolveWebSearchSettings().provider === "disabled", "and again, so no restart is ever needed to change it");
+	assert(webSearchDescription(false) === "Search the public web." && webSearchDescription(true).includes("the app shows the user the search and asks"), "with it off, the AI is told that the app asks only where its company is asked");
 	fs.rmSync(configPath);
 
 	// ---- the endpoint, in a server that stays up ----------------------------

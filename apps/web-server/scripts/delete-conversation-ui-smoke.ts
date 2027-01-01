@@ -21,8 +21,8 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { chooseDeleteConversation, chooseForget, openAppHome, roomMenuItems } from "./smoke-open-app.js";
-import { CONVERSATION_NOT_DELETED, DELETE_CONVERSATION, DELETE_CONVERSATION_ROW_LINE, DELETE_CONVERSATION_TITLE, FORGET_CONVERSATION_BODY, deleteConversationBody } from "../../web-ui/src/forget-clears-words.js";
+import { chooseDeleteConversation, chooseForget, openAppHome, roomMenuItems, openSettingsHere } from "./smoke-open-app.js";
+import { CONVERSATION_NOT_DELETED, CONVERSATION_DELETED_KEPT, CONVERSATION_DELETED_NOTICE, DELETE_CONVERSATION, DELETE_CONVERSATION_ROW_LINE, DELETE_CONVERSATION_TITLE, FORGET_CONVERSATION_BODY, deleteConversationBody } from "../../web-ui/src/forget-clears-words.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
@@ -153,12 +153,12 @@ async function openRoom(browser: Browser, room: string, device: Device): Promise
 	});
 	page.on("requestfinished", async (request) => {
 		const save = saveOf.get(request);
-		if (save && ((await request.response())?.ok() ?? false)) save.landed = true;
+		if (save && ((await request.response().catch(() => null))?.ok() ?? false)) save.landed = true;
 	});
 	await openAppHome(page, baseUrl);
 	await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").first().click();
 	await page.locator("textarea").first().waitFor({ timeout: 15000 });
-	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 	return { page, close: () => context.close(), deletes, saves };
 }
 
@@ -167,7 +167,7 @@ async function openRoom(browser: Browser, room: string, device: Device): Promise
 async function talk(page: Page, roomId: string, saves: Save[], words: string): Promise<string> {
 	await page.locator("textarea").first().fill(words);
 	await sendFromBox(page);
-	await page.getByText(ANSWER).first().waitFor({ timeout: 30000 });
+	await page.locator(".messages").getByText(ANSWER).first().waitFor({ timeout: 30000 });
 	const conversation = await activeConversation(roomId);
 	assert(conversation, `${words}: the room has a conversation`);
 	await waitUntil(() => saves.some((save) => save.conversation === conversation && save.landed && save.body.includes(words) && save.body.includes(ANSWER)), `${words}: the page saved the answer`, 15000);
@@ -179,8 +179,10 @@ async function talk(page: Page, roomId: string, saves: Save[], words: string): P
 // the page sent from `savesFrom` on names the deleted conversation.
 async function onNewConversation(page: Page, roomId: string, deleted: string, words: string, saves: Save[], savesFrom: number, at: string): Promise<void> {
 	await waitUntil(async () => { const now = await activeConversation(roomId); return !!now && now !== deleted; }, `${at}: the room is on a new conversation`, 15000);
-	await waitUntil(async () => (await page.getByText(words).count()) === 0 && (await page.getByText(ANSWER).count()) === 0, `${at}: the deleted words leave the screen`, 20000);
-	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+	await waitUntil(async () => (await page.getByText(words).count()) === 0 && (await page.locator(".messages").getByText(ANSWER).count()) === 0, `${at}: the deleted words leave the screen`, 20000);
+	// Also the room's own line in the sidebar, which holds its last answer; another room's may hold the same words. Said at the end, so the rows after it are still tried.
+	await waitUntil(async () => (await page.locator(`.rooms-sidebar [data-room="${roomId}"]`).getByText(ANSWER).count()) === 0, `${at}: the deleted answer leaves the room's line in the sidebar`, 20000).catch((error: Error) => { leftInSidebar.push(error.message); });
+	await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 	const fresh = await activeConversation(roomId);
 	// The page goes on in the new conversation: a message there is answered and saved there.
 	await talk(page, roomId, saves, `${at}: after the delete.`);
@@ -189,6 +191,8 @@ async function onNewConversation(page: Page, roomId: string, deleted: string, wo
 	same(intoDeleted.length, 0, `${at}: saves into the deleted conversation (${JSON.stringify(intoDeleted.map((save) => ({ landed: save.landed, body: save.body.slice(0, 300) })))})`);
 	assert((await page.getByText(CONVERSATION_NOT_DELETED).count()) === 0, `${at}: no line says it couldn't be deleted`);
 }
+
+const leftInSidebar: string[] = [];
 
 async function row(name: string, run: () => Promise<void>): Promise<void> {
 	await run();
@@ -255,8 +259,8 @@ try {
 		await row(`W1 Room settings: the row reads "${DELETE_CONVERSATION}" with its line, its button asks the same question, and no word says Forget`, async () => {
 			const roomId = roomIds.get(ROOMS.words)!;
 			const { page, close, deletes, saves } = await openRoom(browser, ROOMS.words, "computer");
-			await talk(page, roomId, saves, "Words for Room settings.");
-			await page.locator('button[aria-label="Room settings"]').first().click();
+			const deleted = await talk(page, roomId, saves, "Words for Room settings.");
+			await openSettingsHere(page);
 			await page.waitForSelector(".rs-shell", { timeout: 10000 });
 			await page.locator(".settings-dialog").getByText("Archive or delete", { exact: true }).first().click();
 			const pane = page.locator(".room-session-section");
@@ -268,6 +272,16 @@ try {
 			same(await questionWords(page), QUESTION, "the row's question");
 			await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
 			same(deletes.length, 0, "deletes a Cancel from the row sent");
+			assert(await pane.isVisible(), "Cancel leaves Room settings open");
+			// The yes stays in the room, as the menu's does, and says that it worked and what stays.
+			const from = saves.length;
+			await pane.getByRole("button", { name: DELETE_CONVERSATION, exact: true }).click();
+			await page.getByRole("alertdialog").getByRole("button", { name: DELETE_CONVERSATION, exact: true }).click();
+			await page.getByText(CONVERSATION_DELETED_NOTICE).waitFor({ timeout: 10000 });
+			await page.getByText(CONVERSATION_DELETED_KEPT, { exact: true }).waitFor({ timeout: 5000 });
+			await page.locator(".settings-dialog").waitFor({ state: "detached", timeout: 5000 });
+			await onNewConversation(page, roomId, deleted, "Words for Room settings.", saves, from, "from Room settings");
+			same(deletes.length, 1, "deletes the yes from the row sent");
 			await close();
 		});
 
@@ -403,6 +417,7 @@ try {
 	} finally {
 		await browser.close();
 	}
+	assert(leftInSidebar.length === 0, `deleted words stand in the sidebar: ${leftInSidebar.join("; ")}`);
 	console.log("delete-conversation-ui smoke: ok");
 } catch (error) {
 	console.error(serverOutput.join("").split("\n").filter((line) => !line.includes("token=")).join("\n").slice(-6000));

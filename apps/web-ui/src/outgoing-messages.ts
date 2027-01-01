@@ -1,6 +1,9 @@
 import { MAX_LINE_ENTRIES_EACH, MAX_QUEUED_MESSAGE_CHARS } from "../../web-server/src/held-message-limits";
 import { bubbleIdOf } from "../../web-server/src/steer-route";
 import { type MessageSender, readMessageSender, readShownPrompt } from "../../web-server/src/thread-items-by-id";
+import type { BoxAnswer } from "./job-answer-box";
+import type { ReplyQuote } from "./reply-quote";
+import type { ChatItem } from "./types";
 import { ANOTHER_ROOM, startsWithPick, type MentionPick } from "./mention-popover";
 
 /**
@@ -24,7 +27,8 @@ import { ANOTHER_ROOM, startsWithPick, type MentionPick } from "./mention-popove
  * too (`keptChanges`), so a reload or a closed window loses none. A message
  * that failed or that the room refused is one too, marked not sent
  * (`notSent`), with Try again. Words that left the box never go back into it
- * by themselves: only the person's own Edit puts them there.
+ * by themselves: the person's own Edit puts them there, or their Stop of the
+ * answer they waited for, when the box is empty.
  *
  * Each message shows as its own "Queued" bubble under the answer until the
  * room takes it; the bubble is drawn from this list and never saved. A
@@ -284,6 +288,12 @@ export interface BoxDraft {
 	text: string;
 	asking: string | null;
 	note?: BoxNote;
+	/** The long job's question the text answers (job-answer-box.ts); none for the room. */
+	answers?: BoxAnswer | null;
+	/** When the text was begun: brought back later, it still goes where it was meant to go (question-keys.ts). */
+	begun?: number;
+	/** What the message replies to (reply-box.ts). */
+	quotes?: readonly ReplyQuote[];
 }
 
 /**
@@ -302,6 +312,14 @@ export function boxIsNote(box: BoxDraft): boolean {
 	return !!box.note && box.asking === null && startsWithPick(box.text, box.note.picks);
 }
 
+/** Whether the box holds an answer to a long job's question. */
+const boxIsAnswer = (box: BoxDraft): boolean => !!box.answers && !!box.text.trim();
+
+/** Whether a box holds words and nothing they would lose if they went without it. What a later version adds to a box counts as such by itself. */
+export function boxIsWordsAlone({ text: _words, begun: _when, note, quotes, ...more }: BoxDraft): boolean {
+	return !note?.picks.length && !quotes?.length && Object.values(more).every((each) => each === null || each === undefined);
+}
+
 export const EMPTY_BOX: BoxDraft = { text: "", asking: null };
 
 /** A bubble under the answer: its words and what the person can do with it. */
@@ -318,10 +336,12 @@ export interface QueuedBubble {
 	chord: boolean;
 	/** Send now can send it now: no answer runs, or the person may stop the one that does. Else it waits for the answer's end. */
 	sendsNow: boolean;
-	/** The quiet words under it (waitingCaption, NOT_SENT_CAPTION, BEING_EDITED_CAPTION). */
+	/** The quiet words under it (waitingCaption, HELD_CAPTION, NOT_SENT_CAPTION, BEING_EDITED_CAPTION). */
 	caption: string;
 	/** Its answer failed or the room refused it. */
 	notSent: boolean;
+	/** Why it wasn't sent, drawn under it with the ways on: the newest failure's line alone. */
+	failed?: Extract<ChatItem, { kind: "system" }>;
 	/** The words of its send button. */
 	sendWords: string;
 	/** The files it names, by their names in the room's Attachments. */
@@ -349,7 +369,7 @@ export function queuedBubbles(list: readonly OutgoingMessage[], rooms: ReadonlyM
 		const toLine = lineTakes && held && !consult;
 		const notSent = held && message.notSent === true;
 		const edited = held && message.id === editing;
-		const caption = edited ? BEING_EDITED_CAPTION : notSent ? NOT_SENT_CAPTION : waitingCaption(held ? null : answerOf);
+		const caption = edited ? BEING_EDITED_CAPTION : notSent ? NOT_SENT_CAPTION : held ? HELD_CAPTION : waitingCaption(answerOf);
 		// A held message goes when its writer sends it on, not after the answer.
 		return { id: message.id, text: consult ? consult.question : message.text, ...(consult ? { asking: rooms.get(consult.roomId) ?? ANOTHER_ROOM } : {}), held, takeBack: TAKE_BACK_STATES.includes(message.state), chord: sendsNow && !toLine && message.id === first, sendsNow: !edited && (toLine || (sendsNow && message.state !== "line")), caption, notSent, sendWords: notSent ? TRY_AGAIN_WORDS : toLine ? "Send" : "Send now", files: message.files ?? [] };
 	});
@@ -360,13 +380,13 @@ export function laterIds(list: readonly OutgoingMessage[]): string[] {
 	return list.filter((message) => message.state === "later").map((message) => message.id);
 }
 
-/** What goes as the next message, in the order it was sent; one message, joined by blank lines. One longer than a queued message may be goes in parts: the rest follows its answer. */
-export function nextBatch(list: readonly OutgoingMessage[]): { ids: string[]; text: string; memoryOff: boolean } | null {
+/** What goes as the next message, in the order it was sent; one message, joined by blank lines. One longer than a queued message may be goes in parts: the rest follows its answer. `alone`: a message that replies to another goes on its own, as nothing in joined words says which of them does. */
+export function nextBatch(list: readonly OutgoingMessage[], alone: (id: string) => boolean = () => false): { ids: string[]; text: string; memoryOff: boolean } | null {
 	const batch: { ids: string[]; text: string; memoryOff: boolean } = { ids: [], text: "", memoryOff: false };
 	for (const message of list) {
 		if (message.state !== "next") continue;
 		const text = batch.ids.length ? `${batch.text}\n\n${message.text}` : message.text;
-		if (batch.ids.length && text.length > MAX_QUEUED_MESSAGE_CHARS) break;
+		if (batch.ids.length && (text.length > MAX_QUEUED_MESSAGE_CHARS || alone(message.id) || alone(batch.ids[0]!))) break;
 		batch.ids.push(message.id);
 		batch.text = text;
 		batch.memoryOff = offWins(batch, message);
@@ -389,6 +409,11 @@ export function cutSettling(list: readonly OutgoingMessage[]): boolean {
 	return list.some((message) => message.state === "next");
 }
 
+/** A message is on its way to being answered: from one answer to the next the room is at work all the while. */
+export function answerFollows(list: readonly OutgoingMessage[]): boolean {
+	return list.some((message) => message.state === "routing" || message.state === "waiting" || message.state === "next");
+}
+
 /** Queued for the running answer (Send now and Cmd/Ctrl+Enter send them now); held messages and the line's are not. */
 export function queuedForAnswer(list: readonly OutgoingMessage[]): OutgoingMessage[] {
 	return list.filter((message) => message.state !== "held" && message.state !== "line");
@@ -403,8 +428,8 @@ export function queuedForAnswer(list: readonly OutgoingMessage[]): OutgoingMessa
  * no message goes to another room than the one it was sent to.
  */
 export function boxWithHandBack(handed: ReadonlyArray<{ id: string; text: string; consult: Consult | null }>, box: BoxDraft): { box: BoxDraft; taken: string[]; held: string[] } {
-	// A note goes to the people in the room, never as a message: one handed back stays out of its words.
-	if (boxIsNote(box)) return { box, taken: [], held: handed.map((message) => message.id) };
+	// A note goes to the people in the room and an answer to a job, never as a message: one handed back stays out of its words.
+	if (boxIsNote(box) || boxIsAnswer(box)) return { box, taken: [], held: handed.map((message) => message.id) };
 	let goes = boxGoes(box);
 	const taken: string[] = [];
 	const held: string[] = [];
@@ -429,7 +454,7 @@ function boxGoes(box: BoxDraft): string | null | undefined {
 
 /** Whether Edit can put the message in the box, as `boxWithHandBack` would: an empty box, or one whose message goes where it goes. */
 export function boxTakes(message: { consult: Consult | null }, box: BoxDraft): boolean {
-	if (boxIsNote(box)) return false;
+	if (boxIsNote(box) || boxIsAnswer(box)) return false;
 	const goes = boxGoes(box);
 	return goes === undefined || (message.consult?.roomId ?? null) === goes;
 }
@@ -439,6 +464,8 @@ export const EDIT_NEEDS_BOX = "To edit it, send or clear what's in the box first
 
 /** Under each bubble the room has not taken. */
 export const WAITING_CAPTION = "Queued";
+/** Under a held message: Stop or a lost connection took it out of the queue, and it goes only when the person sends it, so it must not read as one that will go. */
+export const HELD_CAPTION = "Not sent yet";
 /** Under a message whose answer failed or that the room refused: it waits for the person's Try again, Edit or Remove. */
 export const NOT_SENT_CAPTION = "Not sent";
 /** Under a held message whose words the person took into the box to edit. */
@@ -446,6 +473,8 @@ export const BEING_EDITED_CAPTION = "Being edited";
 /** A not-sent message's send button. */
 export const TRY_AGAIN_WORDS = "Try again";
 /** The caption under a bubble the room has not taken: with whose answer it waits for, when that is another person's and they have a name. */
+/** A message written on a phone without a connection. */
+export const WAITS_FOR_CONNECTION_CAPTION = "Waits for the connection";
 export const waitingCaption = (answerOf: string | null): string => (answerOf ? `${WAITING_CAPTION}, goes after ${answerOf}'s answer` : WAITING_CAPTION);
 /** Send's hover while the room answers and files are staged: a queued message carries words only. */
 export const QUEUE_REFUSED_FILES = "Send files once the answer ends";
@@ -500,10 +529,12 @@ export function goesToLine(answering: boolean, answeringOther: boolean, waiting:
 /** Under each message waiting in the room's line. */
 export const LINE_CAPTION = "Waiting";
 
-/** The jump button's words: other people's new messages when any came, else new text of the answer, else the latest. */
-export function jumpWords(newMessages: number, answering: boolean): string {
-	if (newMessages > 0) return `↓ ${newMessages} new message${newMessages === 1 ? "" : "s"}`;
-	return answering ? "↓ New text" : "↓ Latest";
+/** The jump button's words: a question that waits for a press, else a reminder that is due, else other people's new messages when any came, else new text of the answer, else the latest. */
+export function jumpWords(newMessages: number, answering: boolean, asks: boolean, reminder?: string): string {
+	if (asks) return "Show the question";
+	if (reminder !== undefined) return reminder;
+	if (newMessages > 0) return `${newMessages} new message${newMessages === 1 ? "" : "s"}`;
+	return answering ? "New text" : "Latest";
 }
 
 /** Why the room's line did not take a message or a change, in the sender's words. */

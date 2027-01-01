@@ -4,9 +4,26 @@
 # release-archive tree (app/ + vendor/) staged by scripts/package.mjs.
 appId: com.exxeta.exxperts
 productName: exxperts
+# What Windows shows as publisher and in the setup's properties; package.json's
+# own description is for people who work on the code.
+extraMetadata:
+  author:
+    name: Exxeta AG
+  description: exxperts
 directories:
   output: dist-app
   buildResources: build
+# Electron's ways to hand its program a script from outside, shut: the process that may read what stands on a Mac's
+# screen (src/sight-process.ts) has a permission that nothing else on the computer should be able to borrow, and the app itself
+# uses none of them.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  # They change the program, which macOS then takes for damaged: a build without a certificate signs itself again.
+  resetAdHocDarwinSignature: true
 # The shell has no production dependencies, but electron-builder resolves the
 # npm WORKSPACE root via the lock file and would pack the repo's entire
 # hoisted node_modules into the asar (seen: a 1.3 GB app); the server payload
@@ -48,11 +65,32 @@ mac:
   category: public.app-category.productivity
   icon: build/icon.icns
   identity: null
+  # Conversation mode: macOS shows this the first time a room asks to listen.
+  extendInfo:
+    NSMicrophoneUsageDescription: exxperts listens only while you hold a conversation with a room. Speech is transcribed on this computer and never leaves it.
   target:
     - target: dmg
       arch: [arm64]
     - target: zip
       arch: [arm64]
+# The window of the opened download. scripts/generate-installer-art.mts draws its
+# picture, with the arrow between these two places.
+dmg:
+  title: exxperts
+  background: build/dmg-background.png
+  iconSize: 128
+  iconTextSize: 13
+  window:
+    width: 640
+    height: 400
+  contents:
+    - x: 180
+      y: 190
+      type: file
+    - x: 460
+      y: 190
+      type: link
+      path: /Applications
 # Unsigned by default (local builds, incl. cross-builds from macOS, need no
 # credentials); CI builds natively on a Windows runner and signs via the
 # electron-builder-win-signed.yml overlay (Azure Trusted Signing). The
@@ -66,9 +104,62 @@ win:
       arch: [x64]
     - target: nsis
       arch: [x64]
+# deb for Ubuntu, Debian and what is built on them: its install writes the
+# AppArmor profile that newer Ubuntu asks of a program with a sandbox. AppImage
+# for the others. Both update through the app (updater.ts).
+linux:
+  executableName: exxperts
+  # The window, its entry in the menu and the keys for every program under
+  # Wayland find each other by this one name (desktopName in package.json).
+  syncDesktopName: true
+  icon: build/linux-icons
+  maintainer: Exxeta AG <https://github.com/EXXETA/exxperts/issues>
+  vendor: Exxeta AG
+  category: Office
+  synopsis: Rooms that know your work
+  # Also the line under the name in the menu.
+  description: Rooms that know your work
+  # The AppImage writes an entry of its own with the same words (src/linux.ts).
+  desktop:
+    entry:
+      GenericName: AI assistant
+      GenericName[de]: KI-Assistent
+      GenericName[fr]: Assistant IA
+      GenericName[es]: Asistente de IA
+      GenericName[it]: Assistente IA
+      Comment[de]: Räume, die deine Arbeit kennen
+      Comment[fr]: Des salons qui connaissent votre travail
+      Comment[es]: Salas que conocen tu trabajo
+      Comment[it]: Stanze che conoscono il tuo lavoro
+      Keywords: AI;KI;IA;assistant;chat;rooms;memory;notes;
+  target:
+    - target: deb
+      arch: [x64]
+    - target: AppImage
+      arch: [x64]
+deb:
+  # Rooms run commands on their own only inside bubblewrap, and lock keys and sign-ins through secret-tool.
+  recommends: [bubblewrap, libsecret-tools]
+  # It never installs its own update (src/updater.ts), so latest-linux.yml names only the AppImage.
+  publish: null
+  packageCategory: utils
+  fpm:
+    # What a package installer shows before it installs.
+    - |-
+      --description=Rooms that know your work
+      Make a room for a client, a trip or your finances. It learns as you chat, and you see and edit the notes it keeps.
+
+      Your notes live in a file on your computer, and you choose the AI that answers.
+    # What the software centre says about it once it is installed.
+    - installer/com.exxeta.exxperts.metainfo.xml=/usr/share/metainfo/com.exxeta.exxperts.metainfo.xml
+# The runtime that needs no libfuse2, which newer systems no longer bring.
+toolsets:
+  appimage: 1.0.3
 nsis:
   oneClick: true
   deleteAppDataOnUninstall: false
   artifactName: exxperts-setup-${version}.${ext}
   shortcutName: exxperts
   uninstallDisplayName: exxperts
+  # What the setup looks like; its pictures are drawn into build/setup.
+  include: installer/setup-window.nsh

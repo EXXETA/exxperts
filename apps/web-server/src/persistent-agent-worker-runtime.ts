@@ -5,10 +5,14 @@ import {
 	SessionManager,
 	type CreateAgentSessionOptions,
 } from "@exxeta/exxperts-runtime";
+import { addCallUsage, type CallUsage, callUsageOf } from "./call-usage.js";
 import { type CallKind, callCacheRetention } from "./memory-call-cache.js";
+import { withoutLongBlanks } from "./long-blanks.js";
 import { roomLoaderSettings } from "./room-loader-settings.js";
+import { stopRepeatingAnswers } from "./repeating-answer.js";
 import { endRoomSession } from "./room-session-end.js";
-import { serverHooks } from "./server-hooks.js";
+import { promptOptions } from "./server-hooks.js";
+import { refuseOverSpendingLimit } from "./spending-limit.js";
 import { modelCallMetadata, type UsageKind } from "./usage-log.js";
 
 type RuntimeModel = NonNullable<CreateAgentSessionOptions["model"]>;
@@ -73,14 +77,7 @@ export interface IsolatedPersistentAgentWorkerInput<TModelLock extends { provide
 
 export interface IsolatedPersistentAgentWorkerResult {
 	text: string;
-	usage?: {
-		input?: number;
-		output?: number;
-		cacheRead?: number;
-		cacheWrite?: number;
-		totalTokens?: number;
-		cost?: number;
-	};
+	usage?: CallUsage;
 	/** Stop reason of the last assistant message ("stop", "length", "error", "aborted"). */
 	stopReason?: string;
 	/**
@@ -101,18 +98,6 @@ function textFromMessageParts(content: unknown): string {
 		.map((part: any) => part.text)
 		.join("\n")
 		.trim();
-}
-
-function workerUsageFromMessageUsage(usage: any): IsolatedPersistentAgentWorkerResult["usage"] | undefined {
-	if (!usage) return undefined;
-	return {
-		input: usage.input ?? 0,
-		output: usage.output ?? 0,
-		cacheRead: usage.cacheRead ?? 0,
-		cacheWrite: usage.cacheWrite ?? 0,
-		totalTokens: usage.totalTokens ?? 0,
-		cost: usage.cost?.total ?? 0,
-	};
 }
 
 /**
@@ -185,6 +170,8 @@ export async function runIsolatedPersistentAgentWorker<TModelLock extends { prov
 	if (!requested || requested.provider !== model.provider || requested.id !== model.id) {
 		throw new Error(`${workerLabel} must use ${model.provider}/${model.id}`);
 	}
+	// Every call made beside an answer (learning, Memorize, Review, Remember, a question to other rooms) starts here.
+	if (input.attribution) await refuseOverSpendingLimit(input.attribution.agent, model.provider);
 
 	const loader = new DefaultResourceLoader({
 		cwd: input.cwd,
@@ -274,6 +261,8 @@ export async function runIsolatedPersistentAgentWorker<TModelLock extends { prov
 			throw new Error(`${workerLabel} isolated worker has registered tools: ${registeredToolNames.join(", ")}`);
 		}
 
+		// Notes of a small AI went round in circles for eight minutes, and an AI that answers one at a time kept the chat waiting.
+		stopRepeatingAnswers(created.session);
 		created.session.subscribe((event: any) => {
 			// Only the provider's own events count: the runtime announces the
 			// turn and the prompt before it calls the provider, and some
@@ -300,21 +289,9 @@ export async function runIsolatedPersistentAgentWorker<TModelLock extends { prov
 			if (typeof event.message.errorStatus === "number") errorStatus = event.message.errorStatus;
 			if (typeof event.message.errorType === "string") errorType = event.message.errorType;
 			const partText = textFromMessageParts(event.message.content);
-			if (partText) text = [text, partText].filter(Boolean).join("\n\n");
-			const messageUsage = workerUsageFromMessageUsage(event.message.usage);
+			if (partText) text = [text, withoutLongBlanks(partText)].filter(Boolean).join("\n\n");
 			// Sum across assistant messages so multi-message turns account fully.
-			if (messageUsage) {
-				usage = usage
-					? {
-						input: (usage.input ?? 0) + (messageUsage.input ?? 0),
-						output: (usage.output ?? 0) + (messageUsage.output ?? 0),
-						cacheRead: (usage.cacheRead ?? 0) + (messageUsage.cacheRead ?? 0),
-						cacheWrite: (usage.cacheWrite ?? 0) + (messageUsage.cacheWrite ?? 0),
-						totalTokens: (usage.totalTokens ?? 0) + (messageUsage.totalTokens ?? 0),
-						cost: (usage.cost ?? 0) + (messageUsage.cost ?? 0),
-					}
-					: messageUsage;
-			}
+			usage = addCallUsage(usage, callUsageOf(event.message.usage));
 		});
 		// Aborting an idle session doesn't stop the prompt that follows: a signal aborted while the session was set up ends the run here, before any model call.
 		if (input.signal?.aborted) throw new IsolatedPersistentAgentWorkerTurnError(workerLabel, "aborted", undefined);
@@ -336,7 +313,7 @@ export async function runIsolatedPersistentAgentWorker<TModelLock extends { prov
 		};
 		armIdle(typeof input.firstIdleTimeoutMs === "number" && input.firstIdleTimeoutMs > 0 ? input.firstIdleTimeoutMs : (idleTimeoutMs ?? 0) * 2);
 		try {
-			await created.session.prompt(input.triggerPrompt, serverHooks().promptOptions?.());
+			await created.session.prompt(input.triggerPrompt, promptOptions());
 		} finally {
 			if (timer) clearTimeout(timer);
 			if (idleTimer) clearTimeout(idleTimer);

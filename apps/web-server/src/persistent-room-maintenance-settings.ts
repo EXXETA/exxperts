@@ -3,6 +3,7 @@ import path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
 import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
+import { savedTextOrThrow } from "./saved-text.js";
 
 /**
  * Per-room memory-maintenance preferences.
@@ -117,8 +118,18 @@ export function persistentRoomMaintenanceSettingsPath(agentIdRaw: string, option
 export function readPersistentRoomMaintenanceSettings(agentIdRaw: string, options: PersistentRoomMaintenanceSettingsStorageOptions = {}): PersistentRoomMaintenanceSettings {
 	const settingsPath = persistentRoomMaintenanceSettingsPath(contentRoomOf(String(agentIdRaw ?? "").trim()), options);
 	try {
-		if (!fs.existsSync(settingsPath)) return { ...DEFAULT_SETTINGS };
-		const raw = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
+		return settingsToChange(settingsPath);
+	} catch {
+		return { ...DEFAULT_SETTINGS };
+	}
+}
+
+/** What the file holds, for the next change to it. Throws where the disk doesn't give it just now: a change would put back every other setting. */
+function settingsToChange(settingsPath: string): PersistentRoomMaintenanceSettings {
+	const text = savedTextOrThrow(settingsPath);
+	if (text === null) return { ...DEFAULT_SETTINGS };
+	try {
+		const raw = JSON.parse(text);
 		if (!raw || typeof raw !== "object" || raw.schemaVersion !== 1) return { ...DEFAULT_SETTINGS };
 		return {
 			schemaVersion: 1,
@@ -143,8 +154,8 @@ export function writePersistentRoomMaintenanceSettings(agentIdRaw: string, input
 	if (input?.memoryBudgetTokens !== undefined && (typeof input.memoryBudgetTokens !== "number" || !Number.isFinite(input.memoryBudgetTokens))) throw new Error("memoryBudgetTokens must be a number");
 	if (input?.memoryBudgetSettled !== undefined && typeof input.memoryBudgetSettled !== "boolean") throw new Error("memoryBudgetSettled must be a boolean");
 	if (input?.memoryBudgetSettledTo !== undefined && (typeof input.memoryBudgetSettledTo !== "number" || !Number.isFinite(input.memoryBudgetSettledTo))) throw new Error("memoryBudgetSettledTo must be a number");
-	const current = readPersistentRoomMaintenanceSettings(agentIdRaw, options);
 	const settingsPath = persistentRoomMaintenanceSettingsPath(agentIdRaw, options);
+	const current = settingsToChange(settingsPath);
 	const settings: PersistentRoomMaintenanceSettings = {
 		schemaVersion: 1,
 		fastPathSecondApproval: input?.fastPathSecondApproval !== undefined ? input.fastPathSecondApproval as boolean : current.fastPathSecondApproval,

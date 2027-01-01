@@ -1,17 +1,22 @@
 import type { FastifyRequest } from "fastify";
 
-import type { QuestionAuthority } from "./web-ui-context.js";
+import { type QuestionAuthority, questionAskedIn } from "./web-ui-context.js";
 import type { PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import type { AimedModel } from "./room-session-settings.js";
+import type { ReplyQuote } from "../../web-ui/src/reply-quote.js";
+import { quotesField, withQuotesShown } from "./reply-quotes-store.js";
 import type { SteerRequest, SteerRouted } from "./steer-route.js";
 import { CONSULT_MAX_STACK_EXCHANGES } from "./consult.js";
 import { getPersistentAgentRuntimeState } from "./persistent-agent-store.js";
 import { isLinkedRoomId } from "./room-content-source.js";
 import { roomLinesReaderFor } from "./room-from-room.js";
+import { credentialRenewed } from "./model-call-causes.js";
 import { heldAsShown, type HeldMessage, holdWaitingOfThoseAway, type LineEntry, sendersMayUseRoom, stillWaiting } from "./room-held-words.js";
 import { itemsAsShown, withoutFailureDetails, type MessageAuthor, type RoomChange, sameAuthor, type MessageSender, type ShownPrompt, type ThreadItem } from "./thread-items-by-id.js";
+import { askedRoomsOf, type RoundTable } from "./round-table.js";
 import type { PersistentRoomBackgroundExecutionResult } from "./persistent-room-background-execution.js";
 import { NOT_YOURS_TO_ALLOW, type RunAccount, type ScheduledCardStand, scheduledCardStand } from "./scheduled-run-questions.js";
+import type { StepNow } from "./step-now-words.js";
 import { isSharedServer, roomRoleOf, roomSharingOf, serverHooks } from "./server-hooks.js";
 
 // In-process registry of live web (WS) room sessions, keyed by agent id. The
@@ -48,12 +53,28 @@ type PickShortening = {
 type PersistentRoomLiveSession = {
 	connectionId: string;
 	conversationId: string;
+	/** Desktop: this connection only hands over messages that waited, and goes: nobody looks at the room through it. */
+	handsOver: boolean;
 	/** Abort any in-flight turn and dispose the session (same machinery as the WS "abort" frame + disconnect cleanup). */
 	quiesceForBoundary: () => Promise<void>;
+	/** The messages its running answer holds from someone who may no longer write here become held messages, not sent. */
+	holdSteersAway: () => Promise<void>;
 	/** Best-effort info line to the connected client. */
 	notify: (message: string) => void;
 	/** Close the socket; its close handler releases the room lock. */
 	closeSocket: () => void;
+	/** The room is being deleted under this page (temporary-chats.ts): it is told so, its answer ends and it leaves. */
+	roomGone: () => Promise<void>;
+	/**
+	 * Lets another window in front of the person take this one's running answer: its question waits here, or the two are
+	 * the computer and a phone. This page is told the room is open elsewhere, and the answer goes on detached. Resolves
+	 * once it can be claimed; undefined when it stays. `onPhone`: the other window is a remote device's.
+	 */
+	handOver: (onPhone: boolean) => Promise<void> | undefined;
+	/** Desktop: since when nobody wrote here and nothing answered (epoch ms); null while the room is busy or not open yet (room-gives-way.ts). */
+	quietSince: () => number | null;
+	/** Desktop: leaves the room to its own task that came due, which this page is told as if it had opened the room during the run. Resolves once the lock is free. */
+	giveWay: (task: { name: string; runId: string }) => Promise<void>;
 	/**
 	 * Moves this connection's conversation to another model between turns:
 	 * the session is disposed, the conversation switched on disk, and a new
@@ -103,6 +124,8 @@ type DetachedCookingTurnHandle = {
 	/** A keyed turn's question (thread-items-by-id.ts): its id and its file chips, so the page puts back a question by id, words or none; absent for an old-style turn and a Try again. `userText` is then the bubble's words. */
 	readonly promptId?: string;
 	readonly promptFiles?: ShownPrompt["files"];
+	/** When the call began that the message was said in. */
+	readonly promptCall?: number;
 	settled: boolean;
 	/** Who answers the turn's questions, when a page's message started it on a shared server. */
 	readonly asker?: Asker;
@@ -127,9 +150,9 @@ type DetachedCookingTurnHandle = {
 	/** When the turn began (epoch ms), so a restored prompt bubble carries the time it was sent rather than the time it was repaired. */
 	readonly startedAt?: number;
 	/** Record who now owns the room-lock record (an ordinary web-over-web takeover) and how to release it; a previous claimant's release is invoked owner-checked, which only stops its now-pointless heartbeat, and the previous holder, ADOPTER or still-binding CLAIMANT, is told it was displaced through the hook it registered here (an adopter upgrades the hook at adopt time), so no window is ever left silently lock-less. */
-	claim: (connectionId: string, releaseLock: () => void, onDisplaced: () => void) => void;
+	claim: (connectionId: string, releaseLock: () => void, onDisplaced: (onPhone: boolean) => void, onPhone: boolean) => void;
 	/** Route future turn frames to `sink`; a question for the asker alone comes with each page's own copy. Returns false for a stale claimant or a settled turn. */
-	adopt: (connectionId: string, sink: (frame: string, perPage?: PageFrame) => void, hooks: { onSettled: () => void; onDisplaced: () => void }) => boolean;
+	adopt: (connectionId: string, sink: (frame: string, perPage?: PageFrame) => void, hooks: { onSettled: () => void; onDisplaced: (onPhone: boolean) => void }) => boolean;
 	/** The adopter left (or died) mid-cook: back to detached cooking with the away limits re-armed, unless they still run, and frames buffer-only. No-op for a stale claimant. */
 	redetach: (connectionId: string) => void;
 	/** The adopter is ready for live frames (its replay is done): the away limits stand down, and the turn's questions reach it again, and any still open are asked again there. An adopter that cannot answer (a viewing-only device) is shown them and leaves them waiting for the person, and in a room on Auto without protection keeps the away limits running, or starts them again, since it can't stop the turn. No-op for a stale claimant. */
@@ -309,7 +332,7 @@ export function sendersFor(reader: RoomPerson | undefined): (author: MessageAuth
 
 /** The room's conversation items as the person of this request is shown them: who sent each message, no stored author, and on a shared server no failure line's Details. */
 function itemsShownTo(req: FastifyRequest, roomId: string, items: readonly unknown[]): unknown[] {
-	return itemsAsShown(isSharedServer() ? (withoutFailureDetails(items) as unknown[]) : items, sendersFor(pagePerson(req)), roomSharingOf(req, roomId).sharing?.withOthers === true, roomLinesReaderFor(roomId, Boolean((req as { exxRemoteDevice?: unknown }).exxRemoteDevice)));
+	return withQuotesShown(roomId, itemsAsShown(isSharedServer() ? (withoutFailureDetails(items) as unknown[]) : items, sendersFor(pagePerson(req)), roomSharingOf(req, roomId).sharing?.withOthers === true, roomLinesReaderFor(roomId, Boolean((req as { exxRemoteDevice?: unknown }).exxRemoteDevice))));
 }
 
 /**
@@ -324,7 +347,7 @@ function heldIsTheirs(req: FastifyRequest, roomId: string): (message: HeldMessag
 }
 
 /** A waiting message as a page is shown it: its words and files, when it joined, who sent it in the reader's words, and whether its answer has begun. */
-type ShownLineEntry = { id: string; text: string; files: ShownPrompt["files"]; at: number; sender: MessageSender; started?: true };
+type ShownLineEntry = { id: string; text: string; files: ShownPrompt["files"]; quotes?: ReplyQuote[]; at: number; sender: MessageSender; started?: true };
 
 /**
  * The waiting line as this request's person is shown it: everyone's messages, as the conversation shows a sent one, never
@@ -333,7 +356,7 @@ type ShownLineEntry = { id: string; text: string; files: ShownPrompt["files"]; a
 function lineShownTo(req: FastifyRequest, roomId: string, entries: readonly LineEntry[]): ShownLineEntry[] {
 	const senderOf = sendersFor(pagePerson(req));
 	const may = sendersMayUseRoom(roomId);
-	return stillWaiting(entries).filter((entry) => may(entry.author)).map((entry) => ({ id: entry.id, text: entry.shown?.text ?? entry.text, files: entry.shown?.files ?? [], at: entry.at, sender: senderOf(entry.author), ...(entry.claimed ? { started: true as const } : {}) }));
+	return stillWaiting(entries).filter((entry) => may(entry.author)).map((entry) => ({ id: entry.id, text: entry.shown?.text ?? entry.text, files: entry.shown?.files ?? [], ...quotesField(roomId, entry.id), at: entry.at, sender: senderOf(entry.author), ...(entry.claimed ? { started: true as const } : {}) }));
 }
 
 /**
@@ -346,9 +369,9 @@ function begunInLineOf(req: FastifyRequest, entries: readonly LineEntry[]): stri
 	return entries.filter((entry) => entry.began && sameAuthor(entry.author, who)).map((entry) => entry.id);
 }
 
-/** The held messages this request's person is shown: their own, by heldIsTheirs. */
-function heldShownTo(req: FastifyRequest, roomId: string, messages: readonly HeldMessage[]): HeldMessage[] {
-	return heldAsShown(messages.filter(heldIsTheirs(req, roomId)));
+/** The held messages this request's person is shown: their own, by heldIsTheirs. One that failed on a key or a sign-in replaced since stays not sent and says no more that it is refused. */
+function heldShownTo(req: FastifyRequest, roomId: string, messages: readonly HeldMessage[]): Array<HeldMessage & { quotes?: ReplyQuote[] }> {
+	return heldAsShown(messages.filter(heldIsTheirs(req, roomId))).map((message) => ({ ...message, ...(message.cause?.notice && credentialRenewed(message.cause.model?.provider ?? "") ? { cause: undefined } : {}), ...quotesField(roomId, message.id, message.from) }));
 }
 
 /**
@@ -576,6 +599,8 @@ const ROOM_HOST_ENDED = "room_host_ended";
 type ScheduledAsk = {
 	readonly runId: string;
 	readonly prompt: string;
+	/** An AI wrote the task's words (memory-off-marks.ts). */
+	readonly byAi?: boolean;
 	readonly signal?: AbortSignal;
 	/** Whose account the run's connector steps act under, recorded as the run starts (scheduled-run-questions.ts): whose connectors it may use, and who alone says yes to them. */
 	readonly account: RunAccount;
@@ -583,7 +608,7 @@ type ScheduledAsk = {
 	readonly onCut?: (spent: Pick<ScheduledAnswer, "model" | "usage">) => void;
 };
 /** What a scheduled answer through the host gives back: the conversation, the model it ran on, its text and what it spent. */
-type ScheduledAnswer = Pick<PersistentRoomBackgroundExecutionResult, "threadId" | "model" | "assistantText" | "usage" | "declinedQuestions">;
+type ScheduledAnswer = Pick<PersistentRoomBackgroundExecutionResult, "threadId" | "model" | "assistantText" | "usage" | "declinedQuestions" | "keptSteps" | "away">;
 
 /** A room's one live session on a shared server: the conversation it holds, and how a page joins it. */
 type RoomHost = {
@@ -679,6 +704,8 @@ type HeldConsult = {
 	started: { readonly targetDisplayName: string; readonly model: PersistentAgentModelLock } | null;
 	/** The answer so far, while it streams. */
 	text: string;
+	/** Several rooms asked at once: their answers so far, and how they compare (round-table.ts). */
+	table?: RoundTable;
 	outcome: ConsultOutcome;
 	readonly abort: AbortController;
 	/** Why it ended before its answer: its asker's Stop, or a refusal (their access ended, its time limit, the record dropped). */
@@ -735,6 +762,7 @@ function consultSnapshot(consult: HeldConsult): Record<string, unknown> {
 		...consult.card,
 		...(consult.started ? { targetDisplayName: consult.started.targetDisplayName, model: consult.started.model } : {}),
 		text: consult.text,
+		...(consult.table ? { table: consult.table } : {}),
 		phase: outcome.phase,
 		...(outcome.phase === "done" ? { end: outcome.end } : outcome.phase === "streaming" ? {} : { error: { message: outcome.message, ...(outcome.code ? { code: outcome.code } : {}) } }),
 	};
@@ -794,13 +822,73 @@ function watchConsults(roomId: string, conversationId: string, send: (consult: H
 	return () => consultWatchers.delete(watcher);
 }
 
-interface LandingWatcher { readonly roomId: string; readonly conversationId: string; readonly connectionId: string; readonly landed: () => void; readonly takesMessages: (now: boolean) => void; readonly deleted: (removedFrom: Readonly<Record<string, readonly string[]>>) => void }
+interface LandingWatcher { readonly roomId: string; readonly conversationId: string; readonly connectionId: string; readonly landed: () => void; readonly takesMessages: (now: boolean) => void; readonly answeringBeside: (answer: RunningBeside | null) => void; readonly deleted: (removedFrom: Readonly<Record<string, readonly string[]>>) => void; readonly filesChanged: () => void; readonly renamed: () => void; readonly heldChanged: () => void }
 const landingWatchers = new Set<LandingWatcher>();
 
 /** A window's connection hears, until the returned call, of its conversation: another connection's answer landed, when a message can't go (a shortening runs), and what a delete took. */
 function watchLandings(watcher: LandingWatcher): () => void {
 	landingWatchers.add(watcher);
 	return () => landingWatchers.delete(watcher);
+}
+
+/** An answer that runs on one of the person's screens: its connection, whether that is a paired device's, and the way to take it over (PersistentRoomLiveSession). */
+export interface RunningBeside {
+	readonly connectionId: string;
+	/** Where it shows now: another window may have taken it over since it began. */
+	readonly onPhone: () => boolean;
+	readonly session: PersistentRoomLiveSession;
+	/** The person's messages that wait in it. */
+	readonly queued: () => Array<{ id: string; text: string }>;
+	/** It was stopped and only winds down: no window waits for it as for a running one. */
+	readonly stopping: () => boolean;
+	/** The person's Stop, pressed on another of their windows. */
+	readonly stop: () => void;
+}
+const runningBeside = new Map<string, RunningBeside>();
+
+/** An answer began on this connection, or (null) ended: the conversation's other windows go along with it and keep what is written there. */
+export function tellAnswering(roomId: string, conversationId: string, connectionId: string, answer: Omit<RunningBeside, "connectionId"> | null): void {
+	const key = `${roomId}\n${conversationId}`;
+	const running = answer && { connectionId, ...answer };
+	if (running) runningBeside.set(key, running);
+	else if (runningBeside.get(key)?.connectionId === connectionId) runningBeside.delete(key);
+	else return;
+	for (const watcher of landingWatchers) if (watcher.roomId === roomId && watcher.conversationId === conversationId && watcher.connectionId !== connectionId) watcher.answeringBeside(running);
+}
+
+/** The ids of the messages that wait in the conversation's running answer, whichever connection it began on: one that came back sees them too. */
+export function waitingInAnswer(roomId: string, conversationId: string): string[] {
+	return runningBeside.get(`${roomId}\n${conversationId}`)?.queued().map(({ id }) => id) ?? [];
+}
+
+/** What waits in this connection's running answer changed: the conversation's other windows list it as it is now. */
+export function tellQueuedBeside(roomId: string, conversationId: string, connectionId: string): void {
+	const running = runningBeside.get(`${roomId}\n${conversationId}`);
+	if (running?.connectionId !== connectionId) return;
+	for (const watcher of landingWatchers) if (watcher.roomId === roomId && watcher.conversationId === conversationId && watcher.connectionId !== connectionId) watcher.answeringBeside(running);
+}
+
+/** A message of the conversation is held, sent on or removed on this connection: the other windows list what is held now. */
+export function tellHeldBeside(roomId: string, conversationId: string, connectionId: string): void {
+	for (const watcher of landingWatchers) if (watcher.roomId === roomId && watcher.conversationId === conversationId && watcher.connectionId !== connectionId) watcher.heldChanged();
+}
+
+/** The answer on another window, as a page is told of it: named where it is plain which of the person's screens it is. */
+export function besideShown(answer: RunningBeside | null, readerOnPhone: boolean): { screen: "window" | "phone" | "computer"; queued: Array<{ id: string; text: string }> } | null {
+	if (!answer || answer.stopping()) return null;
+	const onPhone = answer.onPhone();
+	return { screen: onPhone === readerOnPhone ? "window" : onPhone ? "phone" : "computer", queued: answer.queued() };
+}
+
+/** What a page is told as another one takes its room (`onPhone`: a paired device's), named where it is plain which of the person's screens that is. */
+export function displacedFrame(onPhone: boolean, readerOnPhone: boolean): Record<string, unknown> {
+	const to = isSharedServer() || onPhone === readerOnPhone ? undefined : onPhone ? "phone" : "computer";
+	return { type: "error", code: "room_displaced", ...(to ? { to } : {}), message: `This room is now open ${to ? `on your ${to}` : "in another window"}.` };
+}
+
+/** The answer that runs on another of the conversation's windows as this one opens. */
+export function answeringBeside(roomId: string, conversationId: string): RunningBeside | null {
+	return runningBeside.get(`${roomId}\n${conversationId}`) ?? null;
 }
 
 /** An answer has landed: the windows of its conversation that did not show it as it ran (`shownOn`) show it now. */
@@ -811,6 +899,16 @@ function tellLanded(roomId: string, conversationId: string, shownOn: readonly st
 /** What a delete took, by the conversation that held it: each window of the conversation, the one that asked too, takes it off its screen. */
 function tellDeleted(roomId: string, conversationId: string, removedFrom: Readonly<Record<string, readonly string[]>>): void {
 	for (const watcher of landingWatchers) if (watcher.roomId === roomId && watcher.conversationId === conversationId) watcher.deleted(removedFrom);
+}
+
+/** The room's Files changed by a page's own press: every window of the room lists them again, whichever screen the press was on. */
+export function tellFilesChanged(roomId: string): void {
+	for (const watcher of landingWatchers) if (watcher.roomId === roomId) watcher.filesChanged();
+}
+
+/** The room's AI gave it another name: every window of the room reads its name and door again, and its Files, whose folder went along. */
+export function tellRoomRenamed(roomId: string): void {
+	for (const watcher of landingWatchers) if (watcher.roomId === roomId) watcher.renamed();
 }
 
 /** Whether the conversation takes messages now: each of its windows hears. */
@@ -844,8 +942,10 @@ function dropConsultsOfConversation(roomId: string, conversationId: string): voi
 
 /** Drops every consult asked from this room or of it: it was archived or deleted. */
 function dropConsultsOfRoom(roomId: string): void {
-	for (const consult of [...heldConsults]) if (consult.roomId === roomId || consult.targetRoomId === roomId) dropConsult(consult);
+	for (const consult of [...heldConsults]) if (consultTouches(consult, roomId)) dropConsult(consult);
 }
+
+const consultTouches = (consult: HeldConsult, roomId: string): boolean => consult.roomId === roomId || askedRoomsOf(consult.targetRoomId).includes(roomId);
 
 type ConsultHolder = { readonly person: string; readonly space: string };
 
@@ -855,7 +955,7 @@ function heldBy(consult: HeldConsult, by: ConsultHolder): boolean {
 
 /** Ends and drops every consult this person asked from this room or of it, each with the refusal: their access to it has ended. */
 function endConsultsOf(roomId: string, by: ConsultHolder, refusal: ConsultRefusal): void {
-	for (const consult of [...heldConsults]) if ((consult.roomId === roomId || consult.targetRoomId === roomId) && heldBy(consult, by)) dropConsult(consult, refusal);
+	for (const consult of [...heldConsults]) if (consultTouches(consult, roomId) && heldBy(consult, by)) dropConsult(consult, refusal);
 }
 
 /** Ends and drops every consult this person holds, in every room, running or ended: they were switched off. */
@@ -895,6 +995,11 @@ function holdWordsAwayEverywhere(): void {
 	}
 }
 
+/** Desktop: a phone was unpaired, set to viewing only, or a room hidden from phones: what it sent into a running answer, and no answer took yet, goes nowhere. */
+function holdPhoneWordsAway(): void {
+	for (const answering of [...persistentRoomLiveSessions.values(), ...detachedCookingTurnHandles.values()]) void answering.holdSteersAway().catch(() => {});
+}
+
 /**
  * Stops the room's running answer, with its pages open or after they all
  * left, as a Stop does: for a private conversation whose person lost the
@@ -911,7 +1016,7 @@ function cutAnswerOf(roomId: string): void {
  * to end them all once nobody can answer, what it does when a page joins or leaves the room (roomPagesChanged), and,
  * for a scheduled run's answer, the look that declines its account's cards once that person may no longer use the room.
  */
-type RoomQuestions = { readonly asker: Asker | undefined; readonly waiting: () => boolean; readonly nobodyCanAnswer: (sentence: string) => void; readonly pagesChanged: () => void; readonly accountLooked?: () => void };
+type RoomQuestions = { readonly asker: Asker | undefined; readonly waiting: () => boolean; readonly nobodyCanAnswer: (sentence: string) => void; readonly pagesChanged: () => void; /** The cards that wait, and whether someone who can answer has them on a screen. */ readonly cards?: () => { cards: Array<{ id: string; payload: Record<string, unknown> }>; watched: boolean }; /** What the oldest card asks, for a scheduled run, whose cards are held by their own list (scheduled-run-questions.ts). */ readonly asks?: () => string | undefined; /** The step the answer is at. */ readonly stepNow?: () => StepNow | undefined; readonly accountLooked?: () => void };
 
 // One running answer per room (the room lock, or the room's host), each held from its start to its settle.
 const runningQuestions = new Map<string, RoomQuestions>();
@@ -981,9 +1086,22 @@ function waitsForAnswerOf(roomId: string, req: FastifyRequest): boolean {
 	return who !== undefined && who.person === asker.who.person && who.space === asker.who.space;
 }
 
+/** What the oldest open card of the room's running answer asks, in the card's own title, a mail's with who it goes to: only for a person `waitsForAnswerOf` says it waits for. */
+function questionAskedOf(roomId: string): string | undefined {
+	return runningQuestions.get(roomId)?.asks?.() ?? questionAskedIn(openCardsOf(roomId).cards[0]?.payload);
+}
+
+/** The step the room's running answer is at, none while it writes. */
+const stepNowOf = (roomId: string): StepNow | undefined => runningQuestions.get(roomId)?.stepNow?.();
+
 /** Whether a card of the room's running answer waits now, whoever may answer it: a scheduled run through the room's host is set aside while one does. */
 function cardWaitsIn(roomId: string): boolean {
 	return runningQuestions.get(roomId)?.waiting() === true;
+}
+
+/** The cards of the room's running answer that wait now, for the person's phone (phone/phone-notices.ts). */
+function openCardsOf(roomId: string): ReturnType<NonNullable<RoomQuestions["cards"]>> {
+	return runningQuestions.get(roomId)?.cards?.() ?? { cards: [], watched: false };
 }
 
 /** What the model is told of its questions once the person who asked for the answer lost the room. */
@@ -1024,5 +1142,5 @@ function liveRoomIds(): string[] {
 	return [...new Set([...roomHosts.keys(), ...[...detachedCookingTurnHandles].filter(([, handle]) => !handle.settled).map(([roomId]) => roomId)])];
 }
 
-export { messageOnItsWayIn, watchMessagesOnTheirWay, askerInRoom, sameAsker, cardStandFor, cardWaitsIn, cutAnswerOf, notYoursFrame, endQuestionsOf, roomPagesChanged, trackRoomQuestions, waitsForAnswerOf, liveRoomIds, answersFor, answersLast, askedByOf, askerOf, authorOfPerson, CONSULT_TOO_LONG, consultRunningIn, consultShownOn, consultShownTo, consultHolders, consultSnapshot, dropConsult, dropConsultsLeftBehind, dropConsultsOfConversation, dropConsultsOfRoom, endConsultsOf, endConsultsOfPerson, heldConsultOf, heldIsTheirs, heldShownTo, holdConsult, itemsShownTo, OWNER_AND_EDITORS, pagePerson, questionFor, readConsultCard, sendConsultFrame, sendersFrame, watchConsults, watchLandings, tellDeleted, tellLanded, tellTakesMessages, ROOM_HOST_ENDED, DETACHED_TURN_LIMIT_MS, DETACHED_TURN_SILENCE_MS, REATTACH_REPLAY_CAP_BYTES, SWITCH_WHILE_ANSWERING_MESSAGE, TEST_INTROSPECTION_ENABLED, createRoomSocket, detachedCookingRooms, detachedCookingTurnHandles, hostHoldingRoom, persistentRoomLiveSessions, reattachBufferProbe, roomHosts, roomQuietSpell, shortenRoomQuietSpellForSmoke, begunInLineOf, holdWordsAwayEverywhere, holdWordsAwayIn, lineShownTo, hearConversationDeleted, pagesOnConversation };
+export { messageOnItsWayIn, watchMessagesOnTheirWay, askerInRoom, sameAsker, cardStandFor, cardWaitsIn, openCardsOf, cutAnswerOf, notYoursFrame, endQuestionsOf, roomPagesChanged, trackRoomQuestions, waitsForAnswerOf, questionAskedOf, stepNowOf, liveRoomIds, answersFor, answersLast, askedByOf, askerOf, authorOfPerson, CONSULT_TOO_LONG, consultRunningIn, consultShownOn, consultShownTo, consultHolders, consultSnapshot, dropConsult, dropConsultsLeftBehind, dropConsultsOfConversation, dropConsultsOfRoom, endConsultsOf, endConsultsOfPerson, heldConsultOf, heldIsTheirs, heldShownTo, holdConsult, itemsShownTo, OWNER_AND_EDITORS, pagePerson, questionFor, readConsultCard, sendConsultFrame, sendersFrame, watchConsults, watchLandings, tellDeleted, tellLanded, tellTakesMessages, ROOM_HOST_ENDED, DETACHED_TURN_LIMIT_MS, DETACHED_TURN_SILENCE_MS, REATTACH_REPLAY_CAP_BYTES, SWITCH_WHILE_ANSWERING_MESSAGE, TEST_INTROSPECTION_ENABLED, createRoomSocket, detachedCookingRooms, detachedCookingTurnHandles, hostHoldingRoom, persistentRoomLiveSessions, reattachBufferProbe, roomHosts, roomQuietSpell, shortenRoomQuietSpellForSmoke, begunInLineOf, holdPhoneWordsAway, holdWordsAwayEverywhere, holdWordsAwayIn, lineShownTo, hearConversationDeleted, pagesOnConversation };
 export type { Asker, ConsultRefusal, HeldConsult, RoomPerson, DetachedCookingTurnHandle, PageFrame, PersistentRoomLiveSession, PickShortening, RoomHost, RoomPage, RoomSocket, ScheduledAnswer, ScheduledAsk, ShownLineEntry, TurnRecord, WaitingMessage };

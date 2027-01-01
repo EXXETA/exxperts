@@ -141,12 +141,12 @@ export class RememberTooLargeError extends Error {
 
 /** The sentence a Remember gets when the memory model's window cannot hold even the notes. */
 export function rememberWindowTooSmallMessage(model: { provider: string; model: string; label?: string }): string {
-	return `This conversation is too long for ${modelName(model)} to remember next to this room's memory, even read in parts. Choose a Memory model that can read more at once in Room settings, Model, then Generate again. Nothing was saved.`;
+	return `This conversation is too long for ${modelName(model)} to remember next to this room's memory, even read in parts. Choose a Memory model that can read more at once in Room settings, General, then Generate again. Nothing was saved.`;
 }
 
 /** The sentence a Remember gets when the model's reply to part of the conversation is cut before its first line at every size: the same model would meet it again. */
 export function rememberNoLineMessage(model: { provider: string; model: string; label?: string }): string {
-	return `${modelName(model)} could not write notes for part of this conversation. Choose another Memory model in Room settings, Model, then Generate again. Nothing was saved.`;
+	return `${modelName(model)} could not write notes for part of this conversation. Choose another Memory model in Room settings, General, then Generate again. Nothing was saved.`;
 }
 
 // --- Cutting the conversation --------------------------------------------------

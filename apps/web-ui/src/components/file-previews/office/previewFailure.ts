@@ -27,7 +27,6 @@ const TOO_BIG_CODES = new Set<PreviewFailureCode>([
   "office-too-large-expanded",
   "office-too-many-entries",
   "archive-too-many-entries",
-  "workbook-too-many-rows",
   "workbook-too-many-cells",
   "workbook-too-many-sheets",
   "presentation-too-many-slides",

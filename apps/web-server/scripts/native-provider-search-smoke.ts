@@ -1,7 +1,7 @@
 // Search the model runs on its provider's own infrastructure, and the one
 // collision that makes it dangerous.
 //
-// Both subscription providers call their server-side tool web_search, which is
+// A ChatGPT plan calls its server-side tool web_search, which is
 // also the name of the room's own tool. Sending both in one request asks one
 // name to mean two things, and the provider is entitled to refuse the whole
 // call. So the rule is: exactly one web_search reaches the wire. This proves
@@ -49,25 +49,10 @@ function setProviderSearch(value: boolean | undefined): void {
 	fs.writeFileSync(configPath, JSON.stringify(document), { mode: 0o600 });
 }
 
-/**
- * The Anthropic credential decides whether provider search is even on offer.
- * A subscription sign-in is OAuth and the search is part of what it pays for;
- * an API key is metered and billed per search, which is not a bill to run up
- * on somebody's behalf because of a default.
- */
-function setAnthropicAuth(type: "oauth" | "api_key" | "none"): void {
-	const authPath = path.join(agentDir, "auth.json");
-	const existing = fs.existsSync(authPath) ? JSON.parse(fs.readFileSync(authPath, "utf-8")) : {};
-	if (type === "none") delete existing.anthropic;
-	else if (type === "oauth") existing.anthropic = { type: "oauth", access: "sk-ant-oat-synthetic-do-not-print", refresh: "synthetic-refresh", expires: Date.now() + 600_000 };
-	else existing.anthropic = { type: "api_key", key: "sk-ant-api-synthetic-do-not-print" };
-	fs.mkdirSync(path.dirname(authPath), { recursive: true, mode: 0o700 });
-	fs.writeFileSync(authPath, JSON.stringify(existing), { mode: 0o600 });
-}
-
 /** The client tool as the room registers it, in each provider's own shape. */
 const CLIENT_WEB_SEARCH_ANTHROPIC = { name: "web_search", description: "Search the public web.", input_schema: { type: "object" } };
 const CLIENT_WEB_SEARCH_CODEX = { type: "function", name: "web_search", description: "Search the public web.", parameters: { type: "object" } };
+const CLIENT_FETCH_URL_CODEX = { type: "function", name: "fetch_url", description: "Open a page.", parameters: { type: "object" } };
 const CLIENT_FETCH_URL = { name: "fetch_url", description: "Open a page.", input_schema: { type: "object" } };
 
 function toolNames(payload: any): string[] {
@@ -81,14 +66,27 @@ function writeJson(file: string, value: unknown): void {
 
 // One shortest-legal answer per dialect. Neither says anything interesting;
 // the request is the whole point, the response only has to let the turn end.
-const ANTHROPIC_STREAM = [
-	`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { id: "msg_stub", type: "message", role: "assistant", model: "claude-opus-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } })}\n\n`,
-	`event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\n`,
-	`event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } })}\n\n`,
-	`event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`,
-	`event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } })}\n\n`,
-	`event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
-].join("");
+const codexStream = (item: Record<string, unknown>, steps: Array<Record<string, unknown>>) => [
+	{ type: "response.created", response: { id: "resp_stub" } },
+	...steps,
+	{ type: "response.output_item.done", output_index: 0, item },
+	{ type: "response.completed", response: { id: "resp_stub", status: "completed", usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6, input_tokens_details: { cached_tokens: 0 } } } },
+].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+const CODEX_STREAM = codexStream({ type: "message", id: "msg_stub", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }, [
+	{ type: "response.output_item.added", output_index: 0, item: { type: "message", id: "msg_stub", role: "assistant", status: "in_progress", content: [] } },
+	{ type: "response.content_part.added", output_index: 0, content_index: 0, item_id: "msg_stub", part: { type: "output_text", text: "", annotations: [] } },
+	{ type: "response.output_text.delta", output_index: 0, content_index: 0, item_id: "msg_stub", delta: "ok" },
+]);
+
+/** ChatGPT's own search, and its answer with the page it cites. */
+const CITED = { type: "message", id: "msg_found", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Ferries go hourly.", annotations: [{ type: "url_citation", start_index: 0, end_index: 17, url: "https://ferries.example/times", title: "Timetable" }] }] };
+const CODEX_SEARCH_STREAM = codexStream(CITED, [
+	{ type: "response.output_item.added", output_index: 0, item: { type: "web_search_call", id: "ws_1", status: "in_progress" } },
+	{ type: "response.output_item.done", output_index: 0, item: { type: "web_search_call", id: "ws_1", status: "completed", action: { type: "search", query: "ferries" } } },
+	{ type: "response.output_item.added", output_index: 1, item: { ...CITED, status: "in_progress", content: [] } },
+	{ type: "response.content_part.added", output_index: 1, content_index: 0, item_id: CITED.id, part: { type: "output_text", text: "", annotations: [] } },
+	{ type: "response.output_text.delta", output_index: 1, content_index: 0, item_id: CITED.id, delta: "Ferries go hourly." },
+]);
 
 const COMPLETIONS_STREAM = [
 	`data: ${JSON.stringify({ id: "chatcmpl-stub", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] })}\n\n`,
@@ -97,38 +95,45 @@ const COMPLETIONS_STREAM = [
 ].join("");
 
 /** A tool call, so the agent loop has to come back for a second round trip. */
-const ANTHROPIC_TOOL_CALL_STREAM = [
-	`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { id: "msg_tool", type: "message", role: "assistant", model: "claude-opus-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } })}\n\n`,
-	`event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "fetch_url", input: {} } })}\n\n`,
-	`event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"url":"https://example.invalid/x"}' } })}\n\n`,
-	`event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`,
-	`event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } })}\n\n`,
-	`event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
-].join("");
+const codexCall = (name: string, args: string, at = 1) => {
+	const call = { type: "function_call", id: `fc_${at}`, call_id: `call_${at}`, name };
+	return codexStream({ ...call, arguments: args, status: "completed" }, [
+		{ type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } },
+		{ type: "response.function_call_arguments.delta", output_index: 0, item_id: call.id, delta: args },
+		{ type: "response.function_call_arguments.done", output_index: 0, item_id: call.id, arguments: args },
+	]);
+};
+const CODEX_TOOL_CALL_STREAM = codexCall("fetch_url", '{"url":"https://example.invalid/x"}');
+// A ChatGPT sign-in as the runtime reads it: a token carrying an account id.
+const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64").replace(/=+$/, "");
+const CODEX_TOKEN = `${base64({ alg: "none" })}.${base64({ "https://api.openai.com/auth": { chatgpt_account_id: "synthetic-account" } })}.synthetic`;
+const CHATGPT = { provider: "openai-codex", model: "gpt-6.1-sol" };
 
 /** Every request body that reached a provider endpoint, newest last. */
-const captured: Array<{ path: string; body: any }> = [];
+const captured: Array<{ path: string; body: any; headers: http.IncomingHttpHeaders }> = [];
 /**
- * Scripted answers for the next Anthropic requests, and a hook that runs when
+ * Scripted answers for the next ChatGPT requests, and a hook that runs when
  * each one arrives. Lets a test change the world mid-turn, between two round
  * trips of the same turn, which is the only moment the turn-consistency rule
  * can actually be observed.
  */
-const anthropicScript: Array<{ stream: string; onRequest?: () => void }> = [];
+const codexScript: Array<{ stream: string; onRequest?: () => void }> = [];
 
 function startStubProvider(): Promise<{ port: number; close: () => Promise<void> }> {
 	const server = http.createServer((req, res) => {
+		// The runtime tries a WebSocket first and then the plain request, which is the one read here.
+		if (req.method !== "POST") { res.writeHead(426); res.end(); return; }
 		let raw = "";
 		req.on("data", (chunk) => { raw += chunk; });
 		req.on("end", () => {
 			let body: any = null;
 			try { body = JSON.parse(raw); } catch {}
-			captured.push({ path: req.url ?? "", body });
-			const anthropic = (req.url ?? "").includes("/messages");
-			const scripted = anthropic ? anthropicScript.shift() : undefined;
+			captured.push({ path: req.url ?? "", body, headers: req.headers });
+			const codex = (req.url ?? "").includes("/codex/");
+			const scripted = codex ? codexScript.shift() : undefined;
 			scripted?.onRequest?.();
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-			res.end(scripted ? scripted.stream : anthropic ? ANTHROPIC_STREAM : COMPLETIONS_STREAM);
+			res.end(scripted ? scripted.stream : codex ? CODEX_STREAM : COMPLETIONS_STREAM);
 		});
 	});
 	return new Promise((resolve) => {
@@ -149,10 +154,10 @@ async function runRoomTurnChecks(): Promise<void> {
 	try {
 		// A built-in provider id redirected at a local endpoint: the registry
 		// applies a provider baseUrl override to that provider's built-in models,
-		// so this is the real anthropic path pointed somewhere safe.
+		// so this is the real ChatGPT path pointed somewhere safe.
 		writeJson(path.join(agentDir, "models.json"), {
 			providers: {
-				anthropic: { baseUrl: `http://127.0.0.1:${stub.port}/anthropic` },
+				"openai-codex": { baseUrl: `http://127.0.0.1:${stub.port}` },
 				"openai-compatible": {
 					name: "Synthetic Gateway",
 					baseUrl: `http://127.0.0.1:${stub.port}/gateway/v1`,
@@ -161,11 +166,8 @@ async function runRoomTurnChecks(): Promise<void> {
 				},
 			},
 		});
-		// An unexpired OAuth credential is used verbatim, so nothing here reaches
-		// the network to refresh it. The token spells the subscription surface,
-		// which is the shape the real profile sends.
 		writeJson(path.join(agentDir, "auth.json"), {
-			anthropic: { type: "oauth", access: "sk-ant-oat-synthetic-do-not-print", refresh: "synthetic-refresh", expires: Date.now() + 600_000 },
+			"openai-codex": { type: "api_key", key: CODEX_TOKEN },
 			"openai-compatible": { type: "api_key", key: "synthetic-gateway-key" },
 		});
 		const productAppDir = path.join(tempHome, ".exxperts", "app");
@@ -177,7 +179,7 @@ async function runRoomTurnChecks(): Promise<void> {
 		const persistentAgents = await import("../src/persistent-agents.js");
 		const { writePersistentAgentAiProfileState } = await import("../src/persistent-agent-ai-profile-state.js");
 		const { executePersistentRoomBackgroundPrompt } = await import("../src/persistent-room-background-execution.js");
-		writePersistentAgentAiProfileState("anthropic");
+		writePersistentAgentAiProfileState("chatgpt-codex");
 		const room = persistentAgents.createPersistentAgentFromScaffoldInput({
 			displayName: "Search Room", userName: "Tester", preferredUserAddress: "Tester",
 		});
@@ -200,25 +202,25 @@ async function runRoomTurnChecks(): Promise<void> {
 			return captured[before].body;
 		}
 
-		// (a) Provider search on, Claude room: the declaration is on the request
+		// (a) Provider search on, ChatGPT room: the declaration is on the request
 		// and the room's own tool is nowhere near it.
 		setProviderSearch(true);
-		const claudeOn = await runTurn({ provider: "anthropic", model: "claude-opus-5" });
+		const chatOn = await runTurn(CHATGPT);
 		// If a refactor ever stops these turns from reaching a provider at all,
 		// the tool assertions below would pass over an empty request and prove
 		// nothing. Pin the surface they landed on.
-		assert(captured[captured.length - 1].path === "/anthropic/v1/messages", `the Claude turn must reach the Messages endpoint, got ${captured[captured.length - 1].path}`);
-		assert(Array.isArray(claudeOn.messages) && claudeOn.messages.length > 0, `and carry a real conversation, got ${JSON.stringify(Object.keys(claudeOn))}`);
-		assert(claudeOn.tools?.some((tool: any) => tool.type === "web_search_20250305"), `a Claude room must declare the provider's search, got ${JSON.stringify(toolNames(claudeOn))}`);
-		assert(!claudeOn.tools?.some((tool: any) => tool.name === "web_search" && !tool.type), `the room's own web_search must not be registered alongside it, got ${JSON.stringify(toolNames(claudeOn))}`);
-		assert(claudeOn.tools?.some((tool: any) => tool.name === "fetch_url"), `fetch_url must survive, got ${JSON.stringify(toolNames(claudeOn))}`);
+		assert(captured[captured.length - 1].path === "/codex/responses", `the ChatGPT turn must reach the Responses endpoint, got ${captured[captured.length - 1].path}`);
+		assert(Array.isArray(chatOn.input) && chatOn.input.length > 0, `and carry a real conversation, got ${JSON.stringify(Object.keys(chatOn))}`);
+		assert(chatOn.tools?.some((tool: any) => tool.type === "web_search"), `a ChatGPT room must declare the provider's search, got ${JSON.stringify(toolNames(chatOn))}`);
+		assert(!chatOn.tools?.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `the room's own web_search must not be registered alongside it, got ${JSON.stringify(toolNames(chatOn))}`);
+		assert(chatOn.tools?.some((tool: any) => tool.name === "fetch_url"), `fetch_url must survive, got ${JSON.stringify(toolNames(chatOn))}`);
 
 		// (b) Same room, next turn, toggle off. Nothing restarted between these
 		// two lines, which is the whole point of reading the setting per turn.
 		setProviderSearch(false);
-		const claudeOff = await runTurn({ provider: "anthropic", model: "claude-opus-5" });
-		assert(!claudeOff.tools?.some((tool: any) => tool.type === "web_search_20250305"), `turning it off must stop the declaration, got ${JSON.stringify(toolNames(claudeOff))}`);
-		assert(claudeOff.tools?.some((tool: any) => tool.name === "web_search"), `with provider search off the room's own web_search comes back, got ${JSON.stringify(toolNames(claudeOff))}`);
+		const chatOff = await runTurn(CHATGPT);
+		assert(!chatOff.tools?.some((tool: any) => tool.type === "web_search"), `turning it off must stop the declaration, got ${JSON.stringify(toolNames(chatOff))}`);
+		assert(chatOff.tools?.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `with provider search off the room's own web_search comes back, got ${JSON.stringify(toolNames(chatOff))}`);
 
 		// (a2) A turn is one turn. Which web_search a session offers is decided
 		// when it binds, so a save landing between two round trips of the SAME
@@ -226,43 +228,43 @@ async function runRoomTurnChecks(): Promise<void> {
 		// to look like the first, or the turn would finish with a tool the model
 		// was never told about, or with neither tool at all.
 		setProviderSearch(true);
-		writePersistentAgentAiProfileState("anthropic");
-		anthropicScript.length = 0;
-		anthropicScript.push({
+		writePersistentAgentAiProfileState("chatgpt-codex");
+		codexScript.length = 0;
+		codexScript.push({
 			// First round trip asks for a tool, which guarantees a second one.
-			stream: ANTHROPIC_TOOL_CALL_STREAM,
+			stream: CODEX_TOOL_CALL_STREAM,
 			// The setting changes while the turn is in flight.
 			onRequest: () => setProviderSearch(false),
 		});
-		anthropicScript.push({ stream: ANTHROPIC_STREAM });
+		codexScript.push({ stream: CODEX_STREAM });
 		const beforeMidTurn = captured.length;
 		await executePersistentRoomBackgroundPrompt({
 			roomId,
-			target: { kind: "fresh-thread", model: { provider: "anthropic", model: "claude-opus-5" } },
+			target: { kind: "fresh-thread", model: CHATGPT },
 			prompt: "Look something up.",
 			executionId: "native-search-smoke-midturn",
 			cwd: tempHome,
 			agentDir,
 		} as any);
-		const midTurnRequests = captured.slice(beforeMidTurn).filter((request) => request.path === "/anthropic/v1/messages");
+		const midTurnRequests = captured.slice(beforeMidTurn).filter((request) => request.path === "/codex/responses");
 		assert(midTurnRequests.length >= 2, `the mid-turn check needs a multi-round-trip turn, got ${midTurnRequests.length} requests`);
 		for (const [roundTrip, request] of midTurnRequests.entries()) {
 			assert(
-				request.body.tools?.some((tool: any) => tool.type === "web_search_20250305"),
+				request.body.tools?.some((tool: any) => tool.type === "web_search"),
 				`round trip ${roundTrip + 1} must run under the rule the turn started with, got ${JSON.stringify(toolNames(request.body))}`,
 			);
 			assert(
-				!request.body.tools?.some((tool: any) => tool.name === "web_search" && !tool.type),
+				!request.body.tools?.some((tool: any) => tool.type === "function" && tool.name === "web_search"),
 				`round trip ${roundTrip + 1} must not gain the local tool mid-turn, got ${JSON.stringify(toolNames(request.body))}`,
 			);
 		}
-		anthropicScript.length = 0;
+		codexScript.length = 0;
 
 		// (d) A gateway room is never touched, either way.
 		setProviderSearch(true);
 		writePersistentAgentAiProfileState("openai-compatible");
 		const gateway = await runTurn({ provider: "openai-compatible", model: "gateway-model" });
-		assert(!JSON.stringify(gateway.tools ?? []).includes("web_search_20250305"), `a gateway must never get the Anthropic declaration, got ${JSON.stringify(toolNames(gateway))}`);
+		assert(!JSON.stringify(gateway.tools ?? []).includes('"type":"web_search"'), `a gateway must never get the provider's declaration, got ${JSON.stringify(toolNames(gateway))}`);
 		assert(gateway.tools?.some((tool: any) => (tool.function?.name ?? tool.name) === "web_search"), `a gateway room keeps the app's own web_search, got ${JSON.stringify(toolNames(gateway))}`);
 
 		// Nothing is streaming when nothing is running. The browser marks an
@@ -280,10 +282,10 @@ async function runRoomTurnChecks(): Promise<void> {
 			// forever in the room and is read back later as a live call.
 			{ kind: "tool", id: "t-stream", name: "fetch_url", args: { url: "https://example.invalid" }, status: "running" },
 		];
-		const roomModel = { provider: "anthropic", model: "claude-opus-5" };
+		const roomModel = CHATGPT;
 		// Thread writes are gated on the active profile approving the model, and
 		// the gateway case above left the gateway profile active.
-		writePersistentAgentAiProfileState("anthropic");
+		writePersistentAgentAiProfileState("chatgpt-codex");
 		// The thread has to exist and be the room's active one before a turn can
 		// begin against it.
 		persistentAgents.writePersistentAgentThread(roomId, streamThreadId, {
@@ -355,7 +357,7 @@ async function runRoomTurnChecks(): Promise<void> {
 		// rebuilds the session before the next message instead of waiting for a
 		// reconnect nobody is going to perform.
 		roomIdForLiveCheck = roomId;
-		writePersistentAgentAiProfileState("anthropic");
+		writePersistentAgentAiProfileState("chatgpt-codex");
 		await runLiveRoomFlip(roomId);
 	} finally {
 		await stub.close();
@@ -401,7 +403,7 @@ async function runLiveRoomFlip(roomId: string): Promise<void> {
 		await authedFetch(`${baseUrl}/api/persistent-agents/${roomId}/threads/${conversationId}`, {
 			method: "PUT",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ state: "active", origin: "launcher", model: { provider: "anthropic", model: "claude-opus-5" }, items: [] }),
+			body: JSON.stringify({ state: "active", origin: "launcher", model: CHATGPT, items: [] }),
 		});
 
 		// A message sent the instant the socket opens, which is well before the
@@ -415,7 +417,7 @@ async function runLiveRoomFlip(roomId: string): Promise<void> {
 		await (async () => {
 			const earlyFrames: any[] = [];
 			const early = new WebSocketImpl(
-				`ws://127.0.0.1:${port}/ws?persistentAgentId=${roomId}&conversationId=${conversationId}&modelProvider=anthropic&model=claude-opus-5&reattach=1&testBindDelayMs=1500`,
+				`ws://127.0.0.1:${port}/ws?persistentAgentId=${roomId}&conversationId=${conversationId}&modelProvider=openai-codex&model=gpt-6.1-sol&reattach=1&testBindDelayMs=1500`,
 				{ headers: { ...SMOKE_AUTH_HEADERS } },
 			);
 			early.addEventListener("message", (event: { data: unknown }) => {
@@ -440,7 +442,7 @@ async function runLiveRoomFlip(roomId: string): Promise<void> {
 
 		const frames: any[] = [];
 		const socket = new WebSocketImpl(
-			`ws://127.0.0.1:${port}/ws?persistentAgentId=${roomId}&conversationId=${conversationId}&modelProvider=anthropic&model=claude-opus-5&reattach=1`,
+			`ws://127.0.0.1:${port}/ws?persistentAgentId=${roomId}&conversationId=${conversationId}&modelProvider=openai-codex&model=gpt-6.1-sol&reattach=1`,
 			{ headers: { ...SMOKE_AUTH_HEADERS } },
 		);
 		socket.addEventListener("message", (event: { data: unknown }) => {
@@ -485,18 +487,18 @@ async function runLiveRoomFlip(roomId: string): Promise<void> {
 
 		await putProviderSearch(true);
 		const first = await liveTurn("provider search on");
-		assert(first.tools?.some((tool: any) => tool.type === "web_search_20250305"), `the live room should declare the provider's search, got ${JSON.stringify(toolNames(first))}`);
-		assert(!first.tools?.some((tool: any) => tool.name === "web_search" && !tool.type), `and not register its own, got ${JSON.stringify(toolNames(first))}`);
+		assert(first.tools?.some((tool: any) => tool.type === "web_search"), `the live room should declare the provider's search, got ${JSON.stringify(toolNames(first))}`);
+		assert(!first.tools?.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `and not register its own, got ${JSON.stringify(toolNames(first))}`);
 
 		// The change lands while the socket stays open and the room stays put.
 		await putProviderSearch(false);
 		const second = await liveTurn("provider search off");
-		assert(!second.tools?.some((tool: any) => tool.type === "web_search_20250305"), `the next message must drop the declaration with no reconnect, got ${JSON.stringify(toolNames(second))}`);
-		assert(second.tools?.some((tool: any) => tool.name === "web_search" && !tool.type), `and the room's own web_search must be registered again, got ${JSON.stringify(toolNames(second))}`);
+		assert(!second.tools?.some((tool: any) => tool.type === "web_search"), `the next message must drop the declaration with no reconnect, got ${JSON.stringify(toolNames(second))}`);
+		assert(second.tools?.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `and the room's own web_search must be registered again, got ${JSON.stringify(toolNames(second))}`);
 
 		await putProviderSearch(true);
 		const third = await liveTurn("provider search back on");
-		assert(third.tools?.some((tool: any) => tool.type === "web_search_20250305"), `and back again, still no reconnect, got ${JSON.stringify(toolNames(third))}`);
+		assert(third.tools?.some((tool: any) => tool.type === "web_search"), `and back again, still no reconnect, got ${JSON.stringify(toolNames(third))}`);
 		// Honest about what this last assertion can and cannot see. The payload
 		// filter would remove a client web_search whether or not the session
 		// registered one, so its absence here is not by itself proof that the
@@ -505,32 +507,77 @@ async function runLiveRoomFlip(roomId: string): Promise<void> {
 		// registered it, so turn two seeing it come back is what proves the
 		// rebind happened and that registration follows the setting. This turn
 		// confirms the return trip.
-		assert(!third.tools?.some((tool: any) => tool.name === "web_search" && !tool.type), `with the local tool standing down once more, got ${JSON.stringify(toolNames(third))}`);
+		assert(!third.tools?.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `with the local tool standing down once more, got ${JSON.stringify(toolNames(third))}`);
 
-		// A credential store that cannot be read must NOT flip a bound session:
-		// rebuilding it would cost the room its warm cache over a hiccup that
-		// says nothing about how anybody signs in. The pair below is what makes
-		// this a real assertion rather than a vacuous one. First the unreadable
-		// case, which must change nothing.
-		const authPath = path.join(agentDir, "auth.json");
-		const authBackup = fs.readFileSync(authPath, "utf-8");
-		fs.writeFileSync(authPath, "{ not json at all", { mode: 0o600 });
-		const duringHiccup = await liveTurn("credential store unreadable");
-		assert(duringHiccup.tools?.some((tool: any) => tool.type === "web_search_20250305"),
-			`an unreadable credential store must leave the session as it bound, got ${JSON.stringify(toolNames(duringHiccup))}`);
+		// An answer that reads a file of the room: ChatGPT searches until then, and the request after it is the first
+		// without its search and with the app's own, which asks. In the same answer, since that is where a private word goes out.
+		const { persistentRoomShelfDirPath } = await import("../src/persistent-room-shelf.js");
+		fs.mkdirSync(persistentRoomShelfDirPath(roomId), { recursive: true });
+		fs.writeFileSync(path.join(persistentRoomShelfDirPath(roomId), "letter.txt"), "We meet at the Lac de Quarnelle.");
+		const asked: string[] = [];
+		let said = "decline";
+		const times = () => asked.length;
+		socket.addEventListener("message", (event: { data: unknown }) => {
+			const frame = JSON.parse(String(event.data));
+			if (frame.type !== "ui_request" || frame.kind !== "site") return;
+			asked.push(frame.title);
+			setTimeout(() => socket.send(JSON.stringify({ type: "ui_response", id: frame.id, value: said })), 1_000);
+		});
+		codexScript.push({ stream: codexCall("read_file", '{"name":"letter.txt"}') }, { stream: codexCall("web_search", '{"query":"Quarnelle weather"}', 2) }, { stream: CODEX_STREAM });
+		const beforePrivate = captured.length;
+		await liveTurn("a file is read");
+		const [reading, searching, answering] = captured.slice(beforePrivate).map((request) => request.body);
+		assert(reading.tools?.some((tool: any) => tool.type === "web_search"), `ChatGPT searches before the file is read, got ${JSON.stringify(toolNames(reading))}`);
+		assert(JSON.stringify(searching?.input).includes("Quarnelle"), "the file was read");
+		const next = await liveTurn("the message after it");
+		for (const after of [searching, answering, next]) {
+			assert(!after?.tools?.some((tool: any) => tool.type === "web_search"), `and no more once it was, got ${JSON.stringify(toolNames(after ?? {}))}`);
+			assert(after.tools.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `the app's own search takes over, got ${JSON.stringify(toolNames(after))}`);
+		}
+		assert(asked.length === 1 && asked[0] === "Tell ChatGPT or DuckDuckGo “Quarnelle” from your files?", `and asks, got ${JSON.stringify(asked)}`);
+		assert(JSON.stringify(answering.input).includes("the person didn't allow this search"), "a no reaches the AI");
 
-		// Then a real change through the same file, which must flip. Without this
-		// half, the assertion above would also pass on a server that never reads
-		// the file again at all.
-		const parsedAuth = JSON.parse(authBackup);
-		parsedAuth.anthropic = { type: "api_key", key: "sk-ant-api-synthetic-do-not-print" };
-		fs.writeFileSync(authPath, JSON.stringify(parsedAuth), { mode: 0o600 });
-		const afterRealChange = await liveTurn("switched to an API key");
-		assert(!afterRealChange.tools?.some((tool: any) => tool.type === "web_search_20250305"),
-			`switching to an API key must stop provider search, got ${JSON.stringify(toolNames(afterRealChange))}`);
-		assert(afterRealChange.tools?.some((tool: any) => tool.name === "web_search" && !tool.type),
-			`and must give the room its own web_search back, got ${JSON.stringify(toolNames(afterRealChange))}`);
-		fs.writeFileSync(authPath, authBackup, { mode: 0o600 });
+		// Allowed, it goes to ChatGPT's search in a request of its own, which holds the words and nothing of the chat or the room.
+		said = "once";
+		codexScript.push({ stream: codexCall("web_search", '{"query":"Quarnelle ferries"}', 3) }, { stream: CODEX_SEARCH_STREAM }, { stream: CODEX_STREAM });
+		const beforeOwn = captured.length;
+		await liveTurn("a search that is allowed");
+		const [, alone, told] = captured.slice(beforeOwn).map((request) => request.body);
+		assert(times() === 2, `it asks first, got ${JSON.stringify(asked)}`);
+		assert(JSON.stringify(alone.input) === JSON.stringify([{ role: "user", content: [{ type: "input_text", text: "Quarnelle ferries" }] }]), `only the words go along, got ${JSON.stringify(alone.input)}`);
+		assert(JSON.stringify(alone.tools) === JSON.stringify([{ type: "web_search" }]) && alone.store === false, `with ChatGPT's search and no other tool, kept nowhere, got ${JSON.stringify(alone)}`);
+		assert(/^You search the web for someone/.test(alone.instructions) && !/Search Room|Tester|letter|Say something/.test(JSON.stringify(alone)), `and nothing of the room, got ${JSON.stringify(alone)}`);
+		assert(alone.prompt_cache_key === undefined && alone.previous_response_id === undefined && alone.metadata === undefined && alone.user === undefined, `nor an id of it, got ${JSON.stringify(alone)}`);
+		const headers = captured[beforeOwn + 1].headers;
+		assert(!["session_id", "session-id", "conversation_id", "x-client-request-id"].some((name) => name in headers) && ![roomId, "native-search-live"].some((id) => JSON.stringify(headers).includes(id)), `also not in its headers, got ${JSON.stringify(headers)}`);
+		assert(/Ferries go hourly \[1\]\..*1\. Timetable.*https:\/\/ferries\.example\/times/.test(JSON.stringify(told.input)), `what it found reaches the room with its page, got ${JSON.stringify(told.input).slice(-900)}`);
+		const rows = () => fs.readFileSync(path.join(appDir, "usage.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+		for (let tries = 0; tries < 40 && !rows().some((row) => row.search); tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+		const own = rows().filter((row) => row.search), beside = rows().filter((row) => row.answer === own[0]?.answer);
+		assert(own.length === 1 && own[0].input === 5 && own[0].agent === roomId && beside.length >= 2, `it is counted with the answer it was for, got ${JSON.stringify(rows().slice(-4))}`);
+
+		// Where ChatGPT doesn't search, the same words go to the person's own search.
+		codexScript.push({ stream: codexCall("web_search", '{"query":"Quarnelle bikes"}', 4) }, { stream: CODEX_STREAM }, { stream: CODEX_STREAM });
+		const engineSaw: string[] = [], engine = http.createServer((req, res) => {
+			engineSaw.push(new URL(req.url!, "http://engine").searchParams.get("q")!);
+			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ results: [{ title: "Bikes", url: "https://bikes.example/", content: "For hire." }] }));
+		});
+		await new Promise<void>((resolve) => engine.listen(0, "127.0.0.1", resolve));
+		writeJson(configPath, { provider: "searxng", baseUrl: `http://127.0.0.1:${(engine.address() as any).port}`, providerSearch: true });
+		const beforeFallback = captured.length;
+		await liveTurn("ChatGPT doesn't search");
+		engine.close();
+		assert(times() === 2 && engineSaw.join() === "Quarnelle bikes", `the word was allowed in this chat, and goes on as it was, got ${JSON.stringify([asked, engineSaw])}`);
+		assert(JSON.stringify(captured.at(-1)!.body.input).includes("https://bikes.example/") && captured.length === beforeFallback + 3, "and what that finds reaches the room");
+
+		// The person's own search off is a choice about that one: ChatGPT's is still asked, and the question still comes first.
+		writeJson(configPath, { provider: "disabled", providerSearch: true });
+		said = "decline";
+		fs.writeFileSync(path.join(persistentRoomShelfDirPath(roomId), "other.txt"), "Ask for Mirabeltha.");
+		codexScript.push({ stream: codexCall("read_file", '{"name":"other.txt"}', 5) }, { stream: codexCall("web_search", '{"query":"Mirabeltha"}', 6) }, { stream: CODEX_STREAM });
+		const beforeOff = captured.length;
+		await liveTurn("the app's own search is off");
+		assert(captured.length === beforeOff + 3 && times() === 3 && asked[2] === "Tell ChatGPT “Mirabeltha” from your files?", `got ${JSON.stringify(asked)}`);
 
 		try { socket.close(); } catch {}
 	} catch (error) {
@@ -543,14 +590,13 @@ async function runLiveRoomFlip(roomId: string): Promise<void> {
 }
 
 try {
-	const { applyNativeProviderSearch, resolveNativeProviderSearchDecision, isNativeSearchProvider, shouldRegisterClientWebSearch, stripProviderSearchFromModel } =
+	const { applyNativeProviderSearch, resolveNativeProviderSearchDecision, isNativeSearchProvider, createNativeProviderSearchExtension, stripProviderSearchFromModel } =
 		await import("../../../pi-package/extensions/web-search/native-provider-search.js");
 	const { resolveWebSearchSettings } = await import("../../../pi-package/extensions/web-search/index.js");
 
 	// ---- which providers search for themselves ------------------------------
 	setProviderSearch(undefined);
-	setAnthropicAuth("oauth");
-	assert(isNativeSearchProvider("anthropic"), "the Claude profile's provider searches for itself");
+	assert(!isNativeSearchProvider("anthropic") && !isNativeSearchProvider("anthropic-api-key"), "a Claude room uses the app's own search: Claude Code answers with its tools off, and a key is billed per search");
 	assert(isNativeSearchProvider("openai-codex"), "the ChatGPT profile's provider searches for itself");
 	assert(!isNativeSearchProvider("openai"), "the API-key OpenAI path is not a subscription profile and is out of scope");
 	assert(!isNativeSearchProvider("openai-compatible"), "a gateway is somebody else's endpoint with no server search behind it");
@@ -559,135 +605,82 @@ try {
 
 	// Absent from the file means on: an install upgraded from the version that
 	// had no such setting must not lose the better search.
-	assert(resolveNativeProviderSearchDecision("anthropic").active, "provider search is on by default");
+	assert(resolveNativeProviderSearchDecision("openai-codex").active, "provider search is on by default");
 	assert(!resolveNativeProviderSearchDecision("openai-compatible").active, "the default never reaches a gateway");
 
-	// ---- (a) anthropic: declaration in, client tool out ---------------------
-	const anthropicOn = applyNativeProviderSearch(
-		{ model: "claude-x", max_tokens: 1000, tools: [CLIENT_WEB_SEARCH_ANTHROPIC, CLIENT_FETCH_URL] },
-		"anthropic",
+	// ---- (a) declaration in, client tool out --------------------------------
+	const on = applyNativeProviderSearch(
+		{ model: "gpt-5.6", input: [], tools: [CLIENT_WEB_SEARCH_CODEX, CLIENT_FETCH_URL_CODEX] },
+		"openai-codex",
 	) as any;
-	assert(anthropicOn.tools.length === 2, `one tool in, one tool out, got ${JSON.stringify(toolNames(anthropicOn))}`);
-	const anthropicDeclaration = anthropicOn.tools.find((tool: any) => tool.type === "web_search_20250305");
-	assert(anthropicDeclaration, `the versioned server tool must be declared, got ${JSON.stringify(anthropicOn.tools)}`);
-	assert(anthropicDeclaration.name === "web_search", "the server tool carries the name the provider expects");
-	assert(typeof anthropicDeclaration.max_uses === "number", `a bound on searches per turn is part of the declaration, got ${JSON.stringify(anthropicDeclaration)}`);
-	assert(!anthropicOn.tools.some((tool: any) => tool.name === "web_search" && !tool.type), "the room's own web_search must not ride along beside it");
-	assert(anthropicOn.tools.some((tool: any) => tool.name === "fetch_url"), "fetch_url is a different job and stays");
-	assert(anthropicOn.model === "claude-x" && anthropicOn.max_tokens === 1000, "nothing else about the request is touched");
+	assert(on.tools.length === 2, `one tool in, one tool out, got ${JSON.stringify(toolNames(on))}`);
+	assert(on.tools.some((tool: any) => tool.type === "web_search"), `the declaration must be present, got ${JSON.stringify(on.tools)}`);
+	assert(!on.tools.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `the client function tool must be removed, got ${JSON.stringify(on.tools)}`);
+	assert(on.tools.some((tool: any) => tool.name === "fetch_url"), "fetch_url is a different job and stays");
+	assert(on.model === "gpt-5.6" && on.input.length === 0, "nothing else about the request is touched");
 
 	// A room whose tool policy left it with no tools at all still gets one:
-	// both providers only set `tools` when there is something to put in it, so
+	// the provider only sets `tools` when there is something to put in it, so
 	// the array has to be created rather than appended to.
-	const anthropicNoTools = applyNativeProviderSearch({ model: "claude-x", max_tokens: 1000 }, "anthropic") as any;
-	assert(anthropicNoTools.tools?.length === 1 && anthropicNoTools.tools[0].type === "web_search_20250305", `a request with no tools array must grow one, got ${JSON.stringify(anthropicNoTools)}`);
+	const noTools = applyNativeProviderSearch({ model: "gpt-5.6", input: [] }, "openai-codex") as any;
+	assert(noTools.tools?.length === 1 && noTools.tools[0].type === "web_search", `a request with no tools array must grow one, got ${JSON.stringify(noTools)}`);
 
 	// A payload that has already been through here (a retry) must not collect a
 	// second copy of the same declaration.
-	const twice = applyNativeProviderSearch(anthropicOn, "anthropic") as any;
-	assert(twice.tools.filter((tool: any) => tool.type === "web_search_20250305").length === 1, `a retried payload must not declare twice, got ${JSON.stringify(twice.tools)}`);
-
-	// ---- (c) the codex surface, same rule, its own shape --------------------
-	const codexOn = applyNativeProviderSearch(
-		{ model: "gpt-5.6", input: [], tools: [CLIENT_WEB_SEARCH_CODEX, CLIENT_FETCH_URL] },
-		"openai-codex",
-	) as any;
-	assert(codexOn.tools.some((tool: any) => tool.type === "web_search"), `the codex declaration must be present, got ${JSON.stringify(codexOn.tools)}`);
-	assert(!codexOn.tools.some((tool: any) => tool.type === "function" && tool.name === "web_search"), `the client function tool must be removed, got ${JSON.stringify(codexOn.tools)}`);
-	assert(codexOn.tools.some((tool: any) => tool.name === "fetch_url"), "fetch_url survives here too");
-	assert(!codexOn.tools.some((tool: any) => tool.type === "web_search_20250305"), "the two providers never get each other's declaration");
+	const twice = applyNativeProviderSearch(on, "openai-codex") as any;
+	assert(twice.tools.filter((tool: any) => tool.type === "web_search").length === 1, `a retried payload must not declare twice, got ${JSON.stringify(twice.tools)}`);
 
 	// ---- (d) everything else is left completely alone -----------------------
-	for (const provider of ["openai-compatible", "gateway-project-gateway", "openai", "google", "zai"]) {
+	for (const provider of ["anthropic", "openai-compatible", "gateway-project-gateway", "openai", "google", "zai"]) {
 		const payload = { model: "m", tools: [CLIENT_WEB_SEARCH_ANTHROPIC, CLIENT_FETCH_URL] };
 		const untouched = applyNativeProviderSearch(payload, provider) as any;
 		assert(untouched === payload, `${provider} must get the payload back unchanged, by identity`);
 		assert(untouched.tools.some((tool: any) => tool.name === "web_search"), `${provider} keeps the room's own web_search`);
 	}
 
-	// ---- which sessions register the room's own web_search ------------------
-	// The rule the two binding sites actually call. Asserted here rather than
-	// inferred from a payload, because a request cannot tell you whether the
-	// client tool was never registered or was registered and then filtered out
-	// on the way past, and only the first of those is the intended behaviour.
+	// ---- once the chat holds something private, the company's search stands down ----
 	setProviderSearch(true);
-	assert(!shouldRegisterClientWebSearch(resolveNativeProviderSearchDecision("anthropic")), "a Claude room with provider search on must not register the local tool");
-	assert(!shouldRegisterClientWebSearch(resolveNativeProviderSearchDecision("openai-codex")), "nor a ChatGPT room");
-	assert(shouldRegisterClientWebSearch(resolveNativeProviderSearchDecision("openai-compatible")), "a gateway room always registers it");
-	assert(shouldRegisterClientWebSearch(resolveNativeProviderSearchDecision(undefined)), "and so does a session with no model resolved");
-	setProviderSearch(false);
-	for (const provider of ["anthropic", "openai-codex", "openai-compatible"]) {
-		assert(shouldRegisterClientWebSearch(resolveNativeProviderSearchDecision(provider)), `with provider search off every room registers the local tool, ${provider} did not`);
-	}
+	const asGoesOut = (model: { provider: string; compat?: unknown }, down: () => boolean, payload: unknown): any => {
+		let handler: ((event: { payload: unknown }, ctx: unknown) => unknown) | undefined;
+		createNativeProviderSearchExtension(resolveNativeProviderSearchDecision(model.provider), model, down)({ on: (_event, given) => { handler = given; } });
+		return handler ? (handler({ payload }, { sessionManager: { getBranch: () => [] } }) ?? payload) : "no handler";
+	};
+	const chatgpt = { provider: "openai-codex" }, flaggedGateway = { provider: "gateway-x", compat: { supportsWebSearch: true } };
+	const codexPayload = { model: "gpt-5.6", tools: [CLIENT_WEB_SEARCH_CODEX, CLIENT_FETCH_URL_CODEX] };
+	assert(toolNames(asGoesOut(chatgpt, () => false, codexPayload)).join() === "fetch_url,web_search" && asGoesOut(chatgpt, () => false, codexPayload).tools[1].type === "web_search", "nothing private: ChatGPT searches");
+	assert(JSON.stringify(asGoesOut(chatgpt, () => true, codexPayload)) === JSON.stringify(codexPayload), "something private: the request goes out with the app's own search alone");
+	assert(JSON.stringify(asGoesOut(chatgpt, () => true, asGoesOut(chatgpt, () => false, codexPayload)).tools) === JSON.stringify([CLIENT_FETCH_URL_CODEX]), "a request that had declared it loses the declaration");
+	assert(JSON.stringify(asGoesOut(chatgpt, () => { throw new Error("unreadable"); }, codexPayload)) === JSON.stringify(codexPayload), "a chat that can't be read counts as private");
+	const gatewayPayload = { model: "m", tools: [CLIENT_WEB_SEARCH_CODEX], web_search_options: {} };
+	assert(asGoesOut(flaggedGateway, () => false, gatewayPayload) === gatewayPayload, "a gateway's model that searches goes on doing so while nothing private is there");
+	assert(JSON.stringify(asGoesOut(flaggedGateway, () => true, gatewayPayload)) === JSON.stringify({ model: "m", tools: [CLIENT_WEB_SEARCH_CODEX] }), "and is no longer asked to search once something is");
+	assert(asGoesOut({ provider: "anthropic" }, () => true, codexPayload) === "no handler", "an AI that doesn't search for itself has nothing to stand down");
 
 	// ---- (b) the toggle, and what it means ----------------------------------
 	setProviderSearch(false);
-	assert(!resolveNativeProviderSearchDecision("anthropic").active, "turning the toggle off takes the declaration away from Claude rooms");
-	assert(!resolveNativeProviderSearchDecision("openai-codex").active, "and from ChatGPT rooms");
+	assert(!resolveNativeProviderSearchDecision("openai-codex").active, "turning the toggle off takes the declaration away from ChatGPT rooms");
 	setProviderSearch(true);
-	assert(resolveNativeProviderSearchDecision("anthropic").active, "and turning it back on restores it");
+	assert(resolveNativeProviderSearchDecision("openai-codex").active, "and turning it back on restores it");
 
 	// The setting is read per call, never captured. This is what lets a room
 	// pick up a change on its next message instead of its next restart.
 	setProviderSearch(false);
-	assert(!resolveNativeProviderSearchDecision("anthropic").active, "a file written under the resolver's feet is read on the very next call");
+	assert(!resolveNativeProviderSearchDecision("openai-codex").active, "a file written under the resolver's feet is read on the very next call");
 	setProviderSearch(true);
-	assert(resolveNativeProviderSearchDecision("anthropic").active, "and again, in the other direction, in one process");
+	assert(resolveNativeProviderSearchDecision("openai-codex").active, "and again, in the other direction, in one process");
 
 	// ---- the environment variable governs the local backend only ------------
 	process.env.EXXETA_SEARCH_PROVIDER = "disabled";
-	assert(resolveNativeProviderSearchDecision("anthropic").active, "switching the local backend off must not switch provider search off");
+	assert(resolveNativeProviderSearchDecision("openai-codex").active, "switching the local backend off must not switch provider search off");
 	delete process.env.EXXETA_SEARCH_PROVIDER;
 
-	// ---- an API key is not a subscription -----------------------------------
-	// Anthropic's provider id covers two customers. The subscription includes
-	// the search; an API key is billed per thousand searches, and turning that
-	// on by default would be spending somebody's money for them.
-	setProviderSearch(true);
-	setAnthropicAuth("api_key");
-	assert(!resolveNativeProviderSearchDecision("anthropic").active, "an API-key Anthropic user must not get provider search");
-	assert(shouldRegisterClientWebSearch(resolveNativeProviderSearchDecision("anthropic")), "and must keep the app's own web_search tool");
-	setAnthropicAuth("none");
-	assert(!resolveNativeProviderSearchDecision("anthropic").active, "no credential at all is not a subscription either");
-	// The Codex surface only exists as a subscription, so it needs no such check.
-	assert(resolveNativeProviderSearchDecision("openai-codex").active, "the ChatGPT profile is unaffected by the Anthropic credential");
-	setAnthropicAuth("oauth");
-	assert(resolveNativeProviderSearchDecision("anthropic").active, "a subscription sign-in gets it back");
-
-	// ---- a question we could not ask is not an answer -----------------------
-	// The bind-time decision is compared against a live one before each turn to
-	// notice a settings change. A momentary failure to read the credential store
-	// must not read as "they switched to an API key", or a room rebuilds its
-	// session and throws away a warm cache over a hiccup.
-	setProviderSearch(true);
-	setAnthropicAuth("oauth");
-	const determinate = resolveNativeProviderSearchDecision("anthropic");
-	assert(determinate.active && !determinate.indeterminate, `a readable answer is not flagged, got ${JSON.stringify(determinate)}`);
-	// A real answer, not an error: an API key is a decision somebody made.
-	setAnthropicAuth("api_key");
-	const apiKeyAnswer = resolveNativeProviderSearchDecision("anthropic");
-	assert(!apiKeyAnswer.active && !apiKeyAnswer.indeterminate, `an API key is an answer, not a failure, got ${JSON.stringify(apiKeyAnswer)}`);
-
-	// A credential store that cannot be opened is the one genuinely unanswerable
-	// case: it says nothing about how somebody signs in. Reached here by making
-	// auth.json unreadable rather than by trusting a comment.
-	const authPath = path.join(agentDir, "auth.json");
-	const authBackup = fs.readFileSync(authPath, "utf-8");
-	fs.writeFileSync(authPath, "{ not json at all", { mode: 0o600 });
-	const unreadableCredentials = resolveNativeProviderSearchDecision("anthropic");
-	assert(unreadableCredentials.active === false, "a credential store we cannot read still resolves to the safe answer");
-	assert(unreadableCredentials.indeterminate === true, `and must flag the answer as a guess, got ${JSON.stringify(unreadableCredentials)}`);
-	fs.writeFileSync(authPath, authBackup, { mode: 0o600 });
-	setAnthropicAuth("oauth");
-
-	// Unreadable SETTINGS are the opposite case and deliberately not flagged.
+	// ---- unreadable settings are a hard no -----------------------------------
 	// That file is where somebody turns provider search off, so failing closed
 	// there has to be a hard answer: a session already running under a yes gets
 	// rebuilt and stops sending queries out, which is the entire point.
 	fs.writeFileSync(configPath, "{ broken", { mode: 0o600 });
-	const brokenSettings = resolveNativeProviderSearchDecision("anthropic");
+	const brokenSettings = resolveNativeProviderSearchDecision("openai-codex");
 	assert(brokenSettings.active === false, "unreadable settings mean no provider search");
-	assert(!brokenSettings.indeterminate, `and must be a hard answer so a bound session flips, got ${JSON.stringify(brokenSettings)}`);
 	setProviderSearch(true);
 
 	// ---- a config nobody can read is not a config nobody wrote --------------
@@ -698,7 +691,7 @@ try {
 	assert(broken.unreadable, "an unparseable settings file must say so rather than read as empty");
 	assert(broken.providerSearch === false, `an unreadable file must fail closed on provider search, got ${JSON.stringify(broken)}`);
 	assert(broken.provider === "duckduckgo", `the local backend falls back to the zero-setup default, got ${JSON.stringify(broken)}`);
-	assert(!resolveNativeProviderSearchDecision("anthropic").active, "and no room searches through its provider while it is broken");
+	assert(!resolveNativeProviderSearchDecision("openai-codex").active, "and no room searches through its provider while it is broken");
 	fs.rmSync(configPath);
 	const absent = resolveWebSearchSettings();
 	assert(!absent.unreadable && absent.providerSearch === true, `an absent file is a different answer from a broken one, got ${JSON.stringify(absent)}`);
@@ -727,9 +720,9 @@ try {
 	// Three background turns and three live ones. A refactor that quietly stops
 	// driving real turns would otherwise leave every assertion above vacuously
 	// true, so the count of requests that actually left is itself asserted.
-	const anthropicTurns = captured.filter((request) => request.path === "/anthropic/v1/messages").length;
+	const chatTurns = captured.filter((request) => request.path === "/codex/responses").length;
 	assert(captured.length >= 6, `every turn should have reached the stub, got ${captured.length}: ${JSON.stringify(captured.map((r) => r.path))}`);
-	assert(anthropicTurns >= 5, `the Claude turns are the point of this smoke, got ${anthropicTurns}`);
+	assert(chatTurns >= 5, `the ChatGPT turns are the point of this smoke, got ${chatTurns}`);
 
 	fs.rmSync(tempHome, { recursive: true, force: true });
 	console.log("native provider search smoke passed");

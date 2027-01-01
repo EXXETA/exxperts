@@ -15,7 +15,6 @@
 }
 .absorb-run-session,
 .absorb-run-entry {
-	border-top: 1px solid color-mix(in srgb, var(--border-soft) 38%, transparent);
 	padding: 10px 0;
 	display: grid;
 	gap: 3px;
@@ -27,20 +26,20 @@
 	gap: 12px;
 }
 .absorb-run-session-head strong {
-	font-size: 14px;
+	font-size: var(--size-body);
 	line-height: 1.25;
 	min-width: 0;
 }
 .absorb-run-session-date,
 .absorb-run-entry-date {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	font-variant-numeric: tabular-nums;
 	flex-shrink: 0;
 }
 .absorb-run-session-state {
 	color: var(--muted);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.45;
 }
 .absorb-run-session.folding .absorb-run-session-state { color: var(--fg); }
@@ -65,15 +64,13 @@
 	font-weight: 700;
 	color: var(--muted);
 }
-.absorb-run-change-topic,
-.absorb-run-entry-topic,
-.memory-entry-topic {
-	font-size: 13px;
-	font-weight: 600;
+.absorb-run-change-topic {
+	font-size: var(--size-small);
+	font-weight: 500;
 }
 .absorb-run-change-text,
 .memory-entry-text {
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 	margin: 0;
 }
@@ -110,7 +107,7 @@
 .absorb-run-entry-reason,
 .absorb-run-change-reason {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 }
 /* A tagged note: the line naming the other note, and its two answers. */
@@ -121,7 +118,7 @@
 .absorb-run-change-beside-line {
 	margin: 0;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 }
 .absorb-run-change-beside-choice {
@@ -131,7 +128,7 @@
 }
 .absorb-run-change-beside-choice button {
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	padding: 3px 10px;
 	border-radius: 999px;
 	border: 1px solid color-mix(in srgb, var(--border-soft) 70%, transparent);
@@ -142,7 +139,7 @@
 .absorb-run-change-beside-choice button[aria-pressed="true"] {
 	border-color: currentColor;
 	color: inherit;
-	font-weight: 600;
+	font-weight: 500;
 }
 /* The reason under a superseded row's Before/After pair: a paragraph, so its own margin is set. */
 .absorb-run-change-reason {
@@ -150,14 +147,14 @@
 }
 .absorb-run-entry-line {
 	margin: 0;
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 .absorb-run-entry-keep {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	cursor: pointer;
 	flex-shrink: 0;
 }
@@ -174,7 +171,7 @@
 }
 .absorb-run-guidance-not-done {
 	margin: 10px 0 0;
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 .absorb-run-guidance > ul,
@@ -183,7 +180,7 @@
 	padding-left: 18px;
 	display: grid;
 	gap: 3px;
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 .absorb-run-guidance-tag {
@@ -253,7 +250,7 @@
 	padding: 0;
 	color: inherit;
 	font: inherit;
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	text-align: left;
 	cursor: pointer;
 	display: inline-flex;
@@ -261,10 +258,10 @@
 	gap: 8px;
 	min-width: 0;
 }
-.absorb-run-entry-group-toggle:hover { color: var(--accent); }
+.absorb-run-entry-group-toggle:hover { color: inherit; }
 .absorb-run-entry-group-caret {
 	color: var(--muted);
-	font-size: 11px;
+	font-size: var(--size-meta);
 	flex-shrink: 0;
 }
 .absorb-run-entry-group .absorb-run-entries { padding-left: 18px; }
@@ -285,14 +282,14 @@
 .absorb-run-archive-summary-line {
 	flex-basis: 100%;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 	font-variant-numeric: tabular-nums;
 }
 .absorb-run-archive[open] > summary .absorb-run-archive-summary-line { display: none; }
 /* At the section's specificity, so `.absorb-proposal-section p { margin: 0 }` does not take its space away. */
 .absorb-proposal-section .absorb-run-archive-explanation {
 	color: var(--fg-soft);
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	margin: 14px 0 18px;
 }
 /* The limit bar: the filled part is the limit and keeps its width; the grey
@@ -351,7 +348,7 @@
 }
 .archive-limit-bar-text {
 	position: relative;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
@@ -365,12 +362,12 @@
 }
 .archive-limit-bar-counts {
 	margin: 0;
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	font-variant-numeric: tabular-nums;
 }
 .archive-limit-bar-ceiling {
 	color: var(--muted);
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 }
 /* A row opens to its whole note on a click of its text; the checkbox stays put. */
 .absorb-run-entry-open {
@@ -387,10 +384,10 @@
 	width: 100%;
 	min-width: 0;
 }
-.absorb-run-entry-open:hover .absorb-run-entry-line { color: var(--accent); }
+.absorb-run-entry-open:hover .absorb-run-entry-line { color: inherit; }
 .absorb-run-entry-line { display: block; }
 .absorb-run-entry-full {
-	font-size: 13.5px;
+	font-size: var(--size-small);
 	line-height: 1.5;
 }
 .absorb-run-entry.kept .absorb-run-entry-main { color: var(--muted); }
@@ -413,7 +410,7 @@
 }
 .absorb-over-limit-block h3 {
 	margin: 0;
-	font-size: 18px;
+	font-size: var(--size-window);
 	line-height: 1.15;
 }
 .absorb-over-limit-block p {
@@ -433,10 +430,9 @@
 	.absorb-over-limit-actions .rs-btn { flex: 1 1 auto; }
 	.absorb-run-budget-actions .rs-btn { flex: 1 1 auto; }
 }
-.absorb-approval-note,
 .absorb-help-note {
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 1.45;
 	text-align: center;
 }
@@ -463,18 +459,10 @@
 .memory-action-note p {
 	margin: 0;
 }
-.absorb-warning-list {
-	text-align: left;
-	max-width: 760px;
-	margin: 0 auto;
-}
 .absorb-discussion-page {
 	max-width: min(1100px, 100%);
 	margin: 0 auto;
 	width: 100%;
-}
-.absorb-discussion-heading {
-	margin-bottom: 0;
 }
 .absorb-discussion-panel {
 	display: flex;
@@ -562,7 +550,7 @@
 }
 .absorb-discussion-transcript h3 {
 	margin: 0;
-	font-size: 13px;
+	font-size: var(--size-small);
 	color: var(--muted);
 }
 .absorb-discussion-empty {
@@ -589,7 +577,7 @@
 	max-width: min(85%, 760px);
 	background: var(--user-bubble);
 	color: var(--user-fg);
-	border-radius: 10px;
+	border-radius: 8px;
 	padding: 12px 16px;
 	font-weight: 400;
 }
@@ -601,12 +589,12 @@
 	overflow-wrap: anywhere;
 	margin: 0;
 	line-height: 1.56;
-	font-size: 15px;
+	font-size: var(--size-body);
 }
 .absorb-discussion-message.assistant p {
 	margin: 0 0 10px;
 	line-height: 1.6;
-	font-size: 15px;
+	font-size: var(--size-body);
 }
 .absorb-discussion-message.assistant p:last-child {
 	margin-bottom: 0;
@@ -616,17 +604,17 @@
 	margin: 4px 0 12px 20px;
 	padding: 0;
 	line-height: 1.6;
-	font-size: 15px;
+	font-size: var(--size-body);
 }
-.absorb-discussion-message.assistant li + li {
+.absorb-discussion-message.assistant li:where(:not(:first-child)) {
 	margin-top: 4px;
 }
 .absorb-discussion-message.assistant h1,
 .absorb-discussion-message.assistant h2,
 .absorb-discussion-message.assistant h3,
 .absorb-discussion-message.assistant h4 {
-	font-size: 15px;
-	font-weight: 800;
+	font-size: var(--size-body);
+	font-weight: 700;
 	margin: 16px 0 6px;
 }
 .absorb-discussion-message.assistant blockquote {
@@ -639,25 +627,25 @@
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	border: 1px solid var(--border);
-	border-radius: 10px;
+	border-radius: 8px;
 	padding: 12px;
 	margin: 6px 0 12px;
-	font-size: 12.5px;
+	font-size: var(--size-meta);
 	line-height: 1.5;
 }
 .absorb-discussion-message.assistant pre code {
 	white-space: inherit;
 }
 .absorb-discussion-send {
+	display: grid;
+	place-items: center;
+	padding: 0;
 	width: 44px;
 	height: 44px;
 	border: none;
 	border-radius: 12px;
 	background: var(--fg);
 	color: var(--bg);
-	font-weight: 900;
-	font-size: 20px;
-	line-height: 1;
 	cursor: pointer;
 }
 .absorb-discussion-send:disabled {
@@ -676,7 +664,7 @@
 	border: 1px dashed color-mix(in srgb, var(--border-soft) 70%, transparent);
 	border-radius: 12px;
 	color: var(--muted);
-	font-size: 13px;
+	font-size: var(--size-small);
 }
 .absorb-discussion-remedy .rs-btn {
 	align-self: center;
@@ -686,7 +674,7 @@
 .absorb-discussion-counter {
 	grid-column: 1 / -1;
 	color: var(--muted);
-	font-size: 11px;
+	font-size: var(--size-meta);
 	line-height: 1.4;
 }
 .absorb-discussion-counter.near {

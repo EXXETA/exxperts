@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import type { ResponseCreateParamsStreaming } from "openai/resources/responses/responses.js";
 import { getEnvApiKey } from "../env-api-keys.js";
-import { clampThinkingLevel } from "../models.js";
+import { clampThinkingLevel, scaleCost } from "../models.js";
 import type {
 	Api,
 	AssistantMessage,
@@ -22,7 +22,7 @@ import { isCloudflareProvider, resolveCloudflareBaseUrl } from "./cloudflare.js"
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { convertResponsesMessages, convertResponsesTools, processResponsesStream } from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
-import { providerErrorFields } from "../utils/provider-error-fields.js";
+import { failedCallWords, providerErrorFields } from "../utils/provider-error-fields.js";
 
 const OPENAI_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
 
@@ -105,7 +105,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses", OpenAIRes
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
 			const cacheRetention = resolveCacheRetention(options?.cacheRetention);
 			const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
-			const client = createClient(model, context, apiKey, options?.headers, cacheSessionId, options?.maxRetryDelayMs);
+			const client = createClient(model, context, apiKey, options?.headers, cacheSessionId, options?.maxRetryDelayMs, options?.leaveRetriesOn);
 			let params = buildParams(model, context, options);
 			const nextParams = await options?.onPayload?.(params, model);
 			if (nextParams !== undefined) {
@@ -145,7 +145,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses", OpenAIRes
 				delete (block as { index?: number }).index;
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+			output.errorMessage = failedCallWords(error);
 			Object.assign(output, providerErrorFields(error));
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
@@ -182,6 +182,7 @@ function createClient(
 	optionsHeaders?: Record<string, string>,
 	sessionId?: string,
 	maxRetryDelayMs?: number,
+	leaveRetriesOn?: readonly number[],
 ) {
 	if (!apiKey) {
 		if (!process.env.OPENAI_API_KEY) {
@@ -229,7 +230,7 @@ function createClient(
 		baseURL: isCloudflareProvider(model.provider) ? resolveCloudflareBaseUrl(model) : model.baseUrl,
 		dangerouslyAllowBrowser: true,
 		defaultHeaders,
-		fetch: fetchWithBoundedRetryDelay(maxRetryDelayMs),
+		fetch: fetchWithBoundedRetryDelay(maxRetryDelayMs, leaveRetriesOn),
 	});
 }
 
@@ -246,6 +247,11 @@ function buildParams(model: Model<"openai-responses">, context: Context, options
 		prompt_cache_retention: getPromptCacheRetention(model, compat, cacheRetention),
 		store: false,
 	};
+
+	// The models that charge for cache writes write every prompt unless told to write only what is marked.
+	if (cacheRetention === "none" && model.cost.cacheWrite > 0 && model.baseUrl.includes("api.openai.com")) {
+		(params as { prompt_cache_options?: { mode: "explicit" } }).prompt_cache_options = { mode: "explicit" };
+	}
 
 	// Whose call it is, for a gateway that counts spend per person: the caller's own id, never a name.
 	const user = options?.metadata?.user_id;
@@ -309,9 +315,5 @@ function applyServiceTierPricing(
 	const multiplier = getServiceTierCostMultiplier(model, serviceTier);
 	if (multiplier === 1) return;
 
-	usage.cost.input *= multiplier;
-	usage.cost.output *= multiplier;
-	usage.cost.cacheRead *= multiplier;
-	usage.cost.cacheWrite *= multiplier;
-	usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
+	scaleCost(usage.cost, multiplier);
 }

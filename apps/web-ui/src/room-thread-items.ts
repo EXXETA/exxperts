@@ -1,11 +1,14 @@
+import { wordable } from "./by-name";
 import { modelNotOnAccount } from "../../web-server/src/model-not-on-account";
 import { modelNotOffered } from "../../web-server/src/model-not-offered";
 import { type TurnFailure, savedLineShown, isRetryNote, isStopLine } from "./turn-failure-line";
 import { isTurnRunningNote } from "./turn-running-words";
+import { noRoomAtAddress } from "./maintenance-errors";
 import { hasUserMessage as hasUserInput, keyOfId, readCardClosing, REMOVED_IDS_CAP } from "../../web-server/src/thread-items-by-id";
 import { closedCardLabel } from "./card-answers";
 import { ROOM_ASK_KINDS } from "../../web-server/src/room-box/card-text";
 import type { PersistentAgentId, WebChatModelOption, ChatItem, PersistentAgentStatus, PersistentAgentThreadOrigin, PersistentAgentThreadRecord } from "./types";
+import { asItCame } from "./words";
 
 type PersistentAgentThread = {
 	state: "live" | "standby";
@@ -28,6 +31,7 @@ interface SessionUsage {
 	cacheRead: number;
 	cacheWrite: number;
 	cost: number;
+	inPlan?: boolean;
 	totalTokens: number;
 	/** What the last turn LEFT BEHIND, when the provider measured it separately from what it cost. */
 	contextTokens: number | null;
@@ -35,7 +39,13 @@ interface SessionUsage {
 
 /** A conversation's items as the server holds them, as the page shows them: lines only the live page shows are left out. */
 function loadedThreadItems(raw: unknown): ChatItem[] {
-	return settleLoadedItems(Array.isArray(raw) ? raw as ChatItem[] : []).filter((item) => !isSavedModelWaitLine(item) && !isSavedRetryNote(item) && !isTurnRunningNote(item)).map(withSavedFailureLineShown).map(withClosedCardShown);
+	return settleLoadedItems(Array.isArray(raw) ? raw as ChatItem[] : []).filter((item) => !isSavedModelWaitLine(item) && !isSavedRetryNote(item) && !isTurnRunningNote(item)).map(withWordableArgs).map(withSavedFailureLineShown).map(withClosedCardShown);
+}
+
+function withWordableArgs(item: ChatItem): ChatItem {
+	if (item.kind !== "tool" || !item.args) return item;
+	const args = wordable(item.args);
+	return args === item.args ? item : { ...item, args };
 }
 
 // A card the server saw answered reads as its answer, whatever a page saved of it.
@@ -140,11 +150,13 @@ let __nextId = 1;
 const nid = () => `i_${Date.now().toString(36)}_${__nextId++}_${Math.random().toString(36).slice(2, 7)}`;
 
 const newConversationId = () => `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-const DIRECT_RESUME_INCOMPATIBLE_MODEL_MESSAGE = "This conversation's model is not available now. Choose another model in Room settings, Model, to continue it.";
+const DIRECT_RESUME_INCOMPATIBLE_MODEL_MESSAGE = "This conversation's model is not available now. Choose another model to continue it.";
 
 function formatDirectResumeError(error: unknown): string {
 	const message = error instanceof Error ? error.message : String(error ?? "");
-	if (/model is not approved/i.test(message)) return DIRECT_RESUME_INCOMPATIBLE_MODEL_MESSAGE;
+	if (/model is not approved/i.test(asItCame(message))) return DIRECT_RESUME_INCOMPATIBLE_MODEL_MESSAGE;
+	// Archived in another window while this one's list still held it.
+	if (/persistent agent is archived/i.test(asItCame(message))) return noRoomAtAddress(true);
 	return message || "Could not continue this conversation.";
 }
 
@@ -211,8 +223,8 @@ function itemsToSave(items: ChatItem[]): ChatItem[] {
 		}
 		if (item.kind !== "tool") return [item];
 		if (item.status === "writing") return [];
-		if (item.endedAt === undefined) return [item];
-		const { endedAt: _endedAt, ...saved } = item;
+		if (item.endedAt === undefined && item.yours === undefined && item.pageShows === undefined) return [item];
+		const { endedAt: _endedAt, yours: _yours, pageShows: _pageShows, ...saved } = item;
 		return [saved];
 	});
 }
@@ -249,10 +261,12 @@ function withoutStopLineUnderStoppedCard(items: ChatItem[]): ChatItem[] {
  * kept as stored when absent; `removed` names the items the page took out
  * on purpose, which no copy of the conversation brings back; `notSent` the
  * messages it took out as shown not sent, which the server takes out only
- * while it has not sent them on since.
+ * while it has not sent them on since. Only Remember and Delete conversation
+ * move the room to another conversation; any other save `follows` the room,
+ * which another window may have moved on meanwhile.
  */
 function threadSaveBody(save: { state: "active" | "standby"; origin: PersistentAgentThreadOrigin; model: WebChatModelOption; items: ChatItem[]; pendingHandoffs?: string[]; removed: readonly string[]; notSent?: readonly string[] }): string {
-	return JSON.stringify({ state: save.state, origin: save.origin, model: save.model, items: itemsToSave(save.items), ...(save.pendingHandoffs !== undefined ? { pendingHandoffs: save.pendingHandoffs } : {}), ...(save.removed.length ? { removed: save.removed } : {}), ...(save.notSent?.length ? { notSent: save.notSent } : {}) });
+	return JSON.stringify({ state: save.state, origin: save.origin, ...(save.state === "active" && save.origin !== "checkpoint" && save.origin !== "memento" ? { follows: true } : {}), model: save.model, items: itemsToSave(save.items), ...(save.pendingHandoffs !== undefined ? { pendingHandoffs: save.pendingHandoffs } : {}), ...(save.removed.length ? { removed: save.removed } : {}), ...(save.notSent?.length ? { notSent: save.notSent } : {}) });
 }
 
 /**
@@ -335,6 +349,16 @@ function reconnectedThread(saved: { items: ChatItem[]; queue: string[] }, local:
 }
 
 /**
+ * What a reconnected window shows: `items`, with the lines this window said (a Delete that failed) while they were on
+ * their way to the server. Those are in neither copy: `held` names what it held when the two were put together.
+ */
+function withLinesSince(items: ChatItem[], shown: readonly ChatItem[], held: ReadonlySet<string>): ChatItem[] {
+	const known = new Set(items.map((item) => item.id));
+	const since = shown.filter((item) => item.kind === "system" && !held.has(item.id) && !known.has(item.id));
+	return since.length ? [...items, ...since] : items;
+}
+
+/**
  * What a window shows once the chat went on in another one and this window sent message `sent`: the saved copy with
  * what only this window holds (reconnectedThread), then that message and what came after it.
  */
@@ -384,5 +408,5 @@ function hasUserVisibleTurn(items: ChatItem[]): boolean {
 	return items.some((item) => ((item.kind === "user" || item.kind === "assistant") && item.text.trim().length > 0) || (item.kind === "consult" && item.answer.trim().length > 0));
 }
 
-export { PendingRemovals, ZERO_USAGE, caughtUpThread, deriveTrailingConsultIds, shownLanding, failureKindOf, frameItemId, reconnectedThread, threadSaveBody, formatDirectResumeError, hasUserInput, hasUserVisibleTurn, endLiveThinking, itemsToSave, leftByFailedAttempt, withoutDeletedItems, newConversationId, nid, stopWorkInFlight, threadRecordToLocalThread, withShownTurn, withoutStopLineUnderStoppedCard, loadedThreadItems };
+export { PendingRemovals, ZERO_USAGE, caughtUpThread, deriveTrailingConsultIds, shownLanding, failureKindOf, frameItemId, reconnectedThread, threadSaveBody, formatDirectResumeError, hasUserInput, hasUserVisibleTurn, endLiveThinking, itemsToSave, leftByFailedAttempt, withoutDeletedItems, newConversationId, nid, stopWorkInFlight, threadRecordToLocalThread, withLinesSince, withShownTurn, withoutStopLineUnderStoppedCard, loadedThreadItems };
 export type { MaintainTarget, PersistentAgentTarget, PersistentAgentThread, PersistentChatConfig, SessionUsage };

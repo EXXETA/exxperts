@@ -16,6 +16,8 @@
 //   with the switch off today's cap stands;
 // - a kill after each write leaves a duplicate, never a loss, and the next
 //   start finishes the close under the same number;
+// - parts that can't be listed for a moment are never taken for none: the
+//   close waits, and no part is written over;
 // - the switch off, and a forgotten conversation, close nothing;
 // - an earlier conversation becomes a part read in place, once: its items come
 //   from its own record, a second claim or a Forget hides it, and a chat that
@@ -283,6 +285,30 @@ try {
 			assert(contextOf(chat.session()) === contextBefore, `${stage}: the model reads other messages`);
 			assert(await withRoomSaveLock(room, () => finishCutCloseLocked(room, chat.threadId)) === null, `${stage}: a finished close finishes again`);
 		}
+	});
+
+	await row("6b a chat's folder of parts that can't be listed for a moment closes nothing: no part is written over", async () => {
+		const room = newRoom();
+		const chat = openConversation(room);
+		chat.say(3);
+		assert((await close(room, chat.threadId, "items"))?.seq === 1, "nothing closed");
+		chat.say(3);
+		const before = filesUnder(chat.roomDir);
+		const read = fs.readdirSync;
+		(fs as any).readdirSync = (folder: string, ...rest: unknown[]) => {
+			if (path.basename(path.dirname(String(folder))) === "segments") throw Object.assign(new Error("too many open files"), { code: "EMFILE" });
+			return (read as any)(folder, ...rest);
+		};
+		let refused = false;
+		try {
+			await close(room, chat.threadId, "items");
+		} catch {
+			refused = true;
+		} finally {
+			(fs as any).readdirSync = read;
+		}
+		assert(refused && JSON.stringify([...filesUnder(chat.roomDir)]) === JSON.stringify([...before]), "it wrote something, or didn't say");
+		assert((await close(room, chat.threadId, "items"))?.seq === 2 && closedSegmentFiles(chat.roomDir, chat.threadId).length === 2, "the next close takes the next number");
 	});
 
 	await row("7 the switch off, and a forgotten conversation, close nothing and write nothing", async () => {

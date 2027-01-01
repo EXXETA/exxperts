@@ -77,9 +77,9 @@ const OPENAI_ACCEPTED: Record<string, string[]> = {
 };
 
 // Anthropic's answers: the thinking types and efforts a live call accepted,
-// and the ones it refused with a 400.
+// and the ones it refused with a 400. The 5.6 rows are from their migration
+// guides, not from a call.
 const ANTHROPIC_ACCEPTED: Record<string, string[]> = {
-	// The 5.6 rows are the efforts and thinking types their model pages name, not a live call's.
 	"claude-opus-5-6": ["adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],
 	"claude-sonnet-5-6": ["adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],
 	"claude-sonnet-5-5": ["between_tools", "adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],

@@ -77,31 +77,23 @@ describe("long prompt cost", () => {
 		expect(calculateCost(keyed, usage({ input: 100_001 })).total).toBeCloseTo((100_001 * 0.5) / 1e6, 15);
 	});
 
-	it("leaves every model but Haiku 5.5 and OpenAI's long-context rows with one price", () => {
-		const longPriced: string[] = [];
+	it("leaves every model official-prices.ts names no other price for with one price", () => {
+		const priced: string[] = [];
 		for (const provider of getProviders()) {
 			for (const model of getModels(provider)) {
-				if (model.cost.longPrompt) longPriced.push(`${model.provider}/${model.id}`);
+				if (model.cost.longPrompt || model.cost.from || model.cost.weekdayPeak) priced.push(model.provider);
 				// Every other model prices a request over the size at its one price, a one-hour write at twice its input price.
 				else {
 					const { input, output, cacheRead, cacheWrite } = model.cost;
 					const over = { input: 7, output: 3_333, cacheRead: 150_001, cacheWrite: 20_000, cacheWrite1h: 5_000 };
-					const flat = (7 * input + 3_333 * output + 150_001 * cacheRead + 15_000 * cacheWrite + 5_000 * 2 * input) / 1e6;
+					// No cache price on file: those tokens are input at its full price.
+					const flat = (7 * input + 3_333 * output + 150_001 * (cacheRead || input) + 15_000 * (cacheWrite || input) + 5_000 * 2 * input) / 1e6;
 					expect(calculateCost(model, usage(over)).total).toBeCloseTo(flat, 12);
 					expect(Object.keys(model.cost).sort()).toEqual(["cacheRead", "cacheWrite", "input", "output"]);
 				}
 			}
 		}
-		expect(longPriced.sort()).toEqual([
-			"anthropic-api-key/claude-haiku-5-5",
-			"anthropic/claude-haiku-5-5",
-			"github-copilot/gpt-6.2-astra",
-			"github-copilot/gpt-6.2-sol",
-			"github-copilot/gpt-6.3-astra",
-			"openai/gpt-6.2-astra",
-			"openai/gpt-6.2-sol",
-			"openai/gpt-6.3-astra",
-		]);
+		expect([...new Set(priced)].sort()).toEqual(["anthropic", "anthropic-api-key", "deepseek", "github-copilot", "google", "openai", "xai"]);
 		// The same model under another provider was not checked against that provider's own prices.
 		expect(getModel("amazon-bedrock", "anthropic.claude-haiku-5-5")!.cost.longPrompt).toBeUndefined();
 		expect(getModel("azure-openai-responses", "gpt-6.2-sol")!.cost.longPrompt).toBeUndefined();

@@ -7,7 +7,7 @@
 	align-self: center;
 	box-sizing: border-box;
 	width: calc(100% - 36px);
-	max-width: min(calc(var(--chat-rail-width) + 48px), calc(100% - 36px));
+	max-width: min(var(--chat-rail-width), calc(100% - 36px));
 	/* Never more than about half of what shows, the phone's keyboard taken off (phone-viewport.ts). The question's line and the answers keep their place and only the facts between them scroll. Where even the line and the answers can't fit (a short phone with its keyboard up), the whole panel scrolls, from its top, so every answer can still be reached. */
 	max-height: calc((100dvh - var(--phone-keyboard-lift, 0px)) / 2);
 	margin: 0 18px 8px;
@@ -15,30 +15,44 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 16px 18px 14px 23px;
-	border: 1px solid var(--border-soft);
-	border-radius: 14px;
+	padding: 14px 16px 16px;
+	/* The one thing here that waits for the person: it lies nearer than the box, and its filled button is the only one on the page. */
+	border: 1px solid var(--calm-edge);
+	border-radius: 20px;
+	--panel: var(--exx-ask-ground, #fff);
 	background: var(--panel);
 	color: var(--fg);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
+	box-shadow: var(--exx-ask-shadow);
 	animation: wk-fade 200ms both;
 }
+/* What a question lies on, the panel's and a long job's (43-room-jobs.css). In the dark what lies nearer is lighter. */
+:is(.ask-panel, .jobs-dock) { --exx-ask-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 28px rgba(0, 0, 0, 0.1); }
+:root:not([data-theme="light"]) :is(.ask-panel, .jobs-dock) { --exx-ask-ground: #242424; --exx-ask-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
 /* One thing above the message box at a time: the folder line waits while the room asks something. */
 :has(> .ask-panel) > .room-workspace-nudge:not(.room-model-notice),
-.main:has(.wk-ask) .room-workspace-nudge:not(.room-model-notice) { display: none; }
+.main[data-ask-card] .room-workspace-nudge:not(.room-model-notice) { display: none; }
 /* The facts: they give way first, keeping at least a line in view. Each end has a fade slot that stands in the gap beside it: in its place it covers nothing, and while words wait past that end it holds still over the last words in view and fades them into the panel. The slot takes 8px of the 12px gap, so the 4px next to the question's line and to the answers stay clear for a focus ring. */
 .ask-panel-in { flex: 0 1 auto; min-height: 35px; margin: -8px 0; overflow: auto; overscroll-behavior: contain; }
 .ask-words { display: grid; gap: 12px; }
 .ask-fade { position: sticky; z-index: 1; display: block; height: 8px; pointer-events: none; }
 .ask-fade[data-end="top"] { top: 0; background: linear-gradient(var(--panel) 25%, transparent); }
 .ask-fade[data-end="bottom"] { bottom: 0; background: linear-gradient(transparent, var(--panel) 75%); }
+/* And says so in words, since a line cut through its middle looks like a mistake: gone at the words' end, and never there where all of them show (a scroll that can't scroll moves no animation). */
+@supports (animation-timeline: scroll()) {
+	.ask-panel .ask-fade[data-end="bottom"]::after { content: "More below"; position: absolute; right: 0; bottom: 0; visibility: hidden; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 82%, var(--panel)); color: var(--panel); font-size: var(--size-meta); font-weight: 500; line-height: 16px; animation: ask-goes-on linear both; animation-timeline: scroll(nearest); }
+}
+/* Where there is height for it the sign has the last line to itself: beside words, it covered the end of one, such as the new time of an event. */
+@media (min-height: 600px) {
+	.ask-panel .ask-fade[data-end="bottom"]::after { left: 0; padding: 12px 0 0; border-radius: 0; background: linear-gradient(transparent, var(--panel) 12px); color: var(--muted); text-align: right; }
+}
+@keyframes ask-goes-on { from, 96% { visibility: visible; } to { visibility: hidden; } }
 .ask-title, .ask-actions, .ask-more { flex: none; }
-.ask-title { display: flex; gap: 10px; align-items: flex-start; margin: 0; font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
-.ask-title .wk-ic { margin-top: 3px; color: var(--muted); }
+.ask-title { display: flex; gap: 10px; align-items: flex-start; margin: 0; font: var(--type-row); font-weight: 700; overflow-wrap: anywhere; }
+.ask-title .wk-ic { margin-top: 2px; color: var(--muted); }
 .ask-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; gap: 6px 14px; align-items: baseline; margin: 0; }
 .ask-fact { display: contents; }
-.ask-fact dt { color: var(--muted); font-size: 13px; }
-.ask-fact dd { min-width: 0; margin: 0; color: var(--fg); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-fact dt { color: var(--muted); font: var(--type-small); }
+.ask-fact dd { min-width: 0; margin: 0; color: var(--fg); font-size: var(--size-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A fact with no answer of its own takes the row; one with an answer (the folder shown, and Choose another folder) keeps it at its end. */
 .ask-fact:not(.ask-fact-with-answer) dd { grid-column: 2 / -1; }
 .ask-fact > .rs-btn { align-self: center; margin-block: -4px; }
@@ -46,51 +60,60 @@
 /* The gap sits after the name and the line may break there, so a path that doesn't fit starts its own line whole. */
 .ask-fact dd .ask-name { margin-right: 8px; }
 /* The path moves whole to its own line when it doesn't fit beside the name, and a long one wraps there after its separators. An inline table, not an inline block: its baseline is its first line, so a label beside a path that wraps stands at the path's first line, not its last. */
-.ask-fact dd .ask-path { display: inline-table; max-width: 100%; color: var(--muted); font-size: 13px; }
+.ask-fact dd .ask-path { display: inline-table; max-width: 100%; color: var(--muted); font-size: var(--size-small); }
 /* The room's own words for a place, with no name before them: the row's one fact, so read as the name is. */
-.ask-fact dd .ask-path.ask-named { color: var(--fg); font-size: 14px; }
+.ask-fact dd .ask-path.ask-named { color: var(--fg); font-size: var(--size-body); }
 /* A fact whose label is a sentence (the model's reason) puts its label on a line of its own. */
 .ask-fact.ask-fact-stacked > dt, .ask-fact.ask-fact-stacked > dd { grid-column: 1 / -1; }
 /* The model's reason can run long: it scrolls in its own few lines. */
 .ask-fact.ask-fact-stacked > dd { max-height: 6lh; overflow-y: auto; overscroll-behavior: contain; }
 /* A command to run outside the room, whole and as written: it wraps, so nothing runs off the side, and a long one scrolls in its own box, never taller than a quarter of the window. */
-.ask-command { margin: 0; max-height: min(240px, 25dvh); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 8px; border: 1px solid var(--border); border-radius: 6px; font-family: var(--exx-font-mono); font-size: 12.5px; color: var(--fg); white-space: break-spaces; overflow-wrap: anywhere; }
+.ask-command { margin: 0; max-height: min(240px, 25dvh); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 10px 12px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--fg) 6%, transparent); font-family: var(--exx-font-mono); font-size: var(--size-meta); color: var(--fg); white-space: break-spaces; overflow-wrap: anywhere; }
 /* A command or an address, as written: a long one scrolls in its own few lines. */
-.ask-fact dd code { display: block; max-height: 4.5lh; overflow: auto; font-family: var(--exx-font-mono); font-size: 12.5px; color: var(--fg-soft); }
-.ask-line { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.ask-fact dd code, .ask-command { font-variant-ligatures: none; }
+.ask-fact dd code { display: block; max-height: 4.5lh; overflow: auto; font-family: var(--exx-font-mono); font-size: var(--size-meta); color: var(--fg-soft); }
+/* What a page sends, a field a line: long forms scroll, so the answers stay in view. */
+.ask-fact dd .ask-sent { display: block; max-height: 6lh; overflow: auto; }
+.ask-line { margin: 0; color: var(--muted); font: var(--type-small); overflow-wrap: anywhere; }
 /* What the lasting answer reaches stands with the answers, outside the words that scroll. */
-.ask-answer-line { flex: none; }
+.ask-answer-line { flex: none; display: grid; gap: 2px; }
+.ask-answer-line .ask-line { font: var(--type-meta); }
 /* How long the card has waited, under its title: it stays in view while the words under it scroll. */
 .ask-asked { flex: none; display: block; }
 /* What just happened (a folder the room can't use), and what a yes gives where commands reach all of a person's files, read louder than the standing lines, by weight: the text colour is the room's own words'. */
-.ask-line.ask-warning, .ask-line.ask-risk { font-weight: 600; }
+.ask-reach b { color: var(--exx-text); font-weight: 700; }
+.ask-words > .ask-reach + .ask-reach { margin-top: -8px; }
+.ask-line.ask-missing { flex: none; color: var(--fg); }
+.ask-line.ask-warning, .ask-line.ask-risk { font-weight: 700; }
 /* Where the answers don't fit on one line (the narrowest desktop window with the wider Windows hint), the yeses drop to a second line, still at the right edge. */
+/* Above the fade of the words over them, which would take the top of their ring. */
+.ask-actions .rs-btn:focus-visible { position: relative; z-index: 1; }
 .ask-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .ask-actions-end { display: flex; flex-grow: 1; justify-content: flex-end; align-items: center; gap: 8px; }
-.ask-more { margin: 0; color: var(--muted); font-size: 12.5px; }
+.ask-more { margin: 0; color: var(--muted); font-size: var(--size-meta); }
 /* A connector's form (connector-form-card.tsx): its fields, one under another, in the part of the panel that scrolls, each with its own label, Required beside it, the connector's words for it and the line under one whose value didn't fit. The controls are the settings forms' own (.settings-field, .launcher-path-input). */
 .ask-form { display: grid; gap: 14px; min-width: 0; }
 /* The scrolling part reaches 6px into the panel's sides and gives them back as padding, so a focused field's ring (2px, 2px out) is never cut at its edge or drawn under the scroll bar. */
 .ask-panel-in:has(> .ask-words .ask-form) { margin-inline: -6px; padding-inline: 6px; }
 .ask-form-field { min-width: 0; }
 /* Fields a step lighter than the panel, with one calm line when in use. */
-.ask-form .launcher-path-input { box-sizing: border-box; min-width: 0; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background-color: color-mix(in srgb, var(--exx-text) 6%, transparent); box-shadow: none; font-size: 14px; }
+.ask-form .launcher-path-input { box-sizing: border-box; min-width: 0; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background-color: color-mix(in srgb, var(--exx-text) 6%, transparent); box-shadow: none; font-size: var(--size-body); }
 .ask-form .launcher-path-input:is(:focus, :focus-visible) { outline: none; border-color: color-mix(in srgb, var(--exx-text) 45%, transparent); box-shadow: none; }
 /* Scoped to the form so it outranks the settings forms' own `.settings-field > span`, which a several-of-a-list field's name (a span, not a label) would otherwise take. */
-.ask-form .ask-form-name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; color: var(--fg); font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
-.ask-form-required { color: var(--muted); font-size: 12px; font-weight: 400; }
-.ask-form-field > .ask-form-about { color: var(--muted); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.ask-form .ask-form-name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; color: var(--fg); font-size: var(--size-small); font-weight: 500; overflow-wrap: anywhere; }
+.ask-form-required { color: var(--muted); font-size: var(--size-meta); font-weight: 400; }
+.ask-form-field > .ask-form-about { color: var(--muted); font-size: var(--size-meta); line-height: 1.4; overflow-wrap: anywhere; }
 .ask-form-choices { display: grid; gap: 6px; }
-.ask-form-check { display: flex; align-items: baseline; gap: 8px; color: var(--fg); font-size: 14px; overflow-wrap: anywhere; }
+.ask-form-check { display: flex; align-items: baseline; gap: 8px; color: var(--fg); font-size: var(--size-body); overflow-wrap: anywhere; }
 .ask-form-check > input { flex: none; margin: 0; }
-.ask-form-field > .ask-form-line { color: var(--exx-danger); font-size: 13px; }
+.ask-form-field > .ask-form-line { color: var(--exx-danger); font-size: var(--size-small); }
 .ask-form-field[data-wrong="1"] .launcher-path-input.launcher-path-input { border-color: var(--exx-danger); }
 /* A group of choices that doesn't fit is marked at its edge, as a field is by its border. */
 .ask-form-field[data-wrong="1"] > .ask-form-choices, .ask-form-field[data-wrong="1"] > .ask-form-check { box-shadow: inset 2px 0 var(--error); padding-left: 10px; }
 /* The browser draws a date's picker icon and a choice's box: they take the theme from color-scheme, as the schedule form's time field does (23-room-settings.css), and a ticked box the text colour. */
 .ask-form { color-scheme: dark; }
 :root[data-theme="light"] .ask-form { color-scheme: light; }
-.ask-form input[type="checkbox"] { accent-color: var(--fg); }
+.ask-form input[type="checkbox"] { accent-color: var(--exx-on-edge); }
 /* A drop-down's prompt reads quieter than a choice, as a field's placeholder does; the list keeps every choice in the text colour. */
 .ask-form select.launcher-path-input:has(> option[value=""]:checked) { color: var(--muted); }
 .ask-form select.launcher-path-input > option { color: var(--fg); }
@@ -105,7 +128,7 @@
 	.ask-form-check > input { width: 20px; height: 20px; }
 }
 /* A key's hint on its button, a space after its words (the family's button lays them out inline), never on touch. */
-.ask-panel kbd { margin-left: 8px; padding: 1px 5px; border: 1px solid currentColor; border-radius: 5px; background: transparent; color: inherit; font-family: inherit; font-size: 11px; font-weight: 400; line-height: 1.2; opacity: 0.7; }
+.ask-panel kbd { margin-left: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: var(--type-meta); opacity: .7; }
 /* An answer's words with its key's hint, and its words alone, in one cell: the first always sets the width, so the answer keeps its size and place whether the hint shows or not, and only one shows, the words alone centred. */
 .ask-key-slot { display: inline-grid; }
 .ask-key-slot > span { grid-area: 1 / 1; }
@@ -113,7 +136,7 @@
 /* The chord's hint shows while the chord would answer (ask-panel.tsx sets data-on), Esc's while Esc reaches the question: the box is empty, or the focus is in the panel. */
 .ask-chord-slot[data-on="0"] > .ask-key-with, .ask-panel:not([data-box-empty="1"]):not(:focus-within) .ask-esc-slot > .ask-key-with { visibility: hidden; }
 .ask-chord-slot[data-on="0"] > .ask-key-alone, .ask-panel:not([data-box-empty="1"]):not(:focus-within) .ask-esc-slot > .ask-key-alone { visibility: visible; }
-@media (hover: none), (max-width: 720px) {
+@media (hover: none), (max-width: 620px) {
 	.ask-panel kbd { display: none; }
 }
 /* A narrow panel stacks its answers full width, the main one on top and the no at the bottom. */
@@ -127,20 +150,22 @@
 }
 @media (max-width: 760px) {
 	/* The keyboard lifts the dock and the box by its height and the room's frame stays put (38-phone.css), so a dock taller than the room left above the keyboard would ride over the room's header. While a question is open the conversation's frame keeps at least the lift, so the lifted dock's top stops at the header's bottom edge, and the dock and the panel give way inside what is left. */
-	.main:has(.ask-panel) .messages-frame { min-height: var(--phone-keyboard-lift, 0px); }
+	.main[data-ask-panel] .messages-frame { min-height: var(--phone-keyboard-lift, 0px); }
 	/* Lifted, the dock and the box sit over the conversation, which keeps its place while an answer is under way: they carry the page's ground so none of it shows through. */
-	.above-composer-dock:has(.ask-panel), .main:has(.ask-panel) .composer { background: var(--bg); }
+	.above-composer-dock:has(.ask-panel), .main[data-ask-panel] .composer { background: var(--bg); }
 	.above-composer-dock:has(.ask-panel) { min-height: 0; }
 	/* The draft's cap counts only what shows above the keyboard (16-composer.css caps it at 40% of the whole screen), so a long draft keeps the box's buttons above the keyboard. */
-	.main:has(.ask-panel) .composer textarea { max-height: min(40vh, calc((100dvh - var(--phone-keyboard-lift, 0px)) * 0.4)); }
+	/* The buttons in the box are as tall as a finger, so on a short phone the answers need the ground under the box: over the keyboard it gives way to 4px. */
+	.main[data-ask-panel] .composer { padding-bottom: max(4px, calc(12px + env(safe-area-inset-bottom, 0px) - var(--phone-keyboard-lift, 0px))); }
+	.main[data-ask-panel] .composer textarea { max-height: min(40vh, calc((100dvh - var(--phone-keyboard-lift, 0px)) * 0.4)); }
 	/* As wide as the message box, which keeps 10px at each side here. */
-	.ask-panel { width: calc(100% - 20px); max-width: calc(100% - 20px); margin: 0 10px 8px; padding: 14px 14px 12px; }
+	.ask-panel { width: calc(100% - 28px); max-width: calc(100% - 28px); margin: 0 14px 8px; padding: 14px 14px 12px; }
 	/* On a phone a command's box gives way first: it shrinks, down to one line with its padding and border, before the words around it scroll, so only the box scrolls and the words under it keep their place above the answers. For that the box and those words stand in one column with the fades, the same space apart as before. */
 	.ask-panel-in:has(.ask-command) { display: flex; flex-direction: column; }
 	.ask-panel-in:has(.ask-command) > .ask-words { display: contents; }
 	.ask-panel-in:has(.ask-command) .ask-words > * + :is(.ask-line, .ask-command, .ask-facts, .ask-form) { margin-top: 12px; }
 	.ask-panel-in:has(.ask-command) > .ask-fade { flex: none; }
-	.ask-panel-in .ask-command { min-height: calc(1lh + 18px); }
+	.ask-panel-in .ask-command { min-height: calc(1lh + 20px); }
 	/* A connector's text gives way the same way: its box shrinks, down to one line, before the line and the label above it scroll, so the text's box is the one that scrolls. */
 	.ask-panel-in:has(.ask-fact-stacked code) { display: flex; flex-direction: column; }
 	.ask-panel-in:has(.ask-fact-stacked code) > .ask-words { display: contents; }
@@ -152,10 +177,17 @@
 }
 /* A narrow screen no taller than 740px, where a phone's keyboard leaves too little height for two stacked answers: a question with two answers keeps them on one row, Not now left, sharing it evenly where the panel would stack them, and the facts give way down to what is left between the question's line and the answers. Nothing a press changes, such as where the focus is, decides this, so an answer never moves under the finger or the pointer that presses it. */
 @media (max-width: 760px) and (max-height: 740px) {
+	.ask-panel { padding-block: 10px 8px; }
 	.ask-panel:has(.ask-actions-end > :only-child) .ask-panel-in { min-height: 0; }
+	/* With the keyboard up the space between them gives way before an answer is cut. */
+	.ask-panel { gap: clamp(6px, calc(12px - var(--phone-keyboard-lift, 0px)), 12px); padding-block: clamp(8px, calc(14px - var(--phone-keyboard-lift, 0px)), 14px) clamp(8px, calc(12px - var(--phone-keyboard-lift, 0px)), 12px); }
 	@container (max-width: 420px) {
 		.ask-actions:has(.ask-actions-end > :only-child) { flex-direction: row; flex-wrap: nowrap; }
 		.ask-actions:has(.ask-actions-end > :only-child) > :is(.rs-btn, .ask-actions-end) { flex: 1 1 50%; }
+		/* With three, the main one keeps the row on top and the other two share the one under it, as a plan's do (43-job-plan.css): stacked, they hid what is asked about and the last of them was cut. */
+		.ask-actions:has(.ask-actions-end > :nth-child(2):last-child) { display: grid; grid-template-columns: repeat(2, minmax(max-content, 1fr)); }
+		.ask-actions:has(.ask-actions-end > :nth-child(2):last-child) > .ask-actions-end { display: contents; }
+		.ask-actions:has(.ask-actions-end > :nth-child(2):last-child) .rs-btn:last-child:not(:first-child) { grid-column: 1 / -1; order: -1; }
 	}
 }
 @media (prefers-reduced-motion: reduce) {
@@ -164,6 +196,9 @@
 /* A question in another person's answer, in the steps of every other page (ask-panel.tsx, WaitingAskCard): the panel's own card, flat and greyed, with whom it waits for where its answers would be. Its own ground under the fades, so they fade into it. */
 .ask-waiting {
 	--panel: var(--exx-surface-inset);
+	/* Over the last step's cover, which hides the steps' line below it (42-work-card.css). */
+	position: relative;
+	z-index: 1;
 	container-type: inline-size;
 	display: flex;
 	flex-direction: column;
@@ -175,4 +210,16 @@
 	color: var(--muted);
 }
 .ask-waiting .ask-title { color: var(--muted); }
-.ask-waiting-line { margin: 0; align-self: flex-end; color: var(--muted); font-size: 12.5px; }
+.ask-waiting-line { margin: 0; align-self: flex-end; color: var(--muted); font-size: var(--size-meta); }
+/* The question is the newest thing in the room, so the way to the newest message only covered the person's own words over it. One that says who else wrote stays. */
+.main[data-ask-panel] .jump-to-latest:not(.has-words) { display: none; }
+/* On a laptop a long mail, the chat and the message box together are taller than the window: the question takes what is left once the box is whole and the person's last words show under the room's name, and its own words scroll. Lower windows have rules of their own (43-zoomed-window.css). */
+@media (min-width: 761px) and (min-height: 561px) and (max-height: 900px) {
+	.main[data-ask-panel] > .messages-frame { flex: 1 1 0; min-height: 148px; }
+	.main[data-ask-panel] > :is(.topbar, .composer) { flex: none; }
+	.above-composer-dock:has(> .ask-panel) { flex: 0 1 auto; min-height: 0; }
+	.above-composer-dock > .ask-panel { flex: 0 1 auto; min-height: 0; }
+	.above-composer-dock > :not(.ask-panel) { flex: none; }
+}
+
+@media (max-width: 760px) and (max-height: 640px) { .above-composer-dock:has(.ask-panel) { padding-top: min(42px, var(--phone-keyboard-lift, 0px)); } }

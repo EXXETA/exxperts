@@ -26,7 +26,9 @@
 // viewport shrinks with the keyboard there: the overlap measures zero and
 // the whole module is a natural no-op.
 
-export const PHONE_MEDIA = "(max-width: 760px)";
+import { narrowMedia } from "./desktop/narrow-window";
+
+export const PHONE_MEDIA = narrowMedia("(max-width: 760px)");
 const LIFT_VAR = "--phone-keyboard-lift";
 // Longer than the gap between iOS keyboard-animation resize events, shorter
 // than feeling laggy after the keyboard settles.
@@ -130,6 +132,17 @@ export function installPhoneViewportTracking(): void {
 			liftPollTimers.push(window.setTimeout(applyLift, delay));
 		}
 	};
+
+	// Where the keyboard shrinks the page itself (Android), nothing lifts: a reader on the latest line stays on it.
+	let pageHeight = window.innerHeight;
+	const followShrink = () => {
+		const shrunk = pageHeight - window.innerHeight;
+		pageHeight = window.innerHeight;
+		if (shrunk <= 0 || !phone.matches || !isTextEntry(document.activeElement)) return;
+		const messages = document.querySelector(".messages");
+		if (messages && messages.scrollHeight - messages.scrollTop - messages.clientHeight < FOLLOW_DISTANCE_PX + shrunk) messages.scrollTop = messages.scrollHeight;
+	};
+	window.addEventListener("resize", followShrink);
 
 	const onViewportChange = () => {
 		scheduleLift();

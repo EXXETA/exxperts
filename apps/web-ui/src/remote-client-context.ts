@@ -1,7 +1,10 @@
+import { pageKeyProtocols } from "./page-key";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { apiFetch } from "./api";
+import { type Clock, setComputerClock } from "./clock";
 import { forgetKeptState } from "./components/kept-state";
 import type { ModelsRunIn } from "./types";
+import { said } from "./words";
 
 // Is this page being viewed from a remote device (over the tunnel), and with
 // what capability? Used only to HIDE affordances that cannot work remotely
@@ -22,10 +25,18 @@ import type { ModelsRunIn } from "./types";
 export interface RemoteClientContext {
 	remote: boolean;
 	capability: "full" | "read-only";
+	/** How the computer lists this phone; absent anywhere else. */
+	deviceName?: string;
 	sharedServer: boolean;
 	person: ClientPerson | null;
 	signOut: string | null;
 	publicPages: "reachable" | "unreachable" | null;
+	/** The mark of the data this page shows, which every profile has another of; absent on a shared server and where none could be made. */
+	data?: string;
+	/** There is no other profile here. */
+	onlyData?: true;
+	/** The clock this computer's settings show, where the page is open on it. */
+	clock?: Clock;
 }
 
 export interface ClientPerson {
@@ -56,12 +67,15 @@ function readContext(body: unknown): RemoteClientContext {
 	return {
 		remote: value.remote === true,
 		capability: value.capability === "read-only" ? "read-only" : "full",
+		...(value.remote === true && typeof value.deviceName === "string" ? { deviceName: value.deviceName } : {}),
 		sharedServer: value.sharedServer === true,
 		person: typeof person.id === "string" && person.id !== ""
 			? { id: person.id, name: typeof person.name === "string" ? person.name : "", admin: person.admin === true }
 			: null,
 		signOut: typeof signOut === "string" && signOut.startsWith("/oauth2/sign_out?rd=") ? signOut : null,
 		publicPages: value.publicPages === "reachable" || value.publicPages === "unreachable" ? value.publicPages : null,
+		...(value.clock === "12" || value.clock === "24" ? { clock: value.clock } : {}),
+		...(typeof value.data === "string" && /^[0-9a-f]{16}$/.test(value.data) ? { data: value.data, ...(value.onlyData === true ? { onlyData: true as const } : {}) } : {}),
 	};
 }
 
@@ -82,11 +96,18 @@ const PAGE_ENDED_LINES = {
 /** The cover's line for an ended page. */
 export function pageEndedLine(change: PersonChange): string {
 	if (typeof change === "string") return PAGE_ENDED_LINES[change];
-	return change.refusal ?? PAGE_ENDED_LINES.refusedWithoutWords;
+	return (change.refusal && said(change.refusal)) ?? PAGE_ENDED_LINES.refusedWithoutWords;
 }
+
+// For as long as the page is open: after a switch of the profile it still shows, and holds, the words of the one before.
+let data: string | null = null;
+/** The mark of the data this page shows, for what the browser keeps of it; null before it is known, and on a shared server. */
+export const pageData = (): string | null => data;
 
 function setKnown(next: RemoteClientContext): void {
 	known = next;
+	data ??= next.data ?? null;
+	setComputerClock(next.clock);
 	// Whoever awaits the answer later gets the newest one, not the first.
 	cached = Promise.resolve(next);
 	for (const listener of listeners) listener();
@@ -130,7 +151,7 @@ function endPage(kind: PersonChange): "person changed" {
 	forgetKeptState();
 	for (const listener of listeners) listener();
 	reloadForNewPerson();
-	return "person changed";
+	return "person changed"; // not shown
 }
 
 /** The page's way out of a changed person; the root offers it if a prompt on unsaved work held the first try. */
@@ -159,12 +180,13 @@ export function fetchRemoteClientContext(): Promise<RemoteClientContext> {
  * and closes the sockets, and the page reloads; a prompt on unsaved work that
  * holds the reload leaves a blank page with a Reload button, never the old
  * person's data. A failed read changes nothing, so a page that saw a shared
- * server never falls back to the desktop view. On this computer, once
- * answered, it is a no-op.
+ * server never falls back to the desktop view. A paired phone reads it again
+ * too: what it may do is changed at the computer while its page stays open.
+ * On this computer, once answered, it is a no-op.
  */
 export function refreshRemoteClientContext(): Promise<RefreshResult> {
-	if (personChange) return Promise.resolve("person changed");
-	if (answered && known && !known.sharedServer) return Promise.resolve("answered");
+	if (personChange) return Promise.resolve("person changed"); // not shown
+	if (answered && known && !known.sharedServer && !known.remote) return Promise.resolve("answered");
 	if (!inFlight) {
 		const read = readOnce().finally(() => { if (inFlight === read) inFlight = null; });
 		inFlight = read;
@@ -182,12 +204,12 @@ export function refreshRemoteClientContext(): Promise<RefreshResult> {
 
 async function readOnce(): Promise<RefreshResult> {
 	// The first read is this one's answer.
-	if (!cached) { await fetchRemoteClientContext(); return answered ? "answered" : "no answer"; }
+	if (!cached) { await fetchRemoteClientContext(); return answered ? "answered" : "no answer"; } // not shown
 	await cached;
 	const next = await readAnswer();
 	// The page may have ended while this answer's body was still arriving: it is not taken, and the ending stays.
-	if (personChange) return "person changed";
-	if (!next) return "no answer";
+	if (personChange) return "person changed"; // not shown
+	if (!next) return "no answer"; // not shown
 	answered = true;
 	const first = known?.person ?? null;
 	if (first && next.person && first.id !== next.person.id) return endPage("other");
@@ -199,6 +221,8 @@ async function readOnce(): Promise<RefreshResult> {
 
 if (typeof window !== "undefined") {
 	window.addEventListener("focus", () => void refreshRemoteClientContext());
+	// A phone that comes back to the page gives it no focus event.
+	document.addEventListener("visibilitychange", () => { if (!document.hidden && known?.remote) void refreshRemoteClientContext(); });
 	// A page restored from the back-forward cache keeps its old answer, and its person may have signed out since.
 	window.addEventListener("pageshow", (event) => { if (event.persisted) void refreshRemoteClientContext(); });
 }
@@ -208,10 +232,11 @@ export function pagePersonId(): string | null {
 	return known?.person?.id ?? null;
 }
 
-/** The socket's protocol list: the edge reads the page's person from it, and the server answers the first entry. */
+/** The socket's protocol list: the edge reads the page's person from it, this computer's server the page's key, and the server answers the first entry. */
 export function pagePersonProtocols(): string[] | undefined {
 	const person = pagePersonId();
-	return person === null ? undefined : ["exxperts", `exxperts-person.${person}`];
+	const key = pageKeyProtocols();
+	return person === null ? key : [...(key ?? ["exxperts"]), `exxperts-person.${person}`];
 }
 
 /**
@@ -233,6 +258,11 @@ export function knownRemoteClientContext(): RemoteClientContext | null {
 	return known;
 }
 
+/** Whether this is a phone that may only look, which the server gives no files: their names stand in the chat, nothing opens them. */
+export function onlyLooksHere(context: RemoteClientContext | null = known): boolean {
+	return context !== null && context.remote && context.capability !== "full";
+}
+
 /**
  * Whether a control that only works on this computer is shown: not on a
  * remote device, and not on a shared server. Every such control asks here,
@@ -242,8 +272,8 @@ export function showsComputerOnlyControls(context: RemoteClientContext): boolean
 	return !context.remote && !context.sharedServer;
 }
 
-/** Asked before a paired phone is removed: it keeps its access until Remove is pressed. */
-export const REMOVE_PHONE_LINE = "Removing it signs it out. To use it again, scan a new code.";
+/** Asked before a paired phone is removed: it keeps its access until Remove is pressed, and what it already holds after it. */
+export const REMOVE_PHONE_LINE = "It loses its access at once. Drafts, downloads and notifications already on it stay there, and work it began may still finish. To use it again, scan a new code.";
 
 /** The one line a read-only setting shows on a shared server. */
 export const SHARED_SERVER_ADMIN_LINE = "On a shared server, your admin sets this up.";
@@ -273,7 +303,7 @@ export function gatewayAddressChangedLine(address: string): string {
 	return `This gateway's address is now ${address}. Check it, then enter the key again.`;
 }
 
-/** The admin's choice, in a gateway's form and a key's Approve models, of where its models run. */
+/** The admin's choice, in a gateway's form and a key's Choose models, of where its models run. */
 export const MODELS_RUN_IN_FIELD = {
 	heading: "Where its models run",
 	help: "Shown to everyone beside these models, as your statement.",
@@ -293,7 +323,7 @@ export const MODELS_RUN_IN_LIST_LINE = "Your admin states where each model runs.
 
 /** AI setup on a shared server with no provider yet, by who reads it. */
 export const SHARED_SERVER_NO_PROVIDERS = {
-	admin: "No models yet. Add an API key or a gateway with Add provider.",
+	admin: "No models yet. Add an API key or a gateway with Connect AI.",
 	member: "No models yet. Ask your admin to add one.",
 } as const;
 

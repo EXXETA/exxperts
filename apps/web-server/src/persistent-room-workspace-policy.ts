@@ -14,11 +14,12 @@ import {
 	persistentRoomWorkspaceToolSelectionViewForPolicy,
 } from "./persistent-room-tool-policy.js";
 import { productAppStatePath, productAppStateRoot, stateHome } from "../../../pi-package/product-state-paths.js";
-import { readPersistentRoomBashSettings, storeRunWithoutAskingAsOwn } from "./persistent-room-bash-settings.js";
+import { askAgainWithoutProtection, readPersistentRoomBashSettings, storeRunWithoutAskingAsOwn } from "./persistent-room-bash-settings.js";
 import { type PersistentRoomProtection, persistentRoomProtection, persistentRoomProtectionCanRun } from "./persistent-room-protection.js";
 import { serverHooks } from "./server-hooks.js";
 import { roomFilesAreTheFolder } from "./room-files-folder.js";
 import { agentFolderPath } from "./agent-folder.js";
+import { forgetDocumentWords } from "./kept-document-words.js";
 
 export type PersistentRoomWorkspaceAccessMode = "bounded" | "localFiles";
 /**
@@ -28,7 +29,7 @@ export type PersistentRoomWorkspaceAccessMode = "bounded" | "localFiles";
  * switched them off, so the room never asks for them on a card.
  */
 export type PersistentRoomCommands = "automatic" | "on" | "off" | "switched-off";
-export type PersistentRoomWorkspaceRootSource = "manual" | "query-param" | "runtime-state" | "admin-dev" | "room-files";
+export type PersistentRoomWorkspaceRootSource = "manual" | "query-param" | "runtime-state" | "admin-dev" | "room-files" | "own";
 export type PersistentRoomForbiddenRootKind = "repo-root" | "persistent-agents-root" | "persistent-agent-root" | "exxeta-state-root";
 
 export interface PersistentRoomPathHash {
@@ -145,6 +146,7 @@ export interface PersistentRoomWorkspaceValidationContext {
 	now?: Date;
 	source?: PersistentRoomWorkspaceRootSource;
 	displayLabel?: string;
+	refuseLinks?: boolean;
 }
 
 export interface PersistentRoomWorkspacePolicyStorageOptions {
@@ -208,12 +210,22 @@ export const PERSISTENT_ROOM_APP_STATE_SEGMENTS = [".exxeta", ".exxperts", ".pi"
 // stored policy lists beyond these, so `.git` and `node_modules` read and
 // `.mcp.json` reads but never changes, in policies stored before too.
 export const PERSISTENT_ROOM_DEFAULT_DENY_SEGMENTS = [".git", ...PERSISTENT_ROOM_APP_STATE_SEGMENTS, "node_modules"] as const;
-export const PERSISTENT_ROOM_DEFAULT_DENY_FILENAME_GLOBS = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519", ".mcp.json"] as const;
+/**
+ * Files that hold keys and passwords by custom, by name, whatever is in them: closed to a room's file tools, and left
+ * behind by a copy of the app (copy-parts.ts). A name that ordinary work has too stays off it: `auth.json` is also a
+ * translation, `.asc` also a document and a map, `.npmrc` also a project's own settings.
+ */
+export const PERSISTENT_ROOM_KEY_FILENAME_GLOBS = [
+	".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "*.ppk", "*.gpg",
+	"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
+	"_netrc", ".pgpass", ".htpasswd", "credentials.json", "client_secret*.json", "token.json",
+] as const;
+export const PERSISTENT_ROOM_DEFAULT_DENY_FILENAME_GLOBS = [...PERSISTENT_ROOM_KEY_FILENAME_GLOBS, ".mcp.json"] as const;
 // Keynote saves a deck as a folder or a zip named `*.key`: rooms open such a
 // folder, and a file of that name only when it is a zip.
 export const PERSISTENT_ROOM_ZIP_OPENS_FILENAME_GLOBS = ["*.key"] as const;
-// Committed templates that hold no secrets, although `.env.*` matches them.
-export const PERSISTENT_ROOM_SECRET_FILENAME_TEMPLATES = [".env.example", ".env.sample", ".env.template", ".env.dist"] as const;
+// Committed templates that hold no secrets, although `.env.*` or `*.env` matches them.
+export const PERSISTENT_ROOM_SECRET_FILENAME_TEMPLATES = [".env.example", ".env.sample", ".env.template", ".env.dist", "example.env", "sample.env", "template.env"] as const;
 // Closed both ways in every room, matched as a run of parts anywhere in the
 // real path, so a folder granted inside `.aws` still hides its `credentials`.
 // A `**` part matches any run of parts.
@@ -481,7 +493,7 @@ function normalizePersistentRoomWorkspaceRootGrant(raw: any): PersistentRoomWork
 	const source = String(raw.source ?? "").trim();
 	const grantedAt = String(raw.grantedAt ?? "").trim();
 	if (!id || !displayLabel || !rootPath || !realpath || !basename || !/^[a-f0-9]{64}$/.test(hashValue) || !grantedAt) return null;
-	if (source !== "manual" && source !== "query-param" && source !== "runtime-state" && source !== "admin-dev") return null;
+	if (source !== "manual" && source !== "query-param" && source !== "runtime-state" && source !== "admin-dev" && source !== "own") return null;
 	return {
 		id,
 		displayLabel,
@@ -557,11 +569,16 @@ function storedPolicyBody(policy: PersistentRoomCapabilityPolicy): string {
 	return JSON.stringify(stored, null, 2) + "\n";
 }
 
+/** Flushed before the rename, so a power cut never leaves an empty file in place of what was set. */
+function putInPlace(file: string, text: string): void {
+	const temporary = `${file}.${process.pid}.tmp`;
+	fs.writeFileSync(temporary, text, { mode: 0o600, flush: true });
+	fs.renameSync(temporary, file);
+}
+
 function writePolicyFile(file: string, policy: PersistentRoomCapabilityPolicy): void {
 	ensurePrivateDir(path.dirname(file));
-	const temporary = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(temporary, storedPolicyBody(policy), { mode: 0o600 });
-	fs.renameSync(temporary, file);
+	putInPlace(file, storedPolicyBody(policy));
 }
 
 /** Whether a stored policy is in this version's shape, as `storedPolicyBody` writes it. */
@@ -591,6 +608,18 @@ export function storeRoomInOwnFields(agentIdRaw: string, options: PersistentRoom
 		if (policy) writePolicyFile(file, policy);
 	}
 	storeRunWithoutAskingAsOwn(agentId, options);
+}
+
+/**
+ * Whether an older app saved this room with its commands on, and nothing here
+ * has written it since: the only rooms that could run commands before each one
+ * asked. A room this version wrote says how its commands stand itself.
+ */
+export function persistentRoomCommandsOnInOlderApp(agentIdRaw: string, options: PersistentRoomWorkspacePolicyStorageOptions = {}): boolean {
+	const agentId = safePolicyFileId(agentIdRaw, "agent id");
+	const file = persistentRoomWorkspaceDefaultPath(agentId, options);
+	if (!fs.existsSync(file) || storedForOlderApp(readJson(file))) return false;
+	return readPersistentRoomDefaultCapabilityPolicy(agentId, options)?.bashEnabled === true;
 }
 
 /** Whether the room's commands run on this computer: an automatic yes holds only where the room's protection can run, turned off by the person or not. */
@@ -700,6 +729,11 @@ function readKeptForNextFolder(agentId: string, options: PersistentRoomWorkspace
 		commands: commands === "automatic" || commands === "on" || commands === "off" || commands === "switched-off" ? commands : null,
 		canChangeFiles: typeof raw?.canChangeFiles === "boolean" ? raw.canChangeFiles : null,
 	};
+}
+
+/** Whether the room keeps how its commands stood for its next folder: after Clear, or in a room made from another. */
+export function persistentRoomNextFolderKept(agentId: string, options: PersistentRoomWorkspacePolicyStorageOptions = {}): boolean {
+	return readKeptForNextFolder(agentId, options).commands !== null;
 }
 
 /** The file a new room is made with where its protection runs, relative to the room's folder. */
@@ -815,11 +849,16 @@ export function writePersistentRoomDefaultCapabilityPolicy(policy: PersistentRoo
 	if (policy.conversationId !== PERSISTENT_ROOM_WORKSPACE_DEFAULT_CONVERSATION_ID) throw new Error("room-default workspace policy must use the room-default conversation id");
 	// An older app's yes moves by the room's commands as they stood, before this save changes them.
 	storeRunWithoutAskingAsOwn(agentId, options);
+	const before = readPersistentRoomDefaultCapabilityPolicy(agentId, options);
+	const ran = persistentRoomCommandsRun(before ? persistentRoomCommandsOf(before) : persistentRoomNextFolderCommands(agentId, options), agentId);
+	// Commands switched on start by asking where nothing holds them: Auto there has a warning of its own, which this switch doesn't show. Before the policy, so a cut between the two leaves the room asking.
+	if (!ran && persistentRoomCommandsRun(persistentRoomCommandsOf(policy), agentId)) askAgainWithoutProtection(agentId, options);
 	writePolicyFile(persistentRoomWorkspaceDefaultPath(agentId, options), policy);
 	storeRoomInOwnFields(agentId, options);
 	// The first folder took the start-on default, or the commands Clear kept; after a cut here the next save takes them again, which gives the same.
 	fs.rmSync(commandsStartOnPath(agentId, options), { force: true });
 	fs.rmSync(keptCommandsPath(agentId, options), { force: true });
+	if (before?.roots.some((root) => !policy.roots.some((now) => now.realpath === root.realpath))) forgetDocumentWords(persistentAgentRootPath(agentId, options.persistentAgentsRoot));
 	return policy;
 }
 
@@ -827,16 +866,7 @@ export function writePersistentRoomDefaultCapabilityPolicy(policy: PersistentRoo
 export function keepCommandsForNextFolder(agentIdRaw: string, kept: { commands: PersistentRoomCommands; canChangeFiles: boolean }, options: PersistentRoomWorkspacePolicyStorageOptions = {}): void {
 	const file = keptCommandsPath(agentIdRaw, options);
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-	// Flushed before the rename, so a cut never lands an empty file; with Node's own calls, as persistent-room-mcp-settings.ts writes.
-	const temporary = `${file}.${process.pid}.tmp`;
-	const fd = fs.openSync(temporary, "w", 0o600);
-	try {
-		fs.writeSync(fd, JSON.stringify({ schemaVersion: 1, commands: kept.commands, canChangeFiles: kept.canChangeFiles }, null, 2) + "\n");
-		fs.fsyncSync(fd);
-	} finally {
-		fs.closeSync(fd);
-	}
-	fs.renameSync(temporary, file);
+	putInPlace(file, JSON.stringify({ schemaVersion: 1, commands: kept.commands, canChangeFiles: kept.canChangeFiles }, null, 2) + "\n");
 }
 
 /** Clear: the folder goes, and how the room's commands stood and whether it could change files are kept, first, for its next folder. */
@@ -848,6 +878,7 @@ export function deletePersistentRoomDefaultCapabilityPolicy(agentIdRaw: string, 
 	if (policy) keepCommandsForNextFolder(agentIdRaw, { commands: persistentRoomCommandsOf(policy), canChangeFiles: policy.modes.write }, options);
 	fs.rmSync(file, { force: true });
 	storeRoomInOwnFields(agentIdRaw, options);
+	forgetDocumentWords(persistentAgentRootPath(agentIdRaw, options.persistentAgentsRoot));
 	return { deleted: true };
 }
 
@@ -964,7 +995,7 @@ export function validatePersistentRoomWorkspaceRoot(root: string, context: Persi
 	}
 	const resolvedPath = canonicalAbsolutePath(requestedRoot);
 	const rootRealpath = existingRealpath(resolvedPath);
-	if (!rootRealpath) {
+	if (!rootRealpath || (context.refuseLinks && rootRealpath.normalize() !== resolvedPath.normalize())) {
 		throw new PersistentRoomWorkspacePolicyError({
 			code: "root_not_found",
 			message: "There is no folder at that path. Check it and save again.",

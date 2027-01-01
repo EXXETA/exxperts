@@ -21,10 +21,13 @@
 //
 // File: <room>/runtime/memory-update.json =
 //   { "schemaVersion": 1, "learnsFrom": { "conversationId": "<id>", "entryId": "<session entry id>", "learned"?: true } | null,
-//     "chat"?: "<id of the open conversation it was done for>", "doneAt"?: "<ISO time the first update ended, kept by every later run>" }
+//     "chat"?: "<id of the open conversation it was done for>", "doneAt"?: "<ISO time the first update ended, kept by every later run>",
+//     "answersMarked"?: true, "unread"?: ["<id of a conversation whose file couldn't be read then>"] }
 // Ids and times only, never her words. learnsFrom null: the room had no chat
 // when it was written, so all of its chat is from after. learned: the chat from before is learned (memory-learn.ts),
-// so no closed part is searched for it again. This module is its one writer.
+// so no closed part is searched for it again. answersMarked: the room was made by a version that marks its answers, so no
+// chat in it is an older version's (answered-since-update.ts). unread: tried again at each start and open of the room, as a
+// drive or a virus scanner may have held the file for that moment only. This module is its one writer.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -42,7 +45,7 @@ import { appendRecentContextEntry, l1bStateMetrics, recentContextEntryEventMetri
 import { loadMemoryDocument, writeMemoryDocument } from "./memory-entries-store.js";
 import { maskSecrets } from "./memory-learn-mask.js";
 import { MEMORY_PAGE_MAX_CHARS, memoryTypedText } from "./memory-typed-text.js";
-import { renderMemoryContext, renderMemoryDocument } from "./memory-entries.js";
+import { localDay, renderMemoryContext, renderMemoryDocument } from "./memory-entries.js";
 import type { CheckpointEventRecord } from "./persistent-agent-memory-types.js";
 import type { PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import { adopterLocked, sessionPathOf } from "./room-segment-close.js";
@@ -56,7 +59,8 @@ export const MEMORY_ON_FOR_NEW_ROOMS = true;
 const ID = /^[A-Za-z0-9_-]{1,160}$/;
 
 type LearnsFrom = { conversationId: string; entryId: string; learned?: true } | null;
-type UpdateRecord = { kind: "none" } | { kind: "started" | "done"; learnsFrom: LearnsFrom; chat: string | null; doneAt?: string };
+type UpdateRecord = { kind: "none" } | ({ kind: "started" | "done" } & WrittenRecord);
+type WrittenRecord = { learnsFrom: LearnsFrom; chat: string | null; doneAt?: string; answersMarked?: true; unread?: string[] };
 /** What one saved summary keeps of the chat's own, its heading and labels aside. */
 const SUMMARY_CHARS = MEMORY_PAGE_MAX_CHARS - 500;
 /** How long the pass works before it lets other requests through. */
@@ -68,15 +72,20 @@ function recordFile(agentId: string): string {
 }
 
 /** The record as written; throws when it is missing or can't be read. */
-function readRecordStrict(agentId: string): { learnsFrom: LearnsFrom; chat: string | null; doneAt?: string } {
+function readRecordStrict(agentId: string): WrittenRecord {
 	const parsed = JSON.parse(fs.readFileSync(recordFile(agentId), "utf-8"));
 	if (parsed?.schemaVersion !== 1 || !("learnsFrom" in parsed)) throw new Error("where learning starts in this room could not be read");
 	const from = parsed.learnsFrom;
-	const doneAt = typeof parsed.doneAt === "string" && Number.isFinite(Date.parse(parsed.doneAt)) ? { doneAt: parsed.doneAt as string } : {};
+	const ids = Array.isArray(parsed.unread) ? parsed.unread.filter((id: unknown) => typeof id === "string" && ID.test(id)) : [];
+	const rest = {
+		...(typeof parsed.doneAt === "string" && Number.isFinite(Date.parse(parsed.doneAt)) ? { doneAt: parsed.doneAt as string } : {}),
+		...(parsed.answersMarked === true ? { answersMarked: true as const } : {}),
+		...(ids.length > 0 ? { unread: ids as string[] } : {}),
+	};
 	const chat = typeof parsed.chat === "string" ? parsed.chat : null;
-	if (from === null) return { learnsFrom: null, chat, ...doneAt };
+	if (from === null) return { learnsFrom: null, chat, ...rest };
 	if (typeof from?.conversationId !== "string" || !ID.test(from.conversationId) || typeof from.entryId !== "string" || !ID.test(from.entryId)) throw new Error("where learning starts in this room could not be read");
-	return { learnsFrom: { conversationId: from.conversationId, entryId: from.entryId, ...(from.learned === true ? { learned: true as const } : {}) }, chat, ...doneAt };
+	return { learnsFrom: { conversationId: from.conversationId, entryId: from.entryId, ...(from.learned === true ? { learned: true as const } : {}) }, chat, ...rest };
 }
 
 /** A missing or unreadable record is "none": the pass writes it again, from the newest entry, so the start only moves forward. */
@@ -89,10 +98,10 @@ function readRecord(agentId: string): UpdateRecord {
 	}
 }
 
-function writeRecord(agentId: string, learnsFrom: LearnsFrom, chat: string | null, doneAt?: string, runtimeDir?: string): void {
+function writeRecord(agentId: string, { learnsFrom, chat, doneAt, answersMarked, unread = [] }: WrittenRecord, runtimeDir?: string): void {
 	const file = runtimeDir ? path.join(runtimeDir, "memory-update.json") : recordFile(agentId);
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	writeFileAtomic(file, `${JSON.stringify({ schemaVersion: 1, learnsFrom, ...(chat ? { chat } : {}), ...(doneAt ? { doneAt } : {}) }, null, 2)}\n`);
+	writeFileAtomic(file, `${JSON.stringify({ schemaVersion: 1, learnsFrom, ...(chat ? { chat } : {}), ...(doneAt ? { doneAt } : {}), ...(answersMarked ? { answersMarked } : {}), ...(unread.length > 0 ? { unread } : {}) }, null, 2)}\n`);
 }
 
 /** No lock. Where learning starts in the room. Throws when the record is missing, can't be read or its schemaVersion is not 1: a failed read is unknown, never "from the start", and the caller learns nothing. */
@@ -101,20 +110,30 @@ export function learnsFrom(agentId: string): LearnsFrom {
 }
 
 /**
- * No lock. The day learning started in the room: its first update's end, or its creation for a room made since. A UTC
- * day, the calendar every saved day in the memory file is written on (memory-entries-store.ts isoDay), so a note saved
- * a minute after it is never from before it, whatever the zone. Empty while the update has not ended or the record
+ * No lock. The day learning started in the room: its first update's end, or its creation for a room made since. The
+ * earlier of the person's own day, on which every saved day in the memory file is written (memory-entries-store.ts
+ * isoDay), and the UTC day, on which they were until then: a note saved a minute after it is never from before it,
+ * whatever the zone and the version that saved it. Empty while the update has not ended or the record
  * can't be read: nothing counts as from before it then.
  */
 export function learnStartDay(agentId: string): string {
 	const record = readRecord(agentId);
-	return record.kind === "done" && record.doneAt ? new Date(record.doneAt).toISOString().slice(0, 10) : "";
+	if (record.kind !== "done" || !record.doneAt) return "";
+	const done = new Date(record.doneAt);
+	const [own, utc] = [localDay(done), done.toISOString().slice(0, 10)];
+	return own < utc ? own : utc;
 }
 
 /** Locked. The chat from before the update is learned. */
 export function chatFromBeforeLearnedLocked(agentId: string): void {
-	const { learnsFrom: from, chat, doneAt } = readRecordStrict(agentId);
-	if (from && !from.learned) writeRecord(agentId, { ...from, learned: true }, chat, doneAt);
+	const record = readRecordStrict(agentId);
+	if (record.learnsFrom && !record.learnsFrom.learned) writeRecord(agentId, { ...record, learnsFrom: { ...record.learnsFrom, learned: true } });
+}
+
+/** No lock. Whether no chat in the room is from a version that didn't mark its answers. */
+export function answersMarkedFromTheStart(agentId: string): boolean {
+	const record = readRecord(agentId);
+	return record.kind !== "none" && record.answersMarked === true;
 }
 
 /** The room's open conversation, or null when it has none. */
@@ -124,14 +143,19 @@ function openOf(agentId: string): PersistentAgentThreadRecord | null {
 	return thread && thread.state !== "closed" ? thread : null;
 }
 
-/** The room's other conversations on a session file that no chat holds yet, oldest first by when each began; adopterLocked refuses the rest. */
-async function earlierConversations(agentId: string, openId: string | null): Promise<string[]> {
+/**
+ * The room's other conversations on a session file that no chat holds yet, oldest first by when each began;
+ * adopterLocked refuses the rest. `unread` takes those whose record is there and can't be read. `only`: just these.
+ */
+async function earlierConversations(agentId: string, openId: string | null, unread: Set<string>, only: readonly string[] | null): Promise<string[]> {
 	const instance = createPersistentAgentInstance(agentId);
 	let names: string[];
 	try {
-		names = fs.readdirSync(instance.runtimeThreadsDir()).filter((name) => name.endsWith(".json"));
-	} catch {
-		return [];
+		names = only ? only.map((id) => `${id}.json`) : fs.readdirSync(instance.runtimeThreadsDir()).filter((name) => name.endsWith(".json"));
+	} catch (error) {
+		// No conversations yet. Any other failure says nothing about them, so the update is not marked done over it.
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
 	}
 	const held = adoptionClaims(instance.rootDir);
 	const found: { id: string; createdAt: number }[] = [];
@@ -139,8 +163,8 @@ async function earlierConversations(agentId: string, openId: string | null): Pro
 	for (const name of names) {
 		const id = name.slice(0, -".json".length);
 		if (id === openId || !ID.test(id) || held.has(id)) continue;
-		// Null for a record that can't be read: it stays where it is, unadopted.
 		const record = conversationRecord(instance.rootDir, id);
+		if (!record && fs.existsSync(instance.runtimeThreadPath(id))) unread.add(id);
 		if (record?.runtime?.kind === "pi-session-jsonl" && record.closedReason !== "memento") found.push({ id, createdAt: Number(record.createdAt) || 0 });
 		if (performance.now() > spanEnds) {
 			await pause();
@@ -225,30 +249,37 @@ function doneNow(agentId: string): boolean {
 	const record = readRecord(agentId);
 	if (record.kind !== "done") return false;
 	const open = getPersistentAgentRuntimeState(agentId).activeThreadId;
-	return !open || record.chat === open || !oneChatOn(agentId);
+	return !open || !oneChatOn(agentId) || (record.chat === open && !record.unread);
+}
+
+/** What an update done for this chat couldn't read then, which is all that is left to do for it; null while more is. */
+function onlyUnread(record: UpdateRecord, openId: string | null): readonly string[] | null {
+	return record.kind === "done" && openId !== null && record.chat === openId ? record.unread ?? null : null;
 }
 
 /**
  * Locked: the caller holds withRoomSaveLock for the room. The update's steps, each skipped where it is done already,
  * adopting from `earlier` for one span: "more" where some are left. "waiting" for a room with conversations to adopt and
- * no open one. "moved" when the room has another conversation open than the one `earlier` was listed for.
+ * no open one. "moved" when the room has another conversation open than the one `earlier` was listed for. `unread`
+ * gathers, over the spans, what can't be read now.
  */
-function runSpanLocked(agentId: string, openId: string | null, earlier: string[]): "done" | "waiting" | "more" | "moved" {
+function runSpanLocked(agentId: string, openId: string | null, earlier: string[], unread: Set<string>): "done" | "waiting" | "more" | "moved" {
 	const now = new Date();
 	const open = openOf(agentId);
 	if ((open?.threadId ?? null) !== openId) return "moved";
 	if (!open && earlier.length > 0) return "waiting";
 	const record = readRecord(agentId);
+	const again = onlyUnread(record, openId);
 	let from = record.kind === "none" ? null : record.learnsFrom;
 	// Where learning starts is written first and kept by every later span. A room done before moves it only where
-	// another release left conversations to take in: a fresh chat after a Forget is all from after.
-	if (record.kind === "none" || (record.kind === "done" && earlier.length > 0 && from?.conversationId !== openId)) {
+	// another release left conversations to take in: a fresh chat after a Forget is all from after, and so is what was
+	// said here since a conversation couldn't be read.
+	if (record.kind === "none" || (record.kind === "done" && !again && earlier.length > 0 && from?.conversationId !== openId)) {
 		from = newestEntryOf(agentId, open);
-		if (record.kind === "none") writeRecord(agentId, from, openId);
-		else writeRecord(agentId, from, record.chat, record.doneAt);
+		writeRecord(agentId, record.kind === "none" ? { learnsFrom: from, chat: openId } : { learnsFrom: from, chat: record.chat, doneAt: record.doneAt, unread: record.unread });
 	}
 	if (open) {
-		const adopt = adopterLocked(agentId, open.threadId);
+		const adopt = adopterLocked(agentId, open.threadId, unread);
 		const spanEnds = performance.now() + SPAN_MS;
 		while (earlier.length > 0 && performance.now() < spanEnds) adopt(earlier.shift()!);
 		if (earlier.length > 0) return "more";
@@ -261,7 +292,18 @@ function runSpanLocked(agentId: string, openId: string | null, earlier: string[]
 	}
 	// When learning started is the first update's end, kept by every later span: a fresh chat after a Forget, and the
 	// conversations another release left, move where learning starts in the chat, never what is from before it.
-	writeRecord(agentId, from, openId, (record.kind === "done" && record.doneAt) || now.toISOString());
+	const left = [...unread].sort();
+	if (!again || JSON.stringify(left) !== JSON.stringify(record.kind === "done" ? record.unread : [])) {
+		writeRecord(agentId, {
+			learnsFrom: from,
+			chat: openId,
+			doneAt: (record.kind === "done" && record.doneAt) || now.toISOString(),
+			// Conversations another release left are no longer all from here: the record written for them above has no mark,
+			// and one that couldn't be read then takes it away as it comes in.
+			...(!again && answersMarkedFromTheStart(agentId) ? { answersMarked: true } : {}),
+			unread: left,
+		});
+	}
 	return "done";
 }
 
@@ -270,9 +312,10 @@ async function runUpdate(agentId: string): Promise<UpdateOutcome> {
 	settleRoom(agentId);
 	while (!doneNow(agentId)) {
 		const openId = openOf(agentId)?.threadId ?? null;
-		const earlier = await earlierConversations(agentId, openId);
+		const unread = new Set<string>();
+		const earlier = await earlierConversations(agentId, openId, unread, onlyUnread(readRecord(agentId), openId));
 		let outcome: ReturnType<typeof runSpanLocked>;
-		while ((outcome = await withRoomSaveLock(agentId, () => runSpanLocked(agentId, openId, earlier))) === "more") await pause();
+		while ((outcome = await withRoomSaveLock(agentId, () => runSpanLocked(agentId, openId, earlier, unread))) === "more") await pause();
 		if (outcome !== "moved") return outcome;
 	}
 	return "done";
@@ -316,5 +359,5 @@ export function prepareNewRoomMemory(agentId: string, now: Date = new Date(), st
 	if (isSharedServer()) return;
 	setMemoryOn(agentId, start.on ?? MEMORY_ON_FOR_NEW_ROOMS, now, { runtimeDir: start.runtimeDir });
 	setOneChat(agentId, true, now, start.runtimeDir);
-	writeRecord(agentId, null, null, now.toISOString(), start.runtimeDir);
+	writeRecord(agentId, { learnsFrom: null, chat: null, doneAt: now.toISOString(), answersMarked: true }, start.runtimeDir);
 }

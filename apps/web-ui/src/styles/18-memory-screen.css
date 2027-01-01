@@ -1,6 +1,7 @@
 /* --- The room's Memory, in the panel beside the chat (memory-tab.tsx, memory-notes.tsx, room-memory-entries.tsx). --- */
-.memory-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--exx-sp-4) var(--exx-sp-5); }
-/* A room's memory over Home (a device that may only look): at the window's right edge, as wide as the panel
+/* What the room knows is in 43-memory-panel.css; here are the panel around it and its All changes. */
+.memory-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--panel-edge) var(--exx-sp-5); }
+/* A room's memory over All rooms (a device that may only look): at the window's right edge, as wide as the panel
    in a room; its × and Escape close it. On a phone it is the panel's own sheet (38-phone.css). */
 @media (min-width: 761px) {
 	.memory-panel-alone-backdrop {
@@ -20,156 +21,68 @@
 		box-shadow: var(--exx-shadow-popover);
 	}
 }
-.memory-panel .att-head { gap: 2px; }
-.memory-head-search { flex: 1; min-width: 0; height: 32px; margin: 0 6px 0 -10px; padding: 0 10px; border: 0; border-radius: 8px; outline: none; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: 14px; }
+.memory-panel .att-head:not(:has(> .panel-tabs)) { gap: 2px; }
+.memory-head-search { flex: 1; min-width: 0; height: 32px; margin: 0 6px 0 -10px; padding: 0 10px; border: 0; border-radius: 8px; outline: none; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: var(--size-body); }
 .att-head > button:first-child + .memory-head-search { margin-left: 6px; }
-.memory-head-search::placeholder,
-.memory-notes textarea::placeholder { color: var(--exx-text-muted); opacity: 1; }
+.memory-head-search::placeholder { color: var(--exx-text-muted); opacity: 1; }
 /* Search, while it's open. */
 .memory-panel .att-head .rs-btn[aria-expanded="true"] { --btn-bg: color-mix(in srgb, var(--exx-text) 8%, transparent); --btn-fg: var(--exx-text); }
-.memory-tab-line { margin: 6px 0; color: var(--muted); font-size: 13px; }
-.memory-tab-empty { margin: 48px 0; color: var(--muted); font-size: 13.5px; text-align: center; }
-.memory-panel-body .room-maintenance-error { margin: 14px 0; color: var(--exx-text-muted); font-size: 13px; }
+.memory-tab-line { margin: 6px 0; color: var(--muted); font-size: var(--size-small); }
+.memory-tab-empty { margin: 48px 0; color: var(--muted); font-size: var(--size-small); text-align: center; }
+.memory-panel-body .room-maintenance-error { margin: 14px 0; color: var(--exx-text-muted); font-size: var(--size-small); }
 
-/* The notes as a page to write on. Nothing is boxed; a row lights under the pointer, and what a note can do shows there. */
-.memory-notes { padding: 8px 0 24px; }
-.memory-notes ul { list-style: none; margin: 0; padding: 0; }
-.note { position: relative; display: flex; align-items: flex-start; gap: 10px; margin-inline: -10px; padding: 7px 66px 7px 10px; border-radius: 8px; font-size: 14px; line-height: 1.5; cursor: text; }
-.note-said { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.note :is(.memory-entry-text, .memory-entry-text p) { margin: 0; font: inherit; color: inherit; }
-.note .memory-entry-text ul { padding-left: 18px; list-style: disc; }
-.note-words:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 4px; border-radius: 4px; }
-.note:hover { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
-.note.is-open { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
-.note.is-new { animation: note-new 2.6s ease-out; }
-@keyframes note-new { 0%, 45% { background: color-mix(in srgb, var(--exx-plan) 14%, transparent); } }
-.memory-notes textarea { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; outline: none; background: none; box-shadow: none; color: var(--exx-text); font: inherit; line-height: inherit; resize: none; }
-.memory-notes mark { border-radius: 3px; background: color-mix(in srgb, var(--exx-plan) 28%, transparent); color: inherit; }
-
-/* An open item's tick, on its first line. */
-.memory-note-tick { flex: none; width: 16px; height: 16px; margin-top: 2.5px; padding: 0; border: 1.5px solid var(--exx-text-muted); border-radius: 50%; background: none; cursor: pointer; }
-.memory-note-tick:hover { border-color: var(--exx-text); }
-.memory-note-tick.is-done { border-color: var(--exx-tick); background: var(--exx-tick) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 8.2l2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 14px no-repeat; }
-.note.is-done .memory-entry-text { color: var(--exx-text-muted); text-decoration: line-through; }
-.note.is-gone { justify-content: space-between; padding-right: 10px; color: var(--exx-text-muted); cursor: default; }
-.note.is-gone button { padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; font-weight: 500; cursor: pointer; }
-
-/* The small actions: in the open note's foot, at a row's end and beside a topic. */
-.note-act { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--exx-text-muted); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
-.note-act.is-icon { flex: none; justify-content: center; width: 26px; padding: 0; }
-.note-act:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); }
-.note-act.is-on { color: var(--exx-text); }
-/* Pinned shows with the mouse on it too, where every icon is bright. */
-.note-act.is-on path { fill: currentColor; }
-.note-acts { position: absolute; top: 5px; right: 6px; display: flex; }
-.note-acts > * { opacity: 0; }
-.note:is(:hover, :has(:focus-visible)) > .note-acts > .note-act,
-.note-acts > .is-on { opacity: 1; }
-.note-acts > .is-on:not(:hover) { color: var(--exx-text-muted); }
-.note-foot { display: flex; align-items: center; min-height: 26px; margin: 6px -60px 0 0; }
-.note-from,
-.note-foot-said { flex: 1; min-width: 0; overflow: hidden; color: var(--exx-text-muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
-.note-problem { margin: 4px 0 0; color: var(--exx-text-muted); font-size: 12.5px; }
-/* Shown only once a change takes a moment, so a quick save does not flash it. */
-.note-saving { margin: 4px 0 0; color: var(--exx-text-muted); font-size: 12.5px; visibility: hidden; animation: note-saving-shows 0s linear .4s forwards; }
-@keyframes note-saving-shows { to { visibility: visible; } }
-
-/* Adding: one line, and a foot once there are words. */
-.note-add { margin: 0 -10px 6px; padding: 7px 10px; border-radius: 8px; font-size: 14px; line-height: 1.5; }
-.note-add:hover { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
-.note-add:focus-within { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
-.note-add > label { display: flex; gap: 10px; cursor: text; }
-.note-add > label > svg { flex: none; margin-top: 2.5px; color: var(--exx-text-muted); }
-.note-add > .note-foot { margin-left: 18px; margin-right: -4px; }
-
-/* Topics: a quiet name that folds its notes. */
-.note-topic { margin-top: 14px; }
-.note-topic > h3 { display: flex; align-items: center; justify-content: space-between; min-height: 26px; margin: 0 -4px 0 0; font: inherit; }
-.note-topic-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 12.5px; text-align: left; overflow-wrap: anywhere; }
-button.note-topic-name { cursor: pointer; }
-button.note-topic-name:hover { color: var(--exx-text); }
-.note-topic-name small { font: inherit; opacity: .75; }
-.note-topic-name > svg { flex: none; opacity: 0; transition: transform .12s, opacity .12s; }
-.note-topic-name[aria-expanded="false"] > svg { transform: rotate(-90deg); }
-.note-topic-name:is(:hover, :focus-visible, [aria-expanded="false"]) > svg { opacity: 1; }
-.note-topic > h3 > .note-act { opacity: 0; }
-.note-topic:is(:hover, :focus-within) > h3 > .note-act { opacity: 1; }
-.note-archive-fold { margin-top: 22px; }
-.note-archive-fold .note { color: var(--exx-text-muted); cursor: default; }
-.note-sure { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; color: var(--exx-text); font-size: 13px; }
-.note-sure > span { flex: 1 1 180px; }
-
-/* The topic's menu. */
-.topic-pick { position: relative; flex: none; max-width: 55%; }
-.topic-pick > .note-act { max-width: 100%; }
-.topic-pick > .note-act > span { overflow: hidden; text-overflow: ellipsis; }
-.topic-pick-menu { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; width: max-content; max-width: 260px; max-height: 300px; overflow-y: auto; scroll-margin-bottom: 12px; }
-.note-add .topic-pick-menu { right: auto; left: 0; }
-.topic-pick-menu[data-side="up"] { top: auto; bottom: calc(100% + 4px); }
-.topic-pick-menu > button { flex: none; color: var(--exx-text); }
-/* A long topic's name is cut, its whole name in its title. */
-.topic-pick-menu > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-:root:root .topic-pick-menu > [aria-checked="true"] { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
-:root:root .topic-pick-menu > .topic-pick-new { color: var(--exx-text-muted); }
-.topic-pick-menu > input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 7px; outline: none; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: 13.5px; }
-
-.memory-notes-line { margin: 10px 0; color: var(--exx-text-muted); font-size: 14px; line-height: 1.5; }
-.memory-notes-loading { display: grid; gap: 14px; padding-top: 12px; }
-.memory-notes-loading > i { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
-@media (hover: none) {
-	.note-topic > h3 > .note-act,
-	.note-archive-fold .note-acts > * { opacity: 1; }
-}
-/* A phone: one size of text whether a note is open or not (a phone zooms into a smaller field), and no room kept for what only a pointer shows. */
-@media (max-width: 760px) {
-	.memory-notes :is(.note, .note-add) { font-size: 16px; }
-	.note:not(.is-gone) { padding-right: 38px; }
-	.note-foot { margin-right: -32px; }
-	.note-acts > [aria-label="Archive"] { display: none; }
-	.note-archive-fold .note:not(.is-gone) { padding-right: 66px; }
-	.memory-head-search { height: 44px; font-size: 16px; }
-}
-
-/* The history: the note first, under it what happened and when; Undo where the mouse or the keyboard is. */
-.memory-changes { padding-top: 8px; }
+/* All changes: the note first, under it what happened and when, and its Undo in sight. */
+.memory-changes { padding-top: 8px; outline: none; }
 .memory-changes > .rs-btn { margin-top: 12px; }
 .memory-change-rows { list-style: none; margin: 0; padding: 0; }
-.memory-change-day { margin: 18px 0 4px; color: var(--muted); font-size: 12px; }
-.memory-change:first-child > .memory-change-day { margin-top: 6px; }
-.memory-change-line { display: flex; align-items: center; gap: 12px; margin-inline: -10px; padding: 7px 10px; border-radius: 8px; }
-.memory-change-line:is(:hover, :focus-within) { background: var(--exx-row-hover); }
+.memory-change-day { margin: 20px 0 2px; color: var(--exx-text); font: 600 15px/24px var(--exx-font-sans); }
+.memory-change-day:first-child { margin-top: 0; }
+/* What one answer taught, or one go by hand: its own lines, under a head with where it came from, when, and one Undo for all of it. */
+.memory-change-group { margin: 0 -10px 14px; border-radius: 10px; }
+.memory-change-group.is-landed { animation: memory-landed 2.6s ease-out; }
+@keyframes memory-landed { 0%, 50% { background: color-mix(in srgb, var(--exx-success) 14%, transparent); box-shadow: 0 0 0 8px color-mix(in srgb, var(--exx-success) 14%, transparent); } }
+.memory-change-group > header { display: flex; align-items: baseline; gap: 6px; padding: 2px 10px; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+.memory-change-group > header > :is(time, .rs-text-btn) { flex: none; white-space: nowrap; }
+.memory-change-group > header > time { font-variant-numeric: tabular-nums; }
+.memory-change-group > header > time::before { content: "\00b7"; margin-right: 6px; }
+.memory-change-group > header > .rs-text-btn { margin-left: auto; border: 0; font-size: var(--size-meta); font-weight: 500; text-decoration: none; }
+.memory-change-group > .memory-history-line-problem, .memory-change-group > .memory-history-status { margin: 0; padding: 0 10px 8px; }
+/* One note alone: its words first, and under them where they came from and when. */
+.memory-change-group:has(> .memory-change-rows > :only-child) { display: flex; flex-direction: column; }
+.memory-change-group:has(> .memory-change-rows > :only-child) > .memory-change-rows { order: -1; }
+.memory-change-group:has(> .memory-change-rows > :only-child) > header { margin-top: -6px; padding: 0 10px 6px; }
+.memory-change-line { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-radius: 10px; }
+.memory-change-line:is(:hover, :focus-within), .memory-change-group:has(> .memory-change-rows > :only-child):is(:hover, :focus-within) { background: var(--exx-row-hover); }
+.memory-change-rows > :only-child .memory-change-line { background: none; }
 .memory-change-said { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
-.memory-change-words { font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.memory-change-words { font-size: var(--size-body); line-height: 20px; overflow-wrap: anywhere; }
 /* A delete asked in the chat leads to its line under that answer: its words read as a link to it. */
 button.memory-change-to-line { padding: 0; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; cursor: pointer; }
 button.memory-change-to-line:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; border-radius: 4px; }
-.memory-change-was { color: var(--exx-text-muted); font-size: 13px; text-decoration: line-through; overflow-wrap: anywhere; }
-.memory-change-time { color: var(--muted); font-size: 12px; }
-.memory-change-undone { color: var(--muted); font-size: 12.5px; }
+.memory-change-was { color: var(--exx-text-muted); font-size: var(--size-small); text-decoration: line-through; overflow-wrap: anywhere; }
+.memory-change-act { color: var(--muted); font-size: var(--size-meta); line-height: 16px; }
+.memory-change-undone { color: var(--muted); font-size: var(--size-meta); }
 /* An undone change's words in the line's grey: they are not the note's wording now. */
 .memory-change-undone-row .memory-change-words { color: var(--muted); }
-.memory-change-acts { display: inline-flex; flex: none; align-items: baseline; gap: 10px; opacity: 0; }
-.memory-change-line:is(:hover, :focus-within) .memory-change-acts,
-.memory-changes:has(.memory-see-head) .memory-change-acts { opacity: 1; }
+/* Once a rewording is undone, the older words are the note again: the newer ones are crossed out. */
+.memory-change-undone-row .memory-change-was { color: var(--exx-text); text-decoration: none; }
+.memory-change-undone-row:has(.memory-change-was) .memory-change-words { text-decoration: line-through; }
+.memory-change-acts { display: inline-flex; flex: none; align-items: baseline; gap: 10px; }
 /* Undo and Redo are text actions in a change's line; one at work leaves the others dimmed. */
-.memory-change-acts .rs-text-btn { border: 0; font-size: 12.5px; font-weight: 500; text-decoration: none; }
+.memory-change-acts .rs-text-btn { border: 0; color: var(--exx-text-muted); font-size: var(--size-meta); font-weight: 500; text-decoration: none; }
 .memory-change-acts .rs-text-btn:disabled { color: var(--muted); cursor: default; }
-.memory-change .memory-history-line-problem { margin: 0; scroll-margin-bottom: 12px; }
+.memory-change .memory-history-line-problem { margin: 0; padding: 0 10px; scroll-margin-bottom: 12px; }
 /* See, under a learned line in the chat: that moment alone, its notes as rows like every other, with Pin and Undo in sight. */
-.memory-see-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 14px 0 8px; color: var(--exx-text-muted); font-size: 12.5px; }
-.memory-see-head .rs-text-btn { font-size: 12.5px; }
-.memory-see-acts { display: flex; gap: 12px; }
-@media (hover: none) {
-	.memory-change-acts { opacity: 1; }
+.memory-change-acts .rs-text-btn:hover:enabled { color: var(--exx-text); }
+/* Among several, a note's own Undo shows as it is pointed at. */
+@media (hover: hover) {
+	.memory-change-group:has(> .memory-change-rows > :nth-child(2)) .memory-change-line:not(:hover, :focus-within) .memory-change-acts > .rs-text-btn { opacity: 0; }
 }
 /* The small actions keep their look, and a finger gets 44 px of height round each. */
 @media (hover: none), (max-width: 760px) {
-	.note-act,
-	.memory-note-tick { position: relative; }
-	.note-act::after { content: ""; position: absolute; inset: -9px 0; }
-	.memory-note-tick::after { content: ""; position: absolute; inset: -15px -10px -15px -14px; }
-	.memory-change-acts .rs-text-btn,
-	.note.is-gone button { position: relative; }
-	.memory-change-acts .rs-text-btn::after,
-	.note.is-gone button::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+	.memory-change-acts .rs-text-btn { position: relative; }
+	.memory-change-acts .rs-text-btn::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+}
+@media (max-width: 760px) {
+	.memory-head-search { height: 44px; font-size: 16px; }
 }

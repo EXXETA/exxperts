@@ -1,0 +1,157 @@
+/* WHAT SURROUNDS THE CHAT (room-topbar.tsx, room-panel.tsx, the box's foot): the room's bar, the panel beside it,
+   the row under the box and an empty chat. */
+
+/* THE BAR: the door and the name, which open the room's settings, what the room does now. */
+.topbar .left { flex: 1 1 auto; }
+.topbar .title-stack { flex: 1 1 auto; min-width: 0; }
+.topbar .title { display: block; min-width: 0; overflow: hidden; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .title-row { gap: 8px; min-height: 32px; align-items: center; }
+/* In the mac app the window buttons' row holds the 32px name as it holds the actions. */
+html.desktop-app-mac .topbar .left { padding-top: 0; }
+html.desktop-app-mac .topbar .title { position: relative; top: -1px; }
+.room-name-holder { display: inline-flex; min-width: 0; margin-left: calc(-1 * var(--exx-sp-1)); }
+.rs-btn.room-name-button { min-width: 0; }
+:root:root .room-name-holder > .room-menu { right: auto; left: 0; }
+/* Above the panel, which fills a phone's page under the bar at 30, and the note that another room asks, at 38. */
+:root:root .topbar .room-menu { top: calc(100% + 8px); z-index: 39; }
+.room-menu > button > span > small { display: block; padding-bottom: 6px; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; }
+.room-menu > button > span:has(> small) { padding-top: 6px; }
+.room-now { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; white-space: nowrap; }
+.room-now.is-waits { color: color-mix(in srgb, var(--exx-input-needed) 72%, var(--exx-text)); font-weight: 500; }
+/* How many other rooms wait, beside the way back. */
+.topbar-waiting { display: grid; place-items: center; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--exx-radius-pill); background: var(--exx-input-needed); color: #101014; font-size: var(--size-meta); font-weight: 700; line-height: 16px; }
+.topbar-actions { gap: 8px; }
+
+/* THE PANEL. */
+.att-head { padding-right: 9px; }
+@media (min-width: 761px) {
+	@container room-panel (min-width: 620px) {
+		.browser-page-tab { flex-basis: 180px; border-radius: var(--exx-radius-control); }
+		.browser-page-tab.is-current { background: var(--exx-row-press); }
+	}
+}
+.workbench > .browser-panel { container: room-panel / inline-size; }
+
+/* THE NEWEST MESSAGE: small, in the middle, right over the message box. The words go on behind it down to the box, so the
+   chat never ends in an empty band. */
+.jump-to-latest { position: absolute; right: auto; left: 50%; bottom: 6px; z-index: 5; translate: -50% 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; min-width: 32px; height: 32px; padding: 0 7px; border: 1px solid var(--exx-border-card); border-radius: var(--exx-radius-pill); background: var(--exx-surface-box); box-shadow: var(--exx-shadow-hover); color: var(--fg); font: inherit; font-size: var(--size-small); font-weight: 500; line-height: 18px; cursor: pointer; animation: room-frame-in var(--move-small) both; }
+.jump-to-latest:not(:empty):has(> svg:only-child) { padding: 0; }
+.jump-to-latest:hover { background: color-mix(in srgb, var(--fg) 8%, var(--exx-surface-box)); }
+.jump-to-latest:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+@keyframes room-frame-in { from { opacity: 0; } }
+
+/* THE BOX: at the left what goes with a message and how the room works, at the right who answers, the voice and Send. */
+.composer-box { gap: 4px; padding: 12px 10px 8px 12px; }
+/* One column: the answers, what lies in them, a question and the box have the same two edges, also in a chat narrower than
+   its text would like to be. The box stands 18px in; the messages do too, with the room they keep there for a scrollbar
+   (messages-gutter.ts). */
+@media (min-width: 761px) { .messages { padding-inline: calc(18px - var(--messages-gutter, 0px)); } }
+.composer .ask-under-row .model-pick-trigger { max-width: 240px; padding: 0 8px; }
+.composer .ask-under-row .model-pick-trigger > svg { flex: none; color: var(--exx-text-muted); }
+.composer .ask-under-row .model-pick-trigger-name { color: var(--exx-text-muted); font-weight: 400; }
+.composer .ask-under-row .model-pick-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .model-pick-trigger-name { color: var(--fg); }
+/* On a narrow phone the model's name takes the arrow's room. */
+@media (max-width: 480px) { .composer .ask-under-row .model-pick-trigger > .ui-icon:last-child { display: none; } }
+@media (max-width: 380px) { .composer .ask-under-row .model-pick-trigger > .model-pick-trigger-level { display: none; } }
+.composer-box-controls { min-width: 0; flex: 0 1 auto; }
+.composer-box-controls > .composer-actions { flex: 0 1 auto; min-width: 0; }
+.composer-chord { flex: none; color: var(--exx-text-muted); font-size: var(--size-meta); line-height: 16px; white-space: nowrap; }
+/* Under it how the room works: in which folder, and at the other end who answers and whether it asks first. Plain words;
+   each lights up under the mouse and the keyboard. What stands at the two ends is under the box's own signs, and the row
+   keeps its height until it is read, so the box never moves. */
+.composer-under-row { gap: 8px; min-height: 34px; margin-bottom: -2px; padding: 6px 6px 0; }
+.composer-under-left { flex: 0 1 auto; }
+.composer-under-right { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; margin-left: auto; }
+.works-in { position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 28px; color: var(--exx-text-muted); font: 400 var(--size-small)/20px var(--exx-font-sans); }
+.works-in > button { display: flex; align-items: center; gap: 6px; min-width: 0; & > svg { flex: none; } & > span { min-width: 0; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } & > small { flex: none; margin-left: 2px; font-size: inherit; opacity: .8; } }
+.works-in > button, .composer-under-right .model-pick-trigger { height: 28px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--exx-text-muted); font: 400 var(--size-small)/20px var(--exx-font-sans); cursor: pointer; &:is(:hover, :focus-visible, [aria-expanded="true"]) { background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); } }
+/* Full access: nothing holds the room back, so its name stands in the red of warnings, here and in What it may do. */
+.room-may[data-full] > button:is(*, :hover, :focus-visible, [aria-expanded="true"]), .rights-row .rights-full { color: var(--error-text); }
+.composer-under-right .model-pick-trigger > span { color: inherit; }
+.composer-under-right .model-pick-trigger-name { max-width: 200px; }
+.composer-under-right .model-pick-trigger-level::before { content: "· "; }
+.works-in > [role="alert"] { color: var(--exx-text); }
+:root:root .works-in > .room-menu.rights-menu { right: auto; left: 0; width: max-content; min-width: 224px; max-width: min(360px, calc(100vw - 32px)); max-height: min(440px, calc(100vh - 160px)); overflow-y: auto; }
+/* What the room may do in a folder stands at its row's end; pointed at, what a press does stands there instead. Neither moves the row. */
+.rights-menu > button > .rights-end { display: grid; flex: none; justify-items: end; margin-left: auto; color: var(--exx-text-muted); font-size: var(--size-small); white-space: nowrap; & > * { grid-area: 1 / 1; } & > b { visibility: hidden; color: var(--exx-text); font-weight: 600; } }
+.rights-menu > button:is(:hover, :active, :focus-visible):has(> .rights-end > b) > .rights-end { & > span { visibility: hidden; } & > b { visibility: visible; } }
+@media (hover: none) { .rights-menu > button:not(:active):has(> .rights-end > b) > .rights-end { & > span { visibility: visible; } & > b { visibility: hidden; } } }
+:root:root .room-menu.rights-menu > button > .rights-end + svg:last-child:not(:first-child) { margin-left: 0; }
+.room-menu.rights-menu > button.is-gone { color: var(--exx-text-muted); cursor: default; & > svg, & > span { opacity: .7; } }
+/* Its ⋯ lies on the row, so that the row stays one press wide. */
+.rights-menu:has(> .rights-more) > button:has(> .rights-end):not(:has(> .rights-end + svg)) { padding-right: 38px; }
+:root:root .room-menu.rights-menu > .rights-more { position: relative; align-self: flex-end; justify-content: center; width: 28px; min-height: 28px; margin: -31px 3px 3px 0; padding: 0; color: var(--exx-text-muted); }
+:root:root .room-menu.rights-menu > button:has(small) + .rights-more { margin: -41px 3px 13px 0; }
+@media (hover: hover) { .rights-menu > button:not(:hover, :focus-visible, .is-gone) + .rights-more:not(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 0; } }
+@media (hover: none), (max-width: 760px) { .rights-menu:has(> .rights-more) > button:has(> .rights-end):not(:has(> .rights-end + svg)) { padding-right: 44px; } :root:root .room-menu.rights-menu > .rights-more { width: 40px; min-height: 40px; margin: calc(var(--exx-btn-h) / -2 - 20px) 0 calc(var(--exx-btn-h) / 2 - 20px); } }
+:root:root .works-in > .room-menu.rights-more-menu { right: auto; bottom: auto; min-width: 0; max-height: none; }
+:root:root .room-menu.rights-menu > button:has(+ .rights-more[aria-expanded="true"]) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.composer-under-row { position: relative; }
+.works-in.room-may { position: static; }
+:root:root .room-may > .room-menu.rights-menu { right: 6px; bottom: calc(100% - 4px); left: auto; width: 432px; max-width: calc(100% - 6px); }
+@media (hover: none), (max-width: 760px) { :root:root .room-may > .room-menu.rights-menu { bottom: calc(100% + 2px); } .composer-under-row { margin-bottom: 0; padding-block: 0; } .works-in > button, .composer-under-right .model-pick-trigger { height: 44px; } }
+.composer-under-right .model-pick-trigger { gap: 4px; margin: 0; }
+/* Only to be read: nothing lights up. */
+.composer-under-right .model-pick-trigger-static, .composer-under-right .model-pick-trigger-static:hover { background: none; color: var(--exx-text-muted); cursor: default; }
+@media (max-width: 480px) { .composer-under-right { gap: 0; } .composer-under-right .model-pick-trigger-name { max-width: 130px; } }
+
+/* WHAT A TASK NEEDS: a line at the chat's end with its one button. */
+.chat-needs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; box-sizing: border-box; width: min(var(--chat-rail-width), 100%); padding: 12px 16px; border: 1px solid var(--exx-border-card); border-radius: var(--exx-radius-card); background: var(--exx-surface-card); color: var(--fg); font-size: var(--size-body); line-height: 20px; }
+.chat-needs > span { flex: 1 1 240px; }
+
+.room-places { display: none; }
+
+@media (max-width: 760px) {
+	/* A PHONE: back to the list, the door, the name and the menu, then the room's places by name; each is the whole screen. */
+	:root { --room-bar-h: 48px; --room-places-h: 36px; }
+	html:not(.desktop-app) .app .topbar.topbar,
+	html.sidebar-collapsed:not(.desktop-app):not(.desktop-app-mac) .app .topbar.topbar { min-height: calc(var(--room-bar-h) + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 4px 0 0; }
+	.topbar:has(+ .room-places) { border-bottom-color: transparent; }
+	.app .topbar .left { gap: 8px; }
+	html:not(.desktop-app) .app .topbar .topbar-home-btn { position: static; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; width: auto; min-width: 44px; height: 44px; margin-right: -8px; padding: 0 8px; border-radius: var(--exx-radius-control); color: var(--fg); }
+	/* The list is the way back, so the drawer's own button is not needed in a room. */
+	html:not(.desktop-app)[data-shows-bar][data-shows-bar] .sidebar-toggle-floating { display: none; }
+	/* What the room does stands under its name, so a narrow bar still has room for the name; the button keeps a finger's reach. */
+	.topbar .title-row:has(> .room-now.is-waits) { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; padding-right: 4px; }
+	.topbar .title-row:has(> .room-now.is-waits) > .room-name-holder { max-width: 100%; }
+	.title-row:has(> .room-now.is-waits) .rs-btn.room-name-button { position: relative; max-width: 100%; }
+	.title-row > .room-now { padding-left: 4px; font-size: 12px; line-height: 16px; pointer-events: none; }
+	.room-places { display: flex; flex: none; box-sizing: border-box; height: var(--room-places-h); gap: 4px; padding: 0 8px 6px; border-bottom: 1px solid var(--exx-divider); }
+	/* A question on a short screen with its keyboard up needs every line: the places give theirs until it is answered. */
+	.main[data-ask-panel] > .room-places { height: max(0px, calc(var(--room-places-h) - var(--phone-keyboard-lift, 0px))); padding-bottom: clamp(0px, calc(6px - var(--phone-keyboard-lift, 0px)), 6px); border-width: clamp(0px, calc(1px - var(--phone-keyboard-lift, 0px)), 1px); border-top: 0; border-inline: 0; overflow: hidden; }
+	.room-places > button { position: relative; flex: 1 1 auto; min-width: 0; padding: 0 4px; border: 0; border-radius: var(--exx-radius-control); background: none; color: var(--exx-text-muted); font: var(--type-small); font-weight: 500; cursor: pointer; }
+	/* A finger reaches a little into the chat under them. */
+	.room-places > button::after { content: ""; position: absolute; inset: -2px 0 -13px; }
+	.room-places > button[aria-selected="true"] { background: var(--exx-row-press); color: var(--fg); }
+	.room-places > button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+	.main:has(> .room-places) ~ .attachments-panel { position: fixed; inset: 0; top: calc(var(--room-bar-h) + var(--room-places-h) + var(--phone-lost-line, 0px) + env(safe-area-inset-top, 0px)); height: auto; border: 0; border-radius: 0; box-shadow: none; z-index: 30; }
+	.main:has(> .room-places) ~ .att-backdrop { display: none; }
+	.main:has(> .room-places) ~ .attachments-panel > .att-grid { padding-top: 12px; }
+	/* The tabs above name it and switch it: the panel's own strip and cross would say it twice. */
+	.main:has(> .room-places) ~ .attachments-panel .att-head > .panel-tabs { display: none; }
+	.main:has(> .room-places) ~ .attachments-panel .att-head { height: 48px; min-height: 48px; padding: 4px 8px 0 16px; }
+	.main:has(> .room-places) ~ .attachments-panel .att-head:not(:has(> :is(h2, input, .rs-btn-icon:not(.artifact-viewer-close)))) { display: none; }
+
+	.composer-box { padding: 10px 8px 6px 10px; }
+	.composer-box-bottom { flex-wrap: nowrap; }
+	/* A button an edition adds stands in the box too, before Remember: what finds no room beside Send goes onto a line of its own, and long words onto a second one. */
+	.composer-box-bottom:has(.composer-actions > .rs-btn-wraps) > .composer-box-controls { align-items: flex-end; }
+	.composer-box-controls > .composer-actions:has(> .rs-btn-wraps) { flex-wrap: wrap; justify-content: flex-end; }
+	.composer-box-controls > .composer-actions > .rs-btn-wraps { flex: 0 1 auto; min-width: 0; }
+	.composer-box-bottom .composer-box-status > .composer-actions { margin-left: 0; }
+	.composer .ask-under-row .model-pick-in-header .model-pick-trigger { height: 44px; margin: 0; padding: 0 4px; font-size: var(--size-meta); }
+	.composer .ask-under-row .model-pick-trigger { max-width: 148px; }
+	.composer-chord { display: none; }
+	.jump-to-latest { min-width: 40px; height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.jump-to-latest { animation: none; }
+}
+
+/* The words that leave under the bar fade out over the space the chat keeps above its first line, so a line is never cut through its middle. */
+.messages-frame::before { content: ""; position: absolute; z-index: 1; top: 0; right: 14px; left: 0; height: 20px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
+/* When a sitting began, between two of them (day-line.tsx). */
+.chat-day { width: 100%; margin: 0; color: var(--exx-text-muted); font-size: var(--size-meta); font-weight: 500; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+/* A room on its way in: words beside its name, unless the page says them under its door already. A narrow bar keeps the name. */
+.room-opens { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.room-frame:has(.room-opening) .room-opens > span:where(:not(:first-child)) { display: none; }

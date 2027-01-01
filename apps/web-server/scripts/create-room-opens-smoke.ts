@@ -2,8 +2,11 @@
 // with the cursor in the composer. The create answer carries the room's model
 // rows the way GET .../status does; Home enters only when the conversation
 // row has a model that can run, so without them the new card just waited.
-// The dialog asks for the room's name and the person's, nothing else: the room
-// it makes has the default working style, and a room in another keeps its own.
+// The dialog asks for a first job, the room's name and the person's, nothing
+// else, and one of the first two is enough. A first job is sent as the room
+// opens, which it names; without a model it waits in the room's box. The
+// person's name is asked for once. The room made has the default working style,
+// and a room in another keeps its own.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -96,9 +99,8 @@ try {
 		const form = page.locator(".create-room-overlay .create-room-form");
 		await form.waitFor({ timeout: 10000 });
 		await form.locator(".create-room-field").filter({ hasText: "Room name" }).locator("input").fill("Browser Room");
-		await form.locator(".create-room-field").filter({ hasText: "Your name" }).locator("input").fill("Synthetic User");
 		const asked = await form.locator(".create-room-field > strong").allInnerTexts();
-		assert(JSON.stringify(asked) === JSON.stringify(["Room name", "Your name"]) && await form.getByRole("radio").count() === 0, `the dialog asks for the room's name and the person's, nothing else, got ${JSON.stringify(asked)} and ${await form.getByRole("radio").count()} choices`);
+		assert(JSON.stringify(asked) === JSON.stringify(["First job", "Room name"]) && await form.getByRole("radio").count() === 0, `the dialog asks for a first job and the room's name, not again for the name the other rooms know, got ${JSON.stringify(asked)} and ${await form.getByRole("radio").count()} choices`);
 		await form.getByRole("button", { name: "Create room" }).click();
 
 		// The room opens: its composer is there and holds the cursor.
@@ -109,6 +111,49 @@ try {
 		assert(await page.getByText("Browser Room").count() > 0, "the open room is the new one");
 		assert(styleOf("Browser Room") === "default", `a room made in the dialog has the default style, got ${styleOf("Browser Room")}`);
 		assert(styleOf("Mentor Room") === "learning", `the existing room keeps its style, got ${styleOf("Mentor Room")}`);
+		assert(await composer.inputValue() === "", "a room made without a first job opens with an empty box");
+
+		// Again: the person's name is known, neither a job nor a name makes no room, and a job alone names it and goes.
+		await page.getByRole("button", { name: "New room", exact: true }).first().click();
+		await form.waitFor({ timeout: 10000 });
+		const askedAgain = await form.locator(".create-room-field > strong").allInnerTexts();
+		assert(JSON.stringify(askedAgain) === JSON.stringify(["First job", "Room name"]), `the person's name is asked for once, got ${JSON.stringify(askedAgain)}`);
+		await page.keyboard.press("Enter");
+		await form.getByText("Say what it should do, or give it a name.").waitFor({ timeout: 10000 });
+		await page.keyboard.type("Please compare two offers for the new office. The first is cheaper.");
+		await page.keyboard.press("Enter");
+		await page.locator(".bubble-row.user").filter({ hasText: "Please compare two offers for the new office. The first is cheaper." }).first().waitFor({ timeout: 15000 });
+		assert(fs.existsSync(path.join(agentsRoot, "two-offers", "L1a.md")), `the room is named after its job, got ${JSON.stringify(fs.readdirSync(agentsRoot))}`);
+
+		// The same job again: the person chose no name, so a taken one is no error of theirs. A name they typed still is.
+		await page.getByRole("button", { name: "New room", exact: true }).first().click();
+		await form.waitFor({ timeout: 10000 });
+		// The name stands in the field as the job is typed, already the one the room gets.
+		const nameField = form.getByLabel("Room name");
+		await form.locator("textarea").first().fill("Planning and organisation of my trip to Lisbon");
+		assert(await nameField.inputValue() === "Lisbon trip", `the job fills in the room's name, got ${JSON.stringify(await nameField.inputValue())}`);
+		await form.locator("textarea").first().fill("Please compare two offers for the new office. The first is cheaper.");
+		assert(await nameField.inputValue() === "Two offers 2", `a name another room has is not shown as this one's, got ${JSON.stringify(await nameField.inputValue())}`);
+		// Emptied, it doesn't come back under the person's hands, only as they leave it.
+		await nameField.fill("");
+		assert(await nameField.inputValue() === "", "the field can be emptied");
+		await form.locator("textarea").first().focus();
+		await waitUntil(async () => await nameField.inputValue() === "Two offers 2", "the name is back once the empty field is left", 5_000);
+		await page.keyboard.press("Enter");
+		await waitUntil(() => fs.existsSync(path.join(agentsRoot, "two-offers-2", "L1a.md")), "a second room for the same job takes the next free name", 15_000);
+		await form.waitFor({ state: "detached", timeout: 15000 });
+		await page.getByRole("button", { name: "New room", exact: true }).first().click();
+		await form.waitFor({ timeout: 10000 });
+		await form.locator(".create-room-field").filter({ hasText: "Room name" }).locator("input").fill("Two offers");
+		await form.getByRole("button", { name: "Create room" }).click();
+		await form.getByText("A room named Two offers already exists.").waitFor({ timeout: 10000 });
+		// Their own name stays whatever the job says next, and is the room's.
+		await form.getByLabel("Room name").fill("Office hunt");
+		await form.locator("textarea").first().fill("Plan a trip to Lisbon");
+		assert(await form.getByLabel("Room name").inputValue() === "Office hunt", "a name the person typed is not changed by the job");
+		await page.keyboard.press("Enter");
+		await waitUntil(() => fs.existsSync(path.join(agentsRoot, "office-hunt", "L1a.md")), "the room has the name the person typed", 15_000);
+		assert(!fs.existsSync(path.join(agentsRoot, "lisbon-trip")), "and none after its job");
 		await ctx.close();
 	} finally {
 		await browser.close();

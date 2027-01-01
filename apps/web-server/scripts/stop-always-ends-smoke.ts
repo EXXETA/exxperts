@@ -34,6 +34,9 @@ import { assert, agentDir, baseUrl, createRoom, DEAF_MARKER, DEAF_TEXT, DEAF_TOO
 import "./smoke-ignores-stop-preload.mjs";
 import { askForget, putRunWithoutAsking, treeEnded } from "./smoke-server-process.js";
 
+// Starts Remember, Memorize or Review on a server like a person's own, which refuses that to everyone else (memory-by-hand.ts).
+process.env.EXXPERTS_TEST_MEMORY_BY_HAND = "1";
+
 const SILENCE_MS = 2_500;
 // The limit, and time for a loaded machine to act on it: on a hung turn the old code never ended at all.
 const WITHIN_MS = STOP_LIMIT_MS + 5_000;
@@ -324,7 +327,7 @@ try {
 		const tag = "againcontinue";
 		const room = await openRoom("Deaf Continue Room");
 		room.ws.send({ type: "prompt", id: `${tag}asked`, text: `Never stop. ${DROPPED_MARKER}:${tag} ${DEAF_MARKER}:${tag}`, shown: { text: `Never stop ${tag}`, files: [] } });
-		// The runtime asks again after each lost connection (about 7 s in all, the rig's retry waits): the room settles only after the last try.
+		// The runtime asks again after each lost connection (about 14 s in all): the room settles only after the last try.
 		await room.ws.waitFor((frame) => frame.event?.type === "agent_end", `${tag}: the dropped answer ends`);
 		await waitUntil(async () => !(await inFlight(room.roomId)), `${tag}: the dropped answer settled`, 60_000);
 		const dropped = await itemsOf(room);
@@ -468,8 +471,7 @@ try {
 			return (prompt as any).apply(this, args);
 		} as typeof prompt;
 		const limit = new AbortController();
-		const cuts: any[] = [];
-		const run = background.executePersistentRoomBackgroundPrompt({ roomId: scheduledRoom, target: { kind: "fresh-thread", model: { provider: "openai-compatible", model: "room-model" } }, prompt: `Never stop. ${DEAF_MARKER}:scheduled`, executionId: "stop-scheduled", cwd: tempHome, agentDir, signal: limit.signal, onCut: (spent: any) => cuts.push(spent) } as any).then(() => null, (error: Error) => error);
+		const run = background.executePersistentRoomBackgroundPrompt({ roomId: scheduledRoom, target: { kind: "fresh-thread", model: { provider: "openai-compatible", model: "room-model" } }, prompt: `Never stop. ${DEAF_MARKER}:scheduled`, executionId: "stop-scheduled", cwd: tempHome, agentDir, signal: limit.signal } as any).then(() => null, (error: Error) => error);
 		await waitUntil(() => !!played(`${DEAF_MARKER}:scheduled`), "scheduled: the call reached the gateway");
 		AgentSession.prototype.prompt = prompt;
 		await waitUntil(() => JSON.stringify(session?.agent.state.streamingMessage ?? null).includes(DEAF_TEXT), "scheduled: the run read the words before the stop");
@@ -481,7 +483,7 @@ try {
 		const threadId = background.scheduledPromptBackgroundThreadId("stop-scheduled");
 		const items: any[] = getPersistentAgentThread(scheduledRoom, threadId)?.items ?? [];
 		assert(items.some((item) => item.kind === "assistant" && item.text === DEAF_TEXT.trim()) && items.filter((item) => item.kind === "system" && item.text === "This task reached its time limit.").length === 1, `scheduled: what it wrote is kept above the limit's line, got ${words(items)}`);
-		assert(getPersistentAgentActiveTurnState(scheduledRoom, threadId).state === "idle" && cuts.length === 1, `scheduled: its turn is over and its spend was told once, got ${cuts.length}`);
+		assert(getPersistentAgentActiveTurnState(scheduledRoom, threadId).state === "idle" && usageRows(scheduledRoom).length === 0, `scheduled: its turn is over, and nothing is on the ledger before it was spent, got ${usageRows(scheduledRoom).length}`);
 		const before = fs.readFileSync(path.join(productAppRoot, "personalized-agents", scheduledRoom, "runtime", "threads", `${threadId}.json`), "utf-8");
 		played(`${DEAF_MARKER}:scheduled`)!.release();
 		await waitUntil(() => played(`${DEAF_MARKER}:scheduled`)!.finished, "scheduled: the late answer came");

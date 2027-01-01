@@ -14,20 +14,29 @@
 // It works from the room folder alone, so the room's model code can call it
 // without this module calling back.
 
+import { forgetReceipts } from "./room-browser/browser-store.js";
+import { forgetRoomJobsOf } from "./room-jobs/jobs-running.js";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
-import { keepScheduledRunOccurrence } from "./background-runs.js";
+import { isValidBackgroundRunId, keepScheduledRunOccurrence } from "./background-runs.js";
 import { scheduledPromptBackgroundThreadId } from "./persistent-room-background-execution.js";
 import { cleanupDone, type ForgetCleanup, type ForgetWords, noteForgetNotice, readForgetCleanup, writeForgetCleanup } from "./forget-purge-store.js";
+import { sentStartFile } from "./chat-start-store.js";
 import { heldMessageFiles, readKnownHeld } from "./held-messages-store.js";
 import { dropHeldRoomLines, heldRoomLinesFile } from "./held-room-lines.js";
 // The held lists and the waiting line change only through the held-words module, as every other mover of a person's words does.
 import { dropHeldMessages, dropLineEntries, eraseLinksForgetDeletes } from "./room-held-words.js";
+import { LEFT_COPY, removeLeftCopies } from "./left-copies.js";
 import { isSharedServer, type WaitingNotesNow } from "./server-hooks.js";
-import { dropKeptLanding, dropRunningTurn, keepAnswerNoteFor, readKeptLanding, readRunningTurn, turnPieceFiles, withdrawKeptWordsOf } from "./turn-pieces-store.js";
+import { dropAskedQuestion, dropForgotInChat, dropKeptLanding, dropRunningTurn, keepAnswerNoteFor, readKeptLanding, readRunningTurn, turnPieceFiles, withdrawKeptWordsOf } from "./turn-pieces-store.js";
+import { forgetReplyQuotes } from "./reply-quotes-store.js";
+import { forgetRoomRuns } from "./room-ran.js";
 import { marksFileOf, segmentsDir } from "./room-segments.js";
+
+export { removeLeftCopies } from "./left-copies.js";
 
 // The edition's waiting notes, as Forget's callers name them.
 export type { WaitingNotesNow };
@@ -108,6 +117,29 @@ export interface ConversationStores {
 	runs: Map<string, string[]>;
 }
 
+/**
+ * The conversation a run of this room belongs to, its record read leniently: one that can't be read or parsed counts
+ * as none. It is the one its record names, a record with no room counting as this room's. A record that names none (the
+ * run failed or was stopped in the conversation it made for itself, or its target was replaced as it waited again)
+ * belongs to that own conversation, and only when the run is this room's by its record or, with no room there, by the
+ * room its files' heads name: a conversation of any room may be saved under that id.
+ */
+function runConversationId(agentId: string, runDir: string): string | undefined {
+	const runId = path.basename(runDir);
+	const run = readJson(path.join(runDir, "run.json"));
+	const roomId = run?.scope?.roomId;
+	if (!run || (roomId && roomId !== agentId)) return undefined;
+	if (typeof run.target?.threadId === "string") return run.target.threadId;
+	const own = `sched_${runId}`;
+	// Only an id the app gives a run, which its conversation's id holds unchanged.
+	if (!isValidBackgroundRunId(runId) || scheduledPromptBackgroundThreadId(runId) !== own) return undefined;
+	try {
+		return roomId || lostRunInRoom(runDir, agentId) ? own : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** Read leniently: a store folder or a status that can't be read counts as none. */
 export function indexConversationStores(agentId: string, roomDir: string): ConversationStores {
 	const stores: ConversationStores = { tasks: new Map(), runs: new Map() };
@@ -118,9 +150,8 @@ export function indexConversationStores(agentId: string, roomDir: string): Conve
 	}
 	const runs = productAppStatePath("background-runs", "runs");
 	for (const runId of list(runs)) {
-		const run = readJson(path.join(runs, runId, "run.json"));
-		const threadId = run?.target?.threadId;
-		if (typeof threadId === "string" && (!run?.scope?.roomId || run.scope.roomId === agentId)) stores.runs.set(threadId, [...(stores.runs.get(threadId) ?? []), path.join(runs, runId)]);
+		const threadId = runConversationId(agentId, path.join(runs, runId));
+		if (threadId !== undefined) stores.runs.set(threadId, [...(stores.runs.get(threadId) ?? []), path.join(runs, runId)]);
 	}
 	return stores;
 }
@@ -145,6 +176,9 @@ export function eraseAgainIfForgotten(agentId: string, roomDir: string, threadId
  */
 export function eraseConversationWords(agentId: string, roomDir: string, threadId: string, legacySessionFile?: string, stores = indexConversationStores(agentId, roomDir), kept: ReadonlySet<string> = new Set()): boolean {
 	ERASED.add(`${roomDir}\0${threadId}`);
+	forgetReceipts(agentId, threadId);
+	forgetRoomRuns(agentId, threadId);
+	forgetRoomJobsOf(agentId, threadId);
 	const held = heldBack;
 	try {
 		return eraseWords(agentId, roomDir, threadId, legacySessionFile, stores, kept);
@@ -187,7 +221,9 @@ function eraseWords(agentId: string, roomDir: string, threadId: string, legacySe
 	// A learn's journal, and a write of it a kill cut short: it holds the notes a learn took from this chat (memory-learn.ts).
 	for (const name of list(path.join(runtime, "learn"))) if (name === `${threadId}.json` || name.startsWith(`${threadId}.json.`)) erased = remove(path.join(runtime, "learn", name)) || erased;
 	erased = remove(path.join(runtime, "chat-calls", `${threadId}.json`)) || erased;
+	erased = remove(sentStartFile(roomDir, threadId)) || erased;
 	erased = remove(path.join(runtime, "workspace-policies", `${threadId}.json`)) || erased;
+	erased = quotesForgotten(agentId, threadId) || erased;
 	// A held copy here may link to its words in a conversation Forget leaves (Remember moved it here): erased there first.
 	eraseLinksForgetDeletes(agentId, threadId);
 	for (const file of heldMessageFiles(roomDir, threadId)) erased = remove(file) || erased;
@@ -212,10 +248,8 @@ function eraseWords(agentId: string, roomDir: string, threadId: string, legacySe
 	erased = remove(productAppStatePath("stream-traces", agentId, `${threadId.replace(/[^\w.-]/g, "_")}.jsonl`)) || erased;
 	if (thread && (thread.items?.length || thread.pendingHandoffs)) {
 		const { pendingHandoffs: _handoffs, ...kept } = thread;
-		const tmp = `${threadFile}.tmp-${process.pid}-${Date.now()}`;
 		try {
-			fs.writeFileSync(tmp, `${JSON.stringify({ ...kept, items: [] }, null, 2)}\n`, { mode: 0o600 });
-			fs.renameSync(tmp, threadFile);
+			writeFileAtomic(threadFile, `${JSON.stringify({ ...kept, items: [] }, null, 2)}\n`);
 		} catch (error) {
 			heldBack += 1;
 			console.error(`[forget] a forgotten conversation's record could not be emptied yet: ${(error as NodeJS.ErrnoException)?.code ?? "Error"}`);
@@ -223,6 +257,16 @@ function eraseWords(agentId: string, roomDir: string, threadId: string, legacySe
 		erased = true;
 	}
 	return erased;
+}
+
+/** What the conversation's messages replied to. A file that can't be written holds the Forget back, as any other. */
+function quotesForgotten(agentId: string, threadId: string): boolean {
+	try {
+		return forgetReplyQuotes(agentId, threadId);
+	} catch {
+		heldBack += 1;
+		return true;
+	}
 }
 
 /** What Forget on a message took from one conversation: its screen items, its session entries and the tasks they started, by id. */
@@ -241,6 +285,8 @@ const RUN_ITEM = /^(?:scheduled-(?:user|assistant|failure)-|sched_)(.+?)(?:-(?:a
  */
 export function eraseEntryCopies(agentId: string, roomDir: string, conversationId: string, taken: EntryCopies): void {
 	let failed = 0;
+	// The record of what ran can't tell answers apart, so the conversation's goes whole, as its stream trace does.
+	forgetRoomRuns(agentId, conversationId);
 	const remove = (target: string) => {
 		try {
 			fs.rmSync(target, { recursive: true, force: true });
@@ -258,11 +304,14 @@ export function eraseEntryCopies(agentId: string, roomDir: string, conversationI
 	// A piece that is there but can't be read is one the app no longer reads either: it may hold these words, so it goes.
 	const there = (piece: string) => pieces.some((file) => path.basename(file) === `${conversationId}.${piece}.json`);
 	const running = readRunningTurn(agentId, conversationId);
-	if (running ? items.has(running.key) || running.own.some((item) => items.has(String(item.id))) : there("running")) dropRunningTurn(agentId, conversationId);
+	if (running ? items.has(running.key) || [...running.own, ...(running.finished ?? [])].some((item) => items.has(String(item.id))) : there("running")) dropRunningTurn(agentId, conversationId);
 	const landing = readKeptLanding(agentId, conversationId);
 	if (landing ? items.has(landing.key) || landing.own.some((item) => items.has(String(item.id))) : there("kept")) dropKeptLanding(agentId, conversationId);
 	// What the person saw of a stopped answer, for the next message: it may be one of these replies.
 	if (items.size) keepAnswerNoteFor(agentId, conversationId, undefined);
+	// Nor a question that names what one of these messages asked for, or the notes one of them had deleted.
+	if (items.size) dropAskedQuestion(agentId, conversationId);
+	if (items.size) dropForgotInChat(agentId, conversationId);
 	for (const file of pieces.filter((file) => file.includes(".json.tmp-"))) remove(file);
 	for (const file of heldMessageFiles(roomDir, conversationId, true).filter((file) => file.endsWith(".tmp"))) remove(file);
 	const threads = path.join(roomDir, "runtime", "threads");
@@ -364,13 +413,6 @@ export function tasksStartedIn(roomDir: string, conversationId: string, started:
 	});
 }
 
-/** A forgotten conversation's task: its note and its folder. A task that ends after the Forget calls it again for what it wrote late. */
-export function eraseForgottenTask(roomDir: string, taskId: string): void {
-	if (!/^[\w-]{1,80}$/.test(taskId)) return;
-	removeTaskFolder(taskId);
-	remove(path.join(roomDir, "runtime", "task-ledger", `${taskId}.json`));
-}
-
 function removeTaskFolder(taskId: string): boolean {
 	return /^[\w-]{1,80}$/.test(taskId) && remove(productAppStatePath("artifacts", "tasks", taskId));
 }
@@ -454,61 +496,6 @@ function eraseWordsIn(roomDir: string, words: ForgetWords): void {
 	for (const file of copies) remove(file);
 }
 
-const LEFT_COPY = /^\.?(.+)\.tmp-(\d+)-\d+$/;
-
-function fromBeforeThisServer(file: string): boolean {
-	try {
-		return fs.statSync(file).mtimeMs < SERVER_STARTED_MS;
-	} catch {
-		return true; // gone already: nothing is writing it
-	}
-}
-
-/** Whether another live process may be writing a copy now. A copy of this process is never being written: writeFileAtomic is synchronous. */
-function writing(pid: number): boolean {
-	if (pid === process.pid) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException)?.code === "EPERM";
-	}
-}
-
-/** When this server started: no write from before it can still be under way. */
-const SERVER_STARTED_MS = Date.now() - process.uptime() * 1000;
-
-/**
- * Removes the temporary copies of a file a killed write left beside it (writeFileAtomic names them after the file),
- * but one another live process is writing now. A copy from before this server started is left whatever its id names
- * now: after a restart that id may be another program's. True when every such copy went, or there was none.
- */
-export function removeLeftCopies(file: string): boolean {
-	const dir = path.dirname(file);
-	let names: string[];
-	try {
-		names = fs.readdirSync(dir);
-	} catch (error) {
-		return (error as NodeJS.ErrnoException)?.code === "ENOENT";
-	}
-	let done = true;
-	for (const name of names) {
-		const copy = LEFT_COPY.exec(name);
-		if (copy?.[1] !== path.basename(file)) continue;
-		// Its writer renames or removes it; if its id now names another process, a later run takes it.
-		if (writing(Number(copy[2])) && !fromBeforeThisServer(path.join(dir, name))) {
-			done = false;
-			continue;
-		}
-		try {
-			fs.rmSync(path.join(dir, name), { force: true });
-		} catch {
-			done = false;
-		}
-	}
-	return done;
-}
-
 /** removeLeftCopies for every file of this folder whose name ends with `ending` that a killed write left a copy of. */
 export function removeLeftCopiesIn(dir: string, ending: string): boolean {
 	let done = true;
@@ -562,12 +549,9 @@ function eraseLines(roomDir: string, ids: readonly string[], keep: string | null
 		if (thread?.state !== "closed" || thread.threadId === keep || !Array.isArray(thread.items)) continue;
 		const items = thread.items.filter((item: { id?: unknown }) => !ids.includes(String(item?.id ?? "")));
 		if (items.length === thread.items.length) continue;
-		const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
 		try {
-			fs.writeFileSync(tmp, `${JSON.stringify({ ...thread, items }, null, 2)}\n`, { mode: 0o600 });
-			fs.renameSync(tmp, file);
+			writeFileAtomic(file, `${JSON.stringify({ ...thread, items }, null, 2)}\n`);
 		} catch {
-			fs.rmSync(tmp, { force: true });
 			done = false;
 		}
 	}

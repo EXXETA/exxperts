@@ -634,11 +634,12 @@ function writeRunSides(agentId: string, change: HeldChange): string | null {
 	return writeMemoryDocument(agentId, doc, { why: "user_edit", snapshotLabel: "edit", operation, entryId: change.noteId, requestId: change.id, ...(archiveAppend.length > 0 ? { archiveAppend } : {}), ...(archiveRemoveIds.length > 0 ? { archiveRemoveIds } : {}) }).memoryEditId;
 }
 
-/** Takes withRoomSaveLock. "run" writes the run's version as one memory write with its change row and Undo; "hers" writes nothing to memory. Either way the held change goes, and the re-read frame is sent. The same pick sent again after a lost answer gets the first answer. */
-export async function answerHeldChange(agentIdRaw: string, heldId: string, pick: "hers" | "run"): Promise<{ saveId: string | null }> {
+/** Takes withRoomSaveLock. "run" writes the run's version as one memory write with its change row and Undo; "hers" writes nothing to memory. Either way the held change goes, and the re-read frame is sent. The same pick sent again after a lost answer gets the first answer. `stillAllowed` throws where the asker lost the right to change the room while this waited for the lock. */
+export async function answerHeldChange(agentIdRaw: string, heldId: string, pick: "hers" | "run", stillAllowed: () => void = () => {}): Promise<{ saveId: string | null }> {
 	if (isSharedServer()) throw new Error("Changes waiting for you are not offered on a shared server.");
 	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
 	const answer = await withRoomSaveLock(agentId, () => {
+		stillAllowed();
 		settleRoom(agentId);
 		const { held, answered } = readHeldFile(agentId);
 		const change = held.find((candidate) => candidate.id === heldId);

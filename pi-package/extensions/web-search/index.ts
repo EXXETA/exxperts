@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import type { ExtensionAPI } from "@exxeta/exxperts-runtime";
 import { isSharedServer, serverHooks } from "../../../apps/web-server/src/server-hooks.js";
 import { productAppStatePath } from "../../product-state-paths.js";
+import { SEARCH_NAMES, type SearchCompany } from "./search-names.js";
 
 // Search backends: DuckDuckGo's HTML endpoint is the zero-setup default
 // (works out of the box, no Docker); a local SearXNG instance is the
@@ -17,10 +18,19 @@ const SEARXNG_START = process.platform === "win32" ? "node scripts\\searxng.mjs 
 
 const DDG_ENDPOINT = "https://html.duckduckgo.com/html/";
 
-interface SearchResult {
+export interface SearchResult {
 	title: string;
 	url: string;
 	snippet: string;
+}
+
+/** The web search of the AI's own company, asked with the search words alone (apps/web-server/src/company-search.ts). */
+export interface CompanySearch {
+	sentTo: SearchCompany;
+	/** Why it may not be asked now, as at a monthly limit that is reached: nothing is sent to it then. */
+	refuses?(): Promise<string | null>;
+	/** Throws where it didn't search; the person's own search is asked then. */
+	search(query: string, signal: AbortSignal | undefined): Promise<{ said: string; pages: SearchResult[] }>;
 }
 
 interface SearxngResult {
@@ -96,12 +106,13 @@ export type WebSearchSettings = {
 	/** "environment" when a variable decided it, "settings" when the saved file did, "default" when nobody did. */
 	source: "environment" | "settings" | "default";
 	/**
-	 * Whether rooms whose provider searches for itself are allowed to. This is
-	 * the app's own search's opposite number and deliberately NOT governed by
-	 * EXXETA_SEARCH_PROVIDER: that variable picks which local backend runs, and
-	 * reading it as "no provider search either" would turn a backend choice into
-	 * a data-governance decision nobody made. Default on, because for the two
-	 * subscription profiles it is the better search and it is already paid for.
+	 * Whether a room's AI may search with its own company's search. Default on:
+	 * it is the better search, and the words go to who reads the chat anyway.
+	 * Beside DuckDuckGo it holds for every AI that has one, and DuckDuckGo steps
+	 * in for the rest. Beside "searxng" or "disabled" it is a file from before
+	 * that was one choice, or a search named by EXXETA_SEARCH_PROVIDER: there it
+	 * still means ChatGPT alone, so nobody who chose their own search or none
+	 * finds another AI searching (everyAiSearches).
 	 */
 	providerSearch: boolean;
 	/**
@@ -162,6 +173,9 @@ export function resolveWebSearchSettings(): WebSearchSettings {
 	return { provider: "duckduckgo", baseUrl: envBaseUrl || savedBaseUrl, source: "default", providerSearch, webPages, saved };
 }
 
+/** Whether each AI searches with its own company's search, and not ChatGPT alone. */
+export const everyAiSearches = (settings: Pick<WebSearchSettings, "provider" | "providerSearch" | "source">): boolean => settings.providerSearch && settings.provider === "duckduckgo" && settings.source !== "environment";
+
 function clampLimit(limit: unknown): number {
 	const n = Number(limit ?? 5);
 	if (!Number.isFinite(n)) return 5;
@@ -173,6 +187,22 @@ function formatResults(query: string, results: SearchResult[]): string {
 	return results
 		.map((r, i) => `${i + 1}. ${r.title}\n   URL: ${r.url}\n   Snippet: ${r.snippet}`)
 		.join("\n\n");
+}
+
+/**
+ * Under every list of results, where the choice is made: an AI took a day from the first site that named one, though the
+ * page of whoever sets it stood in the same list, or was missing and never looked for. Tests with real AIs showed it.
+ */
+export const AFTER_RESULTS = "A day, a deadline, a price, a version or a rule from this holds only if the page of whoever sets it says so. Where the words above don't come from that page, open it with fetch_url, or search once more for it. What you couldn't confirm there, call unconfirmed.";
+
+const forTheRoom = (results: string): string => (isSharedServer() ? results : `${results}\n\n${AFTER_RESULTS}`);
+const listed = (query: string, results: SearchResult[]): string => (results.length === 0 ? formatResults(query, results) : forTheRoom(formatResults(query, results)));
+
+/** What the company's AI read on the web, for the room's own: the web's words, as a list of results is. */
+function companyResults(company: SearchCompany, said: string, pages: SearchResult[]): string {
+	const list = pages.map(({ title, url }, i) => `${i + 1}. ${title}\n   URL: ${url}`).join("\n");
+	const name = SEARCH_NAMES[company];
+	return `What ${name}'s search found, in its own words, from the pages it read:\n\n${said}${list ? `\n\nPages:\n${list}` : ""}`;
 }
 
 // A SearXNG outage should cost ONE probe, not one per search: the failure is
@@ -196,11 +226,23 @@ export function ddgDelayMs(lastRequestAt: number, now: number, minGapMs: number)
 
 // DDG answers bot-flagged clients with HTTP 200 and a challenge page instead
 // of results. That block is per-network and tends to persist, so the error
-// must not promise that waiting helps; it names the real cure instead. The
-// message is a soft tool error: the model reads it and can adapt (fetch_url,
-// telling the user about SearXNG) rather than retrying into the same wall.
-export const DDG_BLOCKED_MESSAGE =
-	"DuckDuckGo is blocking automated searches from this network: it served its bot-challenge page instead of results. Retrying soon is unlikely to help. For reliable web search on this network, set up a local SearXNG instance; see docs/web-search.md.";
+// must not promise that waiting helps; it names what the person can do
+// instead, for the model to pass on. What that is depends on the choice in
+// Settings, and on whether the room's AI has a search of its own.
+const DDG_BLOCKED = "DuckDuckGo refuses searches from this network at the moment. Trying again soon rarely helps.";
+
+export function ddgBlockedMessage(settings: Pick<WebSearchSettings, "provider" | "providerSearch">, company: boolean): string {
+	if (isSharedServer()) return `${DDG_BLOCKED} Tell the user so; the server's admin can set up another search.`;
+	const own = "\"Your own\", a free search program that runs on this computer (needs Docker or a similar program)";
+	const instead = !settings.providerSearch
+		? `choose "The AI's own", which ChatGPT, Claude, OpenAI and OpenRouter have, or ${own}`
+		: company
+			? `choose ${own}. The AI's own search didn't answer either this time and may work again on the next try`
+			: `choose ${own}. Rooms on ChatGPT, Claude, OpenAI or OpenRouter search by themselves and don't need DuckDuckGo`;
+	return `${DDG_BLOCKED} Say in your answer that it couldn't be looked up and what the user can do: in Settings, AI models, Web search, ${instead}.`;
+}
+
+class DdgBlocked extends Error {}
 
 export function isDdgChallenge(html: string, resultCount: number): boolean {
 	return resultCount === 0 && /anomaly|captcha|challenge/i.test(html);
@@ -208,23 +250,36 @@ export function isDdgChallenge(html: string, resultCount: number): boolean {
 
 const SEARXNG_TIMEOUT_MS = 3_000;
 const SEARXNG_OUTAGE_WINDOW_MS = 5 * 60_000;
-const DDG_MIN_GAP_MS = 1_500;
+const DDG_MIN_GAP_MS = 2_500;
 const searxngOutage = createOutageCache(SEARXNG_OUTAGE_WINDOW_MS);
-let lastDdgRequestAt = 0;
-// The agent loop can fire several tool calls in ONE Promise.all: an inline
-// wait computed from a shared timestamp lets a burst all see wait=0. The
-// promise chain serializes the pacing so each request takes its slot in
-// turn.
-let ddgPacingQueue: Promise<void> = Promise.resolve();
-function takeDdgSlot(): Promise<void> {
-	const slot = ddgPacingQueue.then(async () => {
-		const wait = ddgDelayMs(lastDdgRequestAt, Date.now(), DDG_MIN_GAP_MS);
-		if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-		lastDdgRequestAt = Date.now();
-	});
-	ddgPacingQueue = slot.catch(() => undefined);
-	return slot;
+/**
+ * One thing after another, each begun `gapMs` after the one before it was over. The agent loop can fire several searches at
+ * once: spaced by their starts alone, three of them still ran beside each other, and the third got the challenge page.
+ */
+export function createOneAfterAnother(gapMs: number) {
+	let overAt = 0;
+	let queue: Promise<unknown> = Promise.resolve();
+	return <T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+		const turn = queue.then(async () => {
+			const wait = ddgDelayMs(overAt, Date.now(), gapMs);
+			// A stopped turn's searches give up their place at once.
+			if (wait > 0 && !signal?.aborted) await new Promise<void>((resolve) => {
+				const timer = setTimeout(done, wait);
+				function done() { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); }
+				signal?.addEventListener("abort", done);
+			});
+			signal?.throwIfAborted();
+			try {
+				return await run();
+			} finally {
+				overAt = Date.now();
+			}
+		});
+		queue = turn.catch(() => undefined);
+		return turn;
+	};
 }
+const searchDdgInTurn = createOneAfterAnother(DDG_MIN_GAP_MS);
 
 // The turn's stop ends a search as its timeout does.
 function withTurnSignal(timeout: AbortSignal, signal: AbortSignal | undefined): AbortSignal {
@@ -234,7 +289,7 @@ function withTurnSignal(timeout: AbortSignal, signal: AbortSignal | undefined): 
 async function searchSearxng(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
 	const baseUrl = resolveWebSearchSettings().baseUrl;
 	if (!baseUrl) {
-		throw new Error(`SearXNG is selected but has no base URL. Set one in Settings, Web search, or run ${SEARXNG_START} to start one and write the config.`);
+		throw new Error(`SearXNG is selected but has no base URL. Set one in Settings, AI models, Web search, or run ${SEARXNG_START} to start one and write the config.`);
 	}
 
 	const url = new URL(baseUrl.replace(/\/+$/, "") + "/search");
@@ -336,10 +391,11 @@ export function parseDuckDuckGoHtml(html: string, limit: number): SearchResult[]
 	return results;
 }
 
-async function searchDuckDuckGo(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
+const searchDuckDuckGo = (query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> => searchDdgInTurn(() => askDuckDuckGo(query, limit, signal), signal);
+
+async function askDuckDuckGo(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
 	const url = new URL(DDG_ENDPOINT);
 	url.searchParams.set("q", query);
-	await takeDdgSlot();
 	let res: Response;
 	try {
 		res = await fetch(url, {
@@ -354,12 +410,13 @@ async function searchDuckDuckGo(query: string, limit: number, signal?: AbortSign
 		throw new Error(`DuckDuckGo is not reachable. ${(e as Error).message}`);
 	}
 	if (!res.ok) {
-		throw new Error(`DuckDuckGo search failed (${res.status} ${res.statusText}).${res.status === 403 || res.status === 429 ? " DuckDuckGo rate-limits or blocks automated queries on some networks; if this persists, a local SearXNG instance is the reliable path; see docs/web-search.md." : ""}`);
+		if (res.status === 403 || res.status === 429) throw new DdgBlocked(DDG_BLOCKED);
+		throw new Error(`DuckDuckGo search failed (${res.status} ${res.statusText}).`);
 	}
 	const html = await res.text();
 	const results = parseDuckDuckGoHtml(html, limit);
 	if (isDdgChallenge(html, results.length)) {
-		throw new Error(DDG_BLOCKED_MESSAGE);
+		throw new DdgBlocked(DDG_BLOCKED);
 	}
 	return results;
 }
@@ -367,28 +424,61 @@ async function searchDuckDuckGo(query: string, limit: number, signal?: AbortSign
 /** What the model reads where the admin has web search off on a shared server, the same form as the web reader's (WEB_PAGES_OFF, fetch_url). */
 export const WEB_SEARCH_OFF_SHARED = "Web search is off on this server. Your admin can turn it on under Web search.";
 
-/** The tool's description, read as a room's session starts: on a shared server with search off, nothing works out of the box. */
-export function webSearchDescription(): string {
-	if (isSharedServer() && resolveWebSearchSettings().provider === "disabled") return "Search the public web.";
-	return "Search the public web. Works out of the box (DuckDuckGo); a local SearXNG instance is used instead when one is configured (optional, for heavier use).";
+/** The tool's description, read as a room's session starts. `company`: whether one is asked first, which searches also where the app's own search is off. */
+export function webSearchDescription(company: boolean): string {
+	if (isSharedServer() || (!company && resolveWebSearchSettings().provider === "disabled")) return "Search the public web.";
+	// The room's rules on private words had an AI ask in the chat for a yes that only the app's own question can take.
+	return "Search the public web. Asked to look something up, also a private name, call it, with only the words the search needs: where a yes is needed, the app shows the user the search and asks. Never ask for that in the chat.";
 }
 
-export default function (pi: ExtensionAPI) {
+/** `company`: asked first where there is one, also where the app's own search is switched off, which is a choice about that one. */
+export function createWebSearchExtension(company?: CompanySearch) {
+	return (pi: ExtensionAPI): void => registerWebSearch(pi, company);
+}
+
+export default createWebSearchExtension();
+
+function registerWebSearch(pi: ExtensionAPI, company: CompanySearch | undefined): void {
 	pi.registerTool({
 		name: "web_search",
 		label: "Web search",
-		description: webSearchDescription(),
+		description: webSearchDescription(company !== undefined),
 		promptSnippet:
 			"Use `web_search` when the user asks for latest/current web information, market/client research, trends, or sourced briefings. Cite URLs in the final answer.",
 		parameters: Type.Object({
 			query: Type.String({ description: "Search query." }),
-			limit: Type.Optional(Type.Number({ description: "Maximum number of results to return. Default 5, max 10." })),
+			limit: Type.Optional(Type.Number({ description: "5, at most 10" })),
 		}),
 		async execute(_id, { query, limit = 5 }, signal): Promise<any> {
 			const settings = resolveWebSearchSettings();
 			const provider = settings.provider;
 			const maxResults = clampLimit(limit);
 
+			// Who was sent the words, for what is told to the person: one may have read them before it failed.
+			const sentTo: string[] = [];
+			let companyError: string | null = null;
+			if (company) companyError = await company.refuses?.() ?? null;
+			if (company && !companyError) {
+				sentTo.push(company.sentTo);
+				try {
+					const { said, pages } = await company.search(query, signal);
+					return {
+						content: [{ type: "text", text: forTheRoom(companyResults(company.sentTo, said, pages)) }],
+						details: { configured: true, provider: company.sentTo, sentTo, query, count: pages.length, results: pages },
+					};
+				} catch (e) {
+					if (signal?.aborted) throw e;
+					companyError = (e as Error).message;
+				}
+			}
+
+			if (provider === "disabled" && companyError) {
+				return {
+					content: [{ type: "text", text: `Web search failed: ${companyError} The app's own search is switched off in Settings, so nothing else was asked.` }],
+					details: { configured: false, provider, sentTo, error: companyError },
+					isError: true,
+				};
+			}
 			if (provider === "disabled") {
 				return {
 					content: [
@@ -413,12 +503,13 @@ export default function (pi: ExtensionAPI) {
 			if (provider === "searxng" && searxngOutage.isDown(Date.now())) {
 				searxngError = "SearXNG is marked unreachable; retrying it automatically in a few minutes.";
 			} else if (provider === "searxng") {
+				sentTo.push("searxng");
 				try {
 					const results = await searchSearxng(query, maxResults, signal);
 					searxngOutage.markUp();
 					return {
-						content: [{ type: "text", text: formatResults(query, results) }],
-						details: { configured: true, provider, query, count: results.length, results },
+						content: [{ type: "text", text: listed(query, results) }],
+						details: { configured: true, provider, sentTo, query, count: results.length, results },
 					};
 				} catch (e) {
 					// A stopped turn is not an outage: SearXNG stays up and no fallback runs.
@@ -427,27 +518,32 @@ export default function (pi: ExtensionAPI) {
 					searxngOutage.markDown(Date.now());
 				}
 			}
+			sentTo.push("duckduckgo");
 			try {
 				const results = await searchDuckDuckGo(query, maxResults, signal);
 				return {
-					content: [{ type: "text", text: formatResults(query, results) }],
+					content: [{ type: "text", text: listed(query, results) }],
 					details: {
 						configured: true,
 						provider: "duckduckgo",
+						sentTo,
 						query,
 						count: results.length,
 						results,
-						...(searxngError ? { fallbackFrom: "searxng", searxngError } : {}),
+						...(searxngError ? { fallbackFrom: "searxng", searxngError } : companyError ? { fallbackFrom: company!.sentTo } : {}),
 					},
 				};
 			} catch (e) {
 				const parts = [
-					`Web search failed: ${(e as Error).message}`,
+					`Web search failed: ${e instanceof DdgBlocked ? ddgBlockedMessage(settings, companyError !== null) : (e as Error).message}`,
 					...(searxngError ? [`(SearXNG was tried first: ${searxngError})`] : []),
+					...(companyError ? [`(Tried before: ${companyError})`] : []),
 				];
+				// A failed search says nothing about a site the person named: a model that has a browser is told so, or it gives up here.
+				if (pi.getActiveTools().includes("browser")) parts.push("If the person named a site, open it with browser instead.");
 				return {
 					content: [{ type: "text", text: parts.join(" ") }],
-					details: { configured: true, provider, error: (e as Error).message, ...(searxngError ? { searxngError } : {}) },
+					details: { configured: true, provider, sentTo, error: (e as Error).message, ...(searxngError ? { searxngError } : {}) },
 					isError: true,
 				};
 			}

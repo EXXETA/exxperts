@@ -3,7 +3,7 @@
 // options and its switch. The server decides and
 // validates; these only ask and read.
 
-import { apiErrorCode, fetchJson } from "./api";
+import { apiErrorCode, COMES_LAST, fetchJson } from "./api";
 import type { CredentialGone } from "../../web-server/src/model-not-offered";
 import type { AiDefaultsView, ChatItem, PersistentAgentAiProfileSelectionStatus, PersistentAgentAiProfileStatus, RoomModelLock, RoomModelLockView, RoomModelProviderView, RoomModelsView, RoomModelTask, WebChatModelStatus } from "./types";
 
@@ -63,7 +63,7 @@ export type ConversationModelOption = RoomModelLock & { fits: boolean; freshFits
 
 /** The open conversation's options, one per model the room offers; nothing is written. */
 export async function fetchConversationModelOptions(agentId: string, conversationId: string): Promise<ConversationModelOption[]> {
-	return (await fetchJson<{ models: ConversationModelOption[] }>(`/api/persistent-agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(conversationId)}/model-options`)).models ?? [];
+	return (await fetchJson<{ models: ConversationModelOption[] }>(`/api/persistent-agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(conversationId)}/model-options`, COMES_LAST)).models ?? [];
 }
 
 export async function fetchAiDefaults(): Promise<AiDefaultsView> {
@@ -76,6 +76,21 @@ export async function putAiDefaults(patch: Partial<Record<RoomModelTask, RoomMod
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(patch),
 	})).defaults;
+}
+
+/**
+ * New rooms start with the default. Where that is the model this account can't use, the one the person pressed for takes
+ * its place there too, or the next room would fail on its first message as well. A phone may not, and then it stays.
+ */
+export async function defaultGoesAlong(gone: RoomModelLock, to: RoomModelLock): Promise<void> {
+	const isGone = (lock: RoomModelLock | null | undefined) => lock?.provider === gone.provider && lock.model === gone.model;
+	try {
+		const { conversation, memory } = await fetchAiDefaults();
+		const lock = { provider: to.provider, model: to.model };
+		if (isGone(conversation?.effective)) await putAiDefaults({ conversation: lock, ...(isGone(memory?.effective) ? { memory: lock } : {}) });
+	} catch {
+		// The chat goes on with it all the same.
+	}
 }
 
 /**
@@ -102,6 +117,16 @@ const isSwitchLine = (item: unknown): item is ChatItem & { kind: "system" } => {
 	const line = item as { kind?: unknown; id?: unknown; text?: unknown } | null;
 	return line?.kind === "system" && typeof line.id === "string" && line.id.startsWith(MODEL_SWITCH_LINE_ID_PREFIX) && typeof line.text === "string";
 };
+
+/** The conversation as it is drawn: before its first words no line tells which AI it goes on with, as nothing went before. */
+export function withoutSwitchesAtStart<T extends { items: ChatItem[] }>(parts: T[]): T[] {
+	const first = parts.findIndex((part) => part.items.length > 0);
+	if (first < 0 || !isSwitchLine(parts[first]!.items[0])) return parts;
+	const said = parts[first]!.items.findIndex((item) => !isSwitchLine(item));
+	const shown = [...parts];
+	shown[first] = { ...parts[first]!, items: said < 0 ? [] : parts[first]!.items.slice(said) };
+	return said < 0 ? withoutSwitchesAtStart(shown) : shown;
+}
 
 // The ids the Memory switch's line carries; they must match room-settings-routes.ts's memorySwitchLine.
 const MEMORY_SWITCH_LINE_ID_PREFIX = "memory_switch_";
@@ -150,3 +175,6 @@ export async function switchConversationModel(agentId: string, conversationId: s
 		body: JSON.stringify(lock),
 	});
 }
+
+/** What a conversation is saved with while its room has no model that can run: the server's own mark. It takes the room's model once there is one. */
+export const NO_MODEL_YET = { provider: "none", model: "none", label: "" };

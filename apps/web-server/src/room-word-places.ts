@@ -23,10 +23,11 @@ import { discardAbsorbRunForForget } from "./absorb-run.js";
 import { eraseHeldChangesLocked, eraseHeldChangesOfNotesLocked, readHeldChanges } from "./memory-apply.js";
 import { dropKeptFirstReadsForForget, keptFirstReadFiles } from "./memorize-discussion-keep.js";
 import { ARCHIVE_DELETE_KEEP_CHARS, comparableNoteText, pagesOf, readChangeSaves, wordingKeyOf, type ArchiveChangeRow, type ChangeSave, type MemoryChangeRow, type PageSide } from "./memory-changes.js";
-import { classifyNotePair, namesMidSentence, noteRepeatValues, noteWordsWithin } from "./memory-duplicates.js";
-import { titleFromNoteWords } from "./memory-placement.js";
-import { bootMemoryRenders, entryBaseId, MEMORY_ARCHIVE_ENTRIES_FILE, MEMORY_GENERAL_TOPIC, parseArchive, parseMemoryDocument, removeFromArchive, renderArchive, renderBootMemory, renderMemoryDocument, type MemoryDocument } from "./memory-entries.js";
+import { namesMidSentence, noteRepeatValues, noteWordsWithin, sameByWords } from "./memory-duplicates.js";
+import { isNoteWordsTitle, titleFromNoteWords } from "./memory-placement.js";
+import { bootMemoryRenders, entryBaseId, MEMORY_ARCHIVE_ENTRIES_FILE, MEMORY_GENERAL_TOPIC, parseArchive, parseMemoryDocument, removeFromArchive, renderArchive, renderBootMemory, renderMemoryDocument, type MemoryDocument, type MemoryTopic } from "./memory-entries.js";
 import { removeLeftCopies, removeLeftCopiesIn } from "./forget-erase.js";
+import { isWaysTopic } from "./ways-of-working.js";
 import { dropLearnsForForgetLocked, learnFolderFiles } from "./memory-learn.js";
 import { invalidateRoomCorpus } from "./memory-search-sources.js";
 import { useForRanking } from "./persistent-agent-boot.js";
@@ -70,7 +71,7 @@ interface EraseScope {
 	/** The topic names a note's own words would make (memory-placement.ts): such a topic left empty goes, and the note's own rows lose that name. */
 	ownTopics: Set<string>;
 	/**
-	 * Of those, the ones no other note is in now (topicsLeftEmpty), set by eraseScope: the name goes everywhere. A copy,
+	 * Of those, the ones no other note is in now, or that tell what a note said (topicsLeftEmpty), set by eraseScope: the name goes everywhere. A copy,
 	 * the archive and a row or record about another note say General in its place.
 	 */
 	goneTopics?: Set<string>;
@@ -565,7 +566,7 @@ function sameFactIn(agentId: string, wordings: readonly string[], sourcePageIds:
 	for (const block of parseRecentContextBlocks(safeParse(readText(current) ?? "")?.recentContext ?? "").blocks) {
 		if (block.stub || sourcePageIds.has(pageKeyOf(block.text, block.id))) continue;
 		for (const sentence of block.text.split(/\r?\n/).flatMap(sentencesOf)) {
-			if (/[\p{L}\p{N}]/u.test(sentence) && wordings.some((text) => classifyNotePair(sentence, text) === "duplicate" && noteWordsWithin(sentence, text))) found.add(sentence);
+			if (/[\p{L}\p{N}]/u.test(sentence) && wordings.some((text) => sameByWords(sentence, text) && noteWordsWithin(sentence, text))) found.add(sentence);
 		}
 	}
 	return [...found];
@@ -610,13 +611,17 @@ function memoryFileScrubbed(l1b: string, scope: EraseScope): string | null {
 	const doc = safeParse(l1b);
 	if (!doc) return null;
 	let changed = false;
+	// A topic the erase leaves with nothing in it goes with its last note, whatever it is called: "Pergola Imfeld" stood
+	// empty over a new chat's memory after "forget everything about Kaspar Imfeld". An Undo makes it again (topicFor).
+	const emptied = new Set<MemoryTopic>();
 	for (const topic of doc.topics) {
 		const kept = topic.entries.filter((entry) => !entryMatches(scope, entry));
 		if (kept.length !== topic.entries.length) changed = true;
+		if (kept.length === 0 && topic.entries.length > 0 && !topic.intro.trim() && topic.section === "Deep Memory" && topic.title !== MEMORY_GENERAL_TOPIC && !isWaysTopic(topic.title)) emptied.add(topic);
 		topic.entries = kept;
 	}
-	// A topic named after a note's own words goes once nothing is left in it; one that holds another note keeps its name,
-	// unless no note is in it now: a copy then keeps the notes that were in it under General.
+	// A topic named after a note's own words goes once nothing is left in it. The notes left in one stand under General,
+	// also in a copy; only a short name, which may be the person's own, stays over a note that is in it now.
 	for (const topic of doc.topics) {
 		if (topic.entries.length === 0 || !scope.goneTopics?.has(topic.title)) continue;
 		const general = doc.topics.find((other) => other !== topic && other.section === topic.section && other.title === MEMORY_GENERAL_TOPIC && !scope.goneTopics?.has(other.title));
@@ -629,7 +634,7 @@ function memoryFileScrubbed(l1b: string, scope: EraseScope): string | null {
 		}
 		changed = true;
 	}
-	const topics = doc.topics.filter((topic) => topic.entries.length > 0 || !(scope.ownTopics.has(topic.title) || scope.goneTopics?.has(topic.title)));
+	const topics = doc.topics.filter((topic) => topic.entries.length > 0 || !(emptied.has(topic) || scope.ownTopics.has(topic.title) || scope.goneTopics?.has(topic.title)));
 	if (topics.length !== doc.topics.length) changed = true;
 	doc.topics = topics;
 	const recentContext = recentContextScrubbed(doc.recentContext, scope);
@@ -638,7 +643,7 @@ function memoryFileScrubbed(l1b: string, scope: EraseScope): string | null {
 	return renderMemoryDocument({ ...doc, recentContext }, "storage");
 }
 
-/** How the boot joins its layers, and the join before the one after the memory: the runtime envelope (buildPersistentAgentBootContext, persistent-agent-boot.ts). */
+/** How the boot joins its layers, and the join before the one after the memory on a shared server and in older conversations: the runtime envelope. On a desktop the memory is the last layer (buildPersistentAgentBootContext, persistent-agent-boot.ts). */
 const START_TEXT_LAYER_JOIN = "\n\n---\n\n";
 const START_TEXT_ENVELOPE_JOIN = `${START_TEXT_LAYER_JOIN}# Persistent Agent Runtime Envelope`;
 /** What the boot's trim of a layer may have taken from the memory's two ends: the fingerprint is of the memory before it. */
@@ -672,7 +677,7 @@ interface StartTextMemories {
 }
 
 /**
- * Where a start text's memory is: the stretch between a layer join and the envelope that is, byte for byte, the memory
+ * Where a start text's memory is: the stretch between a layer join and the envelope, or the end where no envelope follows, that is, byte for byte, the memory
  * its conversation started on, as the boot trimmed it. That memory is the one whose fingerprint the conversation's
  * record keeps: first a stretch that is it with the commonest trimmed ends put back, then one of the memories the room
  * still has, or the memory once the notes are gone, which a Forget cut short already wrote into the start text before
@@ -680,8 +685,13 @@ interface StartTextMemories {
  * Null when none of them is it.
  */
 function memoryPartOf(agentId: string, text: string, fingerprint: string, scope: EraseScope, kept: StartTextMemories): { start: number; end: number } | null {
-	const end = text.lastIndexOf(START_TEXT_ENVELOPE_JOIN);
-	if (end === -1 || !fingerprint) return null;
+	if (!fingerprint) return null;
+	const envelope = text.lastIndexOf(START_TEXT_ENVELOPE_JOIN);
+	// The words of the envelope's heading may stand in a note, so where the memory isn't found before them, it is looked for up to the end.
+	return (envelope === -1 ? null : memoryPartUpTo(envelope, agentId, text, fingerprint, scope, kept)) ?? memoryPartUpTo(text.trimEnd().length, agentId, text, fingerprint, scope, kept);
+}
+
+function memoryPartUpTo(end: number, agentId: string, text: string, fingerprint: string, scope: EraseScope, kept: StartTextMemories): { start: number; end: number } | null {
 	for (let join = text.indexOf(START_TEXT_LAYER_JOIN); join !== -1 && join < end; join = text.indexOf(START_TEXT_LAYER_JOIN, join + 1)) {
 		const start = join + START_TEXT_LAYER_JOIN.length;
 		const part = text.slice(start, end);
@@ -1058,13 +1068,17 @@ function foldersUnder(dir: string): string[] {
 }
 
 /**
- * The topics named after the notes that hold no other note in the notes now: whether the notes file was erased first or
- * not, the notes being erased don't count. A file that can't be read keeps none of them.
+ * The topics named after the notes that hold no other note in the notes now, and those whose name is so long that it
+ * tells what a note said and none of the notes left says it: whether the notes file was erased first or not, the notes being erased don't count. A file that
+ * can't be read keeps none of them.
  */
 function topicsLeftEmpty(agentId: string, scope: EraseScope): Set<string> {
 	if (scope.ownTopics.size === 0) return scope.ownTopics;
 	const doc = safeParse(readText(memoryPaths(createPersistentAgentInstance(agentId)).current) ?? "");
-	const held = new Set((doc?.topics ?? []).filter((topic) => topic.entries.some((entry) => !entryMatches(scope, entry))).map((topic) => topic.title));
+	const held = new Set((doc?.topics ?? []).flatMap((topic) => {
+		const left = topic.entries.filter((entry) => !entryMatches(scope, entry));
+		return left.length > 0 && (!isNoteWordsTitle(topic.title) || left.some((entry) => titleFromNoteWords(entry.text) === topic.title)) ? [topic.title] : [];
+	}));
 	return new Set([...scope.ownTopics].filter((name) => !held.has(name)));
 }
 

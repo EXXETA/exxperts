@@ -77,7 +77,7 @@ try {
 	assert(empty.body?.roomId === agentId && Array.isArray(empty.body?.tasks) && empty.body.tasks.length === 0, "empty ledger should list no tasks");
 
 	// Seed ledger rows directly through the module (same files the server reads).
-	const { createTaskLedgerRecord, finalizeTaskLedgerRecord } = await import("../src/persistent-room-task-ledger.js");
+	const { createTaskLedgerRecord, finalizeTaskLedgerRecord } = await import("./old-task-rows.js");
 	createTaskLedgerRecord({ taskId: "tsk-api1", roomId: agentId, conversationId: "conv-a", templateId: "deck", templateVersion: 2, title: "Deck A" }, {}, new Date("2026-07-18T10:00:00.000Z"));
 	finalizeTaskLedgerRecord(agentId, "tsk-api1", { outcome: "ok", summary: "done", artifacts: [{ relativePath: "tasks/tsk-api1/deck.html", bytes: 10, extension: "html" }] }, {}, new Date("2026-07-18T10:05:00.000Z"));
 	createTaskLedgerRecord({ taskId: "tsk-api2", roomId: agentId, conversationId: "conv-b", templateId: "diagram-svg", templateVersion: 1, title: "Diagram B" }, {}, new Date("2026-07-18T11:00:00.000Z"));

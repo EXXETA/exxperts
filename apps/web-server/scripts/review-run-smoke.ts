@@ -68,7 +68,7 @@ const { undoMemorySave } = await import("../src/memory-undo.js");
 const { answerHeldChange, readHeldChanges } = await import("../src/memory-apply.js");
 const { registerServerHooks } = await import("../src/server-hooks.js");
 const { ModelUnreachableError } = await import("../src/model-call-causes.js");
-const { buildRoomMemoryHistory, readMemoryEventDiff } = await import("../src/memory-api.js");
+const { buildRoomMemoryHistory } = await import("../src/memory-api.js");
 
 const MODEL = { provider: "openai-compatible", model: "gpt-5.5", label: "GPT-5.5" };
 const RUN_DAY = "2026-09-14";
@@ -912,10 +912,6 @@ try {
 	const recordedLeftE = recordE.run.archived.find((row: any) => row.id === "m-0101");
 	assert(recordedLeftE?.why === "superseded" && recordedLeftE.reason === CONFLICT_REASON, `the record's archived row for the member that left carries why and the same reason, got ${JSON.stringify(recordedLeftE)}`);
 	assert(recordE.run.archived.filter((row: any) => row.id !== "m-0101" && row.why !== "budget").every((row: any) => row.reason === undefined), `no other row the tidy set aside carries a reason, got ${JSON.stringify(recordE.run.archived.filter((row: any) => row.reason))}`);
-	const diffE = readMemoryEventDiff(roomE.agentId, "review", approvedE.reviewId);
-	assert(diffE, "History can read this save's change view");
-	const historyRowE = diffE!.topics.flatMap((topic) => topic.changes).find((row) => row.id === "m-0101");
-	assert(historyRowE?.change === "archived" && historyRowE.why === "superseded" && historyRowE.reason === CONFLICT_REASON, `History shows the member that left as archived, superseded, with the reason the record carries, got ${JSON.stringify(historyRowE)}`);
 	resetReviewRunsForTests();
 
 	// Room six: the same room, where the first answer merges the pair keeping

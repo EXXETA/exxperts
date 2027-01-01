@@ -147,14 +147,14 @@ try {
 	const names = catalogModelNames(catalog);
 	const signedOutRefusal = roomModelUnavailableError(row, "conversation", names);
 	assert(signedOutRefusal?.code === "provider_signed_out" && signedOutRefusal.provider === "openai-codex" && signedOutRefusal.statusCode === 409, `a signed-out pick refuses with the code the room's socket stands down on, got ${JSON.stringify(signedOutRefusal)}`);
-	assert(/^This room's model, .+ on .+, is signed out\. Sign in again in Settings, AI models, or choose another model in Room settings, Model\.$/.test(signedOutRefusal.message) && signedOutRefusal.message.includes("gpt-6-sol") === false, `the refusal names the model and its provider by name, and the way out, got ${signedOutRefusal.message}`);
+	assert(/^This room's model, .+ on .+, is signed out\. Sign in again in Settings, AI models, or choose another model\.$/.test(signedOutRefusal.message) && signedOutRefusal.message.includes("gpt-6-sol") === false, `the refusal names the model and its provider by name, and the way out, got ${signedOutRefusal.message}`);
 	const consultRefusal = roomModelUnavailableError(row, "memory", names, { room: "Client Brief" });
-	assert(consultRefusal?.message.startsWith("The memory model of Client Brief, ") && consultRefusal.message.endsWith("choose another model in its Room settings, Model."), `a consult names the consulted room, got ${consultRefusal?.message}`);
+	assert(consultRefusal?.message.startsWith("The memory model of Client Brief, ") && consultRefusal.message.endsWith("choose another model in its Room settings, General."), `a consult names the consulted room, got ${consultRefusal?.message}`);
 	writeRoomModels(agentId, { conversation: { provider: "anthropic", model: "claude-3-opus-20240229" } });
 	row = resolveRoomModel(agentId, "conversation", catalog);
 	assert(row.reason === "not-offered" && row.effective === null && row.source === "room", `a pick that left the list is kept and nothing runs in its place, got ${JSON.stringify(row)}`);
 	const notOffered = roomModelUnavailableError(row, "conversation", names);
-	assert(notOffered?.code === "room_model_unavailable" && / is no longer offered\. Choose another model in Room settings, Model\.$/.test(notOffered.message), `a delisted pick refuses with its own code and the one way out, got ${notOffered?.message}`);
+	assert(notOffered?.code === "room_model_unavailable" && / is no longer offered\. Choose another model\.$/.test(notOffered.message), `a delisted pick refuses with its own code and the one way out, got ${notOffered?.message}`);
 	writeRoomModels(agentId, { conversation: { provider: "anthropic", model: "claude-made-up-9" } });
 	assert(resolveRoomModel(agentId, "conversation", catalog).reason === "not-offered", "a model id no list offers never runs");
 	writeRoomModels(agentId, { conversation: SONNET });

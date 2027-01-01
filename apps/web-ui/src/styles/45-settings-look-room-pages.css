@@ -1,9 +1,8 @@
-/* The settings windows' new look: a room's Model and Memory pages and both
+/* The settings windows' look: a room's Model and Memory pages and both
    Instructions pages ----------------------------------------------------
-   Loaded after 44-settings-look.css, and built while the switch is off as it
-   is: every rule starts with .settings-dialog.settings-look-next, or reaches
-   the model list drawn on <body> as body:has(.settings-dialog.settings-look-next)
-   > .room-model-menu, so with the switch off nothing here applies. */
+   Loaded after 44-settings-look.css. Every rule starts with
+   .settings-dialog.settings-look-next, or reaches the model list drawn on
+   <body> as body:has(.settings-dialog.settings-look-next) > .room-model-menu. */
 
 /* A switch on these pages ends on the card's text edge, where the slider's
    value and the model picker's words end: the browser's own margin after a
@@ -25,9 +24,6 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu {
 	min-width: 200px;
 	max-width: calc(100vw - 32px);
 	padding: 4px;
-	border: 1px solid var(--exx-border-card);
-	background: var(--exx-surface-card);
-	box-shadow: var(--exx-shadow-popover);
 }
 body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-menu-group + .room-model-menu-group {
 	margin-top: 4px;
@@ -35,7 +31,7 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-menu-kicker {
 	padding: 8px 10px 4px;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 16px;
 }
 body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option {
@@ -44,8 +40,8 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-opt
 	gap: 12px;
 	padding: 0 10px;
 	border-radius: 8px;
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 	transition: background-color 100ms ease;
 }
 body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option:has(.room-model-option-reason) {
@@ -82,42 +78,22 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-opt
 	width: 14px;
 	color: var(--fg);
 }
-body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option-check > svg {
+body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option-check > .ui-icon {
 	width: 14px;
 	height: 14px;
-}
-/* The context window in soft words: the muted grey falls under 4.5:1 on the
-   dark card. */
-body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option-context {
-	color: var(--fg-soft);
-	font-size: 12px;
-	line-height: 16px;
-}
-/* The tag look of 44-settings-look.css (quiet words, no fill, no edge), on a
-   line 16 tall, so that on the name's baseline it stays inside the name's 20. */
-body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option-tag {
-	box-sizing: border-box;
-	height: 16px;
-	padding: 0;
-	border: 0;
-	border-radius: 0;
-	background: none;
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 16px;
-	font-weight: 400;
 }
 /* A row's words stand on one baseline, whatever their size. */
 body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option-head {
 	align-items: baseline;
 }
 body:has(.settings-dialog.settings-look-next) > .room-model-menu :is(.room-model-option-reason, .room-model-menu-note) {
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 16px;
 }
 /* 280 less the list's edge and padding, the item's padding, the check and its gap. */
 body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-option-reason {
 	max-width: 224px;
+	overflow-wrap: anywhere;
 }
 /* With no model to offer, its one sentence wraps at the list's 200 too. */
 body:has(.settings-dialog.settings-look-next) > .room-model-menu :is(.room-model-menu-note, .room-model-menu-empty) {
@@ -146,8 +122,8 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 }
 body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-menu-empty {
 	padding: 6px 10px;
-	font-size: 13px;
-	line-height: 20px;
+	font-size: var(--size-small);
+	line-height: 18px;
 }
 /* On a phone it stays today's sheet from the bottom, in the card's colour,
    its items a finger's 48. */
@@ -186,6 +162,18 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 	min-width: 0;
 }
 
+/* On a phone too the choice stands at the row's end; only a question under it takes a line of its own. */
+@media (max-width: 760px) {
+	:root:root .settings-dialog.settings-look-next .room-model-row {
+		flex-flow: row wrap; align-items: center;
+		& > .settings-row-main { flex: 1 1 0; min-width: 96px; }
+		& > .settings-row-value { flex: 0 1 auto; max-width: 58%; margin-block: calc((32px - var(--exx-btn-h)) / 2); }
+		/* Its arrow stands under the other rows' arrows. */
+		& .room-model-pick { padding-right: 0; }
+		& > .room-model-refused { flex: 1 0 100%; }
+	}
+}
+
 .settings-dialog.settings-look-next .room-instructions-global:not(:has(button, pre)) {
 	display: none;
 }
@@ -198,7 +186,7 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 .settings-dialog.settings-look-next .room-instructions-count {
 	order: 1;
 	margin-left: auto;
-	font-size: 12px;
+	font-size: var(--size-meta);
 	line-height: 16px;
 }
 /* A member's line on a shared server, with no buttons to keep a row for,
@@ -224,47 +212,52 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 	}
 }
 .settings-dialog.settings-look-next .room-instructions-state {
-	font-size: 13px;
+	font-size: var(--size-small);
 	line-height: 18px;
 }
 
 :root:root .settings-dialog.settings-look-next {
 	/* Instructions: the box and its buttons are one card that grows with the text. */
-	& .instructions-box { border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); transition: border-color 120ms ease; }
-	& .instructions-box:focus-within { border-color: color-mix(in srgb, var(--exx-plan-shape) 75%, transparent); }
+	& .instructions-box { border: 1px solid var(--exx-settings-line); border-radius: 12px; background: var(--exx-settings-card); transition: border-color 120ms ease; }
+	& .instructions-box:focus-within { border-color: var(--exx-focus); }
 	& .instructions-box .room-instructions-textarea {
 		display: block; width: 100%; height: auto; min-height: 104px; max-height: 420px; margin: 0; padding: 16px 20px 8px;
-		border: 0; border-radius: 16px; background: none; box-shadow: none; outline: 0; resize: none; field-sizing: content; font-size: 14px; line-height: 22px;
+		border: 0; border-radius: 12px; background: none; box-shadow: none; outline: 0; resize: none; field-sizing: content; font-size: var(--size-body); line-height: 22px;
 	}
 	& .instructions-box .room-instructions-foot { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; padding: 4px 12px 10px 14px; }
 	& .instructions-box .room-instructions-foot .rs-pane-actions { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 8px; margin: 0; }
 	& .instructions-box .room-instructions-state { margin: 0 auto 0 0; padding-left: 6px; color: var(--exx-text-muted); }
 	& .instructions-box .room-instructions-count.is-far { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	/* On a phone the line holds the microphone, Clear, Discard and Save. That Save stands there says what is unsaved; the words stay for a screen reader. */
+	@media (max-width: 480px) { & .instructions-box .room-instructions-foot:has(.rs-btn-primary) .room-instructions-state { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); } }
+	/* Near the limit the count stands there too, and takes the place of those words on any screen. */
+	& .instructions-box .room-instructions-foot:has(.rs-btn-primary):has(.room-instructions-count:not(.is-far)) .room-instructions-state { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+	@media (max-width: 480px) { & .instructions-box .room-instructions-foot:has(.room-instructions-count:not(.is-far)) .rs-pane-actions > .voice-mic-btn { display: none; } }
 	& .instructions-box .room-instructions-controls { margin: 0; padding: 0 20px 14px; }
 	&.settings-overlay .instructions-box .room-instructions-textarea { min-height: 160px; }
 
 	/* A room's name, and its form. */
 	& .room-name-row .settings-row-value { display: flex; align-items: center; gap: 14px; min-width: 0; }
-	& .room-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--exx-text-muted); font-size: 14px; }
+	& .room-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--exx-text-muted); font-size: var(--size-body); }
 	& .room-name-row { flex-wrap: wrap; gap: 6px 24px; }
 	& .room-name-row > .settings-row-main { flex: 0 0 auto; }
 	& .room-name-row > .settings-row-value { flex: 1; justify-content: flex-end; }
 	& .room-name-row .room-settings-rename-form { display: flex; flex: 1 1 260px; flex-wrap: nowrap; align-items: center; gap: 8px; max-width: none; margin: 0; }
-	& .room-name-row .room-settings-rename-input { flex: 1; width: auto; min-width: 0; max-width: none; height: 36px; margin: 0; padding: 0 12px; border-radius: 10px; font-size: 14px; }
+	& .room-name-row .room-settings-rename-input { flex: 1; width: auto; min-width: 0; max-width: none; height: 36px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: var(--size-body); font-weight: 400; letter-spacing: normal; }
 	& .room-name-row .room-settings-rename-hint { flex: 1 0 100%; margin: 0; text-align: end; }
 	& .settings-joined .settings-dialog-head-note { position: static; width: auto; margin: 0; padding: 0 0 14px; border: 0; background: none; box-shadow: none; }
 
 	& .room-maintenance-section:has(> .pane-top:last-child) + .settings-rows { margin-top: 10px; }
 	/* Too narrow for its words beside the slider, Memory size puts the slider on its own line. */
 	& .memory-budget-row { flex-wrap: wrap; }
-	& .memory-budget-row > .settings-row-main { flex: 1 1 180px; }
+	& .memory-budget-row > .settings-row-main { flex: 1 1 110px; }
 	& .memory-budget-slider { width: 150px; }
 	& .memory-budget-value { min-width: 124px; text-align: end; white-space: nowrap; }
 }
 :root:root:root .settings-dialog.settings-look-next {
 	/* The room's model couldn't be read: a row of the card it stands in. */
 	& .settings-joined .room-model-error {
-		display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0; padding: 0; border-top: 1px solid var(--exx-settings-hair); color: var(--exx-text); font-size: 13.5px; line-height: 20px;
+		display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0; padding: 0; color: var(--exx-text); font-size: var(--size-small); line-height: 18px;
 		&::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--exx-danger); }
 		& > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 		& > .rs-btn { flex: none; --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; margin: 0 0 0 auto; }

@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
 import { shownRoomName } from "./room-name.js";
 import { isValidMcpConnectorName } from "./connector-form.js";
 import { serverHooks } from "./server-hooks.js";
 import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
 import { answerAskerOf, type AnswerAsker } from "./room-answer-asker.js";
+import { onlyLooking, savedTextOrThrow } from "./saved-text.js";
 
 /**
  * Per-room MCP connector grants (per-room MCP v1). Clones the
@@ -132,6 +134,8 @@ export function persistentRoomMcpSettingsPath(agentIdRaw: string, options: Persi
 	return path.join(persistentAgentRootPath(agentId, options.persistentAgentsRoot ?? DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT), "runtime", "mcp-settings.json");
 }
 
+const contentSettingsPath = (agentIdRaw: string, options: PersistentRoomMcpSettingsStorageOptions): string => persistentRoomMcpSettingsPath(contentRoomOf(String(agentIdRaw ?? "").trim()), options);
+
 /** A settings file's text read leniently, or null when it is not JSON of this schema. */
 function settingsFromText(text: string): PersistentRoomMcpSettings | null {
 	let raw;
@@ -151,13 +155,14 @@ function settingsFromText(text: string): PersistentRoomMcpSettings | null {
 
 /** The room's grants; a linked room reads those of the room whose content it reads (room-content-source.ts). The sweeps read each room's own file. */
 export function readPersistentRoomMcpSettings(agentIdRaw: string, options: PersistentRoomMcpSettingsStorageOptions = {}): PersistentRoomMcpSettings {
-	const settingsPath = persistentRoomMcpSettingsPath(contentRoomOf(String(agentIdRaw ?? "").trim()), options);
-	try {
-		if (!fs.existsSync(settingsPath)) return emptySettings();
-		return settingsFromText(fs.readFileSync(settingsPath, "utf-8")) ?? emptySettings();
-	} catch {
-		return emptySettings();
-	}
+	const settingsPath = contentSettingsPath(agentIdRaw, options);
+	return onlyLooking(() => settingsToChange(settingsPath), emptySettings());
+}
+
+/** What the file holds, for the next change to it. Throws where the disk doesn't give it just now: a change would be saved without the connectors in it. */
+function settingsToChange(settingsPath: string): PersistentRoomMcpSettings {
+	const text = savedTextOrThrow(settingsPath);
+	return (text === null ? null : settingsFromText(text)) ?? emptySettings();
 }
 
 /** Only a path that is not there; any other refusal leaves it unknown. */
@@ -175,7 +180,7 @@ export function writePersistentRoomMcpSettings(agentIdRaw: string, grantedConnec
 	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
 	const settingsPath = persistentRoomMcpSettingsPath(agentIdRaw, options);
 	const granted = sanitizeGrantedConnectors(grantedConnectors);
-	const allowed = sanitizeAllowedTools(allowedTools ?? readPersistentRoomMcpSettings(agentIdRaw, options).allowedTools);
+	const allowed = sanitizeAllowedTools(allowedTools ?? settingsToChange(contentSettingsPath(agentIdRaw, options)).allowedTools);
 	const settings: PersistentRoomMcpSettings = {
 		schemaVersion: 1,
 		grantedConnectors: granted,
@@ -191,9 +196,7 @@ function writeSettingsText(settingsPath: string, text: string): void {
 	// Atomic (tmp + rename): the enforcement wrapper re-reads this file on
 	// every tool call, possibly from another process, and the corrupt-file
 	// fallback is an EMPTY grant list - a torn write must never be observable.
-	const tmp = `${settingsPath}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, text, { mode: 0o600 });
-	fs.renameSync(tmp, settingsPath);
+	writeFileAtomic(settingsPath, text);
 }
 
 /**
@@ -225,7 +228,7 @@ export function grantPersistentRoomMcpConnector(
 ): McpGrantMutationResult {
 	if (!isValidMcpConnectorName(name)) return { ok: false, reason: "invalid-name" };
 	if (!configuredNames.includes(name) || roomUsableMcpConnectors(agentIdRaw, [name]).length === 0) return { ok: false, reason: "unknown-connector" };
-	const current = readPersistentRoomMcpSettings(agentIdRaw, options);
+	const current = settingsToChange(contentSettingsPath(agentIdRaw, options));
 	if (current.grantedConnectors.includes(name)) return { ok: true, settings: current };
 	return { ok: true, settings: writePersistentRoomMcpSettings(agentIdRaw, [...current.grantedConnectors, name], options, now) };
 }
@@ -243,7 +246,7 @@ export function revokePersistentRoomMcpConnector(
 	now = new Date(),
 ): McpGrantMutationResult {
 	if (!isValidMcpConnectorName(name)) return { ok: false, reason: "invalid-name" };
-	const current = readPersistentRoomMcpSettings(agentIdRaw, options);
+	const current = settingsToChange(contentSettingsPath(agentIdRaw, options));
 	if (!current.grantedConnectors.includes(name)) return { ok: true, settings: current };
 	return { ok: true, settings: writePersistentRoomMcpSettings(agentIdRaw, current.grantedConnectors.filter((granted) => granted !== name), options, now) };
 }
@@ -254,7 +257,7 @@ export function revokePersistentRoomMcpConnector(
  * granted to the room (nothing written) or the file can't hold the yes.
  */
 export function allowPersistentRoomMcpTool(agentIdRaw: string, connector: string, tool: string, addressPin: string, options: PersistentRoomMcpSettingsStorageOptions = {}, now = new Date()): boolean {
-	const current = readPersistentRoomMcpSettings(agentIdRaw, options);
+	const current = settingsToChange(contentSettingsPath(agentIdRaw, options));
 	if (!current.grantedConnectors.includes(connector)) return false;
 	const others = allowedToolsOf(current.allowedTools, connector).filter((entry) => entry.tool !== tool);
 	const written = writePersistentRoomMcpSettings(agentIdRaw, current.grantedConnectors, options, now, { ...current.allowedTools, [connector]: [...others, { tool, addressPin }] });
@@ -264,7 +267,7 @@ export function allowPersistentRoomMcpTool(agentIdRaw: string, connector: string
 /** Takes back a lasting yes; idempotent, and a name in a bad format is refused. */
 export function forgetPersistentRoomMcpTool(agentIdRaw: string, connector: string, tool: string, options: PersistentRoomMcpSettingsStorageOptions = {}, now = new Date()): McpGrantMutationResult {
 	if (!isValidMcpConnectorName(connector)) return { ok: false, reason: "invalid-name" };
-	const current = readPersistentRoomMcpSettings(agentIdRaw, options);
+	const current = settingsToChange(contentSettingsPath(agentIdRaw, options));
 	const entries = allowedToolsOf(current.allowedTools, connector);
 	if (!entries.some((entry) => entry.tool === tool)) return { ok: true, settings: current };
 	const allowed = { ...current.allowedTools, [connector]: entries.filter((entry) => entry.tool !== tool) };
@@ -326,9 +329,10 @@ export interface McpConnectorRoomUse {
 
 /**
  * Which rooms may use each connector, by connector name: every room that is
- * not archived, named as people see it and sorted by that name. Read without
- * blocking (the Connectors page asks on every open), and a room that cannot
- * be read is left out rather than failing the list.
+ * not archived, named as people see it and sorted by that name. Each of these
+ * small files is read in one go: a file the server still reads is one it can't
+ * save on Windows (windows-renames.ts). A room that cannot be read is left out
+ * rather than failing the list.
  */
 export async function mcpConnectorRoomUse(options: PersistentRoomMcpSettingsStorageOptions = {}): Promise<Map<string, McpConnectorRoomUse[]>> {
 	const persistentAgentsRoot = options.persistentAgentsRoot ?? DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT;
@@ -343,11 +347,11 @@ export async function mcpConnectorRoomUse(options: PersistentRoomMcpSettingsStor
 			.filter((entry) => entry.isDirectory() && /^[a-zA-Z0-9_-]{1,160}$/.test(entry.name))
 			.map(async (entry) => {
 				try {
-					const agent = JSON.parse(await fs.promises.readFile(path.join(persistentAgentsRoot, entry.name, "agent.json"), "utf-8"));
+					const agent = JSON.parse(fs.readFileSync(path.join(persistentAgentsRoot, entry.name, "agent.json"), "utf-8"));
 					if (Number(agent?.archivedAt ?? 0) > 0) return null;
 					let granted: string[] = [];
 					try {
-						const raw = JSON.parse(await fs.promises.readFile(persistentRoomMcpSettingsPath(entry.name, options), "utf-8"));
+						const raw = JSON.parse(fs.readFileSync(persistentRoomMcpSettingsPath(entry.name, options), "utf-8"));
 						if (raw?.schemaVersion === 1) granted = sanitizeGrantedConnectors(raw.grantedConnectors);
 					} catch {
 						// no settings file yet: the room has no connectors

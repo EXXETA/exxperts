@@ -150,7 +150,7 @@ export function writeSkillFileText(skillDir: string, name: string, text: string)
 	const realDir = fs.realpathSync(skillDir);
 	const temp = path.join(path.dirname(realDir), `.${path.basename(realDir)}.${name}.${crypto.randomUUID()}.tmp`);
 	try {
-		fs.writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
+		fs.writeFileSync(temp, text, { mode: 0o600, flag: "wx", flush: true });
 		fs.renameSync(temp, file);
 	} catch (error) {
 		fs.rmSync(temp, { force: true });
@@ -316,7 +316,7 @@ function writeRecordWhole(skillDir: string, text: string): void {
 	const record = path.join(skillDir, SKILL_PROVENANCE_FILENAME);
 	const temp = path.join(path.dirname(skillDir), `.${path.basename(skillDir)}.${SKILL_PROVENANCE_FILENAME}.${crypto.randomUUID()}.tmp`);
 	try {
-		fs.writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
+		fs.writeFileSync(temp, text, { mode: 0o600, flag: "wx", flush: true });
 		fs.renameSync(temp, record);
 	} catch (error) {
 		fs.rmSync(temp, { force: true });
@@ -516,15 +516,64 @@ export function legacyUserSkillsLeft(): { readonly folder: string; readonly coun
 export interface SkillsMigrationResult {
 	/** Names moved into the canonical store. */
 	moved: string[];
-	/** Names left in the legacy store because a canonical skill of that name already exists. */
+	/** Names left in the legacy store because a canonical skill of that name already exists, or because they couldn't be moved. */
 	skipped: string[];
+}
+
+/** Every file and link in a folder, by its path in it. */
+function filesIn(dir: string): Map<string, fs.Dirent> {
+	return new Map(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()).map((entry) => [path.relative(dir, path.join(entry.parentPath, entry.name)), entry]));
+}
+
+/**
+ * Whether `part` is what a copy of `whole` that was cut off leaves: files are missing from it, and what it has is the
+ * same, but for the one file the copy was at, which may end early. Anything else in it is somebody's own skill.
+ */
+function isCutCopy(part: string, whole: string): boolean {
+	if (!fs.lstatSync(part).isDirectory() || !fs.lstatSync(whole).isDirectory()) return false;
+	const has = filesIn(part);
+	const all = filesIn(whole);
+	if (has.size >= all.size) return false;
+	let endsEarly = 0;
+	for (const [name, entry] of has) {
+		const other = all.get(name);
+		if (!other || entry.isFile() !== other.isFile() || entry.isSymbolicLink() !== other.isSymbolicLink()) return false;
+		const [here, there] = [path.join(part, name), path.join(whole, name)];
+		if (entry.isSymbolicLink()) {
+			if (path.resolve(path.dirname(here), fs.readlinkSync(here)) !== path.resolve(path.dirname(there), fs.readlinkSync(there)) && fs.readlinkSync(here) !== fs.readlinkSync(there)) return false;
+			continue;
+		}
+		if (!entry.isFile()) return false;
+		const [copied, original] = [fs.readFileSync(here), fs.readFileSync(there)];
+		if (copied.equals(original)) continue;
+		if (copied.length >= original.length || !original.subarray(0, copied.length).equals(copied)) return false;
+		endsEarly += 1;
+	}
+	return endsEarly <= 1;
+}
+
+/**
+ * Copies a skill in from another disk and then removes the original. The copy is made beside the store and renamed into
+ * place whole: cut off before that, the skill is not there yet and the next start copies it again
+ * (`restoreCutReplaces` clears what is left).
+ */
+function moveSkillAcrossDisks(src: string, dst: string): void {
+	const staging = fs.mkdtempSync(path.join(replaceStagingParent(agentSkillsDir()), `${REPLACE_PREFIX}${path.basename(dst)}-`));
+	try {
+		fs.cpSync(src, path.join(staging, "new"), { recursive: true });
+		fs.renameSync(path.join(staging, "new"), dst);
+	} finally {
+		fs.rmSync(staging, { recursive: true, force: true });
+	}
+	fs.rmSync(src, { recursive: true, force: true });
 }
 
 /**
  * Move-on-boot migration (spec §1): relocate skill dirs from the pre-unification
  * web store into the canonical loader store. Never overwrites — on a name
  * collision the canonical skill wins, the legacy copy is left in place, and a
- * warning is logged. Idempotent: after a clean move the legacy store holds no
+ * warning is logged. Only a canonical one that an older release's copy left half
+ * done (`isCutCopy`) is replaced by the whole one. Idempotent: after a clean move the legacy store holds no
  * skill dirs, so subsequent boots are no-ops. Non-skill files and the empty
  * legacy dir are left untouched (the product-state bootstrap recreates it).
  */
@@ -544,22 +593,30 @@ export function migrateLegacyUserSkills(log?: (message: string) => void): Skills
 	for (const name of names) {
 		const src = path.join(from, name);
 		const dst = path.join(to, name);
-		if (fs.existsSync(dst)) {
-			result.skipped.push(name);
-			log?.(`skills migration: canonical skill "${name}" already exists: keeping canonical, leaving the legacy copy at ${src}`);
-			continue;
-		}
-		fs.mkdirSync(to, { recursive: true, mode: 0o700 });
 		try {
-			fs.renameSync(src, dst);
-		} catch (err) {
-			// Cross-device (e.g. HOME on a different mount than the agent dir): copy+remove.
-			if ((err as NodeJS.ErrnoException)?.code === "EXDEV") {
-				fs.cpSync(src, dst, { recursive: true });
+			if (fs.existsSync(dst)) {
+				if (!isCutCopy(dst, src)) {
+					result.skipped.push(name);
+					log?.(`skills migration: canonical skill "${name}" already exists: keeping canonical, leaving the legacy copy at ${src}`);
+					continue;
+				}
+				replaceSkillDir(name, (dir) => fs.cpSync(src, dir, { recursive: true }));
 				fs.rmSync(src, { recursive: true, force: true });
 			} else {
-				throw err;
+				fs.mkdirSync(to, { recursive: true, mode: 0o700 });
+				try {
+					fs.renameSync(src, dst);
+				} catch (err) {
+					// Cross-device (e.g. HOME on a different mount than the agent dir).
+					if ((err as NodeJS.ErrnoException)?.code !== "EXDEV") throw err;
+					moveSkillAcrossDisks(src, dst);
+				}
 			}
+		} catch (err) {
+			// One that can't be moved never holds the others back.
+			result.skipped.push(name);
+			log?.(`skills migration: "${name}" could not be moved from ${src}: ${(err as Error).message}`);
+			continue;
 		}
 		result.moved.push(name);
 		log?.(`skills migration: moved "${name}" from ${from} into the canonical store ${to}`);

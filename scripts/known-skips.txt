@@ -1,0 +1,19 @@
+# What a check may leave out without turning the run red.
+# system (mac, linux, any) | check, or * | words of its notice | why it may
+# A part that names the only system it runs on ("macOS only", "needs a Mac") needs no line here. On macOS and Windows a run only
+# names what it left out.
+
+linux | forget-stretch-hard-line | chflags is macOS's | Only macOS has it
+linux | room-asks | ignores case | Linux tells capitals from small letters
+linux | persistent-room-localfiles-secret-floor | case-sensitive | Linux tells capitals from small letters
+any | full-access-skills-folder | only on Windows | Only Windows has short names
+any | service-and-pair | is for Linux | A Mac has no such service
+mac | saved-sign-ins-live | a Linux one | The key store played there is Linux's
+mac | * | not Linux | The key store played there is Linux's
+any | room-linux-machine | EXXPERTS_LINUX_SMOKE_STORE | The computer has to be made first, by hand
+any | room-box-page | no network | A look at a real site, left out without the internet
+linux | fetch-url-browser | no Chrome or Edge | GitHub's Linux has Chrome and runs it
+linux | room-linux-machine | needs macOS 14.5, or Linux with QEMU | The computer has to be made first, by hand
+linux | voice | round trip skipped | The voice models are large, and only downloaded in Settings
+linux | voice-better | listening skipped | The voice models are large, and only downloaded in Settings
+linux | chat-files-hard-line | no program to open in | A Linux without a desktop has no program for documents

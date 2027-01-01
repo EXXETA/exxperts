@@ -133,6 +133,9 @@ function quotedWord(text: string, first: boolean, platform: NodeJS.Platform): st
 	return text.split("'").map((piece) => (piece ? `'${piece}'` : "")).join(`"'"`) || "''";
 }
 
+/** `text` as a word of a command that is only shown: in quotes where `bare`, what of it stands there as it is, would fall apart without. */
+export const shownWord = (text: string, bare: string): string => (text === "" || /[\s'"]/.test(bare) ? `'${text.replaceAll("'", `'"'"'`)}'` : text);
+
 /** A program and its arguments as one line to show and paste back: readConnectorCommand reads it as the same program and arguments. */
 export function commandLineOf(command: string, args: readonly unknown[], platform: NodeJS.Platform): string {
 	return [command, ...args.map(String)].map((word, at) => quotedWord(word, at === 0, platform)).join(" ");

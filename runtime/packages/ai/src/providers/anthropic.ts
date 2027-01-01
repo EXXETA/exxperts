@@ -7,7 +7,7 @@ import type {
 	RawMessageStreamEvent,
 } from "@anthropic-ai/sdk/resources/messages.js";
 import { getEnvApiKey } from "../env-api-keys.js";
-import { calculateCost, clampThinkingLevel, hasExplicitTopTierEffort, isDirectAnthropicProvider } from "../models.js";
+import { calculateCost, clampThinkingLevel, hasExplicitTopTierEffort, isDirectAnthropicProvider, scaleCost } from "../models.js";
 import type {
 	AnthropicMessagesCompat,
 	Api,
@@ -30,6 +30,7 @@ import type {
 	Usage,
 } from "../types.js";
 import { CONNECTION_LOST } from "../utils/connection-lost.js";
+import { CLAUDE_CODE_BILLED_CREDENTIAL, CLAUDE_CODE_CREDENTIAL } from "../utils/claude-code-credential.js";
 import { appendAssistantMessageDiagnostic, createAssistantMessageDiagnostic } from "../utils/diagnostics.js";
 import { addCitation, webLink } from "../utils/citation-offsets.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
@@ -43,7 +44,7 @@ import { resolveCloudflareBaseUrl } from "./cloudflare.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { adjustMaxTokensForThinking, buildBaseOptions } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
-import { providerErrorFields } from "../utils/provider-error-fields.js";
+import { failedCallWords, providerErrorFields } from "../utils/provider-error-fields.js";
 
 /**
  * Resolve cache retention preference.
@@ -73,55 +74,6 @@ function getCacheControl(
 		cacheControl: { type: "ephemeral", ...(ttl && { ttl }) },
 	};
 }
-
-// Stealth mode: Mimic Claude Code's tool naming exactly
-// Anthropic gates new models on the subscription path by this version. On
-// 2026-09-22 the subscription refused claude-opus-5-5 on 2.1.251 with "Claude
-// Code 2.1.251 does not support this model; version 2.1.280 or newer is
-// required" (error_code claude_code_version_too_old); earlier the same day
-// 2.1.75 was refused for Fable 5.1 with "does not support this model" and
-// 2.1.251 was the fix. On 2026-11-16 the subscription refused claude-fable-5-2
-// on 2.1.280 with "Claude Code 2.1.280 does not support this model; version
-// 2.1.290 or newer is required". 2.1.354 is the lowest version Anthropic's
-// pages name for claude-opus-5-6 and claude-sonnet-5-6 on the subscription;
-// no request has confirmed it yet. Upstream Pi main still advertises 2.1.251.
-const claudeCodeVersion = "2.1.354";
-
-// Claude Code 2.x tool names (canonical casing)
-// Source: https://cchistory.mariozechner.at/data/prompts-2.1.11.md
-// To update: https://github.com/badlogic/cchistory
-const claudeCodeTools = [
-	"Read",
-	"Write",
-	"Edit",
-	"Bash",
-	"Grep",
-	"Glob",
-	"AskUserQuestion",
-	"EnterPlanMode",
-	"ExitPlanMode",
-	"KillShell",
-	"NotebookEdit",
-	"Skill",
-	"Task",
-	"TaskOutput",
-	"TodoWrite",
-	"WebFetch",
-	"WebSearch",
-];
-
-const ccToolLookup = new Map(claudeCodeTools.map((t) => [t.toLowerCase(), t]));
-
-// Convert tool name to CC canonical casing if it matches (case-insensitive)
-const toClaudeCodeName = (name: string) => ccToolLookup.get(name.toLowerCase()) ?? name;
-const fromClaudeCodeName = (name: string, tools?: Tool[]) => {
-	if (tools && tools.length > 0) {
-		const lowerName = name.toLowerCase();
-		const matchedTool = tools.find((tool) => tool.name.toLowerCase() === lowerName);
-		if (matchedTool) return matchedTool.name;
-	}
-	return name;
-};
 
 /**
  * Convert content blocks to Anthropic API format
@@ -185,7 +137,7 @@ const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
 // their prefix (see usesThinkingBlockBinding).
 const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01";
 
-function getAnthropicCompat(model: Model<"anthropic-messages">): Required<AnthropicMessagesCompat> {
+function getAnthropicCompat(model: Model<"anthropic-messages">): Required<Omit<AnthropicMessagesCompat, "adaptiveThinking">> {
 	return {
 		supportsEagerToolInputStreaming: model.compat?.supportsEagerToolInputStreaming ?? true,
 		supportsLongCacheRetention: model.compat?.supportsLongCacheRetention ?? true,
@@ -486,13 +438,15 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 
 		try {
 			let client: Anthropic;
-			let isOAuth: boolean;
+			const apiKey = options?.apiKey ?? getEnvApiKey(model.provider) ?? "";
+			const throughClaudeCode = !options?.client && model.provider === "anthropic" && (apiKey === CLAUDE_CODE_CREDENTIAL || apiKey === CLAUDE_CODE_BILLED_CREDENTIAL);
 
 			if (options?.client) {
 				client = options.client;
-				isOAuth = false;
+			} else if (throughClaudeCode) {
+				// Loaded only here: it starts programs, which no browser can.
+				client = (await import("./claude-code.js")).createClaudeCodeClient(apiKey === CLAUDE_CODE_BILLED_CREDENTIAL);
 			} else {
-				const apiKey = options?.apiKey ?? getEnvApiKey(model.provider) ?? "";
 
 				let copilotDynamicHeaders: Record<string, string> | undefined;
 				if (model.provider === "github-copilot") {
@@ -503,7 +457,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 					});
 				}
 
-				const created = createClient(
+				client = createClient(
 					model,
 					apiKey,
 					options?.interleavedThinking ?? true,
@@ -511,11 +465,10 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 					options?.headers,
 					copilotDynamicHeaders,
 					options?.maxRetryDelayMs,
+					options?.leaveRetriesOn,
 				);
-				client = created.client;
-				isOAuth = created.isOAuthToken;
 			}
-			let params = buildParams(model, context, isOAuth, options);
+			let params = buildParams(model, context, throughClaudeCode, options);
 			const nextParams = await options?.onPayload?.(params, model);
 			if (nextParams !== undefined) {
 				params = nextParams as MessageCreateParamsStreaming;
@@ -554,6 +507,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 			// what the turn has already spent instead of replacing it. That sum is
 			// what the turn COST, and every request in it resent the whole
 			// conversation, so it is not what the turn left behind.
+			let dataZoneTimes = 1;
 			const usageBase: TurnUsageBase = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 			// What the turn leaves behind is measured from the first request's
 			// prompt AS SUBMITTED, which is the one the next turn will resend.
@@ -686,7 +640,10 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 						output.usage.totalTokens =
 							output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
 						refreshContextTokens();
-						priceTurn(model, output.usage, usageBase);
+						dataZoneTimes = usDataZoneTimes(event.message.usage);
+						// Counted as sent; what the answer took comes in message_delta.
+						output.usage.estimated = true;
+						priceTurn(model, output.usage, usageBase, dataZoneTimes);
 						recordInputTransformations(output, model, event.message);
 					} else if (event.type === "content_block_start") {
 						if (event.content_block.type === "text") {
@@ -750,9 +707,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 							const block: Block = {
 								type: "toolCall",
 								id: event.content_block.id,
-								name: isOAuth
-									? fromClaudeCodeName(event.content_block.name, context.tools)
-									: event.content_block.name,
+								name: event.content_block.name,
 								arguments: (event.content_block.input as Record<string, any>) ?? {},
 								partialJson: "",
 								index: event.index,
@@ -883,6 +838,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 						}
 						if (event.usage.output_tokens != null) {
 							output.usage.output = usageBase.output + event.usage.output_tokens;
+							delete output.usage.estimated;
 						}
 						if (event.usage.cache_read_input_tokens != null) {
 							output.usage.cacheRead = usageBase.cacheRead + event.usage.cache_read_input_tokens;
@@ -895,7 +851,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 						output.usage.totalTokens =
 							output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
 						refreshContextTokens();
-						priceTurn(model, output.usage, usageBase);
+						priceTurn(model, output.usage, usageBase, dataZoneTimes);
 					}
 				}
 
@@ -982,7 +938,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 				delete (block as { index?: number }).index;
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+			output.errorMessage = failedCallWords(error);
 			Object.assign(output, providerErrorFields(error));
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
@@ -1004,7 +960,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
  * this rule and never named a top tier.
  */
 function supportsAdaptiveThinking(model: Model<"anthropic-messages">): boolean {
-	if (hasExplicitTopTierEffort(model)) return true;
+	if (model.compat?.adaptiveThinking || hasExplicitTopTierEffort(model)) return true;
 	// Adaptive-thinking model IDs (with or without date suffix)
 	const modelId = model.id;
 	return (
@@ -1025,12 +981,11 @@ function supportsAdaptiveThinking(model: Model<"anthropic-messages">): boolean {
  * "claude-mythos-5-1", the dotted spellings too, with or without a date
  * suffix; Fable 5.2 enforces the check on every account) and to Claude Opus 5.5
  * (id "claude-opus-5-5", released 2026-09-22), Claude Sonnet 5.5 (id
- * "claude-sonnet-5-5", released 2026-09-28), Claude Haiku 5.5 (id
- * "claude-haiku-5-5", released 2026-10-07), Claude Opus 5.6 and Claude Sonnet
- * 5.6 (ids "claude-opus-5-6" and "claude-sonnet-5-6", released 2026-12-21),
- * which are bound the same way and take the same beta and field. The Opus,
- * Sonnet and Haiku patterns stop at the minor version, so "claude-opus-5" and
- * "claude-sonnet-5" are not matched.
+ * "claude-sonnet-5-5", released 2026-09-28) and Claude Haiku 5.5 (id
+ * "claude-haiku-5-5", released 2026-10-07), which are bound the same way and
+ * take the same beta and field, and to Claude Opus 5.6 and Sonnet 5.6, which
+ * enforce the check on every account. The Opus, Sonnet and Haiku patterns stop at
+ * the minor version, so "claude-opus-5" and "claude-sonnet-5" are not matched.
  *
  * This app rebuilds the system prompt with live room state on every turn and
  * replays every signed thinking block, so on these models a prefix change
@@ -1042,18 +997,11 @@ function supportsAdaptiveThinking(model: Model<"anthropic-messages">): boolean {
  * Never for Bedrock or Vertex (separate provider files, untouched) and not
  * for Copilot or the Cloudflare gateway (they may not forward the beta), which
  * the provider check below excludes.
- *
- * The subscription (OAuth) path takes the beta header and the field as well:
- * the probe (apps/web-server/scripts/anthropic-binding-probe.ts) confirmed on
- * 2026-09-22 that a subscription token answers 200 with both, and that a
- * replayed block under a changed prefix is dropped and reported in
- * input_transformations (thinking_dropped, prefix_binding_mismatch). The
- * probe imports this predicate through the package's "./anthropic" subpath
- * (the root barrel stays free of provider modules so that no SDK loads on
- * import), so it and the provider share the one rule.
  */
-export function usesThinkingBlockBinding(model: Model<"anthropic-messages">): boolean {
+function usesThinkingBlockBinding(model: Model<"anthropic-messages">): boolean {
 	if (!isDirectAnthropicProvider(model.provider)) return false;
+	// A model only Anthropic's list names may bind its blocks. One that doesn't takes the field all the same.
+	if (model.compat?.adaptiveThinking) return true;
 	return /claude-fable-5[-.][12](?:$|[^0-9])|claude-mythos-5[-.]1(?:$|[^0-9])|claude-(opus|sonnet|haiku)-5[-.]5(?:$|[^0-9])|claude-(opus|sonnet)-5[-.]6(?:$|[^0-9])/.test(model.id);
 }
 
@@ -1065,8 +1013,8 @@ export function usesThinkingBlockBinding(model: Model<"anthropic-messages">): bo
  * 400 "role 'system' is not supported on this model"), and not the gateways,
  * Copilot or Bedrock. The id is matched whole, with an optional date suffix,
  * so an unlisted later row stays on plain user text until it is added here.
- * The caller also keeps the subscription (OAuth) path on user text: role
- * "system" has not been checked there.
+ * The caller also keeps a turn through Claude Code on user text: Claude Code
+ * takes no message of role "system".
  */
 function sendsRoomStateAsSystem(model: Model<"anthropic-messages">): boolean {
 	if (!isDirectAnthropicProvider(model.provider)) return false;
@@ -1122,8 +1070,8 @@ export const streamSimpleAnthropic: StreamFunction<"anthropic-messages", SimpleS
 	const base = buildBaseOptions(model, options, apiKey);
 	if (!options?.reasoning) {
 		// No level means off. A row that withholds off (thinkingLevelMap.off is
-		// null: the Fable and Mythos families, Opus 5.5 and 5.6, Sonnet 5.6, and
-		// Sonnet 5.5 outside Anthropic's own API) cannot stop thinking, and "disabled" is a 400
+		// null: the Fable and Mythos families, Opus 5.5 and 5.6, Sonnet 5.6, and Sonnet 5.5 outside
+		// Anthropic's own API) cannot stop thinking, and "disabled" is a 400
 		// there, so the request goes out at the cheapest rung the dial offers,
 		// the one a stored off settles on.
 		// The self-heal for a disabled refusal stays for rows the catalogue does
@@ -1171,12 +1119,6 @@ export const streamSimpleAnthropic: StreamFunction<"anthropic-messages", SimpleS
 	} satisfies AnthropicOptions);
 };
 
-function isOAuthToken(apiKey: string): boolean {
-	// A shared server serves no subscription: a token-shaped key goes out as an ordinary key.
-	if (typeof process !== "undefined" && process.env.EXXPERTS_SHARED_SERVER === "1") return false;
-	return apiKey.includes("sk-ant-oat");
-}
-
 function createClient(
 	model: Model<"anthropic-messages">,
 	apiKey: string,
@@ -1185,7 +1127,8 @@ function createClient(
 	optionsHeaders?: Record<string, string>,
 	dynamicHeaders?: Record<string, string>,
 	maxRetryDelayMs?: number,
-): { client: Anthropic; isOAuthToken: boolean } {
+	leaveRetriesOn?: readonly number[],
+): Anthropic {
 	// Adaptive thinking models (Opus 4.6, Sonnet 4.6) have interleaved thinking built-in.
 	// The beta header is deprecated on Opus 4.6 and redundant on Sonnet 4.6, so skip it.
 	const needsInterleavedBeta = interleavedThinking && !supportsAdaptiveThinking(model);
@@ -1196,13 +1139,11 @@ function createClient(
 	if (needsInterleavedBeta) {
 		betaFeatures.push(INTERLEAVED_THINKING_BETA);
 	}
-	// Reaches the anthropic-beta header on the API-key path below and on the
-	// OAuth path, which joins its own betas with this list.
 	if (usesThinkingBlockBinding(model)) {
 		betaFeatures.push(THINKING_BINDING_CONTROLS_BETA);
 	}
 
-	const fetch = fetchWithBoundedRetryDelay(maxRetryDelayMs);
+	const fetch = fetchWithBoundedRetryDelay(maxRetryDelayMs, leaveRetriesOn);
 	if (model.provider === "cloudflare-ai-gateway") {
 		const client = new Anthropic({
 			apiKey: null,
@@ -1224,7 +1165,7 @@ function createClient(
 			),
 		});
 
-		return { client, isOAuthToken: false };
+		return client;
 	}
 
 	// Copilot: Bearer auth, selective betas.
@@ -1247,31 +1188,7 @@ function createClient(
 			),
 		});
 
-		return { client, isOAuthToken: false };
-	}
-
-	// OAuth: Bearer auth, Claude Code identity headers
-	if (isOAuthToken(apiKey)) {
-		const client = new Anthropic({
-			apiKey: null,
-			authToken: apiKey,
-			baseURL: model.baseUrl,
-			dangerouslyAllowBrowser: true,
-			fetch,
-			defaultHeaders: mergeHeaders(
-				{
-					accept: "application/json",
-					"anthropic-dangerous-direct-browser-access": "true",
-					"anthropic-beta": ["claude-code-20250219", "oauth-2025-04-20", ...betaFeatures].join(","),
-					"user-agent": `claude-cli/${claudeCodeVersion}`,
-					"x-app": "cli",
-				},
-				model.headers,
-				optionsHeaders,
-			),
-		});
-
-		return { client, isOAuthToken: true };
+		return client;
 	}
 
 	// API key auth
@@ -1291,17 +1208,17 @@ function createClient(
 		),
 	});
 
-	return { client, isOAuthToken: false };
+	return client;
 }
 
 function buildParams(
 	model: Model<"anthropic-messages">,
 	context: Context,
-	isOAuthToken: boolean,
+	throughClaudeCode: boolean,
 	options?: AnthropicOptions,
 ): MessageCreateParamsStreaming {
 	const { cacheControl } = getCacheControl(model, options?.cacheRetention);
-	const { messages, hasSearchNotes } = convertMessages(context.messages, model, isOAuthToken, cacheControl);
+	const { messages, hasSearchNotes } = convertMessages(context.messages, model, throughClaudeCode, cacheControl);
 	const params: MessageCreateParamsStreaming = {
 		model: model.id,
 		messages,
@@ -1309,24 +1226,7 @@ function buildParams(
 		stream: true,
 	};
 
-	// For OAuth tokens, we MUST include Claude Code identity
-	if (isOAuthToken) {
-		params.system = [
-			{
-				type: "text",
-				text: "You are Claude Code, Anthropic's official CLI for Claude.",
-				...(cacheControl ? { cache_control: cacheControl } : {}),
-			},
-		];
-		if (context.systemPrompt) {
-			params.system.push({
-				type: "text",
-				text: sanitizeSurrogates(context.systemPrompt),
-				...(cacheControl ? { cache_control: cacheControl } : {}),
-			});
-		}
-	} else if (context.systemPrompt) {
-		// Add cache control to system prompt for non-OAuth tokens
+	if (context.systemPrompt) {
 		params.system = [
 			{
 				type: "text",
@@ -1350,7 +1250,6 @@ function buildParams(
 	if (context.tools && context.tools.length > 0) {
 		params.tools = convertTools(
 			context.tools,
-			isOAuthToken,
 			getAnthropicCompat(model).supportsEagerToolInputStreaming,
 			cacheControl,
 		);
@@ -1461,7 +1360,7 @@ function earlierSearches(messages: Message[], model: Model<"anthropic-messages">
 function convertMessages(
 	messages: Message[],
 	model: Model<"anthropic-messages">,
-	isOAuthToken: boolean,
+	throughClaudeCode: boolean,
 	cacheControl?: CacheControlEphemeral,
 ): { messages: MessageParam[]; hasSearchNotes: boolean } {
 	const params: MessageParam[] = [];
@@ -1593,7 +1492,7 @@ function convertMessages(
 					blocks.push({
 						type: "tool_use",
 						id: block.id,
-						name: isOAuthToken ? toClaudeCodeName(block.name) : block.name,
+						name: block.name,
 						input: block.arguments ?? {},
 					});
 				}
@@ -1651,7 +1550,8 @@ function convertMessages(
 		}
 	}
 
-	if (roomStateIndexes.size > 0 && !isOAuthToken && sendsRoomStateAsSystem(model)) {
+	// Claude Code takes messages from the person and from Claude, and no others.
+	if (roomStateIndexes.size > 0 && !throughClaudeCode && sendsRoomStateAsSystem(model)) {
 		sendRoomStateAsSystem(params, roomStateIndexes);
 	}
 
@@ -1741,7 +1641,6 @@ function shouldUseFineGrainedToolStreamingBeta(model: Model<"anthropic-messages"
 
 function convertTools(
 	tools: Tool[],
-	isOAuthToken: boolean,
 	supportsEagerToolInputStreaming: boolean,
 	cacheControl?: CacheControlEphemeral,
 ): Anthropic.Messages.Tool[] {
@@ -1753,7 +1652,7 @@ function convertTools(
 		const shared = schema.$defs || schema.definitions ? { $defs: schema.$defs, definitions: schema.definitions, $schema: schema.$schema, additionalProperties: schema.additionalProperties } : {};
 
 		return {
-			name: isOAuthToken ? toClaudeCodeName(tool.name) : tool.name,
+			name: tool.name,
 			description: tool.description,
 			...(supportsEagerToolInputStreaming ? { eager_input_streaming: true } : {}),
 			input_schema: {
@@ -1916,7 +1815,7 @@ type TurnUsageBase = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite"
  * responses cost: a price can hang on one request's prompt (calculateCost),
  * and `usage` holds the whole turn's tokens.
  */
-function priceTurn(model: { cost: Model<Api>["cost"] }, usage: Usage, base: TurnUsageBase): void {
+function priceTurn(model: { cost: Model<Api>["cost"] }, usage: Usage, base: TurnUsageBase, times: number): void {
 	const own = calculateCost(model, {
 		input: usage.input - base.input,
 		output: usage.output - base.output,
@@ -1926,11 +1825,17 @@ function priceTurn(model: { cost: Model<Api>["cost"] }, usage: Usage, base: Turn
 		totalTokens: 0,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	});
+	scaleCost(own, times);
 	usage.cost.input = base.cost.input + own.input;
 	usage.cost.output = base.cost.output + own.output;
 	usage.cost.cacheRead = base.cost.cacheRead + own.cacheRead;
 	usage.cost.cacheWrite = base.cost.cacheWrite + own.cacheWrite;
 	usage.cost.total = base.cost.total + own.total;
+}
+
+/** An account set to be answered in the US only pays a tenth more, on every price (platform.claude.com, "Data residency pricing"). */
+function usDataZoneTimes(reported: unknown): number {
+	return (reported as { inference_geo?: unknown }).inference_geo === "us" ? 1.1 : 1;
 }
 
 /**

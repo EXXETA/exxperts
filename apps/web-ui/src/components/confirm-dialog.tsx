@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { containTab } from "./contain-tab";
 import { useEscapeKey } from "./use-escape-key";
 
@@ -13,7 +13,7 @@ import { useEscapeKey } from "./use-escape-key";
  * confirm; Escape, the secondary button and a click on the backdrop cancel.
  * The focus starts on the primary button, or on Cancel when the primary is a
  * destructive one, so two Enters in a row never delete anything. Asked from a
- * settings window in its new look (settings-look.ts), it takes that look; its
+ * settings window, it takes the look of those windows; its
  * keys and where the focus starts stay the same.
  * One host (ConfirmDialogHost, mounted once at the app root) renders the
  * questions in order; a question asked while none is mounted is declined.
@@ -22,6 +22,8 @@ import { useEscapeKey } from "./use-escape-key";
  * close) passes `alternateLabel` and asks through confirmChoice instead.
  */
 export interface ConfirmDialogOptions {
+	/** What the question is about, drawn over its title: a room's door. */
+	mark?: ReactNode;
 	title: string;
 	body?: string;
 	confirmLabel: string;
@@ -124,6 +126,7 @@ export function ConfirmDialogView({ options, onSettle }: { options: ConfirmDialo
 			onClick={(e) => { if (e.target === e.currentTarget) onSettle("cancel"); }}
 		>
 			<section className={`checkpoint-input-card maintain-confirm-card${options.alternateLabel ? " confirm-dialog-three" : ""}`} ref={cardRef} tabIndex={-1}>
+				{options.mark && <span className="confirm-mark" aria-hidden="true">{options.mark}</span>}
 				<h2>{options.title}</h2>
 				{options.body && <p>{options.body}</p>}
 				{options.choices && (

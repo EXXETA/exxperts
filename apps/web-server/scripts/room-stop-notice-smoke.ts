@@ -77,7 +77,7 @@ const ON_KEY = { provider: KEY_PROVIDER, model: "claude-haiku-5-5" };
 const CONNECTION_LOST = "Response interrupted: the connection was lost.";
 // A question the person allowed, and one Stop answered, as their rows in the work card read.
 const APPROVED = /^Allowed · Run this command\?/;
-const STOPPED_LINE = "you pressed Stop";
+const STOPPED_LINE = "You stopped";
 const STOPPING_PLACEHOLDER = "Stopping current response…";
 const STOP_NOTE = "You stopped this answer.";
 // A message carrying it gets a `bash` call for an answer; the call's result gets a short one.
@@ -218,7 +218,7 @@ try {
 			await openAppHome(page, baseUrl);
 			const readies = socket.readies;
 			await page.locator(".persistent-agent-card").filter({ hasText: "Stop Room" }).getByRole("link").click();
-			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => socket.readies > readies, "the room's connection is ready");
 		};
 		await open();
@@ -267,7 +267,7 @@ try {
 		// The restart: the next connection gets the notice before its ready, as one still opening when a stop begins does.
 		socket.noticeBeforeReady = true;
 		await startServer();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 20000 });
+		await page.locator(':is(button[title="Send"], .voice-talk-btn)').first().waitFor({ timeout: 20000 });
 		await waitUntil(() => !socket.noticeBeforeReady, "the notice went ahead of ready", 20_000);
 		await waitUntil(async () => (await savedItems()).some((item) => item?.kind === "assistant" && String(item?.text ?? "").includes(LAST_WORDS)), "the page's save of the whole answer", 10_000).catch(() => {});
 		const saved = await savedItems();
@@ -297,7 +297,7 @@ try {
 		expect((await previewPane.count()) === 0, "the preview of a card Stop closed stays open");
 
 		// The person's Stop with the room's own command card open: the card says so, with no buttons, and the answer ends.
-		const sendButton = page.locator('button[title="Send"]').first();
+		const sendButton = page.locator(':is(button[title="Send"], .voice-talk-btn)').first();
 		// The room's command question, in the panel above the box; its Run once once the panel's pause is over.
 		const runPanel = page.locator(".ask-panel").filter({ hasText: PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE });
 		const runOnce = runPanel.locator('.rs-btn-primary[data-awake="1"]');

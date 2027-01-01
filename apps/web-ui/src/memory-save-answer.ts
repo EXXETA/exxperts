@@ -5,6 +5,7 @@
 // asks the server again by itself, and then shows what is true.
 import { isUnexplainedRequestFailure } from "./api";
 import { memoryTextHasWords, memoryTypedText } from "../../web-server/src/memory-typed-text";
+import { plural } from "./words";
 
 /** Shown while the page finds out whether a save whose answer was lost landed (draft). */
 export const SAVE_ANSWER_LOST_SENTENCE = "The connection dropped while saving. Checking whether it was saved…";
@@ -85,7 +86,7 @@ export interface EditorLimitLine {
  */
 export function editorLimitLine(count: number, max: number, hasWords: boolean, empty = "Write something to keep before saving."): EditorLimitLine {
 	if (!hasWords) return { canSave: false, line: empty };
-	const counted = `${count.toLocaleString("en-US")} of ${max.toLocaleString("en-US")} characters.`;
+	const counted = plural(max, "{count} of {n} character.|{count} of {n} characters.", { count });
 	if (count > max) return { canSave: false, line: `${counted} Shorten it to save.` };
 	if (count >= max * NEAR_LIMIT) return { canSave: true, line: counted };
 	return { canSave: true, line: null };

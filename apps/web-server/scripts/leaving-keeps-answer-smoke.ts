@@ -7,7 +7,7 @@
 //   3. nothing a person does waits for the answer that holds it open: the room opens, takes a message, stops and forgets
 //      while that answer never ends by itself;
 //   4. in the page: left twice during an answer of several steps, then opened again, the answer is whole and no
-//      "Connection hiccup" shows. The gateway's call breaks when the provider's things are closed under it, as a real one does;
+//      "The connection dropped" shows. The gateway's call breaks when the provider's things are closed under it, as a real one does;
 //   5. on a shared server, the same as 1 for a schedule's answer whose room is opened and left while it runs;
 //   6. on the desktop, a session that ends late, while a scheduled run on its conversation asks the model.
 // On the detached-turn rig, with a hook in the server that writes down each close by its conversation's id.
@@ -193,7 +193,7 @@ try {
 			await page.addInitScript(() => {
 				let seen = false;
 				new MutationObserver(() => {
-					const shows = !!document.body?.textContent?.includes("Connection hiccup");
+					const shows = !!document.body?.textContent?.includes("The connection dropped");
 					if (shows && !seen) void (window as any).smokeSawHiccup();
 					seen = shows;
 				}).observe(document, { childList: true, subtree: true, characterData: true });
@@ -201,7 +201,7 @@ try {
 			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await enter(page, name);
 			await page.locator("textarea").first().fill(`A long answer in steps. ${STEPS_MARKER}:${tag}`);
-			await page.locator('.send-btn:enabled[title="Send"]').first().click();
+			await page.locator(':is(.send-btn[title="Send"], .voice-talk-btn):enabled').first().click();
 			await waitUntil(() => !!step(1), `${label}: the first step asks the model`, 15_000);
 			step(1)!.release();
 			await waitUntil(() => !!step(2), `${label}: the second step asks the model`, 15_000);

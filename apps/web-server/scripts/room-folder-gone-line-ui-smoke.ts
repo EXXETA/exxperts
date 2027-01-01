@@ -1,13 +1,14 @@
 // A room whose saved folder is gone from this computer says so above the
 // composer, with the folder's name and one button, Choose folder, that opens
-// Room settings at Workspace. The line has no Dismiss; it leaves by itself,
+// the computer's folder window. The line has no Dismiss; it leaves by itself,
 // without a reload, once the folder is back (on returning to the page) or
 // another folder is chosen there; a re-check that fails keeps it. A folder
 // that goes while its room is open is said on returning to the page. A room
-// that never had a folder shows the no-folder line, whose Choose folder opens
-// the computer's window and sets the room's own folder: a closed window leaves
-// the line, a folder takes it away. A room whose folder exists shows neither.
-// Offline: the room's model is never asked. Throwaway HOME.
+// that never had a folder says nothing until a task needs one; then a line at
+// the end of the chat has one button, Choose folder, which opens the computer's
+// window and sets the room's own folder: a closed window leaves the line, a
+// folder takes it away. A room whose folder exists shows neither. Offline: a
+// synthetic model. Throwaway HOME.
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,12 +16,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page, type Route } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { modelGateway } from "./smoke-model-gateway.js";
 import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
-import { waitEvery } from "./smoke-wait.js";
-import { keepARoute } from "./smoke-keep-route.js";
+import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { NEEDS_FOLDER_LINE } from "../../web-ui/src/workspace-nudge.js";
 import { createHash } from "node:crypto";
-import { CHOOSE_FOLDER, DISMISS, FOLDER_CHOOSE_FAILED, FOLDER_PICK_REFUSED, folderRefusedLine, NO_FOLDER_LINE, ROOM_FOLDER_REFUSED_LINE, SAVED } from "../src/room-box/card-text.js";
+import { CHANGEABLE_AT_COMPUTER, CHOOSE_FOLDER, FOLDER_CHOOSE_FAILED, FOLDER_PICK_REFUSED, folderRefusedLine, LOCATION, ROOM_FOLDER_REFUSED_LINE } from "../src/room-box/card-text.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -34,7 +36,7 @@ function assert(condition: unknown, message: string): asserts condition {
 	}
 }
 
-const goneLine = (name: string) => `${name} was not found on this computer. Choose it again, or another folder.`;
+const goneLine = (name: string) => `${name} was not found on this computer. Until you choose it again, or another folder, the room can’t open or save files.`;
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
@@ -60,15 +62,10 @@ for (const dir of [toolsFolder, ...refusedFolders]) fs.mkdirSync(dir, { recursiv
 const firstFolder = path.join(projects, "first-home");
 for (const dir of [hereFolder, goneFolder, movedFolder, newFolder, firstFolder]) fs.mkdirSync(dir, { recursive: true });
 
-// A provider at an address nobody answers: the rooms only have to open, never answer.
-fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({
-	providers: { "fake-claude": { name: "Fake Claude", baseUrl: "http://127.0.0.1:9", api: "anthropic-messages", models: [{ id: "claude-fake", name: "Claude Fake", input: ["text"], contextWindow: 200000, maxTokens: 32000 }] } },
-}, null, 2), { mode: 0o600 });
-fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ "fake-claude": { type: "api_key", key: "synthetic-claude" } }, null, 2), { mode: 0o600 });
-fs.writeFileSync(path.join(appDir, "custom-ai-profiles.json"), JSON.stringify({ version: 1, profiles: [
-	{ id: "custom-fake-claude", providerId: "fake-claude", label: "Fake Claude", roomModels: ["claude-fake"], learnModel: "claude-fake", reviewMemoryModel: "claude-fake" },
-] }, null, 2), { mode: 0o600 });
-fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "custom-fake-claude" }, null, 2), { mode: 0o600 });
+// The rooms without a folder are asked for something in one, and say they have none.
+const gateway = modelGateway();
+await new Promise<void>((resolve) => gateway.server.listen(0, "127.0.0.1", resolve));
+gateway.writeSettings(agentDir, appDir);
 
 const waitUntil = waitEvery(150, 15_000);
 
@@ -94,10 +91,12 @@ async function createRoom(displayName: string, folder?: string): Promise<string>
 async function enterRoom(page: Page, roomName: string, agentId: string): Promise<void> {
 	await page.evaluate(() => { window.location.hash = "#/rooms"; });
 	const card = page.locator(".persistent-agent-card").filter({ hasText: roomName });
-	await card.waitFor({ timeout: 10_000 });
+	await card.waitFor({ timeout: 10_000 }).catch(async () => { throw new Error(`no ${roomName} on All rooms: ${page.url()}, ${JSON.stringify((await page.locator("main").first().innerText().catch(() => "")).slice(0, 300))}`); });
 	const answered = page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(`/api/persistent-agents/${encodeURIComponent(agentId)}/workspace-default`), { timeout: 15_000 });
 	await card.getByRole("link").click();
 	await (await answered).finished();
+	// Its still picture has the line too, with no button in it.
+	await page.waitForFunction(() => !document.querySelector(".room-frame"));
 	await settled(page);
 }
 
@@ -106,9 +105,25 @@ async function settled(page: Page): Promise<void> {
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
-async function closeSettings(page: Page): Promise<void> {
-	await page.keyboard.press("Escape");
-	await page.locator(".settings-dialog").first().waitFor({ state: "detached", timeout: 10_000 });
+// A task that needs a folder, in a room that has none.
+async function askForFiles(page: Page): Promise<void> {
+	gateway.words.push("I can't look there: this room has no folder.");
+	await page.locator(".composer textarea").first().fill("What is in my Downloads folder?");
+	await sendFromBox(page);
+	await page.locator(".chat-needs[role=note]").waitFor({ timeout: 20_000 });
+}
+
+/** The list stands in the room's settings, a window over the chat: closed, the chat is there again. */
+async function closeList(page: Page): Promise<void> {
+	await page.locator(".settings-dialog .settings-dialog-close").filter({ visible: true }).click();
+	await page.locator(".settings-dialog").waitFor({ state: "detached", timeout: 10_000 });
+}
+
+/** The list What it may do, with the box where a folder's path is typed. */
+async function pathTypedIn(page: Page, name: string) {
+	const list = page.getByRole("group", { name: `What ${name} may do`, exact: true });
+	await list.getByRole("textbox", { name: LOCATION }).waitFor({ timeout: 10_000 });
+	return list;
 }
 
 let server: ChildProcessWithoutNullStreams | undefined;
@@ -150,20 +165,21 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		await keepARoute(context);
 		const page = await context.newPage();
 		await openAppHome(page, baseUrl);
-		const hint = page.locator(".room-workspace-nudge[role=note]");
-		const hintText = hint.locator(".room-workspace-nudge-text");
+		const hint = page.locator(":is(.room-workspace-nudge, .chat-needs)[role=note]");
+		const hintText = hint.locator(".room-workspace-nudge-text, > span");
 		// A button's name: the cross's is its label, the others' their words.
 		const hintButtons = () => hint.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent));
 
-		// A room that never had a folder shows the no-folder line, with Choose folder and Dismiss.
+		// A room that never had a folder says nothing of one, until a task needs it: then the line, with Choose folder alone.
 		await enterRoom(page, "Empty Desk", emptyDesk);
+		assert(await hint.count() === 0, "a room without a folder says nothing before a task needs one");
+		await askForFiles(page);
 		await hintText.waitFor({ timeout: 10_000 });
-		assert(await hintText.textContent() === NO_FOLDER_LINE, `a room without a folder shows the no-folder line, got ${await hintText.textContent()}`);
-		assert(JSON.stringify(await hintButtons()) === JSON.stringify([CHOOSE_FOLDER, DISMISS]), `the line has Choose folder and Dismiss, got ${JSON.stringify(await hintButtons())}`);
-		console.log("  ok  a room without a folder shows the no-folder line");
+		assert(await hintText.textContent() === NEEDS_FOLDER_LINE, `a room without a folder shows the no-folder line, got ${await hintText.textContent()}`);
+		assert(JSON.stringify(await hintButtons()) === JSON.stringify([CHOOSE_FOLDER]), `the line has Choose folder alone, got ${JSON.stringify(await hintButtons())}`);
+		console.log("  ok  a room without a folder says so once a task needs one, and not before");
 
 		// Choose folder opens the computer's window: closed with no folder, the line stays and the room has none.
 		const chooser = "**/api/system/choose-folder";
@@ -173,7 +189,7 @@ try {
 		await (await cancelled).finished();
 		await settled(page);
 		await waitUntil(async () => await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), "the button is back after the window closed");
-		assert(await hintText.textContent() === NO_FOLDER_LINE, "a window closed with no folder keeps the line");
+		assert(await hintText.textContent() === NEEDS_FOLDER_LINE, "a window closed with no folder keeps the line");
 		assert((await api(`/api/persistent-agents/${encodeURIComponent(emptyDesk)}/workspace-default`)).body?.policy === null, "a window closed with no folder sets nothing");
 		await page.unroute(chooser);
 		console.log("  ok  Choose folder: a window closed with no folder keeps the line and sets nothing");
@@ -195,28 +211,36 @@ try {
 		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 		await waitUntil(async () => (await hintText.textContent().catch(() => null)) === goneLine("still-here"), "a folder gone while its room is open is said on returning to the page");
 		console.log("  ok  a folder gone while its room is open is said on returning to the page");
+		fs.mkdirSync(hereFolder);
+		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+		await waitUntil(async () => (await hint.count()) === 0, "the line leaves once the folder is back");
+		fs.rmSync(hereFolder, { recursive: true, force: true });
+		gateway.words.push("I couldn't save it.");
+		await page.locator(".composer textarea").first().fill("Save a note.");
+		await sendFromBox(page);
+		await waitUntil(async () => (await hintText.textContent().catch(() => null)) === goneLine("still-here"), "a folder that went is said once the next answer is over");
+		console.log("  ok  a folder that went while its person stayed on the page is said once the next answer is over");
 
-		// A room whose folder is gone names it, offers Choose folder alone, and the button opens Workspace.
+		// A room whose folder is gone names it, offers Choose folder alone, and the button opens the computer's window.
 		await enterRoom(page, "Gone Desk", goneDesk);
 		await hintText.waitFor({ timeout: 10_000 });
 		assert(await hintText.textContent() === goneLine("Quarterly Reports"), `a gone folder's room names the folder, got ${await hintText.textContent()}`);
 		assert(JSON.stringify(await hintButtons()) === JSON.stringify(["Choose folder"]), `the line has one button and no Dismiss, got ${JSON.stringify(await hintButtons())}`);
+		await page.route(chooser, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: true, path: null }) }));
+		const looked = page.waitForResponse((response) => response.url().endsWith("/api/system/choose-folder"), { timeout: 15_000 });
 		await hint.getByRole("button", { name: "Choose folder" }).click();
-		await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
-		const activePane = (await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim();
-		assert(activePane === "Files and folders", `Choose folder opens Room settings at Files and folders, got ${activePane}`);
-		await closeSettings(page);
+		await (await looked).finished();
+		await settled(page);
+		await page.unroute(chooser);
 		await hintText.waitFor({ timeout: 10_000 });
-		assert(await hintText.textContent() === goneLine("Quarterly Reports"), "closing Room settings without a folder keeps the line");
-		console.log("  ok  a gone folder's room names it, and Choose folder opens Workspace");
+		assert(await hintText.textContent() === goneLine("Quarterly Reports"), "a window closed with no folder keeps the line");
+		console.log("  ok  a gone folder's room names it, and Choose folder opens the window");
 
 		// A re-check that fails keeps the line: the folder is still missing as far as the page knows.
 		const workspaceRoute = "**/api/persistent-agents/*/workspace-default";
 		await page.route(workspaceRoute, (route) => (route.request().method() === "GET" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Bad Request" }) }) : route.continue()));
-		await hint.getByRole("button", { name: "Choose folder" }).click();
-		await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
 		const refused = page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(`/api/persistent-agents/${encodeURIComponent(goneDesk)}/workspace-default`) && response.status() === 500, { timeout: 15_000 });
-		await closeSettings(page);
+		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 		await (await refused).finished();
 		await settled(page);
 		assert(await hintText.textContent().catch(() => null) === goneLine("Quarterly Reports"), `a failed re-check keeps the line, got ${await hint.allTextContents()}`);
@@ -229,40 +253,26 @@ try {
 		await waitUntil(async () => (await hint.count()) === 0, "the line leaves once the folder is back");
 		console.log("  ok  the line leaves once the folder is back, without a reload");
 
-		// Another folder chosen in Workspace clears the line once settings close.
+		// Another folder chosen in the window clears the line.
 		await enterRoom(page, "Moved Desk", movedDesk);
 		await hintText.waitFor({ timeout: 10_000 });
 		assert(await hintText.textContent() === goneLine("moved-away"), `the moved room names its folder, got ${await hintText.textContent()}`);
+		await page.route(chooser, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: false, path: newFolder }) }));
 		await hint.getByRole("button", { name: "Choose folder" }).click();
-		const pane = page.locator(".room-settings-section:not([hidden])");
-		// The computer's folder window, stood in for: it returns the new folder, which saves on the pick.
-		await page.route("**/api/system/choose-folder", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: false, path: newFolder }) }));
-		try {
-			await pane.locator(".folder-pane-location").getByRole("button", { name: CHOOSE_FOLDER }).click();
-			// The pick saved: a screen reader hears it, as no row shows Saved.
-			await waitUntil(async () => (await pane.locator(".room-workspace-section > .sr-only[role=status]").textContent()) === SAVED, "the new folder saved");
-		} finally {
-			await page.unroute("**/api/system/choose-folder");
-		}
-		const rechecked = page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(`/api/persistent-agents/${encodeURIComponent(movedDesk)}/workspace-default`), { timeout: 15_000 });
-		await closeSettings(page);
-		await (await rechecked).finished();
 		await waitUntil(async () => (await hint.count()) === 0, "the line leaves once another folder is chosen");
+		await page.unroute(chooser);
 		console.log("  ok  the line leaves once another folder is chosen, without a reload");
-		// A stored room on a folder no room may use says so, with Choose folder alone, which opens Folder.
+		// A stored room on a folder no room may use says so, with Choose folder alone, which opens the window.
 		await enterRoom(page, "Refused Desk", refusedDesk);
 		await hintText.waitFor({ timeout: 10_000 });
 		assert(await hintText.textContent() === ROOM_FOLDER_REFUSED_LINE, `a stored room on a refused folder shows its line, got ${await hintText.textContent()}`);
 		assert(JSON.stringify(await hintButtons()) === JSON.stringify(["Choose folder"]), `the refused folder's line has one button and no Dismiss, got ${JSON.stringify(await hintButtons())}`);
-		await hint.getByRole("button", { name: "Choose folder" }).click();
-		await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
-		assert((await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Files and folders", "Choose folder on the refused folder's line opens Folder");
-		await closeSettings(page);
-		console.log("  ok  a stored room on a refused folder shows its line, and Choose folder opens Folder");
+		console.log("  ok  a stored room on a refused folder shows its line, with Choose folder");
 
 		// The no-folder line's Choose folder: a refused pick says so and sets nothing.
 		const noFolderDesk = await createRoom("Second Empty Desk");
 		await enterRoom(page, "Second Empty Desk", noFolderDesk);
+		await askForFiles(page);
 		await hintText.waitFor({ timeout: 10_000 });
 		await page.route("**/api/system/choose-folder", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: false, path: path.join(tempHome, ".cursor") }) }));
 		await hint.getByRole("button", { name: CHOOSE_FOLDER }).click();
@@ -275,17 +285,18 @@ try {
 		await page.unroute("**/api/system/choose-folder");
 		console.log("  ok  a refused pick on the no-folder line says so and sets nothing");
 
-		// A window that failed says so on the line and the button works again; only a computer with no folder window opens Folder settings.
+		// A window that failed says so on the line and the button works again; only a computer with no folder window opens the list What it may do, where the path is typed.
 		const failingDesk = await createRoom("Third Empty Desk");
 		const otherDesk = await createRoom("Fourth Empty Desk");
 		await enterRoom(page, "Third Empty Desk", failingDesk);
+		await askForFiles(page);
 		await hintText.waitFor({ timeout: 10_000 });
 		await page.route(chooser, (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Folder chooser failed. Enter the path manually.", code: "choose_folder_failed", supported: true, cancelled: false }) }));
 		await hint.getByRole("button", { name: CHOOSE_FOLDER }).click();
 		await hint.getByRole("alert").waitFor({ timeout: 10_000 });
 		assert(await hint.getByRole("alert").textContent() === FOLDER_CHOOSE_FAILED, `a failed window says so on the line, got ${await hint.getByRole("alert").textContent()}`);
 		assert(await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), "after a failed window the button works again");
-		assert(await page.locator(".settings-dialog").count() === 0, "a failed window stays in the chat");
+		assert(await page.locator(".settings-dialog, .room-rights").count() === 0, "a failed window stays in the chat");
 		await page.unroute(chooser);
 		await page.route(chooser, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: true, path: null }) }));
 		const closedAgain = page.waitForResponse((response) => response.url().endsWith("/api/system/choose-folder"), { timeout: 15_000 });
@@ -293,19 +304,18 @@ try {
 		await (await closedAgain).finished();
 		await settled(page);
 		await waitUntil(async () => await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), "the button is back after the window closed");
-		assert(await hintText.textContent() === NO_FOLDER_LINE && await hint.getByRole("alert").count() === 0, `a window closed with no folder shows nothing, got ${await hintText.textContent()}`);
+		assert(await hintText.textContent() === NEEDS_FOLDER_LINE && await hint.getByRole("alert").count() === 0, `a window closed with no folder shows nothing, got ${await hintText.textContent()}`);
 		await page.unroute(chooser);
 		console.log("  ok  a failed window says so on the no-folder line and the button works again; a closed one shows nothing");
 
 		for (const [status, code] of [[501, "unsupported_platform"], [503, "folder_chooser_unavailable"]] as const) {
 			await page.route(chooser, (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error: "No folder window here.", code, supported: false, cancelled: false }) }));
 			await hint.getByRole("button", { name: CHOOSE_FOLDER }).click();
-			await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
-			assert((await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Files and folders", `no folder window (${code}) opens Folder settings`);
-			await closeSettings(page);
+			await pathTypedIn(page, "Third Empty Desk").catch(() => { throw new Error(`no folder window (${code}): the list has no box for the path`); });
+			await closeList(page);
 			await page.unroute(chooser);
 		}
-		console.log("  ok  a computer with no folder window still opens Folder settings");
+		console.log("  ok  a computer with no folder window opens the list What it may do, where the path is typed");
 
 		// A window open for one room holds only that room: in another room the button works and no sentence shows, leaving closed the window, and its late answer changes nothing.
 		let held: Route | undefined;
@@ -317,20 +327,21 @@ try {
 		await waitUntil(() => held !== undefined, "the window is open for the third room");
 		assert(await hint.getByRole("button", { name: CHOOSE_FOLDER }).isDisabled(), "the button waits while its room's window is open");
 		await enterRoom(page, "Fourth Empty Desk", otherDesk);
+		await askForFiles(page);
 		await hintText.waitFor({ timeout: 10_000 });
 		assert(await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), "another room's button works while the first room's window was open");
-		assert(await hintText.textContent() === NO_FOLDER_LINE && await hint.getByRole("alert").count() === 0, `another room shows no sentence, got ${await hintText.textContent()}`);
+		assert(await hintText.textContent() === NEEDS_FOLDER_LINE && await hint.getByRole("alert").count() === 0, `another room shows no sentence, got ${await hintText.textContent()}`);
 		await pickGone;
 		console.log("  ok  with a window open in one room, another room's button works and shows no sentence, and leaving closed the first room's window");
 
 		await held?.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Folder chooser failed. Enter the path manually.", code: "choose_folder_failed", supported: true, cancelled: false }) }).catch(() => {});
 		await settled(page);
-		assert(await hintText.textContent() === NO_FOLDER_LINE && await hint.getByRole("alert").count() === 0, `a late failure from the first room changes nothing here, got ${await hintText.textContent()}`);
-		assert(await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled() && await page.locator(".settings-dialog").count() === 0, "a late failure from the first room holds no button and opens nothing");
+		assert(await hintText.textContent() === NEEDS_FOLDER_LINE && await hint.getByRole("alert").count() === 0, `a late failure from the first room changes nothing here, got ${await hintText.textContent()}`);
+		assert(await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled() && await page.locator(".settings-dialog, .room-rights").count() === 0, "a late failure from the first room holds no button and opens nothing");
 		await page.unroute(chooser);
 		await enterRoom(page, "Third Empty Desk", failingDesk);
 		await hintText.waitFor({ timeout: 10_000 });
-		assert(await hintText.textContent() === NO_FOLDER_LINE && await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), `back in the first room, the line is as it was, got ${await hintText.textContent()}`);
+		assert(await hintText.textContent() === NEEDS_FOLDER_LINE && await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), `back in the first room, the line is as it was, got ${await hintText.textContent()}`);
 		console.log("  ok  a failure that arrives after the move changes nothing in the other room");
 
 		// The window's pick came back in the first room; its save fails once the person is in the other room: the other room's line stays as it is.
@@ -342,7 +353,7 @@ try {
 		await waitUntil(() => heldSave !== undefined, "the pick's save is on its way");
 		await enterRoom(page, "Fourth Empty Desk", otherDesk);
 		await hintText.waitFor({ timeout: 10_000 });
-		assert(await hintText.textContent() === NO_FOLDER_LINE && await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), "the other room's line is its own while the first room's save waits");
+		assert(await hintText.textContent() === NEEDS_FOLDER_LINE && await hint.getByRole("button", { name: CHOOSE_FOLDER }).isEnabled(), "the other room's line is its own while the first room's save waits");
 		// Back in the first room, a newer press opens the window again; the old save's failure must not touch it.
 		await enterRoom(page, "Third Empty Desk", failingDesk);
 		await hintText.waitFor({ timeout: 10_000 });
@@ -363,21 +374,26 @@ try {
 		console.log("  ok  a save that fails after the move, or after a newer press, changes nothing");
 		await context.close();
 
-		// A page away from the computer has no folder window: Choose folder opens Folder settings, which says where the folder is changed, never the failure sentence.
+		// A page away from the computer has no folder window and no list What it may do: Choose folder says where the folder is chosen, never the failure sentence.
 		const away = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		await away.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
 		const awayPage = await away.newPage();
 		await openAppHome(awayPage, baseUrl);
 		await awayPage.route(chooser, (route) => route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "This action is only available on the computer running Exxperts.", code: "remote_local_only" }) }));
 		await enterRoom(awayPage, "Fourth Empty Desk", otherDesk);
-		const awayHint = awayPage.locator(".room-workspace-nudge[role=note]");
-		await awayHint.locator(".room-workspace-nudge-text").waitFor({ timeout: 10_000 });
+		const awayHint = awayPage.locator(".chat-needs[role=note]");
+		await awayHint.waitFor({ timeout: 10_000 });
 		await awayHint.getByRole("button", { name: CHOOSE_FOLDER }).click();
-		await awayPage.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
-		assert((await awayPage.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Files and folders", "a page away from the computer opens Folder settings");
-		assert(await awayHint.getByRole("alert").count() === 0, "a page away from the computer shows no failure sentence");
+		await awayHint.getByRole("alert").waitFor({ timeout: 10_000 });
+		assert(await awayHint.getByRole("alert").textContent() === `${CHANGEABLE_AT_COMPUTER}.`, `a page away from the computer says where the folder is chosen, got ${await awayHint.getByRole("alert").textContent()}`);
+		assert(await awayPage.locator(".settings-dialog, .room-rights").count() === 0, "a page away from the computer opens a window that can't change anything");
+		// The line of a folder that is refused says it at once, in place of a button.
+		await enterRoom(awayPage, "Refused Desk", refusedDesk);
+		const awayLine = awayPage.locator(".room-workspace-nudge[role=note]");
+		await awayLine.waitFor({ timeout: 10_000 });
+		assert(await awayLine.getByRole("button").count() === 0 && (await awayLine.innerText()).includes(CHANGEABLE_AT_COMPUTER), `a refused folder's line away from the computer: ${await awayLine.innerText()}`);
 		await away.close();
-		console.log("  ok  a page away from the computer opens Folder settings, as before");
+		console.log("  ok  a page away from the computer says that the folder is chosen at the computer, and opens nothing");
 	} finally {
 		await browser.close();
 	}
@@ -387,5 +403,6 @@ try {
 	throw error;
 } finally {
 	await stopSmokeServer(server);
+	gateway.server.close();
 	fs.rmSync(tempRoot, { recursive: true, force: true });
 }

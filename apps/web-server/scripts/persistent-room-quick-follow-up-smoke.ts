@@ -1,4 +1,4 @@
-import { assert, createRoom, deltaText, expectedText, FAST_ANSWER_CHUNKS, type GatewayRequest, gatewayRequests, getStatus, getThread, putThread, reportDetachedFailure, SLOW_MARKER, startDetachedServer, stopDetachedServer, waitDetached, waitUntil, WsHarness } from "./persistent-room-detached-turn-setup.js";
+import { assert, createRoom, deltaText, expectedText, FAST_ANSWER_CHUNKS, type GatewayRequest, gatewayRequests, getStatus, getThread, putThread, REFUSED_MARKER, reportDetachedFailure, SLOW_MARKER, startDetachedServer, stopDetachedServer, waitDetached, waitUntil, WsHarness } from "./persistent-room-detached-turn-setup.js";
 
 // End to end, on the detached-turn rig (persistent-room-detached-turn-setup.ts):
 // a person sends the next message right after an answer ends, before the
@@ -23,7 +23,9 @@ import { assert, createRoom, deltaText, expectedText, FAST_ANSWER_CHUNKS, type G
 //   7. the next message carries only a file: it is still a message of its own,
 //      not a continued answer, and the earlier answer stays;
 //   8. a failed answer is continued while a settings rebind holds the turn,
-//      and the earlier answer is saved during the hold: it stays.
+//      and the earlier answer is saved during the hold: it stays;
+//   9. the first message failed and is still on its way back to the person as
+//      the next one starts: it is held not sent once, never twice.
 
 const fastText = FAST_ANSWER_CHUNKS.join("").trim();
 const firstPrompt = "First question, quick please.";
@@ -273,6 +275,29 @@ try {
 		assert(["u-first", "t-first", "a-first", "u-next"].every((id) => ids.includes(id)), `continued: the earlier answer and the continued message must stay, got ${JSON.stringify(ids)}`);
 		await waitUntil(async () => !(await getStatus(roomId)).activeLock, "continued: lock released after the close", 20_000);
 	}
+
+	// --- 9. A failed message still going back when the next one starts --------
+	// Several rooms at once: the way back then takes long enough for the next message to come in the middle of it.
+	await Promise.all([0, 1, 2, 3, 4, 5].map(async (pause) => {
+		const roomId = await createRoom(`Quick Follow-Up failed first ${pause}`);
+		const conversationId = `smokeconv_quick_failed_${pause}_${Date.now().toString(36)}`;
+		const failedText = `${REFUSED_MARKER}:after${pause}`;
+		await putThread(roomId, conversationId, []);
+		const ws = await WsHarness.connect(roomId, conversationId);
+		await ws.waitFor((frame) => frame.type === "ready", "failed: ready frame");
+		ws.send({ type: "prompt", id: `i_failed_first_${pause}`, text: failedText });
+		const firstEnd = await ws.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "failed: first turn end", 0, 20_000);
+		await new Promise((resolve) => setTimeout(resolve, pause));
+		ws.send({ type: "prompt", id: `i_failed_next_${pause}`, text: firstPrompt });
+		await ws.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "failed: next turn end", firstEnd + 1, 20_000);
+		await settledCompleted(roomId, "failed: next");
+		ws.close();
+		const back = await WsHarness.connect(roomId, conversationId);
+		const ready = back.frames[await back.waitFor((frame) => frame.type === "ready", "failed: ready frame after coming back")];
+		const held = (ready.held ?? []).filter((message: any) => message?.notSent === true).map((message: any) => message.text);
+		assert(held.length === 1 && held[0] === failedText, `failed, the next ${pause} ms later: the failed message is held not sent once, got ${JSON.stringify(held)}`);
+		back.close();
+	}));
 
 	console.log("persistent-room quick follow-up smoke passed");
 } catch (error) {

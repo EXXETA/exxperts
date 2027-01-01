@@ -3,6 +3,8 @@ import { isCustomAiProfileId, readCustomAiProfiles, deleteCustomAiProfile } from
 import { OPENAI_COMPATIBLE_AI_PROFILE_ID } from "./persistent-agent-ai-profiles.js";
 import { readOpenAiCompatibleGateways, GATEWAY_DEFAULT_CONTEXT_WINDOW, GATEWAY_MIN_CONTEXT_WINDOW, GATEWAY_MAX_CONTEXT_WINDOW, findOpenAiCompatibleGateway } from "./openai-compatible-gateways.js";
 import { readSavedPersistentAgentAiProfileId, clearSavedPersistentAgentAiProfileState } from "./persistent-agent-ai-profile-state.js";
+import { forgetNotesByOf } from "./memory-learn-small-model.js";
+import { forgetRemovedAi, settleAiDefaultsOn } from "./room-models.js";
 import { app } from "./server-app.js";
 import { buildPersistentAgentAiProfileSelectionStatus } from "./ai-profile-models.js";
 import { gatewayDeleteHandler, gatewayDiscoverHandler, gatewayPayload, gatewaySaveHandler } from "./gateways.js";
@@ -61,6 +63,7 @@ app.delete("/api/persistent-agent-ai-profiles/custom/:profileId", async (req, re
 	const profileId = String((req.params as any).profileId ?? "").trim();
 	if (!isCustomAiProfileId(profileId)) return reply.code(400).send({ error: `not a custom profile: ${profileId}` });
 	const entry = readCustomAiProfiles().entries.find((candidate) => candidate.id === profileId);
+	if (entry) settleAiDefaultsOn(entry.providerId);
 	if (!entry || !deleteCustomAiProfile(profileId)) return reply.code(404).send({ error: `custom profile not found: ${profileId}` });
 	// Removing a provider means disconnecting it: drop the stored credential too.
 	try {
@@ -69,6 +72,8 @@ app.delete("/api/persistent-agent-ai-profiles/custom/:profileId", async (req, re
 	// The explicit choice pointed at this profile: drop it, so the state follows
 	// the signed-in provider instead of reporting an unknown profile forever.
 	if (readSavedPersistentAgentAiProfileId() === profileId) clearSavedPersistentAgentAiProfileState();
+	forgetRemovedAi(entry.providerId);
+	forgetNotesByOf(entry.providerId);
 	return buildPersistentAgentAiProfileSelectionStatus();
 });
 

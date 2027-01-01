@@ -1,7 +1,7 @@
 // The cost of a turn's cache writes, from the provider's report to Usage.
 //
 // Against a real spawned server and one synthetic Anthropic Messages endpoint
-// (the Claude sign-in points there through models.json, so nothing leaves the
+// (the Claude plan's stand-in for Claude Code asks it, so nothing leaves the
 // machine and no real token exists), a room on Claude Opus 5.5 answers one
 // turn whose report says 11,797 tokens were written to the cache for one hour
 // and 577 came out:
@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
+import { claudeCodeStandIn } from "./claude-code-stand-in.js";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
@@ -52,7 +53,7 @@ process.env.USERPROFILE = tempHome;
 process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 
-const SIGN_IN = { type: "oauth", access: "sk-ant-oat01-synthetic-sign-in", refresh: "synthetic-refresh", expires: Date.now() + 365 * 24 * 3600 * 1000 };
+const SIGN_IN = { type: "claude_code" };
 const ON_OPUS = { provider: "anthropic", model: "claude-opus-5-5" };
 // Claude Opus 5.5 per million tokens: $4 in, $20 out, $5 for a five-minute write; a one-hour write is twice the input price.
 const INPUT = 3;
@@ -113,7 +114,7 @@ const serverOutput: string[] = [];
 try {
 	await new Promise<void>((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
 	const endpointUrl = `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}`;
-	fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: endpointUrl } } }, null, 2), { mode: 0o600 });
+	const claude = claudeCodeStandIn(path.join(tempRoot, "claude"), { endpoint: endpointUrl });
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ anthropic: SIGN_IN }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "anthropic" }, null, 2), { mode: 0o600 });
 
@@ -123,7 +124,7 @@ try {
 	roomModels.writeRoomModels(room, { conversation: ON_OPUS });
 
 	server = startSmokeServer({
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_CLAUDE_CODE: claude.file }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));

@@ -75,7 +75,7 @@ ${providerList}
 
 Examples:
   npx @exxeta/exxperts-ai login              # interactive provider selection
-  npx @exxeta/exxperts-ai login anthropic    # login to specific provider
+  npx @exxeta/exxperts-ai login github-copilot  # login to specific provider
   npx @exxeta/exxperts-ai list               # list providers
 `);
 		return;

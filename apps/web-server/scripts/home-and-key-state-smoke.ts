@@ -1,4 +1,4 @@
-// Home's AI setup state, the refused-key line in Room settings, Model, and the
+// The first page's AI setup state, the refused-key line in Room settings, General, and the
 // buttons under a failure line and in the room's notices on a touch screen, in
 // the browser.
 //
@@ -7,12 +7,12 @@
 // its model approved, and the default for new rooms stored on a gateway that
 // was removed since:
 //
-// - right after start, Home with no rooms does not lead with the first room while
+// - right after start, the first page with no rooms does not lead with the first room while
 //   the model status is still on its way, nor once its read failed; once it
-//   arrives Home asks to choose the AI for the rooms;
-// - a new default saved in AI setup takes Home out of that with no reload:
-//   "Create your first room" leads;
-// - Room settings, Model of a room whose key was refused shows the amber line;
+//   arrives the first page asks to choose the AI for the rooms;
+// - a new default saved in AI setup takes the first page out of that with no reload:
+//   the first job's box leads;
+// - Room settings, General of a room whose key was refused shows the amber line;
 //   coming back to the window while the key is still refused keeps it; the key
 //   replaced elsewhere (another window), the line goes when the person comes
 //   back to this window, with nothing reopened;
@@ -32,7 +32,6 @@ import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, s
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
-import { CHOOSE_FOLDER, DISMISS } from "../src/room-box/card-text.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -90,7 +89,7 @@ const ON_KEY = { provider: KEY_PROVIDER, model: "claude-haiku-5-5" };
 const NO_KEY = { provider: "fake-gpt", model: "gpt-fake" };
 // The default's gateway, removed since: nothing in AI setup offers it any more.
 const ON_GONE_GATEWAY = { provider: "removed-gateway", model: "gateway-model" };
-const SET_UP_LINE = "A room is for one project or topic. It remembers what you tell it.";
+const SET_UP_LINE = "What should we do first?";
 const REFUSED_LINE = "Anthropic did not accept the saved key.";
 const MODEL_STATUS = "**/api/persistent-agent-room/model-status";
 const PROFILE_STATUS = "/api/persistent-agent-ai-profile";
@@ -146,19 +145,19 @@ async function turnIn(agentId: string, conversationId: string, text: string): Pr
 	socket.close();
 }
 
-async function openHome(page: Page): Promise<void> {
+async function openFirst(page: Page): Promise<void> {
 	await openAppHome(page, baseUrl, page.locator(".landing-hero h1"));
 }
 
-/** What the first steps say about AI setup: the line under the welcome, whether they ask to set up the AI, and whether the first room leads. */
+/** What the first steps say about AI setup: the heading, whether they ask to set up the AI, and whether the first room leads. */
 async function homeState(page: Page): Promise<{ line: string; pill: boolean; newRoomLeads: boolean }> {
-	const line = (await page.locator(".landing-hero-head p").allInnerTexts()).join(" ").trim();
+	const line = (await page.locator(".landing-hero h1").allInnerTexts()).join(" ").trim();
 	const pill = (await page.locator(".home-connect-card").count()) > 0;
-	const newRoomLeads = (await page.locator(".home-first-room").count()) > 0;
+	const newRoomLeads = (await page.locator(".first-run-box").count()) > 0;
 	return { line, pill, newRoomLeads };
 }
 const claimsSetUp = (state: { line: string; newRoomLeads: boolean }) => state.line === SET_UP_LINE || state.newRoomLeads;
-/** What Home says about the AI: the first steps' block, heading then line, or the line above the rooms. */
+/** What the first page says about the AI: the first steps' block, heading then line, or the line above the rooms. */
 const aiWords = async (page: Page) => (await page.locator(".home-connect-card :is(h2, p), .home-resume-status.is-needed > span").allInnerTexts()).map((words) => words.trim()).join(" ");
 
 /** The page's reads of a route: started and finished, so a test can wait for every read it caused. */
@@ -223,43 +222,43 @@ try {
 	browser = launched;
 	const desktop = await launched.newContext({ viewport: { width: 1280, height: 900 } });
 
-	// Right after start, the model status on its way: Home claims nothing yet.
+	// Right after start, the model status on its way: the page claims nothing yet.
 	await check("right after start: no first room leading while the model status is on its way, then the choice of AI", async () => {
 		const page = await desktop.newPage();
 		let release: () => void = () => {};
 		const held = new Promise<void>((resolve) => { release = resolve; });
 		await page.route(MODEL_STATUS, async (route) => { await held; await route.continue(); });
 		const profileReads = readsOf(page, PROFILE_STATUS);
-		await openHome(page);
+		await openFirst(page);
 		await waitUntil(() => profileReads.started() > 0 && profileReads.settled(), "AI models's profiles are read");
 		const waiting = await homeState(page);
-		assert(!claimsSetUp(waiting), `before the model status is known Home does not say set up, got ${JSON.stringify(waiting)}`);
+		assert(!claimsSetUp(waiting), `before the model status is known the first page does not say set up, got ${JSON.stringify(waiting)}`);
 		release();
-		await waitUntil(async () => (await homeState(page)).pill, "the model status arrives and Home asks to choose the AI");
+		await waitUntil(async () => (await homeState(page)).pill, "the model status arrives and the first page asks to choose the AI");
 		const known = await homeState(page);
-		assert(await aiWords(page) === "Choose the AI for your rooms The one chosen now can't answer.", `with a provider connected and the default not runnable, Home says ${JSON.stringify(await aiWords(page))}`);
-		assert(!claimsSetUp(known), `with the default not runnable Home does not say set up, got ${JSON.stringify(known)}`);
+		assert(await aiWords(page) === "Choose the AI for your rooms The one chosen now can't answer.", `with a provider connected and the default not runnable, the first page says ${JSON.stringify(await aiWords(page))}`);
+		assert(!claimsSetUp(known), `with the default not runnable the first page does not say set up, got ${JSON.stringify(known)}`);
 		await page.close();
 	});
 
-	// The model status read fails: Home still claims nothing.
-	await check("the model status read failed: Home does not lead with the first room", async () => {
+	// The model status read fails: the page still claims nothing.
+	await check("the model status read failed: the first page does not lead with the first room", async () => {
 		const page = await desktop.newPage();
 		const modelReads = readsOf(page, "/api/persistent-agent-room/model-status");
 		const profileReads = readsOf(page, PROFILE_STATUS);
 		await page.route(MODEL_STATUS, (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) }));
-		await openHome(page);
+		await openFirst(page);
 		await waitUntil(() => modelReads.started() > 0 && modelReads.settled() && profileReads.started() > 0 && profileReads.settled(), "the page's reads are answered");
 		const failed = await homeState(page);
-		assert(!claimsSetUp(failed), `after the model status read failed Home does not say set up, got ${JSON.stringify(failed)}`);
+		assert(!claimsSetUp(failed), `after the model status read failed the first page does not say set up, got ${JSON.stringify(failed)}`);
 		await page.close();
 	});
 
-	// A new default saved in AI setup: Home leaves the choice of AI with no reload.
-	await check("a new default saved in AI models: Home says what a room is and Create your first room leads, with no reload", async () => {
+	// A new default saved in AI setup: the first page leaves the choice of AI with no reload.
+	await check("a new default saved in AI models: the first page asks for the first job, with no reload", async () => {
 		const page = await desktop.newPage();
-		await openHome(page);
-		await waitUntil(async () => (await homeState(page)).pill, "Home asks to choose the AI");
+		await openFirst(page);
+		await waitUntil(async () => (await homeState(page)).pill, "the first page asks to choose the AI");
 		await page.locator(".home-connect-card").getByRole("button", { name: "See AI models", exact: true }).click();
 		await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 		const picker = page.locator(".ai-defaults-group .room-model-pick:not([disabled])").first();
@@ -272,8 +271,8 @@ try {
 		await waitUntil(async () => {
 			const state = await homeState(page);
 			return !state.pill && state.line === SET_UP_LINE && state.newRoomLeads;
-		}, "Home says what a room is and Create your first room leads, with no reload").catch(async (error) => {
-			throw new Error(`${(error as Error).message}; Home: ${JSON.stringify(await homeState(page))}`);
+		}, "the first page asks for the first job, with no reload").catch(async (error) => {
+			throw new Error(`${(error as Error).message}; the first page: ${JSON.stringify(await homeState(page))}`);
 		});
 		await page.close();
 	});
@@ -285,8 +284,8 @@ try {
 	const keyRoom = newRoom("Key Room");
 	roomModels.writeRoomModels(keyRoom, { conversation: ON_KEY, memory: ON_KEY });
 
-	// Room settings, Model: the refused key's line goes once the key is replaced elsewhere.
-	await check("Room settings, Model: the refused key's line stays while refused and goes once the key is replaced elsewhere, with nothing reopened", async () => {
+	// Room settings, General: the refused key's line goes once the key is replaced elsewhere.
+	await check("Room settings, General: the refused key's line stays while refused and goes once the key is replaced elsewhere, with nothing reopened", async () => {
 		refuse = true;
 		await turnIn(keyRoom, "c_key_0001", "A question the service refuses.");
 		refuse = false;
@@ -295,7 +294,7 @@ try {
 
 		const page = await desktop.newPage();
 		const profileReads = readsOf(page, PROFILE_STATUS);
-		await openHome(page);
+		await openFirst(page);
 		await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Key Room" }));
 		await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
 		await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
@@ -319,16 +318,16 @@ try {
 		await page.close();
 	});
 
-	// The control for Home's words about the AI: with rooms and no provider ready, Home says the rooms can't answer.
-	await check("with rooms and no provider ready, Home says no AI is connected", async () => {
+	// The control for the first page's words about the AI: with rooms and no provider ready, the first page says the rooms can't answer.
+	await check("with rooms and no provider ready, the first page says no AI is connected", async () => {
 		const page = await desktop.newPage();
 		await page.route(MODEL_STATUS, async (route) => {
 			const real = await (await route.fetch()).json() as { providers?: Array<Record<string, unknown>> };
 			await route.fulfill({ json: { ...real, ready: false, providers: (real.providers ?? []).map((provider) => ({ ...provider, ready: false })) } });
 		});
-		await openHome(page);
-		await waitUntil(async () => (await page.locator(".home-resume-status.is-needed").count()) > 0, "Home says the rooms can't answer");
-		assert(await aiWords(page) === "No AI is connected, so your rooms can't answer.", `with no provider ready, Home says ${JSON.stringify(await aiWords(page))}`);
+		await openFirst(page);
+		await waitUntil(async () => (await page.locator(".home-resume-status.is-needed").count()) > 0, "the first page says the rooms can't answer");
+		assert(await aiWords(page) === "No AI is connected, so your rooms can't answer.", `with no provider ready, the first page says ${JSON.stringify(await aiWords(page))}`);
 		await page.close();
 	});
 
@@ -336,7 +335,7 @@ try {
 	await check("every failure line's buttons are at least 44 px tall at 390 px on a touch screen, and keep their size on the desktop", async () => {
 		// Each line as the newest of the only conversation in a room of its own, so it is drawn in full with its buttons.
 		const lines: Array<{ failure: string; text: string; expect: string[]; details?: string; provider?: string }> = [
-			{ failure: "other", text: "The model could not answer this message. Try again, or choose another model in Room settings, Model.", details: "The provider's own words.", expect: ["Try again", "Choose another model", "Show details"] },
+			{ failure: "other", text: "The model could not answer this message. Try again, or choose another model.", details: "The provider's own words.", expect: ["Try again", "Choose another model", "Show details"] },
 			// On the desktop the room learns from the chat, so even with memory waiting there is no Review memory.
 			{ failure: "overflow", text: "This conversation and the room's memory are more than the model reads at once.", expect: ["Choose another model"] },
 			{ failure: "gateway-refused", text: "The gateway did not accept the saved key.", provider: KEY_PROVIDER, expect: ["Choose another model", "Replace key"] },
@@ -363,7 +362,7 @@ try {
 			assert(seeded.status === 200, `the ${entry.failure} line is saved, got ${seeded.status} ${JSON.stringify(seeded.body)}`);
 			for (const [label, context] of [["390 px touch", touch], ["1280 px desktop", desktop]] as const) {
 				const page = await context.newPage();
-				await openHome(page);
+				await openFirst(page);
 				await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("link").click();
 				const actions = page.locator(".failure-line:not(.is-folded) .failure-actions");
 				await actions.waitFor({ timeout: 15_000 });
@@ -383,7 +382,7 @@ try {
 				measured.push(`${entry.failure} ${label}: ${buttons.map((button) => `${button.text} ${Math.round(button.height)}`).join(", ")}`);
 				if (index === lines.length - 1) {
 					const older = page.locator(".failure-line.is-folded");
-					assert((await older.count()) > 0 && (await older.allInnerTexts()).every((text) => text === "Not answered") && (await older.locator("button").count()) === 0, `an older line reads Not answered, with no buttons, at ${label}, got ${JSON.stringify(await older.allInnerTexts())}`);
+					assert((await older.count()) > 0 && (await older.allTextContents()).every((text) => text === "Not answered") && (await older.locator("button").count()) === 0, `an older line reads Not answered, with no buttons, at ${label}, got ${JSON.stringify(await older.allInnerTexts())}`);
 				}
 				await page.close();
 			}
@@ -392,8 +391,8 @@ try {
 		await touch.close();
 	});
 
-	// The rows of the notices above the message box: the no-folder line (Choose folder, Dismiss) and a room stopped on its model.
-	await check("the room notices' buttons (Choose folder, a stopped room's) are at least 44 px tall at 390 px on a touch screen, and keep their size on the desktop", async () => {
+	// The row of the notice above the message box of a room stopped on its model.
+	await check("a stopped room's buttons are at least 44 px tall at 390 px on a touch screen, and keep their size on the desktop", async () => {
 		// A conversation left on a provider whose key is not saved: resuming it stops the room with the notice.
 		const stoppedRoom = newRoom("Stopped Room");
 		roomModels.writeRoomModels(stoppedRoom, { conversation: ON_KEY, memory: ON_KEY });
@@ -408,10 +407,10 @@ try {
 		seed.appendMessage({ role: "assistant", content: [{ type: "text", text: "Earlier answer." }], api: "openai-completions", provider: NO_KEY.provider, model: NO_KEY.model, usage, stopReason: "stop", timestamp: Date.now() } as any);
 		const touch = await launched.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 		const measured: string[] = [];
-		for (const [room, notice, expect] of [["Failure Room 1", ".room-workspace-nudge:not(.room-model-notice)", [CHOOSE_FOLDER, DISMISS]], ["Stopped Room", ".room-model-notice", ["Choose another model", "Add key"]]] as const) {
+		for (const [room, notice, expect] of [["Stopped Room", ".workbench:not(.room-frame) .room-model-notice", ["Use Claude Haiku 5.5 for now", "Add key"]]] as const) {
 			for (const [label, context] of [["390 px touch", touch], ["1280 px desktop", desktop]] as const) {
 				const page = await context.newPage();
-				await openHome(page);
+				await openFirst(page);
 				await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 				const actions = page.locator(`${notice} .room-workspace-nudge-actions`);
 				await actions.waitFor({ timeout: 15_000 });

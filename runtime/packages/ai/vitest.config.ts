@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    setupFiles: ['./test/setup-home.ts'],
+    setupFiles: ['../../no-live-keys.ts', './test/setup-home.ts'],
     testTimeout: 30000, // 30 seconds for API calls
   }
 });

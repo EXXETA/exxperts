@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
+import { completeAddress, isNearby, NO_KEY } from "../../../web-server/src/typed-address";
 import { ChevronDownIcon, CloseIcon, PlusIcon } from "./icons";
 import type { ModelsRunIn } from "../types";
 import { useEscapeKey } from "./use-escape-key";
 import { confirmDroppingForm } from "./unsaved-form";
 import { containTab, focusablesIn, focusIntoWindow } from "./contain-tab";
-import { ApiRequestError, apiFetch, fetchJson } from "../api";
+import { isSameAddress, readConnectionNote, readKeyInNote } from "../typed-connection";
+import { ApiRequestError, apiFetch, fetchJson, SERVER_STUMBLED, serverSentence } from "../api";
 import { distinctModelNames } from "../model-names";
+import { finds } from "./long-model-list";
 import { gatewayAddressChangedLine, MODELS_RUN_IN_FIELD, SHARED_SERVER_GATEWAY_LINE, SHARED_SERVER_NEW_ADDRESS_LINE, useRemoteClientContext } from "../remote-client-context";
 import { applyToApproved, detectionAnswers, draftEffective, isNonChatMode, setAllApproved, trustDetected, type BulkDetection } from "../gateway-model-bulk";
+import { asItCame, t } from "../words";
 
 /** One saved gateway's approved model, as the server describes it. */
 export type GatewayModelConfig = {
@@ -41,16 +45,18 @@ export type GatewayConfig = {
 export type GatewayListResponse = { gateways: GatewayConfig[]; errors: string[]; unreadable?: boolean; defaultContextWindow: number };
 type GatewayDetection = BulkDetection & { id: string };
 type GatewayDiscoverResponse = { models: string[]; detected?: GatewayDetection[]; excludedNonChat?: Array<{ id: string; mode: string }> };
-type GatewaySaveResponse = { gateway?: GatewayConfig | null; error?: string; code?: string };
+type GatewaySaveResponse = { gateway?: GatewayConfig | null; error?: string; code?: string; notice?: string };
 const GATEWAY_KEY_FOR_NEW_ADDRESS = "gateway_key_for_new_address";
 /** The server's code when a replacement key was typed for an address another save has changed since (apps/web-server/src/gateways.ts). */
 const GATEWAY_ADDRESS_CHANGED = "gateway_address_changed";
+/** The server's code when the AI at the address refused the key typed for it (apps/web-server/src/gateway-key-check.ts). */
+const GATEWAY_KEY_REFUSED = "gateway_key_refused";
 /** The server's words for the same refusal (apps/web-server/src/gateways.ts): change both together. */
 const KEY_FOR_NEW_ADDRESS_LINE = "Enter the gateway API key to save a new address.";
 /** The server part of an address (scheme, host, port), or the text itself when it does not parse. */
 function originOf(address: string): string {
 	try {
-		return new URL(address.trim()).origin;
+		return new URL(completeAddress(address)).origin;
 	} catch {
 		return address.trim();
 	}
@@ -252,12 +258,12 @@ export function ModelTickList({ rows, onToggle, onAll, allDetail, ariaLabel, chi
 	const [height, setHeight] = useState<number>();
 	const chosen = rows.filter((row) => row.checked).length;
 	const all = rows.length > 0 && chosen === rows.length;
-	const words = search.trim().toLowerCase();
-	const shown = words ? rows.filter((row) => row.name.toLowerCase().includes(words) || row.id.toLowerCase().includes(words)) : rows;
+	const words = search.trim();
+	const shown = words ? rows.filter((row) => finds(words, [row.name, row.id, row.note ?? ""])) : rows;
 	const row = (key: string, name: string, box: ReactNode, detail?: () => ReactNode, note?: string, warning?: string, title?: string) => (
 		<div key={key} className={`model-tick${open === key ? " open" : ""}`}>
 			<div className="model-tick-row">
-				<label title={title}>{box}<span className="model-tick-name">{name}</span>{note && <span className="model-tick-note">{note}</span>}</label>
+				<label title={title}>{box}<span className="model-tick-words"><span className="model-tick-name">{name}</span>{note && <span className="model-tick-note">{note}</span>}</span></label>
 				{detail && (
 					<button type="button" className="model-tick-more" aria-expanded={open === key} aria-label={`What ${name} can do`} onClick={() => setOpen(open === key ? null : key)}><ChevronDownIcon size={16} /></button>
 				)}
@@ -274,7 +280,7 @@ export function ModelTickList({ rows, onToggle, onAll, allDetail, ariaLabel, chi
 			<div className="model-ticks-list" ref={listRef} style={search && height ? { minHeight: height } : undefined}>
 				{rows.length > 1 && !words && row("", "All models", (
 					<input type="checkbox" checked={all} ref={(node) => { if (node) node.indeterminate = chosen > 0 && !all; }} onChange={() => onAll(!all)} />
-				), allDetail && chosen > 0 ? allDetail : undefined, all || chosen === 0 ? undefined : `${chosen} of ${rows.length}`)}
+				), allDetail && chosen > 0 ? allDetail : undefined, all || chosen === 0 ? undefined : t("{count} of {all}", { count: chosen, all: rows.length }))}
 				{shown.map((entry) => row(entry.id, entry.name, <input type="checkbox" checked={entry.checked} onChange={() => onToggle(entry.id)} />, entry.detail, entry.note, entry.warning, entry.id))}
 				{words && shown.length === 0 && <p className="model-ticks-none">No model is called that</p>}
 				{!words && children}
@@ -293,7 +299,7 @@ function AbilityRow({ label, help, on, onChange }: { label: string; help?: strin
 	);
 }
 
-const WEB_SEARCH_HELP = "Your gateway may charge for each search";
+const WEB_SEARCH_HELP = "Your provider may charge for each search";
 
 export function GatewayModelList({ drafts, onChange, startAdding = false, onTyping }: {
 	drafts: ModelDraft[];
@@ -339,12 +345,12 @@ export function GatewayModelList({ drafts, onChange, startAdding = false, onTypi
 					<AbilityRow label="Thinking" on={can.reasoning} onChange={(reasoning) => update(draft.id, { reasoning })} />
 					<AbilityRow label="Web search" help={WEB_SEARCH_HELP} on={draft.webSearch} onChange={(webSearch) => update(draft.id, { webSearch })} />
 					<label className="model-ability">
-						<span>Reads at once<small>{windowError ?? "In tokens: 1,000 are about 750 words"}</small></span>
+						<span>Reads at once<small>{windowError ?? t("In tokens: 1,000 are about 750 words")}</small></span>
 						<input className="model-ability-number" type="text" inputMode="numeric" value={can.contextWindow} aria-invalid={windowError ? true : undefined} onChange={(e) => update(draft.id, { contextWindow: e.target.value })} />
 					</label>
 					<p className="model-ability-foot">
-						<span>{draft.id}{price ? ` · ${formatPricePerMillion(price.input)} in, ${formatPricePerMillion(price.output)} out per million tokens` : ""}</span>
-						{rowCanTrustDetection(draft) && <button type="button" onClick={() => onChange(drafts.map((row) => (row.id === draft.id ? trustDetected([row])[0] : row)))}>Use the gateway's settings</button>}
+						<span>{draft.id}{price ? <> · {`${formatPricePerMillion(price.input)} in, ${formatPricePerMillion(price.output)} out per million tokens`}</> : ""}</span>
+						{rowCanTrustDetection(draft) && <button type="button" onClick={() => onChange(drafts.map((row) => (row.id === draft.id ? trustDetected([row])[0] : row)))}>Use the AI's own settings</button>}
 					</p>
 				</>
 			),
@@ -366,7 +372,7 @@ export function GatewayModelList({ drafts, onChange, startAdding = false, onTypi
 		>
 			{adding ? (
 				<div className="model-add">
-					<input autoFocus={!startAdding || drafts.length === 0} type="text" placeholder="The model's ID, as your gateway writes it" aria-label="Model ID" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && typed.trim()) add(); if (e.key === "Escape" && !startAdding) { e.stopPropagation(); setAdding(false); } }} />
+					<input autoFocus={!startAdding || drafts.length === 0} type="text" placeholder="The model's ID, as your AI writes it" aria-label="Model ID" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && typed.trim()) add(); if (e.key === "Escape" && !startAdding) { e.stopPropagation(); setAdding(false); } }} />
 					<button className="rs-btn" disabled={!typed.trim()} onClick={add}>Add</button>
 				</div>
 			) : (
@@ -454,13 +460,44 @@ function useStillOpen() {
 
 export const LoadingModels = () => <div className="model-ticks-loading loads-late" role="status" aria-label="Loading models">{[52, 38, 60, 44, 56, 34].map((width) => <i key={width} style={{ width: `${width}%` }} />)}</div>;
 
-/** The gateway's own name when its person gives none: the server part of its address. */
+/** The gateway's own name when its person gives none: the server part of its address, in words where it is this computer. */
 function nameFromAddress(address: string): string {
 	try {
-		return new URL(address.trim()).hostname;
+		const { hostname } = new URL(completeAddress(address));
+		return /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/.test(hostname) ? "AI on this computer" : hostname;
 	} catch {
 		return "";
 	}
+}
+
+const KEY_WANTED = "Enter the key you were given. If there is none, type none.";
+const KEY_ASKED_FOR = "This AI asks for a key. Enter the one you were given.";
+
+/** What an address is asked with: its key, or nothing where an AI nearby may need none. Elsewhere a missing key is a slip, said before anything is sent. */
+function keyFor(address: string, typed: string): string {
+	if (typed.trim()) return typed.trim();
+	if (!isNearby(address)) throw new Error(KEY_WANTED);
+	return NO_KEY;
+}
+
+/** The refusal of an AI that was asked without a key says that it wants one. */
+const askedWithoutKey = (error: unknown, typed: string): Error => (!typed.trim() && /^The key was refused/.test(asItCame((error as Error).message)) ? new Error(KEY_ASKED_FOR) : error as Error);
+
+/**
+ * An address and a key somebody was given, connected in one go: every model it
+ * answers with that can chat is allowed, as its window ticks them. Returns its
+ * name.
+ */
+export async function connectAddress(address: string, typedKey: string): Promise<string> {
+	const key = keyFor(address, typedKey);
+	const send = (path: string, body: object) => fetchJson<GatewayDiscoverResponse>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	const baseUrl = completeAddress(address);
+	const result = await send(gatewaysUrl(null, "/discover"), { baseUrl, key }).catch((error) => { throw askedWithoutKey(error, typedKey); });
+	const drafts = setAllApproved(mergeDrafts([], result.models, result.detected ?? [], []), true).filter((draft) => draft.approved && !isNonChatMode(draft.detected?.mode));
+	if (drafts.length === 0) throw new Error("It answered, but names no model that can chat. You can add one by its ID under More ways to connect.");
+	const label = nameFromAddress(baseUrl) || "Gateway";
+	await send(gatewaysUrl(null), { label, baseUrl, key, roomModels: draftsToPayload(drafts), offered: result.models, maintenanceModel: suggestedMemoryModel(drafts) || drafts[0].id });
+	return label;
 }
 
 /** The model a new gateway's rooms make notes with, until someone picks: a mid-priced one, where the gateway says its prices. */
@@ -473,9 +510,10 @@ function suggestedMemoryModel(drafts: ModelDraft[]): string {
 /**
  * Add a gateway (its address and key, then its models) or edit a saved one's
  * name, address and key. `gatewayId` is null when a new one is added; a saved
- * one keeps its ids, because every room on it stores them.
+ * one keeps its ids, because every room on it stores them. `forKey`: opened to
+ * replace its key, so the keyboard starts there.
  */
-export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: { gatewayId: string | null; knownLabel?: string; onClose: () => void; onSaved: (gatewayLabel: string, newAddress?: boolean) => void }) {
+export function GatewayConfigModal({ gatewayId, knownLabel, forKey = false, onClose, onSaved }: { gatewayId: string | null; knownLabel?: string; forKey?: boolean; onClose: () => void; onSaved: (gatewayLabel: string, saved: { newAddress?: boolean; newKey?: boolean; notice?: string }) => void }) {
 	const isNew = gatewayId === null;
 	const [loaded, setLoaded] = useState(isNew);
 	const [saved, setSaved] = useState<GatewayConfig | null>(null);
@@ -483,6 +521,8 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 	const [baseUrl, setBaseUrl] = useState("");
 	const [token, setToken] = useState("");
 	const [drafts, setDrafts] = useState<ModelDraft[]>([]);
+	/** What the address answered with, as shown here: saved along, so that a model it adds later counts as new. */
+	const [listed, setListed] = useState<string[]>();
 	// A new gateway's second page: the models it answered with.
 	const [choosing, setChoosing] = useState(false);
 	const [maintenanceModel, setMaintenanceModel] = useState("");
@@ -533,17 +573,23 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 	const memoryModel = memoryIds.includes(maintenanceModel) ? maintenanceModel : memoryIds[0] ?? approvedIds[0] ?? "";
 
 	function failed(e: unknown) {
-		if (e instanceof ApiRequestError && e.code === GATEWAY_KEY_FOR_NEW_ADDRESS) setKeyError(e.message);
+		if (e instanceof ApiRequestError && (e.code === GATEWAY_KEY_FOR_NEW_ADDRESS || e.code === GATEWAY_KEY_REFUSED)) setKeyError(e.message);
 		else setError((e as Error).message);
 	}
 
+	/** The key a new one is asked and saved with. On a shared server the admin gives one, as ever. */
+	const newKey = () => (sharedServer ? token.trim() : keyFor(baseUrl, token));
+
 	async function connect() {
+		let key: string;
+		try { key = newKey(); } catch (e) { setKeyError((e as Error).message); keyInputRef.current?.focus(); return; }
 		// Emptied at the press: a failed read leaves nothing of the last gateway, and models typed in after it stay with the address they were typed for.
 		const from = `${baseUrl}\n${token}`;
 		const anew = isNew && discoveredFrom.current !== from;
 		if (anew) {
 			discoveredFrom.current = from;
 			setDrafts([]);
+			setListed(undefined);
 			setMaintenanceModel("");
 		}
 		setBusy(true);
@@ -553,16 +599,20 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 			const result = await fetchJson<GatewayDiscoverResponse>(gatewaysUrl(targetGatewayId, "/discover"), {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ baseUrl, key: token }),
+				body: JSON.stringify({ baseUrl, key }),
 			});
 			const kept = anew ? [] : drafts;
 			// All of them start ticked: whoever adds the company's gateway wants its models. On a shared server each is the admin's own tick.
 			const found = mergeDrafts(kept, result.models, result.detected ?? [], []);
+			// All that was shown: one that was there a moment ago and is unticked now isn't new when it comes back.
+			setListed((before = []) => [...before, ...result.models]);
 			setDrafts(kept.length > 0 || sharedServer ? found : setAllApproved(found, true));
 			if (anew || !maintenanceModel) setMaintenanceModel(suggestedMemoryModel(found));
 			setChoosing(true);
 		} catch (e) {
-			failed(e);
+			const asked = askedWithoutKey(e, token);
+			if (asked === e) failed(e);
+			else { setKeyError(asked.message); keyInputRef.current?.focus(); }
 		} finally {
 			setBusy(false);
 		}
@@ -587,10 +637,10 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 					...(sharedServer && runsIn !== (saved?.runsIn ?? "unknown") ? { runsIn } : {}),
 					// Edit shows no models, so it sends none: the server keeps the saved ones,
 					// never putting back what another window has changed since this one opened.
-					...(isNew ? { roomModels: draftsToPayload(drafts), maintenanceModel: memoryModel } : {}),
+					...(isNew ? { roomModels: draftsToPayload(drafts), offered: listed, maintenanceModel: memoryModel } : {}),
 					// A blank key on an edit leaves the saved one alone. A typed one names the address this form
 					// loaded: the server refuses it once another save has moved the gateway since.
-					...(token.trim() ? { key: token.trim(), ...(saved ? { loadedBaseUrl: saved.baseUrl ?? "" } : {}) } : {}),
+					...(isNew && !sharedServer ? { key: newKey() } : token.trim() ? { key: token.trim(), ...(saved ? { loadedBaseUrl: saved.baseUrl ?? "" } : {}) } : {}),
 				}),
 			});
 			const body = await response.json().catch(() => ({})) as GatewaySaveResponse;
@@ -604,9 +654,10 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 				setKeyError(gatewayAddressChangedLine(now));
 				return;
 			}
-			if (!response.ok) throw new ApiRequestError(body.error || `Request failed (${response.status})`, response.status, body.code);
-			if (!stillOpen.current) { onSaved(name, false); return; }
-			onSaved(name, addressChanged);
+			if (!response.ok) throw new ApiRequestError(serverSentence(body) ?? SERVER_STUMBLED, response.status, body.code);
+			const kept = { newKey: token.trim() !== "", ...(body.notice ? { notice: body.notice } : {}) };
+			if (!stillOpen.current) { onSaved(name, kept); return; }
+			onSaved(name, { ...kept, newAddress: addressChanged });
 			onClose();
 		} catch (e) {
 			if (isNew && e instanceof ApiRequestError && e.code === GATEWAY_KEY_FOR_NEW_ADDRESS) setChoosing(false);
@@ -618,7 +669,7 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 
 	const holdsWords = label.trim() !== (saved?.label ?? knownLabel ?? "") || baseUrl.trim() !== (saved?.baseUrl ?? "") || token.trim() !== "";
 	const unsaved = holdsWords ? "gateway" : undefined;
-	const canConnect = Boolean(baseUrl.trim() && token.trim()) && !busy;
+	const canConnect = Boolean(baseUrl.trim() && (token.trim() || !sharedServer)) && !busy;
 	const canSave = loaded && Boolean(baseUrl.trim()) && approvedIds.length > 0 && !busy;
 	const submit = () => {
 		if (isNew) { if (canConnect) void connect(); return; }
@@ -627,11 +678,32 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 		else if (addressNeedsKey) setKeyError(KEY_FOR_NEW_ADDRESS_LINE);
 		else setConfirmAddress(true);
 	};
+	// Typed and sent before the saved address had loaded: it goes as soon as that is here.
+	const sendOnLoad = useRef(false);
+	useEffect(() => { if (loaded && sendOnLoad.current) { sendOnLoad.current = false; submit(); } }, [loaded]);
+
+	/** A whole note, pasted into any of the fields: its address and its key each go where they belong. */
+	function pasteNote(event: ClipboardEvent<HTMLElement>) {
+		const text = event.clipboardData.getData("text");
+		const note = readConnectionNote(text);
+		const key = note ? note.key : event.target === keyInputRef.current ? readKeyInNote(text) ?? "" : "";
+		if (busy || (!note && !key)) return;
+		event.preventDefault();
+		setConfirmAddress(false);
+		setError(null);
+		setKeyError(null);
+		if (note && !(saved && isSameAddress(note.address, saved.baseUrl ?? ""))) {
+			dirtyRef.current.baseUrl = true;
+			setBaseUrl(completeAddress(note.address));
+		}
+		if (key) setToken(key);
+		else keyInputRef.current?.focus();
+	}
 
 	if (choosing) return (
 		<ProviderWindow title={`Models from ${name}`} step={1} unsaved={unsaved} onClose={onClose} foot={<>
 			<button className="rs-btn provider-window-back" disabled={busy} onClick={() => { setChoosing(false); setError(null); }}>Back</button>
-			<button className="rs-btn rs-btn-primary" disabled={!canSave} onClick={() => void save()}>{busy ? "Adding…" : "Add gateway"}</button>
+			<button className="rs-btn rs-btn-primary" disabled={!canSave} onClick={() => void save()}>{busy ? "Adding…" : "Add AI"}</button>
 		</>}>
 			<GatewayModelList drafts={drafts} onChange={setDrafts} startAdding={drafts.length === 0} />
 			{sharedServer && approvedIds.length > 0 && <MemoryModelField models={memoryIds.map((id) => ({ id }))} value={memoryModel} onChange={setMaintenanceModel} />}
@@ -640,7 +712,7 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 	);
 
 	return (
-		<ProviderWindow title={isNew ? "Add a gateway" : `Edit ${saved?.label ?? knownLabel ?? "gateway"}`} unsaved={unsaved} onClose={onClose} foot={confirmAddress ? <>
+		<ProviderWindow title={isNew ? "Add an AI by its address" : `Edit ${saved?.label ?? knownLabel ?? "gateway"}`} unsaved={unsaved} onClose={onClose} foot={confirmAddress ? <>
 			{/* Keyed apart from Cancel and Save: new buttons, so Keep editing takes the focus and an Enter held on Save never presses Use new address. */}
 			<button key="keep-editing" className="rs-btn" autoFocus onClick={() => setConfirmAddress(false)}>Keep editing</button>
 			<button key="use-new-address" className="rs-btn rs-btn-primary" disabled={!canSave} onClick={(e) => { if (e.detail > 1) return; setConfirmAddress(false); void save(); }}>Use new address</button>
@@ -649,18 +721,18 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 			<button key="save" className="rs-btn rs-btn-primary" disabled={isNew ? !canConnect : !canSave} onClick={submit}>{isNew ? busy ? "Connecting…" : "Connect" : busy ? "Saving…" : "Save"}</button>
 		</>}>
 			{/* The address and key stay as sent while Connect or Save runs: the answer is that gateway's, and is saved for it. */}
-			<div className="provider-window-fields" onKeyDown={(e) => { if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") submit(); }}>
-				{isNew && <p className="provider-window-line">Your company's own way to AI models, such as LiteLLM</p>}
+			<div className="provider-window-fields" onPaste={pasteNote} onKeyDown={(e) => { if (e.key !== "Enter" || (e.target as HTMLElement).tagName !== "INPUT") return; if (loaded) submit(); else sendOnLoad.current = true; }}>
+				{isNew && <p className="provider-window-line">An AI somebody runs for you. Enter the address and the key you were given.</p>}
 				{sharedServer && <p className="provider-window-line">{SHARED_SERVER_GATEWAY_LINE}</p>}
 				<label><span>Address</span>
-					<input autoFocus={isNew} type="text" inputMode="url" spellCheck={false} placeholder="https://litellm.example.com/v1" value={baseUrl} readOnly={busy} onChange={(e) => { dirtyRef.current.baseUrl = true; setBaseUrl(e.target.value); setConfirmAddress(false); setError(null); }} />
+					<input autoFocus={!forKey} type="text" inputMode="url" spellCheck={false} placeholder="The address you were given" value={baseUrl} readOnly={busy} onChange={(e) => { dirtyRef.current.baseUrl = true; setBaseUrl(e.target.value); setConfirmAddress(false); setError(null); }} onBlur={() => setBaseUrl(completeAddress)} />
 				</label>
 				<label><span>API key</span>
-					<input ref={keyInputRef} type="password" autoComplete="off" placeholder={isNew ? "" : "Leave it empty to keep the saved one"} value={token} readOnly={busy} aria-invalid={keyError ? true : undefined} onChange={(e) => { setToken(e.target.value); setKeyError(null); setConfirmAddress(false); setError(null); }} />
+					<input ref={keyInputRef} autoFocus={forKey} type="password" autoComplete="off" placeholder={isNew ? !sharedServer && !keyError && baseUrl.trim() && isNearby(baseUrl) ? "Leave it empty if it needs none" : "" : forKey ? "The new key" : "Leave it empty to keep the saved one"} value={token} readOnly={busy} aria-invalid={keyError ? true : undefined} onChange={(e) => { setToken(e.target.value); setKeyError(null); setConfirmAddress(false); setError(null); }} />
 					{keyError && <small className="provider-window-error" role="alert">{keyError}</small>}
 				</label>
 				<label><span>Name</span>
-					<input type="text" placeholder={nameFromAddress(baseUrl) || "Company gateway"} value={label} onChange={(e) => { dirtyRef.current.label = true; setLabel(e.target.value); }} />
+					<input type="text" placeholder={nameFromAddress(baseUrl) || "What you call it"} value={label} onChange={(e) => { dirtyRef.current.label = true; setLabel(e.target.value); }} />
 				</label>
 				{sharedServer && <ModelsRunInField value={runsIn} onChange={setRunsIn} setByInstall={saved?.setByInstall} />}
 			</div>
@@ -676,6 +748,8 @@ export function GatewayConfigModal({ gatewayId, knownLabel, onClose, onSaved }: 
 export function GatewayApproveModelsModal({ gatewayId, onClose, onSaved }: { gatewayId: string; onClose: () => void; onSaved: () => void }) {
 	const [config, setConfig] = useState<GatewayConfig | null>(null);
 	const [drafts, setDrafts] = useState<ModelDraft[]>([]);
+	/** Whether the address told what it has: only then a model it adds later can be known as new. */
+	const [answered, setAnswered] = useState(false);
 	const [asking, setAsking] = useState(true);
 	const [maintenanceModel, setMaintenanceModel] = useState("");
 	const [saving, setSaving] = useState(false);
@@ -707,6 +781,7 @@ export function GatewayApproveModelsModal({ gatewayId, onClose, onSaved }: { gat
 				if (!stopped) {
 					setDrafts(mergeDrafts(chosen, result.models, result.detected ?? [], gateway.roomModels));
 					setOffered((before) => [...before, ...result.models]);
+					setAnswered(true);
 				}
 			} catch (e) {
 				if (!stopped) setError((e as Error).message);
@@ -735,6 +810,8 @@ export function GatewayApproveModelsModal({ gatewayId, onClose, onSaved }: { gat
 				body: JSON.stringify({
 					...(sharedServer ? {} : { label: config.label, ...(config.baseUrl ? { baseUrl: config.baseUrl } : {}) }),
 					roomModels: draftsToPayload(drafts),
+					// The saved ones too: one that is away just now and unticked isn't new when it comes back.
+					offered: answered ? offered : undefined,
 					maintenanceModel: memoryModel,
 				}),
 			});

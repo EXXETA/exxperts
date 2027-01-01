@@ -1,4 +1,4 @@
-import { createBackgroundRun } from "./background-runs.js";
+import { backgroundRunIdOfDueTime, createBackgroundRun } from "./background-runs.js";
 import type { BackgroundRunRecord, BackgroundRunStatus, BackgroundRunTarget, BackgroundRunTrigger } from "./background-runs.js";
 import {
 	SCHEDULED_ROOM_MODEL_POLICY_KEY,
@@ -78,6 +78,8 @@ function createScheduledPromptBackgroundRunRecord(
 	outcome: ScheduledPromptBackgroundRunOutcome,
 ): BackgroundRunRecord {
 	return createBackgroundRun({
+		// "system" is the one more try after a plan's limit (tasks-after-limit.ts).
+		...(trigger !== "manual" && dueAt ? { runId: backgroundRunIdOfDueTime(roomId, scheduleJobId, dueAt, trigger === "system") } : {}),
 		kind: "scheduled-prompt",
 		scope: { kind: "persistent-room", roomId },
 		source: {

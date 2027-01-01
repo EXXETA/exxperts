@@ -1,0 +1,66 @@
+/* Several rooms' answers to one question, side by side, and how they compare (components/round-table.tsx). In a chat and
+ * in Ask your rooms alike. */
+.round-table { display: flex; flex-direction: column; gap: 14px; width: 100%; min-width: 0; }
+.round-table :is(.round-table-line, .round-table-short, h4, dl, dd) { margin: 0; }
+/* The chat with all rooms greys its paragraphs; an answer's are its words. */
+.round-table :is(.round-table-short, .round-table-words p) { color: var(--exx-text); }
+.round-table-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.round-table-seats[data-wide] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.round-table-seat { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 14px 12px; border: 1px solid var(--exx-border-soft); border-radius: 12px; background: var(--exx-surface); box-sizing: border-box; }
+.round-table-seat > header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.round-table-name { min-width: 0; overflow-wrap: anywhere; color: var(--exx-plan); font-size: var(--size-small); font-weight: 500; line-height: 18px; text-align: left; }
+.round-table :is(button.round-table-name, .round-table-skip, .round-table-more) { padding: 0; border: 0; background: none; font: inherit; font-size: var(--size-small); line-height: 18px; cursor: pointer; }
+.round-table button.round-table-name { font-weight: 500; }
+.round-table :is(.round-table-skip, .round-table-more) { flex: none; align-self: flex-start; color: var(--exx-text-muted); }
+.round-table :is(button.round-table-name, .round-table-skip, .round-table-more):is(:hover, :focus-visible) { text-decoration: underline; }
+.round-table button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; border-radius: 4px; }
+.round-table-words { min-width: 0; font-size: var(--size-body); line-height: 1.55; overflow-wrap: anywhere; }
+.round-table-words > .md > :first-child { margin-top: 0; }
+.round-table-words > .md > :last-child { margin-bottom: 0; }
+.round-table-words :is(table, pre) { max-width: 100%; overflow-x: auto; }
+.round-table-words table { display: block; }
+.round-table-words:is(.is-folded, .is-writing) { max-height: 260px; overflow: hidden; }
+.round-table-words.is-folded { -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+/* While it writes, its newest words show. */
+.round-table-words.is-writing { display: flex; flex-direction: column; justify-content: flex-end; -webkit-mask-image: linear-gradient(transparent, #000 25%); mask-image: linear-gradient(transparent, #000 25%); }
+.round-table-seat:is(.is-failed, .is-skipped) > .round-table-words { opacity: .55; }
+.round-table-line { color: var(--exx-text-muted); font-size: var(--size-small); line-height: 18px; }
+.round-table-seat.is-asking > .round-table-line, .round-table-line.is-comparing > span { animation: asked-pulse 1.2s ease-in-out infinite alternate; }
+.round-table-line.is-comparing { display: flex; gap: 12px; }
+.round-table-summary { display: flex; flex-direction: column; gap: 16px; padding: 14px 16px 16px; border-radius: 12px; background: color-mix(in srgb, var(--exx-text) 4%, transparent); font-size: var(--size-body); line-height: 1.55; overflow-wrap: anywhere; }
+.round-table-part { display: flex; flex-direction: column; gap: 4px; }
+.round-table-part h4 { font-size: var(--size-small); font-weight: 500; line-height: 18px; color: var(--exx-text-muted); }
+.round-table-short { font-size: var(--size-window); font-weight: 500; line-height: 1.45; }
+.round-table-part.is-differ h4 { color: var(--exx-warning); }
+.round-table-part b { font-weight: 500; }
+/* What each side says stands side by side, as the rooms do. */
+.round-table-part.is-differ dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; padding: 0; border: 0; }
+.round-table-part.is-differ dl > div { padding: 8px 10px; border-left: 3px solid var(--exx-warning); border-radius: 6px; background: var(--exx-surface); }
+.round-table-waits { display: grid; gap: 8px; }
+.round-table-waits i { height: 9px; border-radius: 5px; background: color-mix(in srgb, var(--exx-text) 9%, transparent); animation: asked-pulse 1.2s ease-in-out infinite alternate; }
+.round-table-waits i:nth-of-type(2) { width: 88%; animation-delay: 0.15s; }
+.round-table-waits i:nth-of-type(3) { width: 60%; animation-delay: 0.3s; }
+.round-table-part ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.round-table-part dl { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding-left: 12px; border-left: 2px solid var(--exx-border-soft); }
+.round-table-part dl > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.round-table-part dd { flex: 1 1 200px; min-width: 0; color: var(--exx-text-muted); font-size: var(--size-body); }
+.round-table-whos { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: baseline; }
+.round-table .round-table-who { padding: 0 7px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--exx-plan) 12%, transparent); color: var(--exx-plan); font: inherit; font-size: var(--size-meta); line-height: 16px; text-align: left; cursor: pointer; }
+.round-table .round-table-who:hover { background: color-mix(in srgb, var(--exx-plan) 22%, transparent); }
+.round-table-foot { display: flex; }
+.round-table-seat.is-shown { animation: round-table-shown 1.6s ease-out; }
+@keyframes round-table-shown { from { border-color: var(--exx-plan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--exx-plan) 25%, transparent); } }
+::highlight(round-table-words) { background-color: color-mix(in srgb, var(--exx-plan) 28%, transparent); }
+/* Under Ask your rooms' box. */
+.landing .ask-fewer { margin: 0 0 6px 18px; color: var(--exx-text-muted); font-size: var(--size-small); text-align: left; }
+/* Several rooms on the box's label. */
+.composer-asking-rooms { display: flex; flex-wrap: wrap; gap: 0 2px; max-width: 100%; }
+/* A finger needs more than a line's height. */
+@media (hover: none) {
+	.round-table :is(.round-table-skip, .round-table-more) { padding: 8px 0; margin: -6px 0; }
+	.round-table .round-table-who { padding: 5px 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.round-table-seat.is-asking > .round-table-line, .round-table-line.is-comparing > span, .round-table-seat.is-shown, .round-table-waits i { animation: none; }
+	.round-table-seat.is-shown { border-color: var(--exx-plan); }
+}

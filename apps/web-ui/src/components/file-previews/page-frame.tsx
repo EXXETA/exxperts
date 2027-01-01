@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import frameUrl from "./page-frame.html?url";
+import { finderByKey } from "../finder";
 import { scriptedPage } from "./scripted-page";
 
 /**
@@ -14,14 +15,16 @@ export function PageFrame({ page, title }: { page: string; title: string }) {
 		if (!element) return;
 		const heard = (event: MessageEvent) => {
 			if (event.source !== element.contentWindow) return;
-			// What a page says is taken as two things only: that its frame is ready for it, and a place to scroll to.
-			const said = event.data as { pageFrame?: unknown; pageAt?: unknown } | null;
+			// What a page says is taken as three things only: that its frame is ready for it, a place to scroll to, and that the
+			// finder's key was pressed in it. A page can say the last by itself, so it counts only while the person is at work in that page.
+			const said = event.data as { pageFrame?: unknown; pageAt?: unknown; pageKey?: unknown } | null;
 			if (said?.pageFrame === "ready") element.contentWindow?.postMessage(scriptedPage(page, at.current), "*");
 			else if (typeof said?.pageAt === "number" && Number.isFinite(said.pageAt)) at.current = said.pageAt;
+			else if (said?.pageKey === "find" && document.activeElement === element && navigator.userActivation?.isActive === true) finderByKey();
 		};
 		window.addEventListener("message", heard);
 		element.src = frameUrl;
 		return () => window.removeEventListener("message", heard);
 	}, [page]);
-	return <iframe ref={frame} className="artifact-viewer-frame" sandbox="allow-scripts" title={title} referrerPolicy="no-referrer" />;
+	return <iframe ref={frame} className="artifact-viewer-frame" sandbox="allow-scripts allow-forms" title={title} referrerPolicy="no-referrer" />;
 }
