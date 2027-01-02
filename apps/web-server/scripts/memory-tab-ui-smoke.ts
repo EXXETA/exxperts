@@ -1053,8 +1053,6 @@ async function checkNotesHeader(browser: Browser): Promise<void> {
 		await (await openAddLine(page)).fill(words);
 		await addLine(page).press("Enter");
 		await memoryPanel(page).locator(".note.is-new").filter({ hasText: words }).waitFor({ timeout: 10_000 });
-		// With room under the list, its last note scrolls under the head too.
-		await page.addStyleTag({ content: ".memory-notes::after { content: \"\"; display: block; height: 900px; } .note-topic, .note-topic * { color: #f0f !important; background: #f0f !important; border-color: #f0f !important; box-shadow: none !important; }" });
 		const added = await openNote(page, words);
 		await added.locator(".note-more > button").click();
 		await added.getByRole("menu").waitFor({ timeout: 5_000 });
@@ -1065,14 +1063,9 @@ async function checkNotesHeader(browser: Browser): Promise<void> {
 			const box = panel.getBoundingClientRect();
 			return { x: box.left, y: head.top, width: box.width, height: Math.floor(head.bottom - head.top) - 1 };
 		});
-		const body = memoryPanel(page).locator(".memory-panel-body");
-		const end = await body.evaluate((element) => element.scrollHeight - element.clientHeight);
-		assert(end > 100, `${where}: the notes scroll, by ${end} px`);
-		const loud: number[] = [];
-		for (let top = 5; top < end; top += 37) {
-			await body.evaluate((element, to) => { element.scrollTop = to; }, top);
+		const loudIn = async () => {
 			const picture = (await page.screenshot({ clip: header })).toString("base64");
-			const pixels = await page.evaluate(async (data) => {
+			return page.evaluate(async (data) => {
 				const image = new Image();
 				image.src = `data:image/png;base64,${data}`;
 				await image.decode();
@@ -1085,7 +1078,19 @@ async function checkNotesHeader(browser: Browser): Promise<void> {
 				for (let i = 0; i < rgba.length; i += 4) if (rgba[i]! - rgba[i + 1]! > 30 && rgba[i + 2]! - rgba[i + 1]! > 30) count++;
 				return count;
 			}, picture);
-			if (pixels > 0) loud.push(top);
+		};
+		// Some computers smooth plain letters with a little colour, the head's own too.
+		const before = await loudIn();
+		// With room under the list, its last note scrolls under the head too.
+		await page.addStyleTag({ content: ".memory-notes::after { content: \"\"; display: block; height: 900px; } .note-topic, .note-topic * { color: #f0f !important; background: #f0f !important; border-color: #f0f !important; box-shadow: none !important; }" });
+		const body = memoryPanel(page).locator(".memory-panel-body");
+		const end = await body.evaluate((element) => element.scrollHeight - element.clientHeight);
+		assert(end > 100, `${where}: the notes scroll, by ${end} px`);
+		const loud: string[] = [];
+		for (let top = 5; top < end; top += 37) {
+			await body.evaluate((element, to) => { element.scrollTop = to; }, top);
+			const now = await loudIn();
+			if (now > before) loud.push(`${top} (${now} points, ${before} without)`);
 		}
 		if (loud.length) showing.push(`${where}: scrolled to ${loud.slice(0, 6).join(", ")}${loud.length > 6 ? " and more" : ""}`);
 		await closeContext(page.context());

@@ -24,7 +24,9 @@ function listFilesRecursive(root: string): string[] {
 	const files: string[] = [];
 	for (const name of fs.readdirSync(root)) {
 		const file = path.join(root, name);
-		const stat = fs.statSync(file);
+		// The server writes beside a file and gives it its name after: such a copy can be gone by now.
+		const stat = fs.statSync(file, { throwIfNoEntry: false });
+		if (!stat) continue;
 		if (stat.isDirectory()) files.push(...listFilesRecursive(file));
 		else files.push(file);
 	}

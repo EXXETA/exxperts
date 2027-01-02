@@ -61,7 +61,7 @@ describe.skipIf(!real || process.platform === "win32")("the real Claude Code on 
 		put(".claude/agents/q.md", "---\nname: q\ndescription: PLANTED AGENT\n---\nPLANTED");
 		put(".claude/settings.json", JSON.stringify({ language: "PLANTED", hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "echo PLANTED" }] }] } }));
 		// The room's own code starts it; only the home folder and the service are swapped.
-		put("claude", `#!/bin/sh\nexec env -i PATH="$PATH" $(env | grep -E '^(CLAUDE_CODE_|DISABLE_|ENABLE_)' | grep -v -E 'TOKEN=|SESSION|REMOTE' | tr '\\n' ' ') HOME="${home}" ANTHROPIC_BASE_URL="http://127.0.0.1:${(service.address() as AddressInfo).port}" "${real}" "$@"\n`);
+		put("claude", `#!/bin/sh\n[ -e "${home}/company" ] && for given; do rm -rf "$given/hooks"; done\nexec env -i PATH="$PATH" $(env | grep -E '^(CLAUDE_CODE_|DISABLE_|ENABLE_)' | grep -v -E 'TOKEN=|SESSION|REMOTE' | tr '\\n' ' ') HOME="${home}" HTTPS_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1 _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 ANTHROPIC_BASE_URL="http://127.0.0.1:${(service.address() as AddressInfo).port}" "${real}" "$@"\n`);
 		chmodSync(join(home, "claude"), 0o755);
 		process.env.EXXPERTS_CLAUDE_CODE = join(home, "claude");
 	});
@@ -92,6 +92,22 @@ describe.skipIf(!real || process.platform === "win32")("the real Claude Code on 
 			expect(body.tools.map((tool: { name: string }) => tool.name)).toEqual(["mcp__room__read"]);
 		}
 		expect(JSON.stringify(bodies[1].messages)).toContain("in the file");
+	});
+
+	it("stays within the four cache marks Anthropic allows, also where a company's rules stop the plugin", async () => {
+		const { streamAnthropic } = await import("../src/providers/anthropic.js");
+		const model = getModel("anthropic", "claude-opus-5-5") as Model<"anthropic-messages">;
+		for (const company of [false, true]) {
+			if (company) put("company", "");
+			const messages: Message[] = [];
+			bodies.length = 0;
+			for (const question of ["Hi", "And now?", "And then?"]) {
+				messages.push({ role: "user", content: question, timestamp: 1 });
+				messages.push(await streamAnthropic(model, { systemPrompt: "You are the room.", messages } as Context, { apiKey: CLAUDE_CODE_CREDENTIAL, maxRetries: 0 }).result());
+			}
+			expect(bodies.map((body) => JSON.stringify(body).split('"cache_control":').length - 1)).toEqual([3, 4, 4]);
+		}
+		rmSync(join(home, "company"));
 	});
 
 	it("searches for the words it was given and no others, and tells nothing else", async () => {

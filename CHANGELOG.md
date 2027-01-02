@@ -2,6 +2,13 @@
 
 User-visible changes per release. Historical private/internal development notes are not part of this public-facing changelog.
 
+## 0.18.1 (2027-01-02)
+
+- Fixed: With a company's Claude plan, a chat no longer stops at the second question with the message "A
+  maximum of 4 blocks with cache_control may be provided". It happened where Claude Code was at
+  2.1.352 or older. On a computer where the company manages Claude Code, every other Claude sign-in
+  there could be hit too.
+
 ## 0.18.0 (2027-01-01)
 
 - Browser: Every room has a real browser of its own. It fills in forms and uses websites while you watch, and

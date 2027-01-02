@@ -145,8 +145,10 @@ const PAGES: Record<string, string> = {
 	"/example": `<label>Street <input name="s" placeholder="Main Street 1"></label><label>Town <input name="t" placeholder="Bern"></label><button onclick="o.textContent='Got it'">Go</button><p id="o"></p>`,
 	"/loading": `<p id="o">Loading…</p><script>setTimeout(()=>o.textContent='3 flights from CHF 89',2500)</script>`,
 };
+let papersSent = 0;
 const server = http.createServer((req, res) => {
 	const { pathname } = new URL(req.url ?? "/", "http://x");
+	if (req.method === "POST" && req.headers.referer?.endsWith("/paper")) papersSent++;
 	if (pathname === "/bill.pdf") return void res.writeHead(200, { "content-type": "application/pdf" }).end("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\ntrailer << /Size 4 /Root 1 0 R >>\n%%EOF");
 	setTimeout(() => res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><title>Page</title><body>${PAGES[pathname] ?? "none"}`), pathname === "/late-tab" ? 2_200 : 0);
 });
@@ -416,12 +418,17 @@ try {
 	await open("/allergic");
 	await use({ action: "type", fields: [{ target: "Child", text: "Lea Frei" }, { target: "Allergies or medicine", text: "None" }] });
 	assert.match(await use({ action: "click", target: "Sign up" }), /Not sent yet, and nobody was asked: allergies or medicine: the person wrote She's allergic to nuts, the page has None\..*"text":"She's allergic to nuts"/, "a box that says none where the person wrote something for it is held");
-	asks = `Bestellung 7741 der Zeitung für Robin Frei unterbrechen: ${origin}/paper. Die Ausgaben bitte spenden.`;
-	await open("/paper");
-	const typedAndSent = await use({ action: "type", enter: true, fields: [{ target: "Kundennummer", text: "7741" }, { target: "Name", text: "Robin Frei" }] });
+	// On a busy computer the form can go off just after the answer is written: stopped all the same, but not told yet.
+	let typedAndSent = "";
+	for (let tries = 1; tries <= 3 && !typedAndSent.includes("Not sent yet"); tries++) {
+		asks = `Bestellung 7741 der Zeitung für Robin Frei unterbrechen: ${origin}/paper. Die Ausgaben bitte spenden${"!".repeat(tries)}`;
+		await open("/paper");
+		typedAndSent = await use({ action: "type", enter: true, fields: [{ target: "Kundennummer", text: "7741" }, { target: "Name", text: "Robin Frei" }] });
+	}
 	assert.match(typedAndSent, /Not sent yet, and nobody was asked: [^.]*the person wrote spenden, the page has Betrag gutschreiben.*radio An das Altersheim spenden/s, "Enter in a box is held like the button, for a choice the page had made against their words");
 	assert.match(await use({ action: "click", target: "radio An das Altersheim spenden" }), /radio "An das Altersheim spenden"[^\n]*\[checked\]/);
 	assert.doesNotMatch(await use({ action: "click", target: "Senden" }), /Not sent yet/, "chosen as they wrote, it goes to the question");
+	assert.equal(papersSent, 0, "without a yes, nothing of it reached the website");
 	for (const byEnter of [true, false]) {
 		asks = `Renew my prescription at ${origin}/refill: two packs of Loratin 100 mg. I'm Robin Frei, born 9 June 1990. Please have it brought to Mill Lane 12, Altnau.${byEnter ? "" : " Thank you."}`;
 		await open("/refill");

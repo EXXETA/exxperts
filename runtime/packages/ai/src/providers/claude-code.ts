@@ -193,10 +193,10 @@ const NOT_THE_PERSON = `Two things in a message are not from the person: the acc
  * before it once more. The marks stand where the text stays as it is: at a tool's result, with the note after it, and
  * for a question at the end of the answer before it. Claude Code sets the fourth and last one the API allows itself.
  */
-function framesOf(params: MessageCreateParamsStreaming): Frame[] {
+function framesOf(params: MessageCreateParamsStreaming, marked: boolean): Frame[] {
 	const last = params.messages.length - 1;
 	const newest = blocksOf(params.messages[last]);
-	const mark = newest.at(-1)?.cache_control;
+	const mark = marked ? newest.at(-1)?.cache_control : undefined;
 	const answersTool = mark !== undefined && newest.some((block) => block.type === "tool_result");
 	const answerBefore = mark && !answersTool ? params.messages.map((message) => message.role).lastIndexOf("assistant") : -1;
 	const frames = params.messages.map((message, index): Frame => {
@@ -211,7 +211,7 @@ function framesOf(params: MessageCreateParamsStreaming): Frame[] {
 			// Without the model, Claude Code drops its thinking, and a turn that goes on after a tool needs it.
 			return { type: "assistant", message: { role: "assistant", model: params.model, content } };
 		}
-		const content = blocks.map((block) => plainText(index === last ? block : withoutCacheMark(block)));
+		const content = blocks.map((block) => plainText(index === last && answersTool ? block : withoutCacheMark(block)));
 		return { type: "user", ...(index === last && !answersTool ? {} : { shouldQuery: false as const }), message: { role: "user", content } };
 	}).filter((frame) => frame.message.content.length > 0);
 	return answersTool ? [...frames, { type: "user", message: { role: "user", content: [{ type: "text", text: RESULT_ABOVE }] } }] : frames;
@@ -406,8 +406,8 @@ export async function signedIn(billedIsFine: boolean): Promise<void> {
 	throw failure(401, state === "ready" ? CLAUDE_CODE_NOW_BILLED : CLAUDE_CODE_NOT_READY[state]);
 }
 
-async function run(params: MessageCreateParamsStreaming, billedIsFine: boolean, options: { signal?: AbortSignal; timeout?: number }): Promise<Response> {
-	const frames = framesOf(params);
+async function run(params: MessageCreateParamsStreaming, billedIsFine: boolean, options: { signal?: AbortSignal; timeout?: number }, marked: boolean): Promise<Response> {
+	const frames = framesOf(params, marked);
 	if (frames.at(-1)?.type !== "user") throw failure(400, "The conversation must end with a user message.");
 	await signedIn(billedIsFine);
 	const found = await findClaudeCode();
@@ -577,6 +577,8 @@ function withoutThinking(params: MessageCreateParamsStreaming): MessageCreatePar
 	};
 }
 
+let ownMarksFit = true;
+
 /**
  * Newer models take earlier thinking back only under the instructions and tools
  * it was written under, and a room's can change between two messages. Claude
@@ -584,13 +586,18 @@ function withoutThinking(params: MessageCreateParamsStreaming): MessageCreatePar
  * request that was refused goes once more without it from here.
  */
 async function runWithThinkingThatFits(params: MessageCreateParamsStreaming, billedIsFine: boolean, options: { signal?: AbortSignal; timeout?: number }): Promise<Response> {
+	const marked = ownMarksFit;
 	try {
-		return await run(params, billedIsFine, options);
+		return await run(params, billedIsFine, options, marked);
 	} catch (error) {
 		const { status, message } = error as { status?: number; message?: string };
+		if (marked && status === 400 && /cache_control/.test(message ?? "")) {
+			ownMarksFit = false;
+			return runWithThinkingThatFits(params, billedIsFine, options);
+		}
 		const plain = status === 400 && /thinking/i.test(message ?? "") ? withoutThinking(params) : undefined;
 		if (!plain) throw error;
-		return run(plain, billedIsFine, options);
+		return run(plain, billedIsFine, options, marked);
 	}
 }
 

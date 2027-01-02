@@ -37,6 +37,7 @@ const { roomFolderRefusal } = await import("../src/room-box/folder-offer.js");
 const { persistentRoomProtection, writePersistentRoomProtection } = await import("../src/persistent-room-protection.js");
 const { buildPersistentRoomCurrentWorkspaceSection } = await import("../src/persistent-agent-boot.js");
 const { foldersShown } = await import("../src/room-folders-shown.js");
+const { setRoomBoxForTests } = await import("../src/room-box/box-available.js");
 const { createPersistentRoomWorkspaceTools } = await import("../src/persistent-room-workspace-tools.js");
 app.log.level = "silent";
 
@@ -159,6 +160,8 @@ try {
 	await choose(older, work1);
 	assert.ok(!reads(older).some(([folder]) => folder === drive || folder === own), "a link in its place is followed");
 	fs.unlinkSync(drive);
+	// Windows says only seconds after the start whether its protection works, and the menu names no reach before that.
+	if (process.platform === "win32") setRoomBoxForTests({ platform: "win32", windows: "on" });
 	// What the menu says of a room whose files aren't changed, and of one whose commands reach every file.
 	const quiet = create("Quiet");
 	await choose(quiet, work1);

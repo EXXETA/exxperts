@@ -423,6 +423,7 @@ try {
 			await figures.locator("figure.mermaid-diagram .mermaid-diagram-svg svg").waitFor();
 			await figures.locator(".answer-chart-svg").waitFor();
 			await figures.locator(".figure-maths .katex").waitFor();
+			await figures.getByText(OWN_WORDS, { exact: true }).waitFor();
 			for (const part of parts) await part.getByRole("button", { name: /^Copy / }).waitFor({ state: "attached" });
 			assert(await figures.locator(".figure-strip-label").allTextContents().then((labels) => labels.join() === "TypeScript,Diagram"), "the code and the diagram show their labels");
 			const copyAcross = async (where: string) => {

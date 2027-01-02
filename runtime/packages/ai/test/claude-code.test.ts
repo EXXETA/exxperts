@@ -140,11 +140,18 @@ describe.skipIf(process.platform === "win32")("a Claude plan, one step through C
 		// A tool's result is history already, so the note comes after it.
 		expect(step).toEqual([["user", "history", ""], ["assistant", "history", ""], ["user", "history", ""], ["assistant", "history", ""], ["user", "history", "marked"], ["user", "to answer", ""]]);
 		// A question carries the note: the answer before it is the last text that stays.
-		expect(question).toEqual([["user", "history", ""], ["assistant", "history", ""], ["user", "history", ""], ["assistant", "history", "marked"], ["user", "to answer", "marked"]]);
+		expect(question).toEqual([["user", "history", ""], ["assistant", "history", ""], ["user", "history", ""], ["assistant", "history", "marked"], ["user", "to answer", ""]]);
 		expect(once).toEqual([["user", "history", ""], ["assistant", "history", ""], ["user", "to answer", ""]]);
 		expect(runs()[0].system).toContain("not from the person");
 		// One AI answered English chats in the language the name in the address suggests.
 		expect(runs()[0].system).toContain("never take a name, a country or the language to write in from it");
+	});
+
+	it("asks once more without marks of its own where Claude Code sets too many, and then leaves them out", async () => {
+		script({ answers: [refusal(400, "API Error: 400 A maximum of 4 blocks with cache_control may be provided. Found 5.", "invalid_request"), HELLO] });
+		const chat = [user("Hi"), assistant([{ type: "text", text: "Yes." }]), user("And now?")];
+		for (const _ of [1, 2]) expect((await ask(chat)).content).toMatchObject([{ type: "text", text: "Hello." }]);
+		expect(runs().map((run) => [JSON.stringify(run.frames).includes("cache_control"), run.cache])).toEqual([[true, { ttl: "5m" }], [false, { ttl: "5m" }], [false, { ttl: "5m" }]]);
 	});
 
 	it("hears how much of the plan is used behind the answer, and never waits for it where Claude wants a tool", async () => {

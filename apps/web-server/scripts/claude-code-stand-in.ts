@@ -14,7 +14,9 @@
 //
 // The endpoint speaks Anthropic's API, so a smoke that has one keeps it. What
 // it gets is shaped as Claude Code shapes it: tools under mcp__room__, the
-// effort in output_config.
+// effort in output_config. It sets three of the four cache marks Anthropic allows
+// itself, as the real one may on a company's plan, so a second one from the room
+// is refused.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -111,7 +113,11 @@ async function turn(messages, tools) {
 	const { endpoint, status, planUse } = state();
 	if (!status || !status.loggedIn) fail(null, "Not logged in · Please run /login", "authentication_failed");
 	if (!endpoint) fail(529, "API Error: 529 Overloaded.", "overloaded");
-	const system = [{ type: "text", text: fs.readFileSync(flag("--system-prompt-file"), "utf8") }];
+	const given = JSON.stringify(messages).split('"cache_control":').length - 1;
+	if (given > 1) fail(400, "API Error: 400 A maximum of 4 blocks with cache_control may be provided. Found " + (given + 3) + ".", "invalid_request");
+	const mark = process.env.DISABLE_PROMPT_CACHING ? {} : { cache_control: { type: "ephemeral", ...(process.env.CLAUDE_CODE_PROMPT_CACHE_TTL === "1h" ? { ttl: "1h" } : {}) } };
+	Object.assign(messages.at(-1).content.at(-1), mark);
+	const system = [{ type: "text", text: fs.readFileSync(flag("--system-prompt-file"), "utf8"), ...mark }];
 	const body = { model: flag("--model"), max_tokens: Number(process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS), system, messages, tools, stream: true, ...(args.includes("--effort") ? { output_config: { effort: flag("--effort") } } : {}) };
 	const reply = await fetch(endpoint + "/v1/messages", { method: "POST", headers: { "content-type": "application/json", "x-stand-in": "claude-code" }, body: JSON.stringify(body) })
 		.catch(() => fail(null, "API Error: Connection refused \u2014 a firewall or proxy may be blocking it (ECONNREFUSED)", "unknown"));
